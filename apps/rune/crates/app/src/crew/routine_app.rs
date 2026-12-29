@@ -3,7 +3,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_room_words::name_list;
-use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status};
+use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status, Whose};
 use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -13,6 +13,7 @@ use ui::{Button, ButtonVariant};
 use super::form_rows::small_button;
 use super::routine_panel;
 use super::routines::RunsOf;
+use super::routines::whose::{self, Owner};
 use crate::State;
 
 /// Said while the failed check is in none of the runs read here.
@@ -30,17 +31,25 @@ impl Fix {
     /// None when nothing here helps, and for an edit of a routine that is gone or that this device
     /// can't change.
     pub(super) fn of(s: &State, run: &RoutineRun) -> Option<Fix> {
-        let problem = run.app_problem()?;
         let routine = s.crew_ui.routines.list.get(&run.routine_id);
+        if run.stop_reason.as_deref() == Some("nobody_answers") {
+            return routine.and_then(|routine| Fix::pick(s, routine));
+        }
+        let problem = run.app_problem()?;
         match problem.remedy() {
             Remedy::SignIn => Some(Fix::App {
-                member: run.member_id.clone(),
+                member: run.whose.member()?.to_owned(),
                 app: problem.app.map(str::to_owned),
                 server: routine.and_then(|r| r.app_id()).map(str::to_owned),
             }),
             Remedy::Edit => routine.filter(|_| !s.routines_locked()).map(|r| Fix::Edit(r.id.clone())),
             Remedy::Wait => None,
         }
+    }
+
+    /// The way to pick who answers in the group of `routine`, when nobody does.
+    fn pick(s: &State, routine: &CrewRoutine) -> Option<Fix> {
+        (!s.routines_locked() && whose::nobody(s, routine)).then(|| Fix::Edit(routine.id.clone()))
     }
 
     /// The words of its button. An app is put right in the Crew workspace.
@@ -105,7 +114,7 @@ impl State {
             .list
             .all()
             .iter()
-            .filter(|r| member.is_none_or(|id| r.member_id == id) && needs_run(r))
+            .filter(|r| (member.is_none() || r.whose.member() == member) && needs_run(r))
             .filter(|r| !runs.rows.iter().any(|run| explains(r, run)))
             .map(|r| r.id.clone())
             .collect();
@@ -159,7 +168,11 @@ pub(super) fn count_today(s: &State, routine: &CrewRoutine) -> Option<String> {
 
 /// Every run of it that was read, for any page.
 fn runs_of<'a>(s: &'a State, routine: &'a CrewRoutine) -> impl Iterator<Item = &'a RoutineRun> {
-    [RunsOf::Routine(routine.id.clone()), RunsOf::Member(routine.member_id.clone()), RunsOf::Week]
+    let owners = match &routine.whose {
+        Whose::Member(id) => RunsOf::Member(id.clone()),
+        Whose::Group(id) => RunsOf::Group(id.clone()),
+    };
+    [RunsOf::Routine(routine.id.clone()), owners, RunsOf::Week]
         .into_iter()
         .filter_map(move |of| s.crew_ui.routines.runs(&of))
         .flat_map(|runs| &runs.rows)
@@ -171,10 +184,14 @@ fn failed_check<'a>(s: &'a State, routine: &'a CrewRoutine) -> Option<&'a Routin
     runs_of(s, routine).filter(|run| run.app_problem().is_some()).max_by_key(|run| run.started_at)
 }
 
-/// Whether the line about its app has an Edit, so that its panel needs no second one.
+/// What puts right that it does nothing: a teammate who answers in its group, or its app.
+fn fix(s: &State, routine: &CrewRoutine) -> Option<Fix> {
+    Fix::pick(s, routine).or_else(|| failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run)))
+}
+
+/// Whether the line about what is wrong has an Edit, so that its panel needs no second one.
 pub(super) fn offers_edit(s: &State, routine: &CrewRoutine) -> bool {
-    let fix = failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run));
-    matches!(fix, Some(Fix::Edit(_)))
+    matches!(fix(s, routine), Some(Fix::Edit(_)))
 }
 
 /// Whether the row of its routine already says how `run` went.
@@ -190,15 +207,26 @@ pub(super) fn told_by_row(s: &State, run: &RoutineRun) -> bool {
     speaks && count_today(s, routine).is_none() && last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
 }
 
-/// Why its app checks fail, as the line over its buttons says it.
+/// Why its app checks fail, or that nobody answers in its group, as the line over its buttons says it.
+/// `name` is the teammate's or the group's.
 pub(super) fn failing_reason(s: &State, name: &str, routine: &CrewRoutine) -> Option<String> {
+    if whose::nobody(s, routine) {
+        return Some(format!("Nobody answers in {name}"));
+    }
     let problem = || failed_check(s, routine).and_then(RoutineRun::app_problem);
     routine.is_failing().then(|| problem().map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(name)))
 }
 
 /// [`failing_reason`] as a line, its mark beside the first line of the words.
-pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
-    let words = failing_reason(s, &m.name, routine)?;
+pub(super) fn failing_words<'a>(
+    s: &State,
+    t: &'static Tokens,
+    whose: impl Into<Owner<'a>>,
+    routine: &CrewRoutine,
+    key: &str,
+    phone: bool,
+) -> Option<El> {
+    let words = failing_reason(s, whose.into().name(), routine)?;
     let c = &t.colors;
     Some(
         row()
@@ -222,9 +250,9 @@ pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, r
     )
 }
 
-/// The button that puts failing app checks right. None where nothing here helps.
+/// The button that puts right what [`failing_reason`] says. None where nothing here helps.
 pub(super) fn failing_fix(s: &State, t: &'static Tokens, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
-    let fix = failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run))?;
+    let fix = fix(s, routine)?;
     let words = fix.words(s);
     let button = small_button(t, Button::new(words.clone()).variant(ButtonVariant::Secondary), phone);
     Some(

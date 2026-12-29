@@ -11,6 +11,7 @@ use troupe_protocol::ws::CrewPlace;
 use crate::crew_group_files::GroupFile;
 use crate::crew_live::Live;
 use crate::crew_requests::ApprovalRequest;
+use crate::crew_routines::ByRoutine;
 
 /// The watch scope with every group's activity.
 pub const GROUPS_SCOPE: &str = "groups";
@@ -60,6 +61,9 @@ pub struct Message {
     /// The messenger on the person's phone it was written in (`crew_via`).
     #[serde(default, deserialize_with = "soft")]
     pub via: Option<String>,
+    /// The routine that posted it. None for what a person wrote.
+    #[serde(default, deserialize_with = "soft")]
+    pub routine: Option<ByRoutine>,
     /// Nothing was written. The host has words of its own there, for clients that show no files.
     #[serde(default)]
     only_files: bool,

@@ -19,8 +19,9 @@ use super::member_view::{older_title, older_ways};
 use super::page::{self, Page};
 use super::routine_app::Fix;
 use super::routine_ask::{AskNote, ask, first_words};
-use super::routine_parts::{FADE, choices, held, row_words, runs_failed, time, when_words};
+use super::routine_parts::{FADE, choices, row_words, runs_failed, time, when_words};
 use super::routines::RunsOf;
+use super::routines::whose::{self, Owner};
 use super::schedule_daily::daily_row;
 use crate::State;
 use crate::ids::{day_start, now_ms};
@@ -314,7 +315,7 @@ fn week(s: &State, t: &'static Tokens, phone: bool) -> El {
     let list = &s.crew_ui.routines.list;
     let now = now_ms() as i64;
     let failed = s.crew_ui.routines.runs(&RunsOf::Week).is_some_and(|runs| runs.failed);
-    let hold = |member: &str, at: i64| held(s, member, at);
+    let hold = |routine: &CrewRoutine, at: i64| whose::held(s, routine, at);
     let daily = schedule::daily(list, runs(s), now, midnight, hold);
     let days = schedule::week(list, runs(s), now, midnight, hold);
     let quiet_week = daily.is_empty() && days.is_empty();
@@ -488,8 +489,9 @@ fn times(n: usize, cut: bool) -> String {
 }
 
 fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, phone: bool) -> Option<El> {
-    let m = s.crew.members.iter().find(|m| m.id == slot.member)?;
+    let owner = Owner::of(s, slot.whose)?;
     let routine = s.crew_ui.routines.list.get(slot.routine);
+    let still = || routine.and_then(|routine| whose::still(s, routine, slot.at)).map_or("Paused", |why| why.short());
     // A row keeps its key while its count or its next time moves on.
     let key = match slot.went {
         Went::Run(run) => format!("run-{}", run.run_id),
@@ -504,7 +506,7 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
             mark = dot;
             words.to_owned()
         }
-        Went::Held | Went::AllDay { held: true, done: 0 } | Went::Often { held: true, done: 0 } => "Paused".to_owned(),
+        Went::Held | Went::AllDay { held: true, done: 0 } | Went::Often { held: true, done: 0 } => still().to_owned(),
         // Today's rows say it is still ahead; a later day's say how often it comes.
         Went::Later => {
             let cadence = routine.filter(|_| !today).and_then(|r| When::parse(&r.when).cadence());
@@ -521,10 +523,10 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     };
     let fix = match slot.went {
         Went::Run(run) => fix_button(s, t, run, slot.name, phone),
-        _ => None,
+        _ => routine.and_then(|routine| pick(s, t, routine, phone)),
     };
-    let label = format!("{at}, {}, {}, {words}", slot.name, m.name);
-    let who = routine.map_or_else(|| m.name.clone(), |routine| who(m, routine, true, phone));
+    let label = format!("{at}, {}, {}, {words}", slot.name, owner.name());
+    let who = routine.map_or_else(|| owner.name().to_owned(), |routine| who(owner, routine, true, phone));
     // A phone's row says when it runs under its name, so only today's have a time at the right, and
     // a later day's have words there only when it will not run.
     let held = matches!(slot.went, Went::Held | Went::Often { held: true, .. });
@@ -539,7 +541,7 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
         Went::AllDay { .. } => word(t, at.clone(), None, true),
         _ => time(t, at.clone(), true),
     });
-    let out = ended(line(s, t, m, slot.name, at, who, false, phone), time.into_iter().chain(how), fix, edge)
+    let out = ended(line(s, t, owner, slot.name, at, who, false, phone), time.into_iter().chain(how), fix, edge)
         .key(format!("crew-schedule-{key}"))
         .label(label);
     if let Some(routine) = routine {
@@ -547,30 +549,40 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
         return Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&id)));
     }
     // The routine was deleted since. What it did is in the chat.
-    let chat = matches!(slot.went, Went::Run(run) if run.chat_id.is_some());
-    Some(if chat {
-        let id = m.id.clone();
-        pressable(out, t).on_press(move |s: &mut State| s.open_crew_member(&id))
-    } else {
-        out
+    let Went::Run(RoutineRun { chat_id: Some(_), run_id, .. }) = slot.went else { return Some(out) };
+    let run = run_id.clone();
+    Some(match owner {
+        Owner::Member(member) => {
+            let id = member.id.clone();
+            pressable(out, t).on_press(move |s: &mut State| s.open_crew_member(&id))
+        }
+        Owner::Group(group) => {
+            let id = group.id.clone();
+            pressable(out, t).on_press(move |s: &mut State| s.open_group_at_run(&id, &run))
+        }
     })
+}
+
+/// **Edit** on a row of the week that says "Nobody answers".
+pub(super) fn pick(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {
+    whose::pick_button(s, t, routine, format!("crew-schedule-pick-{}", routine.id), phone)
 }
 
 pub(super) fn pressable(line: El, t: &Tokens) -> El {
     line.role("button").focusable(true).focus_ring(2.0, 0.0, t.colors.focus_ring).hover(t.colors.row_hover)
 }
 
-/// Who runs it. A phone's row has no time in front, so there it also says when: "Leo, every day at
+/// Whose it is. A phone's row has no time in front, so there it also says when: "Leo, every day at
 /// 08:00". `dated` is for a row that stands under its day.
-pub(super) fn who(m: &CrewMemberView, routine: &CrewRoutine, dated: bool, phone: bool) -> String {
+pub(super) fn who(owner: Owner, routine: &CrewRoutine, dated: bool, phone: bool) -> String {
     if !phone {
-        return m.name.clone();
+        return owner.name().to_owned();
     }
     let when = match When::parse(&routine.when) {
         When { repeat: Repeat::Once, at, .. } if dated => format!("once at {}", local_time::clock(at)),
         _ => inside(&when_words(routine)),
     };
-    format!("{}, {when}", m.name)
+    format!("{}, {when}", owner.name())
 }
 
 /// A schedule's words inside a sentence: "every day at 08:00", but "Mondays at 08:00".
@@ -585,7 +597,7 @@ fn inside(words: &str) -> String {
 /// The time, the face, the routine's name and who runs it, or on a phone the face and the two under
 /// each other. The caller adds what stands on the right.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: String, who: String, muted: bool, phone: bool) -> El {
+pub(super) fn line(s: &State, t: &Tokens, owner: Owner, name: &str, at: String, who: String, muted: bool, phone: bool) -> El {
     let c = &t.colors;
     let ink = if muted { c.muted_foreground } else { c.foreground };
     let name = |size: f32| {
@@ -593,7 +605,7 @@ pub(super) fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: St
         if phone { name.wrap().max_lines(2) } else { name.single_line().truncate_fade_width(FADE) }
     };
     let who = row_words(who, phone).color(c.muted_foreground);
-    let face = |side: f32| super::member_view::avatar(s, m, side, ui::crew_face::Motion::Still);
+    let face = |side: f32| owner.face(s, side, c.background);
     let out = row().w_full().gap(10.0).items_center().radius(8.0);
     if phone {
         let words = col().grow(1.0).min_w(0.0).child(name(15.0)).child(who.wrap());
@@ -609,21 +621,21 @@ fn brief(routine: &CrewRoutine) -> String {
 }
 
 fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {
-    let m = s.crew.members.iter().find(|m| m.id == routine.member_id)?;
+    let owner = Owner::of(s, &routine.whose)?;
     let (open, look) = (routine.id.clone(), routine.id.clone());
     let look = small(t, "Check it", ButtonVariant::Secondary, phone)
         .label(format!("Check it: {}", routine.name))
         .key(format!("crew-schedule-look-{}", routine.id))
         .on_press(move |s: &mut State| s.open_routine(&look));
-    let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), false, phone);
+    let out = line(s, t, owner, &routine.name, brief(routine), who(owner, routine, false, phone), false, phone);
     let out = ended(out, None, Some(look), Edge::of("", phone))
         .key(format!("crew-schedule-proposal-{}", routine.id))
-        .label(format!("Check {}, {}", routine.name, m.name));
+        .label(format!("Check {}, {}", routine.name, owner.name()));
     Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)))
 }
 
 fn paused_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {
-    let m = s.crew.members.iter().find(|m| m.id == routine.member_id)?;
+    let owner = Owner::of(s, &routine.whose)?;
     let ui = &s.crew_ui.routines;
     let (open, id) = (routine.id.clone(), routine.id.clone());
     let on = ui.switch_on(routine);
@@ -635,42 +647,36 @@ fn paused_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool)
         .build(t)
         .key(format!("crew-schedule-switch-{id}"));
     let toggle = if locked { toggle } else { toggle.on_press(move |s: &mut State| s.set_routine_enabled(&id, !on)) };
-    let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), true, phone)
+    let out = line(s, t, owner, &routine.name, brief(routine), who(owner, routine, false, phone), true, phone)
         .key(format!("crew-schedule-paused-{}", routine.id))
-        .label(format!("Open {}, {}", routine.name, m.name));
+        .label(format!("Open {}, {}", routine.name, owner.name()));
     Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)).child(toggle))
 }
 
-/// Every routine under the member who runs it.
+/// Every routine under the member or the group it belongs to.
 fn all_routines(s: &State, t: &'static Tokens, phone: bool) -> El {
     let list = &s.crew_ui.routines.list;
-    let mut out = col().key("crew-schedule-all").w_full().gap(20.0);
-    for m in &s.crew.members {
-        let mine = list.of(&m.id);
-        if mine.is_empty() {
-            continue;
-        }
-        let rows = mine.into_iter().map(|routine| routine_row(s, t, m, routine, phone, false)).collect();
-        let head = row()
-            .gap(8.0)
-            .items_center()
-            .child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still))
-            .child(
-                text(m.name.clone())
-                    .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
-                    .color(t.colors.foreground)
-                    .role("heading"),
-            );
-        out = out.child(
-            col()
-                .key(format!("crew-schedule-of-{}", m.id))
-                .role("group")
-                .label(m.name.clone())
-                .w_full()
-                .gap(8.0)
-                .child(head)
-                .child(card(t, &format!("crew-schedule-card-{}", m.id), rows)),
+    let members = s.crew.members.iter().map(|m| (Owner::Member(m), &m.id, list.of(&m.id)));
+    let groups = s.crew.groups.iter().map(|group| (Owner::Group(group), &group.id, list.of_group(&group.id)));
+    let each = members.chain(groups).filter(|(_, _, routines)| !routines.is_empty());
+    let each = each.map(|(owner, id, routines)| {
+        let rows = routines.into_iter().map(|routine| routine_row(s, t, owner, routine, phone, false)).collect();
+        // A teammate and a group can have the same id.
+        let id = if owner.group().is_some() { format!("group-{id}") } else { id.clone() };
+        let head = row().gap(8.0).items_center().child(owner.face(s, 20.0, t.colors.background)).child(
+            text(owner.name().to_owned())
+                .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
+                .color(t.colors.foreground)
+                .role("heading"),
         );
-    }
-    out
+        col()
+            .key(format!("crew-schedule-of-{id}"))
+            .role("group")
+            .label(owner.name().to_owned())
+            .w_full()
+            .gap(8.0)
+            .child(head)
+            .child(card(t, &format!("crew-schedule-card-{id}"), rows))
+    });
+    col().key("crew-schedule-all").w_full().gap(20.0).children(each)
 }

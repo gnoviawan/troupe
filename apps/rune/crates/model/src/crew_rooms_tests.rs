@@ -506,3 +506,16 @@ fn a_message_keeps_where_it_was_written() {
     let kept: Vec<Option<&str>> = room.messages().iter().map(|m| m.via.as_deref()).collect();
     assert_eq!(kept, [None, Some("telegram"), None], "a value nobody here can read loses no message");
 }
+
+#[test]
+fn a_message_says_which_routine_posted_it() {
+    let by = |id: &str, seq: i64, routine: Value| {
+        let mut row = message(id, seq);
+        row["routine"] = routine;
+        row
+    };
+    let rows = [by("a", 1, json!({"id": "plan", "name": "Plan for the week", "runId": "run-1"})), by("b", 2, json!("later"))];
+    let room = room(&rows);
+    let runs: Vec<Option<&str>> = room.messages().iter().map(|m| m.routine.as_ref().map(|by| by.run_id.as_str())).collect();
+    assert_eq!(runs, [Some("run-1"), None], "one this app cannot read hides no message");
+}

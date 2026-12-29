@@ -10,7 +10,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Segmented};
 
 use super::local_time::{minute, moment_ms, weekday};
-use super::routine_parts::held;
+use super::routines::whose::held;
 use crate::State;
 
 const TITLE: &str = "Pause everyone";
@@ -135,7 +135,7 @@ pub(super) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
 fn counted(s: &State, pick: PauseFor, now: i64) -> Option<Skips> {
     let list = &s.crew_ui.routines.list;
     let until = i64::try_from(pick.until(now)).ok()?;
-    (list.status == Status::Ready).then(|| skips(list, now, until, |member, at| held(s, member, at))).flatten()
+    (list.status == Status::Ready).then(|| skips(list, now, until, |routine, at| held(s, routine, at))).flatten()
 }
 
 fn header(t: &Tokens, phone: bool) -> El {

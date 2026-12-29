@@ -243,7 +243,7 @@ impl Draft {
     }
 
     pub fn of(routine: &CrewRoutine, sentence: Option<String>, now: i64) -> Draft {
-        let mut draft = Draft::new(&routine.member_id, now);
+        let mut draft = Draft::new(routine.whose.member().unwrap_or_default(), now);
         draft.routine = Some(routine.id.clone());
         draft.turns_on = false;
         draft.fresh = false;
@@ -497,7 +497,7 @@ impl Draft {
             return false;
         }
         let Ok(sent) = self.payload(Then::Try, &user_timezone(), i64::MIN) else { return false };
-        sent["memberId"] == routine.member_id
+        sent["memberId"].as_str() == routine.whose.member()
             && sent["name"] == routine.name
             && sent["message"] == routine.message
             && within(&sent["when"], &routine.when)
@@ -506,8 +506,9 @@ impl Draft {
     /// The routine this dialog saved to try it out: what it holds is now what the host has.
     pub fn saved(&mut self, routine: &CrewRoutine) {
         self.routine = Some(routine.id.clone());
-        self.home = routine.member_id.clone();
-        self.member = routine.member_id.clone();
+        let member = routine.whose.member().unwrap_or_default();
+        self.home = member.to_owned();
+        self.member = member.to_owned();
         self.saving = None;
         self.unanswered = false;
         self.naming = false;

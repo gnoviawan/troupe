@@ -41,7 +41,7 @@ impl State {
     pub(crate) fn crew_chat_member(&self, session: &str) -> Option<&CrewMemberView> {
         let runs = || {
             let run = self.crew_ui.routines.run_in(session)?;
-            self.crew.members.iter().find(|m| m.id == run.member_id)
+            self.crew.members.iter().find(|m| Some(m.id.as_str()) == run.whose.member())
         };
         let placed = || self.crew.crew_chat(session).map(|chat| chat.member);
         self.crew_home_member(session).or_else(placed).or_else(|| self.crew.past_member(session)).or_else(runs)

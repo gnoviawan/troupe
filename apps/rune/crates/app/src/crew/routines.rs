@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::{CrewMemberView, CrewPage};
-use model::crew_routines::{self as routines, CrewRoutine, RoutineRun, Routines, Status};
+use model::crew_routines::{self as routines, CrewRoutine, RoutineRun, Routines, Status, Whose};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsWatchName};
@@ -23,6 +23,8 @@ use crate::sync::{CLOSED, Pending};
 
 #[path = "routines_in_code.rs"]
 pub(crate) mod in_code;
+#[path = "routine_whose.rs"]
+pub(crate) mod whose;
 
 /// How long after a sentence a member's proposal still counts as the answer to it.
 const ANSWER_MS: f64 = 30.0 * 60_000.0;
@@ -31,6 +33,7 @@ const ANSWER_MS: f64 = 30.0 * 60_000.0;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RunsOf {
     Member(String),
+    Group(String),
     Routine(String),
     Today,
     /// Everyone's, for Schedule and Activity.
@@ -41,6 +44,7 @@ impl RunsOf {
     fn payload(&self) -> Value {
         match self {
             RunsOf::Member(id) => json!({"memberId": id, "limit": RUNS_READ}),
+            RunsOf::Group(id) => json!({"groupId": id, "limit": RUNS_READ}),
             RunsOf::Routine(id) => json!({"routineId": id, "limit": RUNS_READ}),
             RunsOf::Today => json!({"limit": routines::RUNS_LISTED}),
             RunsOf::Week => json!({"limit": routines::RUNS_LISTED}),
@@ -404,7 +408,7 @@ impl State {
         }
         let gone = |id: &String| !id.is_empty() && !self.crew.members.iter().any(|m| m.id == *id);
         let ui = &mut self.crew_ui.routines;
-        let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).map(|r| r.member_id.clone()).filter(gone);
+        let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).and_then(|r| r.whose.member().map(str::to_owned)).filter(gone);
         let dialog = ui.dialog.as_ref().map(|draft| draft.member.clone()).filter(gone);
         let open = ui.dialog.take_if(|draft| gone(&draft.member)).filter(Draft::filled);
         ui.parked.extend(open);
@@ -472,7 +476,7 @@ impl State {
         }
     }
 
-    fn routines_changed(&mut self, proposals: Vec<(String, String)>) {
+    fn routines_changed(&mut self, proposals: Vec<(Whose, String)>) {
         let ui = &mut self.crew_ui.routines;
         ui.runs_changed();
         if ui.panel.as_ref().is_some_and(|id| ui.list.get(id).is_none()) {
@@ -483,8 +487,8 @@ impl State {
         // The first proposal after a sentence is the answer to it. One that came of anything
         // else, such as a mail the member read, is the member's own idea.
         let mut answer = None;
-        for (member, id) in &proposals {
-            if let Some((sentence, at)) = ui.asked.remove(member)
+        for (whose, id) in &proposals {
+            if let Some((sentence, at)) = whose.member().and_then(|member| ui.asked.remove(member))
                 && now_ms() - at < ANSWER_MS
             {
                 ui.sentences.insert(id.clone(), sentence);
@@ -496,7 +500,7 @@ impl State {
         }
         let open = match self.about_member_id() {
             Some(open) if self.crew_ui.about_tab == AboutTab::Routines => {
-                proposals.into_iter().find(|(member, _)| *member == open).map(|(_, id)| id)
+                proposals.into_iter().find(|(whose, _)| whose.member() == Some(open.as_str())).map(|(_, id)| id)
             }
             // Everyone's page opens only what was asked for from here.
             None if self.on_schedule() && self.crew_ui.routines.panel.is_none() => answer,
@@ -587,8 +591,9 @@ impl State {
     /// message, so open the panel, unless the user has moved on.
     pub(super) fn show_changed(&mut self, id: &str) {
         let ui = &self.crew_ui.routines;
-        let member = ui.list.get(id).map(|r| r.member_id.clone());
-        let listed = member.is_some() && (self.about_member_id() == member || self.on_schedule() || self.code_automations_on());
+        let Some(routine) = ui.list.get(id) else { return };
+        let about = self.about_member_id();
+        let listed = about.is_some() && about.as_deref() == routine.whose.member() || self.on_schedule() || self.code_automations_on();
         if ui.dialog.is_none() && ui.panel.is_none() && listed {
             self.open_routine(id);
         }

@@ -80,7 +80,7 @@ impl<'a> Entry<'a> {
         let run = runs
             .iter()
             .filter(|_| !s.crew.only_to_read(chat.session_id))
-            .find(|run| run.status == RunStatus::Running && run.member_id == chat.chat.member.id);
+            .find(|run| run.status == RunStatus::Running && run.whose.member() == Some(chat.chat.member.id.as_str()));
         match run.filter(|run| !run.routine_name.trim().is_empty()) {
             Some(run) => {
                 let since = local_time::clock(run.started_at);

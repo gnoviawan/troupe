@@ -34,7 +34,7 @@ pub(super) fn close(s: &mut State) {
 pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>, menus: &mut Vec<El>) {
     let ui = &s.crew_ui.routines;
     let Some(routine) = ui.panel.as_ref().and_then(|id| ui.list.get(id)) else { return };
-    let Some(member) = s.crew.members.iter().find(|m| m.id == routine.member_id) else { return };
+    let Some(member) = s.crew.members.iter().find(|m| Some(m.id.as_str()) == routine.whose.member()) else { return };
     let touch = phone.is_some();
     let delete = routine.id.clone();
     let rail = if s.layout.record.rail_expanded {
@@ -64,7 +64,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
 pub(super) fn delete_dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let ui = &s.crew_ui.routines;
     let Some(routine) = ui.delete.as_ref().and_then(|id| ui.list.get(id)) else { return };
-    let name = s.crew.members.iter().find(|m| m.id == routine.member_id).map_or("The teammate", |m| m.name.as_str());
+    let name = s.crew.members.iter().find(|m| Some(m.id.as_str()) == routine.whose.member()).map_or("The teammate", |m| m.name.as_str());
     let c = &t.colors;
     let line = |glyph: &'static rune::Icon, words: String| {
         row().w_full().gap(10.0).child(icon(glyph, 16.0).color(c.muted_foreground).mt(2.0).a11y_hidden()).child(

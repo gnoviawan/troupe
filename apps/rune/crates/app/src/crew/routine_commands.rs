@@ -154,8 +154,8 @@ impl State {
         if self.routines_locked() || routine.missed == missed || self.crew_ui.routines.setting(id) {
             return;
         }
-        let payload = json!({
-            "memberId": routine.member_id,
+        let (field, owner) = routine.whose.on_wire();
+        let mut payload = json!({
             "routineId": routine.id,
             "baseRevision": routine.revision,
             "name": routine.name,
@@ -163,6 +163,10 @@ impl State {
             "when": routine.when,
             "missed": missed.wire(),
         });
+        payload[field] = json!(owner);
+        if let Some(answers) = &routine.answers {
+            payload["answers"] = json!(answers);
+        }
         self.crew_ui.routines.setting.insert(id.to_owned());
         self.routine_command("crew_routine_save", payload, Act::Missed(id.to_owned()));
     }

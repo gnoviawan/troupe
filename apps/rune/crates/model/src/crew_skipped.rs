@@ -1,7 +1,7 @@
 //! What a pause of the crew has skipped so far, from the runs the host lists. The host does not say
 //! when the pause began, but a routine that its clock or an app started ran before it.
 
-use crate::crew_routines::{RUNS_LISTED, RoutineRun, RunStatus, Trigger};
+use crate::crew_routines::{RUNS_LISTED, RoutineRun, RunStatus, Trigger, Whose};
 
 /// The host's reason on a run that a pause skipped.
 const PAUSED: &str = "paused";
@@ -10,7 +10,7 @@ const PAUSED: &str = "paused";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skipped<'a> {
     pub routine: &'a str,
-    pub member: &'a str,
+    pub whose: &'a Whose,
     pub at: Vec<i64>,
 }
 
@@ -36,7 +36,7 @@ pub fn skipped_by_the_pause(runs: &[RoutineRun]) -> Skips<'_> {
     for run in slots {
         match rows.iter_mut().find(|row| row.routine == run.routine_id) {
             Some(row) => row.at.push(run.scheduled_for),
-            None => rows.push(Skipped { routine: &run.routine_id, member: &run.member_id, at: vec![run.scheduled_for] }),
+            None => rows.push(Skipped { routine: &run.routine_id, whose: &run.whose, at: vec![run.scheduled_for] }),
         }
     }
     Skips { rows, whole: before.is_some() || runs.len() < RUNS_LISTED }

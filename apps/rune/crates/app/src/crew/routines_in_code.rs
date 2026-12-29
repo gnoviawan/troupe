@@ -2,7 +2,6 @@
 //! does it and when, how it went and when it runs again, and opens the crew's own panel. Without one
 //! the tab is as it is without a crew.
 
-use model::crew::CrewMemberView;
 use model::crew_routines::{CrewRoutine, RunStatus, Status};
 use model::workspace::Tab;
 use rune::{Color, El, col, row, text};
@@ -12,9 +11,10 @@ use ui::{ButtonVariant, Switch, SwitchSize};
 
 use crate::State;
 use crate::crew::routine_app::count_today;
-use crate::crew::routine_parts::{held, read_failed, row_words};
+use crate::crew::routine_parts::{read_failed, row_words};
+use crate::crew::local_time;
+use crate::crew::routines::whose::{self, Owner};
 use crate::crew::schedule::{dot, pressable, small, who};
-use crate::crew::{local_time, member_view};
 use crate::ids::now_ms;
 
 /// Which of the two lists the tab shows. It has this choice only while it has both.
@@ -38,13 +38,12 @@ impl State {
     }
 }
 
-/// The crew's routines, those to check first.
-fn routines(s: &State) -> Vec<(&CrewMemberView, &CrewRoutine)> {
+/// The crew's routines, those to check first. One whose teammate or group is gone is on its way out.
+fn routines(s: &State) -> Vec<(Owner<'_>, &CrewRoutine)> {
     if s.crew_ui.routines.list.status != Status::Ready {
         return Vec::new();
     }
-    let member = |routine: &CrewRoutine| s.crew.members.iter().find(|m| m.id == routine.member_id);
-    let mut out: Vec<_> = s.crew_ui.routines.list.all().iter().filter_map(|r| Some((member(r)?, r))).collect();
+    let mut out: Vec<_> = s.crew_ui.routines.list.all().iter().filter_map(|r| Some((Owner::of(s, &r.whose)?, r))).collect();
     out.sort_by_key(|(_, routine)| !routine.proposed);
     out
 }
@@ -78,7 +77,7 @@ pub(crate) fn lists(s: &State, t: &'static Tokens, phone: bool, own: Option<El>)
         let rows = col().w_full().px(8.0).pb(8.0).gap(4.0).role("list").label("Crew routines");
         let rows = match &s.crew_ui.routines.list.status {
             Status::Error(_) => rows.child(row().w_full().px(12.0).child(not_read(t, phone).grow(1.0).min_w(0.0))),
-            _ => rows.children(routines.into_iter().map(|(m, routine)| routine_row(s, t, m, routine, phone))),
+            _ => rows.children(routines.into_iter().map(|(owner, routine)| routine_row(s, t, owner, routine, phone))),
         };
         col().key("code-routines").w_full().child(heading(t, "Crew routines", phone)).child(rows)
     });
@@ -116,22 +115,25 @@ fn filter(t: &'static Tokens, show: Show, crew: usize, mine: usize, phone: bool)
     row().key("code-automations-filter").w_full().shrink_by(0.0).px(if phone { 16.0 } else { 12.0 }).pt(8.0).child(out)
 }
 
-fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, phone: bool) -> El {
+fn routine_row(s: &State, t: &'static Tokens, owner: Owner, routine: &CrewRoutine, phone: bool) -> El {
     let c = &t.colors;
-    let who = who(m, routine, false, true);
-    let (words, ink) = stands(s, t, m, routine);
+    let who = who(owner, routine, false, true);
+    let (words, ink) = stands(s, t, routine);
     let label = format!("{}, {who}. {words}", routine.name);
     let line = row_words(words, phone).key(format!("code-routine-line-{}", routine.id)).wrap().shrink().min_w(0.0);
     let line = line.color(if routine.proposed { c.warning } else { c.muted_foreground });
     let mark = ink.map(|ink| row().h(if phone { 20.0 } else { 16.0 }).items_center().child(dot(ink)));
     let name = text(routine.name.clone()).font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground);
+    let pick = whose::pick_button(s, t, routine, format!("code-routine-pick-{}", routine.id), phone);
     let words = col()
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
         .child(name.wrap().max_lines(2))
         .child(row_words(who, phone).color(c.muted_foreground).wrap().max_lines(2))
-        .child(row().w_full().gap(6.0).items_start().children(mark).child(line));
+        .child(row().w_full().gap(6.0).items_start().children(mark).child(line))
+        .children(pick.map(|pick| row().w_full().pt(4.0).child(pick)));
+
     let id = routine.id.clone();
     let out = row()
         .w_full()
@@ -141,7 +143,7 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
         .gap(10.0)
         .items_center()
         .radius(8.0)
-        .child(member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still))
+        .child(owner.face(s, 24.0, c.background))
         .child(words)
         .child(if routine.proposed { check(t, routine, phone) } else { toggle(s, t, routine, phone) });
     pressable(out, t)
@@ -175,7 +177,7 @@ fn toggle(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> 
 
 /// How it went last and when it runs again, "Ran 08:05 · next tomorrow 08:00", with the colour of the
 /// dot before it.
-fn stands(s: &State, t: &Tokens, m: &CrewMemberView, routine: &CrewRoutine) -> (String, Option<Color>) {
+fn stands(s: &State, t: &Tokens, routine: &CrewRoutine) -> (String, Option<Color>) {
     let now = now_ms() as i64;
     if routine.proposed {
         return ("Check before it's on".to_owned(), None);
@@ -189,13 +191,9 @@ fn stands(s: &State, t: &Tokens, m: &CrewMemberView, routine: &CrewRoutine) -> (
         return (went.unwrap_or_else(|| "Over".to_owned()), ink);
     }
     let went = went.unwrap_or_else(|| "New".to_owned());
-    let next = routine.slots(now).into_iter().find(|at| !held(s, &m.id, *at));
-    let next = match next {
-        Some(at) => Some(format!("next {}", local_time::slot(at, now).replace("Today ", "").replace("Tomorrow", "tomorrow"))),
-        None if m.paused => Some(format!("{} is paused", m.name)),
-        None if held(s, &m.id, now) => Some("your crew is paused".to_owned()),
-        None => None,
-    };
+    let next = routine.slots(now).into_iter().find(|at| !whose::held(s, routine, *at));
+    let next = next.map(|at| format!("next {}", local_time::slot(at, now).replace("Today ", "").replace("Tomorrow", "tomorrow")));
+    let next = next.or_else(|| whose::still(s, routine, now).map(|why| why.words()));
     (next.map_or_else(|| went.clone(), |next| format!("{went} · {next}")), ink)
 }
 
