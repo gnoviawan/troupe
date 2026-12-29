@@ -323,3 +323,35 @@ fn a_skill_that_is_back_keeps_its_words() {
     ana.store.drop_past_skills(later);
     assert!(ana.is_saved("Take the list"));
 }
+
+#[test]
+fn what_cannot_be_dropped_is_tried_again_an_hour_later() {
+    let ana = ana();
+    let answering = ana.answers(OWN);
+    ana.learns(OWN, &wish(NAME)).unwrap();
+    answering.end();
+    let change_id = ana.all().changes.remove(0).id;
+    let asked = CrewSkillUndoPayload {
+        change_id,
+        undone: true,
+    };
+    ana.store.undo_skill(&asked).unwrap();
+    let past = now_ms() + WAY_BACK_MS;
+    let has_past = || ana.store.skills.has_past(past);
+
+    // Nothing can be saved where a file has the name of the folder.
+    let (dir, aside) = (
+        ana.dir.path().join("crew-skills"),
+        ana.dir.path().join("aside"),
+    );
+    std::fs::rename(&dir, &aside).unwrap();
+    std::fs::write(&dir, "").unwrap();
+    ana.store.drop_past_skills(past);
+    assert!(has_past());
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::rename(&aside, &dir).unwrap();
+    ana.store.drop_past_skills(past + 30_000);
+    assert!(has_past(), "not every time the counts are saved");
+    ana.store.drop_past_skills(past + 60 * 60 * 1000);
+    assert!(!has_past());
+}

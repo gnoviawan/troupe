@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -58,6 +59,8 @@ pub use words::{own_words, typed};
 /// The watch scope, next to `""` and `"remembered"`.
 pub const SKILLS_SCOPE: &str = "skills";
 const DIR_NAME: &str = "crew-skills";
+/// How long the host waits to drop past skills when it could not save that.
+const HOUR_MS: u64 = 60 * 60 * 1000;
 
 /// Why a skill was not changed.
 #[derive(Debug)]
@@ -168,6 +171,8 @@ pub struct Skills {
     listeners: Mutex<Vec<Listener>>,
     /// What the user wrote for the turns that run.
     answers: proof::Answers,
+    /// Before that time nothing past is dropped, because it could not be saved.
+    drops_from: AtomicU64,
 }
 
 impl Skills {
@@ -188,6 +193,7 @@ impl Skills {
             groups: Mutex::new(crew.groups.clone()),
             listeners: Mutex::default(),
             answers: proof::Answers::default(),
+            drops_from: AtomicU64::new(0),
         };
         for member in &crew.members {
             let Ok(id) = MemberId::parse(&member.id) else {
@@ -353,7 +359,8 @@ impl Skills {
 
     fn with_past(&self, now: u64) -> Vec<String> {
         let books = self.books.lock();
-        let past = books.iter().filter(|(_, kept)| kept.book.has_past(now));
+        let past = books.iter();
+        let past = past.filter(|(_, kept)| kept.read_only.is_none() && kept.book.has_past(now));
         past.map(|(member, _)| member.clone()).collect()
     }
 
@@ -497,12 +504,17 @@ impl CrewStore {
     /// Drops the skills that a person took out a day before `now`, with all that
     /// was told of them. Blocking.
     pub(super) fn drop_past_skills(&self, now: u64) {
+        if self.writable().is_err() || now < self.skills.drops_from.load(Ordering::Relaxed) {
+            return;
+        }
         for member in self.skills.with_past(now) {
             let dropped = self.change_skills(&member, |book| {
                 book.drop_past(now);
                 Ok::<(), SkillError>(())
             });
             if let Err(error) = dropped {
+                let again = now.saturating_add(HOUR_MS);
+                self.skills.drops_from.store(again, Ordering::Relaxed);
                 log::warn!(
                     "[crew] the skills taken out by {member} stay ({})",
                     error.code()
