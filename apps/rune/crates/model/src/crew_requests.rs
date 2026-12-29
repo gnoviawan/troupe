@@ -18,6 +18,10 @@ pub const APPROVE_NOT_ALLOWED: &str = "APPROVE_NOT_ALLOWED";
 /// The host caps edited text at 8 KiB of UTF-8.
 pub const MAX_EDIT_BYTES: usize = 8192;
 
+/// The Always-asks category of a request that has something strange in it. A computer that does not
+/// know it looks for nothing.
+pub const CHECK_FIRST: &str = "check_first";
+
 pub const READ_ONLY_COPY: &str = "This device can't answer. Use one that can approve.";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -273,7 +277,7 @@ pub enum Act {
 /// through a host rule instead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Offer {
-    /// The `allow_once` option and its label ("Send", "Allow").
+    /// The `allow_once` option and its label ("Send", "Send anyway").
     pub allow: Option<(String, &'static str)>,
     /// The `reject_once` option and its label ("Don't send", "Don't allow").
     pub reject: Option<(String, &'static str)>,
@@ -337,7 +341,8 @@ impl ApprovalRequest {
     #[must_use]
     pub fn offer(&self, edit_supported: bool) -> Offer {
         let verb = self.verb();
-        let allow = self.option("allow_once").map(|id| (id, verb.yes()));
+        let yes = if self.looks_wrong() { verb.anyway() } else { verb.yes() };
+        let allow = self.option("allow_once").map(|id| (id, yes));
         let reject = self.option("reject_once").map(|id| (id, verb.no()));
         // Edit gives the member other words, which only makes sense for something with words.
         let worded = matches!(verb, Verb::Send | Verb::Post) || self.drafted().is_some();
@@ -385,8 +390,16 @@ impl ApprovalRequest {
         categories.iter().find(|c| hit(&c.id)).map(|c| c.label.clone())
     }
 
+    /// The label of the mark on the card. None where a finding stands, which says why this asks.
+    #[must_use]
+    pub fn always_mark(&self, categories: &[AlwaysAsk]) -> Option<String> {
+        let found = self.looks_wrong() || self.always_asks_id.as_ref().and_then(Option::as_deref) == Some(CHECK_FIRST);
+        if found { None } else { self.always_asks(categories) }
+    }
+
     /// Whether the "without asking" switch can show: the host supports rules,
-    /// the request names a member and a tool or server, and it is not an Always-asks one.
+    /// the request names a member and a tool or server, nothing in it is strange, and it is not an
+    /// Always-asks one.
     #[must_use]
     pub fn rule_switch(&self, rules: Support, categories: &[AlwaysAsk]) -> bool {
         rules != Support::No
@@ -396,6 +409,7 @@ impl ApprovalRequest {
             && !matches!(self.kind.as_deref(), None | Some("switch_mode"))
             && !(self.mcp_server.is_none() && self.tool_name.as_deref().is_some_and(|t| t.starts_with("mcp__")))
             && self.option("allow_once").is_some()
+            && !self.looks_wrong()
             && self.always_asks(categories).is_none()
     }
 

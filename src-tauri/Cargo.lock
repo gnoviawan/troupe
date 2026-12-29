@@ -9452,6 +9452,7 @@ dependencies = [
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "hmac 0.13.0",
+ "idna",
  "javascriptcore-rs",
  "keyring 3.6.3",
  "lazy_static",

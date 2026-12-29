@@ -331,7 +331,8 @@ pub fn approval_settings_scene(s: &mut State) {
         {"id":"mass_messaging","label":"Messaging more than 10 people at once"},
         {"id":"delete","label":"Deleting email, chats or files"},
         {"id":"public_posting","label":"Posting publicly in a new place"},
-        {"id":"unassigned_app","label":"Using an app the member wasn't given"}
+        {"id":"unassigned_app","label":"Using an app the member wasn't given"},
+        {"id":"check_first","label":"An address, link or amount that is new or looks wrong"}
     ])).expect("scene categories");
     ui.always_support = Support::Yes;
     ui.approvers = ["dina".to_owned()].into();

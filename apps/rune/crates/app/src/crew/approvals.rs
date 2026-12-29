@@ -46,6 +46,8 @@ pub struct CardUi {
     pub edits: BTreeMap<String, TextEdit>,
     /// Phone previews shown past their three lines.
     pub preview_open: BTreeSet<String>,
+    /// Requests that show all that looks wrong in them, past the first three.
+    pub checks_open: BTreeSet<String>,
     /// Requests with an answer on the wire.
     pub busy: BTreeSet<String>,
     /// Prompts of a chat on screen that were answered from the card, until the ledger says so.
@@ -178,6 +180,7 @@ impl State {
                 ui.editing.retain(waits);
                 ui.edits.retain(|id, _| waits(id));
                 ui.preview_open.retain(waits);
+                ui.checks_open.retain(waits);
                 if ui.expanded.as_ref().is_some_and(|id| !waits(id)) {
                     ui.expanded = None;
                 }

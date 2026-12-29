@@ -216,6 +216,8 @@ mod crew_today_tests;
 #[cfg(test)]
 mod crew_approvals_tests;
 #[cfg(test)]
+mod crew_check_tests;
+#[cfg(test)]
 mod crew_intro_tests;
 #[cfg(test)]
 mod crew_members_tests;
@@ -1876,6 +1878,21 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-sent", crew::approval_sent_scene),
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),
+            ("crew-check-account", crew::check_account_scene),
+            ("crew-check-alike", crew::check_alike_scene),
+            ("crew-check-alike-light", crew::check_alike_light_scene),
+            ("crew-check-amount", crew::check_amount_scene),
+            ("crew-check-command", crew::check_command_scene),
+            ("crew-check-edit", crew::check_edit_scene),
+            ("crew-check-group", crew::check_group_scene),
+            ("crew-check-link", crew::check_link_scene),
+            ("crew-check-many", crew::check_many_scene),
+            ("crew-check-many-open", crew::check_many_open_scene),
+            ("crew-check-older-host", crew::check_older_host_scene),
+            ("crew-check-rtl", crew::check_rtl_scene),
+            ("crew-check-several", crew::check_several_scene),
+            ("crew-check-today", crew::check_today_scene),
+            ("code-crew-check", crew::check_code_scene),
             ("crew-welcome", crew::welcome_scene),
             ("crew-welcome-code", crew::welcome_code_scene),
             ("crew-welcome-off", crew::welcome_off_scene),
