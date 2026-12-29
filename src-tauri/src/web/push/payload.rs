@@ -313,7 +313,8 @@ pub fn encode_saying(
     let is_all = whole_title && says.is_none_or(|says| says.is_all);
     if !hide_content && is_all && permission.look_first.is_none() {
         if let Some(token) = mint(true) {
-            let bytes = serde_json::to_vec(&payload(Some(token), true)).map_err(|_| "PUSH_PAYLOAD_ENCODE")?;
+            let bytes = serde_json::to_vec(&payload(Some(token), true))
+                .map_err(|_| "PUSH_PAYLOAD_ENCODE")?;
             if bytes.len() <= MAX_PAYLOAD_BYTES {
                 return Ok(bytes);
             }
