@@ -9,6 +9,7 @@ use crate::crew::remembered::plain;
 
 fn begin(works: &Works, chat: &str, is_turn: bool) -> Option<(u64, Option<Ended>)> {
     let from = CrewNoteFrom {
+        chat_id: Some(chat.to_string()),
         turn_id: Some(format!("turn of {chat}")),
         ..plain(CrewNoteBy::Member, 0)
     };
