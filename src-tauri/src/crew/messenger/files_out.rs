@@ -25,6 +25,7 @@ use crate::crew::model::CrewState;
 use crate::crew::secrets::contains_secret;
 use crate::crew::CrewStore;
 use crate::media_bytes::MediaErrorCode;
+use crate::path_validation::is_on_this_computer;
 
 /// So many files go with one answer.
 pub(super) const MOST: usize = 5;
@@ -178,9 +179,13 @@ pub(super) fn find(home: &Path, address: &str, crew: &CrewState) -> Found {
     let address = address.strip_prefix("file://").unwrap_or(address);
     let decoded = percent_decode_str(address).decode_utf8_lossy();
     let bare = without_line(&decoded);
+    let folders = crew.members.iter().flat_map(|member| &member.folders);
+    let folders = folders.map(|folder| Path::new(&folder.path));
+    let own = std::iter::once(home).chain(folders);
     // As it stands first: a name may have any of these marks in it.
     let paths = [address, &*decoded, bare].map(|path| home.join(path));
-    let Some(path) = paths.iter().find(|path| path.is_file()) else {
+    let is_there = |path: &&PathBuf| is_on_this_computer(path, own.clone()) && path.is_file();
+    let Some(path) = paths.iter().find(is_there) else {
         return Found::Nothing;
     };
     match may_go(home, path, crew) {

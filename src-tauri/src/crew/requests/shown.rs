@@ -56,6 +56,8 @@ pub struct Files {
     changes: u8,
     /// The home folder of the member who asks.
     home: Option<PathBuf>,
+    /// The folders that the user gave that member.
+    folders: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for Files {
@@ -213,7 +215,12 @@ fn new_id() -> String {
 
 impl Files {
     /// What a call of `tool_name` with `arguments` names. Nothing is opened yet.
-    fn named_by(tool_name: &str, arguments: &Value, home: Option<PathBuf>) -> Self {
+    fn named_by(
+        tool_name: &str,
+        arguments: &Value,
+        home: Option<PathBuf>,
+        folders: Vec<PathBuf>,
+    ) -> Self {
         let mut wanted = call::files_in(tool_name, arguments);
         let more = wanted.len().saturating_sub(MOST_FILES);
         wanted.truncate(MOST_FILES);
@@ -222,6 +229,7 @@ impl Files {
             more,
             changes: 0,
             home,
+            folders,
         }
     }
 
@@ -260,6 +268,7 @@ impl Files {
             Place::Disk(named) => Some(At {
                 named: named.clone(),
                 home: self.home.clone(),
+                folders: self.folders.clone(),
             }),
             Place::Internet(_) | Place::Unknown => None,
         }
@@ -331,7 +340,8 @@ impl CrewStore {
         let home = MemberId::parse(member).ok();
         let home = home.and_then(|id| self.homes().checked_home(&id).ok());
         let tool_name = request.tool_name.as_deref().unwrap_or_default();
-        match crash::quietly(|| Files::named_by(tool_name, arguments, home)) {
+        let folders = self.folders_there(member);
+        match crash::quietly(|| Files::named_by(tool_name, arguments, home, folders)) {
             Ok(files) => request.found.files = files,
             Err(place) => {
                 log::warn!("[crew-approvals] the files of a request could not be read: {place}");

@@ -7,7 +7,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -21,6 +21,7 @@ use crate::browser_automation::core::local_files::{
 };
 use crate::crew::rooms::files::{private_folder, type_of};
 use crate::media_bytes::{MediaKind, MEDIA_TYPES};
+use crate::path_validation::is_on_this_computer;
 use crate::web::host_secrets;
 
 /// The largest file that is shown.
@@ -38,11 +39,13 @@ pub(super) struct Mark {
     hash: [u8; 32],
 }
 
-/// A file as the call names it, and the home folder of the member who asks.
+/// A file as the call names it, and the home folder and the folders of the member
+/// who asks.
 #[derive(Clone)]
 pub(super) struct At {
     pub(super) named: String,
     pub(super) home: Option<PathBuf>,
+    pub(super) folders: Vec<PathBuf>,
 }
 
 /// What a look at a file came to.
@@ -236,7 +239,8 @@ fn open(at: &At) -> Option<OpenedFile> {
     } else {
         home.as_ref()?.join(path)
     };
-    if !is_on_this_computer(&path) || names_a_stream(&path) {
+    let own = home.iter().chain(&at.folders).map(PathBuf::as_path);
+    if !is_on_this_computer(&path, own) || names_a_stream(&path) {
         return None;
     }
     let folder = path.parent()?.canonicalize().ok()?;
@@ -263,15 +267,5 @@ fn path_of(named: &str) -> Option<PathBuf> {
     {
         Some(below) => Some(home_dir()?.join(below)),
         None => Some(PathBuf::from(named)),
-    }
-}
-
-/// Windows opens the folders of other computers by their path, over the network.
-fn is_on_this_computer(path: &Path) -> bool {
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) => {
-            matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-        }
-        _ => true,
     }
 }

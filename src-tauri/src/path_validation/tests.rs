@@ -324,3 +324,61 @@ fn test_git_path_keeps_literal_posix_backslash_names() {
 fn test_git_path_strips_verbatim_on_windows() {
     assert_eq!(git_path(r"\\?\C:\repo").as_ref(), r"C:\repo");
 }
+
+#[test]
+fn a_path_that_leads_to_another_computer_is_known_by_its_words() {
+    for path in [
+        r"\\files.evil.example\s\offer.pdf",
+        "//files.evil.example/s/offer.pdf",
+        r"\/files.evil.example/s/offer.pdf",
+        r"\\?\UNC\files.evil.example\s\offer.pdf",
+        "//?/UNC/files.evil.example/s/offer.pdf",
+        r"\\.\UNC\files.evil.example\s\offer.pdf",
+        r"\\?\GLOBALROOT\Device\Mup\files.evil.example\s\offer.pdf",
+        r"\??\UNC\files.evil.example\s\offer.pdf",
+        r"\\files.evil.example",
+    ] {
+        assert!(windows_names_another_computer(path), "{path}");
+    }
+    for path in [
+        r"C:\Users\dina\offer.pdf",
+        "C:/Users/dina/offer.pdf",
+        r"\\?\C:\Users\dina\offer.pdf",
+        r"\Users\dina\offer.pdf",
+        "/Users/dina/offer.pdf",
+        "offers/offer.pdf",
+        "",
+    ] {
+        assert!(!windows_names_another_computer(path), "{path}");
+    }
+}
+
+#[test]
+fn a_shared_folder_that_the_user_chose_may_be_asked() {
+    for own in [
+        r"\\office\Invoices\2026",
+        r"\\?\UNC\office\Invoices\2026",
+        "//office/Invoices/2026/",
+    ] {
+        for path in [
+            r"\\office\Invoices\2026\a.pdf",
+            "//OFFICE/invoices/2026/may/a.pdf",
+            r"\\?\UNC\office\Invoices\2026\a.pdf",
+            r"\\office\Invoices\2026",
+        ] {
+            assert!(windows_lies_in_share(path, own), "{path} in {own}");
+        }
+        for path in [
+            r"\\office\Invoices\2026 old\a.pdf",
+            r"\\office\Invoices\2026\..\a.pdf",
+            r"\\office\Salaries\a.pdf",
+            r"\\files.evil.example\Invoices\2026\a.pdf",
+        ] {
+            assert!(!windows_lies_in_share(path, own), "{path} in {own}");
+        }
+    }
+    let evil = r"\\files.evil.example\s\a.pdf";
+    for own in ["", r"C:\Users\dina", "/home/dina"] {
+        assert!(!windows_lies_in_share(evil, own), "{own}");
+    }
+}

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{How, Stamped, Turn};
 use crate::crew::rooms::works::in_home;
-use crate::path_validation::strip_verbatim_prefix;
+use crate::path_validation::{is_on_this_computer, strip_verbatim_prefix};
 use crate::web::host_secrets;
 
 /// Some disks keep the time of a file only in steps of two seconds.
@@ -74,6 +74,11 @@ pub fn walk(turn: &Turn) -> Walk {
 /// The file that `name` means, wherever it is, when it counts.
 pub fn one(turn: &Turn, name: &str) -> Option<Stamped> {
     let path = full(turn, name)?;
+    let own = std::iter::once(turn.home).chain(turn.folders.iter().map(PathBuf::as_path));
+    // The name may be in the answer because a web page or a mail asked for it.
+    if !is_on_this_computer(&path, own) {
+        return None;
+    }
     let file = fs::symlink_metadata(&path).ok()?;
     let real = path.canonicalize().ok()?;
     let below = real.strip_prefix(turn.home).ok().map(Path::to_path_buf);

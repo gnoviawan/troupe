@@ -43,6 +43,8 @@ use agent_client_protocol::schema::v1::{
     SelectedPermissionOutcome, ToolCallUpdate, ToolKind,
 };
 
+use crate::path_validation::is_on_this_computer;
+
 /// Claude's tool that starts a sub-agent.
 pub(crate) const SUBAGENT_TOOL: &str = "Agent";
 
@@ -477,7 +479,8 @@ fn paths_permitted(root: Option<&Path>, paths: &[&Path]) -> bool {
 }
 
 fn path_permitted(root: &Path, path: &Path) -> bool {
-    if !path.is_absolute() {
+    // The disk is asked before anybody answers, so not about another computer.
+    if !path.is_absolute() || !is_on_this_computer(path, [root]) {
         return false;
     }
     let Some(resolved) = resolve(root, path) else {
