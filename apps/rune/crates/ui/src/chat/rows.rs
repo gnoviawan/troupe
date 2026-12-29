@@ -2,7 +2,6 @@
 
 use model::acp::types::ChatMessage;
 use rune::{El, col, el, row, text};
-use theme::Tokens;
 use theme::icons as i;
 
 use std::rc::Rc;

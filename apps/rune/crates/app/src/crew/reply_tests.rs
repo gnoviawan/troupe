@@ -243,7 +243,7 @@ fn far_down(s: &mut State) {
     }
     if let Some(messages) = s.session.chat.acp.messages.get_mut(CHAT) {
         let Some(replied) = messages.iter().find(|message| message.id == "turn:u3").cloned() else { return };
-        let mut again = json!(&*replied);
+        let mut again = json!(replied);
         for n in 0..12 {
             let row = json!({"id": format!("b{n}"), "role": "agent", "blocks": [{"type": "text", "text": long}], "streaming": false, "timestamp": again["timestamp"]});
             messages.push(serde_json::from_value(row).expect("a message"));
