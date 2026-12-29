@@ -164,6 +164,19 @@ async function hasLine(id) {
   return said[0]
 }
 
+/** Requires that the card of `id` says that a mail goes out, who gets it and what it says. */
+async function isMail(id, to, what) {
+  await poll('Send', { key: SEND + id, contains: 'Send' }, 5_000)
+  const uses = { key: `crew-approval-uses-${id}`, contains: '"Send email" in Mail' }
+  await poll('the app', uses, 5_000)
+  await pollWithin('who gets it', { key: `crew-approval-facts-${id}` }, { text: to }, 5_000)
+  const letter = {
+    key: `crew-approval-preview-${id}`,
+    contains: `please send us ${what} for Friday`
+  }
+  await poll('the letter', letter, 5_000)
+}
+
 async function hasNoLine(id) {
   // The card and its lines come in one answer of the server. The wait is for one that would not.
   await sleep(1_000)
@@ -266,6 +279,7 @@ async function almostTheSame() {
     await sendComposer(await waitForComposerReady(), 'And order 4 kg of decaf from them too')
     const id = await card()
     const said = await hasLine(id)
+    await isMail(id, ALMOST, '4 kg of decaf')
     await stillSent('mail', 1)
     return `${said} ${await bothWidths('almost-the-same', id)}`
   })
@@ -566,6 +580,8 @@ async function anotherAi() {
     const id = await card()
     const said = await hasLine(id)
     const shots = await bothWidths('second-ai', id)
+    // It asks in another shape, and the card says the same.
+    await isMail(id, ALMOST, '6 kg of Gayo')
     await refuse(id)
     await stillSent('mail', before)
     return `${said} ${shots}`
