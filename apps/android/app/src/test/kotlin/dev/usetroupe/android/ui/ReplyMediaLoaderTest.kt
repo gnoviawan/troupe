@@ -2,15 +2,28 @@ package dev.usetroupe.android.ui
 
 import android.graphics.Bitmap
 import dev.usetroupe.android.fakes.FakeMediaHost
+import dev.usetroupe.android.fakes.FakeSessions
+import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
 import dev.usetroupe.android.feature.chat.transcript.media.PlayState
+import dev.usetroupe.android.feature.chat.transcript.media.mediaFailureText
+import dev.usetroupe.android.feature.hosts.ReconnectEscalation
+import dev.usetroupe.android.session.LinkState
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -24,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
@@ -132,6 +146,130 @@ class ReplyMediaLoaderTest {
         val states = untilShown(works = false) { if (it is MediaImageState.Failed) host.away = false }
         assertEquals(MediaImageState.Failed(MediaFailure.NoAnswer), states.first())
         assertEquals(40 to 40, size(states.last()))
+    }
+
+    /** A computer whose link is [link], over the folder every loader of the app shares. */
+    private fun sessions(link: LinkState) = FakeSessions(FakeWorkspace().apply { media = host.api }, link)
+
+    /** No earlier run of the tests has it. */
+    private fun fresh() = ComputerFile(Fixtures.HOST_A, "/work/alpha/${System.nanoTime()}.png")
+
+    private fun words(state: MediaImageState) = mediaFailureText("Sales", (state as MediaImageState.Failed).why)
+
+    @Test
+    fun `while the computer is away the copy on the phone shows and nothing is asked`() = runTest {
+        val chart = fresh()
+        host.files[chart.path] = png(40, 20)
+        replyMediaLoader(sessions(LinkState.Connected(write = true))).follow(chart.address, 1024, works = false).toList()
+        val before = host.asked.size
+
+        val away = sessions(LinkState.Reconnecting(1))
+        val asked = mutableListOf<Int>()
+        val states = replyMediaLoader(away).follow(chart.address, 1024, works = false).onEach {
+            asked += host.asked.size
+            host.files[chart.path] = png(80, 20)
+            away.setLink(LinkState.Connected(write = true))
+        }.toList()
+
+        assertEquals("compared when the computer is back", listOf(40 to 20, 80 to 20), states.map(::size))
+        assertEquals(before, asked.first())
+    }
+
+    @Test
+    fun `without a copy the reason is said after the grace and the picture comes with the connection`() = runTest {
+        val chart = fresh()
+        host.files[chart.path] = png(40, 20)
+        val away = sessions(LinkState.Reconnecting(1))
+        var saidAt = 0L
+        val states = replyMediaLoader(away).follow(chart.address, 1024, works = false).onEach {
+            if (it !is MediaImageState.Failed) return@onEach
+            saidAt = testScheduler.currentTime
+            assertEquals("nothing is asked", 0, host.asked.size)
+            away.setLink(LinkState.Connected(write = true))
+        }.toList()
+
+        assertEquals("Sales shows here once this computer is connected", words(states.first()))
+        assertTrue("said at $saidAt", saidAt >= ReconnectEscalation.SAID_AFTER_MS)
+        assertEquals(1, states.count { it is MediaImageState.Failed })
+        assertEquals(40 to 20, size(states.last()))
+    }
+
+    private fun linked(link: Flow<Reach>) =
+        ReplyMediaLoader(ComputerFiles(File(disk.root, "media"), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, reach = { link })
+
+    @Test
+    fun `a connection that is made again at once is not called away`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        val link = MutableStateFlow(Reach.Quiet)
+        launch {
+            delay(900)
+            link.value = Reach.Here
+        }
+        val states = linked(link).follow(sales.address, 1024, works = false).toList()
+        assertTrue("$states", states.none { it is MediaImageState.Failed })
+        assertEquals(40 to 20, size(states.last()))
+    }
+
+    @Test
+    fun `a connection that goes in the middle of a read is said, and the answer is used`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        val answers = CompletableDeferred<Unit>().also { host.answers = it }
+        val link = MutableStateFlow(Reach.Here)
+        launch(Dispatchers.IO) {
+            while (host.asked.isEmpty()) delay(5)
+            link.value = Reach.Away
+        }
+        val states = linked(link).follow(sales.address, 1024, works = false).onEach {
+            if (it !is MediaImageState.Failed) return@onEach
+            link.value = Reach.Here
+            answers.complete(Unit)
+        }.toList()
+        assertEquals(MediaImageState.Failed(MediaFailure.Away), states.first())
+        assertEquals(40 to 20, size(states.last()))
+    }
+
+    @Test
+    fun `a video of a computer that is away says so and plays when it is back`() = runTest {
+        val run = ComputerFile("host-a", "/work/alpha/run.mp4")
+        host.files[run.path] = ByteArray(1_000)
+        val link = MutableStateFlow(Reach.Away)
+        val away = linked(link)
+        assertEquals(MediaFailure.Away, away.videoInfo(run.address)?.failure)
+        assertEquals(0, host.asked.size)
+
+        val steps = away.play(run.address).onEach { if (it is PlayState.Failed) link.value = Reach.Here }.toList()
+        assertTrue(PlayState.Failed(MediaFailure.Away) in steps)
+        assertEquals(1_000L, File((steps.last() as PlayState.Ready).source).length())
+
+        link.value = Reach.Away
+        val asked = host.asked.size
+        assertTrue(away.play(run.address).toList().last() is PlayState.Ready)
+        assertEquals("the copy plays", asked, host.asked.size)
+    }
+
+    @Test
+    fun `a file that stays locked is left alone after three tries`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        host.locked = sales.path
+        val states = loader.follow(sales.address, 1024, works = true).toList()
+        assertEquals(3, host.asked.size)
+        assertEquals("Sales couldn't be read", words(states.last()))
+        host.locked = null
+        assertEquals("looked at anew", 40 to 20, size(loader.follow(sales.address, 1024, works = false).toList().last()))
+    }
+
+    @Test
+    fun `the copy on the phone shows while the file is written again`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        untilShown(works = false)
+        host.locked = sales.path
+        val next = linked(MutableStateFlow(Reach.Here))
+        assertEquals(40, next.image(sales.address, 512)?.width)
+        val states = next.follow(sales.address, 1024, works = false).onEach {
+            host.files[sales.path] = png(80, 20)
+            host.locked = null
+        }.toList()
+        assertEquals(listOf(40 to 20, 80 to 20), states.map(::size))
     }
 
     @Test

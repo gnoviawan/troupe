@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -135,16 +137,17 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
 @Composable
 private fun LoneImage(item: ReplyMediaItem, onOpen: () -> Unit) {
     val state = rememberMediaImage(item.url, TILE_IMAGE_PX)
+    val failed = state is MediaImageState.Failed && !state.isAway
     val aspect = when (state) {
-        is MediaImageState.Failed -> null
+        is MediaImageState.Failed -> if (failed) null else LocalMediaLoader.current.ratio(item.url)?.let(::keptAspect)
         is MediaImageState.Ready -> singleImageAspect(state.bitmap.width, state.bitmap.height)
         is MediaImageState.Loading -> state.ratio?.let(::keptAspect)
     }
     val room = remember { PictureRoom() }
     val density = LocalDensity.current
-    room.take(aspect, reason = state is MediaImageState.Failed, unknown = with(density) { UnknownHeight.roundToPx() }, LocalTranscriptPlace.current)
+    room.take(aspect, reason = failed, unknown = with(density) { UnknownHeight.roundToPx() }, LocalTranscriptPlace.current)
     Box(Modifier.fillMaxWidth().then(room.placed).heightIn(min = with(density) { room.least.toDp() })) {
-        if (state is MediaImageState.Failed) {
+        if (state is MediaImageState.Failed && failed) {
             MediaFailedChip(item.name, state.why)
         } else {
             val size = if (aspect == null) Modifier.height(UnknownHeight) else Modifier.aspectRatio(aspect)
@@ -156,12 +159,27 @@ private fun LoneImage(item: ReplyMediaItem, onOpen: () -> Unit) {
 private const val CHIP_NAME = 48
 private const val TIGHT_CHIP_NAME = 16
 
-/** Why [name] is not shown. The reason ends the sentence, so a long name is cut and the lines are not, [tight] where few fit. */
+/** The reason ends the sentence, so a long [name] is cut to [room] letters and the lines are not. */
+private fun shortReason(name: String, why: MediaFailure, plays: Boolean, room: Int): String =
+    mediaFailureText(if (name.length <= room) name else name.take(room - 1).trimEnd() + "…", why, plays)
+
+/** Why [name] is not shown, where no tile stands for it. */
 @Composable
-internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false, tight: Boolean = false) {
-    val room = if (tight) TIGHT_CHIP_NAME else CHIP_NAME
-    val short = if (name.length <= room) name else name.take(room - 1).trimEnd() + "…"
-    MediaAltChip(mediaFailureText(short, why, plays), modifier, description = mediaFailureText(name, why, plays), maxLines = Int.MAX_VALUE)
+internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false) {
+    MediaAltChip(shortReason(name, why, plays, CHIP_NAME), modifier, description = mediaFailureText(name, why, plays), maxLines = Int.MAX_VALUE)
+}
+
+/** Why [name] is not shown, inside its tile: that is the frame, and it says the reason to TalkBack. */
+@Composable
+internal fun MediaFailedWords(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false, small: Boolean = false) {
+    val tight = small || LocalDensity.current.fontScale > 1.3f
+    Text(
+        shortReason(name, why, plays, if (tight) TIGHT_CHIP_NAME else CHIP_NAME),
+        style = TroupeTheme.typography.caption,
+        color = TroupeTheme.colors.mutedForeground,
+        textAlign = TextAlign.Center,
+        modifier = modifier.clearAndSetSemantics {}.padding(8.dp).widthIn(max = 256.dp),
+    )
 }
 
 /** A crop-filled tile on `muted`: a picture glyph until the pixels arrive, the reason when they never do. */
@@ -179,7 +197,7 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
         when (state) {
             is MediaImageState.Ready -> Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             is MediaImageState.Loading -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
-            is MediaImageState.Failed -> MediaFailedChip(item.name, state.why, Modifier.clearAndSetSemantics {}.padding(8.dp), tight = small || LocalDensity.current.fontScale > 1.3f)
+            is MediaImageState.Failed -> MediaFailedWords(item.name, state.why, small = small)
         }
         if (more > 0) {
             Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
@@ -197,7 +215,9 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
 private fun VideoTile(item: ReplyMediaItem, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val info = rememberVideoInfo(item.url)
-    info?.failure?.let { return MediaFailedChip(item.name, it, plays = true) }
+    val failure = info?.failure
+    val away = failure == MediaFailure.Away
+    if (failure != null && !away) return MediaFailedChip(item.name, failure, plays = true)
     val duration = info?.durationMs?.let(::formatDuration) ?: info?.sizeBytes?.let(::formatFileSize)
     val label = item.alt.ifEmpty { "video" }
     Box(
@@ -207,10 +227,14 @@ private fun VideoTile(item: ReplyMediaItem, onClick: () -> Unit) {
             .clip(MediaShape)
             .background(colors.muted)
             .clickable(role = Role.Button, onClickLabel = "Open video", onClick = onClick)
-            .semantics { contentDescription = listOfNotNull("Video: $label", duration).joinToString(", ") },
+            .semantics { contentDescription = if (away) mediaFailureText(item.name, MediaFailure.Away, plays = true) else listOfNotNull("Video: $label", duration).joinToString(", ") },
     ) {
         info?.poster?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        PlayDisc(Modifier.align(Alignment.Center))
+        if (away) {
+            MediaFailedWords(item.name, MediaFailure.Away, Modifier.align(Alignment.Center), plays = true)
+        } else {
+            PlayDisc(Modifier.align(Alignment.Center))
+        }
         if (duration != null) {
             Text(
                 duration,
@@ -589,7 +613,7 @@ internal fun CellPictures(items: List<ReplyMediaItem>, onOpen: (ReplyMediaItem) 
                     contentAlignment = Alignment.Center,
                 ) { PlayGlyph(18.dp, TroupeTheme.colors.foreground) }
                 else -> when (val state = rememberMediaImage(item.url, CELL_IMAGE_PX)) {
-                    is MediaImageState.Failed -> MediaFailedChip(item.name, state.why)
+                    is MediaImageState.Failed -> if (state.isAway) ImageTile(item, state, tile, small = true) { onOpen(item) } else MediaFailedChip(item.name, state.why)
                     else -> ImageTile(item, state, tile) { onOpen(item) }
                 }
             }
