@@ -351,7 +351,7 @@ crew-member-limit-wait
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
-crew-member-went-over
+crew-member-went-over 1440x900 390x844 320x640
 crew-member-window-buttons 1440x900 390x844 1024x768
 crew-member-working
 crew-members

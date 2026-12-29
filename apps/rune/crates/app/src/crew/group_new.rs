@@ -67,7 +67,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                         .pb(16.0)
                         .child(note)
                         .children(body)
-                        .child(row().w_full().gap(8.0).justify_end().child(cancel).child(create)),
+                        .child(row().key("crew-group-form-foot").w_full().gap(8.0).justify_end().child(cancel).child(create)),
                 )
                 .on_close(|s: &mut State| leave(s, &FORM))
                 .build(t, window, layer);
