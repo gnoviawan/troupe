@@ -5,7 +5,7 @@ use model::crew::{CrewPage, WorkspaceMode};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::PhoneList;
-use super::about_state::AboutTab;
+use crate::crew::about_state::AboutTab;
 use crate::chat_route::Arrival;
 use crate::tests::{present, runtime_with, showing_alpha, tap};
 use crate::{State, crew};
