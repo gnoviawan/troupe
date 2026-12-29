@@ -523,6 +523,24 @@ fn an_offer_is_kept_as_the_person_changed_it() {
 }
 
 #[test]
+fn an_offer_that_waits_stays_however_many_come_after_it() {
+    let mut book = Book::new(1);
+    let offers = |book: &mut Book, name: &str| {
+        let mut own = draft(None, &["One"], CrewPlace::Personal);
+        own.text.name = name.to_string();
+        let why = CrewSkillWhy::OwnIdea;
+        book.offer(own, why, Vec::new()).unwrap()
+    };
+    let waits = offers(&mut book, "Friday invoices");
+    for n in 0..60 {
+        let closed = offers(&mut book, &format!("Work {n}"));
+        book.answer(&closed, false, None, by_user()).unwrap();
+        book.prune(now_ms());
+    }
+    assert_eq!((book.offers.len(), &book.offers[0].id), (50, &waits));
+}
+
+#[test]
 fn an_offer_goes_when_its_skill_changes() {
     let ana = ana();
     let id = ana.is_taught("One");

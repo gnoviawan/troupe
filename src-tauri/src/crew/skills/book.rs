@@ -15,6 +15,8 @@ use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
 use crate::crew::CrewState;
 
+/// To be raised also when `CrewPlace` or `CrewNoteBy` gets a word: an older
+/// Troupe cannot read a new one, and would take the record for a broken one.
 pub(super) const VERSION: u32 = 1;
 /// The skills one member can have, and how many of them can be on.
 pub const MAX_SKILLS: usize = 60;
@@ -416,7 +418,13 @@ impl Book {
         self.offers
             .retain(|offer| offer.closed_at.is_none_or(is_told));
         self.taken_back.retain(|taken| is_told(taken.at));
-        keep_newest(&mut self.offers, MAX_OFFERS);
+        // One that waits still wants its answer.
+        let mut too_many = self.offers.len().saturating_sub(MAX_OFFERS);
+        self.offers.retain(|offer| {
+            let goes = too_many > 0 && offer.state != CrewSkillOfferState::Open;
+            too_many -= usize::from(goes);
+            !goes
+        });
         keep_newest(&mut self.changes, MAX_CHANGES);
         keep_newest(&mut self.last_uses, MAX_LAST_USES);
         let older = self.changes.len().saturating_sub(MAX_CHANGES_WITH_WORDS);
