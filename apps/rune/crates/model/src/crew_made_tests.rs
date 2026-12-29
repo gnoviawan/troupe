@@ -3,7 +3,7 @@ use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems, CrewMadeState};
 
 use super::{
     Made, More, Press, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, other_items, press, press_words, shown_as,
-    source, title, words,
+    source, title, too_big, words,
 };
 use crate::crew_viewer::Shown;
 
@@ -239,6 +239,25 @@ fn the_button_does_what_this_device_can_do() {
         let file = file(fields);
         assert_eq!((press(&file, true), press(&file, false)), (there, far), "case {n}");
     }
+}
+
+#[test]
+fn a_file_that_can_t_come_here_says_where_it_is() {
+    let big = |fields: Value| {
+        let mut file = file(fields);
+        file.size = 200 * 1024 * 1024;
+        file
+    };
+    let past = Who { past: true, ..BIMA };
+    let says = |fields: Value, who, short| too_big(&big(fields), who, short).expect("words");
+    assert_eq!(says(json!({}), BIMA, false), "This file is too big to bring here. It is in Bima's folder on your computer.");
+    assert_eq!(says(json!({"state": "changed"}), BIMA, true), "Too big to bring here. It is in Bima's folder.");
+    assert_eq!(says(json!({}), past, true), "Too big to bring here. It is in Bima's old folder.");
+    assert_eq!(says(json!({"elsewhere": true}), BIMA, true), "Too big to bring here. It is on your computer.");
+    for fields in [json!({"state": "gone"}), json!({"fits": false}), json!({"kind": "folder"}), json!({"kind": "program"})] {
+        assert_eq!(too_big(&big(fields), BIMA, false), None);
+    }
+    assert_eq!(too_big(&file(json!({})), BIMA, false), None);
 }
 
 #[test]

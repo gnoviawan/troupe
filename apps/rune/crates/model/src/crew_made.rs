@@ -339,6 +339,23 @@ pub fn words(row: &Row, who: Who<'_>, narrow: bool) -> Option<String> {
     Some(parts.join(" \u{b7} "))
 }
 
+/// What stands there instead on a device that has no button for the file, because the computer hands
+/// out none so large. `short` on a phone, where both have two lines.
+#[must_use]
+pub fn too_big(file: &CrewMadeFile, who: Who<'_>, short: bool) -> Option<String> {
+    let is_file = file.fits && !matches!(file.kind, Kind::Program | Kind::Folder | Kind::List);
+    if !is_file || file.size <= BRINGS || !matches!(file.state, Is::Here | Is::Changed) {
+        return None;
+    }
+    let folder = format!("in {}'s {}", who.maker, if who.past { "old folder" } else { "folder" });
+    Some(match (short, file.elsewhere) {
+        (false, false) => format!("This file is too big to bring here. It is {folder} on your computer."),
+        (false, true) => "This file is too big to bring here. It is on your computer.".to_owned(),
+        (true, false) => format!("Too big to bring here. It is {folder}."),
+        (true, true) => "Too big to bring here. It is on your computer.".to_owned(),
+    })
+}
+
 /// What the button of a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {

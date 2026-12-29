@@ -57,7 +57,9 @@ impl<'a> Under<'a> {
         let past = s.crew.loaded && !s.crew.members.iter().any(|member| member.id == file.member_id);
         let other = self.member.is_some_and(|member| member != file.member_id);
         let changer = file.changed_by.as_deref().and_then(|id| s.crew.members.iter().find(|member| member.id == id));
-        made::words(row, Who { maker: &maker, other, past, changer: changer.map(|member| member.name.as_str()) }, narrow)
+        let who = Who { maker: &maker, other, past, changer: changer.map(|member| member.name.as_str()) };
+        let too_big = if folder_actions_offered(s) { None } else { made::too_big(file, who, self.look.phone) };
+        too_big.or_else(|| made::words(row, who, narrow))
     }
 }
 

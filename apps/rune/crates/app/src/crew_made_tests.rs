@@ -237,6 +237,20 @@ fn a_program_is_only_kept_on_every_device_and_the_viewer_offers_the_same() {
 }
 
 #[test]
+fn a_file_that_is_too_big_to_come_says_where_it_is_and_its_row_grows_no_line() {
+    let big = json!({"name": "Shop.mp4", "kind": "video", "size": 200 * 1024 * 1024});
+    let long = "This file is too big to bring here. It is in Bima's folder on your computer.";
+    for (size, words) in [(DESKTOP, long), (PHONE, "Too big to bring here. It is in Bima's folder."), (SMALL_PHONE, "Too big to bring here. It is in Bima's folder.")] {
+        let rt = row_of(&big, false, size);
+        assert!(says(&rt, words) && !present(&rt, OPEN), "at {size:?}");
+        assert!((rect(&rt, ROW)[3] - 64.0).abs() < 0.5, "at {size:?}");
+        assert!(present(&rt, MORE), "its maker can still be asked at {size:?}");
+    }
+    let here = row_of(&big, true, DESKTOP);
+    assert!(!says(&here, long) && says(&here, "Show in folder"));
+}
+
+#[test]
 fn a_kind_the_viewer_keeps_from_the_computers_apps_is_kept_from_them_in_its_row() {
     for (name, kind, button) in [("Prices.xlsm", "table", "Save a copy"), ("Prices.xlsx", "table", "Open"), ("Book.epub", "document", "Open")] {
         assert!(says(&row_of(&json!({"name": name, "kind": kind}), true, DESKTOP), button), "{kind}: {button}");
