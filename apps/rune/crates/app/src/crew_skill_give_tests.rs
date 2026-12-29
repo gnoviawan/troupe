@@ -163,6 +163,38 @@ fn who_has_it_switched_off_is_told_as_such() {
     assert!(says(&rt, "Has it too") && says(&rt, "Has it, switched off"));
 }
 
+/// Leo is let go: the host says so in the answer, or the crew does before it.
+#[test]
+fn one_who_was_let_go_has_no_tick_and_the_page_says_so() {
+    let let_go = |s: &mut State| {
+        s.crew.members.retain(|m| m.id != "leo");
+        s.skill_giving_tick();
+    };
+    for is_known in [false, true] {
+        let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+        update(&mut rt, |s| s.crew.loaded = true);
+        tap(&mut rt, "crew-skill-give-to-leo");
+        tap(&mut rt, GO);
+        if is_known {
+            update(&mut rt, let_go);
+        }
+        let mut came = gifts(&[("mia", "given"), ("raka", "given")]);
+        came["gifts"].as_array_mut().expect("a list").push(json!({"memberId": "leo", "state": "refused", "reason": "memberIsGone"}));
+        reply(&mut rt, Ok(came));
+        update(&mut rt, let_go);
+        assert!(present(&rt, PAGE) && says(&rt, "One of them isn't in your crew any more."), "known first: {is_known}");
+        assert!(!present(&rt, "crew-skill-give-to-leo") && disabled(&rt, GO), "nobody has a tick that nobody sees");
+    }
+
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    update(&mut rt, |s| {
+        s.crew.loaded = true;
+        s.crew.members.retain(|m| m.id != "mia" && m.id != "raka");
+        s.skill_giving_tick();
+    });
+    assert!(disabled(&rt, GO), "both that had a tick are gone before the press");
+}
+
 #[test]
 fn a_skill_for_one_group_is_not_given_and_the_sheet_says_why() {
     let mut rt = drawn(crew::skill_give_only_in_group_scene, DESKTOP);

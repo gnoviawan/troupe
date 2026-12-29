@@ -35,6 +35,8 @@ pub(super) enum Came {
     Same,
     /// Why they did not get it.
     Not(String),
+    /// They are not in the crew any more, and neither is their row.
+    Gone,
 }
 
 pub(crate) struct Giving {
@@ -109,7 +111,7 @@ fn listed(names: &[String]) -> String {
 fn who_has<'a>(came: impl IntoIterator<Item = (&'a String, &'a Came)>) -> Vec<(String, bool)> {
     let has = came.into_iter().filter_map(|(id, came)| match came {
         Came::Has { on, told: false } => Some((id.clone(), *on)),
-        Came::Has { .. } | Came::Same | Came::Not(_) => None,
+        Came::Has { .. } | Came::Same | Came::Not(_) | Came::Gone => None,
     });
     has.collect()
 }
@@ -148,6 +150,15 @@ impl State {
             _ => *giving = None,
         }
         true
+    }
+
+    /// Drops the ticks and the answers of those who were let go while the page is open.
+    pub(crate) fn skill_giving_tick(&mut self) {
+        let members = &self.crew.members;
+        let Some(giving) = self.crew_ui.skill_work.giving.as_mut().filter(|_| self.crew.loaded) else { return };
+        let is_here = |id: &String| members.iter().any(|m| m.id == *id);
+        giving.picked.retain(is_here);
+        giving.came.retain(|id, _| is_here(id));
     }
 
     /// Gives it to everybody with a tick, or to `one` about whom the person picked.
@@ -200,6 +211,10 @@ impl State {
 
     fn what_came(&mut self, gift: &Gift, came: CrewSkillGift) -> (String, Came) {
         let CrewSkillGift { member_id: member, state, on, change_id, reason, .. } = came;
+        let is_here = self.crew.members.iter().any(|m| m.id == member);
+        if !is_here || reason == Some(CrewSkillRefusal::MemberIsGone) {
+            return (member, Came::Gone);
+        }
         let came = match state {
             CrewSkillGiftState::Given => {
                 let (on, told) = (on.unwrap_or(true), change_id.is_some());
@@ -265,16 +280,20 @@ impl State {
     }
 
     pub(super) fn show_given(&mut self, came: Vec<(String, Came)>) {
+        let is_one_gone = came.iter().any(|(_, came)| *came == Came::Gone);
+        let gone = is_one_gone.then(|| self.skill_refusal("", CrewSkillRefusal::MemberIsGone));
         let Some(giving) = &mut self.crew_ui.skill_work.giving else { return };
-        (giving.busy, giving.sent) = (false, None);
+        (giving.busy, giving.sent, giving.fault) = (false, None, gone);
         for (id, came) in came {
             if !matches!(came, Came::Not(_)) {
                 giving.picked.remove(&id);
             }
-            giving.came.insert(id, came);
+            if came != Came::Gone {
+                giving.came.insert(id, came);
+            }
         }
-        // Somebody still has a question, a reason or a tick.
-        if !giving.picked.is_empty() || giving.came.values().any(|came| !matches!(came, Came::Has { .. })) {
+        // Somebody still has a question, a reason or a tick, or is gone, which no row says.
+        if giving.fault.is_some() || !giving.picked.is_empty() || giving.came.values().any(|came| !matches!(came, Came::Has { .. })) {
             return;
         }
         let have = who_has(&giving.came);
@@ -290,6 +309,7 @@ impl State {
             Came::Has { .. } => None,
             Came::Same => Some(self.skill_refusal(id, CrewSkillRefusal::NameTaken)),
             Came::Not(why) => Some(why.clone()),
+            Came::Gone => Some(self.skill_refusal(id, CrewSkillRefusal::MemberIsGone)),
         });
         let not: Vec<String> = not.collect();
         if !not.is_empty() {
@@ -382,7 +402,7 @@ impl Page<'_> {
         let out = match came {
             Some(Came::Has { on, .. }) => out.child(quiet(t, touch, if *on { "Has it too" } else { "Has it, switched off" }).shrink_by(0.0)),
             Some(Came::Same) => out,
-            Some(Came::Not(_)) | None => {
+            Some(Came::Not(_) | Came::Gone) | None => {
                 let out = out.role("checkbox").label(label).checked(picked).child(checkbox(t, picked, self.giving.busy).a11y_hidden());
                 let id = m.id.clone();
                 let out = if self.giving.busy { out.disabled(true) } else { out.focusable(true).focus_ring(2.0, 2.0, c.focus_ring) };

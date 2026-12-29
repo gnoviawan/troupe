@@ -1535,6 +1535,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.crew_skills_tick();
     state.crew_skill_offers_tick();
     state.skill_sheets_tick();
+    state.skill_giving_tick();
     state.crew_works_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
