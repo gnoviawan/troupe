@@ -63,23 +63,37 @@ pub(super) fn why_asked(s: &State, member: &str, offer: &CrewSkillOffer) -> Vec<
     let full = offer.skill_id.is_none() && follows_enough(s, member);
     let full = full.then(|| format!("{name} follows {MAX_ON} skills already. Switch one off before you keep it."));
     let own = own.then(|| format!("It is {name}'s own idea."));
-    gets_out(s, member, offer).into_iter().chain(own).chain(why).chain(full).collect()
+    counts_where(s, member, offer).into_iter().chain(own).chain(why).chain(full).collect()
 }
 
-/// The words come from a group that keeps to itself, and would count in every chat. A new skill does
-/// not: it stays in its group, as one that was learned there.
-fn gets_out(s: &State, member: &str, offer: &CrewSkillOffer) -> Option<String> {
-    let skill = s.crew_ui.skills.list.skill(member, offer.skill_id.as_deref()?);
+/// The group that keeps to itself which a suggestion comes from, and what a sentence says after it.
+fn kept_to<'a>(s: &'a State, offer: &CrewSkillOffer) -> Option<(&'a str, &'static str)> {
+    let group = offer.from.place.as_ref().and_then(CrewPlace::group).and_then(|id| s.group_named(id));
+    match group.filter(|group| group.told_elsewhere() == Some(false)) {
+        Some(group) => Some((group.name.as_str(), ", which keeps to itself")),
+        None => (offer.why == CrewSkillWhy::PrivateGroup).then_some(("a group that keeps to itself", "")),
+    }
+}
+
+/// The words come from a group that keeps to itself. A new skill stays there, as one that was learned
+/// there, and a change would count in every chat.
+fn counts_where(s: &State, member: &str, offer: &CrewSkillOffer) -> Option<String> {
+    let skill = offer.skill_id.as_deref().and_then(|id| s.crew_ui.skills.list.skill(member, id));
     if skill.is_some_and(|skill| skill.only_in.is_some()) {
         return None;
     }
-    let group = offer.from.place.as_ref().and_then(CrewPlace::group).and_then(|id| s.group_named(id));
-    let group = match group.filter(|group| group.told_elsewhere() == Some(false)) {
-        Some(group) => format!("{}, which keeps to itself", group.name),
-        None if offer.why == CrewSkillWhy::PrivateGroup => "a group that keeps to itself".to_owned(),
-        None => return None,
-    };
-    Some(format!("This comes from {group}. Keep it and {} uses it in every chat.", s.crew_name(member)))
+    let (group, which) = kept_to(s, offer)?;
+    let name = s.crew_name(member);
+    Some(match &offer.skill_id {
+        Some(_) => format!("This comes from {group}{which}. Keep it and {name} uses it in every chat."),
+        None => format!("This comes from {group}{which}. Keep it and {name} uses it only there."),
+    })
+}
+
+/// Where a new skill would count, for its card: "only for Board team". None when that is everywhere.
+pub(super) fn only_there(s: &State, offer: &CrewSkillOffer) -> Option<String> {
+    let (group, _) = kept_to(s, offer).filter(|_| offer.skill_id.is_none())?;
+    Some(format!("only for {group}"))
 }
 
 /// Whether a teammate follows as many skills as is possible at a time.

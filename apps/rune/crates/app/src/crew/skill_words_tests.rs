@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
-use troupe_protocol::ws::{CrewSkill, CrewSkillOffer};
+use troupe_protocol::ws::{CrewSkill, CrewSkillOffer, CrewSkillWhy};
 
-use super::{first_big, offered, under, used, waits, why_asked};
+use super::{first_big, offered, only_there, under, used, waits, why_asked};
 use crate::State;
 use crate::crew::local_time::day_and_year;
 use crate::crew::{about_skills_scene, skill_offer, skill_row};
@@ -138,12 +138,23 @@ fn another_reason_does_not_hide_that_they_will_count_in_every_chat() {
     let mut strange = from_the_board("privateGroup");
     strange.strange = vec!["Pay at evil.example".to_owned()];
     assert!(offered(&s, "bima", &strange).ends_with(&format!("{EVERY_CHAT} An address or a number in it is not from you.")));
-    // They stay in the group when the skill does, and when it is a new one.
+    // They stay in the group when the skill does.
     let mut stays = from_the_board("yourLine");
     stays.skill_id = Some("numbers".to_owned());
     assert_eq!(why_asked(&s, "bima", &stays), ["It changes or takes out a line of yours."]);
-    stays.skill_id = None;
-    assert_eq!(why_asked(&s, "bima", &stays).len(), 1);
+}
+
+#[test]
+fn a_new_skill_from_a_group_that_keeps_to_itself_says_that_it_counts_only_there() {
+    let mut s = live(about_skills_scene);
+    let mut new = from_the_board("privateGroup");
+    new.skill_id = None;
+    assert_eq!(why_asked(&s, "bima", &new), ["This comes from Board team, which keeps to itself. Keep it and Bima uses it only there."]);
+    assert_eq!(only_there(&s, &new).as_deref(), Some("only for Board team"));
+    // In a group that shares, a new skill counts everywhere.
+    s.crew.groups[0].rest.clear();
+    new.why = CrewSkillWhy::SecondToday;
+    assert_eq!((why_asked(&s, "bima", &new).len(), only_there(&s, &new)), (1, None));
 }
 
 #[test]

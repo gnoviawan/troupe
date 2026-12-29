@@ -169,3 +169,14 @@ fn a_kept_one_that_is_off_says_that_too() {
     update(&mut rt, |s| s.crew_skills_watched(&told(true)));
     assert!(says(&rt, "You kept this skill."));
 }
+
+#[test]
+fn a_card_says_that_a_new_skill_counts_only_in_its_group() {
+    let mut s = live(crew::today_skill_offer_scene);
+    let group = s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("Shop team");
+    group.rest.insert("keepsToItself".to_owned(), json!(true));
+    let from = json!({"by": "member", "at": 1, "chatId": "shop-bima", "turnId": "u1", "place": {"kind": "group", "id": "shop-team"}});
+    s.crew_skills_watched(&known(&[], &[], &json!({"offers": [new_offer("offer-2", "u1", &json!({"from": from}))]})));
+    s.crew_skill_offers_tick();
+    assert!(says(&runtime_with(s, DESKTOP), "When the month ends and the invoices go out · only for Shop team"));
+}
