@@ -268,7 +268,7 @@ fn a_computer_that_did_not_understand_is_told_from_one_that_changed() {
     pick(&mut rt, SIZES[0]);
     // It opens the chat there is, as it always did.
     answer(&mut rt, Ok(json!({"memberId": "mia", "chatId": FROM})));
-    assert!(tells(&rt, "Your computer has an older Troupe."));
+    assert!(tells(&rt, "Your computer has an older Troupe. Update it, and Mia can go on with another AI here."));
     assert!(present(&rt, PICK) && sent(&rt).is_empty());
     assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
 }
@@ -366,6 +366,63 @@ fn undo_gives_back_what_they_thought_with() {
     let saved = calls(&rt.state, WsRequestType::CrewMemberUpsert);
     assert_eq!(saved.last().expect("a change").1["member"]["brain"], json!({"agentId": "acp-registry:claude-acp"}));
     assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+    assert!(!says(&rt, "Groups use Claude again."), "it is not saved yet");
+    let mut crew = with_new_chat(&rt.state, TO, AGENT);
+    let members = crew["members"].as_array_mut().expect("members");
+    members.iter_mut().find(|m| m["id"] == "mia").expect("Mia")["brain"] = json!({"agentId": "acp-registry:claude-acp"});
+    let call = calls(&rt.state, WsRequestType::CrewMemberUpsert).last().expect("a change").0;
+    update(&mut rt, |s| s.apply(Output::Reply { call, result: Ok(Some(crew)) }));
+    assert!(says(&rt, "Groups use Claude again.") && says(&rt, "Mia's own chat stays with ChatGPT."));
+    assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+}
+
+#[test]
+fn a_reason_goes_with_the_moment_it_was_about() {
+    let why = "Mia is still at work here.";
+    let refused = || {
+        let mut rt = drawn(SIZES[0]);
+        update(&mut rt, |s| s.session.chat.acp.sessions.get_mut(FROM).expect("a chat").active_turn = true);
+        pick(&mut rt, SIZES[0]);
+        answer(&mut rt, Err("CREW_MEMBER_BUSY"));
+        assert!(tells(&rt, why));
+        rt
+    };
+    let mut rt = refused();
+    ends(&mut rt, FROM, "cancelled");
+    assert!(present(&rt, PICK) && !tells(&rt, why), "she is not at work any more");
+    let mut rt = refused();
+    update(&mut rt, |s| {
+        let said = s.session.chat.acp.messages.get_mut(FROM).expect("a talk");
+        let mut later = said.last().expect("a message").clone();
+        later.id = "turn:later".into();
+        said.push(later);
+    });
+    assert!(present(&rt, PICK) && !tells(&rt, why), "that was another message");
+}
+
+/// Brain has no message in front of the person, and one that they stopped is over.
+#[test]
+fn a_press_in_brain_and_one_after_a_stop_send_no_message() {
+    for (in_notice, stopped) in [(false, false), (true, true), (true, false)] {
+        let mut rt = drawn(SIZES[0]);
+        update(&mut rt, |s| {
+            let acp = &mut s.session.chat.acp;
+            acp.messages.get_mut(FROM).expect("a talk").last_mut().expect("a message").id = "turn:last".into();
+            let session = acp.sessions.get_mut(FROM).expect("a chat");
+            session.last_error = None;
+            session.active_turn = stopped;
+        });
+        if stopped {
+            let over = json!({"_onPromptComplete": [{"agentId": "other", "sessionId": FROM, "turnId": "last", "stopReason": "cancelled"}, null]});
+            update(&mut rt, |s| s.acp_step(serde_json::from_value(over).expect("an event")));
+            settle(&mut rt);
+        }
+        update(&mut rt, |s| s.go_on_with(FROM, AGENT, in_notice));
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, went(true));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(sent(&rt).len(), usize::from(in_notice && !stopped));
+    }
 }
 
 #[test]
@@ -416,6 +473,7 @@ fn brain_offers_the_same_for_the_own_chat() {
         let asked = calls(&rt.state, OPEN);
         assert_eq!(asked.last().expect("a request").1, json!({"memberId": "mia", "goOn": {"agentId": "assistant", "insteadOf": FROM}}));
         assert!(disabled(&rt, "crew-brain-go-on"));
+        assert!(says(&rt, "Mia goes on with Assistant in a moment…") && !tells(&rt, "own chat stays with"));
         answer(&mut rt, Err("CREW_CHAT_FAILED"));
         assert!(says(&rt, "Mia did not change here"));
         assert!(!disabled(&rt, "crew-brain-go-on"));

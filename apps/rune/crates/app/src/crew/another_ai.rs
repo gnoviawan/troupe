@@ -39,8 +39,6 @@ use crate::sync::{CLOSED, Pending};
 /// The computer goes on with the change by itself, and an AI needs up to a minute to start.
 const MAY_STILL_LAND_S: f64 = 120.0;
 
-const OLDER: &str = "Your computer has an older Troupe. Update it, and they can go on with another AI here.";
-
 /// The computer was asked and has not answered.
 struct Going {
     member: String,
@@ -69,6 +67,14 @@ struct Over {
     again: Option<UserTurn>,
 }
 
+/// Why a chat stayed with its AI, and how the talk stood then. It says nothing of what comes later.
+struct Refused {
+    chat: String,
+    why: String,
+    /// The message that began the last turn, and whether that turn still ran.
+    at: (Option<String>, bool),
+}
+
 /// The way back to what somebody thought with.
 struct Back {
     toast: u64,
@@ -85,9 +91,10 @@ pub(crate) struct OtherAi {
     /// By the chat they go on from.
     going: BTreeMap<String, Going>,
     over: Vec<Over>,
-    /// Why a chat stayed with its AI.
-    refused: Option<(String, String)>,
+    refused: Option<Refused>,
     back: Vec<Back>,
+    /// Whose AI is on its way back, and the AIs they had and have in their chat.
+    undone: Option<(String, String, String)>,
 }
 
 impl OtherAi {
@@ -123,7 +130,14 @@ impl State {
 
     /// Why this chat stayed with its AI after a press.
     pub(crate) fn another_ai_refused(&self, chat: &str) -> Option<&str> {
-        self.crew_ui.other_ai.refused.as_ref().filter(|(of, _)| of == chat).map(|(_, why)| why.as_str())
+        let refused = self.crew_ui.other_ai.refused.as_ref().filter(|refused| refused.chat == chat)?;
+        (refused.at == self.talk_stands_at(chat)).then_some(refused.why.as_str())
+    }
+
+    /// See [`Refused::at`].
+    fn talk_stands_at(&self, chat: &str) -> (Option<String>, bool) {
+        let busy = self.session.chat.acp.sessions.get(chat).is_some_and(|session| session.turn_busy());
+        (self.last_turn(chat).map(|message| message.id.clone()), busy)
     }
 
     /// Whether the person can only read this chat. One that is on its way to another still counts as
@@ -164,7 +178,8 @@ impl State {
         }
         let Some(member) = self.crew.seat(chat).and_then(|seat| seat.member) else { return };
         let (member, brain) = (member.id.clone(), member.rest.get("brain").cloned().unwrap_or(Value::Null));
-        let again = self.last_user_turn(chat).filter(|_| self.is_unanswered(chat));
+        // Brain shows no message, so nobody there asked for one to go out.
+        let again = self.last_user_turn(chat).filter(|_| in_notice && self.is_unanswered(chat));
         let before = self.crew_ui.other_ai.going.remove(chat);
         let going = Going { member, agent: agent.to_owned(), brain, again, in_notice, lost: false, tried: None, unchanged_since: None };
         // What was read at the first press counts: since then the old chat may have been closed.
@@ -182,13 +197,23 @@ impl State {
     }
 
     /// Whether the last words of the person in this chat got no whole answer. None of a turn that the
-    /// computer began: that one goes on by itself.
+    /// computer began: that one goes on by itself. One that the person stopped is over, as far as this
+    /// window saw the stop.
     fn is_unanswered(&self, chat: &str) -> bool {
         let acp = &self.session.chat.acp;
         let Some(session) = acp.sessions.get(chat) else { return false };
         let failed = session.last_error.as_ref().and_then(Option::as_deref).is_some_and(|error| !error.is_empty());
         let mut after = acp.messages.get(chat).into_iter().flatten().rev().take_while(|message| !opens_turn(message));
-        failed || session.turn_busy() || session.status == SessionStatus::Error || after.all(|message| message.role == Role::User)
+        let alone = after.all(|message| message.role == Role::User);
+        failed || session.turn_busy() || session.status == SessionStatus::Error || alone && !self.was_stopped(chat)
+    }
+
+    /// Whether the last turn of this chat ended here because somebody stopped it.
+    fn was_stopped(&self, chat: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        let last = self.last_turn(chat).and_then(|message| model::crew_posts::turn_id(&message.id));
+        let reason = acp.turn_end_notices.get(chat).map(|end| &end["stopReason"]);
+        last.is_some() && last.as_deref() == acp.ended_turn(chat) && reason == Some(&json!("cancelled"))
     }
 
     pub(super) fn crew_go_on_reply(&mut self, from: &str, result: Result<Option<Value>, WsError>) {
@@ -204,7 +229,12 @@ impl State {
                         let is = |field: &str| answer[field].as_bool().unwrap_or(false);
                         self.went_over(from, to, is("changed"), is("stopped"));
                     }
-                    Some(_) => self.stays_with_its_ai(from, OLDER.to_owned()),
+                    Some(_) => {
+                        let member = self.crew_ui.other_ai.going.get(from).map_or("", |going| going.member.as_str());
+                        let name = self.crew_name(member);
+                        let why = format!("Your computer has an older Troupe. Update it, and {name} can go on with another AI here.");
+                        self.stays_with_its_ai(from, why);
+                    }
                     None => self.stays_with_its_ai(from, "Something went wrong. Try again.".to_owned()),
                 }
             }
@@ -240,7 +270,8 @@ impl State {
     fn tell_refused(&mut self, chat: &str, why: String) {
         let Some(going) = self.crew_ui.other_ai.going.get(chat) else { return };
         if going.in_notice {
-            self.crew_ui.other_ai.refused = Some((chat.to_owned(), why));
+            let at = self.talk_stands_at(chat);
+            self.crew_ui.other_ai.refused = Some(Refused { chat: chat.to_owned(), why, at });
         } else {
             let title = format!("{} did not change here", self.crew_name(&going.member));
             self.toast_error(&title, &why);
@@ -279,15 +310,32 @@ impl State {
         self.toasts.dismiss(toast);
         let now = self.crew.members.iter().find(|m| m.id == member);
         if now.is_some_and(|m| brain_agent(m) == agent) {
+            let had = brain["agentId"].as_str().unwrap_or_default().to_owned();
+            self.crew_ui.other_ai.undone = Some((member.clone(), had, agent));
             self.set_member_field(&member, "brain", brain);
         } else {
             self.toast_error("Not changed back", "What they think with was changed since.");
         }
     }
 
+    /// What was undone is saved: only what they think with went back, and not the chat that began
+    /// with the other AI.
+    fn tell_undone(&mut self) {
+        let Some((member, had, has)) = self.crew_ui.other_ai.undone.take() else { return };
+        let Some(m) = self.crew.members.iter().find(|m| m.id == member) else { return };
+        if brain_agent(m) == had {
+            let stays = format!("{}'s own chat stays with {}.", m.name, self.ai_name(&has));
+            let title = format!("Groups use {} again.", self.ai_name(&had));
+            self.toasts.push(self.now, ToastKind::Message, title, Some(&stays));
+        } else if self.crew_ui.mutation_pending {
+            self.crew_ui.other_ai.undone = Some((member, had, has));
+        }
+    }
+
     /// The crew as the computer has it now came in. `before` is what stood here. A chat that is not a
     /// teammate's own any more gives way to the one that is, whoever changed it.
     pub(super) fn other_ai_watched(&mut self, before: &[CrewMemberView]) {
+        self.tell_undone();
         let members = &self.crew.members;
         let chat_of = |id: &str| members.iter().find(|m| m.id == id).map(|m| m.chat_id.clone());
         let ui = &mut self.crew_ui.other_ai;
