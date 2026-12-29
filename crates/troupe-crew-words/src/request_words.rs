@@ -4,10 +4,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::crew_activity::act;
-use crate::crew_finding_words::goes_along;
-use crate::crew_offers::{file_work, plain_label, plain_tool, runs_commands};
-use crate::crew_requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState, humanize};
+use crate::finding_words::goes_along;
+use crate::names::{act, file_work, humanize, plain_label, plain_tool, runs_commands};
+use crate::requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState};
 
 /// What the buttons say, and what they allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -739,5 +738,5 @@ pub fn answered_on(device: Option<&str>, name: Option<&str>, this: Option<&str>)
 }
 
 #[cfg(test)]
-#[path = "crew_request_words_tests.rs"]
+#[path = "request_words_tests.rs"]
 mod tests;

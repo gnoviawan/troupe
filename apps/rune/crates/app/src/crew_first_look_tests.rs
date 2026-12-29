@@ -262,13 +262,6 @@ fn a_list_of_apps_that_comes_late_moves_nothing() {
 }
 
 #[test]
-fn all_apps_leaves_the_first_run_for_them() {
-    let mut rt = runtime_with(scene(crew::first_apps_offers_scene), DESKTOP);
-    tap(&mut rt, "crew-apps-all");
-    assert!(!rt.state.onboarding_shown() && rt.state.overlays.is_open(crate::settings_view::APP));
-}
-
-#[test]
 fn the_apps_step_draws_in_every_state() {
     let scenes: [(fn(&mut State), &str); 7] = [
         (crew::first_apps_empty_scene, "crew-apps-add"),

@@ -157,6 +157,7 @@ pub fn app_sign_in_scene(s: &mut State) {
     let states = &mut s.session.chat.acp.mcp_probe_status;
     states.insert("gmail".into(), json!("authRequired"));
     states.insert("sheets".into(), json!("connected"));
+    s.crew_ui.talk.apps.answered("gmail", (now - MINUTE - 20_000) as f64);
 }
 
 /// `--scene crew-member-limit`: Claude's plan is used up, and another account has room.

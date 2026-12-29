@@ -474,9 +474,9 @@ async fn stop_on_the_card_reaches_the_helpers_of_the_jobs_turns() {
 async fn stop_in_the_chat_reaches_the_helpers_of_a_round() {
     let room = Room::begun(1).await;
     let round = room.host.in_round("ana", 1).await;
-    let chat = SessionId(chat_of("ana"));
-    let stop = room.host.acp.cancel_prompt(&agent_of("ana"), chat);
-    stop.await.unwrap();
+    let (agent, chat) = (agent_of("ana"), SessionId(chat_of("ana")));
+    let stop = room.host.acp.cancel_prompt(&agent, chat).await;
+    stop.unwrap();
     let is_over = |job: &Work| job.state == CrewWorkState::Ended;
     room.host.until_job("ana", "the stop", is_over).await;
     let told = || !room.host.acp.stopped_in.lock().is_empty();
@@ -492,10 +492,9 @@ async fn stop_of_an_answer_that_is_of_no_job_leaves_its_helpers() {
     let (turns, _ends) = holds(1);
     host.agent("ana", turns);
     let answer = host.writes("ana").await;
-    let stop = host
-        .acp
-        .cancel_prompt(&agent_of("ana"), SessionId(chat_of("ana")));
-    stop.await.unwrap();
+    let (agent, chat) = (agent_of("ana"), SessionId(chat_of("ana")));
+    let stop = host.acp.cancel_prompt(&agent, chat).await;
+    stop.unwrap();
     let _ = answer.await;
     host.wait("the chat", || host.is_free("ana")).await;
     host.quiet().await;

@@ -28,6 +28,13 @@ pub(super) struct Looks {
     asked: BTreeMap<String, f64>,
 }
 
+impl Looks {
+    /// For a scene: `id` was asked about after its step of the time `at` failed.
+    pub(super) fn answered(&mut self, id: &str, at: f64) {
+        self.asked.insert(id.to_owned(), at);
+    }
+}
+
 /// The app of this computer that a step ran in, by the server it names or by its title: "Gmail ·
 /// Search messages". None when two have the name.
 pub(super) fn app_of<'a>(s: &'a State, tool: &Object) -> Option<&'a Object> {

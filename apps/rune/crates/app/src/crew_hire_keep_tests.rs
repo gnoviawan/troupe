@@ -9,6 +9,7 @@ use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
 use serde_json::json;
 use troupe_protocol::ws::WsWatchName;
 
+use crate::crew::apps::Tab;
 use crate::crew::code_hire::Start;
 use crate::new_chat::QuickView;
 use crate::tests::{present, runtime_with, tap_settled};
@@ -219,6 +220,25 @@ fn another_page_of_crew_leaves_a_filled_hire_waiting() {
     let mut s = empty();
     s.open_crew_page(CrewPage::Today);
     assert!(s.crew_ui.editor.is_none() && !told(&s, KEPT), "nothing was in it");
+}
+
+/// Nobody who hires is sent to the technical settings, and the form waits while they look around.
+#[test]
+fn browse_apps_shows_crews_own_and_the_hire_waits() {
+    // Tall enough for the whole form.
+    for size in [(1440.0, 2400.0), (390.0, 2600.0)] {
+        let mut s = State::default();
+        crew::hire_no_apps_scene(&mut s);
+        let e = s.crew_ui.editor.as_mut().expect("the form");
+        (e.name, e.role) = (TextEdit::new("Sari"), TextEdit::new(ROLE));
+        let mut rt = runtime_with(s, size);
+        settle(&mut rt);
+        tap_settled(&mut rt, "crew-hire-browse-apps");
+        assert!(rt.state.crew_apps_open() && rt.state.crew_apps.tab == Tab::All, "{size:?}");
+        assert!(!rt.state.overlays.is_open(crate::settings_view::APP) && told(&rt.state, KEPT), "{size:?}");
+        rt.state.edit_crew_member(None);
+        assert_eq!(written(&rt.state), Some(("Sari", ROLE, 0)), "{size:?}");
+    }
 }
 
 #[test]

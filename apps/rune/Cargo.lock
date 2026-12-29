@@ -2762,6 +2762,7 @@ dependencies = [
  "serde_json",
  "sha1 0.10.7",
  "sha2",
+ "troupe-crew-words",
  "troupe-editor",
  "troupe-flow",
  "troupe-fuzzy",
@@ -5287,6 +5288,14 @@ dependencies = [
  "rune-gpu",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "troupe-crew-words"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

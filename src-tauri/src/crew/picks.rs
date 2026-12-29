@@ -42,6 +42,7 @@ use crate::acp::codex_agent::CodexLaunchAuth;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::limit_runtime::{release, scrub};
 use crate::acp::manager::{is_unanswered, AppsNow, ConfigOptionValue, NoAskRules};
+use crate::acp::session_payload::SessionControls;
 use crate::acp::worker_chats::Provider;
 use crate::acp::AcpManager;
 use crate::logging::redact_session_id;

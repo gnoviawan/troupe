@@ -284,8 +284,7 @@ pub(super) fn apps(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> 
     } else if acp.mcp_servers.is_empty() {
         vec![
             line("crew-hire-apps-empty").child(quiet("No apps added yet.")).child(
-                button("Browse apps", "crew-hire-browse-apps")
-                    .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE))),
+                button(&s.app_words("Browse apps"), "crew-hire-browse-apps").on_press(State::browse_crew_apps),
             ),
         ]
     } else {

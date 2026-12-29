@@ -1,7 +1,7 @@
 //! The list of AIs that "Pick another AI" opens at its button, or in a sheet on a phone, and the
 //! quiet line where a teammate went on with another one.
 
-use model::acp::older_band::splice_origin;
+use model::acp::splice_origin;
 use rune::{El, col, row, text};
 use serde_json::Value;
 use theme::Tokens;

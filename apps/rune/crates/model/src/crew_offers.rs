@@ -4,8 +4,9 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+pub use troupe_crew_words::names::plain_label;
+use troupe_crew_words::names::{file_work, humanize, plain_tool, runs_commands};
 
-use crate::crew_requests::humanize;
 use crate::crew_rules::Rule;
 
 /// "Should Leo do it without asking from now on?", as the host offers it.
@@ -27,21 +28,6 @@ pub struct RuleOffer {
     pub yeses: usize,
     #[serde(default)]
     pub last_at: i64,
-}
-
-/// The agent's own file tools, and what they do to a file.
-pub(crate) fn file_work(tool: &str) -> Option<&'static str> {
-    match tool {
-        "Read" => Some("reading files"),
-        "Edit" => Some("changing files"),
-        "Write" => Some("writing files"),
-        _ => None,
-    }
-}
-
-/// The tool without its app: "Label mail" of `mcp__gmail__label_mail`.
-pub(crate) fn plain_tool(tool: &str) -> String {
-    humanize(tool.rsplit("__").next().unwrap_or(tool))
 }
 
 fn said(name: Option<&String>) -> Option<&str> {
@@ -99,16 +85,6 @@ impl RuleOffer {
                 && rule.matcher.mcp_server == self.mcp_server
         })
     }
-}
-
-pub(crate) fn runs_commands(tool: &str) -> bool {
-    matches!(tool.to_lowercase().as_str(), "bash" | "shell" | "terminal" | "powershell" | "exec" | "exec_command")
-}
-
-/// "Changing files" for the agent's own `Edit`; every other label as it is.
-#[must_use]
-pub fn plain_label(label: &str) -> String {
-    file_work(label).map_or_else(|| label.to_owned(), humanize)
 }
 
 impl Rule {
