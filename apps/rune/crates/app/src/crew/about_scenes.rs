@@ -39,6 +39,16 @@ fn mia(s: &mut State, tab: AboutTab) {
     s.show_folder(HOME, &files());
 }
 
+/// `--scene crew-let-go-since`: "Let Mia go?" where the record has the day Mia was hired, and Mia is
+/// paused already.
+pub fn let_go_since_scene(s: &mut State) {
+    super::let_go_scene(s);
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.paused = true;
+        mia.rest.insert("createdAt".into(), json!(crate::ids::now_ms() - 20.0 * DAY));
+    }
+}
+
 /// `--scene code-crew-about-from-home`: Mia's page in Code, opened from Crew's page and not from her chat.
 pub fn from_code_home_scene(s: &mut State) {
     super::code_scenes::code_home_scene(s);

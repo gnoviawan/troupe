@@ -387,14 +387,36 @@ fn a_phone_stacks_the_ways_out_of_letting_go() {
 
 /// As the shared question of a phone.
 #[test]
-fn letting_go_on_a_phone_has_two_buttons_of_one_width_and_a_red_one() {
+fn letting_go_on_a_phone_has_two_buttons_of_one_width() {
     let rt = show(crew::let_go_scene, (390.0, 844.0));
     let (cancel, confirm) = (rect(&rt, "crew-let-go-cancel"), rect(&rt, "crew-let-go-confirm"));
     assert!((cancel[2] - confirm[2]).abs() < 1.0 && cancel[1] == confirm[1], "{cancel:?}, {confirm:?}");
     assert!(cancel[0] + cancel[2] <= confirm[0]);
-    let fill = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect("it is drawn").fill;
-    let c = &rt.state.tokens().colors;
-    assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (c.destructive, c.popover));
+}
+
+#[test]
+fn letting_go_stands_on_the_ground_of_crews_other_dialogs_with_their_red() {
+    for (size, high) in [((1440.0, 900.0), 36.0), ((390.0, 844.0), 44.0)] {
+        for scene in [crew::let_go_scene as Scene, crew::let_go_since_scene] {
+            let rt = show(scene, size);
+            let fill = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect("it is drawn").fill;
+            let c = &rt.state.tokens().colors;
+            assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (c.destructive, c.popover), "{size:?}");
+            assert_eq!(rect(&rt, "crew-let-go-confirm")[3], high, "{size:?}");
+        }
+    }
+}
+
+#[test]
+fn letting_go_has_the_job_under_the_question_and_no_day_that_nobody_knows() {
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        let rt = show(crew::let_go_scene, size);
+        assert_eq!(text_of(&rt, "crew-let-go-since").as_deref(), Some("Customer chat"), "{size:?}");
+        let rt = show(crew::let_go_since_scene, size);
+        let since = text_of(&rt, "crew-let-go-since").expect("the line under the question");
+        assert!(since.starts_with("Customer chat · on your crew since "), "{since}");
+        assert!(!present(&rt, "crew-let-go-pause"), "one who is paused needs no other pause");
+    }
 }
 
 /// Mia's Abilities on a host that says this about one thing at a time.

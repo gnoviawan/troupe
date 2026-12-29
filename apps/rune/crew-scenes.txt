@@ -294,6 +294,7 @@ crew-initiative-plan-unknown
 crew-initiative-quiet
 crew-initiative-unasked
 crew-let-go
+crew-let-go-since
 crew-looking-around
 crew-member-arrived
 crew-member-days

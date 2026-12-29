@@ -1696,6 +1696,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
+            ("crew-let-go-since", crew::let_go_since_scene),
             ("crew-about", crew::about_scene),
             ("crew-about-abilities", crew::about_abilities_scene),
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),

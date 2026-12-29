@@ -1,14 +1,17 @@
 //! "Let Mia go?" (mockup 25): what stops, what is kept, and the pause that may be enough.
 
+use model::crew::CrewMemberView;
 use rune::{El, col, icon, row, text};
+use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Dialog, DialogKind};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::super::form_rows::pressed;
 use crate::State;
+use crate::crew::form_rows::pressed;
+use crate::crew::local_time;
 
 /// How many letters of a name half of a phone's row has room for, between "Let" and "go".
 const SHORT_NAME: usize = 10;
@@ -24,12 +27,13 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
         row()
             .w_full()
             .gap(10.0)
-            .items_center()
-            .child(icon(glyph, 14.0).color(t.colors.muted_foreground))
+            .items_start()
+            // Beside the first of two lines.
+            .child(icon(glyph, 14.0).color(t.colors.muted_foreground).mt(if phone { 4.0 } else { 3.0 }).a11y_hidden())
             .child(
                 text(words)
-                    .font(sans(15.0, 400.0, 22.0))
-                    .color(t.colors.foreground)
+                    .font(if phone { sans(15.0, 400.0, 22.0) } else { sans(14.0, 400.0, 20.0) })
+                    .color(t.colors.secondary_foreground)
                     .wrap()
                     .grow(1.0)
                     .min_w(0.0),
@@ -42,7 +46,7 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
             col()
                 .key("crew-let-go-list")
                 .w_full()
-                .gap(8.0)
+                .gap(if phone { 8.0 } else { 12.0 })
                 .children(
                     crate::crew::routine_parts::stops_words(s, id).map(|words| line(&i::CALENDAR_X, words)),
                 )
@@ -62,27 +66,28 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
                     format!("{name}'s folder is archived, not deleted."),
                 )),
         );
-    if let Some(m) = member {
-        let face = crate::crew::member_view::avatar(s, m, 48.0, ui::crew_face::Motion::Ambient);
-        let job = format!("{} · on your crew", m.job);
-        dialog = dialog.description(job.clone());
-        dialog = if phone { dialog.header(phone_header(t, face, name, job)) } else { dialog.title_icon(face) };
-        if !m.paused {
-            dialog = dialog.child(pause_card(t, &m.id, name, phone, locked));
-        }
+    let since = member.map(|m| job_line(m, crate::ids::now_ms() as i64)).unwrap_or_default();
+    let face = member.map(|m| {
+        crate::crew::member_view::avatar(s, m, if phone { 48.0 } else { 40.0 }, ui::crew_face::Motion::Ambient)
+    });
+    dialog = dialog.description(since.clone()).header(header(t, face, name, since, phone));
+    if let Some(m) = member.filter(|m| !m.paused) {
+        dialog = dialog.child(pause_card(t, &m.id, name, phone, locked));
     }
     let cancel = Button::new("Cancel").variant(ButtonVariant::Outline);
     // Half a phone has no room for a long name, which the title says too.
     let go = format!("Let {name} go");
     let short = phone && name.chars().count() > SHORT_NAME;
-    let confirm = Button::new(if short { "Let go".to_owned() } else { go.clone() }).variant(ButtonVariant::Destructive).disabled(locked);
-    // A phone's questions have two buttons of one width, and their own red.
-    let (cancel, confirm) = if phone {
-        let half = |button: Button| button.size(ButtonSize::Touch).build(t).radius(10.0).grow(1.0);
-        (half(cancel), half(confirm.fill(t.colors.destructive).ink(t.colors.primary_foreground)))
-    } else {
-        (cancel.build(t).min_h(44.0), confirm.build(t).min_h(44.0))
+    let confirm = Button::new(if short { "Let go".to_owned() } else { go.clone() })
+        .variant(ButtonVariant::Destructive)
+        .fill(t.colors.destructive)
+        .ink(t.colors.primary_foreground)
+        .disabled(locked);
+    let size = |button: Button| {
+        // A phone's questions have two buttons of one width.
+        if phone { button.size(ButtonSize::Touch).build(t).radius(10.0).grow(1.0) } else { button.size(ButtonSize::Sm).build(t) }
     };
+    let (cancel, confirm) = (size(cancel), size(confirm));
     dialog
         .footer(cancel.key("crew-let-go-cancel").on_press(|s: &mut State| s.crew_ui.let_go = None))
         .footer(
@@ -96,16 +101,35 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
         .build(t, layer);
 }
 
-/// The title and the job as a phone's questions have them. A header of its own also puts the dialog on
-/// their surface.
-fn phone_header(t: &Tokens, face: El, name: &str, job: String) -> El {
-    let title = text(format!("Let {name} go?")).font(sans(17.0, 500.0, 25.5)).color(t.colors.foreground).role("heading");
-    col()
-        .key("header")
-        .w_full()
-        .gap(6.0)
-        .child(row().w_full().gap(8.0).items_center().child(face).child(title.wrap().grow(1.0).min_w(0.0)))
-        .child(text(job).font(sans(15.0, 400.0, 22.5)).color(t.colors.muted_foreground).wrap())
+/// "Inbox · on your crew since 1 Dec", or the half of it that is known.
+fn job_line(m: &CrewMemberView, now: i64) -> String {
+    let hired = m.rest.get("createdAt").and_then(Value::as_f64).filter(|ms| *ms > 0.0);
+    let since = hired.map(|ms| local_time::day_and_year(ms as i64, now)).filter(|day| !day.is_empty());
+    match since {
+        Some(day) if m.job.is_empty() => format!("On your crew since {day}"),
+        Some(day) => format!("{} · on your crew since {day}", m.job),
+        None => m.job.clone(),
+    }
+}
+
+/// The face, the question and under it who this is. A header of its own also puts the dialog on the
+/// surface that Crew's other dialogs have: without one an alert is as dark as the window under it.
+fn header(t: &Tokens, face: Option<El>, name: &str, since: String, phone: bool) -> El {
+    let c = &t.colors;
+    let question = text(format!("Let {name} go?"))
+        .font(if phone { sans(17.0, 500.0, 25.5) } else { sans(14.0, 500.0, 20.0) })
+        .color(c.foreground)
+        .role("heading")
+        .wrap();
+    let under = (!since.is_empty()).then(|| {
+        text(since)
+            .key("crew-let-go-since")
+            .font(if phone { sans(15.0, 400.0, 22.5) } else { sans(12.0, 400.0, 18.0) })
+            .color(c.muted_foreground)
+            .wrap()
+    });
+    let words = col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(question).children(under);
+    row().key("header").w_full().gap(12.0).items_center().children(face).child(words)
 }
 
 /// The pause that may be enough. A phone stacks it: beside a button its words break after each
@@ -149,3 +173,7 @@ fn pause_card(t: &'static Tokens, id: &str, name: &str, phone: bool, locked: boo
     let card = card.key("crew-let-go-pause-card").w_full().gap(12.0).px(14.0).py(12.0).radius(10.0).border(1.0, c.border);
     if phone { card.child(said).child(pause.w_full()) } else { card.child(said.grow(1.0).min_w(0.0)).child(pause.shrink_by(0.0)) }
 }
+
+#[cfg(test)]
+#[path = "about_let_go_tests.rs"]
+mod tests;
