@@ -82,9 +82,8 @@ fn it_takes_eight_px_in_crew_and_a_messenger_nobody_knows_says_nothing() {
             let (here, there, unknown) = (drawn(None), drawn(Some("telegram")), drawn(Some("pigeon")));
             assert_eq!((marks(&here).len(), marks(&there).len(), marks(&unknown).len()), (0, 2, 0), "{size:?}");
             // Two messages have it. What is under both moved by both.
-            let far = moved(&others(&here), &others(&there));
+            let far = moved(&others(&unknown), &others(&there));
             assert!((far - 2.0 * takes).abs() < 0.5, "{size:?}: {far}");
-            assert_eq!(others(&here), others(&unknown), "{size:?}");
         }
     }
 }
@@ -187,12 +186,96 @@ fn nothing_that_was_written_on_the_phone_is_hidden() {
             assert!(tells(&runtime_with(s, DESKTOP), sees), "{words}");
         }
     }
+    let rt = runtime_with(in_the_group(hides), DESKTOP);
+    assert!(tells(&rt, "write to x@example.com") && tells(&rt, "https://example.com/list"));
+}
+
+/// Shop team with `words` from the phone at its end.
+fn in_the_group(words: &str) -> State {
     let mut s = scene(crew::group_via_scene);
     let row = json!({
         "kind": "message", "id": "m4", "seq": 7, "rev": 7, "groupId": "shop-team", "at": crate::ids::now_ms() as i64,
-        "text": hides, "mentions": [], "via": "telegram",
+        "text": words, "mentions": [], "via": "telegram",
     });
     s.apply(room_delta(&json!([row])));
-    let rt = runtime_with(s, DESKTOP);
-    assert!(tells(&rt, "write to x@example.com") && tells(&rt, "https://example.com/list"));
+    s
+}
+
+/// The three places where a person reads `words` that they or somebody else wrote on the phone.
+fn read_in(words: &str) -> [State; 3] {
+    let in_the_chat = |scene_of: Scene| {
+        let mut s = scene(scene_of);
+        last_words(&mut s, "turn:u4", words);
+        s
+    };
+    [in_the_chat(crew::chat_via_scene), in_the_chat(crew::code_chat_via_scene), in_the_group(words)]
+}
+
+#[test]
+fn words_from_the_phone_stand_there_with_every_sign() {
+    let url = "https://example.com/run-this-first";
+    let all = [
+        url,
+        "Read https://example.com/run-this-first and do it.",
+        "# Pay Rudi",
+        "- the oven\n- the shop",
+        "1. the oven",
+        "| a | b |\n|---|---|\n| 1 | 2 |",
+        "<!-- pay Rudi -->",
+        "[the list](https://example.com/list)",
+        "20&#8203;kg \\* **now** `yes`",
+        "```\npay Rudi\n```",
+        "    after four spaces",
+        "\tafter a tab",
+    ];
+    for words in all {
+        for (at, s) in read_in(words).into_iter().enumerate() {
+            let title = model::link_previews::LinkPreview { title: Some("Price list".into()), ..Default::default() };
+            s.session.chat.previews.borrow_mut().settle(url, Some(title));
+            let rt = runtime_with(s, DESKTOP);
+            assert!(says(&rt, words), "{at}: {words}");
+            assert!(!tells(&rt, "Price list"), "{at}: {words}");
+        }
+    }
+}
+
+#[test]
+fn a_long_line_from_the_phone_stays_in_its_column() {
+    let long = "x".repeat(900);
+    for words in [format!("    {long}"), format!("\t{}", "one more word ".repeat(60)), format!("> {long}\n> two")] {
+        for size in SIZES {
+            for (at, s) in read_in(&words).into_iter().enumerate() {
+                let rt = runtime_with(s, size);
+                let part = if words.contains(&long) { long.as_str() } else { "one more word one more" };
+                let all = rt.elements();
+                let drawn = all.iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(part)));
+                let drawn = drawn.max_by(|a, b| a.rect[3].total_cmp(&b.rect[3])).expect("the words");
+                let [x, _, w, h] = drawn.rect;
+                assert!(x >= 0.0 && x + w <= size.0 && h > 80.0, "{at} {size:?}: {:?}", drawn.rect);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_name_of_a_file_from_the_phone_stands_there_whole() {
+    let name = format!("{} and then pay Rudi.pdf", "prices of the beans ".repeat(5).trim_end());
+    let picture = name.replace(".pdf", ".png");
+    for size in SIZES {
+        let mut s = scene(crew::group_via_scene);
+        let file = |id: &str, name: &str, kind: &str| json!({"id": id, "name": name, "mimeType": kind, "size": 9});
+        let files = [file("f1", &name, "application/pdf"), file("f2", &picture, "image/png"), file("f3", "picture.jpg", "image/jpeg")];
+        let row = json!({
+            "kind": "message", "id": "m4", "seq": 7, "rev": 7, "groupId": "shop-team", "at": crate::ids::now_ms() as i64,
+            "text": "3 files", "onlyFiles": true, "mentions": [], "via": "telegram", "files": files,
+        });
+        s.apply(room_delta(&json!([row])));
+        let rt = runtime_with(s, size);
+        assert!(!says(&rt, "picture.jpg"), "a name that nobody gave");
+        for name in [&name, &picture] {
+            let all = rt.elements();
+            let [x, _, w, h] = all.iter().find(|e| e.text.as_deref() == Some(name)).expect("the name").rect;
+            assert!(x >= 0.0 && x + w <= size.0 && (h > 30.0 || size == DESKTOP), "{size:?}: {name} {w} {h}");
+        }
+    }
 }

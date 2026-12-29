@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use model::crew::CrewPage;
 use model::crew_posts::written_as;
+use model::crew_requests::APPROVE_NOT_ALLOWED;
 use model::crew_rooms;
 use model::crew_talks::{Talk, UnseenTalk};
 use rune::{El, Tx};
@@ -29,9 +30,13 @@ const AGAIN: [f64; 3] = [1.0, 5.0, 15.0];
 const LOOKED: f64 = 0.25;
 /// How long a message is not in a talk that is here whole before it is taken for gone, in seconds.
 /// The host can name one a moment before it arrives.
-const GONE: f64 = 2.0;
-/// So much of a message is its beginning, and its end: a line of it.
+const GONE: f64 = 10.0;
+/// The answers to a device that may not say it. It gets the same one each time.
+const REFUSED: [&str; 4] = [APPROVE_NOT_ALLOWED, "forbidden", "REMOTE_POLICY_VIEW_ONLY", "REMOTE_POLICY_OFF"];
+/// So much of a message is its beginning: a line of it.
 const LINE: f32 = 20.0;
+/// And so much its end. Under its last line stand where it came from and what can be done with it.
+const END: f32 = 64.0;
 /// How far a line can stand out of the talk and still be in view.
 const SLACK: f32 = 2.0;
 /// How long a talk is waited for that opens to show them, in seconds.
@@ -49,7 +54,9 @@ enum Look {
     Sent(usize),
     /// It did not get through and goes again then, once a tick has set the time.
     Again(usize, Option<f64>),
-    /// The host has it, or it went too often.
+    /// It went too often. The next press of a person sends it again, and a link that is back.
+    Failed,
+    /// The host has it, or does not take it from this device.
     Over,
 }
 
@@ -102,6 +109,13 @@ struct Unseen {
     messages: Vec<(String, Read)>,
 }
 
+impl Unseen {
+    /// Whether it waits for a sign of a person.
+    fn waits(&self) -> bool {
+        matches!(self.look, Look::Nobody | Look::Failed)
+    }
+}
+
 /// Where a message is.
 enum At {
     /// Whether its beginning is in view, and its end.
@@ -124,15 +138,15 @@ impl Places {
     fn edges(&self, talk: &str, id: &str) -> [bool; 2] {
         let rect = self.messages.get(&(talk.to_owned(), id.to_owned()));
         let Some(([_, top, _, height], [_, y, _, high])) = self.talks.get(talk).zip(rect) else { return [false; 2] };
-        let line = high.min(LINE);
-        [*y, y + high - line].map(|at| at >= top - SLACK && at + line <= top + height + SLACK)
+        let end = high.min(END);
+        [(*y, high.min(LINE)), (y + high - end, end)].map(|(at, high)| at >= top - SLACK && at + high <= top + height + SLACK)
     }
 }
 
 /// The way to the first of them.
 struct Goes {
     talk: Talk,
-    /// It is given up then, unless the talk is on screen. A tick sets the time.
+    /// It is given up then, unless an older page is on its way. A tick sets the time.
     until: Option<f64>,
     /// The talk has it. It is drawn, and then the talk can go there.
     is_here: bool,
@@ -178,16 +192,23 @@ impl Looks {
         }
     }
 
+    /// The link is back after a break.
+    pub fn link_back(&mut self) {
+        for unseen in self.talks.values_mut().filter(|unseen| unseen.look == Look::Failed) {
+            unseen.look = Look::Again(0, None);
+        }
+    }
+
     /// A person did something in this window.
     pub fn person_is_here(&mut self) {
-        for unseen in self.talks.values_mut().filter(|unseen| unseen.look == Look::Nobody) {
+        for unseen in self.talks.values_mut().filter(|unseen| unseen.waits()) {
             unseen.look = Look::Here(None);
         }
     }
 
     /// Whether a sign of a person would change something.
     fn waits(&self) -> bool {
-        self.talks.values().any(|unseen| unseen.look == Look::Nobody)
+        self.talks.values().any(Unseen::waits)
     }
 
     /// The first message of `talk` that nobody saw in this window.
@@ -302,13 +323,16 @@ impl State {
         }
     }
 
-    /// Whether `talk` has no older page that is not here.
+    /// Whether all of `talk` is here: there is no older page, and what the host had written when the
+    /// link came was read over it.
     fn talk_is_whole(&self, talk: &Talk) -> bool {
         match talk {
-            Talk::Group(id) => self.crew_ui.rooms.group(id).is_some_and(|group| group.room.loaded && !group.room.has_more),
+            Talk::Group(id) => self.crew_ui.rooms.group(id).is_some_and(|group| group.fresh && group.room.loaded && !group.room.has_more),
             Talk::Member(_) => self.chat_of_talk(talk).is_some_and(|chat| {
                 let chats = &self.session.chat;
-                chats.loaded.contains(&chat) && !chats.acp.history_cut(&chat) && !chats.acp.loading_older(&chat)
+                let is_cut = chats.acp.history_cut(&chat) || chats.acp.loading_older(&chat);
+                let opens = chats.acp.history_opening(&chat) || self.chat_reopening(&chat);
+                chats.loaded.contains(&chat) && chats.follows.is_read(&chat) && !is_cut && !opens && !chats.held_events.lacks_words(&chat)
             }),
         }
     }
@@ -373,7 +397,16 @@ impl State {
             Talk::Group(id) => self.read_older_messages(id),
             Talk::Member(_) => self.read_older_in(&name),
         };
-        self.crew_ui.rooms.looks.goes = Some(goes);
+        let reads = match &goes.talk {
+            Talk::Group(id) => self.crew_ui.rooms.group(id).is_some_and(|group| group.reading_older()),
+            Talk::Member(_) => self.session.chat.acp.loading_older(&name),
+        };
+        if asked || reads {
+            goes.until = None;
+        }
+        // The talk can still be opening. It does not move under a person long after their press.
+        let waits = now < *goes.until.get_or_insert(now + OPENS);
+        self.crew_ui.rooms.looks.goes = waits.then_some(goes);
         asked
     }
 
@@ -408,7 +441,7 @@ impl State {
                     continue;
                 }
                 Look::Again(tries, at) => (*at.get_or_insert(now + AGAIN[*tries]), *tries + 1),
-                Look::Nobody | Look::Sent(_) | Look::Over => continue,
+                Look::Nobody | Look::Sent(_) | Look::Failed | Look::Over => continue,
             };
             if now < at {
                 wake = earlier(wake, Some(at));
@@ -459,8 +492,12 @@ impl State {
     pub(super) fn talk_seen_answered(&mut self, talk: &Talk, rev: i64, tries: usize, result: &Result<Option<Value>, WsError>) {
         let known = self.crew_ui.rooms.looks.talks.get_mut(talk);
         let Some(unseen) = known.filter(|unseen| unseen.rev == rev && unseen.look == Look::Sent(tries)) else { return };
-        // A device that may only look, or may not approve, is refused each time.
-        unseen.look = if result.is_ok() || tries == AGAIN.len() { Look::Over } else { Look::Again(tries, None) };
+        unseen.look = match result {
+            Err(error) if !REFUSED.contains(&error.code.as_str()) => {
+                if tries == AGAIN.len() { Look::Failed } else { Look::Again(tries, None) }
+            }
+            _ => Look::Over,
+        };
     }
 }
 

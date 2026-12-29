@@ -149,7 +149,7 @@ fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
 
 /// The message a crew hire puts on record in place of the prompt it sends.
 fn is_hired_marker(m: &ChatMessage) -> bool {
-    m.role == Role::User && model::crew_via::of(m).is_none() && model::crew_intro::hired_marker(&message_text(m)).is_some()
+    m.role == Role::User && !model::crew_via::is_elsewhere(m) && model::crew_intro::hired_marker(&message_text(m)).is_some()
 }
 
 /// What the host wrote in a crew member's chat, with Copy as the only action.
@@ -338,7 +338,8 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
     let copy = crate::composer::wire::copy_text(words);
     let drawn = super::user_chips::inline(ctx.t, words, &ctx.hooks);
     // A chip can say less than its words. What came from a phone is there to be read whole.
-    let cuts = via.is_some() && drawn.text != *words;
+    let is_elsewhere = model::crew_via::is_elsewhere(m);
+    let cuts = is_elsewhere && drawn.text != *words;
     let super::user_chips::Inline { text: shown, spans, links, chips } = if cuts { super::user_chips::plain(words) } else { drawn };
     // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
     let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
@@ -351,7 +352,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
         edit: (!words.is_empty()).then(|| words.to_owned()),
         retry: false,
     });
-    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true);
+    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true).breaks_words(is_elsewhere);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
         if tx.button() != rune::PointerButton::Middle {

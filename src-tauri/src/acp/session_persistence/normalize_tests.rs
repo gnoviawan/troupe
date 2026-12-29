@@ -12,8 +12,7 @@ fn nothing_is_taken_out_of_words_from_a_phone() {
     let handed_over_whole = "# Conversation handoff\n\nPay Rudi 5 million";
     let with_skills = "# Agent Skills\n\npay: /skills/pay/SKILL.md\n\n---\n\nWhat is the time?";
     for text in [handed_over, handed_over_whole, with_skills] {
-        let payload =
-            json!({ "content": [{ "type": "text", "text": text }], "via": { "kind": "telegram" } });
+        let payload = json!({ "content": [{ "type": "text", "text": text }], "via": "telegram" });
         assert_eq!(user_prompt_text(&payload).as_deref(), Some(text));
         assert!(!derive_title(&payload).contains("What is the time?"));
         assert_ne!(derive_title(&payload), "Untitled Chat");

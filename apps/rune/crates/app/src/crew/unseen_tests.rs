@@ -177,28 +177,66 @@ fn it_takes_a_window_in_front_and_the_end_of_the_talk() {
     assert_eq!(told(&rt), [in_group(7)]);
 }
 
+/// The host answers each look with `code` until the app gives up.
+fn refuses(rt: &mut Runtime<State>, code: &'static str, now: &mut f64) {
+    for _ in 0..=AGAIN.len() + 1 {
+        update_in_place(rt, |s| answer(s, SEEN, Err((code, "No."))));
+        stands_open(rt, *now);
+        *now += AGAIN[AGAIN.len() - 1] + 1.0;
+        stands_open(rt, *now);
+        *now += 1.0;
+    }
+}
+
+fn link_breaks(rt: &mut Runtime<State>) {
+    update_in_place(rt, |s| {
+        s.apply(Output::Status(Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+        s.apply(Output::Status(Status::Live));
+    });
+}
+
 #[test]
-fn a_look_that_does_not_get_through_goes_again_and_not_for_ever() {
+fn a_look_that_does_not_get_through_goes_again_and_waits_for_the_next_press_or_link() {
     let mut rt = live(crew::group_unread_scene, DESKTOP);
     hears(&mut rt, &[in_group(7)]);
     presses(&mut rt, DESKTOP);
     stands_open(&mut rt, 1.0);
-    let mut now = 2.0;
-    for tries in 1..=AGAIN.len() + 2 {
-        assert_eq!(told(&rt).len(), tries.min(AGAIN.len() + 1));
-        update_in_place(&mut rt, |s| answer(s, SEEN, Err(("APPROVE_NOT_ALLOWED", "This device can't approve."))));
-        stands_open(&mut rt, now);
-        now += AGAIN[AGAIN.len() - 1] + 1.0;
-        stands_open(&mut rt, now);
-        now += 1.0;
-    }
+    let (mut now, all) = (2.0, AGAIN.len() + 1);
+    refuses(&mut rt, "internal", &mut now);
+    assert_eq!(told(&rt).len(), all, "not for ever");
+    presses(&mut rt, DESKTOP);
+    stands_open(&mut rt, now);
+    assert_eq!(told(&rt).len(), all + 1, "a press sends it again");
+    refuses(&mut rt, "internal", &mut now);
+    assert_eq!(told(&rt).len(), 2 * all);
+    link_breaks(&mut rt);
+    stands_open(&mut rt, now);
+    stands_open(&mut rt, now + AGAIN[0]);
+    assert_eq!(told(&rt).len(), 2 * all + 1, "a link that is back as well");
 
     // A new link brings what is on screen anew.
     hears(&mut rt, &[in_group(9)]);
     presses(&mut rt, DESKTOP);
     update_in_place(&mut rt, |s| s.crew_ui.rooms.relink());
-    stands_open(&mut rt, now);
-    assert_eq!(told(&rt).len(), AGAIN.len() + 1);
+    stands_open(&mut rt, now + 10.0);
+    assert_eq!(told(&rt).len(), 2 * all + 1);
+}
+
+#[test]
+fn a_device_that_may_not_say_it_asks_once() {
+    for code in super::REFUSED {
+        let mut rt = live(crew::group_unread_scene, DESKTOP);
+        hears(&mut rt, &[in_group(7)]);
+        presses(&mut rt, DESKTOP);
+        stands_open(&mut rt, 1.0);
+        let mut now = 2.0;
+        refuses(&mut rt, code, &mut now);
+        presses(&mut rt, DESKTOP);
+        link_breaks(&mut rt);
+        stands_open(&mut rt, now);
+        stands_open(&mut rt, now + AGAIN[0]);
+        assert_eq!(told(&rt).len(), 1, "{code}");
+    }
 }
 
 /// Mia's request, which waits only for a look at what stands in `talk`.
@@ -357,13 +395,92 @@ fn read_it_reads_the_older_pages_up_to_the_message() {
 
 #[test]
 fn a_message_that_is_not_there_any_more_holds_nobody_up() {
-    let mut rt = live(crew::group_unread_scene, DESKTOP);
+    let mut rt = group_with(1, 3, 0, DESKTOP);
     hears(&mut rt, &[with(in_group(7), &["m-gone"])]);
     presses(&mut rt, DESKTOP);
     stands_open(&mut rt, 1.0);
     assert!(told(&rt).is_empty(), "it can be on its way");
     stands_open(&mut rt, 1.0 + GONE);
     assert_eq!(told(&rt), [in_group(7)]);
+
+    // More is written while the link is broken.
+    link_breaks(&mut rt);
+    hears(&mut rt, &[with(in_group(8), &["m-4"])]);
+    presses(&mut rt, DESKTOP);
+    stands_open(&mut rt, 20.0);
+    stands_open(&mut rt, 20.0 + GONE);
+    assert_eq!(told(&rt).len(), 1, "the group was not read again");
+    update_in_place(&mut rt, |s| {
+        let state = group_page(s, 1, 3, 0);
+        s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: format!("group:{GROUP}"), state });
+    });
+    stands_open(&mut rt, 40.0);
+    stands_open(&mut rt, 40.0 + GONE);
+    assert_eq!(told(&rt)[1..], [in_group(8)]);
+}
+
+/// The host answers that it follows the chat of Mia, and sends `replayed` events up to 7.
+fn follows_mia(rt: &mut Runtime<State>, replayed: u64) {
+    let reply = json!({"sessionId": "crew-mia", "replayed": replayed, "logEpoch": "e1", "headSeq": 7});
+    update_in_place(rt, |s| s.apply(Output::Subscribed(serde_json::from_value(reply).expect("a reply"))));
+}
+
+/// Longer than something can be on its way.
+fn waits_long(rt: &mut Runtime<State>, now: f64) {
+    stands_open(rt, now);
+    stands_open(rt, now + GONE);
+}
+
+#[test]
+fn a_message_that_is_not_there_yet_is_not_gone() {
+    let mut rt = live(crew::simple_scene, DESKTOP);
+    hears(&mut rt, &[with(in_mias(7), &["turn:late"])]);
+    presses(&mut rt, DESKTOP);
+    waits_long(&mut rt, 1.0);
+    assert!(told(&rt).is_empty(), "nobody follows the chat yet");
+    update_in_place(&mut rt, |s| {
+        let cursor = client::cursor::Cursor::default();
+        s.send(client::ws::Command::Subscribe { session_id: "crew-mia".into(), cursor });
+    });
+    waits_long(&mut rt, 20.0);
+    assert!(told(&rt).is_empty(), "the host has not answered");
+    follows_mia(&mut rt, 2);
+    waits_long(&mut rt, 40.0);
+    assert!(told(&rt).is_empty(), "two events are on their way");
+    let event = |seq: u64| Output::RawEvent { sid: Some("crew-mia".into()), seq, kind: "not-known-yet".into(), payload: json!({}) };
+    update_in_place(&mut rt, |s| s.apply(event(4)));
+    waits_long(&mut rt, 60.0);
+    assert!(told(&rt).is_empty(), "one is");
+    // The host does not send what it did not keep, here the one at 7.
+    update_in_place(&mut rt, |s| s.apply(event(5)));
+    waits_long(&mut rt, 80.0);
+    assert_eq!(told(&rt), [in_mias(7)]);
+
+    hears(&mut rt, &[with(in_mias(9), &["turn:later"])]);
+    link_breaks(&mut rt);
+    presses(&mut rt, DESKTOP);
+    waits_long(&mut rt, 100.0);
+    assert_eq!(told(&rt).len(), 1, "it was not read over this link");
+    follows_mia(&mut rt, 0);
+    waits_long(&mut rt, 120.0);
+    assert_eq!(told(&rt)[1..], [in_mias(9)]);
+}
+
+#[test]
+fn a_chat_that_opens_again_is_not_whole() {
+    let mut s = scene(crew::simple_scene);
+    let mia = json!({"id": "crew-mia", "agentId": "assistant", "status": "closed", "title": null, "activeTurn": false});
+    s.session.chat.acp.sessions.insert("crew-mia".into(), serde_json::from_value(mia).expect("a session"));
+    s.session.status = Status::Live;
+    let cursor = client::cursor::Cursor::default();
+    s.send(client::ws::Command::Subscribe { session_id: "crew-mia".into(), cursor });
+    let talk = serde_json::from_value(json!({"memberId": "mia"})).expect("a talk");
+    let mut rt = runtime_with(s, DESKTOP);
+    follows_mia(&mut rt, 0);
+    assert!(rt.state.talk_is_whole(&talk));
+    update_in_place(&mut rt, |s| s.open_stopped_chat("crew-mia"));
+    assert!(rt.state.session.chat.acp.history_opening("crew-mia") && rt.state.talk_on_screen(&talk));
+    assert!(!rt.state.talk_is_whole(&talk));
 }
 
 #[test]

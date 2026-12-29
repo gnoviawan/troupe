@@ -356,36 +356,12 @@ fn written(p: &Page, message: &Message) -> El {
     let has_words = !message.text.trim().is_empty();
     let files = super::group_file_view::files(p, message);
     let body = (has_words || files.is_none()).then(|| {
-        if via.is_some() && model::crew_via::quotes(&message.text) {
-            quoting(p, message, &named)
-        } else {
-            plain(p, message, &named)
-        }
+        let draws = if message.via.is_some() { super::written::elsewhere } else { super::written::plain };
+        draws(p.s, p.look(), &message.text, &named)
     });
     let own = p.said(&message.id, &message.text);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
     talk::held(p.look(), talk::written(p.look(), talk::COLUMN, via, files, copy, body), own, false)
-}
-
-/// A message with somebody else's words in it. Those read as a quote, so it is drawn as Markdown.
-fn quoting(p: &Page, message: &Message, named: &[&CrewMemberView]) -> El {
-    let words = model::crew_via::with_all_words(&message.text);
-    let words = model::crew_via::as_written(&crew_mentions::linked(&words, named));
-    col().w_full().child(p.prose("", &message.id, &words, false))
-}
-
-fn plain(p: &Page, message: &Message, named: &[&CrewMemberView]) -> El {
-    let (shown, names) = crew_mentions::shown(&message.text, named);
-    let style = ui::mention_pill(p.t);
-    let bold: Vec<rune::Span> = names.iter().map(|(at, _)| rune::Span::new(at.start, at.end).weight(600.0)).collect();
-    let mut body = text(shown).font(p.look().prose()).color(p.t.colors.foreground).wrap_anywhere().spans(bold);
-    for (at, member) in names {
-        body = match portrait(p.s, member) {
-            Some(face) => body.pill_with_image(at, style, face),
-            None => body.pill(at, style),
-        };
-    }
-    body
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.

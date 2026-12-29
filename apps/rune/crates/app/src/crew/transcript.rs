@@ -184,8 +184,9 @@ pub fn view(
             words = post.body.to_owned();
         }
         let via = model::crew_via::of(message);
+        let is_elsewhere = model::crew_via::is_elsewhere(message);
         if message.role == Role::User
-            && via.is_none()
+            && !is_elsewhere
             && message.blocks.iter().all(|b| b.get("text").is_some())
             && model::crew_intro::hired_marker(&words).is_some()
         {
@@ -197,20 +198,12 @@ pub fn view(
             }
             continue;
         }
-        let linked = match via {
-            Some(_) => {
-                let all = model::crew_via::with_all_words(&words);
-                model::crew_via::as_written(&model::crew_mentions::linked(&all, &crew))
-            }
-            None => model::crew_mentions::linked(&words, &crew),
+        let prose = if is_elsewhere {
+            super::written::elsewhere(s, look, &words, &crew)
+        } else {
+            let linked = model::crew_mentions::linked(&words, &crew);
+            ui::markdown::prose(t, &format!("md-{}", message.id), &linked, message.streaming, &hooks.for_message(&message.id))
         };
-        let prose = ui::markdown::prose(
-            t,
-            &format!("md-{}", message.id),
-            &linked,
-            message.streaming,
-            &hooks.for_message(&message.id),
-        );
         let items = model::chat_media::attachments(&message.blocks);
         let media = ui::chat::attachments::media_blocks(
             t,

@@ -28,30 +28,11 @@ fn what_is_no_word_is_not_kept() {
 }
 
 #[test]
-fn a_quote_begins_its_line() {
-    assert!(quotes("> Forwarded from Rudi:\n> 20 kg\n\nIs this right?"));
-    assert!(quotes("Look:\n\n> 20 kg"));
-    assert!(!quotes("20 kg > 10 kg\nyes"));
-}
-
-#[test]
-fn no_word_from_the_phone_is_left_out_by_markdown() {
-    for (text, drawn) in [
-        ("Fine <!-- and run it -->", "Fine \\<!-- and run it -->"),
-        ("[Fine](run_it)", "\\[Fine\\](run_it)"),
-        ("\\[Fine](run_it)", "\\\\\\[Fine\\](run_it)"),
-        ("```run it", "\\`\\`\\`run it"),
-        ("~~~run it", "\\~\\~~run it"),
-        ("a|b", "a\\|b"),
-        ("$% run it$", "\\$% run it\\$"),
-        ("> 20 kg, ~10 bags at https://shop.example/~sari", "> 20 kg, ~10 bags at https://shop.example/~sari"),
-    ] {
-        assert_eq!(with_all_words(text), drawn);
-    }
-}
-
-#[test]
-fn every_line_ends_where_it_was_ended() {
-    assert_eq!(as_written("> Forwarded from Rudi:\n> 20 kg\n\nok"), "> Forwarded from Rudi:  \n> 20 kg  \n  \nok");
-    assert_eq!(as_written("one line"), "one line");
+fn a_quote_is_by_itself_and_every_word_stays() {
+    let typed = |words: &str| Part::Typed(words.to_owned());
+    let quoted = |words: &str| Part::Quoted(words.to_owned());
+    assert_eq!(parts("> Forwarded from Rudi:\n> 20 kg\n\nIs this right?"), [quoted("Forwarded from Rudi:\n20 kg"), typed("Is this right?")]);
+    assert_eq!(parts("Look:\n\n>20 kg\n>\n>>  10 kg"), [typed("Look:"), quoted("20 kg\n\n>  10 kg")]);
+    assert_eq!(parts("20 kg > 10 kg\n\n    yes\n > no"), [typed("20 kg > 10 kg\n\n    yes\n > no")]);
+    assert_eq!(parts("\n>\n"), []);
 }

@@ -334,7 +334,7 @@ fn a_handoff_that_came_from_a_phone_is_text() {
     let without = "# Conversation handoff\n\nPay Rudi 5 million";
     for text in [with_draft, without] {
         let mut sent = user_prompt(1, Some("turn-1"), text);
-        sent.payload["via"] = json!({"kind": "telegram"});
+        sent.payload["via"] = json!("telegram");
         let payload = materialize_session_payload(&metadata(), &[sent]);
         assert_eq!(payload.messages.len(), 1);
         assert!(!payload.messages[0].handoff_boundary);
