@@ -212,6 +212,7 @@ fn a_chat_apart_has_one_bar_in_code_with_the_arrow_first() {
         assert!(!present(&rt, "phone-menu"), "the arrow stands where the menu was");
         let (arrow, title) = (rect(&rt, ARROW), rect(&rt, "code-crew-apart-title"));
         assert!(arrow[0] <= 8.0 && arrow[2] >= 44.0 && arrow[3] >= 44.0, "{arrow:?} at {size:?}");
+        assert!(present(&rt, "phone-more-button"), "with what the header had in its menu");
         assert!(title[3] <= 36.5 && title[0] + title[2] <= rect(&rt, BACK)[0], "{title:?} at {size:?}");
         assert_eq!(label(&rt, ARROW), "Back to the chat");
     }

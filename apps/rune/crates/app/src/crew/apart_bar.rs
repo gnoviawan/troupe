@@ -75,8 +75,7 @@ impl State {
     /// Escape does what the arrow does, but not under a question, where somebody can be typing.
     pub(crate) fn escape_chat_over_code(&mut self) -> bool {
         let Some(chat) = self.chat_over_code().map(|seat| seat.chat.to_owned()) else { return false };
-        let acp = &self.session.chat.acp;
-        if acp.pending_questions.values().any(|q| q.session_id == chat) || acp.pending_elicitations.values().any(|e| e.session_id == chat) {
+        if self.has_question(&chat) {
             return false;
         }
         self.leave_apart_in_code(&chat);
@@ -147,10 +146,11 @@ pub(crate) fn over_code(s: &State, t: &'static Tokens, caption: f32) -> Option<E
 /// The same on a phone, in place of the header.
 pub(crate) fn phone_head(s: &State, t: &'static Tokens) -> Option<El> {
     let seat = s.chat_over_code()?;
-    // Beside a button a title like "Bima's work for teammates" takes two lines.
+    // Beside the buttons a title like "Bima's work for teammates" takes two lines.
     let title = col().grow(1.0).min_w(0.0).pl(4.0).child(title(s, t, &seat, true).wrap().max_lines(2));
     let bar = super::member_view::bar(t, BAR, true).child(leave(s, t, seat.chat, true)).child(super::work_view::face(s, t, &seat, 28.0));
-    Some(bar.child(title).children(seat.member.map(|member| open_own(t, seat.chat, member, true))))
+    let own = seat.member.map(|member| open_own(t, seat.chat, member, true));
+    Some(bar.child(title).children(own).child(crate::phone_terminal_sheet::more_button(s, t)))
 }
 
 const BAR: &str = "code-crew-apart-bar";
