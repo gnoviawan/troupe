@@ -113,6 +113,10 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     ) {
         return None;
     }
+    // Asking the messenger may take a minute; a pause must not wait behind it.
+    if request.type_.starts_with("crew_messenger_") {
+        return Some("crew_messenger".to_string());
+    }
     // Crew changes build on the view the one before answered; run out of
     // order, an older edit would undo a newer one.
     if request.type_.starts_with("crew_") {

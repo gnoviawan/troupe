@@ -8,24 +8,110 @@
 //! What a person wrote, who they are and where they are reached is [`Quiet`] or
 //! an id of its own type: none of it can be read in a log line, however it got
 //! there.
+//!
+//! [`link`] connects the person and ends that, [`reader`] reads what they
+//! write. [`start`] begins it all, once nothing is missing any more
+//! ([`IS_OFFERED`]).
+// Sending, files and the buttons have no user before the answers and the
+// requests go out.
 #![allow(dead_code)]
 
 pub mod courier;
 pub mod key;
+pub(crate) mod link;
+mod reader;
 pub mod store;
 mod telegram;
 #[cfg(test)]
+pub(crate) mod test_host;
+#[cfg(test)]
 pub(crate) mod test_server;
+mod words;
 
 use std::fmt;
 use std::ops::Deref;
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 pub use courier::Courier;
 pub use key::Key;
+pub(crate) use link::Messenger;
+
+use crate::web::WsRelaySink;
+
+/// Whether this Troupe offers it. This line is all that holds it back: with
+/// `false` nothing is opened or read, and every request and the watch answer
+/// `unsupported`. It becomes `true` when what comes in gets its turn and the
+/// answers go out.
+const IS_OFFERED: bool = false;
+
+static INSTALLED: OnceLock<Arc<Messenger>> = OnceLock::new();
+
+/// Opens the records in `data_dir` and reads again what the connected person
+/// writes. Both hosts call it once the crew can work. One process has a data
+/// directory for itself, so nobody else reads with the same records.
+pub fn start(data_dir: &Path, relay: Arc<WsRelaySink>, runtime: &tokio::runtime::Handle) {
+    if !IS_OFFERED || INSTALLED.get().is_some() {
+        return;
+    }
+    let host = link::Host::of_this_computer(relay, runtime.clone());
+    let messenger = Messenger::open(data_dir, host);
+    if INSTALLED.set(Arc::clone(&messenger)).is_ok() {
+        messenger.go_on();
+    }
+}
+
+/// Ends the reading. Call it before the agents are stopped.
+pub async fn stop() {
+    if let Some(messenger) = installed() {
+        messenger.stop().await;
+    }
+}
+
+/// The messenger of this host, when it is offered.
+#[must_use]
+pub(crate) fn installed() -> Option<Arc<Messenger>> {
+    #[cfg(test)]
+    if let Some(messenger) = test_install::current() {
+        return Some(messenger);
+    }
+    INSTALLED.get().cloned()
+}
+
+/// An installed messenger for one test, seen only on the test's own thread. Use
+/// a current-thread runtime.
+#[cfg(test)]
+pub(crate) mod test_install {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    use super::Messenger;
+
+    thread_local! {
+        static CURRENT: RefCell<Option<Arc<Messenger>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn current() -> Option<Arc<Messenger>> {
+        CURRENT.with(|current| current.borrow().clone())
+    }
+
+    /// Uninstalls when dropped.
+    pub(crate) struct Installed;
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            CURRENT.with(|current| current.borrow_mut().take());
+        }
+    }
+
+    pub(crate) fn install(messenger: Arc<Messenger>) -> Installed {
+        CURRENT.with(|current| *current.borrow_mut() = Some(messenger));
+        Installed
+    }
+}
 
 /// The messengers there are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +127,20 @@ impl Kind {
         match self {
             Self::Telegram => telegram::NAME,
         }
+    }
+
+    /// Its name on the wire.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Telegram => "telegram",
+        }
+    }
+
+    /// The one with this [`Self::id`].
+    #[must_use]
+    pub fn find(id: &str) -> Option<Self> {
+        [Self::Telegram].into_iter().find(|kind| kind.id() == id)
     }
 
     /// Where the person makes a contact for their crew.
@@ -81,6 +181,11 @@ pub fn random_code(length: usize) -> Option<String> {
     getrandom::getrandom(&mut bytes).ok()?;
     let letter = |byte: u8| char::from(CODE_LETTERS[usize::from(byte % 32)]);
     Some(bytes.into_iter().map(letter).collect())
+}
+
+/// Unix milliseconds, as everything here counts them.
+fn now() -> i64 {
+    i64::try_from(super::store::now_ms()).unwrap_or(i64::MAX)
 }
 
 /// Text of a person or a member, a name, or an address with either in it. Its

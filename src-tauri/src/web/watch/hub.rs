@@ -129,6 +129,7 @@ impl WatchKind {
                         | crate::crew::skills::SKILLS_SCOPE
                         | crate::crew::routine_watch::ROUTINES_SCOPE
                         | crate::crew::initiative::INITIATIVE_SCOPE
+                        | crate::crew::messenger::link::SCOPE
                         | crate::crew::rooms::watch::GROUPS_SCOPE
                         | crate::crew::rooms::works::WORKS_SCOPE
                 ) || crate::crew::rooms::watch::scope_group(scope).is_some()

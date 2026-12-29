@@ -325,6 +325,137 @@ export type CrewMemberSkills = {
 }
 
 /**
+ * The connection with the messenger, for every device that may look. Neither
+ * the key nor the code of a hello is ever in it.
+ */
+export type CrewMessenger = {
+  /** What the person made for their crew in the messenger. */
+  contact?: CrewMessengerName
+  /**
+   * The messenger, as in [`CrewMessengerConnectPayload`]. Absent when
+   * nothing is connected, like `contact`.
+   */
+  kind?: string
+  /** The one who may write. Absent until somebody said hello. */
+  person?: CrewMessengerName
+  /**
+   * Higher for each later change, also after the host was started again. Of
+   * two the higher one counts.
+   */
+  rev: number
+  /**
+   * Epoch ms. With `no_line` it says when the connection was lost, else
+   * since when `person` is connected.
+   */
+  since?: number
+  state: CrewMessengerState
+  /**
+   * Whether the crew tells there what nobody asked for there: that somebody
+   * needs the person, or that a routine is done.
+   */
+  tells: boolean
+}
+
+/** How a person says hello. Whoever sends it first is the one who may write. */
+export type CrewMessengerCode = {
+  /** Opens the talk with the contact, with the code in it. */
+  link: string
+  /** The code itself, to type into that talk. */
+  typed: string
+  /** It works until then (epoch ms), and once. */
+  until: number
+}
+
+/** Payload of `crew_messenger_connect`. */
+export type CrewMessengerConnectPayload = {
+  /**
+   * What the person pasted: the key, or a whole message with the key in it.
+   * Without it the key that is kept is used again: for a new code, to take
+   * the contact back from another computer, or to try once more after a
+   * block.
+   */
+  key?: string
+  /** `telegram`. */
+  kind: string
+}
+
+/** What somebody is called in the messenger. */
+export type CrewMessengerName = {
+  name: string
+  /** Without the `@`. A person may have none, a contact always has one. */
+  username?: string
+}
+
+/**
+ * The reply to `crew_messenger_connect`, `crew_messenger_set` and
+ * `crew_messenger_disconnect`.
+ */
+export type CrewMessengerReply = {
+  /**
+   * Only after `crew_messenger_connect`, and only while nobody is
+   * connected. It is in no other answer: whoever lost it asks for a new one.
+   */
+  code?: CrewMessengerCode
+  /**
+   * Only after `crew_messenger_disconnect`: this computer's keychain did not
+   * give the key up. Only a new key made in the messenger ends the old one
+   * for sure then.
+   */
+  keyLeft?: boolean
+  messenger: CrewMessenger
+}
+
+/** Payload of `crew_messenger_set`. */
+export type CrewMessengerSetPayload = {
+  /** See [`CrewMessenger::tells`]. */
+  tells: boolean
+}
+
+/**
+ * How the connection stands. `none`: nothing is connected. `hello`: the key is
+ * good, and nobody said hello with the code yet. `on`: it works. `refused`:
+ * the messenger does not take the key any more. `elsewhere`: another computer
+ * or a service reads what comes in. `blocked`: the person blocked the contact
+ * in the messenger. `no_key`: this computer cannot read the key it kept.
+ * `no_line`: there was no connection for 10 minutes; it goes on by itself.
+ * `turned_off`: an administrator turned remote access off, so nothing is read
+ * there, whether something is connected or not. A client shows `unknown` as a
+ * connection that does not work.
+ */
+export type CrewMessengerState =
+  | 'none'
+  | 'hello'
+  | 'on'
+  | 'refused'
+  | 'elsewhere'
+  | 'blocked'
+  | 'no_key'
+  | 'no_line'
+  | 'turned_off'
+  | 'unknown'
+
+export const CrewMessengerStateValues = [
+  'none',
+  'hello',
+  'on',
+  'refused',
+  'elsewhere',
+  'blocked',
+  'no_key',
+  'no_line',
+  'turned_off',
+  'unknown'
+] as const
+
+/**
+ * State and every delta of the `messenger` scope of the `crew` watch: all of
+ * it each time.
+ */
+export type CrewMessengerWatchState = {
+  messenger: CrewMessenger
+}
+
+/**
  * Who changed a note, as far as the host can tell: the member, in the chat
  * that is named beside it, or a person on the page with the notes. `unclear`
  * when two chats of the member worked in the same moment; only the time is
@@ -2724,6 +2855,9 @@ export type WsRequestType =
   | 'crew_turn_retry'
   | 'crew_turn_continue'
   | 'crew_work_answer'
+  | 'crew_messenger_connect'
+  | 'crew_messenger_set'
+  | 'crew_messenger_disconnect'
   | 'crew_handoffs'
   | 'crew_set_paused'
   | 'crew_member_open_chat'
@@ -2945,6 +3079,9 @@ export const WsRequestTypeValues = [
   'crew_turn_retry',
   'crew_turn_continue',
   'crew_work_answer',
+  'crew_messenger_connect',
+  'crew_messenger_set',
+  'crew_messenger_disconnect',
   'crew_handoffs',
   'crew_set_paused',
   'crew_member_open_chat',

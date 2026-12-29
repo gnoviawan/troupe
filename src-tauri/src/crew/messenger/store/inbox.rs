@@ -8,9 +8,9 @@
 //! | `taken` | is in a turn that has it. The text is gone from here. |
 //! | `done` | is over. Only its mark is left, so it is known when it comes again. |
 
-use rusqlite::params;
+use rusqlite::{params, Transaction};
 
-use super::super::{Came, Mark, What, Written};
+use super::super::{Came, Mark, What};
 use super::{from_json, json, read_link, MessengerStore, Result, WAITS_FOR_MS};
 
 /// So many messages wait at once.
@@ -50,7 +50,9 @@ pub struct Begun {
 impl MessengerStore {
     /// Keeps what a look for news brought, and up to where it read. Only after
     /// this may the messenger be asked for more. What is known already and what
-    /// is not from the connected person is left out.
+    /// is not from the connected person is left out. A changed message takes the
+    /// place of the first one while that one waits; when it is too late for
+    /// that, since a turn has the first one, it is kept as [`What::Changed`].
     pub fn keep(&self, came: &[Came], up_to: Option<Mark>, now: i64) -> Result<Kept> {
         self.in_one_step(|tx| {
             let mut kept = Kept::default();
@@ -91,6 +93,11 @@ impl MessengerStore {
                 }
                 if is_too_many {
                     kept.too_many += 1;
+                } else if is_changed_in_time(tx, one)? {
+                    tx.execute(
+                        "UPDATE inbox SET state = 'done', what = NULL WHERE mark = ?1",
+                        [one.mark.0],
+                    )?;
                 } else {
                     kept.new += 1;
                     waiting += i64::from(message.is_some());
@@ -140,17 +147,6 @@ impl MessengerStore {
             "UPDATE inbox SET state = 'done', what = NULL
              WHERE mark = ?1 AND state IN ('new', 'waits')",
             [mark.0],
-        )?;
-        Ok(changed > 0)
-    }
-
-    /// The person changed a message: `changed` is all of the new one. `false`
-    /// when it is too late, since a turn has the first one.
-    pub fn change(&self, changed: &Written) -> Result<bool> {
-        let what = json(&What::Message(changed.clone()))?;
-        let changed = self.db.lock().execute(
-            "UPDATE inbox SET what = ?2 WHERE message = ?1 AND state IN ('new', 'waits')",
-            params![changed.message.0, what],
         )?;
         Ok(changed > 0)
     }
@@ -259,4 +255,16 @@ impl MessengerStore {
         }
         Ok(all)
     }
+}
+
+/// Whether `one` changes a message that still waits. That one is changed then.
+fn is_changed_in_time(tx: &Transaction<'_>, one: &Came) -> Result<bool> {
+    let What::Changed(written) = &one.what else {
+        return Ok(false);
+    };
+    let changed = tx.execute(
+        "UPDATE inbox SET what = ?2 WHERE message = ?1 AND state IN ('new', 'waits')",
+        params![written.message.0, json(&What::Message(written.clone()))?],
+    )?;
+    Ok(changed > 0)
 }

@@ -9,7 +9,8 @@ use proptest::prelude::*;
 use serde_json::{json, Value};
 
 use super::{
-    ConnectLinkStatus, CrewWork, CrewWorkAnswer, CrewWorkFound, CrewWorkPhase, CrewWorkState,
+    ConnectLinkStatus, CrewMessengerCode, CrewMessengerConnectPayload, CrewMessengerReply,
+    CrewMessengerState, CrewWork, CrewWorkAnswer, CrewWorkFound, CrewWorkPhase, CrewWorkState,
     CrewWorkWhy, DeleteSessionPayload,
 };
 
@@ -166,6 +167,40 @@ fn a_job_with_words_of_a_newer_host_still_gives_a_card() {
         )
     );
     assert_eq!(work.parts[0].found, Some(CrewWorkFound::Unknown));
+}
+
+/// A newer host may have a word for a trouble that this reader does not know.
+/// Who is connected is still there. `keyLeft` is there only when it is so.
+#[test]
+fn a_messenger_with_words_of_a_newer_host_still_says_who_is_connected() {
+    let reply: CrewMessengerReply = serde_json::from_value(json!({
+        "messenger": {
+            "rev": 7, "state": "asleep", "kind": "pigeon", "mood": "fine",
+            "contact": { "name": "Kopi Arunika crew", "username": "kopi_arunika_crew_bot" },
+            "person": { "name": "Dina" }, "since": 5, "tells": true
+        }
+    }))
+    .unwrap();
+    assert_eq!(reply.messenger.state, CrewMessengerState::Unknown);
+    let person = reply.messenger.person.unwrap();
+    assert_eq!((person.name.as_str(), person.username), ("Dina", None));
+    assert!(!reply.key_left);
+}
+
+/// A payload that ends up in a log line by mistake tells neither the key nor
+/// the code of a hello.
+#[test]
+fn the_key_and_the_code_of_a_messenger_do_not_show_themselves() {
+    let connect: CrewMessengerConnectPayload =
+        serde_json::from_value(json!({ "kind": "telegram", "key": "123456789:not-a-real-key" }))
+            .unwrap();
+    let code: CrewMessengerCode = serde_json::from_value(
+        json!({ "link": "https://t.me/a_bot?start=K7QM3XPD", "typed": "K7QM3XPD", "until": 5 }),
+    )
+    .unwrap();
+    let shown = format!("{connect:?} {code:?}");
+    assert!(!shown.contains("not-a-real-key") && !shown.contains("K7QM3XPD"));
+    assert!(shown.contains("has_key: true") && shown.contains("until: 5"));
 }
 
 /// "2 of 5": never more than there have to be, and without a number all parts.

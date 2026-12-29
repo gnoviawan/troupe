@@ -5,10 +5,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::super::{
-    Address, Came, Command, FileCame, FileRef, Forwarded, Mark, MessageRef, News, Person, PersonId,
-    Press, PressId, Unreadable, What, Written,
+    now, Address, Came, Command, FileCame, FileRef, Forwarded, Mark, MessageRef, News, Person,
+    PersonId, Press, PressId, Unreadable, What, Written,
 };
-use crate::crew::store::now_ms;
 
 #[derive(Deserialize)]
 struct Update {
@@ -331,7 +330,7 @@ impl Origin {
 impl Pressed {
     fn came(self) -> Option<Parts> {
         let on = self.message?;
-        let at = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+        let at = now();
         if !on.chat.is_talk() {
             return Some(in_a_group(&on.chat, at));
         }

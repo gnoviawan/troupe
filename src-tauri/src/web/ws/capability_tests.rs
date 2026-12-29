@@ -65,6 +65,9 @@ const MUTATIONS: &[&str] = &[
     "crew_turn_retry",
     "crew_turn_continue",
     "crew_work_answer",
+    "crew_messenger_connect",
+    "crew_messenger_set",
+    "crew_messenger_disconnect",
 ];
 
 /// A view-only peer on the `/ws` carrier: non-loopback, no opt-in.

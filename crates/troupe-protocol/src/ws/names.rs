@@ -351,6 +351,15 @@ wire_enum! {
         // `CREW_WORK_OTHER_RUNS` (both with the job in `err.details`),
         // `CREW_READ_ONLY`, `CREW_WRITE_FAILED` or `CREW_ROOMS_UNAVAILABLE`.
         CrewWorkAnswer = "crew_work_answer",
+        // Writing with the crew from a messenger on the phone. `connect`
+        // ([`super::CrewMessengerConnectPayload`]) carries the key and answers
+        // the code of a hello, so it is in no ledger. `set`
+        // ([`super::CrewMessengerSetPayload`]) and `disconnect` `{}`. Each →
+        // [`super::CrewMessengerReply`], or `unsupported` from a host that does
+        // not offer it.
+        CrewMessengerConnect = "crew_messenger_connect",
+        CrewMessengerSet = "crew_messenger_set",
+        CrewMessengerDisconnect = "crew_messenger_disconnect",
         CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
@@ -605,7 +614,9 @@ wire_enum! {
         // scope `routines` every member's routines and scope `skills`
         // ([`super::CrewSkills`]) every member's skills. Scope `works` carries
         // the jobs that go on until they are done
-        // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]).
+        // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]),
+        // and scope `messenger` the connection with a messenger
+        // ([`super::CrewMessengerWatchState`]).
         Crew = "crew",
     }
 }

@@ -67,10 +67,21 @@ impl KeyPlace {
         Self { keychain, file }
     }
 
-    /// Keeps `key`, in place of an older one of `contact`. In the file only
-    /// when there is no keychain, or one that forgets.
-    pub fn save(&self, contact: &Contact, key: &Key) -> Result<(), KeyError> {
+    /// Keeps `key`, in place of an older one of `contact` and of the one of
+    /// `before`, the contact there was until now. In the file only when there is
+    /// no keychain, or one that forgets.
+    pub fn save(
+        &self,
+        contact: &Contact,
+        key: &Key,
+        before: Option<&Contact>,
+    ) -> Result<(), KeyError> {
         if self.keychain.set(&account(contact), key.secret()).is_ok() {
+            if let Some(before) = before.filter(|before| before.id != contact.id) {
+                if self.keychain.delete(&account(before)) == Err(SecretError::Unavailable) {
+                    log::warn!("[crew-messenger] the key of the contact before is still kept");
+                }
+            }
             // The file is read first.
             return self.remove_file();
         }
