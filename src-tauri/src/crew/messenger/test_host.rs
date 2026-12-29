@@ -14,16 +14,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use serde_json::Value;
+use serde_json::{json, Value};
 use troupe_protocol::ws::{CrewMessengerCode, CrewMessengerState};
 
 use super::link::{Host, Messenger};
 use super::store::MessengerStore;
 use super::test_server::{Call, StandIn, KEY};
 use super::{words, Kind};
+use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::host_policy::RemotePolicy;
 use crate::web::WsRelaySink;
+
+/// Where Dina opens Troupe on her phone.
+pub(crate) const TROUPE: &str = "https://troupe.example/c/shop";
+
+/// The apps of this computer, each with its name as its id.
+pub(crate) fn apps() -> Vec<McpServerEntry> {
+    let app = |name: &str| json!({ "id": name, "name": name, "command": "app" });
+    let apps = ["gmail", "instagram", "bank", "notes", "terminal", "hr"].map(app);
+    parse_registry(&json!({ "_version": 1, "data": apps }))
+}
 
 /// A keychain that can be taken away.
 #[derive(Default)]
@@ -201,6 +212,8 @@ impl TestHost {
             crew: Box::new(|| vec!["Mia".to_string(), "Leo".to_string()]),
             courier: telegram.maker(),
             runtime: tokio::runtime::Handle::current(),
+            apps: Box::new(apps),
+            opens_at: Box::new(|| Some(TROUPE.to_string())),
         };
         Self {
             messenger: Messenger::open(dir.path(), host),
@@ -342,6 +355,69 @@ fn without_lines(calls: &[Call], before: usize) -> Vec<Shown> {
     let lines: Vec<i64> = all.filter(Shown::has_stop).map(|one| one.id).collect();
     let new = calls[before..].iter().filter_map(Shown::of);
     new.filter(|one| !lines.contains(&one.id)).collect()
+}
+
+/// The talk on Dina's phone as it stands there now, from what the crew wrote
+/// after [`Phone::of`]. A message that was changed is there once.
+pub(crate) struct Phone {
+    before: usize,
+    talk: Mutex<Vec<Shown>>,
+}
+
+impl Phone {
+    pub(crate) fn of(host: &TestHost) -> Self {
+        Self {
+            before: (host.calls)().len(),
+            talk: Mutex::default(),
+        }
+    }
+
+    /// Looks at it. Answers each message with who says it, the words and what
+    /// stands on the buttons.
+    fn reads(&self, host: &TestHost) -> Vec<String> {
+        let mut talk: Vec<Shown> = Vec::new();
+        for one in (host.calls)()[self.before..].iter().filter_map(Shown::of) {
+            match talk.iter_mut().find(|before| before.id == one.id) {
+                Some(before) => *before = one,
+                None => talk.push(one),
+            }
+        }
+        let read = |one: &Shown| {
+            let who = one.who.iter().map(|who| format!("{who}\n"));
+            let buttons = one.buttons.iter().map(|(name, _)| format!("\n[{name}]"));
+            let around = (who.collect::<String>(), buttons.collect::<String>());
+            format!("{}{}{}", around.0, one.text, around.1)
+        };
+        let all = talk.iter().map(read).collect();
+        *self.talk.lock() = talk;
+        all
+    }
+
+    /// Waits until the talk is so and nothing is on its way, and answers it.
+    pub(crate) async fn shows(
+        &self,
+        host: &TestHost,
+        is_so: impl Fn(&[String]) -> bool,
+    ) -> Vec<String> {
+        for _ in 0..1000 {
+            let is_all = host.store().next_out().unwrap().is_none();
+            let talk = self.reads(host);
+            if is_all && is_so(&talk) {
+                return talk;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the talk is {:#?}", self.reads(host));
+    }
+
+    /// The code of the button `name` on the message `at`, and the number of that.
+    pub(crate) fn button(&self, at: usize, name: &str) -> (String, i64) {
+        let talk = self.talk.lock();
+        let one = &talk[at];
+        let found = one.buttons.iter().find(|(words, _)| words == name);
+        let (_, code) = found.unwrap_or_else(|| panic!("there is no {name}"));
+        (code.clone(), one.id)
+    }
 }
 
 /// Waits a few seconds for `is_so`, and fails when it does not come.

@@ -18,6 +18,9 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// The smallest thing that is a picture.
 const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
+#[path = "asks_on_phone_tests.rs"]
+mod asks_on_phone_tests;
+
 /// Mia and Leo in the group Launch, and Dina with her phone.
 struct Shop {
     host: Host,
@@ -525,10 +528,24 @@ async fn a_message_waits_behind_her_question_and_dina_is_told_once() {
     let questions = QuestionRendezvous::new(Arc::clone(&shop.host.acp));
     shop.host.relay.set_question_rendezvous(Arc::new(questions));
     let chat = chat_of("mia");
-    shop.host.raise_question_in(&chat, "q-1");
+    // It takes no words of her own, so her message is no answer to it.
+    let question = json!({
+        "agentId": "helper", "sessionId": chat, "questionId": "q-1",
+        "question": "Which plan?", "allowFreeText": false, "multiSelect": false,
+        "options": [{ "value": "basic", "label": "Basic" }, { "value": "pro", "label": "Pro" }]
+    });
+    shop.host
+        .chat_event(events::EVENT_QUESTION_REQUEST, question);
     shop.hears("Mia, did the roaster answer?").await;
-    let waits = ["Mia waits for your answer to something else. This comes after it."];
-    assert_eq!(shop.dina.hears().await, waits);
+    let told = [
+        "Mia: Which plan?",
+        "Mia waits for your answer above. This comes after it.",
+    ];
+    let mut says = shop.dina.hears().await;
+    while says.len() < told.len() {
+        says.extend(shop.dina.hears().await);
+    }
+    assert_eq!(says, told);
     a_moment().await;
     assert!(shop.dina.says().is_empty() && shop.mia.lock().is_empty());
     let gone = json!({ "agentId": "helper", "sessionId": chat, "questionId": "q-1" });

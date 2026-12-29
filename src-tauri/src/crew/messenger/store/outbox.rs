@@ -89,6 +89,9 @@ pub struct Outbound {
     pub not_before: i64,
 }
 
+/// Of the code of a button.
+pub const CODE_LENGTH: usize = 16;
+
 /// What a button does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,20 +281,7 @@ impl MessengerStore {
     /// The codes for buttons of one message, in the order of `choices`. The
     /// first press on any of them is the only one that counts.
     pub fn offer(&self, choices: &[PressFor], now: i64) -> Result<Vec<String>> {
-        let code = || random_code(16).ok_or(StoreError::NoRandom);
-        let offer = code()?;
-        self.in_one_step(|tx| {
-            let mut codes = Vec::with_capacity(choices.len());
-            for choice in choices {
-                let code = code()?;
-                tx.execute(
-                    "INSERT INTO press (code, offer, at, what) VALUES (?1, ?2, ?3, ?4)",
-                    params![code, offer, now, json(choice)?],
-                )?;
-                codes.push(code);
-            }
-            Ok(codes)
-        })
+        self.in_one_step(|tx| offer_in(tx, choices, now))
     }
 
     /// What the button with `code` does, whether it was pressed or not.
@@ -341,6 +331,22 @@ impl MessengerStore {
     }
 }
 
+/// See [`MessengerStore::offer`].
+pub(super) fn offer_in(tx: &Connection, choices: &[PressFor], now: i64) -> Result<Vec<String>> {
+    let code = || random_code(CODE_LENGTH).ok_or(StoreError::NoRandom);
+    let offer = code()?;
+    let mut codes = Vec::with_capacity(choices.len());
+    for choice in choices {
+        let code = code()?;
+        tx.execute(
+            "INSERT INTO press (code, offer, at, what) VALUES (?1, ?2, ?3, ?4)",
+            params![code, offer, now, json(choice)?],
+        )?;
+        codes.push(code);
+    }
+    Ok(codes)
+}
+
 /// Puts each of `says` behind what waits, once.
 pub(super) fn add_all(db: &Connection, says: &[Say], now: i64) -> Result<bool> {
     let mut added = 0;
@@ -374,7 +380,7 @@ fn show(tx: &Transaction<'_>, id: &str, message: &MessageRef, now: i64) -> Resul
     Ok(())
 }
 
-fn drop_out(db: &Connection, id: &str) -> Result<()> {
+pub(super) fn drop_out(db: &Connection, id: &str) -> Result<()> {
     db.execute(
         "UPDATE outbox SET state = 'dropped', parcel = NULL WHERE id = ?1 AND state = 'waits'",
         [id],
