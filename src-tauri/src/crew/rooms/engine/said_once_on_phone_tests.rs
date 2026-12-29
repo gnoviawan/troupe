@@ -3,7 +3,6 @@
 //! hers, and after the end nothing that still looks open.
 
 use super::*;
-use crate::crew::messenger::store::Begun;
 
 impl Asking {
     /// Dina writes `text`, and may change it later.
@@ -107,8 +106,11 @@ async fn a_disconnect_takes_the_buttons_off_and_says_that_something_goes_on() {
     mia.shop.host.agent("leo", vec![turn]);
     mia.writes("Leo, and the bags?");
     runs.await.unwrap();
-    let has_it = |turns: Vec<Begun>| turns.iter().any(|turn| turn.messages.is_empty());
-    until(|| has_it(mia.shop.dina.store().begun().unwrap())).await;
+    until(|| {
+        let turns = mia.shop.dina.store().begun().unwrap();
+        turns.iter().any(|turn| turn.messages.is_empty())
+    })
+    .await;
     mia.wants("r-1", &mail("We take 20 kg."));
     mia.phone
         .shows(&mia.shop.dina, |talk| talk.len() == 1)

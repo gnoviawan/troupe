@@ -2766,8 +2766,8 @@ A group that keeps to itself takes nothing from there.
 
 - **It is an ordinary turn of the chat**, with the text as the person wrote it. Its `user_prompt` and the user message of `get_session_payload` have `via: "telegram"`, and so has the entry of a message to a group.
 - **It asks first**, whatever the teammate or the group is set to, in the work it hands on and in a job that begins or changes with it too. A saved rule counts, but none for a command. A teammate whose AI cannot ask first takes no work from there.
-- **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted stands in the text with `> ` before each line.
-- **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
+- **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted, or another program put in for them, stands in the text with `> ` before each line.
+- **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. That holds also after a week without news, when the messenger may count from another number: the host then asks for all there is, and leaves out what it had. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
 - **One at a time.** What comes while the teammate works is one turn after that, a paragraph for each message. What waited for a day is given up, and the person is told.
 - **Files** up to 10 MB lie in `phone/` of the teammate's home folder.
 
@@ -2783,6 +2783,14 @@ Whatever a teammate answers to a message from there is sent there as an answer t
 - **It counts as read.** The chat or the group is marked as read up to an answer once that arrived, unless the chat had something unread before it.
 
 Under `off` nothing is sent.
+
+#### What can be answered there
+
+What the crew asks the person comes there as a message, with buttons as far as these rules allow. They count when the message is made, and again at the press or the typed answer. Where one does not allow it, the message says "To say yes, open Troupe." or "To answer, open Troupe.".
+
+- **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. One with signs in it that nobody sees has none.
+- **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, and then the message says "Troupe can't see who gets this.". Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
+- **A change of a file** never has a yes there. Of the file only the name and the number of lines that change leave the computer, not the text and not the folder.
 
 ### Devices that may not approve
 
