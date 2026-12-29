@@ -12,6 +12,9 @@
 //! which may have something from such a group in them. This is looked at when the
 //! answer is written down and again when the file is sent, since a day may lie
 //! between the two.
+//!
+//! A program does not go, nor a file that is called something it is not: one
+//! press on a phone would open it.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -22,13 +25,15 @@ use super::store::{About, Parcel, Say};
 use super::MessageRef;
 use crate::browser_automation::core::local_files::is_secret;
 use crate::crew::home::{read_start, MEMORY_FILE};
-use crate::crew::made::{ByMark, MadeFiles, TurnsOf, Under};
+use crate::crew::made::{goes_by_itself, ByMark, MadeFiles, TurnsOf, Under};
 use crate::crew::model::CrewState;
 use crate::crew::secrets::contains_secret;
 use crate::crew::CrewStore;
 use crate::media_bytes::MediaErrorCode;
 use crate::path_validation::is_on_this_computer;
 
+/// How much of the start of a file is read to know what it is.
+const HEAD: usize = 1024;
 /// So many files go with one answer.
 pub(super) const MOST: usize = 5;
 /// The folder in a home that has one for each group.
@@ -151,7 +156,8 @@ impl Files<'_> {
         };
         let mut known: Vec<PathBuf> = Vec::new();
         for one in &self.under.files {
-            let may_go = one.is_as_made && is_open(&one.home, &one.path, crew);
+            let may_go =
+                one.is_as_made && one.goes_by_itself && is_open(&one.home, &one.path, crew);
             let file = Goes::Made(one.file.clone(), name_of(&one.path));
             sorted.add(file, may_go);
             known.push(one.path.clone());
@@ -160,7 +166,9 @@ impl Files<'_> {
             let found = home.map_or(Found::Nothing, |home| find(home, link, crew));
             let (path, may_go) = match found {
                 Found::HasIt(path) => {
-                    let may_go = !self.made.keeps(&path);
+                    let head = || read_start(&path, HEAD).unwrap_or_default();
+                    let may_go =
+                        !self.made.keeps(&path) && goes_by_itself(&name_of(&path), &head());
                     (path, may_go)
                 }
                 Found::StaysHere(path) => (path, false),
@@ -258,7 +266,7 @@ pub(super) fn read(
         return Err(Stays::TooBig);
     }
     // A folder on the way may have become a link in that moment.
-    if !is_the_same() {
+    if !is_the_same() || !goes_by_itself(&name_of(path), &bytes) {
         return Err(Stays::NotAllowed);
     }
     without_secret(bytes)

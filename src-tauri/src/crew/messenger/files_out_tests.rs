@@ -113,6 +113,10 @@ fn a_file_is_looked_at_again_when_it_goes() {
     assert_eq!(home.read(&list, 3), Err(Stays::TooBig));
     let keys = home.has("keys.md", "The wifi password: kopi-susu-7");
     assert_eq!(home.read(&keys, 100), Err(Stays::Secret));
+    let menu = home.has("menu.pdf", "%PDF-1.7 Gayo");
+    assert!(home.read(&menu, 100).is_ok());
+    home.has("menu.pdf", "MZ\0");
+    assert_eq!(home.read(&menu, 100), Err(Stays::NotAllowed));
     home.crew.groups[0].keeps_to_itself = true;
     assert_eq!(home.read(&list, 4), Err(Stays::NotAllowed));
     std::fs::remove_file(&list).unwrap();

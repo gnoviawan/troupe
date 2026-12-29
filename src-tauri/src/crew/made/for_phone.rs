@@ -17,7 +17,7 @@ use super::at_work::is_of;
 use super::hand_out::{hand_out, Handed, Wanted};
 use super::one::{name, One};
 use super::record::{Many, Record, What};
-use super::MadeFiles;
+use super::{told, Kind, MadeFiles, Told, HEAD_BYTES};
 use crate::crew::rooms::files::clean_name;
 use crate::crew::CrewStore;
 use crate::media_bytes::{MediaErrorCode, MediaReadError};
@@ -57,6 +57,8 @@ pub(crate) struct MadeFile {
     pub path: PathBuf,
     /// It is still what the answer made, as far as is known.
     pub is_as_made: bool,
+    /// See [`goes_by_itself`].
+    pub goes_by_itself: bool,
 }
 
 /// What stands under an answer, in the order of the rows.
@@ -159,6 +161,17 @@ impl Record {
     }
 }
 
+/// Whether a file goes along to a phone without being asked for: no program, and
+/// none that is called something it is not. Troupe opens neither.
+fn is_plain(Told { kind, fits }: Told) -> bool {
+    fits && kind != Kind::Program
+}
+
+/// The same for the file `name` that has no row and begins with `bytes`.
+pub(crate) fn goes_by_itself(name: &str, bytes: &[u8]) -> bool {
+    is_plain(told(name, &bytes[..bytes.len().min(HEAD_BYTES)]))
+}
+
 fn is_there(file: &One) -> bool {
     file.state != CrewMadeState::Gone
 }
@@ -214,6 +227,10 @@ impl MadeFiles {
                     home: home.clone(),
                     path: home.join(&file.at),
                     is_as_made: file.state == CrewMadeState::Here,
+                    goes_by_itself: is_plain(Told {
+                        kind: file.kind,
+                        fits: file.fits,
+                    }),
                 });
             }
         }

@@ -38,7 +38,7 @@ mod rule;
 mod store;
 mod turn_end;
 
-pub(crate) use for_phone::{ByMark, InPush, TurnsOf, Under};
+pub(crate) use for_phone::{goes_by_itself, ByMark, InPush, TurnsOf, Under};
 pub(crate) use hand_out::{hand_out, Handed, Wanted};
 use kind::{told, Kind, Told, HEAD_BYTES};
 pub use store::{MadeFiles, MADE_SCOPE};
