@@ -464,6 +464,7 @@ impl State {
         // agent (#3652).
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: id.clone(),
+            deleted: false,
             queued: self.queued_file_uris(&id),
         });
         if self.book.ephemeral_sessions.remove(&id)

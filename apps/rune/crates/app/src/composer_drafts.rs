@@ -38,6 +38,9 @@ pub(crate) struct Saved {
     pub(crate) read_seq: u64,
     /// A message Edit seeded this chat's composer: its draft is not saved.
     pub(crate) seeded: bool,
+    /// The seeded message was sent and came back from a failed switch: closing the chat keeps
+    /// it until it is sent or cleared.
+    pub(crate) returned: bool,
     /// The read failed: it is asked again at `retry_at` (keeping `seeded` and `touched`).
     pub(crate) unread: bool,
     pub(crate) retry_at: f64,
@@ -400,6 +403,7 @@ impl State {
     pub(crate) fn composer_draft_seeded(&mut self, host: &Host) {
         let saved = self.session.composer.saved.by_host.entry(host.clone()).or_default();
         saved.seeded = true;
+        saved.returned = false;
         saved.waiting = None;
         if matches!(host, Host::Chat(_)) {
             self.session.composer.saved.mounted.insert(host.clone());
@@ -410,6 +414,15 @@ impl State {
     /// suppression and any unsent edit seed in memory so reopening the chat saves new drafts
     /// again without leaking the edited message into storage.
     pub(crate) fn composer_unmount_seeded(&mut self, host: &Host) {
+        // The message in it can come back: `switch_send_arrived` comes here again if it doesn't.
+        if matches!(host, Host::Chat(session) if self.session.composer.switch_sends.contains_key(session)) {
+            return;
+        }
+        let holds_message = self.draft(host).is_some_and(|d| !d.edit.text.is_empty() || !d.attachments.is_empty());
+        if holds_message && self.session.composer.saved.by_host.get(host).is_some_and(|s| s.returned) {
+            log::info!("[composer] {} closes with a message that came back", host.key());
+            return;
+        }
         if self
             .session.composer
             .saved

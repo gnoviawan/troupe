@@ -66,11 +66,41 @@ pub fn off_screen(placement: &rune::WindowPlacement) -> bool {
     overlap(x, w, dx, dw) < VISIBLE || overlap(y, h, dy, dh) < VISIBLE
 }
 
-/// Centres a window whose restored frame lands off every display. Call once it exists.
+/// Where `placement` has to go so all of it is in reach on its display: at most the work area's
+/// size (without the taskbar and the Dock) and inside it, the title bar with its buttons too.
+/// None when it fits already, or when the system placed it (maximized, full screen).
+pub fn fitted(placement: &rune::WindowPlacement) -> Option<((i32, i32), (u32, u32))> {
+    if placement.maximized || placement.minimized || placement.full_screen {
+        return None;
+    }
+    let ((ax, ay), (aw, ah)) = placement.work_area.or(placement.display)?;
+    let (x, y) = placement.position;
+    // The frame around the content: Windows counts an unseen border at the sides, which may
+    // stay outside; the title bar above may not.
+    let (left, top) = (placement.content_position.0 - x, (placement.content_position.1 - y).max(0));
+    let (aw, ah) = (i32::try_from(aw).ok()?, i32::try_from(ah).ok()?);
+    let (w, h) = placement.content_size;
+    let (w, h) = (i32::try_from(w).ok()?.min(aw), i32::try_from(h).ok()?.min(ah - top).max(1));
+    let position = ((x + left).clamp(ax, ax + aw - w) - left, y.clamp(ay, (ay + ah - h - top).max(ay)));
+    let size = (w.unsigned_abs(), h.unsigned_abs());
+    (position != placement.position || size != placement.content_size).then_some((position, size))
+}
+
+/// Brings a window whose restored frame lies outside its display back: centred when next to
+/// nothing of it shows, else moved and shrunk just enough. Call once it exists.
 pub fn keep_on_screen(window: &WindowHandle) {
-    if let Some(placement) = window.placement().filter(off_screen) {
+    let Some(placement) = window.placement() else { return };
+    let Some((position, size)) = fitted(&placement) else { return };
+    if size != placement.content_size {
+        log::info!("[window] saved frame of {:?} is larger than the screen; shrinking to {size:?}", placement.content_size);
+        window.resize_instant(((f64::from(size.0) / placement.scale) as f32, (f64::from(size.1) / placement.scale) as f32));
+    }
+    if off_screen(&placement) {
         log::info!("[window] saved frame at {:?} is off screen; centring", placement.position);
         window.center();
+    } else {
+        log::info!("[window] saved frame at {:?} reaches outside the screen; moving to {position:?}", placement.position);
+        window.set_position(position);
     }
 }
 

@@ -344,3 +344,31 @@ fn the_add_host_fields_centre_their_text() {
         assert!(above > 0.0 && (above - below).abs() <= 0.5, "{key}: {above} above the line, {below} below: {r:?} {c:?}");
     }
 }
+
+#[test]
+fn a_pasted_address_is_saved_in_its_parts() {
+    // (typed host, typed user, typed port) and the saved (host, user, port)
+    let cases = [
+        ("[::1]", "ops", None, ("::1", "ops", 22)),
+        ("[fe80::1]:2222", "ops", None, ("fe80::1", "ops", 2222)),
+        ("fe80::1", "ops", None, ("fe80::1", "ops", 22)),
+        (" admin@db.internal:2200 ", "", None, ("db.internal", "admin", 2200)),
+        ("admin@db.internal", "ops", None, ("db.internal", "ops", 22)),
+        ("db.internal:2200", "ops", Some("2022"), ("db.internal", "ops", 2022)),
+    ];
+    for (host, user, port, saved) in cases {
+        let mut s = showing_alpha();
+        s.ssh_edit_host(None);
+        s.ssh.form.auth = "agent".into();
+        s.ssh.form.host = TextEdit::new(host);
+        s.ssh.form.username = TextEdit::new(user);
+        if let Some(port) = port {
+            s.ssh.form.port = TextEdit::new(port);
+        }
+        s.ssh_save_host(false);
+        let payload = sent(&s, WsRequestType::SshSaveProfile).pop().unwrap_or_else(|| panic!("{host}: {:?}", s.ssh.form.error));
+        let profile = &payload["profile"];
+        assert_eq!((profile["host"].as_str(), profile["username"].as_str(), profile["port"].as_u64()), (Some(saved.0), Some(saved.1), Some(saved.2)), "{host}");
+        assert_eq!(profile["name"], saved.0, "{host}: the address is its label");
+    }
+}

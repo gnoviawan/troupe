@@ -356,7 +356,7 @@ fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> O
     let entries = s.session.chat.acp.plans.get(session_id).filter(|e| !e.is_empty())?;
     let reader = &s.session.chat.reader;
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
-    let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
+    let opened = |id: &str| reader.is_plan_entry_open(session_id, id);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))
 }
 
@@ -400,6 +400,9 @@ impl State {
     /// dismissal reset.
     pub(crate) fn seed_composer(&mut self, session_id: &str, typed: &str, tx: &mut rune::Tx) {
         let host = crate::composer::Host::Chat(session_id.to_owned());
+        if self.composer_locked(&host) {
+            return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
+        }
         self.composer_draft_seeded(&host);
         let draft = self.draft_mut(&host);
         draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(typed));
