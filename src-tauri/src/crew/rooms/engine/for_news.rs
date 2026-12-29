@@ -87,7 +87,10 @@ impl RoomsEngine {
     ) -> Option<RoutineSaid> {
         let history = self.acp.persistence()?;
         let all = talks(&history, chat).await.ok()?;
-        let find = |id: &str| all.iter().rposition(|talk| talk.turn.as_deref() == Some(id));
+        let find = |id: &str| {
+            all.iter()
+                .rposition(|talk| talk.turn.as_deref() == Some(id))
+        };
         let at = find(turn)?;
         let title = find(root).and_then(|at| routine_line(&all[at].asked));
         let has_newer = title.is_some()

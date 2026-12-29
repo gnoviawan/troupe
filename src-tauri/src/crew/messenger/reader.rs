@@ -20,6 +20,7 @@ use super::at_work::Shows;
 use super::inbox::Inbox;
 use super::link::{plain, Messenger, Trouble};
 use super::outbox::Sender;
+use super::rings;
 use super::store::{self, About, Link, LinkState, Parcel};
 use super::words::WasOff;
 use super::{now, words, Address, Came, Courier, Failed, News, Reader as By, What};
@@ -84,7 +85,13 @@ impl Reader {
     /// Reads, brings what came in to whom it is for, sends what they say to it
     /// and shows that they work. The last three go on when nothing more is read,
     /// until somebody ends all of it.
-    pub(super) async fn run(mut self) {
+    pub(super) async fn run(self) {
+        // Also while the key cannot be had.
+        let rings = rings::run(Arc::clone(&self.messenger));
+        tokio::join!(rings, self.works());
+    }
+
+    async fn works(mut self) {
         let Some(courier) = self.find_courier().await else {
             return;
         };

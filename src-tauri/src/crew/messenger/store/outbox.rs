@@ -390,6 +390,15 @@ impl MessengerStore {
         about.as_deref().map(from_json).transpose()
     }
 
+    /// What the last of our messages until `at` were about, the newest first.
+    pub fn shown_until(&self, at: i64) -> Result<Vec<About>> {
+        let db = self.db.lock();
+        let mut query =
+            db.prepare("SELECT about FROM shown WHERE at <= ?1 ORDER BY seq DESC LIMIT 20")?;
+        let rows = query.query_map([at], |row| row.get::<_, String>(0))?;
+        rows.map(|about| from_json(&about?)).collect()
+    }
+
     /// Our messages that ask `request_id`, the oldest first.
     pub fn shown_for(&self, request_id: &str) -> Result<Vec<MessageRef>> {
         let db = self.db.lock();

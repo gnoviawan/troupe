@@ -33,7 +33,9 @@ use super::store::{
     WAITS_FOR_MS,
 };
 use super::text::beginning;
-use super::{now, rings, words, Address, Courier, Failed, FileOut, MessageRef, NotTaken, Out, Words};
+use super::{
+    now, rings, words, Address, Courier, Failed, FileOut, MessageRef, NotTaken, Out, Words,
+};
 use crate::crew::rooms::{self, RoomsEngine};
 use crate::crew::MemberId;
 
@@ -216,7 +218,8 @@ impl Sender {
         };
         let rang_at = self.routine_rang_at.filter(|_| is_routine);
         let since = rang_at.map(|at| now() - at);
-        let is_one_of_many = since.is_some_and(|since| (0..ROUTINES_RING_EVERY_MS).contains(&since));
+        let is_one_of_many =
+            since.is_some_and(|since| (0..ROUTINES_RING_EVERY_MS).contains(&since));
         let Parcel::Message(out) = &mut next.parcel else {
             return Ok(false);
         };

@@ -20,7 +20,7 @@ use troupe_protocol::ws::{CrewMessengerCode, CrewMessengerState};
 use super::link::{Host, Messenger};
 use super::store::MessengerStore;
 use super::test_server::{Call, StandIn, KEY};
-use super::{words, Kind};
+use super::{clock, now, words, Kind};
 use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::host_policy::RemotePolicy;
@@ -194,6 +194,7 @@ impl TestHost {
     }
 
     pub(crate) fn with(telegram: &StandIn, policy: RemotePolicy) -> Self {
+        clock::test::begins();
         let dir = tempfile::tempdir().unwrap();
         Self::made_of(telegram, policy, Arc::default(), dir)
     }
@@ -328,6 +329,20 @@ impl TestHost {
         };
         until(|| changed().is_some()).await;
         changed().unwrap()
+    }
+
+    /// News wait as long as in a real Troupe. In a test they do not without this.
+    pub(crate) fn is_patient(&self) {
+        clock::test::waits(clock::PATIENCE_MS);
+    }
+
+    /// It is `ms` later, and this computer was on all that time. After more than
+    /// ten minutes nothing may be written there any more, or it finds out.
+    pub(crate) fn later(&self, ms: i64) {
+        clock::test::goes_on(ms);
+        self.store().heard(now()).unwrap();
+        self.store().post_all(&[], now()).unwrap();
+        self.messenger.queue.look();
     }
 
     /// As if everything that came in had come `ms` earlier.

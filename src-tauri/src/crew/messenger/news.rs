@@ -21,9 +21,7 @@ use troupe_crew_words::work_words::{self, Reader};
 use super::clock::patience_ms;
 use super::link::Messenger;
 use super::routing::{is_gone, name_of, To};
-use super::store::{
-    self, About, Happened, Happening, LinkState, MessengerStore, Outbound, Parcel, Say,
-};
+use super::store::{self, About, Happened, Happening, MessengerStore, Outbound, Parcel, Say};
 use super::text::Answer;
 use super::{installed, now, words, MessageRef};
 use crate::crew::from_phone::is_from_phone;
@@ -73,10 +71,10 @@ fn hears(messenger: &Messenger, event: &Event) -> store::Result<()> {
     let Ok(store) = messenger.store() else {
         return Ok(());
     };
-    let Some(link) = store.link()?.filter(|_| !messenger.host.policy.is_off()) else {
+    let Some(link) = store.link()?.filter(|link| link.person.is_some()) else {
         return Ok(());
     };
-    if link.person.is_none() || link.state == LinkState::Hello {
+    if messenger.host.policy.is_off() {
         return Ok(());
     }
     let (Some(rooms), Some(chat)) = (rooms::installed(), event.chat.as_deref()) else {
@@ -115,15 +113,11 @@ fn hears(messenger: &Messenger, event: &Event) -> store::Result<()> {
         return Ok(());
     }
     let at = now();
-    let group = match &to {
-        To::Group { id, .. } => Some(id.as_str()),
-        To::Member(_) => None,
-    };
     let say = Say {
         id: format!("{NEWS}:{}", event.id),
         about: About {
             to: Some(to.key()),
-            seen: rooms.told_up_to(chat, group),
+            seen: rooms.told_up_to(chat, to.group()),
             ..About::default()
         },
         parcel: Parcel::News(Happened {
@@ -138,7 +132,7 @@ fn hears(messenger: &Messenger, event: &Event) -> store::Result<()> {
 }
 
 /// What stands before the id of the event in the outbox.
-const NEWS: &str = "news";
+pub(super) const NEWS: &str = "news";
 
 /// Who on the crew works in `chat`, when it is their own chat or one for a
 /// group. What teammates do for each other or by themselves is no news.
@@ -223,8 +217,8 @@ pub(super) async fn look(
             let Some(job) = rooms.job(id) else {
                 return Ok(Look::Not(Why::Gone));
             };
-            let is_newer = job.rev != *rev
-                && store.was_posted(&format!("{NEWS}:{}", job.notice_id()))?;
+            let is_newer =
+                job.rev != *rev && store.was_posted(&format!("{NEWS}:{}", job.notice_id()))?;
             if job.is_running() || job.is_stopped() || is_newer {
                 return Ok(Look::Not(Why::Newer));
             }

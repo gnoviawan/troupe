@@ -3,8 +3,7 @@
 //! ([`test`]), so none of them waits.
 
 /// So long news wait: whoever sits at the computer has read them there by then.
-#[cfg(not(test))]
-const PATIENCE_MS: i64 = 30_000;
+pub(super) const PATIENCE_MS: i64 = 30_000;
 
 /// Unix milliseconds, as everything here counts them.
 pub(super) fn now() -> i64 {

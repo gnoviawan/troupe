@@ -60,6 +60,11 @@ pub struct Event {
 pub trait Listener: Send + Sync {
     fn event(&self, event: Event);
     fn device_revoked(&self, _host_id: &str, _device_id: &str) {}
+    /// `false` for one that only hears what is pushed. It hears that also when
+    /// no push goes.
+    fn sends_pushes(&self) -> bool {
+        true
+    }
 }
 
 fn listeners() -> &'static Mutex<Vec<Weak<dyn Listener>>> {
@@ -74,9 +79,18 @@ pub fn register(listener: &Arc<dyn Listener>) {
 }
 
 pub fn has_listeners() -> bool {
+    !listening().is_empty()
+}
+
+/// Whether a push goes anywhere yet.
+pub fn somebody_pushes() -> bool {
+    listening().iter().any(|one| one.sends_pushes())
+}
+
+fn listening() -> Vec<Arc<dyn Listener>> {
     let mut all = listeners().lock();
     all.retain(|entry| entry.strong_count() > 0);
-    !all.is_empty()
+    all.iter().filter_map(Weak::upgrade).collect()
 }
 
 /// Fast-path filter so streaming events (e.g. `acp:message_chunk`) never touch
@@ -98,23 +112,35 @@ pub fn now() -> u64 {
 }
 
 pub fn publish(event: Event) {
-    let targets: Vec<Arc<dyn Listener>> = {
-        let mut all = listeners().lock();
-        all.retain(|entry| entry.strong_count() > 0);
-        all.iter().filter_map(Weak::upgrade).collect()
-    };
-    for target in targets {
-        target.event(event.clone());
+    tell(&event);
+    push_once(event);
+}
+
+/// The part of [`publish`] for those that send no pushes.
+pub fn tell(event: &Event) {
+    let all = listening();
+    for one in all.iter().filter(|one| !one.sends_pushes()) {
+        one.event(event.clone());
+    }
+}
+
+/// Pushes `event`, unless the messenger on the person's phone rings for it.
+pub fn push_once(event: Event) {
+    if !crate::crew::messenger::rings_for(&event) {
+        push(event);
+    }
+}
+
+/// Pushes `event`, whatever else rings for it.
+pub fn push(event: Event) {
+    let all = listening();
+    for one in all.iter().filter(|one| one.sends_pushes()) {
+        one.event(event.clone());
     }
 }
 
 pub fn notify_device_revoked(host_id: &str, device_id: &str) {
-    let targets: Vec<Arc<dyn Listener>> = {
-        let mut all = listeners().lock();
-        all.retain(|entry| entry.strong_count() > 0);
-        all.iter().filter_map(Weak::upgrade).collect()
-    };
-    for target in targets {
+    for target in listening() {
         target.device_revoked(host_id, device_id);
     }
 }
