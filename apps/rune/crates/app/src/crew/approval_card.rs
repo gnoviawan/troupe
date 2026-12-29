@@ -177,7 +177,8 @@ fn head(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
     if phone {
         return head.child(said.children(always.map(|mark| row().pt(4.0).child(mark))));
     }
-    head.child(said).children(always)
+    // The mark is 18 high and the title's line 20.
+    head.child(said).children(always.map(|mark| mark.mt(1.0)))
 }
 
 /// Today's open card: who wants to do what, what is in it, the actions.

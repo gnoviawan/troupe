@@ -145,6 +145,8 @@ fn on_a_phone_a_label_stands_over_its_value_and_the_mark_under_the_title() {
         assert_eq!((label[0] - value[0]).abs() < 0.5, stacked, "{size:?}");
         let (title, mark) = (at(&rt, "crew-approval-title-perm-mia").rect, at(&rt, "crew-approval-always-perm-mia").rect);
         assert_eq!(title[1] + title[3] <= mark[1], stacked, "{size:?}");
+        let middle = |rect: [f32; 4]| rect[1] + rect[3] / 2.0;
+        assert!(stacked || (middle(title) - middle(mark)).abs() < 0.3, "beside each other they share a middle: {title:?} {mark:?}");
     }
 }
 
