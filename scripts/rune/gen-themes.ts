@@ -33,10 +33,12 @@ interface ThemeData {
 /**
  * Tokens the Rune client sets apart from the web client. Dark themes put the rail and the tool
  * strip half a gray step above the page, as Troupe Light puts them one step below its white panel.
+ * The open chat row, and the open tab with it, sits a third of the way from `muted` to that ground.
  */
 const RUNE_DARK_VARS: Record<string, string> = {
   '--rail-ground':
-    'color-mix(in oklab, oklch(var(--background)), oklch(var(--sidebar-background)) 50%)'
+    'color-mix(in oklab, oklch(var(--background)), oklch(var(--sidebar-background)) 50%)',
+  '--rail-keycap-fill': 'color-mix(in oklab, oklch(var(--muted)), var(--rail-ground) 35%)'
 }
 
 const KEYWORD_EASINGS: Record<string, Easing> = {
