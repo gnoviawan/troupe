@@ -442,7 +442,7 @@ fn another_page_takes_the_open_file_with_it() {
 #[test]
 fn on_the_narrowest_phone_the_ending_of_the_name_and_the_buttons_are_in_sight() {
     let mut s = State::default();
-    crew::viewer_coming_scene(&mut s);
+    crew::viewer_scenes::coming_scene(&mut s);
     let rt = runtime_with(s, (320.0, 640.0));
     let all = rt.elements();
     let ending = all.iter().find(|e| !e.exiting && e.text.as_deref() == Some("412.pdf")).expect("the ending");
@@ -513,3 +513,6 @@ fn a_pdf_of_a_request_opens_in_code_too() {
     opened(&mut rt);
     assert!(present(&rt, "crew-viewer") && says(&rt, "1 / 2"));
 }
+
+#[path = "viewer_kinds_tests.rs"]
+mod kinds;

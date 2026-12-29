@@ -42,6 +42,9 @@ impl Handed {
     }
 
     pub(super) fn shown(&self) -> Shown {
-        self.kind.unwrap_or_else(|| say::shown(&self.name))
+        let shown = self.kind.unwrap_or_else(|| say::shown(&self.name));
+        // The computer gives a browser only what a teammate made, by its ids.
+        let is_made = matches!(self.source(), Some(Source::Made { .. }));
+        if shown == Shown::Page && !is_made { Shown::Text } else { shown }
     }
 }

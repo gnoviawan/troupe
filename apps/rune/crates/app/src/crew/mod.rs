@@ -459,11 +459,7 @@ pub use use_skill_scenes::{
 };
 pub(crate) mod viewer;
 mod viewer_file;
-mod viewer_scenes;
-pub use viewer_scenes::{
-    cannot_scene as viewer_cannot_scene, changed_scene as viewer_changed_scene, coming_scene as viewer_coming_scene, failed_scene as viewer_failed_scene,
-    pdf_light_scene as viewer_pdf_light_scene, pdf_scene as viewer_pdf_scene, text_scene as viewer_text_scene, too_big_scene as viewer_too_big_scene,
-};
+pub mod viewer_scenes;
 mod viewer_view;
 pub(crate) use viewer_view::{layer as viewer_layer, picture_coming as viewer_picture_coming};
 mod via_scenes;

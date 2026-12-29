@@ -6,7 +6,9 @@ fn the_ending_says_what_a_file_is_shown_as() {
     assert_eq!(shown("Invoice 0412.PDF"), Shown::Pdf);
     assert_eq!(shown("/home/bima/menu.jpeg"), Shown::Picture);
     assert_eq!(shown("prices.md"), Shown::Markdown);
-    for words in ["stock.csv", "page.html", "notes", "table.xyz", ".hidden"] {
+    assert_eq!((shown("stock.CSV"), shown("stock.tsv")), (Shown::Table, Shown::Table));
+    assert_eq!((shown("shop.html"), shown("shop.htm")), (Shown::Page, Shown::Page));
+    for words in ["notes", "table.xyz", ".hidden", "csv"] {
         assert_eq!(shown(words), Shown::Text, "{words}");
     }
     for other in ["offer.docx", "clip.mp4", "logo.svg", "photos.zip"] {
@@ -84,7 +86,9 @@ fn what_the_host_saw_in_a_file_counts_more_than_its_name() {
     assert_eq!(Shown::told("picture", "file"), Shown::Picture);
     assert_eq!(Shown::told("program", "Invoice.pdf"), Shown::Program);
     assert_eq!(Shown::told("other", "Invoice.pdf"), Shown::OtherApp, "it is only called PDF");
-    assert_eq!(Shown::told("table", "orders.csv"), Shown::Text);
+    assert_eq!(Shown::told("table", "orders.csv"), Shown::Table);
+    assert_eq!(Shown::told("page", "shop.html"), Shown::Page);
+    assert_eq!(Shown::told("text", "shop.html"), Shown::Text, "it is only called a page");
     assert_eq!(Shown::told("table", "orders.xlsx"), Shown::OtherApp);
     assert_eq!(Shown::told("a word of a newer host", "notes.md"), Shown::Markdown);
 }

@@ -523,6 +523,11 @@ self.addEventListener('fetch', (event) => {
   if (isClientSwitchRequest(url)) {
     return
   }
+  // A page a crew member made, alone in its tab: no visit to the app, so it
+  // neither falls back to the app's shell nor counts as the client used last.
+  if (url.pathname.startsWith('/preview/alone/')) {
+    return
+  }
   // Rune web client navigations and static bundle files (`/rune/`, `app.js`,
   // `app_bg.wasm`) use network-first with a dedicated `/rune/` offline shell.
   if (isRunePath(url.pathname)) {

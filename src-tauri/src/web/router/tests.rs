@@ -875,11 +875,12 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/html-preview/open",
         "/html-preview/update",
         "/html-preview/close",
+        "/html-preview/alone",
     ] {
         assert!(requires_token(gated), "{gated} must require the token");
     }
     // The preview pages carry their session token in the path instead.
-    for preview in ["/preview/0123/", "/preview/0123/index.html"] {
+    for preview in ["/preview/0123/", "/preview/0123/index.html", "/preview/alone/0123/", "/preview/alone/0123/4567"] {
         assert!(
             !requires_token(preview),
             "{preview} is session-token authed, not bearer gated"

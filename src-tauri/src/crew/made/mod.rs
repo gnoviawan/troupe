@@ -9,8 +9,8 @@
 //! [`turn_end`] calls it, for the work that [`at_work`] knows of. [`store`] keeps
 //! the rows ([`record`], [`one`]) in `crew-made.json`, next to the crew record,
 //! and tells the watchers of the `made` scope. [`later`] looks at the files again,
-//! and [`hand_out`] gives their bytes to a client. [`for_phone`] says what the
-//! person's phone gets of them.
+//! and [`hand_out`] gives their bytes to a client. [`page`] tells which of them may
+//! open in a browser, and [`for_phone`] what the person's phone gets of them.
 //!
 //! Files are looked at on threads of their own with a limit of time, and those of
 //! one member by one of them at a time. A row stands for the bytes that the answer
@@ -32,6 +32,7 @@ mod later;
 mod look;
 mod names;
 mod one;
+mod page;
 mod record;
 mod rule;
 mod store;

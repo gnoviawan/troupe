@@ -1,5 +1,9 @@
 //! Scenes of the open file over a page of Crew, for the snapshot runner.
 
+use std::fmt::Write as _;
+use std::rc::Rc;
+
+use model::crew_table::Table;
 use model::crew_viewer::Trouble;
 use ui::viewers::PdfDoc;
 
@@ -35,6 +39,23 @@ Yes, from five bags. These are the prices for this month:
 2. Send a new one with the next delivery.
 3. Tell *Bima* which delivery it was.
 ";
+
+/// The orders of a year.
+fn orders() -> String {
+    const CAFES: [&str; 5] = ["Pak Budi, Bandung", "Kedai Senja", "Rumah Roti Ibu Ratna", "Warung Pojok", "Hotel Merdeka, breakfast room and roof bar"];
+    const COFFEES: [(&str, u32); 3] = [("Gayo Wine, 250 g", 85_000), ("Toraja Sapan, 250 g", 92_000), ("House blend, 1 kg", 240_000)];
+    let mut lines = "Date;Customer;Coffee;Bags;Total (Rp);Note\n".to_owned();
+    for n in 1..4120_u32 {
+        let (day, month) = (n % 28 + 1, n * 12 / 4120 + 1);
+        let (coffee, price) = COFFEES[n as usize % COFFEES.len()];
+        let bags = n * 7 % 24 + 12;
+        let total = bags * price;
+        let note = if n % 6 == 2 { "before 10:00" } else { "" };
+        let cafe = CAFES[n as usize % CAFES.len()];
+        let _ = writeln!(lines, "2026-{month:02}-{day:02};{cafe};{coffee};{bags};{}.{:03}.{:03};{note}", total / 1_000_000, total / 1_000 % 1_000, total % 1_000);
+    }
+    lines
+}
 
 /// A file of Mia's, over her About page.
 fn of_mia(name: &str) -> Handed {
@@ -77,6 +98,24 @@ pub fn changed_scene(s: &mut State) {
 /// `--scene crew-viewer-text`: a Markdown file as reading.
 pub fn text_scene(s: &mut State) {
     shows(s, "Reply templates.md", Stage::Words(TEMPLATES.to_owned()));
+}
+
+/// `--scene crew-viewer-table`: a csv with more lines than are drawn.
+pub fn table_scene(s: &mut State) {
+    let words = orders();
+    let table = Table::of(&words).expect("the scene's own table");
+    shows(s, "Orders 2026.csv", Stage::Table(Rc::new(table), words));
+}
+
+/// `--scene crew-viewer-table-light`: the same in the light theme.
+pub fn table_light_scene(s: &mut State) {
+    table_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-viewer-page`: a web page, which opens in the browser.
+pub fn page_scene(s: &mut State) {
+    shows(s, "Order form for cafes.html", Stage::Page("http://127.0.0.1:9/preview/alone/0/".to_owned()));
 }
 
 /// `--scene crew-viewer-coming`: a file with a long name is on its way.

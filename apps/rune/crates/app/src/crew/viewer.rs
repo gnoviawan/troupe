@@ -7,10 +7,13 @@
 //! device may not ask that, then the words by `/fs/read` and the bytes by `/fs/raw`. A picture goes to
 //! the viewer the chats have (`chat_lightbox`) and comes back here only when it cannot be shown.
 
+use std::rc::Rc;
+
 use client::http::HttpError;
 use model::chat_media::{ChatImage, ImageSource};
 use model::crew::CrewPage;
 use model::crew_sources::Source;
+use model::crew_table::{self, Letters, Table};
 use model::crew_viewer::{self as say, Shown, Trouble};
 use model::editor::Unavailable;
 use model::editor::media::{MediaKind, mime_for_path};
@@ -24,6 +27,9 @@ use super::today::link_live;
 pub(crate) use super::viewer_file::Handed;
 use crate::State;
 use crate::host::Fetch;
+
+#[path = "viewer_page.rs"]
+mod page;
 
 /// The overlay the viewer opens under.
 pub(crate) const VIEWER: &str = "crew-viewer";
@@ -43,6 +49,8 @@ pub enum Ask {
     Words,
     /// Whether it is still the same.
     Again,
+    /// The address under which a browser may show it.
+    Page,
 }
 
 /// What stands in the frame.
@@ -51,7 +59,17 @@ pub(super) enum Stage {
     Words(String),
     /// The pages are in [`ViewerUi::pages`].
     Pages,
+    /// A csv, and the words it was read from.
+    Table(Rc<Table>, String),
+    /// A web page, under the address a browser opens.
+    Page(String),
     Not(Trouble),
+}
+
+impl Stage {
+    fn is_shown(&self) -> bool {
+        !matches!(self, Self::Coming | Self::Not(_))
+    }
 }
 
 /// What became of a file while it was open.
@@ -83,6 +101,7 @@ pub(super) struct Open {
     pub kind: Shown,
     pub stage: Stage,
     pub since: Since,
+    pub letters: Letters,
     /// The place it was found at.
     pub found: Option<String>,
     probe: Option<Probe>,
@@ -156,7 +175,7 @@ impl ViewerUi {
         self.saving = None;
         if let Some(open) = &mut self.open {
             open.lost |= matches!(open.stage, Stage::Coming);
-            open.look = open.mark.is_some().then_some(0.0);
+            open.look = (open.mark.is_some() || matches!(open.stage, Stage::Page(_))).then_some(0.0);
         }
     }
 }
@@ -169,6 +188,7 @@ impl Open {
             file,
             stage: Stage::Coming,
             since: Since::Same,
+            letters: Letters::Same,
             found: None,
             probe: None,
             mark: None,
@@ -200,7 +220,7 @@ impl Open {
     /// of what is asked for by ids, of pictures, videos and PDFs, and of text as words.
     pub fn can_save(&self) -> bool {
         match self.stage {
-            Stage::Words(_) | Stage::Pages => true,
+            Stage::Words(_) | Stage::Pages | Stage::Table(..) | Stage::Page(_) => true,
             Stage::Coming | Stage::Not(Trouble::TooBig) => false,
             Stage::Not(why) => why.is_there() && (self.is_by_ids() || mime_for_path(&self.file.name).is_some()),
         }
@@ -298,10 +318,15 @@ impl State {
         if ui.picture.as_ref().is_some_and(is_it) {
             ui.newer = now;
         } else if let Some(open) = ui.open.as_mut().filter(|open| is_it(&open.file)) {
-            if matches!(open.stage, Stage::Words(_) | Stage::Pages) {
+            // Of a web page nothing is on screen that could stay as it was.
+            let is_lost = now.is_none() && matches!(open.stage, Stage::Page(_));
+            if open.stage.is_shown() && !is_lost {
                 open.since = if now.is_some() { Since::Changed } else { Since::Gone };
             }
             ui.newer = now;
+            if is_lost {
+                self.viewer_shows(Stage::Not(Trouble::Missing));
+            }
         }
     }
 
@@ -395,11 +420,12 @@ impl State {
                 let may_come = by_ids && size <= MOST_BY_IDS;
                 self.viewer_shows(Stage::Not(if may_come { Trouble::TooLong } else { Trouble::TooBig }));
             }
-            Shown::Markdown | Shown::Text if by_ids && size > MOST_TEXT => {
+            Shown::Page => self.ask_page(size),
+            Shown::Markdown | Shown::Table | Shown::Text if by_ids && size > MOST_TEXT => {
                 self.viewer_shows(Stage::Not(if size > MOST_BY_IDS { Trouble::TooBig } else { Trouble::TooLong }));
             }
-            Shown::Markdown | Shown::Text if !by_ids => self.viewer_asks("read", &place, Ask::Words),
-            Shown::Pdf | Shown::Markdown | Shown::Text | Shown::Picture => {
+            Shown::Markdown | Shown::Table | Shown::Text if !by_ids => self.viewer_asks("read", &place, Ask::Words),
+            Shown::Pdf | Shown::Markdown | Shown::Table | Shown::Text | Shown::Picture => {
                 open.waits = Some(place.clone());
                 match &mut self.session.host {
                     Some(host) => host.fetch_bytes(place),
@@ -423,8 +449,11 @@ impl State {
         }
         open.waits = None;
         open.lost |= matches!(stage, Stage::Not(Trouble::Offline));
-        open.look = (open.mark.is_some() && matches!(stage, Stage::Words(_) | Stage::Pages)).then_some(now + LOOK_AGAIN);
-        if has_newer && matches!(stage, Stage::Words(_) | Stage::Pages) {
+        open.look = match stage {
+            Stage::Page(_) => Some(now + page::RENEW),
+            _ => (open.mark.is_some() && stage.is_shown()).then_some(now + LOOK_AGAIN),
+        };
+        if has_newer && stage.is_shown() {
             open.since = Since::Changed;
         }
         open.stage = stage;
@@ -450,7 +479,7 @@ impl State {
                 }
                 match step {
                     // Whoever asked by reading has the words already, or why there are none.
-                    Step::Open(path) if reading && matches!(open.kind, Shown::Markdown | Shown::Text) => {
+                    Step::Open(path) if reading && matches!(open.kind, Shown::Markdown | Shown::Table | Shown::Text) => {
                         open.found = Some(path);
                         self.viewer_words(result);
                     }
@@ -458,6 +487,7 @@ impl State {
                 }
             }
             Ask::Words => self.viewer_words(result),
+            Ask::Page => self.page_answered(result),
             Ask::Again => {
                 let now = self.now;
                 match &result {
@@ -480,16 +510,17 @@ impl State {
     }
 
     fn viewer_words(&mut self, result: Result<Value, HttpError>) {
+        let Some(open) = &mut self.crew_ui.viewer.open else { return };
         let stage = match &result {
-            Ok(value) => match value.get("content").and_then(Value::as_str) {
-                Some(words) => Stage::Words(words.to_owned()),
-                None => Stage::Not(Trouble::Unread),
-            },
+            Ok(value) => {
+                open.known(Mark::of(value));
+                match value.get("content").and_then(Value::as_str) {
+                    Some(words) => open.reads(words.to_owned(), Letters::Same),
+                    None => Stage::Not(Trouble::Unread),
+                }
+            }
             Err(why) => Stage::Not(trouble(why)),
         };
-        if let (Some(open), Ok(value)) = (&mut self.crew_ui.viewer.open, &result) {
-            open.known(Mark::of(value));
-        }
         self.viewer_shows(stage);
     }
 
@@ -522,8 +553,13 @@ impl State {
         };
         open.waits = None;
         if open.kind != Shown::Pdf {
-            let words = String::from_utf8(bytes).ok().filter(|words| !words.contains('\0'));
-            self.viewer_shows(words.map_or(Stage::Not(Trouble::Kind), Stage::Words));
+            let read = if open.kind == Shown::Table {
+                crew_table::words(bytes)
+            } else {
+                String::from_utf8(bytes).ok().filter(|words| !words.contains('\0')).map(|words| (words, Letters::Same))
+            };
+            let stage = read.map_or(Stage::Not(Trouble::Kind), |(words, letters)| open.reads(words, letters));
+            self.viewer_shows(stage);
         } else if let Some(why) = Trouble::of_pdf(&bytes) {
             self.viewer_shows(Stage::Not(why));
         } else {
@@ -573,12 +609,12 @@ impl State {
         let ui = &mut self.crew_ui.viewer;
         let Some(open) = ui.open.as_ref().filter(|open| open.can_save() && ui.saving.is_none()) else { return };
         let bytes = match &open.stage {
-            Stage::Words(words) => Some(words.as_bytes().to_vec()),
+            Stage::Words(words) | Stage::Table(_, words) if open.letters == Letters::Same => Some(words.as_bytes().to_vec()),
             Stage::Pages => ui.pages.files.get(&open.page_key()).and_then(|viewer| match &viewer.load {
                 Load::Ready { content: Content::Pdf(doc), .. } => Some(doc.bytes().to_vec()),
                 _ => None,
             }),
-            Stage::Coming | Stage::Not(_) => None,
+            _ => None,
         };
         let name = open.file.name.clone();
         if let Some(bytes) = bytes {
@@ -675,11 +711,15 @@ impl State {
     /// Asks whether the open file is still the same, and says when to ask next.
     fn look_again(&mut self, now: f64, may: bool) -> Option<f64> {
         let open = self.crew_ui.viewer.open.as_mut()?;
-        let due = open.look.filter(|_| may && matches!(open.stage, Stage::Words(_) | Stage::Pages))?;
+        let due = open.look.filter(|_| may && open.stage.is_shown())?;
         if now < due {
             return Some(due);
         }
         open.look = None;
+        if matches!(open.stage, Stage::Page(_)) {
+            self.ask_page(0);
+            return None;
+        }
         let place = open.found.clone()?;
         self.viewer_asks("info", &place, Ask::Again);
         None
@@ -692,6 +732,16 @@ impl State {
 }
 
 impl Open {
+    /// What stands in the frame for the words of the file.
+    fn reads(&mut self, words: String, letters: Letters) -> Stage {
+        self.letters = letters;
+        let is_table = self.kind == Shown::Table && letters == Letters::Same;
+        match is_table.then(|| Table::of(&words)).flatten() {
+            Some(table) => Stage::Table(Rc::new(table), words),
+            None => Stage::Words(words),
+        }
+    }
+
     /// What the host said of the file it will be shown from.
     fn known(&mut self, mark: Option<Mark>) {
         if let Some(mark) = mark {

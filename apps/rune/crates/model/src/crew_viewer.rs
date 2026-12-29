@@ -11,6 +11,10 @@ pub enum Shown {
     Picture,
     /// Words with headings, lists and tables.
     Markdown,
+    /// Lines and columns (csv, tsv).
+    Table,
+    /// A web page. The computer's browser shows it, alone.
+    Page,
     /// Plain words. Also a kind nobody here knows: the computer says whether it is text.
     Text,
     /// Nothing here shows it. The computer's own app may.
@@ -21,6 +25,8 @@ pub enum Shown {
 
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico"];
 const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
+const TABLES: [&str; 2] = ["csv", "tsv"];
+const PAGES: [&str; 2] = ["html", "htm"];
 /// Kinds that need an app of their own.
 const OTHER_APPS: [&str; 34] = [
     "doc", "docx", "odt", "rtf", "pages", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "zip", "gz", "tar", "7z",
@@ -51,6 +57,8 @@ pub fn shown(name: &str) -> Shown {
         "svg" => Shown::OtherApp,
         _ if PICTURES.contains(&ending) => Shown::Picture,
         _ if MARKDOWN.contains(&ending) => Shown::Markdown,
+        _ if TABLES.contains(&ending) => Shown::Table,
+        _ if PAGES.contains(&ending) => Shown::Page,
         _ if OTHER_APPS.contains(&ending) => Shown::OtherApp,
         _ if PROGRAMS.contains(&ending) => Shown::Program,
         _ => Shown::Text,
@@ -59,8 +67,8 @@ pub fn shown(name: &str) -> Shown {
 
 impl Shown {
     /// What a file called `name` is shown as when the host looked into it and says it is a `kind`
-    /// (`pdf`, `picture`, `program`, and the others). What is only called PDF or picture is not
-    /// shown as one.
+    /// (`pdf`, `picture`, `page`, `program`, and the others). What is only called PDF or picture is
+    /// not shown as one, and what is only called a web page is shown as text.
     #[must_use]
     pub fn told(kind: &str, name: &str) -> Self {
         match kind {
@@ -70,6 +78,7 @@ impl Shown {
             "drawing" => Self::OtherApp,
             _ => match shown(name) {
                 Self::Pdf | Self::Picture => Self::OtherApp,
+                Self::Page if kind != "page" => Self::Text,
                 shown => shown,
             },
         }
@@ -150,6 +159,8 @@ pub enum Trouble {
     Closed,
     Unread,
     Offline,
+    /// A web page, and the way to the computer is one that no browser can go by itself.
+    NoWay,
 }
 
 /// Said under what is cut.
@@ -161,6 +172,10 @@ pub const GONE_SINCE: &str = "This file is not there any more. You see it as it 
 pub const SAVE: &str = "Save a copy";
 pub const OWN_APP: &str = "Open in its own app";
 pub const TRY_AGAIN: &str = "Try again";
+pub const PAGE: &str =
+    "This is a web page. It opens in your browser without the internet, so fonts and pictures from there stay away. It keeps nothing you enter.";
+pub const OPEN_PAGE: &str = "Open in the browser";
+pub const PAGE_NOT_OPENED: &str = "The browser did not open";
 
 impl Trouble {
     /// What the host said to a read.
@@ -212,6 +227,7 @@ impl Trouble {
             Self::Closed => "Your computer doesn't show this file here.".to_owned(),
             Self::Unread => "This file can't be read right now.".to_owned(),
             Self::Offline => "No connection right now. The file comes when it is back.".to_owned(),
+            Self::NoWay => "This web page can't open from here. Save a copy, or open it on your computer.".to_owned(),
         }
     }
 
@@ -224,7 +240,7 @@ impl Trouble {
     /// Whether the file is there, so that there is something to keep a copy of or to open elsewhere.
     #[must_use]
     pub fn is_there(self) -> bool {
-        matches!(self, Self::TooBig | Self::TooLong | Self::Kind | Self::NotPdf | Self::Password | Self::Damaged)
+        matches!(self, Self::TooBig | Self::TooLong | Self::Kind | Self::NotPdf | Self::Password | Self::Damaged | Self::NoWay)
     }
 }
 
