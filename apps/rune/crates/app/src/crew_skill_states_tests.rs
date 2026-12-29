@@ -1,6 +1,7 @@
 //! What the sheet of a skill says of its state: switched off, a request that got lost, a suggestion that
 //! closed while its words were being changed, and what a device that may only look sees of all that.
 
+use rune::{Key, KeyEvent, Mods};
 use serde_json::{Value, json};
 use troupe_protocol::ws::DeviceAccess;
 
@@ -278,6 +279,34 @@ fn words_typed_in_a_change_that_closed_can_be_saved_over_the_skill() {
     let sent = calls(&rt.state, "crew_skill_write")[0].1.clone();
     assert_eq!((&sent["skillId"], &sent["base"]), (&json!("invoices"), &json!(3)));
     assert_eq!(sent["fields"]["steps"][1], "Put the total on page 2, in bold.");
+}
+
+/// The keyboard would go with the fields, and on a phone the sheet would change its height.
+#[test]
+fn the_fields_stay_while_the_skill_under_a_closed_change_is_read() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = live(crew::skill_sheet_change_scene);
+        s.crew_skills_watched(&frame(&[invoices(&json!({}))], &[offer("offer-1", &json!({}))]));
+        let mut rt = runtime_with(s, size);
+        rt.settle_all();
+        rt.frame(0.048);
+        write(&mut rt, "crew-skill-name", "s");
+        update(&mut rt, |s| {
+            s.crew_skills_watched(&frame(&[invoices(&json!({}))], &[offer("offer-1", &json!({"state": "gone", "added": [], "removed": []}))]));
+            s.skill_sheets_tick();
+        });
+        assert!(present(&rt, "crew-skill-name") && !tells(&rt, "Loading the skill"));
+        assert!(disabled(&rt, "crew-skill-save"), "nobody knows yet what it would go over");
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods { ctrl: true, ..Mods::default() } });
+        rt.frame(0.2);
+        assert!(calls(&rt.state, "crew_skill_write").is_empty(), "Ctrl and Enter do not either");
+
+        reply(&mut rt, "crew_skill_get", Err(("internal", "")));
+        assert!(present(&rt, "crew-skill-name") && says(&rt, "Could not load the skill. Your computer did not answer."));
+        tap(&mut rt, "crew-skill-retry");
+        update(&mut rt, crew::skill_heard);
+        assert!(!disabled(&rt, "crew-skill-save") && !present(&rt, "crew-skill-retry"));
+    }
 }
 
 #[test]

@@ -470,7 +470,7 @@ impl State {
 
     /// Save, and Keep it. The field that keeps it from being saved, by its key.
     pub(super) fn save_skill_sheet(&mut self) -> Option<String> {
-        let sheet = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && sheet.newer.is_none())?;
+        let sheet = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && !sheet.unread() && sheet.newer.is_none())?;
         let (id, name, offered) = (sheet.id, self.crew_name(&sheet.member), matches!(sheet.of, Of::Offer(_)));
         if matches!(sheet.of, Of::Skill(_)) && !sheet.filled() {
             self.close_skill_sheet();

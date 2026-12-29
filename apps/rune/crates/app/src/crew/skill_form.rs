@@ -359,6 +359,11 @@ impl SkillSheet {
         self.fields() != self.opened
     }
 
+    /// The skill under the words is not read, so nobody knows what a save would go over.
+    pub fn unread(&self) -> bool {
+        matches!(self.of, Of::Skill(_)) && self.detail.is_none()
+    }
+
     /// A request is on the wire. One whose link closed is not.
     pub fn busy(&self) -> bool {
         self.doing.is_some()
