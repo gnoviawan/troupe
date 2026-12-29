@@ -160,11 +160,16 @@ fn bar_line(words: String, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-fn bar(t: &Tokens, key: &'static str, phone: bool) -> El {
+/// Where a phone's arrow back begins, a button of 44 px. Its glyph starts with the page's words.
+pub(super) const BACK_AT: f32 = 2.0;
+
+/// The bar over a talk, with a teammate or in a group.
+pub(super) fn bar(t: &Tokens, key: &'static str, phone: bool) -> El {
     let bar = row()
         .key(key)
         .w_full()
-        .px(if phone { 8.0 } else { 16.0 })
+        .pl(if phone { BACK_AT } else { 16.0 })
+        .pr(if phone { 8.0 } else { 16.0 })
         .gap(if phone { 4.0 } else { 8.0 })
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);

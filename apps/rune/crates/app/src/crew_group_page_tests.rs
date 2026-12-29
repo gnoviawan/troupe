@@ -143,6 +143,24 @@ fn a_paused_crew_is_one_line_over_a_conversation() {
     }
 }
 
+/// The way back and the menu stay where they are from a teammate's chat to a group and to a page.
+#[test]
+fn a_phones_arrow_and_menu_stand_in_one_place() {
+    let group = runtime_with(live(crew::group_chat_scene), PHONE);
+    let mia = runtime_with(live(crew::simple_scene), PHONE);
+    let mut s = live(crew::simple_scene);
+    s.open_crew_page(CrewPage::Activity);
+    let page = runtime_with(s, PHONE);
+    let across = |rt: &Runtime<State>, key: &str| {
+        let [x, _, w, _] = shown(rt, key).rect;
+        (x, w)
+    };
+    let back = across(&group, "crew-group-back");
+    assert_eq!(back, across(&mia, "crew-member-back"));
+    assert_eq!(back, across(&page, "crew-phone-back"));
+    assert_eq!(across(&group, "crew-group-more"), across(&mia, "crew-member-more"));
+}
+
 #[test]
 fn a_phone_reads_every_step_from_the_menu() {
     let mut rt = runtime_with(live(crew::group_chat_scene), PHONE);
