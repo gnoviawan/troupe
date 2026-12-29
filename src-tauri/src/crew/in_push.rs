@@ -92,7 +92,8 @@ fn of_turn(
 }
 
 /// The request of `event`, as its card says it. One that the list of requests
-/// does not have is told by the title that came with it.
+/// does not have is told by the title that came with it. Where that title was
+/// changed for a push, its words are not all of what a yes allows.
 fn of_request(crew: &CrewStore, name: &str, event: &Event) -> Says {
     let details = event.permission.as_ref();
     let title = details.and_then(|details| details.tool_title.as_deref());
@@ -107,7 +108,10 @@ fn of_request(crew: &CrewStore, name: &str, event: &Event) -> Says {
     let says = notices::request(name, &request, title);
     match details.and_then(|details| details.look_first.as_deref()) {
         Some(first) => Says::new(first, says.hidden),
-        None => says,
+        None => Says {
+            is_all: says.is_all && details.is_some_and(|details| details.is_as_written),
+            ..says
+        },
     }
 }
 

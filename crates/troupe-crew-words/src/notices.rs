@@ -163,8 +163,10 @@ pub fn request(name: &str, request: &ApprovalRequest, title: Option<&str>) -> Sa
         None => (words.title.clone(), !request.is_command() && names_it(request, &words)),
     };
     let shown = one_line(&all, REQUEST);
-    // Nothing was cut, and nothing that nobody sees was taken out.
-    let is_all = is_all && shown == all.split_whitespace().collect::<Vec<_>>().join(" ");
+    // What a send would say, who gets it and which tool it is have no room here. Nothing was cut, and no
+    // break of a line and no sign that nobody sees was taken out.
+    let has_no_more = words.tell_all() && words.text.is_none() && words.facts.is_empty() && words.uses.is_none();
+    let is_all = is_all && has_no_more && shown == all;
     let says = Says::careful(shown, needs_you(name));
     let is_all = is_all && says.shown != says.hidden;
     Says { is_all, ..says }

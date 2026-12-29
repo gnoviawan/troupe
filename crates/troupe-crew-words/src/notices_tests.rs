@@ -81,16 +81,23 @@ fn a_question_begins_with_its_own_words() {
 fn a_request_says_what_a_yes_allows() {
     let says = request("Leo", &asked(json!({})), None);
     assert_eq!(both(&says), ("Leo wants to send reply to Pak Budi", "Leo needs you."));
-    assert!(says.is_all);
+    assert!(!says.is_all, "what it would say is not there");
     let nameless = request("Leo", &asked(json!({ "title": "gmail: send_reply" })), None);
     assert_eq!(nameless.shown, "Leo wants to use \"Send reply\" in Gmail");
 
-    let runs = |title: &str, live: &str| request("Leo", &asked(json!({ "kind": "execute", "title": title, "toolName": "Bash", "mcpServer": null })), Some(live));
+    let runs = |title: &str, live: &str| {
+        let size = live.trim_matches('`').len();
+        let preview = format!(r#"[{{"fieldBytes":7,"value":"[text: {size} bytes]"}},{{"hidden":0}}]"#);
+        request("Leo", &asked(json!({ "kind": "execute", "title": title, "toolName": "Bash", "mcpServer": null, "preview": preview })), Some(live))
+    };
     let command = runs("npm …", "`npm run build`");
     assert_eq!((command.shown.as_str(), command.is_all), ("Leo wants to run a command on your computer: npm run build", true));
-    for part in ["npm run …", "npm\u{200b} run build", "Bash", &"npm run build ".repeat(20)] {
+    for part in ["npm run …", "npm\u{200b} run build", "npm test\nrm -rf build", "npm  test", "Bash", &"npm run build ".repeat(20)] {
         assert!(!runs("npm …", part).is_all, "{part}");
     }
+    // The computer keeps how long the command is, and this is not all of it.
+    let longer = json!({ "kind": "execute", "title": "npm test", "toolName": "Bash", "mcpServer": null, "preview": r#"[{"fieldBytes":7,"value":"[text: 90 bytes]"},{"hidden":0}]"# });
+    assert!(!request("Leo", &asked(longer), None).is_all);
     let secret = runs("curl …", "curl --token abcdef example.com");
     assert_eq!((secret.shown.as_str(), secret.is_all), ("Leo needs you.", false));
     let masked = request("Leo", &asked(json!({ "title": "Send [redacted] to Pak Budi" })), None);
@@ -99,7 +106,11 @@ fn a_request_says_what_a_yes_allows() {
 
 #[test]
 fn a_request_names_the_file_and_the_thing_that_its_title_names() {
-    let says = |title: &str, tool: &str, server: Value| request("Leo", &asked(json!({ "title": title, "toolName": tool, "mcpServer": server })), None);
+    // Called with nothing else.
+    let says = |title: &str, tool: &str, server: Value| {
+        let fields = json!({ "title": title, "toolName": tool, "mcpServer": server, "preview": r#"[{"hidden":0}]"# });
+        request("Leo", &asked(fields), None)
+    };
     let file = says("Edit src/__init__.py", "Edit", Value::Null);
     assert_eq!(file.shown, "Leo wants to edit src/__init__.py");
     let refund = says("mcp__shop__refund_order (order 1182)", "mcp__shop__refund_order", json!("shop"));

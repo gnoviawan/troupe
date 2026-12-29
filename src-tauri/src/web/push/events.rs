@@ -37,6 +37,9 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionDetails {
     pub tool_title: Option<String>,
+    /// Nothing was changed in the title to put it into one line: a command that
+    /// has a line of its own in it reads as one command then.
+    pub is_as_written: bool,
     pub allow_once: Option<String>,
     pub reject_once: Option<String>,
     /// What to say instead of the tool when the request needs a screen: then a
@@ -216,11 +219,13 @@ fn agent_event_lazy(
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned)
         };
+        let written = payload
+            .pointer("/toolCall/title")
+            .and_then(serde_json::Value::as_str);
+        let tool_title = written.and_then(super::payload::sanitize_title);
         PermissionDetails {
-            tool_title: payload
-                .pointer("/toolCall/title")
-                .and_then(serde_json::Value::as_str)
-                .and_then(super::payload::sanitize_title),
+            is_as_written: tool_title.as_deref() == written.map(str::trim),
+            tool_title,
             allow_once: option_id("allow_once"),
             reject_once: option_id("reject_once"),
             look_first: crate::crew::installed().and_then(|store| store.look_first(&id)),

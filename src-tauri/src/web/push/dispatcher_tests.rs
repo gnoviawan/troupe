@@ -1064,6 +1064,7 @@ async fn permission_pushes_carry_per_device_answer_actions_only_when_the_device_
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
@@ -1124,6 +1125,7 @@ async fn view_only_policy_sends_the_permission_push_without_answer_actions() {
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
@@ -1165,6 +1167,7 @@ async fn a_subscription_on_an_origin_this_host_does_not_serve_gets_no_answer_act
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
@@ -1203,6 +1206,7 @@ async fn a_host_ticket_push_has_no_answer_actions() {
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Open a page".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
@@ -1242,6 +1246,7 @@ async fn hidden_content_offers_reject_without_approve() {
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,

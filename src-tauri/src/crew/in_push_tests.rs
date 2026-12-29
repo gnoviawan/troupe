@@ -156,6 +156,7 @@ fn asked_for(id: &str, title: &str) -> Event {
         kind: Kind::PermissionNeeded,
         permission: Some(PermissionDetails {
             tool_title: Some(title.to_string()),
+            is_as_written: true,
             allow_once: Some("yes".to_string()),
             reject_once: Some("no".to_string()),
             look_first: None,
@@ -165,17 +166,22 @@ fn asked_for(id: &str, title: &str) -> Event {
 }
 
 const BOTH: [&str; 2] = ["approve", "reject"];
+const REJECT: [&str; 1] = ["reject"];
+
+/// What asks to run a command of `size` letters.
+fn runs(size: usize) -> Value {
+    let preview = format!(r#"[{{"fieldBytes":7,"value":"[text: {size} bytes]"}},{{"hidden":0}}]"#);
+    json!({ "kind": "execute", "toolName": "Bash", "mcpServer": null, "preview": preview })
+}
 
 #[test]
 fn a_request_says_what_it_is_and_offers_a_yes_only_for_what_it_shows() {
     let crew = Crew::new();
     let event = asks(&crew, "mail", "Send the reply to Pak Budi", json!({}));
-    let [shows, hides] = crew.shows(&event);
-    let said = "Mia wants to send the reply to Pak Budi".to_string();
-    assert_eq!(
-        shows,
-        ("Mia".into(), said, BOTH.map(str::to_string).to_vec())
-    );
+    let [(title, body, buttons), hides] = crew.shows(&event);
+    let said = "Mia wants to send the reply to Pak Budi";
+    assert_eq!((title.as_str(), body.as_str()), ("Mia", said));
+    assert_eq!(buttons, REJECT, "what the reply says is not there");
     let hidden = (
         "Troupe".into(),
         "Mia needs you.".into(),
@@ -183,29 +189,46 @@ fn a_request_says_what_it_is_and_offers_a_yes_only_for_what_it_shows() {
     );
     assert_eq!(hides, hidden);
 
-    let runs = json!({ "kind": "execute", "toolName": "Bash", "mcpServer": null });
-    let command = asks(&crew, "run", "npm …", runs.clone());
+    let command = asks(&crew, "run", "npm …", runs(13));
     let whole = Event {
         permission: asked_for("run", "`npm run build`").permission,
         ..command.clone()
     };
     let [(_, body, buttons), _] = crew.shows(&whole);
     let does = "Mia wants to run a command on your computer: npm run build";
-    assert_eq!(
-        (body.as_str(), buttons),
-        (does, BOTH.map(str::to_string).to_vec())
-    );
+    assert_eq!(body, does);
+    assert_eq!(buttons, BOTH);
     let [(_, _, buttons), _] = crew.shows(&command);
-    assert_eq!(buttons, ["reject"], "some of it is not there");
+    assert_eq!(buttons, REJECT, "some of it is not there");
     let hidden_in_it = asked_for("run", "npm\u{200b} run build");
     let [(_, _, buttons), _] = crew.shows(&hidden_in_it);
-    assert_eq!(buttons, ["reject"], "nobody sees that sign");
+    assert_eq!(buttons, REJECT, "nobody sees that sign");
     let secret = asked_for("run", "login --password hunter2");
     let [(_, body, buttons), _] = crew.shows(&secret);
-    assert_eq!(
-        (body.as_str(), buttons),
-        ("Mia needs you.", vec!["reject".to_string()])
-    );
+    assert_eq!(body, "Mia needs you.");
+    assert_eq!(buttons, REJECT);
+}
+
+/// The driver tells of it, and both lines of the command come as one.
+#[test]
+fn two_commands_that_read_as_one_get_no_yes() {
+    let crew = Crew::new();
+    let buttons = |id: &str, title: &str| {
+        asks(&crew, id, title, runs(title.len()));
+        let payload = json!({
+            "requestId": id, "toolCall": { "title": title },
+            "options": [
+                { "optionId": "yes", "kind": "allow_once" },
+                { "optionId": "no", "kind": "reject_once" },
+            ],
+        });
+        let event = agent_event(Some(CHAT), "acp:permission_request", &payload, None).unwrap();
+        let [(_, body, buttons), _] = crew.shows(&event);
+        assert!(body.ends_with("computer: npm test rm -rf build"), "{body}");
+        buttons
+    };
+    assert_eq!(buttons("one", "npm test rm -rf build"), BOTH);
+    assert_eq!(buttons("two", "npm test\nrm -rf build"), REJECT);
 }
 
 #[test]
@@ -218,7 +241,7 @@ fn a_request_to_look_at_first_stays_as_it_was() {
     }
     let [(_, body, buttons), (_, hidden, _)] = crew.shows(&event);
     assert_eq!((body.as_str(), hidden.as_str()), (first, "Mia needs you."));
-    assert_eq!(buttons, ["reject"]);
+    assert_eq!(buttons, REJECT);
     // The list of requests does not have this one.
     let unknown = crew.bodies(&asked_for("app", "Add the app Sheets"));
     assert_eq!(
