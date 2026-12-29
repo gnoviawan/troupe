@@ -19,7 +19,7 @@ use super::about_state::AboutTab;
 use super::initiative_settings::Request;
 use super::keep_draft::{CHANGES, Form, NEW, closed};
 use super::members::Call;
-use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet};
+use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet, Was};
 use crate::State;
 use crate::sync::{CLOSED, Pending};
 
@@ -255,15 +255,13 @@ impl State {
         if self.crew_ui.skill_work.sheets.is_empty() {
             return;
         }
+        self.follow_skill_offers();
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let (loaded, members) = (self.crew.loaded, &self.crew.members);
         self.crew_ui.skill_work.sheets.retain(|sheet| {
             let here = !loaded || members.iter().any(|member| member.id == sheet.member);
             here && (Some(sheet.id) == shown || sheet.filled() || sheet.busy())
         });
-        if let Some(id) = shown {
-            self.follow_skill_offer(id);
-        }
         if self.session.status != client::link::Status::Live {
             return;
         }
@@ -291,20 +289,43 @@ impl State {
         }
     }
 
-    /// The sheet on screen is of a suggestion that is not open any more.
-    fn follow_skill_offer(&mut self, id: u64) {
-        let ui = &mut self.crew_ui;
-        let Some(sheet) = ui.skill_work.sheet(id).filter(|sheet| !sheet.busy()) else { return };
-        let Of::Offer(offer) = &sheet.of else { return };
-        let Some(state) = ui.skills.list.offer(&sheet.member, offer).map(|offer| offer.state) else { return };
-        if state == Offered::Open {
+    /// The sheets of suggestions that are not open any more.
+    fn follow_skill_offers(&mut self) {
+        if self.crew_ui.skills.list.status != Status::Ready {
             return;
         }
-        let Some((doing, _)) = sheet.sent.take_if(|(_, sent)| sent.lost) else { return };
-        // Only its answer was lost.
-        sheet.fault = None;
-        if matches!((doing, state), (Doing::Keep, Offered::Kept) | (Doing::Refuse, Offered::Refused)) {
-            self.close_skill_sheet();
+        let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
+        let ui = &mut self.crew_ui;
+        let mut landed = Vec::new();
+        for sheet in ui.skill_work.sheets.iter_mut().filter(|sheet| !sheet.busy()) {
+            let Of::Offer(id) = &sheet.of else { continue };
+            let list = &ui.skills.list;
+            let offer = list.offer(&sheet.member, id);
+            let state = offer.map_or(Offered::Gone, |offer| offer.state);
+            if state == Offered::Open || list.unreadable(&sheet.member) {
+                continue;
+            }
+            if let Some((doing, _)) = sheet.sent.take_if(|(_, sent)| sent.lost) {
+                // Only the answer was lost.
+                sheet.fault = None;
+                if matches!((doing, state), (Doing::Keep, Offered::Kept) | (Doing::Refuse, Offered::Refused)) {
+                    landed.push(sheet.id);
+                    continue;
+                }
+            }
+            if !sheet.filled() {
+                continue;
+            }
+            // One that was new and kept elsewhere has a skill by now, too.
+            match offer.and_then(|offer| offer.skill_id.clone()) {
+                None => sheet.went(Was::Offer),
+                Some(skill) if list.skill(&sheet.member, &skill).is_some() => sheet.over_skill(skill),
+                Some(_) => sheet.went(Was::Skill),
+            }
+        }
+        ui.skill_work.sheets.retain(|sheet| !landed.contains(&sheet.id));
+        if shown.is_some_and(|id| landed.contains(&id)) {
+            closed(self);
         }
     }
 
@@ -312,7 +333,7 @@ impl State {
     fn skill_went(&mut self, shown: Option<u64>) {
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
         if sheet.filled() {
-            sheet.went();
+            sheet.went(Was::Skill);
             return;
         }
         let name = sheet.detail.as_ref().map(|detail| detail.text.name.clone());

@@ -18,7 +18,7 @@ use super::keep_draft::question;
 use super::local_time;
 use super::rule_sheet::{self, WIDTH};
 use super::skill_calls::{FORM, MENU, SkillWork, leave};
-use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet};
+use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet, Was};
 use super::skill_words;
 use super::talk::Look;
 use crate::State;
@@ -345,7 +345,7 @@ impl Page<'_> {
         let out = match field {
             Field::Name => {
                 let out = Input::new(&sheet.name).label(label).placeholder(hint).coarse(touch).disabled(busy).build(t);
-                if sheet.of == Of::New && !sheet.deleted { out.autofocus() } else { out }
+                if sheet.of == Of::New && sheet.was.is_none() { out.autofocus() } else { out }
             }
             Field::When => several(&sheet.when),
             Field::Line(part, n) => match sheet.part(part).get(n) {
@@ -500,7 +500,14 @@ impl Page<'_> {
             let back = self.button("crew-skill-versions-back", "Back to the skill", ButtonVariant::Ghost, leave);
             return Some(if self.touch { foot().child(back.w_full()) } else { foot().items_start().child(back) });
         }
-        let deleted = sheet.deleted.then(|| note(self.t, "This skill was deleted meanwhile. Save adds it again.", self.touch));
+        let was = sheet.was.map(|was| {
+            let words = match (was, &sheet.of) {
+                (Was::Skill, _) => "This skill was deleted meanwhile. Save adds it again.",
+                (Was::Offer, Of::Skill(_)) => "This suggestion isn't open any more. Save changes the skill to these words.",
+                (Was::Offer, _) => "This suggestion isn't open any more. Save adds a skill with these words.",
+            };
+            note(self.t, words, self.touch)
+        });
         let fault = sheet.fault.as_ref().map(|fault| {
             let why = error(self.t, &fault.words, self.touch).key("crew-skill-fault").grow(1.0).shrink().min_w(0.0);
             let open = fault.open.clone().map(|id| {
@@ -510,7 +517,7 @@ impl Page<'_> {
             });
             row().w_full().gap(8.0).items_center().child(why).children(open)
         });
-        let out = foot().children(deleted).children(fault);
+        let out = foot().children(was).children(fault);
         Some(out.children(if sheet.newer.is_some() { Vec::from(self.newer()) } else { self.buttons() }))
     }
 

@@ -80,6 +80,15 @@ impl Field {
     }
 }
 
+/// What the words in a sheet were typed over, when it went away meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Was {
+    /// The skill was deleted.
+    Skill,
+    /// The suggestion is not open any more.
+    Offer,
+}
+
 /// What the sheet asked the host for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Doing {
@@ -136,8 +145,8 @@ pub(crate) struct SkillSheet {
     pub fault: Option<Fault>,
     /// Shows the earlier versions in place of the fields.
     pub versions: bool,
-    /// The skill was deleted while something was typed here, so a save adds it again.
-    pub deleted: bool,
+    /// What it was about until that went. What is typed stays.
+    pub was: Option<Was>,
 }
 
 fn odd(letter: char) -> bool {
@@ -201,7 +210,7 @@ impl SkillSheet {
             doing: None,
             fault: None,
             versions: false,
-            deleted: false,
+            was: None,
         }
     }
 
@@ -245,6 +254,11 @@ impl SkillSheet {
     pub fn heard(&mut self, detail: CrewSkillDetail) {
         self.read = Read::Done;
         let known = self.detail.as_ref().map(|known| known.skill.rev);
+        if known.is_none() && self.was == Some(Was::Offer) {
+            self.over(&detail.text);
+            self.detail = Some(detail);
+            return;
+        }
         if known == Some(detail.skill.rev) {
             self.detail = Some(detail);
             return;
@@ -273,17 +287,27 @@ impl SkillSheet {
         }
     }
 
-    /// Somebody deleted the skill. What is typed stays, as a new one.
-    pub fn went(&mut self) {
+    /// What was typed over is not there any more. The words stay, as a new skill.
+    pub fn went(&mut self, was: Was) {
         let SkillSheet { opened, theirs, .. } = SkillSheet::new(0, "", Of::New);
         (self.opened, self.theirs) = (opened, theirs);
-        (self.of, self.deleted, self.versions) = (Of::New, true, false);
-        (self.detail, self.newer, self.sent) = (None, None, None);
+        (self.of, self.was, self.versions) = (Of::New, Some(was), false);
+        (self.detail, self.newer, self.sent, self.fault) = (None, None, None, None);
+        self.read = Read::Done;
+    }
+
+    /// The change that a teammate suggested is not open any more. The words stay, over the skill as it is
+    /// now, which has to be read first.
+    pub fn over_skill(&mut self, skill: String) {
+        (self.of, self.was, self.read) = (Of::Skill(skill), Some(Was::Offer), Read::Wanted);
+        (self.sent, self.fault) = (None, None);
     }
 
     /// The host's words take the place of what is in the fields.
     pub fn show(&mut self, detail: CrewSkillDetail) {
         self.put(&detail.text);
+        self.strangers = Strangers::default();
+        self.was = None;
         self.detail = Some(detail);
         self.newer = None;
         self.sent = None;

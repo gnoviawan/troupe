@@ -349,6 +349,7 @@ pub use skill_scenes::{
     sheet_new_scene as skill_sheet_new_scene,
     sheet_off_scene as skill_sheet_off_scene,
     sheet_offer_scene as skill_sheet_offer_scene,
+    sheet_offer_closed_scene as skill_sheet_offer_closed_scene,
     sheet_offer_full_scene as skill_sheet_offer_full_scene,
     sheet_versions_scene as skill_sheet_versions_scene,
     sheet_view_only_scene as skill_sheet_view_only_scene,

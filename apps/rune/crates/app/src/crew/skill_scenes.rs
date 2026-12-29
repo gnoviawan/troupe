@@ -337,6 +337,18 @@ pub fn sheet_change_scene(s: &mut State) {
     s.open_skill_offer("bima", "offer-1");
 }
 
+/// `--scene crew-skill-sheet-offer-closed`: the suggestion closed while a line of it was rewritten, so
+/// what was written stands over the skill as it is now.
+pub fn sheet_offer_closed_scene(s: &mut State) {
+    bima(s);
+    told(s, &[invoices(&json!({}))], &[offer("offer-1", &json!({}))]);
+    s.open_skill_offer("bima", "offer-1");
+    s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").steps[1] = TextEdit::new("Put the total on page 2, in bold.");
+    told(s, &[invoices(&json!({}))], &[offer("offer-1", &json!({"state": "gone", "added": [], "removed": []}))]);
+    s.skill_sheets_tick();
+    heard_invoices(s);
+}
+
 /// `--scene crew-skill-sheet-file`: the file says something else than the skill, which is only for one
 /// group.
 pub fn sheet_file_scene(s: &mut State) {

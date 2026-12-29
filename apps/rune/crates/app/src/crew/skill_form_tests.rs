@@ -92,8 +92,8 @@ fn the_hosts_newer_words_never_take_the_place_of_what_is_typed() {
 fn what_was_typed_over_a_deleted_skill_becomes_a_new_one() {
     let mut sheet = opened();
     put(&mut sheet, TOTAL, "Put the total on top, in bold.");
-    sheet.went();
-    assert!(sheet.of == Of::New && sheet.deleted && sheet.filled());
+    sheet.went(Was::Skill);
+    assert!(sheet.of == Of::New && sheet.was == Some(Was::Skill) && sheet.filled());
     assert_eq!(steps(&sheet)[1], "Put the total on top, in bold.");
 }
 

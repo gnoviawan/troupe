@@ -164,3 +164,43 @@ fn a_device_that_may_only_look_sees_which_address_is_not_the_persons() {
     assert!(says(&rt, "This address or number is not from you.") && present(&rt, "crew-skill-step-1-stranger"));
     assert!(!present(&rt, "crew-skill-step-0-stranger") && !present(&rt, "crew-skill-keep"));
 }
+
+/// Bima suggested something newer, or the skill was changed on another device.
+#[test]
+fn words_typed_in_a_change_that_closed_can_be_saved_over_the_skill() {
+    let mut rt = drawn(crew::skill_sheet_offer_closed_scene, DESKTOP);
+    assert!(says(&rt, "Bima's skill"));
+    assert!(says(&rt, "This suggestion isn't open any more. Save changes the skill to these words."));
+    tap(&mut rt, "crew-skill-save");
+    let sent = calls(&rt.state, "crew_skill_write")[0].1.clone();
+    assert_eq!((&sent["skillId"], &sent["base"]), (&json!("invoices"), &json!(3)));
+    assert_eq!(sent["fields"]["steps"][1], "Put the total on page 2, in bold.");
+}
+
+#[test]
+fn words_typed_in_a_new_skill_that_closed_can_be_saved_as_one() {
+    let closed = |typed: bool| {
+        let mut rt = drawn(crew::skill_sheet_offer_scene, DESKTOP);
+        if typed {
+            write(&mut rt, "crew-skill-name", "s");
+        }
+        let gone = offer("offer-2", &json!({"skillId": null, "state": "gone", "added": [], "strange": []}));
+        update(&mut rt, |s| {
+            s.crew_skills_watched(&frame(&[], &[gone]));
+            s.skill_sheets_tick();
+        });
+        rt
+    };
+    let mut rt = closed(true);
+    assert!(says(&rt, "This suggestion isn't open any more. Save adds a skill with these words."));
+    assert!(present(&rt, "crew-skill-step-1-stranger"), "the address is still not the person's");
+    update(&mut rt, |s| assert!(s.close_crew_sheet()));
+    assert!(says(&rt, "The skill isn't saved yet, and what you wrote is lost."));
+    update(&mut rt, |s| assert!(s.close_crew_sheet()));
+    tap(&mut rt, "crew-skill-save");
+    let sent = calls(&rt.state, "crew_skill_write")[0].1.clone();
+    assert!(sent["skillId"].is_null() && sent["fields"]["steps"].as_array().is_some_and(|steps| steps.len() == 2));
+
+    let rt = closed(false);
+    assert!(says(&rt, "This suggestion isn't open any more.") && !present(&rt, "crew-skill-save"));
+}
