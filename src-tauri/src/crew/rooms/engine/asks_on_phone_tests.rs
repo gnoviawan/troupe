@@ -471,7 +471,8 @@ async fn an_answer_to_a_question_is_a_button() {
     let pro = mia.phone.button(0, "Pro");
     mia.presses(&pro);
     mia.presses(&pro);
-    mia.shows(1, "Mia asks:\nWhich plan?\n\nYou answered: Pro").await;
+    mia.shows(1, "Mia asks:\nWhich plan?\n\nYou answered: Pro")
+        .await;
     let mut notices = mia.notices(2).await;
     notices.sort_unstable();
     assert_eq!(notices, ["No longer waiting", "You answered: Pro"]);
@@ -488,7 +489,8 @@ async fn her_next_words_answer_what_mia_asks_and_begin_no_turn() {
         &["Basic", "Pro"],
         true,
     );
-    let open = format!("Mia asks:\nWhich plan?\n\nOr just write your answer.\n[Basic]\n[Pro]{OPEN}");
+    let open =
+        format!("Mia asks:\nWhich plan?\n\nOr just write your answer.\n[Basic]\n[Pro]{OPEN}");
     mia.shows(1, &open).await;
     mia.hears("Mia, the one for a year").await;
     let ended = "Mia asks:\nWhich plan?\n\nYou answered: Mia, the one for a year";
@@ -532,8 +534,11 @@ async fn what_the_phone_cannot_answer_says_so() {
     assert!(talk[0].ends_with(&format!("read it in Troupe.{OPEN}")));
 
     mia.asks("q-2", &group_chat_of("mia"), "Which one?", &[], true);
-    mia.shows(2, &format!("Mia in Launch asks:\nWhich one?\n\n{in_troupe}"))
-        .await;
+    mia.shows(
+        2,
+        &format!("Mia in Launch asks:\nWhich one?\n\n{in_troupe}"),
+    )
+    .await;
 
     let form = json!({
         "agentId": ASKS, "sessionId": teammates_chat_of("mia"), "requestId": "f-1",
