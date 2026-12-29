@@ -396,8 +396,10 @@ class WorkMappingTest {
             kind = ToolKind.Execute,
             locations = emptyList(),
         )
-        val withScript = WorkMapping.project(model.copy(items = model.items + script)).calls.first { it.toolCallId == WorkFixtures.DISPATCH }
-        assertEquals("a command is said in a word", "2 tools · Running tests", withScript.subagent?.detail)
+        fun detailWith(step: TranscriptItem.ToolCall) =
+            WorkMapping.project(model.copy(items = model.items + step)).calls.first { it.toolCallId == WorkFixtures.DISPATCH }.subagent?.detail
+        assertEquals("a command is said in a word", "2 tools · Running tests", detailWith(script.copy(status = ToolCallStatus.InProgress)))
+        assertEquals("2 tools · Ran tests", detailWith(script))
 
         // A restored summary still counts as a changed file, resolved against the chat's folder.
         val files = WorkMapping.changedFiles(projection.calls, WorkFixtures.CWD)

@@ -376,7 +376,8 @@ object WorkMapping {
 
     /** A subagent's step in a few words: its file or search, never a command or a thought in full. */
     private fun subagentStep(call: WorkToolCall): String = when (call.kind?.value) {
-        "execute", "think" -> stripWord(call)
+        "execute" -> commandWord(describeToolCall(call).primary, call.isRunning)
+        "think" -> stripWord(call)
         else -> describeToolCall(call).let { "${it.verb} ${it.primary}".trim() }
     }
 

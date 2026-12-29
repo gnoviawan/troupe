@@ -1,13 +1,13 @@
 package dev.usetroupe.android.feature.chat.work
 
-/** What a shell command is for, where the command itself would be noise: the words while it runs, and its name once it failed. */
-private enum class CommandKind(val running: String, val noun: String) {
-    Git("Running git", "Git"),
-    Tests("Running tests", "Tests"),
-    Lint("Running lint", "Lint"),
-    Build("Building", "Build"),
-    Install("Installing", "Install"),
-    Other("Running command", "Command"),
+/** What a shell command is for, where the command itself would be noise: the words while it runs and after it, and its name once it failed. */
+private enum class CommandKind(val running: String, val settled: String, val noun: String) {
+    Git("Running git", "Ran git", "Git"),
+    Tests("Running tests", "Ran tests", "Tests"),
+    Lint("Running lint", "Ran lint", "Lint"),
+    Build("Building", "Built", "Build"),
+    Install("Installing", "Installed", "Install"),
+    Other("Running command", "Ran command", "Command"),
 }
 
 /** What a program or a task is called when it does this. Gradle writes its tasks in one word (`testDebugUnitTest`). */
@@ -46,9 +46,11 @@ private fun commandKinds(script: String): List<CommandKind> =
         KIND_NAMES.firstOrNull { (_, names) -> names.containsMatchIn(name) }?.first ?: CommandKind.Other
     }
 
-/** "Running tests", "Building", else "Running command". */
-fun commandWord(command: String): String =
-    (commandKinds(command).firstOrNull { it != CommandKind.Other } ?: CommandKind.Other).running
+/** "Running tests", "Building", else "Running command"; "Ran tests" once it no longer runs. */
+fun commandWord(command: String, running: Boolean = true): String {
+    val kind = commandKinds(command).firstOrNull { it != CommandKind.Other } ?: CommandKind.Other
+    return if (running) kind.running else kind.settled
+}
 
 private const val SHORT_COMMAND = 40
 
