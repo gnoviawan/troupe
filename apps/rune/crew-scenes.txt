@@ -356,13 +356,13 @@ crew-people-menu 390x844 320x640
 crew-phone-blocked
 crew-phone-disconnect
 crew-phone-elsewhere
-crew-phone-hello
+crew-phone-hello 1440x1200 390x1400
 crew-phone-key-refused 1440x900 390x844 320x640
 crew-phone-no-line
 crew-phone-not-allowed
 crew-phone-on
 crew-phone-on-light
-crew-phone-steps
+crew-phone-steps 1440x1200 390x844 390x1400
 crew-phone-turned-off
 crew-question
 crew-question-explained
