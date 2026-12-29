@@ -112,6 +112,7 @@ impl State {
             return;
         }
         self.show_workspace();
+        self.leave_quick_view("open-file");
         self.session.workspace.step(model::workspace::Event::AddEditorTab(path.to_owned(), None));
         self.sync_editors();
     }

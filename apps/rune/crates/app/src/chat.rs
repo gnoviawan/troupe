@@ -257,9 +257,10 @@ impl State {
     }
 
     fn show_quick_chat(&mut self, session_id: &str) {
-        log::info!("[chat] open quick chat {session_id}");
-        // The newest pick wins over a chat or a launcher that waits for its project.
+        log::info!("[chat] open a quick chat");
+        // The newest pick wins over a chat, a terminal or a launcher that waits for its project.
         self.session.chat.open_when_shown = None;
+        self.session.worktrees.switcher.terminal_when_shown = None;
         self.new_chat.when_shown = None;
         self.leave_quick_view("open-quick-chat");
         self.hide_workspace_launcher();

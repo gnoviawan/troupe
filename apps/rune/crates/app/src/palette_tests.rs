@@ -359,6 +359,7 @@ fn a_quick_chat_opens_in_the_quick_chat_view_and_never_as_a_tab_of_the_project()
             s.new_chat.quick = None;
             s.route = crate::Route::Snapshots;
             s.open_new_chat(Some("p-b"), None, "test");
+            s.session.worktrees.switcher.terminal_when_shown = Some(("p-b".into(), "/w/beta".into()));
             s.route = crate::Route::Snapshots;
             true
         });
@@ -370,6 +371,7 @@ fn a_quick_chat_opens_in_the_quick_chat_view_and_never_as_a_tab_of_the_project()
         assert_eq!(rt.state.new_chat.quick, Some(crate::new_chat::QuickView::Chat("q-1".into())));
         assert_eq!(rt.state.route, crate::Route::Workspace, "from another page too");
         assert_eq!(rt.state.new_chat.when_shown, None, "the older pick that still waits is dropped");
+        assert_eq!(rt.state.session.worktrees.switcher.terminal_when_shown, None, "a terminal too");
         assert_eq!(tabs(&rt.state), before);
     }
     rt.update_if(|s, _| {
