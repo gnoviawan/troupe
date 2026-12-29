@@ -164,6 +164,19 @@ fn what_was_handed_on_in_an_earlier_round_stays_in_the_card_when_the_round_is_fo
     }
 }
 
+/// With another AI the teammate has a new chat in the group, and the job goes on in that one.
+#[test]
+fn the_earlier_rounds_stay_folded_away_when_the_teammate_gets_another_ai() {
+    let mut s = live(crew::group_until_rounds_scene);
+    let mut work = serde_json::to_value(s.crew_ui.works.list.get("beans").expect("the job")).expect("a value");
+    (work["chatId"], work["rev"]) = (json!("crew-bima-new"), json!(work["rev"].as_u64().expect("a number") + 1));
+    tells_of(&mut s, &[work]);
+    let mut rt = drawn(s, DESKTOP);
+    assert!(present(&rt, CARD) && !tells(&rt, "Two of them answered me"));
+    press(&mut rt, "crew-work-earlier-beans");
+    assert!(tells(&rt, "Two of them answered me"));
+}
+
 #[test]
 fn without_a_card_the_plan_card_has_the_rows() {
     let mut s = live(crew::group_until_hand_offs_scene);

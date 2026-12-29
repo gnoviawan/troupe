@@ -1,6 +1,6 @@
 # Rune Crew live E2E
 
-This directory holds the Crew live journey run by `.github/workflows/rune-crew-e2e.yml`.
+This directory holds the Crew live journeys run by `.github/workflows/rune-crew-e2e.yml`.
 
 The job is intentionally a live end-to-end test, not a set of mocked view-model states:
 
@@ -18,6 +18,12 @@ Near the end Ana asks five times to read ROLE.md in her own folder (`[ASK:permis
 
 After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up, with no project and no profile) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
 
+## Until it is done, and skills
+
+A third server and app (two ports up) run `drive-crew-until-done.mjs`. The fixture registers the fake agent twice there (`E2E_SECOND_AGENT=1`), so that a teammate can get another AI. What the AI does is in `tests/e2e/fake-crew-turns.ts`: `[JOB:suppliers]` in a message ends the answer at 2 of 5 and calls `crew_until_done`, the rounds that the host begins need no marker, `[LEARN:invoices]` and `[FOLLOW:labels]` save and open a skill, and `[TOLD:words]` answers whether the host ever said those words to that chat.
+
+The journey has five parts: a job until it is done (with a message in between and an app restart between two rounds), a job that is stuck, Stop in the chat while a sub-agent of the round works, the skills of an own chat, and a group that keeps to itself. A part that fails is told of in `summary.md` and the next one still runs. The rounds of a job have 5 s between them, so a step that needs that gap must not take a slow picture first: `snapSettled`, not `snapStill`.
+
 ## Artifacts
 
 The workflow always uploads `rune-crew-e2e-artifacts`:
@@ -28,7 +34,8 @@ The workflow always uploads `rune-crew-e2e-artifacts`:
 - `app-stdout.log`, `app-stdout-restarted.log` and `app-logs/` with the Rune process logs;
 - `fixture.log` and `server/server.log` with the isolated server logs.
 - `first-run-NN-*.png`, `first-run-drive.log`, `first-run-app-stdout.log`, `first-run-fixture.log` and `first-run-server.log` from the first-run drive; its steps are appended to `summary.md`.
-- `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails.
+- `until-done-NN-*.png` and the same logs with `until-done-` before their names, from the third drive; its steps are appended to `summary.md` too.
+- `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails (`failure-until-done-tree.json` and so on from the third drive).
 
 The app's data dir is not uploaded: it holds the run's throwaway device key.
 
@@ -46,13 +53,13 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24
   /tmp/rune-crew-e2e
 ```
 
-`workflow_dispatch` runs the same workflow without opening a PR and accepts a `reason` input so the run records why it was started.
+`workflow_dispatch` runs the same workflow without opening a PR and accepts a `reason` input so the run records why it was started. Its `journey` input drives one journey alone: `gh workflow run rune-crew-e2e.yml --ref <branch> -f journey=until-done`. On a checkout `E2E_JOURNEY=until-done` before the runner does the same.
 
 ## How to add a flow
 
-Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order:
+Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order. The helpers are in `drive-lib.mjs`, which the until-done journey uses too:
 
-1. Drive with the helpers: `clickKey` for a keyed control (it clicks again while a row that is still moving covers the control), `typeIntoKey` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
+1. Drive with the helpers: `clickKey` for a keyed control (it clicks again while a row that is still moving covers the control), `typeInto` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
 2. Assert on stable keys and labels, never pixel positions. Crew keys are in `apps/rune/crates/app/src/crew/` (`crew-member-{id}`, `crew-hire-save`, `crew-mode-Simple`, ...); a chat composer's field and send are `composer-chat-{sessionId}-field`/`-send`.
 3. End the block with `return await snap('short-name')` so the artifact keeps `NN-short-name.png` in step order. Steps that can only be captured, not asserted, still snap; they fail only on a crash or a timeout.
 

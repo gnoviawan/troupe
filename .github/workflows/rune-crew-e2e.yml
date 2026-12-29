@@ -10,6 +10,7 @@ on:
       - 'scripts/rune/**'
       - 'src-tauri/src/crew/**'
       - 'tests/e2e/fake-longrun-agent.ts'
+      - 'tests/e2e/fake-crew-turns.ts'
       - 'tests/e2e/seeded-server-args.ts'
   workflow_dispatch:
     inputs:
@@ -17,6 +18,11 @@ on:
         description: Why this Crew live E2E run was started
         required: false
         default: manual verification
+      journey:
+        description: Which journey to drive
+        type: choice
+        options: [all, crew, first-run, until-done]
+        default: all
 
 permissions:
   contents: read
@@ -177,7 +183,7 @@ jobs:
     name: Drive Crew live
     needs: [server, app]
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -216,6 +222,7 @@ jobs:
       - name: Drive the Crew journey
         env:
           MANUAL_REASON: ${{ inputs.reason }}
+          E2E_JOURNEY: ${{ inputs.journey || 'all' }}
         run: |
           chmod +x server-bin/troupe-server rune-bin/troupe-rune apps/rune/e2e/run-crew-e2e.sh
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
