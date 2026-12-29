@@ -83,7 +83,11 @@ async fn in_a_job_that_was_typed_in_troupe_there_is_no_button() {
     let call = UntilDone {
         goal: "Ask all suppliers".to_string(),
         total: None,
-        parts: Vec::new(),
+        parts: vec![UntilDonePart {
+            text: "Ask Bu Sari".to_string(),
+            done: false,
+            proof: None,
+        }],
         next: Wish::GoOn,
         why: None,
         look_again_in: None,
