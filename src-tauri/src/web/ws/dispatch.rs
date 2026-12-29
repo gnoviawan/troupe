@@ -33,6 +33,7 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
     match request.type_.as_str() {
         "respond_permission"
         | "crew_request_edit"
+        | "crew_request_check"
         | "crew_rule_from_request"
         | "answer_mcp_install" => approve_capability_refusal(&request.id, env),
         // Turning a rule off, or deleting it, only makes approval stricter.
@@ -459,7 +460,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_always_asks" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
-        "crew_request_edit" => {
+        "crew_request_edit" | "crew_request_check" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
         "crew_rule_set_enabled" => {
@@ -471,6 +472,8 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_addresses" => super::crew_addresses::handle_crew_addresses(id, req.payload).await,
+        "crew_address_forget" => super::crew_addresses::handle_crew_address_forget(id, req.payload).await,
         "crew_rule_offers" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_rule_offer_answer" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_done_alone" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
@@ -591,7 +594,10 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_work_answer" => super::crew_works::handle_crew_work_answer(id, &req),
         "crew_handoffs" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
-        "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,
+        "crew_member_open_chat" => {
+            let refusal = approve_capability_refusal(&id, env);
+            handle_crew_member_open_chat(id, &req.payload, acp, refusal).await
+        }
         "set_mode" => match super::approval_gate::set_mode_refusal(&id, &req.payload, env).await {
             Some(refusal) => refusal,
             None => handle_set_mode(id, &req.payload, acp).await,

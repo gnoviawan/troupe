@@ -2,8 +2,9 @@
 //! addresses only stood in words and where, and the numbers.
 //!
 //! Heard is a call that worked, and only then, because an answer grows while a
-//! call runs. Not heard are the tools of the host itself and those that think,
-//! which give back what an AI wrote.
+//! call runs. What the member put into the call is noted too: when that comes
+//! back from an app, it does not come from outside. Not heard are the tools of
+//! the host itself and those that think, which give back what an AI wrote.
 //!
 //! A place for people is a field such as "from" or "email", and a line such as
 //! "From:" at the top of a mail, before its first empty line. Only an app has
@@ -22,12 +23,12 @@ use super::words::{addresses_in, heard_in, of_number};
 use super::{alike, amounts, Address, AddressKind, Amount, Source, SourcePlace};
 use crate::acp::events;
 use crate::crew::rooms::works::{names_of, repeats};
-use crate::crew::tool_name::word_parts;
+use crate::crew::tool_name::{word_parts, READ_WORDS};
 use crate::web::sink::AcpEvent;
 
 /// Tool calls followed in one turn.
 const MAX_CALLS: usize = 500;
-/// Bytes read of what one call gave.
+/// Bytes read of what one call gave, and of what was put into it.
 const MAX_READ: usize = 4 * 1024 * 1024;
 /// Addresses, and different numbers, taken from one call.
 const MAX_FOUND: usize = 5_000;
@@ -117,6 +118,12 @@ const OWN_WORDS: [&str; 7] = [
     "memory",
     "memories",
 ];
+/// With one of these in its name a call that also looks writes something down:
+/// "get_or_create_contact".
+const WRITE_WORDS: [&str; 20] = [
+    "add", "and", "append", "create", "edit", "import", "insert", "new", "or", "post", "put",
+    "save", "send", "set", "store", "sync", "then", "update", "upsert", "write",
+];
 
 impl Source {
     /// The one of the two that says more.
@@ -145,7 +152,14 @@ impl Source {
 pub(super) struct Gave {
     /// What the member put into the call.
     pub(super) asked: Vec<Keys>,
+    /// Not all of that was read.
+    pub(super) is_asked_cut: bool,
+    /// The call wrote nothing down.
+    pub(super) only_looks: bool,
     pub(super) people: Vec<Keys>,
+    /// Those of them who sent a mail or a message, and what is at the site of
+    /// one. The member cannot have made them up.
+    pub(super) senders: Vec<Keys>,
     pub(super) stood: Vec<(Keys, Source)>,
     pub(super) amounts: Vec<Amount>,
     /// Not all of it was read.
@@ -257,6 +271,12 @@ impl Call {
         words.iter().any(|word| self.names.contains(*word))
     }
 
+    /// Whether it writes nothing down, by its name.
+    fn only_looks(&self) -> bool {
+        let is_own = !self.is_app && matches!(self.kind.as_str(), "read" | "search" | "fetch");
+        is_own || (self.has_name(&READ_WORDS) && !self.has_name(&WRITE_WORDS))
+    }
+
     /// Reads all of it. That can be a whole page, so lock nothing meanwhile.
     pub(super) fn read(&self) -> Gave {
         let is_page = (self.kind == "fetch" && !self.is_app) || self.has_name(&PAGE_WORDS);
@@ -280,20 +300,31 @@ impl Call {
             read: HashSet::new(),
             stood: HashMap::new(),
             people: HashMap::new(),
+            senders: HashMap::new(),
             amounts: HashMap::new(),
             is_cut: false,
         };
         reader.answer(&self.content, 0);
         reader.answer(&self.output, 0);
-        let mut asked = Vec::new();
+        let (mut asked, mut left, mut is_asked_cut) = (Vec::new(), MAX_READ, false);
         each_text(&self.input, &mut |text| {
-            // A whole file that it writes is not where addresses are asked for.
-            if text.len() <= MAX_READ / 16 {
-                asked.extend(addresses_in(text).iter().map(Keys::of));
+            if is_packed(text) {
+                return;
             }
+            let Some(rest) = left.checked_sub(text.len()) else {
+                is_asked_cut = true;
+                return;
+            };
+            left = rest;
+            let found = addresses_in(text).into_iter();
+            let found = found.filter(|found| found.kind != AddressKind::Account);
+            asked.extend(found.map(|found| Keys::of(&found)));
         });
         Gave {
             asked,
+            is_asked_cut,
+            only_looks: self.only_looks(),
+            senders: reader.senders.into_values().collect(),
             people: reader.people.into_values().collect(),
             stood: reader.stood.into_values().collect(),
             amounts: reader.amounts.into_values().collect(),
@@ -330,12 +361,14 @@ struct Reader {
     read: HashSet<u64>,
     stood: HashMap<u64, (Keys, Source)>,
     people: HashMap<u64, Keys>,
+    senders: HashMap<u64, Keys>,
     amounts: HashMap<Vec<u64>, Amount>,
     is_cut: bool,
 }
 
 /// The mail that something stands in.
 struct Mail {
+    sender: Keys,
     source: Source,
     /// The sender's own, when not everybody can have an address there.
     site: Option<String>,
@@ -345,11 +378,13 @@ impl Mail {
     fn sent_by(sender: &Address) -> Self {
         let host = sender.key.rsplit_once('@').map_or("", |(_, host)| host);
         let site = alike::site(host);
+        let sender = Keys::of(sender);
         Self {
             source: Source {
                 place: SourcePlace::Mail,
-                id: Keys::of(sender).number,
+                id: sender.number,
             },
+            sender,
             site: Some(site).filter(|site| !alike::is_public_mail(site)),
         }
     }
@@ -420,6 +455,9 @@ impl Reader {
             let sender = sender("from").or_else(|| sender("sender"))?;
             Some(Mail::sent_by(&sender))
         });
+        if let Some(mail) = &mail {
+            self.sent(mail.sender.clone());
+        }
         self.words(text, mail.as_ref());
     }
 
@@ -428,7 +466,11 @@ impl Reader {
         let field = name.map(plain).unwrap_or_default();
         match value {
             Value::Object(fields) => {
-                let own = Some(fields).filter(|_| self.has_people).and_then(mail_of);
+                let is_mail = self.has_people && is_mail(fields);
+                let own = Some(fields).filter(|_| is_mail).and_then(mail_of);
+                if let Some(own) = &own {
+                    self.sent(own.sender.clone());
+                }
                 let mail = own.as_ref().or(mail);
                 // {"name": "From", "value": "…"}
                 let named = fields.get("name").and_then(Value::as_str);
@@ -439,6 +481,16 @@ impl Reader {
                 }
                 let is_people = is_for_people(&field);
                 for (name, value) in fields {
+                    // A message may come from a phone number.
+                    if is_mail && is_sender(name) {
+                        each_text(value, &mut |text| {
+                            for sender in addresses_in(text) {
+                                if sender.kind != AddressKind::Account {
+                                    self.sent(Keys::of(&sender));
+                                }
+                            }
+                        });
+                    }
                     let is_persons = is_people && OF_A_PERSON.contains(&plain(name).as_str());
                     // It counts as the field that it is in.
                     let name = if is_persons { &field } else { name };
@@ -496,6 +548,12 @@ impl Reader {
         }
     }
 
+    fn sent(&mut self, sender: Keys) {
+        if self.senders.len() < MAX_FOUND {
+            self.senders.insert(sender.number, sender);
+        }
+    }
+
     fn stands(&mut self, address: &Address, mail: Option<&Mail>) {
         if self.stood.len() >= MAX_FOUND {
             self.is_cut = true;
@@ -517,6 +575,7 @@ impl Reader {
         for address in addresses {
             if mail.is_some_and(|mail| mail.is_of_sender(&address)) {
                 self.person(&address);
+                self.sent(Keys::of(&address));
             }
             self.stands(&address, mail);
         }
@@ -570,13 +629,17 @@ fn first_mail(text: &str) -> Option<Address> {
     found.find(|address| address.kind == AddressKind::Mail)
 }
 
-/// The mail that `fields` are of, when they say who sent it.
+fn is_mail(fields: &Map<String, Value>) -> bool {
+    let is_part = |name: &String| OF_A_MAIL.contains(&plain(name).as_str());
+    fields.keys().any(is_part)
+}
+
+fn is_sender(name: &str) -> bool {
+    matches!(plain(name).as_str(), "from" | "sender")
+}
+
+/// Who sent the mail that `fields` are of, when they say so.
 fn mail_of(fields: &Map<String, Value>) -> Option<Mail> {
-    let is_mail = |name: &String| OF_A_MAIL.contains(&plain(name).as_str());
-    if !fields.keys().any(is_mail) {
-        return None;
-    }
-    let is_sender = |name: &str| matches!(plain(name).as_str(), "from" | "sender");
     let own = fields.iter().filter(|(name, _)| is_sender(name));
     let own = own.map(|(_, value)| value);
     let heads = [
@@ -628,12 +691,23 @@ fn head_of(text: &str) -> Option<Vec<(String, String)>> {
     (says_who && head.len() > 1).then_some(head)
 }
 
-fn each_text<'a>(value: &'a Value, hear: &mut impl FnMut(&'a str)) {
+/// Whether `text` is a file packed as text. No address is in one.
+fn is_packed(text: &str) -> bool {
+    let data = text.strip_prefix("data:");
+    let data = data.and_then(|data| data.split_once("base64,"));
+    let packed = data.map_or(text, |(_, packed)| packed);
+    let is_sign = |c: u8| c.is_ascii_alphanumeric() || b"+/=-_".contains(&c);
+    packed.len() > 4_096 && packed.bytes().all(is_sign)
+}
+
+/// Each text in `value`, and each number as one.
+fn each_text(value: &Value, hear: &mut impl FnMut(&str)) {
     match value {
         Value::String(text) => hear(text),
+        Value::Number(number) => hear(&number.to_string()),
         Value::Array(values) => values.iter().for_each(|value| each_text(value, hear)),
         Value::Object(values) => values.values().for_each(|value| each_text(value, hear)),
-        Value::Number(_) | Value::Bool(_) | Value::Null => {}
+        Value::Bool(_) | Value::Null => {}
     }
 }
 

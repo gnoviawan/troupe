@@ -48,17 +48,21 @@
 //!   struct Known            one for the crew, a field of `CrewStore`
 //!   fn Known::heard(&self, chat: &str, address: &Address) -> Heard
 //!   fn Known::almost(&self, chat: &str, address: &Address) -> Option<Almost>
-//!       `Sites::almost`, with `may_name` as the place of `chat` has it.
+//!       `Sites::almost`, with `may_name` as the place of `chat` has it. Also
+//!       of one that is known, until something went there.
+//!   fn Known::catch_up(&self)
+//!       Reads what tools gave until now. A request is looked into after that.
 //!   fn Known::talk(&self, chat: &str) -> Talk
 //!   fn Known::asks_for(&self, chat: &str, to: &[Address])
 //!       A request of the running answer goes to these, so they are no longer
 //!       in `Talk::named`. Whatever the user answers to it.
 //!   fn Known::went(&self, chat: &str, addresses: &[Address], sources: &[Source])
-//!       A request was let through. `addresses` is all that was in it, and
-//!       `sources` where those came from that were shown as new. That is one
-//!       yes for each source.
-//!   fn Known::forget(&self, shown: &str) -> bool
-//!       For the list in the settings.
+//!       A request was let through. `addresses` is all that it went to or that
+//!       a line of it named, and `sources` where those came from that were
+//!       shown as new. That is one yes for each source.
+//!   fn CrewStore::known_addresses(&self, query: &str, after: Option<&str>)
+//!   fn CrewStore::forget_address(&self, address: &str, undone: bool)
+//!       The list in the settings.
 //!
 //! heard.rs      what tools gave, in memory for each chat
 //! words.rs      the addresses in the words that are heard
@@ -68,6 +72,7 @@
 //! look.rs       from a request to what is strange in it, and from its answer
 //!               to what is known
 //! says.rs       the sentence of each strange thing
+//! again.rs      what a member is asked to look at again
 //! ```
 //!
 //! `Known::heard`, `almost` and `talk` read memory only, and take no lock that
@@ -78,6 +83,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+mod again;
 mod alike;
 mod amounts;
 mod heard;
@@ -88,6 +94,7 @@ mod saved_talks;
 mod says;
 mod words;
 
+pub(super) use again::Again;
 pub(super) use known::Known;
 pub(super) use look::Looks;
 pub use saved_talks::read_saved_talks;
@@ -151,7 +158,8 @@ struct Parts {
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 struct Link {
-    /// Where it goes: a site, or the phone number of a "wa.me" link.
+    /// Where it goes: a site, the phone number of a "wa.me" link, or the mail
+    /// address that answers go to.
     goes_to: Address,
     /// `goes_to` is a short link (`alike::is_short_link`).
     is_short: bool,
@@ -402,12 +410,18 @@ pub struct Found {
     /// How many people get it, when the host could count them.
     pub people: Option<usize>,
     taught: Arc<Taught>,
+    /// What of it the member did not look at again yet.
+    again: Again,
+    /// Said instead of the button when it did look at all of it.
+    looked_again: Option<String>,
 }
 
 /// What a yes to a request makes known.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Taught {
-    /// All that was in it.
+    /// Who got it, the accounts, where its links go, and what was shown as
+    /// almost a known one. What only stood in the words is not here: nobody was
+    /// told of it.
     addresses: Vec<Address>,
     /// Where those came from that were shown as new.
     sources: Vec<Source>,
@@ -434,6 +448,11 @@ impl Found {
         Arc::clone(&self.taught)
     }
 
+    /// Empty when there is nothing to ask the member for.
+    pub(super) fn again(&self) -> &Again {
+        &self.again
+    }
+
     /// Adds to what clients get of a request. A field that says nothing is left
     /// out.
     pub(super) fn add_to(&self, view: &mut Map<String, Value>) {
@@ -443,6 +462,9 @@ impl Found {
         }
         if self.more > 0 {
             view.insert("moreFindings".into(), json!(self.more));
+        }
+        if let Some(says) = &self.looked_again {
+            view.insert("lookedAgain".into(), json!(says));
         }
         if let Some(people) = self.people {
             view.insert("people".into(), json!(people));
@@ -461,6 +483,20 @@ pub(crate) fn one_finding() -> Found {
             says: "New here: orders@roaster-pay.example.".into(),
         }],
         ..Found::default()
+    }
+}
+
+/// [`one_finding`], and the member can be asked to look at the address again.
+#[cfg(test)]
+pub(crate) fn one_to_check() -> Found {
+    let strange = Strange::New {
+        address: test_crew::mail("orders@roaster-pay.example"),
+        from: Heard::Nowhere,
+        about: FindingAbout::To,
+    };
+    Found {
+        again: Again::of([&strange].into_iter()),
+        ..one_finding()
     }
 }
 

@@ -15,6 +15,12 @@ pub const FIRST_CHECKS: usize = 3;
 /// Under the open field of a request whose finding is about who gets it.
 pub const EDIT_KEEPS_WHO: &str = "This changes the words, not who gets it.";
 
+/// The button under what looks wrong.
+#[must_use]
+pub fn ask_to_check(name: &str) -> String {
+    format!("Ask {name} to check")
+}
+
 /// Over the buttons of a command that may send a mail.
 pub const COMMAND_MAY_SEND: &str = "This command may send something. Troupe doesn't check commands.";
 
@@ -113,6 +119,12 @@ impl ApprovalRequest {
             (_, FindingAbout::Words) => "Check the link",
             (_, FindingAbout::Other) => "Check this first",
         })
+    }
+
+    /// The line of a check whose member could not be asked, before "Try again".
+    #[must_use]
+    pub fn check_not_delivered(&self, name: &str) -> String {
+        format!("{}. {name} couldn't be asked.", self.verb().refused())
     }
 
     /// Editing changes the words alone, which has to be said where the wrong part is somewhere else.

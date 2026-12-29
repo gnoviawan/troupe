@@ -177,7 +177,7 @@ pub(super) fn deletes_as(verb: &str, tool_name: &str) -> bool {
 }
 
 /// Words that mean sending wherever they stand in the name.
-const SEND_WORDS: [&str; 12] = [
+pub(super) const SEND_WORDS: [&str; 12] = [
     "send", "reply", "respond", "post", "dm", "tweet", "broadcast", "announce",
     "sendmessage", "sendemail", "sendmail", "postmessage",
 ];

@@ -49,6 +49,8 @@ pub struct Ui {
     pub(crate) skill_work: super::skill_calls::SkillWork,
     /// The jobs they go on with until they are done.
     pub(crate) works: super::works::WorksUi,
+    /// Who goes on with another AI.
+    pub(crate) other_ai: super::another_ai::OtherAi,
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
@@ -60,11 +62,15 @@ pub struct Ui {
     pub(crate) pause_for: super::pause::PauseFor,
     /// Settings → Approvals.
     pub approval_settings: super::approval_settings::Ui,
+    /// The addresses Troupe knows, in Settings → Approvals.
+    pub(crate) known: super::known_addresses::KnownUi,
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     /// The filled form that asks whether to throw it away.
     pub(crate) throw_away: Option<&'static super::keep_draft::Form>,
+    /// When the numbers of "Plan usage" are read next, while Crew's page is on screen in Code.
+    pub(crate) plans_due: Option<f64>,
     pub(crate) routines: super::routines::RoutinesUi,
     /// Takes a key press that lands after an app source picker closed.
     pub(crate) source_scratch: rune::TextEdit,
@@ -76,8 +82,9 @@ pub struct Ui {
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
-    /// Whether the talks of teammates on screen have the row for their other work.
-    pub(crate) apart_rows: std::collections::BTreeMap<String, bool>,
+    /// How much stands between the bar and each talk on screen: the row for other work, and the
+    /// line of a pause.
+    pub(crate) over_talks: std::collections::BTreeMap<String, f32>,
     /// How far the talks on screen were read.
     pub(crate) talk: super::talk_seen::TalkUi,
     /// What the members handed to each other.
@@ -114,8 +121,12 @@ pub struct Ui {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Call {
     Open(String, u64),
+    /// A teammate goes on with another AI, by the chat they go on from.
+    GoOn(String),
     Collapse(bool),
     Settings(super::approval_settings::SettingsCall),
+    /// The addresses Troupe knows, with the call id.
+    Known(super::known_addresses::KnownCall, u64),
     Save {
         id: String,
         editor: bool,
@@ -174,6 +185,7 @@ impl State {
         }
         self.drop_gone_routines(&before);
         self.crew_groups_watched();
+        self.other_ai_watched(&before);
         // The link closed on a hire and the crew has them now: it landed.
         let landed = self.crew_ui.editor.as_ref().filter(|e| e.id.is_none() && !e.saving).and_then(|e| e.sent.clone());
         if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
@@ -520,6 +532,10 @@ impl State {
                 self.crew_settings_reply(settings.clone(), result);
                 return;
             }
+            Call::Known(asked, call) => {
+                self.known_addresses_reply(*asked, *call, result);
+                return;
+            }
             Call::Hire(id) => {
                 self.crew_hire_reply(id, result);
                 return;
@@ -538,6 +554,10 @@ impl State {
             }
             Call::Work(id) => {
                 self.crew_work_reply(id, result);
+                return;
+            }
+            Call::GoOn(from) => {
+                self.crew_go_on_reply(from, result);
                 return;
             }
             Call::Approval(approval) => {

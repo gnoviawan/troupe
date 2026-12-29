@@ -48,6 +48,7 @@ impl State {
         }
         self.forget_group_undos();
         self.forget_memory_undos();
+        self.forget_known_undos();
         self.forget_skill_undos();
         self.forget_replaced();
         self.forget_group_not_sent(|_| true);
@@ -102,6 +103,7 @@ impl State {
             || ui.approval.rule_command.is_some()
             || !settings.rule_changes.is_empty()
             || !settings.approve_changes.is_empty()
+            || ui.known.unanswered()
             || ui.offers.unanswered()
             || ui.skill_work.waits()
     }

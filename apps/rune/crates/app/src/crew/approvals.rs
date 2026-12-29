@@ -1,5 +1,6 @@
 //! Crew approvals on the client: the `crew` watch's `requests` scope, the host's newer
-//! commands (`crew_always_asks`, `crew_rules`, `crew_rule_from_request`, `crew_request_edit`)
+//! commands (`crew_always_asks`, `crew_rules`, `crew_rule_from_request`, `crew_request_edit`,
+//! `crew_request_check` in `approval_check`)
 //! and the answers Today and the member chat send. An older host answers any of these with
 //! `unknown command`; the matching control then hides and nothing shows broken.
 
@@ -64,6 +65,10 @@ pub struct CardUi {
     /// text is retried after a dropped link. It stays after a yes, so that the list knows the words.
     pub edit_command: Option<(String, String, String)>,
     pub rule_command: Option<(String, String)>,
+    /// The same of the last "Ask Mia to check": its request and its command id.
+    pub check_command: Option<(String, String)>,
+    /// How wide the lines about what looks wrong are, by the list their card stands in.
+    pub checks_width: BTreeMap<String, f32>,
     /// Requests that resolved while this client watched, newest last.
     pub results: Vec<Shown>,
     /// This link asked what the host supports: after its first ledger frame, or when
@@ -120,6 +125,7 @@ pub(crate) enum ApprovalCall {
     Respond(String),
     Rule(String),
     Edit(String),
+    Check(String),
 }
 
 impl State {
@@ -247,11 +253,11 @@ impl State {
         self.crew_ui.approvals.pending().filter(|r| self.crew_made(r))
     }
 
-    /// An edit already queued when this client first saw it (it reloaded, say) shows no line,
+    /// An edit or a check already queued when this client first saw it (it reloaded, say) shows no line,
     /// but is followed so that a later failure is news.
     fn crew_results_watch_queued(&mut self) {
         let results = &mut self.crew_ui.approval.results;
-        for r in self.crew_ui.approvals.requests.iter().filter(|r| r.edit_queued()) {
+        for r in self.crew_ui.approvals.requests.iter().filter(|r| r.is_follow_up_queued()) {
             if results.iter().all(|x| x.id != r.request_id) {
                 results.push(Shown {
                     id: r.request_id.clone(),
@@ -265,13 +271,17 @@ impl State {
     }
 
     /// A result that turned into a failure (an edit's follow-up can fail minutes after it was
-    /// queued) is news again, wherever its line had already gone.
+    /// queued) is news again, wherever its line had already gone. So is a check that is tried again.
     fn crew_results_note_failures(&mut self) {
         let mut results = std::mem::take(&mut self.crew_ui.approval.results);
         results.retain(|x| self.crew_ui.approvals.get(&x.id).is_some_and(|r| !r.is_pending()));
         for x in &mut results {
             let Some(r) = self.crew_ui.approvals.get(&x.id) else { continue };
-            if !x.failed && self.crew_ui.approvals.failure(r, "").is_some() {
+            let failed = self.crew_ui.approvals.failure(r, "").is_some();
+            if x.failed && !failed {
+                *x = Shown { failed: false, expired: false, until: self.now + RESULT_SECS, ..x.clone() };
+            }
+            if !x.failed && failed {
                 log::warn!("[crew.approvals] an answered request did not reach its member");
                 *x = Shown {
                     failed: true,
@@ -561,7 +571,7 @@ impl State {
             ApprovalCall::AlwaysAsks => self.crew_always_asks_read(&result),
             ApprovalCall::Rules => self.crew_rules_read(&result),
             // Refused, so the card asks again. A version whose message was not sent did answer it.
-            ApprovalCall::Respond(id) | ApprovalCall::Rule(id) | ApprovalCall::Edit(id) => {
+            ApprovalCall::Respond(id) | ApprovalCall::Rule(id) | ApprovalCall::Edit(id) | ApprovalCall::Check(id) => {
                 if result.as_ref().is_err_and(|e| e.code != FOLLOW_UP_NOT_DELIVERED) {
                     self.crew_ui.approval.sent.remove(id);
                 }
@@ -577,7 +587,7 @@ impl State {
             ApprovalCall::Rules => match result {
                 Ok(_) => {
                     a.rules = Support::Yes;
-                    // The four mutations ship together on the host (B9).
+                    // These mutations ship together on the host (B9).
                     if a.edit == Support::Unknown {
                         a.edit = Support::Yes;
                     }
@@ -600,6 +610,7 @@ impl State {
                     self.crew_approval_failed(&id, &e, "Could not send your answer. Try again.");
                 }
             }
+            ApprovalCall::Check(id) => self.crew_check_reply(&id, result.err()),
             ApprovalCall::Rule(id) => {
                 self.crew_ui.approval.busy.remove(&id);
                 match result {
@@ -664,7 +675,7 @@ impl State {
         }
     }
 
-    fn crew_approval_failed(&mut self, id: &str, e: &WsError, fallback: &str) {
+    pub(super) fn crew_approval_failed(&mut self, id: &str, e: &WsError, fallback: &str) {
         log::warn!("[crew.approvals] refused: {}", e.code);
         self.crew_ui.approval.sent.remove(id);
         if e.code == CLOSED {

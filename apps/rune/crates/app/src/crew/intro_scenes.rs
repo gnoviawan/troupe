@@ -164,6 +164,12 @@ pub fn today_ask_files_scene(s: &mut State) {
     s.restage(&Host::Today, vec![sheet(1, "orders-this-week.csv"), sheet(2, "stock-count.csv")]);
 }
 
+/// `--scene crew-today-ask-drop`: a file is held over the box.
+pub fn today_ask_drop_scene(s: &mut State) {
+    today_ask_files_scene(s);
+    s.draft_mut(&Host::Today).drop_active = true;
+}
+
 /// `--scene crew-today-first-day`: everyone is new, one already asks something.
 pub fn today_first_day_scene(s: &mut State) {
     super::shell_scene(s);

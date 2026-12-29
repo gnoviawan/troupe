@@ -185,6 +185,7 @@ impl State {
         self.crew_apps.member = None;
         self.close_app_sheet();
         self.crew_ui.approval_settings.sheet = None;
+        self.crew_ui.known.close();
     }
 
     /// Opens an app's sheet. A question about another app, whose sheet went when somebody removed

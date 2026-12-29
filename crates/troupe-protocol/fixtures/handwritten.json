@@ -3109,6 +3109,20 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_request_check",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_request_check",
+      "type": "crew_request_check",
+      "payload": {
+        "requestId": "approval-one"
+      },
+      "command_id": "cmd-crew_request_check"
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_rules",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_approvals.rs",
@@ -3173,6 +3187,33 @@
     }
   },
   {
+    "file": "ws-request.json",
+    "name": "crew_addresses",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_addresses.rs",
+    "frame": {
+      "id": "req-crew_addresses",
+      "type": "crew_addresses",
+      "payload": {
+        "query": "roaster"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_address_forget",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_addresses.rs",
+    "frame": {
+      "id": "req-crew_address_forget",
+      "type": "crew_address_forget",
+      "payload": {
+        "address": "orders@roaster.example"
+      },
+      "command_id": "cmd-crew_address_forget"
+    }
+  },
+  {
     "file": "ws-reply.json",
     "name": "crew_requests",
     "_handwritten": true,
@@ -3192,6 +3233,19 @@
     "source": "src-tauri/src/web/ws/crew_approvals.rs",
     "frame": {
       "id": "req-crew_request_edit",
+      "ok": true,
+      "payload": {
+        "requests": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_request_check",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_request_check",
       "ok": true,
       "payload": {
         "requests": []
@@ -3278,6 +3332,46 @@
           "label": "Deleting email, chats or files"
         }
       ]
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_addresses",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_addresses.rs",
+    "frame": {
+      "id": "req-crew_addresses",
+      "ok": true,
+      "payload": {
+        "addresses": [
+          {
+            "address": "orders@roaster.example",
+            "how": "went",
+            "lastAt": 1766106003000
+          },
+          {
+            "address": "roaster.example",
+            "how": "wrote",
+            "lastAt": 1766106002000,
+            "onlyIn": ["shop"],
+            "stays": true
+          }
+        ],
+        "total": 212
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_address_forget",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_addresses.rs",
+    "frame": {
+      "id": "req-crew_address_forget",
+      "ok": true,
+      "payload": {
+        "total": 211
+      }
     }
   },
   {

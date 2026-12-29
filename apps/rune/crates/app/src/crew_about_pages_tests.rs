@@ -93,7 +93,7 @@ fn a_finger_reaches_every_control() {
 #[test]
 fn a_switch_is_small_for_a_pointer_and_a_fingers_on_a_phone() {
     for (size, track) in [(DESKTOP, (28.0, 16.0)), (PHONE, (36.0, 20.0))] {
-        for (scene, name) in [(crew::about_scene as Scene, "job"), (crew::about_abilities_scene, "abilities")] {
+        for (scene, name) in [(crew::about_scene as Scene, "job"), (crew::about_abilities_scene, "abilities"), (crew::about_skills_scene, "skills")] {
             let rt = show(scene, size);
             let switches: Vec<_> = on_page(&rt).into_iter().filter(|e| e.role == "switch").collect();
             assert!(!switches.is_empty(), "{name} has switches");

@@ -456,3 +456,31 @@ fn a_chat_open_in_code_stays_unread_while_crew_covers_it() {
     s.rail_read_marker();
     assert!(marks_read(&s).is_empty());
 }
+
+/// The chat list is told of a chat when a turn begins, and Code's list keeps its order.
+#[test]
+fn the_time_is_that_of_the_answer_and_the_chat_list_stays_as_it_is() {
+    let mut rt = drawn(crew::rail_scene, DESKTOP);
+    let day = 86_400_000.0;
+    rt.update(|s, _| {
+        let bima = s.session.chats.list_mut().iter_mut().find(|c| c.session_id == "crew-bima");
+        let bima = bima.expect("Bima's chat");
+        (bima.created_at, bima.last_activity_at) = (crate::ids::now_ms() - 9.0 * day, crate::ids::now_ms() - 3.0 * day);
+    });
+    let tells = |rt: &mut Runtime<State>, record: Value| {
+        rt.update(|s, _| s.chat_activity_watched(None, Some(record)));
+        rt.frame(0.1);
+    };
+    // Read elsewhere, which is no answer.
+    tells(&mut rt, json!({"sessionId": "crew-bima", "unread": true}));
+    tells(&mut rt, json!({"sessionId": "crew-bima"}));
+    let began = words(&rt, "crew-member-bima-time");
+    assert!(!began.contains(':'), "a day of the week: {began}");
+    let order = |rt: &Runtime<State>| -> Vec<f64> { rt.state.session.chats.list().iter().map(|c| c.last_activity_at).collect() };
+    let before = order(&rt);
+
+    tells(&mut rt, json!({"sessionId": "crew-bima", "busy": true}));
+    tells(&mut rt, json!({"sessionId": "crew-bima", "turnEnd": {"seq": 9, "logEpoch": "a"}}));
+    assert!(words(&rt, "crew-member-bima-time").contains(':'), "the time of day");
+    assert_eq!(order(&rt), before);
+}

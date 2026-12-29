@@ -456,6 +456,53 @@ async fn the_persons_own_stop_is_no_news_while_a_helper_works() {
 }
 
 #[tokio::test]
+async fn stop_on_the_card_reaches_the_helpers_of_the_jobs_turns() {
+    let room = Room::begun(1).await;
+    room.host.in_round("ana", 1).await;
+    let job = room.job();
+    assert!(room.host.acp.stopped_in.lock().is_empty());
+
+    room.host.press(&job, CrewWorkAnswer::Stop);
+    let told = || !room.host.acp.stopped_in.lock().is_empty();
+    room.host.wait("the stop of its helpers", told).await;
+    let turns = [job.turn_id.clone(), job.round_turns[0].clone()];
+    let expected = (chat_of("ana"), std::collections::HashSet::from(turns));
+    assert_eq!(*room.host.acp.stopped_in.lock(), [expected]);
+}
+
+#[tokio::test]
+async fn stop_in_the_chat_reaches_the_helpers_of_a_round() {
+    let room = Room::begun(1).await;
+    let round = room.host.in_round("ana", 1).await;
+    let chat = SessionId(chat_of("ana"));
+    let stop = room.host.acp.cancel_prompt(&agent_of("ana"), chat);
+    stop.await.unwrap();
+    let is_over = |job: &Work| job.state == CrewWorkState::Ended;
+    room.host.until_job("ana", "the stop", is_over).await;
+    let told = || !room.host.acp.stopped_in.lock().is_empty();
+    room.host.wait("the stop of its helpers", told).await;
+    let (_, turns) = room.host.acp.stopped_in.lock().remove(0);
+    assert!(turns.contains(&round.chat_turn_id.unwrap()));
+}
+
+/// The first answer is of no job yet.
+#[tokio::test]
+async fn stop_of_an_answer_that_is_of_no_job_leaves_its_helpers() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, _ends) = holds(1);
+    host.agent("ana", turns);
+    let answer = host.writes("ana").await;
+    let stop = host
+        .acp
+        .cancel_prompt(&agent_of("ana"), SessionId(chat_of("ana")));
+    stop.await.unwrap();
+    let _ = answer.await;
+    host.wait("the chat", || host.is_free("ana")).await;
+    host.quiet().await;
+    assert!(host.acp.stopped_in.lock().is_empty());
+}
+
+#[tokio::test]
 async fn a_job_whose_round_is_gone_is_not_told_as_finished() {
     let (turns, ends) = holds(1);
     let mut room = Room::new(turns, ends).await;

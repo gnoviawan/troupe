@@ -137,6 +137,12 @@ pub(super) fn look_first(
     format!("{who} wants to {does} something. Check {check}.")
 }
 
+/// `who` was asked to look at these `things` again, and asks with the same.
+pub(super) fn looked_again(who: &str, things: usize) -> String {
+    let them = if things == 1 { "it" } else { "them" };
+    format!("{who} looked again and still uses {them}.")
+}
+
 /// "New here: a link to shop.example", or the address alone when it is who gets
 /// it or a person.
 fn new(address: &Address, about: FindingAbout) -> String {
@@ -155,7 +161,16 @@ fn is_number(address: &Address) -> bool {
 }
 
 fn new_here(address: &Address, from: Heard, about: FindingAbout, who: &str) -> Finding {
-    let says = format!("{}{}", new(address, about), stood(from, who));
+    let is_mail = address.kind == AddressKind::Mail;
+    let new = match seen(&address.shown) {
+        // A mail address that only stands in the words has no line for being
+        // new, so this is where answers go.
+        Some(shown) if is_mail && about == FindingAbout::Words => {
+            format!("New here: answers go to {shown}.")
+        }
+        _ => new(address, about),
+    };
+    let says = format!("{new}{}", stood(from, who));
     told(FindingKind::New, about, &address.shown, says)
 }
 
@@ -192,9 +207,10 @@ fn place(place: SourcePlace) -> &'static str {
 
 /// "12 addresses are new here, such as a@x.example and b@y.example."
 fn several(new: &[(&Address, &Heard)], about: FindingAbout, who: &str) -> Finding {
+    let has_mail = new.iter().any(|(one, _)| one.kind == AddressKind::Mail);
     let what = if new.iter().all(|(address, _)| is_number(address)) {
         "phone numbers"
-    } else if about == FindingAbout::Words {
+    } else if about == FindingAbout::Words && !has_mail {
         "links"
     } else {
         "addresses"

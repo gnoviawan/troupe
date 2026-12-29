@@ -617,10 +617,11 @@ impl State {
         self.open_crew_page(CrewPage::Today);
     }
 
-    /// "Add apps": the apps page is in Settings, over Crew.
+    /// "Add apps" and "All apps": Crew's own Apps page, without a technical word.
     pub(crate) fn finish_crew_for_apps(&mut self) {
         self.finish_crew_first_run();
-        self.open_settings(Some(crate::settings_mcp::PAGE));
+        self.open_crew_apps(None);
+        self.crew_apps.tab = super::apps::Tab::All;
     }
 
     /// "Approve from my phone": the remote access setup, over Crew.

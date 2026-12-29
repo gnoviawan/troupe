@@ -85,7 +85,8 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         None if stopped => "Resume chat",
         None => "Retry",
     };
-    let retry = (!busy && can).then_some(retry);
+    let other_ai = s.goes_on_with(session_id);
+    let retry = (!busy && can && other_ai.is_none()).then_some(retry);
     let title = match member {
         Some(_) if closed && s.crew_home_member(session_id).is_none() => "This chat didn't open.".to_owned(),
         Some(m) if closed => format!("{}'s chat didn't open.", m.name),
@@ -101,9 +102,13 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     let spec = ui::chat::notice::Spec {
         key: format!("chat-error-{session_id}"),
         title: &title,
-        message: match member {
-            Some(m) => s.member_failure_words(failure.unwrap_or(Failure::Other), &m.name, session_id, retry.is_some()),
-            None => ui::chat::notice::format_agent_error(&raw),
+        message: match (member, &other_ai) {
+            (Some(m), Some(ai)) => format!("{} goes on with {ai} in a moment.", m.name),
+            (Some(m), None) => {
+                let words = s.member_failure_words(failure.unwrap_or(Failure::Other), &m.name, session_id, retry.is_some());
+                s.another_ai_refused(session_id).map_or(words.clone(), |why| format!("{why} {words}"))
+            }
+            (None, _) => ui::chat::notice::format_agent_error(&raw),
         },
         code,
         data,
@@ -132,9 +137,11 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         dismiss: Box::new(move |s: &mut State| {
             s.session.chat.reader.dismissed_error.insert(dismissed.clone(), error.clone());
         }),
-        fix: failure.and_then(Failure::fix).zip(member).map(|(label, m)| {
-            let (failure, id) = (failure.unwrap_or(Failure::Other), m.id.clone());
-            (label, Box::new(move |s: &mut State| s.fix_member_failure(&id, failure)) as Box<dyn Fn(&mut State)>)
+        fix: failure.filter(|failure| other_ai.is_none() && s.offers_fix(*failure)).zip(member).and_then(|(failure, m)| {
+            let (id, chat) = (m.id.clone(), session_id.to_owned());
+            let button = format!("chat-error-{session_id}-fix");
+            let press = move |s: &mut State| s.fix_member_failure(&id, &chat, failure, button.clone());
+            Some((failure.fix()?, Box::new(press) as Box<dyn Fn(&mut State)>))
         }),
     };
     Some(ui::chat::notice::error_notice(t, spec, actions))

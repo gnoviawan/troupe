@@ -86,6 +86,8 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         ui.editing.contains(id),
         ui.preview_open.contains(id),
         ui.checks_open.contains(id),
+        r.can_check,
+        r.looked_again.is_some(),
         s.crew_ui.approvals.errors.contains_key(id),
         s.crew_answer_unsure(id).is_some(),
         s.crew_ui.approvals.view_only,
@@ -176,6 +178,7 @@ fn head(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
 fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
     let id = &r.request_id;
     let words = words(s, r);
+    let aim = Aim::at(s, TODAY, id);
     let age = model::crew_requests::age(r.created_at, crate::ids::now_ms() as u64);
     let under = match &words.uses {
         Some(uses) => format!("{uses} · {age}"),
@@ -193,9 +196,9 @@ fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
         .gap(12.0)
         .child(head)
         .children(if editing(s, id) { Some(edit_body(s, t, r, phone, 0.0)) } else { contents(s, t, r, &words, phone, true) })
-        .children(before_buttons(s, t, r, &words, phone))
+        .children(before_buttons(s, t, r, &words, phone, &aim))
         .children(error_line(s, t, id, phone))
-        .children(foot(s, t, r, &words, phone, Place::Today, &Aim::at(s, TODAY, id)))
+        .children(foot(s, t, r, &words, phone, Place::Today, &aim))
 }
 
 /// The card in a talk (mockup 14): what is asked, what is in it, then the actions, a hairline
@@ -204,6 +207,7 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
     let c = &t.colors;
     let id = &r.request_id;
     let words = words(s, r);
+    let aim = Aim::at(s, list, id);
     let body = if editing(s, id) {
         Some(edit_body(s, t, r, phone, 6.0).px(10.0).py(10.0))
     } else {
@@ -219,9 +223,9 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
                 .py(12.0)
                 .gap(12.0)
                 .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
-                .children(before_buttons(s, t, r, &words, phone))
+                .children(before_buttons(s, t, r, &words, phone, &aim))
                 .children(error_line(s, t, id, phone))
-                .children(foot(s, t, r, &words, phone, place, &Aim::at(s, list, id)))
+                .children(foot(s, t, r, &words, phone, place, &aim))
                 .children(after(s, t, r, phone, place)),
         )
 }
@@ -241,8 +245,8 @@ pub(crate) fn after_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool)
 
 /// What to know before the answer, the most pressing first: what looks wrong, that nobody looks into
 /// a command, and what can follow from a yes.
-fn before_buttons(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool) -> impl Iterator<Item = El> + use<> {
-    let parts = [finding::view(s, t, r, phone), finding::command_note(t, r, words, phone), consequence(s, t, r, phone)];
+fn before_buttons(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, aim: &Aim) -> impl Iterator<Item = El> + use<> {
+    let parts = [finding::view(s, t, r, phone, aim), finding::command_note(t, r, words, phone), consequence(s, t, r, phone)];
     parts.into_iter().flatten()
 }
 
@@ -573,7 +577,7 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     let line = failure.unwrap_or_else(|| r.outcome(&name, Some(s.crew_own_device())));
     // Whose version was still being written finds the words again.
     let line = if s.crew_ui.approval.kept.contains(&id) {
-        format!("{line}. {}", kept_words(s, r, &name, place))
+        format!("{}. {}", line.trim_end_matches('.'), kept_words(s, r, &name, place))
     } else {
         line
     };
@@ -582,7 +586,7 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     let mut out = row()
         .key(format!("crew-approval-result-{id}"))
         .role(if failed { "alert" } else { "status" })
-        .label(format!("{line}: {asked}"))
+        .label(format!("{line}{} {asked}", if line.ends_with('.') { "" } else { ":" }))
         .w_full()
         .min_h(if place == Place::Today { 32.0 } else { 40.0 })
         .py(6.0)
@@ -594,14 +598,21 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     }
     if failed {
         let gone = id.clone();
-        return out.child(text(line).font(font(500.0)).color(c.destructive).wrap().grow(1.0).min_w(0.0)).child(
-            Button::new("Dismiss")
-                .variant(ButtonVariant::Ghost)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                .build(t)
-                .key(format!("crew-approval-dismiss-{id}"))
-                .on_press(move |s: &mut State| s.crew_result_dismiss(&gone)),
-        );
+        let line = text(line).font(font(500.0)).color(c.destructive).wrap();
+        let dismiss = Button::new("Dismiss")
+            .variant(ButtonVariant::Ghost)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+            .build(t)
+            .key(format!("crew-approval-dismiss-{id}"))
+            .on_press(move |s: &mut State| s.crew_result_dismiss(&gone));
+        return match super::approval_check::again(s, t, r, phone) {
+            // Beside two buttons a phone leaves the words no room.
+            Some(again) if phone => {
+                let buttons = row().gap(8.0).child(again).child(dismiss);
+                out.child(col().grow(1.0).min_w(0.0).gap(8.0).child(line.w_full()).child(buttons))
+            }
+            again => out.child(line.grow(1.0).min_w(0.0)).children(again).child(dismiss),
+        };
     }
     let line = text(line).font(font(500.0)).color(c.foreground);
     let asked = text(asked).font(font(400.0)).color(c.muted_foreground).single_line().truncate();

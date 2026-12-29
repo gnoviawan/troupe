@@ -388,7 +388,7 @@ fn check_chat(member: &str, chat: &str, taken: &mut HashSet<String>) -> Result<(
 const MAX_CHAT_ID_BYTES: usize = 200;
 
 fn check_place(chat: &PlaceChat) -> Result<(), String> {
-    if chat.place.is_personal() {
+    if chat.place.is_personal() && chat.is_open() {
         return Err("its personal chat is on the member".into());
     }
     Ok(())

@@ -11,6 +11,7 @@
 //! - [`RoomsEngine::follow_job`]: the card says what the job is on, and the next
 //!   round begins, unless [`RoomsEngine::why_not_now`] knows a reason.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use troupe_protocol::ws::{CrewWorkPhase, CrewWorkState, CrewWorkWhy};
@@ -19,6 +20,8 @@ use super::deliver::STILL_WORKING;
 use super::hand_offs::{group_of, hop_cap};
 use super::works_after::{begins_at, LIMIT_IS_TOLD};
 use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
+use crate::acp::chat_turn::live_owner;
+use crate::acp::config::SessionId;
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
 use crate::crew::rooms::sink::{EndedWork, How};
@@ -79,7 +82,7 @@ impl RoomsEngine {
             turns.any(|its| its == turn)
         };
         let mut works = self.store.works()?.into_iter();
-        Ok(works.any(|work| work.why == Some(CrewWorkWhy::Stopped) && is_its(&work)))
+        Ok(works.any(|work| work.is_stopped() && is_its(&work)))
     }
 
     /// [`Self::job_hears`]. Answers whether `ended` was the business of a job;
@@ -131,6 +134,11 @@ impl RoomsEngine {
             return Ok(None);
         };
         let heard = self.work_turn_over(chat, root, is_told, how)?;
+        if let Some(stopped) = heard.as_ref().filter(|work| work.is_stopped()) {
+            self.stop_helpers(stopped);
+            // One that was done already may have begun the next answer.
+            self.cancel_work(chat, root);
+        }
         Ok(Some(heard.is_some()))
     }
 
@@ -392,7 +400,8 @@ impl RoomsEngine {
         Ok(())
     }
 
-    /// A person stopped `work`: its round stops, and what it handed to others.
+    /// A person stopped `work`: its round stops, and what it handed to others
+    /// or had helpers do.
     /// The turn that told of it is left alone while it runs, and so is the round
     /// `from` in which the member heard of the stop: it answers that.
     pub(in crate::crew::rooms) fn stop_rounds(
@@ -400,6 +409,8 @@ impl RoomsEngine {
         work: &Work,
         from: Option<&str>,
     ) -> rusqlite::Result<()> {
+        // First, so that no helper's report begins a turn once the round is over.
+        self.stop_helpers(work);
         let Some(last) = self.turn_of(&work.chat_id, work.last_turn())? else {
             return Ok(());
         };
@@ -416,6 +427,26 @@ impl RoomsEngine {
             self.stop(Scope::Turn(&last.id))?;
         }
         Ok(())
+    }
+
+    /// Stops the sub-agents that began in a turn of `work`, or got more to do
+    /// there. Those that the person had begin elsewhere in the chat work on.
+    fn stop_helpers(&self, work: &Work) {
+        let turns = work.round_turns.iter().chain([&work.turn_id]);
+        let turns: HashSet<String> = turns.cloned().collect();
+        if let Some(subagents) = crate::acp::orchestrator::installed() {
+            subagents.stop_work(&work.chat_id, &turns);
+        }
+        let Some(runtime) = self.runtime.get() else {
+            return;
+        };
+        let (acp, chat) = (self.acp.clone(), SessionId(work.chat_id.clone()));
+        runtime.spawn(async move {
+            let Some(agent) = live_owner(&acp, &chat).await else {
+                return;
+            };
+            acp.stop_subagents_in(&agent, chat.0, turns);
+        });
     }
 
     /// A person lets `work` go on, also past a hand-off limit that a stop left

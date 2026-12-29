@@ -1,5 +1,6 @@
 //! The record of the chats a member has besides its personal one. Each is for
-//! one place, a group for example, and never changes it. A row stays as long
+//! one place, a group for example, and never changes it. A personal chat is
+//! here once another one took its place ([`super::another_ai`]). A row stays as long
 //! as the chat can act: the index ([`super::seats`]) is made from the rows, and
 //! a chat that is in none would lose the permission gate. So a member who
 //! leaves a group ends its chat there, and a deleted group's chats are only
@@ -17,7 +18,7 @@ use super::model::{CrewError, CrewMember, CrewState, MemberId, RetainedChat, MAX
 use super::private::{PrivateWork, Retired};
 use super::store::{now_ms, CrewStore, CrewView};
 
-/// One chat of a member that is not its personal one. A member has at most one
+/// One chat of a member that is not the personal one it has now. A member has at most one
 /// open chat per place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,7 +101,7 @@ impl CrewState {
     }
 
     /// Whether anybody's row, on the crew or let go, names `chat`.
-    fn has_chat(&self, chat: &str) -> bool {
+    pub(super) fn has_chat(&self, chat: &str) -> bool {
         let personal = |member: &CrewMember| member.chat_id.as_deref() == Some(chat);
         self.members.iter().any(personal)
             || self.place_chats.iter().any(|other| other.chat_id == chat)

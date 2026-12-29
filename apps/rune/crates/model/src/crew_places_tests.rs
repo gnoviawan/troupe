@@ -58,6 +58,22 @@ fn every_chat_has_its_person_and_its_place() {
 }
 
 #[test]
+fn the_chat_from_before_another_ai_is_only_to_be_read() {
+    let crew = crew(json!({
+        "members": [{"id": "mia", "name": "Mia", "chatId": "mia-now", "chats": [
+            {"chatId": "mia-now", "place": {"kind": "personal"}, "ended": false},
+            {"chatId": "mia-before", "place": {"kind": "personal"}, "ended": true}
+        ]}],
+        "takesAnotherAi": true
+    }));
+    assert!(crew.takes_another_ai && !placed().takes_another_ai);
+    let place = |chat: &str| crew.seat(chat).map(|seat| (seat.place, seat.ended));
+    assert_eq!(place("mia-now"), Some((Place::Personal, false)));
+    assert_eq!(place("mia-before"), Some((Place::Earlier, true)));
+    assert!(crew.only_to_read("mia-before") && !crew.only_to_read("mia-now"));
+}
+
+#[test]
 fn a_place_this_client_does_not_know_is_left_out() {
     let crew = placed();
     assert!(crew.seat("raka-moon").is_none());

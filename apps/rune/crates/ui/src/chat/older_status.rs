@@ -17,15 +17,16 @@ pub enum OlderBanner {
     Start,
 }
 
-pub fn older_banner_kind(acp: &acp::State, session_id: &str, away: bool) -> Option<OlderBanner> {
+/// `at_start` is whether the reader scrolled up to the first message, which a chat that fits its
+/// viewport never asks of them.
+pub fn older_banner_kind(acp: &acp::State, session_id: &str, at_start: bool) -> Option<OlderBanner> {
     if acp.loading_older(session_id) {
         return Some(OlderBanner::Loading);
     }
     if acp.older_failed(session_id) {
         return Some(OlderBanner::Error);
     }
-    // The start line belongs at the top of history, not over the live edge.
-    if away && acp.history_complete(session_id) {
+    if at_start && acp.history_complete(session_id) {
         return Some(OlderBanner::Start);
     }
     None
@@ -76,8 +77,9 @@ pub fn banner<S: 'static>(
             OlderBanner::Start => "Start of this chat",
             OlderBanner::Error => "Earlier messages did not load.",
         })
-        .h(28.0)
-        .pin(Some(0.0), Some(28.0), Some(0.0), None)
+        .h(if kind == OlderBanner::Start { super::LIST_PADDING_Y } else { 28.0 })
+        // The start line stands in the room over the first message, so it covers no word of it.
+        .pin(Some(0.0), Some(if kind == OlderBanner::Start { 0.0 } else { 28.0 }), Some(0.0), None)
         .center()
         .child(line)
 }

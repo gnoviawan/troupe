@@ -1740,6 +1740,19 @@ pub(super) async fn run_command_loop(
                 let _ = reply.send(result);
             }
 
+            AcpCommand::StopSubagentsIn {
+                root_session_id,
+                turns,
+            } => {
+                let children = driver_state.lock().stoppable_in(&root_session_id, &turns);
+                for child in children {
+                    let cancel = CancelNotification::new(&SessionId::new(child.as_str()));
+                    if let Err(error) = cx.send_notification(cancel) {
+                        log::warn!("[acp] a subagent of a stopped job was not told: {error}");
+                    }
+                }
+            }
+
             AcpCommand::UpsertSubagent {
                 record,
                 content,

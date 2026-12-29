@@ -266,6 +266,40 @@ fn a_cut_history_that_fills_the_viewport_waits_for_the_reader() {
     assert!(older_loads(&rt) >= 1);
 }
 
+/// The top and the bottom of a text that shows.
+fn text_span(rt: &Runtime<S>, starts: &str) -> Option<(f32, f32)> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with(starts)))
+        .map(|e| (e.rect[1], e.rect[1] + e.rect[3]))
+}
+
+#[test]
+fn the_start_of_the_chat_is_said_over_its_first_message_only() {
+    const START: &str = "Start of this chat";
+    let mut rt = opened_from_tail(|n| if n % 2 == 0 { "user" } else { "agent" }, |n| format!("Message {n}, a line of prose long enough to read."));
+    scroll_to_top(&mut rt);
+    rt.update_if(|s, _| {
+        let page = json!({ "metadata": { "id": "c1", "lastSeq": 149 }, "messages": [], "exhausted": true });
+        let read = acp::Effect::ReadSessionPayload { session_id: "c1".into(), read: acp::window::PayloadRead::Older { count: 50 } };
+        acp::step(&mut s.acp, acp::Event::SessionPayloadRead(read, Ok(Some(page))), &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.acp.history_complete("c1"), "nothing older is left to read");
+    let (_, line) = text_span(&rt, START).expect("at the first message the line shows");
+    let (message, _) = text_span(&rt, "Message 0,").expect("the first message");
+    assert!(line <= message, "it covers no word of the message: {line} and {message}");
+
+    rt.wheel(400.0, 300.0, -400.0);
+    settle(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(false), "in the middle of the talk");
+    assert_eq!(text_span(&rt, START), None, "the middle of a talk is not its start");
+
+    scroll_to_top(&mut rt);
+    assert!(text_span(&rt, START).is_some(), "and back at the first message it shows again");
+}
+
 #[test]
 fn a_page_in_flight_shows_loading_earlier_messages() {
     let mut rt = chat(4);

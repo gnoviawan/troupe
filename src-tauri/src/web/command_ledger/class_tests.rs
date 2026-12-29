@@ -178,9 +178,11 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "crew_member_memory_add",
             "crew_member_memory_remove",
             "crew_request_edit",
+            "crew_request_check",
             "crew_rule_set_enabled",
             "crew_rule_delete",
             "crew_rule_from_request",
+            "crew_address_forget",
             "crew_rule_offer_answer",
             "crew_skill_write",
             "crew_skill_give",
@@ -216,6 +218,7 @@ fn kinds_with_credentials_or_drafts_are_receipt_only() {
         "listeners_rotate_token",
         // The drafts of every pending request.
         "crew_request_edit",
+        "crew_request_check",
     ] {
         assert!(!class_of(name).unwrap().1.stores_payload(), "{name}");
     }

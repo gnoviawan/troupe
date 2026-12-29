@@ -589,6 +589,10 @@ async fn start_claimed_prompt(
     if let Some(text) = telling.as_ref().and_then(|telling| telling.text.clone()) {
         content.push(ContentBlock::Text(TextContent::new(text)));
     }
+    if telling.as_ref().is_some_and(Telling::is_whole) {
+        let before = crate::crew::another_ai::said_before(acp, &session_id.0).await;
+        content.extend(before.map(|text| ContentBlock::Text(TextContent::new(text))));
+    }
     if still_wanted.is_some_and(|wanted| !wanted()) {
         if let Some(remembering) = remembering {
             remembering.never_began();

@@ -227,11 +227,22 @@ wire_enum! {
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",
+        // `{ requestId }` → `{ requests }`: answers no and asks the member to
+        // look again at what was found, once however often it comes. Of one
+        // whose member could not be asked it tries that again.
+        CrewRequestCheck = "crew_request_check",
         CrewRules = "crew_rules",
         CrewRuleSetEnabled = "crew_rule_set_enabled",
         CrewRuleDelete = "crew_rule_delete",
         CrewRuleFromRequest = "crew_rule_from_request",
         CrewAlwaysAsks = "crew_always_asks",
+        // The addresses Troupe knows. `addresses` `{ query?, after? }` →
+        // `{ addresses: [{ address, how: "wrote" | "went", lastAt, onlyIn?,
+        // stays? }], total, next? }`, newest first, 100 at a time. `forget`
+        // `{ address, undone? }` → `{ total }` takes one out, and with
+        // `undone: true` puts it back as it was: `not_found` after 10 minutes.
+        CrewAddresses = "crew_addresses",
+        CrewAddressForget = "crew_address_forget",
         // A member's routines: `crew_routines` `{ memberId? }` → `{ routines }`,
         // `runs` `{ memberId?, routineId?, limit?, before?, beforeRunId? }` →
         // `{ runs }`, `seen` `{ routineId }` → `{ routine }`,

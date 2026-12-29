@@ -137,6 +137,8 @@ impl State {
         ui.always_failed = false;
         ui.rule_errors.clear();
         ui.approve_errors.clear();
+        self.crew_ui.known.close();
+        self.crew_ui.known.ask_again();
         self.crew_approval_settings_tick();
     }
 
@@ -165,6 +167,7 @@ impl State {
             self.crew_ui.approval_settings.devices_asked = true;
             self.refresh_devices();
         }
+        self.known_addresses_tick();
     }
 
     fn crew_settings_command(&mut self, kind: &str, payload: Value, call: SettingsCall) {

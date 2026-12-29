@@ -32,6 +32,7 @@ use super::{log_turn, now, Outcome, RoomsEngine, MAX_RUN};
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::{AgentId, SessionId};
 use crate::crew::asking::CannotAsk;
+use crate::crew::picks;
 use crate::crew::place::Place;
 use crate::crew::post::{self, StartError, Started};
 use crate::crew::rooms::model::{chat_turn_id, Cause, End, Turn, Wait, Waiting};
@@ -57,6 +58,7 @@ impl RoomsEngine {
             return Outcome::Ended(End::Failed("turn_failed"));
         };
         let chat = &started.chat.0;
+        self.keep_ran_on(turn, &started).await;
         match self.store.accepted(&turn.id, chat) {
             Ok(Some(turn)) => {
                 log_turn("started", &turn);
@@ -123,6 +125,20 @@ impl RoomsEngine {
             Ok(Ok(_)) => End::Stopped,
             Ok(Err(_)) | Err(_) => End::Failed("turn_failed"),
         })
+    }
+
+    /// Keeps which AI and model give the answer. The member may get another one
+    /// later, and this answer still came from this one.
+    async fn keep_ran_on(&self, turn: &Turn, started: &Started) {
+        let Some(ran_on) = picks::runs_on(&self.acp, &started.agent, &started.chat).await else {
+            return;
+        };
+        if let Err(error) = self.store.set_ran_on(&turn.id, &ran_on) {
+            log::warn!(
+                "[crew-rooms] what turn {} runs on was not saved: {error}",
+                turn.id
+            );
+        }
     }
 
     /// Hands the turn to the member's chat, with one try at a busy one.

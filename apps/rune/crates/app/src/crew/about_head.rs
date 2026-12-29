@@ -41,13 +41,13 @@ pub(super) fn head(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: boo
     let who = row().key("crew-about-head").w_full().gap(14.0).items_center().child(face).child(words);
     // Beside a face and a name a phone has no room for words. The last picture ends where the column does.
     let ways = row().key("ways").gap(if phone { 0.0 } else { 8.0 }).mr(if phone { -14.0 } else { 0.0 }).items_center().shrink_by(0.0);
-    let chat = (!phone || leads_to_chat(s)).then(|| open_chat(t, m, phone));
+    let chat = (!phone || back_leads_elsewhere(s)).then(|| open_chat(t, m, phone));
     who.child(ways.children(chat).child(edit(s, t, m, phone)))
 }
 
 /// A phone's way back is one press away, so the chat has a button only where that leads elsewhere.
-fn leads_to_chat(s: &State) -> bool {
-    !s.in_crew() && s.leave_code_words() != "Back to the chat"
+fn back_leads_elsewhere(s: &State) -> bool {
+    s.leave_crew_page_words() != "Back to the chat"
 }
 
 /// The teammate's own chat where the rail opens it: on the page in Crew, in a tab in Code.

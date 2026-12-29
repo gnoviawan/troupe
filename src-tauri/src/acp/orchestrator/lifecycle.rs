@@ -431,7 +431,7 @@ impl OrchestratorEngine {
             )
         };
         if wake_draft.is_none() {
-            // Stopped, or its chat closed, while the end was being saved.
+            // Stopped, or its chat or job ended, while the end was being saved.
             self.clear_owed_wakes(&[(run.0.clone(), pending.at_ms)]);
         }
         let graph_line = graph_effects.wake_line();
@@ -505,13 +505,14 @@ impl OrchestratorEngine {
             crate::logging::redact_session_id(run.as_str())
         );
         if let Some((root, mut notice)) = wake_draft {
-            let closed_meanwhile = self
+            let is_dropped = self
                 .ledger
                 .lock()
                 .runs
                 .get(run)
-                .is_some_and(|entry| entry.stop_origin == Some(StopOrigin::ChatClosed));
-            if !closed_meanwhile && !later_end() {
+                .and_then(|entry| entry.stop_origin)
+                .is_some_and(StopOrigin::tells_nobody);
+            if !is_dropped && !later_end() {
                 if let WakeNotice::Settled {
                     workspace,
                     graph_line: notice_graph_line,

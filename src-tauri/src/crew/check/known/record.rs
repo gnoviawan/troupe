@@ -24,8 +24,24 @@ pub(super) struct Saved {
     /// With the day each was last heard ([`super::day`]).
     #[serde(default)]
     pub(super) parties: Vec<Row<u64>>,
+    /// What members put into calls themselves, with the day it was last heard.
+    #[serde(default)]
+    pub(super) own: Vec<Row<u64>>,
+    /// The last day on which some of that could not be noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) own_missed: Option<u64>,
     #[serde(default)]
     pub(super) yeses: Vec<Yes>,
+    /// What a person took out of the list while the saved talks are still to be
+    /// read. Empty after that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) kept_out: Vec<Row<()>>,
+}
+
+/// What every version of the file has.
+#[derive(Deserialize)]
+struct Version {
+    version: u32,
 }
 
 /// An address the user wrote or something went to.
@@ -40,6 +56,9 @@ pub(super) struct Entry {
     pub(super) how: How,
     /// The last time, epoch ms.
     pub(super) at: u64,
+    /// The first time.
+    #[serde(default)]
+    pub(super) since: u64,
     /// The groups it is from, when it is from nowhere else. Only those that
     /// keep to themselves count: `crew/private.rs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,6 +83,7 @@ impl Row<Entry> {
     pub(super) fn with(self, new: Self) -> Self {
         let went = [self.value.how, new.value.how].contains(&How::Went);
         let at = self.value.at.max(new.value.at);
+        let since = self.value.since.min(new.value.since);
         let mut only_in = self.value.only_in.clone();
         if only_in.is_empty() || new.value.only_in.is_empty() {
             only_in.clear();
@@ -79,6 +99,7 @@ impl Row<Entry> {
         };
         row.value.how = if went { How::Went } else { How::Wrote };
         row.value.at = at;
+        row.value.since = since;
         row.value.only_in = only_in;
         row
     }
@@ -108,8 +129,8 @@ pub(super) struct Yes {
 #[derive(Default)]
 pub(super) struct Found {
     pub(super) saved: Saved,
-    /// There is a file that cannot be used and has no copy, so it stays as it is
-    /// and nothing is saved.
+    /// There is a file that cannot be used and has no copy, or one of a newer
+    /// Troupe, so it stays as it is and nothing is saved.
     pub(super) stays: bool,
 }
 
@@ -126,13 +147,24 @@ pub(super) fn load(path: &Path) -> Found {
             };
         }
     };
-    if let Ok(saved) = serde_json::from_slice::<Saved>(&bytes) {
-        if saved.version == VERSION {
+    let version = serde_json::from_slice::<Version>(&bytes).map(|found| found.version);
+    match (version, serde_json::from_slice::<Saved>(&bytes)) {
+        (Ok(version), _) if version > VERSION => {
+            log::warn!(
+                "[crew] the known addresses are of a newer version, so they are left alone and nothing is saved"
+            );
+            return Found {
+                stays: true,
+                ..Found::default()
+            };
+        }
+        (Ok(VERSION), Ok(saved)) => {
             return Found {
                 saved,
                 stays: false,
             };
         }
+        _ => {}
     }
     let copy = atomic_file::backup_corrupt(path, &bytes);
     match &copy {

@@ -281,9 +281,9 @@ async fn an_edit_whose_time_ended_while_the_host_slept_is_not_sent() {
     let sent = acp.install_approval_test_agent(AgentId("slept-agent".into()), chat);
     let store = CrewStore::open(dir.path());
     answer_with_an_edit(&store, "slept-edit", chat, TEXT);
-    let (mut entry, text) = store.requests.next_edit(chat).unwrap();
+    let (mut entry, prompt) = store.requests.next_edit(chat).unwrap();
     entry.answer.as_mut().unwrap().at -= MAX_EDIT_AGE_MS;
-    let outcome = deliver(&acp, &relay, &store, &entry, &text).await;
+    let outcome = deliver(&acp, &relay, &store, &entry, &prompt).await;
     assert_eq!(outcome, Some(FollowUp::NotDelivered));
     assert!(sent.lock().is_empty());
 }
@@ -451,9 +451,8 @@ fn an_edit_its_chat_refused_holds_up_no_other_turn() {
     store.requests.edit_refused(chat);
     assert!(!store.requests.edit_goes_first(chat));
 
-    store
-        .requests
-        .set_follow_up("refused-edit", FollowUp::NotDelivered);
+    let (entry, _) = store.requests.next_edit(chat).unwrap();
+    store.requests.set_follow_up(&entry, FollowUp::NotDelivered);
     assert!(store.requests.next_edit(chat).is_none());
     assert!(store.requests.claim_edits(chat), "the claim is free again");
 }

@@ -2,8 +2,11 @@
 //! What counts as the user's own words, and for how long.
 
 use agent_client_protocol::schema::v1::TextContent;
+use serde_json::{json, Value};
 
 use super::*;
+use crate::crew::requests::ApprovalRequest;
+use crate::crew::MemberId;
 
 fn blocks(texts: &[&str]) -> Vec<ContentBlock> {
     let block = |text: &&str| ContentBlock::Text(TextContent::new(*text));
@@ -154,4 +157,52 @@ fn the_late_end_of_a_turn_takes_nothing_from_the_next() {
     let _goes_on = store.answers("chat", Some("claude-limit-1"), Some("t1"), None);
     cut_off.end();
     assert!(proves(&store, FIRST));
+}
+
+#[test]
+fn the_turn_of_an_edit_makes_only_known_what_the_draft_did_not_have() {
+    let (store, _dir) = store();
+    let mia = crate::crew::test_member("mia");
+    store.upsert_member(mia, None).unwrap();
+    let hire = store.state().members[0].created_at;
+    let mia = MemberId::parse("mia").unwrap();
+    store.set_member_chat(&mia, hire, Some("chat")).unwrap();
+    store.known.wrote(None, "sari@tokosari.example");
+    let pay = |greets: &str, account: &str| {
+        let body = format!("{greets}\nPlease pay to BCA {account}.");
+        json!({"to": "sari@tokosari.example", "body": body})
+    };
+    let request = |id: &str, arguments: &Value| {
+        let mut request: ApprovalRequest = serde_json::from_value(json!({
+            "requestId": id, "agentId": "agent", "sessionId": "chat", "memberId": "mia",
+            "createdAt": 1, "toolCallId": id, "kind": "other", "title": "Mail",
+            "toolName": "mcp__gmail__send_email", "mcpServer": "gmail", "preview": "",
+            "options": [], "state": "pending",
+        }))
+        .unwrap();
+        request.attach_draft(Some(arguments));
+        request
+    };
+    let is_strange = |arguments: &Value| {
+        let request = request("look", arguments);
+        store.look_into(&request, Some(arguments)).needs_screen()
+    };
+    let draft = pay("Hi Sari", "7774445556");
+    for (id, edit, keeps_draft, is_still_strange) in [
+        ("greets", pay("Dear Sari", "7774445556"), true, true),
+        ("restart", pay("Hi Sari", "3331112224"), false, true),
+        ("account", pay("Hi Sari", "3331112224"), true, false),
+    ] {
+        let asked = request(id, &draft);
+        let had = asked.draft.clone().filter(|_| keeps_draft);
+        assert!(is_strange(&edit));
+        store.requests.insert(asked).unwrap();
+        let text = edit["body"].as_str();
+        store.requests.answer(id, None, None, text).unwrap();
+        if let Some(had) = had {
+            store.requests.keep_draft(id, had);
+        }
+        drop(store.answers("chat", Some(&format!("crew-edit-{id}")), None, None));
+        assert_eq!(is_strange(&edit), is_still_strange, "{id}");
+    }
 }

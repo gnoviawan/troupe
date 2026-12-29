@@ -12,6 +12,8 @@ pub use address_scenes::{
     chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
     people_menu_scene, routine_chat_closed_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
 };
+mod another_ai;
+mod another_ai_view;
 mod apart;
 pub(crate) use apart::dock as apart_dock;
 mod apart_bar;
@@ -24,6 +26,8 @@ pub use apart_scenes::{
 };
 pub(crate) mod apps;
 mod app_notice;
+mod app_notice_scenes;
+pub use app_notice_scenes::signing_in_scene as member_app_signing_in_scene;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;
 pub(crate) mod app_shelf;
@@ -47,6 +51,7 @@ mod app_source_words;
 pub(crate) mod approvals;
 mod approval_card;
 pub(crate) use approval_card::{after_prompt as after_approval_prompt, dock_card as approval_dock_card};
+mod approval_check;
 mod approval_contents;
 mod approval_finding;
 pub(crate) use approval_finding::over_prompt as over_approval_prompt;
@@ -55,8 +60,8 @@ pub use ask_scenes::{code_own_answers_scene, lost_scene as approval_lost_scene, 
 pub(crate) mod approval_guard;
 mod check_scenes;
 pub use check_scenes::{
-    account_scene as check_account_scene, alike_light_scene as check_alike_light_scene, alike_scene as check_alike_scene,
-    amount_scene as check_amount_scene, code_scene as check_code_scene, command_scene as check_command_scene, edit_scene as check_edit_scene,
+    account_scene as check_account_scene, again_scene as check_again_scene, alike_light_scene as check_alike_light_scene, alike_scene as check_alike_scene,
+    amount_scene as check_amount_scene, asked_scene as check_asked_scene, code_scene as check_code_scene, command_scene as check_command_scene, edit_scene as check_edit_scene,
     group_scene as check_group_scene, link_scene as check_link_scene, many_open_scene as check_many_open_scene,
     many_scene as check_many_scene, older_host_scene as check_older_host_scene, rtl_scene as check_rtl_scene,
     several_scene as check_several_scene, today_scene as check_today_scene,
@@ -80,7 +85,7 @@ mod about_saved;
 mod about_scenes;
 pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
-    brain_account_scene as about_brain_account_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
+    brain_account_scene as about_brain_account_scene, brain_go_on_scene as about_brain_go_on_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
     brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
     job_saved_scene as about_job_saved_scene, job_shared_scene as about_job_shared_scene,
     let_go_since_scene,
@@ -92,6 +97,12 @@ pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+pub(crate) mod known_addresses;
+mod known_addresses_view;
+mod known_addresses_scenes;
+pub use known_addresses_scenes::{
+    empty_scene as settings_addresses_empty_scene, light_scene as settings_addresses_light_scene, scene as settings_addresses_scene,
+};
 mod approval_talk;
 pub(crate) use approval_talk::{Ask, PROMPT};
 mod box_scenes;
@@ -211,7 +222,7 @@ pub(crate) mod intro;
 mod today_files;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_files_scene, today_ask_scene, today_first_day_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_drop_scene, today_ask_files_scene, today_ask_scene, today_first_day_scene,
     today_hello_scene, today_ideas_scene,
 };
 mod keep_draft;
@@ -264,9 +275,10 @@ mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
+    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
     rail_light_scene, rail_scene, switch_computers_scene,
 };
+mod ran_on;
 mod refusals;
 mod remembered;
 mod remembered_scenes;
@@ -394,10 +406,13 @@ pub(crate) use suggested_scenes::{promo as suggested_promo, turned_on as suggest
 mod take_back;
 mod talk;
 mod talk_scenes;
+#[cfg(test)]
+pub(crate) use talk_scenes::{new_chat, others_set_up, with_new_chat};
 pub use talk_scenes::{
     app_sign_in_scene as member_app_sign_in_scene, arrived_scene as member_arrived_scene, days_scene as member_days_scene,
     detailed_apps_scene as member_detailed_apps_scene, doing_scene as member_doing_scene, group_left_scene, group_long_words_scene, group_new_line_scene, group_unread_long_scene, group_unread_scene, limit_scene as member_limit_scene,
     limit_told_scene as member_limit_told_scene, limit_wait_scene as member_limit_wait_scene,
+    limit_pick_scene as member_limit_pick_scene, went_over_scene as member_went_over_scene,
 };
 mod talk_seen;
 mod today;

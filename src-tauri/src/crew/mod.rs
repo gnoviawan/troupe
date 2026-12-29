@@ -34,6 +34,7 @@
 
 mod act;
 mod addresses;
+pub mod another_ai;
 pub mod approvals;
 pub mod asking;
 mod cannot_ask;
@@ -117,6 +118,8 @@ pub fn view_value(view: &CrewView) -> Value {
     };
     fields.remove("placeChats");
     fields.remove("privateWork");
+    // `crew_member_open_chat` takes another AI.
+    fields.insert("takesAnotherAi".to_string(), Value::Bool(true));
     let members = fields.get_mut("members").and_then(Value::as_array_mut);
     for (member, of) in members.into_iter().flatten().zip(&view.state.members) {
         member["chats"] = json!(view.state.chats_of(of));

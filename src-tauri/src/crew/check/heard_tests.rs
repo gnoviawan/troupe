@@ -184,6 +184,39 @@ fn two_pages_of_one_site_are_one_source() {
 }
 
 #[test]
+fn what_was_put_into_a_call_is_read_and_a_packed_file_is_not() {
+    let gave = |name: &str, input: Value| {
+        let call = Call {
+            kind: "other".to_string(),
+            names: word_parts(name).into_iter().collect(),
+            input,
+            ..Call::default()
+        };
+        call.read()
+    };
+    let phone = address(AddressKind::Phone, "0878 5555 1212");
+    let made = gave(
+        "create_contact",
+        json!({ "email": SARI, "phone": 6_287_855_551_212_u64, "photo": "iVBORw0K".repeat(MAX_READ / 8 + 1) }),
+    );
+    assert!(made.asked.contains(&Keys::of(&mail(SARI))));
+    let numbers = made.asked.iter().map(|keys| keys.number);
+    let same = Address {
+        key: "6287855551212".into(),
+        ..phone
+    };
+    assert!(numbers
+        .collect::<Vec<_>>()
+        .contains(&Keys::of(&same).number));
+    assert!(!made.only_looks && !made.is_asked_cut);
+
+    assert!(gave("search_contacts", json!({ "query": SARI })).only_looks);
+    assert!(!gave("get_or_create_contact", json!({ "email": SARI })).only_looks);
+    let long = "beans, ".repeat(MAX_READ / 7 + 1);
+    assert!(gave("save_note", json!({ "text": long })).is_asked_cut);
+}
+
+#[test]
 fn what_repeats_an_ai_is_not_heard() {
     for tool in [
         json!({ "kind": "other", "title": "mcp__troupe__read_chat" }),
@@ -220,6 +253,7 @@ fn what_an_agent_says_step_by_step_is_heard_once_the_call_is_done() {
             payload: json!({ key: tool }),
         };
         host.known.hears(MIA, &event, || true);
+        host.known.catch_up();
     };
     let begin = json!({ "toolCallId": "t1", "title": "read_mail", "status": "pending" });
     say(events::EVENT_TOOL_CALL, "toolCall", begin);

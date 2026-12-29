@@ -31,6 +31,7 @@ use serde_json::{json, Value};
 use super::given::{Given, SignIn};
 use super::model::CrewMember;
 use super::place::Place;
+use super::rooms::model::RanOn;
 use super::store::CrewStore;
 use crate::acp::antigravity_agent::AntigravityLaunchAuth;
 use crate::acp::approval_reach::{
@@ -213,6 +214,28 @@ pub(crate) fn picked_sign_in(chat: &str, provider: Provider, account: Option<&st
         let account = account.map(str::to_string);
         store.given.put_sign_in(&member, chat, provider, account);
     }
+}
+
+/// What `chat` runs on now: its AI, and the model when the agent says it. `None`
+/// when `agent` is gone or nobody knows its AI.
+pub(super) async fn runs_on(acp: &AcpManager, agent: &AgentId, chat: &SessionId) -> Option<RanOn> {
+    let agent_id = acp.agent_config_id(agent)?;
+    let controls = acp.controls_of(chat).await.ok().flatten();
+    Some(RanOn {
+        agent_id,
+        model: controls.as_ref().and_then(model_now),
+    })
+}
+
+fn model_now(controls: &SessionControls) -> Option<String> {
+    let options = controls.config_options.as_ref().and_then(Value::as_array);
+    let option = options.into_iter().flatten().find(|it| is_model_option(it));
+    let model = match option {
+        Some(option) => &option["currentValue"],
+        // An agent may tell its models apart from its options.
+        None => &controls.models.as_ref()?["currentModelId"],
+    };
+    model.as_str().map(str::to_string)
 }
 
 fn is_model_option(option: &Value) -> bool {

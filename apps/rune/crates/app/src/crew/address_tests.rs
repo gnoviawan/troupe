@@ -191,3 +191,23 @@ fn a_page_that_was_closed_is_not_the_one_back_leads_to() {
     set(&mut rt, |s| s.open_crew_page(CrewPage::Schedule));
     assert_eq!(last(&rt), Some(&Write::Push("#/crew/schedule".into())));
 }
+
+/// The arrow of About leads to where it was opened, so a phone has "Open chat" beside the name
+/// unless that is a chat already.
+#[test]
+fn about_that_was_opened_from_another_page_has_a_way_to_the_chat_on_a_phone() {
+    const OPEN: &str = "crew-about-open-chat";
+    let mut rt = on_today(PHONE);
+    set(&mut rt, |s| s.open_crew_approvals());
+    set(&mut rt, |s| s.open_member_brain("mia"));
+    assert!(present(&rt, "crew-about-page"));
+    assert_eq!(rt.state.leave_crew_page_words(), "Back to Approvals");
+    tap(&mut rt, OPEN);
+    set(&mut rt, |_| {});
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() });
+    assert!(!rt.state.crew_ui.about && rt.state.in_crew(), "her chat");
+
+    set(&mut rt, |s| s.open_crew_about("mia"));
+    assert_eq!(rt.state.leave_crew_page_words(), "Back to the chat");
+    assert!(present(&rt, "crew-about-page") && !present(&rt, OPEN), "the arrow goes there");
+}

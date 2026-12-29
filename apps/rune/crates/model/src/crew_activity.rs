@@ -313,6 +313,7 @@ impl What<'_> {
                 Some(act) => format!("{name} was allowed to {act}"),
                 None => format!("Allowed for {within}: {}", r.title),
             },
+            What::Answered(r) if r.is_check() => format!("You asked {within} to check: {}", r.title),
             What::Answered(r) => {
                 let edited = r.answer.as_ref().is_some_and(|a| a.edited);
                 match (act(&r.title), edited, r.allowed()) {

@@ -92,6 +92,7 @@ fn dock(s: &S, at_limit: bool) -> El {
         scheduled: None,
         next,
         teammate: None,
+        pick_ai: false,
         phone: s.place == Place::Phone,
     };
     limit_dock(t, &dock, &(Rc::new(|_: &mut S, _| {}) as OnLimit<S>))

@@ -113,14 +113,26 @@ pub fn switch_computers_scene(s: &mut State) {
     s.overlays.open(super::SWITCH_MENU);
 }
 
-/// `--scene crew-computer-off`: the shop's computer was switched off while its crew was on screen.
-pub fn computer_off_scene(s: &mut State) {
-    super::members_scene(s);
-    super::routine_scenes::mias_day(s);
+/// The shop's computer is on screen, and was switched off a while ago.
+fn shop_is_off(s: &mut State) {
     computers(s);
     s.host_switcher.active_host_id = "shop-mac".into();
     s.host_switcher.host_statuses.remove("shop-mac");
     s.session.status = Status::HostOffline;
+    s.session.connection.long_away();
+}
+
+/// `--scene crew-computer-off`: the shop's computer was switched off while its crew was on screen.
+pub fn computer_off_scene(s: &mut State) {
+    super::members_scene(s);
+    super::routine_scenes::mias_day(s);
+    shop_is_off(s);
+}
+
+/// `--scene crew-computer-off-chat`: the same over Mia's chat, where it is one line.
+pub fn computer_off_chat_scene(s: &mut State) {
+    super::simple_scene(s);
+    shop_is_off(s);
 }
 
 /// `--scene crew-computer-off-light`: the same in light mode, before its crew was read.

@@ -12,7 +12,7 @@ use serde_json::Value;
 use ui::chat::tool_names::external_mcp_server;
 
 use super::apps::AppState;
-use super::apps_view::{sign_in, sign_in_error, tile};
+use super::apps_view::{cancel_sign_in, sign_in, sign_in_error, tile};
 use super::talk::{Look, TILE};
 use super::transcript::{FACE, tool_at};
 use crate::State;
@@ -57,21 +57,35 @@ fn steps<'a>(s: &'a State, chat: &str, id: &'a str, status: &'a str) -> impl Ite
     tools.iter().rev().filter(ended).filter(move |tool| app_of(s, tool).is_some_and(|app| id_of(app) == id))
 }
 
-/// A row for each app of theirs that needs a sign-in. None while somebody signs in to it.
+/// A row for each app of theirs that needs a sign-in. The host's answer that says so stands until a
+/// newer one, so the row stays while somebody signs in and while the app is checked after that.
 pub(super) fn rows(s: &State, look: Look, member: &CrewMemberView, session: &str) -> Vec<El> {
     if s.crew_home_member(session).is_none() {
         return Vec::new();
     }
-    let out = apps_of(s, member).into_iter().filter(|app| s.app_state(app) == AppState::SignIn);
-    out.map(|app| signed_out(s, look, session, app)).collect()
+    let said = &s.session.chat.acp.mcp_probe_status;
+    let needs = |app: &&Object| enabled(app) && said.get(id_of(app)).and_then(Value::as_str) == Some("authRequired");
+    apps_of(s, member).into_iter().filter(needs).map(|app| signed_out(s, look, session, app)).collect()
 }
 
 fn signed_out(s: &State, look: Look, session: &str, app: &Object) -> El {
     let (id, name) = (id_of(app), s.app_title(app));
-    // An app that never worked here was perhaps never signed in.
-    let again = if steps(s, session, id, "completed").next().is_some() { " again" } else { "" };
-    let words = text(format!("{name} needs you to sign in{again}")).font(look.body(400.0)).color(look.t.colors.foreground).wrap();
-    let press = s.crew_apps_view_only().is_none().then(|| sign_in(s, look.t, id, look.phone));
+    let may = s.crew_apps_view_only().is_none();
+    let (words, end) = match s.app_state(app) {
+        AppState::Waiting => {
+            (format!("Finish signing in to {name} in your browser"), may.then(|| cancel_sign_in(look.t, id, look.phone)))
+        }
+        AppState::Checking => {
+            let spinner = ui::Spinner::new().size(12.0).decorative().build(look.t.colors.muted_foreground, false);
+            (format!("Checking if {name} works now…"), Some(spinner.shrink_by(0.0)))
+        }
+        _ => {
+            // An app that never worked here was perhaps never signed in.
+            let again = if steps(s, session, id, "completed").next().is_some() { " again" } else { "" };
+            (format!("{name} needs you to sign in{again}"), may.then(|| sign_in(s, look.t, id, look.phone)))
+        }
+    };
+    let words = text(words).font(look.body(400.0)).color(look.t.colors.foreground).wrap();
     row()
         .key(format!("crew-app-notice-{id}"))
         .role("status")
@@ -82,7 +96,7 @@ fn signed_out(s: &State, look: Look, session: &str, app: &Object) -> El {
         .items_center()
         .child(tile(s, look.t, &name, Some(id), 24.0))
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(words).children(sign_in_error(s, look.t, id, look.phone)))
-        .children(press)
+        .children(end)
 }
 
 impl State {

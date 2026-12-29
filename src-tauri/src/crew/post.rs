@@ -366,6 +366,7 @@ fn open_refusal(member: &MemberId, error: &OpenMemberChatError) -> StartError {
         OpenMemberChatError::UnknownAgent(_) => StartError::Unavailable("agent_not_installed"),
         OpenMemberChatError::AgentDidNotStart(_) => StartError::Unavailable("agent_did_not_start"),
         OpenMemberChatError::ChatDidNotOpen(_) => StartError::Unavailable("chat_did_not_open"),
+        OpenMemberChatError::AtWork => StartError::Busy,
     }
 }
 

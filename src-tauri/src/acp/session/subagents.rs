@@ -6,9 +6,10 @@
 //! driver maps every child session to its root chat session and to the
 //! dispatch card that the host synthesizes for it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::acp::subagents::{stop_plan, StopPlan};
 use crate::acp::work_turn::{WorkTurn, Works};
 use crate::crew::rooms::{at_work_in, helper_works, reported_in, reports_to};
 
@@ -211,6 +212,18 @@ impl SubagentRoutes {
             }
             self.at_work.insert(child.to_string(), works);
         }
+    }
+
+    /// The running children inside the agent of `root` whose work, as far as the
+    /// host can tell, is of one of `turns`.
+    fn children_in(&self, root: &str, turns: &HashSet<String>) -> Vec<String> {
+        let is_its = |route: &ChildRoute| {
+            let runs = route.in_chat && !route.ended && route.root_session_id == root;
+            let turn = route.work.first().get().filter(|_| runs);
+            turn.is_some_and(|turn| turns.contains(&turn))
+        };
+        let children = self.children.iter().filter(|(_, route)| is_its(route));
+        children.map(|(child, _)| child.clone()).collect()
     }
 
     /// Mark an ended `child` running again (the RFD form reuses an idle
@@ -551,6 +564,17 @@ impl super::DriverState {
     /// The subagent records of every chat on this connection.
     pub(crate) fn subagent_records(&mut self) -> &mut crate::acp::subagents::SubagentRecords {
         &mut self.subagent_records
+    }
+
+    /// The native subagents of the chat `root` that work in one of its turns
+    /// `turns` and take a stop.
+    pub(crate) fn stoppable_in(&self, root: &str, turns: &HashSet<String>) -> Vec<String> {
+        let mut children = self.subagents.children_in(root, turns);
+        children.retain(|child| {
+            let plan = stop_plan(self.subagent_records.find(root, child));
+            matches!(plan, Ok(StopPlan::CancelSession(_)))
+        });
+        children
     }
 
     /// The route of a native subagent session, `None` for a chat session.

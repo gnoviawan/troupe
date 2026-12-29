@@ -1495,6 +1495,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
+    let next_plans = state.plan_usage_tick(now, tx.window_visible());
     let next_limits = state.limits_tick(now);
     let (target_ended, next_target) = state.settings_target_tick(now);
     changed |= target_ended;
@@ -1566,8 +1567,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= read_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
+    changed |= state.crew_talk_end_tick(tx);
     changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
+    changed |= state.crew_other_ai_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
     changed |= state.crew_apps_tick();
@@ -1616,6 +1619,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_accounts,
         next_codex_auth,
         next_chips,
+        next_plans,
         next_limits,
         next_target,
         next_clock,
@@ -1707,6 +1711,9 @@ fn window_spec() -> AppSpec<State> {
             ("crew-settings-approvals-sometimes", crew::approval_settings_sometimes_scene),
             ("crew-settings-approvals-waiting", crew::approval_settings_waiting_scene),
             ("crew-settings-approvals-rule", crew::approval_rule_scene),
+            ("crew-settings-addresses", crew::settings_addresses_scene),
+            ("crew-settings-addresses-empty", crew::settings_addresses_empty_scene),
+            ("crew-settings-addresses-light", crew::settings_addresses_light_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
@@ -1716,6 +1723,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
             ("crew-about-brain-account", crew::about_brain_account_scene),
+            ("crew-about-brain-go-on", crew::about_brain_go_on_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
             ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
@@ -1732,6 +1740,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-switch", crew::switch_scene),
             ("crew-switch-computers", crew::switch_computers_scene),
             ("crew-computer-off", crew::computer_off_scene),
+            ("crew-computer-off-chat", crew::computer_off_chat_scene),
             ("crew-computer-off-light", crew::computer_off_light_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-light", crew::rail_light_scene),
@@ -1818,6 +1827,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-ask", crew::today_ask_scene),
             ("crew-today-ask-files", crew::today_ask_files_scene),
+            ("crew-today-ask-drop", crew::today_ask_drop_scene),
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-busy-light", crew::today_busy_light_scene),
             ("crew-today-checking", crew::today_checking_scene),
@@ -1899,9 +1909,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),
             ("crew-check-account", crew::check_account_scene),
+            ("crew-check-again", crew::check_again_scene),
             ("crew-check-alike", crew::check_alike_scene),
             ("crew-check-alike-light", crew::check_alike_light_scene),
             ("crew-check-amount", crew::check_amount_scene),
+            ("crew-check-asked", crew::check_asked_scene),
             ("crew-check-command", crew::check_command_scene),
             ("crew-check-edit", crew::check_edit_scene),
             ("crew-check-group", crew::check_group_scene),
@@ -2038,9 +2050,12 @@ fn window_spec() -> AppSpec<State> {
             ("crew-member-doing", crew::member_doing_scene),
             ("crew-member-days", crew::member_days_scene),
             ("crew-member-limit", crew::member_limit_scene),
+            ("crew-member-limit-pick", crew::member_limit_pick_scene),
+            ("crew-member-went-over", crew::member_went_over_scene),
             ("crew-member-limit-told", crew::member_limit_told_scene),
             ("crew-member-limit-wait", crew::member_limit_wait_scene),
             ("crew-member-app-sign-in", crew::member_app_sign_in_scene),
+            ("crew-member-app-signing-in", crew::member_app_signing_in_scene),
             ("crew-member-arrived", crew::member_arrived_scene),
             ("crew-group-long-words", crew::group_long_words_scene),
             ("crew-group-left", crew::group_left_scene),

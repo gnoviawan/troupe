@@ -1,0 +1,284 @@
+//! One press on another AI, and every way it can end: in the same talk, with nothing sent twice and
+//! nothing lost.
+
+use client::ws::Output;
+use rune::{Runtime, TextEdit};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
+
+use crate::State;
+use crate::composer::Host;
+use crate::composer_accounts_tests::{calls, settle};
+use crate::crew::{self, new_chat, others_set_up, with_new_chat};
+use crate::crew_groups_tests::{disabled, says, tells, update};
+use crate::sync::CLOSED;
+use crate::tests::{present, runtime_with, tap, tap_settled};
+
+const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (390.0, 844.0)];
+const FROM: &str = "crew-mia";
+const TO: &str = "crew-mia-2";
+const AGENT: &str = "acp-registry:codex-acp";
+const PICK: &str = "limit-claude-crew-mia-pick-ai";
+const DOCK: &str = "limit-claude-crew-mia";
+const OPEN: WsRequestType = WsRequestType::CrewMemberOpenChat;
+const ASKED: &str = "Find Bu Sinta's order and write her a reply.";
+
+/// Mia's chat with Claude used up, on a computer with two more AIs.
+fn used_up() -> State {
+    let mut s = State::default();
+    crew::member_limit_wait_scene(&mut s);
+    others_set_up(&mut s);
+    s.session.sync.sent.clear();
+    s.session.host = Some(crate::host::Host::quiet());
+    s
+}
+
+fn drawn(size: (f32, f32)) -> Runtime<State> {
+    runtime_with(used_up(), size)
+}
+
+/// The key of an AI's row in the open list. `nth` is its place there.
+fn row(size: (f32, f32), nth: usize, id: &str) -> String {
+    if size.0 < 500.0 { format!("crew-other-ai-{id}") } else { format!("crew-other-ai-item{nth}") }
+}
+
+fn pick(rt: &mut Runtime<State>, size: (f32, f32)) {
+    tap_settled(rt, PICK);
+    tap_settled(rt, &row(size, 0, AGENT));
+}
+
+fn answer(rt: &mut Runtime<State>, result: Result<Value, &str>) {
+    let call = calls(&rt.state, OPEN).last().expect("a request on the wire").0;
+    let result = result.map(Some).map_err(|code| WsError { code: code.into(), message: "raw words".into(), details: None });
+    update(rt, |s| s.apply(Output::Reply { call, result }));
+    settle(rt);
+}
+
+fn went(changed: bool) -> Result<Value, &'static str> {
+    Ok(json!({"memberId": "mia", "chatId": TO, "changed": changed}))
+}
+
+fn watch(rt: &mut Runtime<State>) {
+    let delta = with_new_chat(&rt.state, TO, AGENT);
+    update(rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta }));
+    settle(rt);
+}
+
+fn on_screen(rt: &Runtime<State>) -> Option<String> {
+    rt.state.crew_chat_session()
+}
+
+/// What went out as a message, with the chat it went to.
+fn sent(rt: &Runtime<State>) -> Vec<(String, String)> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let sends = calls(&rt.state, WsRequestType::SendPrompt);
+    sends.iter().map(|(_, sent)| (text(&sent["sessionId"]), text(&sent["content"][0]["text"]))).collect()
+}
+
+fn type_in(rt: &mut Runtime<State>, chat: &str, words: &str) {
+    update(rt, |s| s.draft_mut(&Host::Chat(chat.into())).edit = TextEdit::new(words));
+}
+
+fn typed(rt: &Runtime<State>, chat: &str) -> String {
+    rt.state.draft(&Host::Chat(chat.into())).map(|draft| draft.edit.text.clone()).unwrap_or_default()
+}
+
+#[test]
+fn one_press_goes_on_in_the_same_talk_and_sends_the_message_once() {
+    for size in SIZES {
+        let mut rt = drawn(size);
+        type_in(&mut rt, FROM, "And thank her.");
+        pick(&mut rt, size);
+        let asked = calls(&rt.state, OPEN);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].1, json!({"memberId": "mia", "goOn": {"agentId": AGENT, "insteadOf": FROM}}));
+        assert_eq!(on_screen(&rt).as_deref(), Some(FROM), "nothing moves before the computer has it");
+        assert!(sent(&rt).is_empty());
+
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        watch(&mut rt);
+        assert_eq!(on_screen(&rt).as_deref(), Some(FROM), "the answer says whose press it was");
+        answer(&mut rt, went(true));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert!(tells(&rt, "Two things: Kopi Senja wants 20 kg"), "what was said stays");
+        assert!(says(&rt, "Mia goes on with ChatGPT"));
+        assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+        assert_eq!((typed(&rt, TO).as_str(), typed(&rt, FROM).as_str()), ("And thank her.", ""));
+        assert!(says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+        watch(&mut rt);
+        assert_eq!(sent(&rt).len(), 1, "later news sends nothing");
+    }
+}
+
+#[test]
+fn until_the_new_chat_is_read_the_old_one_stays_and_takes_no_message() {
+    let mut rt = drawn(SIZES[0]);
+    pick(&mut rt, SIZES[0]);
+    assert!(says(&rt, "Mia goes on with ChatGPT in a moment…"));
+    answer(&mut rt, went(true));
+    assert_eq!(on_screen(&rt).as_deref(), Some(FROM));
+    assert!(rt.state.goes_on_elsewhere(FROM) && !rt.state.only_reads(FROM), "the box and the draft are still there");
+    assert!(present(&rt, &format!("{DOCK}-switching")) && sent(&rt).is_empty());
+}
+
+#[test]
+fn a_second_press_asks_nothing_more() {
+    let mut rt = drawn(SIZES[0]);
+    pick(&mut rt, SIZES[0]);
+    update(&mut rt, |s| s.go_on_with(FROM, AGENT, true));
+    assert_eq!(calls(&rt.state, OPEN).len(), 1);
+}
+
+#[test]
+fn the_press_that_came_second_sends_nothing() {
+    let mut rt = drawn(SIZES[0]);
+    pick(&mut rt, SIZES[0]);
+    update(&mut rt, |s| new_chat(s, TO, AGENT));
+    answer(&mut rt, went(false));
+    assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+    assert!(sent(&rt).is_empty(), "the other device sent it");
+    assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+}
+
+#[test]
+fn an_ai_that_does_not_start_changes_nothing_and_says_why() {
+    for size in SIZES {
+        for (code, why) in [
+            ("CREW_CHAT_FAILED", "ChatGPT did not start. Try again, or pick another one."),
+            ("CREW_MEMBER_BUSY", "Mia is still at work here. Press Stop or wait, then pick ChatGPT again."),
+            ("APPROVE_NOT_ALLOWED", "With ChatGPT, Mia would ask you less. Pick it on a device that can approve."),
+        ] {
+            let mut rt = drawn(size);
+            type_in(&mut rt, FROM, "And thank her.");
+            pick(&mut rt, size);
+            answer(&mut rt, Err(code));
+            assert!(tells(&rt, why) && !tells(&rt, "raw words"), "{code}");
+            assert_eq!(on_screen(&rt).as_deref(), Some(FROM));
+            assert_eq!(typed(&rt, FROM), "And thank her.");
+            assert!(present(&rt, PICK) && sent(&rt).is_empty(), "the same button tries again");
+        }
+    }
+}
+
+#[test]
+fn a_computer_that_did_not_understand_is_told_from_one_that_changed() {
+    let mut rt = drawn(SIZES[0]);
+    pick(&mut rt, SIZES[0]);
+    // It opens the chat there is, as it always did.
+    answer(&mut rt, Ok(json!({"memberId": "mia", "chatId": FROM})));
+    assert!(tells(&rt, "Your computer has an older Troupe."));
+    assert!(present(&rt, PICK) && sent(&rt).is_empty());
+    assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+}
+
+#[test]
+fn a_computer_that_says_it_cannot_leads_to_brain() {
+    let mut rt = drawn(SIZES[0]);
+    update(&mut rt, |s| s.crew.takes_another_ai = false);
+    tap_settled(&mut rt, PICK);
+    assert!(says(&rt, "Thinks with") && calls(&rt.state, OPEN).is_empty());
+}
+
+#[test]
+fn a_lost_answer_is_read_from_the_crew() {
+    let mut rt = drawn(SIZES[0]);
+    pick(&mut rt, SIZES[0]);
+    answer(&mut rt, Err(CLOSED));
+    assert!(tells(&rt, "Your computer did not answer."));
+    update(&mut rt, |s| new_chat(s, TO, AGENT));
+    watch(&mut rt);
+    assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+    assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+}
+
+#[test]
+fn a_change_on_another_device_takes_the_draft_along_and_sends_nothing() {
+    let mut rt = drawn(SIZES[0]);
+    type_in(&mut rt, FROM, "And thank her.");
+    update(&mut rt, |s| new_chat(s, TO, AGENT));
+    watch(&mut rt);
+    assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+    assert_eq!((typed(&rt, TO).as_str(), typed(&rt, FROM).as_str()), ("And thank her.", ""));
+    assert!(sent(&rt).is_empty());
+}
+
+#[test]
+fn the_earlier_chat_can_be_read() {
+    for size in SIZES {
+        let mut s = State::default();
+        crew::member_went_over_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        assert!(says(&rt, "Mia goes on with ChatGPT"));
+        tap_settled(&mut rt, "crew-apart-earlier");
+        assert!(rt.state.only_reads(FROM) && tells(&rt, "Two things: Kopi Senja wants 20 kg"));
+        assert!(!says(&rt, "Mia goes on with ChatGPT"), "that came after it");
+    }
+}
+
+#[test]
+fn undo_gives_back_what_they_thought_with() {
+    let mut rt = drawn(SIZES[0]);
+    pick(&mut rt, SIZES[0]);
+    update(&mut rt, |s| new_chat(s, TO, AGENT));
+    watch(&mut rt);
+    answer(&mut rt, went(true));
+    let toast = rt.state.crew_ui.other_ai.back.first().expect("a way back").toast;
+    update(&mut rt, |s| s.run_brain_undo(toast));
+    let saved = calls(&rt.state, WsRequestType::CrewMemberUpsert);
+    assert_eq!(saved.last().expect("a change").1["member"]["brain"], json!({"agentId": "acp-registry:claude-acp"}));
+    assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+}
+
+#[test]
+fn a_device_that_only_looks_has_no_button() {
+    let mut s = used_up();
+    s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
+    let rt = runtime_with(s, SIZES[0]);
+    assert!(present(&rt, DOCK) && !present(&rt, PICK));
+}
+
+#[test]
+fn an_ai_without_a_sign_in_leads_to_it() {
+    for size in SIZES {
+        let mut rt = drawn(size);
+        tap_settled(&mut rt, PICK);
+        assert!(says(&rt, "ChatGPT") && says(&rt, "Needs sign-in") && says(&rt, "More in Brain"));
+        tap_settled(&mut rt, &row(size, 1, "acp-registry:antigravity-acp"));
+        assert!(rt.state.accounts_ui.sign_in.is_some() && calls(&rt.state, OPEN).is_empty());
+    }
+}
+
+#[test]
+fn the_way_to_go_on_changes_once_the_time_has_passed() {
+    for (at, words) in [(7200.0, "Let Mia go on then"), (-60.0, "Let Mia go on")] {
+        for size in SIZES {
+            let mut s = used_up();
+            let resets = (crate::ids::now_ms() / 1000.0).floor() + at;
+            let usage = s.session.chat.acp.session_usage.get_mut(FROM).expect("usage");
+            usage.rate_limit = Some(json!({"status": "rejected", "kind": "five_hour", "resetsAt": resets}));
+            let rt = runtime_with(s, size);
+            assert!(says(&rt, words), "{words}");
+            assert_eq!(tells(&rt, "Mia can go on now."), at < 0.0);
+            assert!(present(&rt, PICK));
+        }
+    }
+}
+
+#[test]
+fn brain_offers_the_same_for_the_own_chat() {
+    for size in SIZES {
+        let mut s = State::default();
+        crew::about_brain_go_on_scene(&mut s);
+        s.session.sync.sent.clear();
+        s.session.host = Some(crate::host::Host::quiet());
+        let mut rt = runtime_with(s, size);
+        assert!(tells(&rt, "Mia's own chat stays with Second assistant"));
+        tap(&mut rt, "crew-brain-go-on");
+        let asked = calls(&rt.state, OPEN);
+        assert_eq!(asked.last().expect("a request").1, json!({"memberId": "mia", "goOn": {"agentId": "assistant", "insteadOf": FROM}}));
+        assert!(disabled(&rt, "crew-brain-go-on"));
+        answer(&mut rt, Err("CREW_CHAT_FAILED"));
+        assert!(says(&rt, "Mia did not change here"));
+        assert!(!disabled(&rt, "crew-brain-go-on"));
+    }
+}

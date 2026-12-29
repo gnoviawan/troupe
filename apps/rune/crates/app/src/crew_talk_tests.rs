@@ -92,15 +92,44 @@ fn detailed_says_what_gave_the_newest_answer_and_how_long_a_step_took() {
         assert!(said.len() == 1 && said[0].contains("crew-said-orders"), "only the newest answer: {said:?}");
         assert!(says(&rt, "4 s") && says(&rt, "Failed"));
 
-        // Mia got another AI, and this chat stays with the one it began with.
+        // Mia got another AI. This chat stays with the one it began with, but nobody can tell which
+        // model of it gave this answer.
         update(&mut rt, |s| {
+            s.crew_talk_tick(0.0);
             let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("Mia");
             mia.rest.insert("brain".into(), json!({"agentId": "assistant", "model": "large"}));
+            s.crew_talk_tick(0.1);
+        });
+        assert!(runs(&rt).is_empty() && !says(&rt, "large"));
+        // The next one is from the AI the chat runs on.
+        update(&mut rt, |s| {
+            let said = s.session.chat.acp.messages.get_mut("crew-mia").expect("her chat");
+            let later = crate::ids::now_ms() + 60_000.0;
+            for (id, role, words, at) in [("u3", "user", "Send it.", later), ("a3", "agent", "Sent.", later + 1_000.0)] {
+                let row = json!({"id": id, "role": role, "blocks": [{"type": "text", "text": words}], "streaming": false, "timestamp": at});
+                said.push(serde_json::from_value(row).expect("a message"));
+            }
         });
         assert!(says(&rt, "· Claude Code") && !says(&rt, "large"));
+        assert_eq!(runs(&rt).len(), 1);
         update(&mut rt, |s| s.crew.detailed = false);
         assert!(runs(&rt).is_empty(), "Simple has no such words");
     }
+}
+
+/// The rows of folded steps are not made, and what they will say is still followed.
+#[test]
+fn a_step_that_ended_while_it_was_folded_has_its_time_once_it_is_opened() {
+    let mut rt = runtime_with(scene(crew::member_doing_scene), DESKTOP);
+    assert!(present(&rt, "crew-steps-crew-mia-find") && !present(&rt, "crew-step-crew-mia-find"));
+    update(&mut rt, |s| {
+        let tools = s.session.chat.acp.tool_calls.get_mut("crew-mia").expect("the steps");
+        let find = tools.iter_mut().find(|tool| ui::chat::timeline::tool_id(tool) == "find").expect("the search");
+        find.insert("status".into(), json!("completed"));
+    });
+    tap_settled(&mut rt, "crew-steps-crew-mia-find");
+    let mut row = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-step-crew-mia-find"));
+    assert!(row.any(|e| e.text.as_deref() == Some("1 min")));
 }
 
 #[test]

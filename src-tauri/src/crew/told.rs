@@ -436,6 +436,11 @@ pub(crate) struct Telling {
 }
 
 impl Telling {
+    /// The session knew nothing, so it is told everything.
+    pub(crate) const fn is_whole(&self) -> bool {
+        self.mark.turns == 1
+    }
+
     /// The turn is over and ended by itself, so the session has it.
     pub(crate) fn told(self) {
         self.store.told.end(&self.chat, self.number, self.mark);

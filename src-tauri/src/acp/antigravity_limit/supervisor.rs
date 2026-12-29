@@ -354,6 +354,11 @@ impl Supervisor {
             .checked_sub(self.grace)
             .unwrap_or(UNIX_EPOCH);
         while let Some(entry) = self.schedule.take_next_due(epoch_secs(now)) {
+            if crate::crew::is_over(&entry.session_id) {
+                // A crew member went on with another AI in another chat.
+                self.release_recipe(&entry.session_id);
+                continue;
+            }
             self.resume(entry).await;
         }
     }

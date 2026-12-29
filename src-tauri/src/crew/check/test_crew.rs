@@ -67,8 +67,15 @@ pub(super) fn app_gives(known: &Known, chat: &str, tool: &str, answer: &Value) {
     tool_gives(known, chat, call);
 }
 
-/// The agent in `chat` says that the call `tool` is over.
+/// The agent in `chat` says that the call `tool` is over, and what it gave is
+/// heard.
 pub(super) fn tool_gives(known: &Known, chat: &str, tool: Value) {
+    tool_ends(known, chat, tool);
+    known.catch_up();
+}
+
+/// The same, but nobody read yet what it gave.
+pub(super) fn tool_ends(known: &Known, chat: &str, tool: Value) {
     let event = AcpEvent {
         sid: Some(chat.to_string()),
         type_: events::EVENT_TOOL_CALL,

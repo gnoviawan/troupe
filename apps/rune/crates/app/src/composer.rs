@@ -1037,6 +1037,7 @@ impl State {
             self.draft_mut(host).history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
+            self.wrote_in_chat(session);
         }
     }
 

@@ -350,15 +350,25 @@ impl State {
             return false;
         }
         let scroller = ui::chat::scroll_key(&talk);
+        // Who stands at the end and sees it there stays there, so that the talk goes on following
+        // what is written.
+        let follows = !self.session.chat.reader.is_away(&talk);
+        let show = |tx: &mut Tx, key: String| {
+            if follows {
+                tx.scroll_center_unless_visible_in_instant(scroller.clone(), key);
+            } else {
+                tx.scroll_center_in_instant(scroller.clone(), key);
+            }
+        };
         if let Some(row) = row {
             if way.drawn {
                 // The head, since a long card in the middle would have its title over the top.
-                tx.scroll_center_in_instant(scroller, head);
+                show(tx, head);
                 return true;
             }
             // Code draws only the rows near what shows.
             if group.is_none() && !self.in_crew() {
-                tx.scroll_center_in_instant(scroller, row);
+                show(tx, row);
             }
             self.crew_ui.works.row.way = Some(Way { drawn: true, ..way });
             tx.wake_at(self.now);

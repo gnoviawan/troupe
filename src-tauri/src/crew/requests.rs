@@ -1,7 +1,8 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
 //! text kept is the redacted title, and the text of an edit until it reached
 //! the chat. A pending request also holds the member's draft and what is strange
-//! in it, in memory only.
+//! in it, and a queued edit the draft it replaces, in memory only. A member that
+//! is asked to look again: [`look_again`].
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -15,10 +16,16 @@ use serde_json::{json, Value};
 use super::approvals::GuardContext;
 use super::check::{Found, Taught};
 use super::draft::{DraftText, MAX_DRAFT_BYTES};
+use super::follow_up::FollowUpPrompt;
 use super::secrets::contains_secret;
 use super::store::now_ms;
 use super::CrewError;
 use crate::acp::atomic_file;
+
+mod look_again;
+
+pub(crate) use look_again::ToLookAgain;
+use look_again::Check;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,12 +44,15 @@ pub struct RequestAnswer {
     pub device_id: Option<String>,
     pub device_name: Option<String>,
     pub edited: bool,
-    /// Only for an edit: whether its replacement prompt reached the chat.
+    /// When the member was asked to look again, for a no that asks for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_at: Option<u64>,
+    /// Only for an edit and a check: whether its prompt reached the chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<FollowUp>,
 }
 
-/// What became of an edit's replacement prompt.
+/// What became of the prompt of an edit or a check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FollowUp {
@@ -125,14 +135,15 @@ impl ApprovalRequest {
         if let Some(fields) = view.as_object_mut() {
             fields.remove("beyondOffer");
             if self.state == RequestState::Pending { self.found.add_to(fields); }
+            if self.can_look_again() { fields.insert("canCheck".into(), json!(true)); }
         }
         view
     }
 
-    /// When the text of a queued edit is given up; `None` when none is queued.
+    /// When a queued edit or check is given up; `None` when none is queued.
     pub(super) fn edit_deadline(&self) -> Option<u64> {
         let answer = self.answer.as_ref()?;
-        (answer.follow_up == Some(FollowUp::Queued)).then(|| answer.at.saturating_add(MAX_EDIT_AGE_MS))
+        (answer.follow_up == Some(FollowUp::Queued)).then(|| answer.check_at.unwrap_or(answer.at).saturating_add(MAX_EDIT_AGE_MS))
     }
 
     pub(super) fn resolved_at(&self) -> u64 {
@@ -164,6 +175,10 @@ struct Ledger {
     /// send it, unless it may hold a secret: then it stays in memory only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", serialize_with = "without_secrets")]
     edits: BTreeMap<String, String>,
+    /// What members are asked to look at again, by request id: from before the
+    /// request is answered until the chat took it. See [`look_again`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    checks: BTreeMap<String, Check>,
     /// Each rule offer a person answered, by its id, with the time of the
     /// newest yes it was made from. Older yeses make no offer again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -195,6 +210,9 @@ pub struct RequestStore {
     /// What the host found in the call of a request, by its id, for a rule that
     /// is turned on while it waits (`super::waiting`). Kept like `entries`.
     checks: Mutex<HashMap<String, GuardContext>>,
+    /// The draft of each request whose edit is queued, by its id. Not saved:
+    /// without it the edit teaches no address (`super::check::Known::edits`).
+    drafts: Mutex<HashMap<String, DraftText>>,
 }
 
 const LEDGER_VERSION: u32 = 1;
@@ -218,7 +236,7 @@ fn push(ledger: &mut Ledger, mut request: ApprovalRequest) {
 }
 
 fn empty() -> Ledger {
-    Ledger { version: LEDGER_VERSION, requests: vec![], edits: BTreeMap::new(), offers: BTreeMap::new() }
+    Ledger { version: LEDGER_VERSION, requests: vec![], edits: BTreeMap::new(), checks: BTreeMap::new(), offers: BTreeMap::new() }
 }
 
 /// Load the ledger. It is history only, so it never blocks delivery: a file
@@ -311,18 +329,20 @@ fn prune(ledger: &mut Ledger) {
         let Some(oldest) = ledger.offers.iter().min_by_key(|(_, at)| **at).map(|(id, _)| id.clone()) else { break };
         ledger.offers.remove(&oldest);
     }
-    let Ledger { requests, edits, .. } = ledger;
+    let Ledger { requests, edits, checks, .. } = ledger;
     edits.retain(|id, _| requests.iter().any(|r| r.request_id == *id && r.edit_deadline().is_some()));
+    checks.retain(|id, _| requests.iter().any(|r| r.request_id == *id && r.keeps_check()));
 }
 
 /// Boot: a queued edit whose text was not kept, or whose time is over, will
 /// not be sent any more. Returns how many.
 fn give_up_edits(ledger: &mut Ledger, now: u64) -> usize {
     let mut lost = 0;
-    let Ledger { requests, edits, .. } = ledger;
+    let Ledger { requests, edits, checks, .. } = ledger;
     for request in requests {
         let Some(deadline) = request.edit_deadline() else { continue };
-        if deadline > now && edits.contains_key(&request.request_id) { continue; }
+        let has_text = edits.contains_key(&request.request_id) || checks.contains_key(&request.request_id);
+        if deadline > now && has_text { continue; }
         if let Some(answer) = &mut request.answer {
             answer.follow_up = Some(FollowUp::NotDelivered);
             lost += 1;
@@ -338,20 +358,20 @@ impl RequestStore {
         drop_old_copies(dir, SystemTime::now());
         let mut ledger = load(&path);
         let mut expired = 0;
-        for entry in &mut ledger.requests {
+        let Ledger { requests, checks, .. } = &mut ledger;
+        for entry in requests {
             if entry.state == RequestState::Pending {
-                entry.state = RequestState::Expired;
-                entry.resolved_at = Some(now_ms());
+                entry.run_out(checks);
                 expired += 1;
             }
         }
         let lost = give_up_edits(&mut ledger, now_ms());
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default() };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default(), drafts: Mutex::default() };
         if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
             }
-            log::info!("[crew-approvals] boot: expired {expired} requests, gave up {lost} edited follow-ups");
+            log::info!("[crew-approvals] boot: expired {expired} requests, gave up {lost} follow-ups");
         }
         store
     }
@@ -455,10 +475,10 @@ impl RequestStore {
     pub fn expire(&self, ids: &[String]) -> Result<(), CrewError> {
         if ids.is_empty() { return Ok(()); }
         let expire = |ledger: &mut Ledger| {
-            for request in &mut ledger.requests {
+            let Ledger { requests, checks, .. } = ledger;
+            for request in requests {
                 if matches!(request.state, RequestState::Pending | RequestState::AutoAllowed) && ids.contains(&request.request_id) {
-                    request.state = RequestState::Expired;
-                    request.resolved_at = Some(now_ms());
+                    request.run_out(checks);
                 }
             }
         };
@@ -497,9 +517,9 @@ impl RequestStore {
     }
 
     /// Whether a person refused something that was asked in the turn `turn`.
-    /// An edit is not a refusal.
+    /// An edit is not a refusal, and neither is a check.
     pub(super) fn refused_in(&self, turn: &str) -> bool {
-        let refused = |r: &ApprovalRequest| r.answer.as_ref().is_some_and(|answer| !answer.edited && !r.is_allowed());
+        let refused = |r: &ApprovalRequest| r.answer.as_ref().is_some_and(|answer| !answer.edited && answer.check_at.is_none() && !r.is_allowed());
         self.ledger.lock().requests.iter().any(|r| r.turn_id.as_deref() == Some(turn) && refused(r))
     }
 
@@ -585,15 +605,15 @@ impl RequestStore {
         if let Some(goes_first) = self.sending.lock().get_mut(session) { *goes_first = false; }
     }
 
-    /// The edit of chat `session` that was answered first, with its text. The
-    /// claim ends with the last one.
-    pub(super) fn next_edit(&self, session: &str) -> Option<(ApprovalRequest, String)> {
+    /// The edit or check of chat `session` that was answered first, with its
+    /// prompt. The claim ends with the last one.
+    pub(super) fn next_edit(&self, session: &str) -> Option<(ApprovalRequest, FollowUpPrompt)> {
         let mut sending = self.sending.lock();
         let ledger = self.ledger.lock();
         let next = ledger.requests.iter().filter(|r| r.session_id == session)
-            .filter_map(|r| Some((r.edit_deadline()?, r, ledger.edits.get(&r.request_id)?)))
+            .filter_map(|r| Some((r.edit_deadline()?, r, ledger.prompt_of(r)?)))
             .min_by_key(|(deadline, ..)| *deadline)
-            .map(|(_, request, text)| (request.clone(), text.clone()));
+            .map(|(_, request, prompt)| (request.clone(), prompt));
         if next.is_none() {
             sending.remove(session);
         } else if let Some(goes_first) = sending.get_mut(session) {
@@ -607,8 +627,17 @@ impl RequestStore {
         self.ledger.lock().edits.get(id).cloned()
     }
 
-    pub(super) fn is_edit_queued(&self, id: &str) -> bool {
-        self.ledger.lock().requests.iter().any(|r| r.request_id == id && r.edit_deadline().is_some())
+    /// The request `id`, whose edit was just recorded, had `draft`.
+    pub fn keep_draft(&self, id: &str, draft: DraftText) {
+        let ledger = self.ledger.lock();
+        let mut drafts = self.drafts.lock();
+        drafts.insert(id.to_string(), draft);
+        drafts.retain(|id, _| ledger.edits.contains_key(id));
+    }
+
+    /// See [`Self::keep_draft`]. The turn of the edit asks once.
+    pub(super) fn take_draft(&self, id: &str) -> Option<DraftText> {
+        self.drafts.lock().remove(id)
     }
 
     /// Chat `session` was deleted: its queued edits are given up, and their
@@ -629,11 +658,12 @@ impl RequestStore {
         log::info!("[crew-approvals] gave up {count} edited follow-up(s) of a deleted chat");
     }
 
-    /// Note what became of an edit's replacement prompt. Its text is dropped
-    /// with the write unless it is still queued.
-    pub fn set_follow_up(&self, id: &str, state: FollowUp) {
+    /// Note what became of the prompt that `entry` had queued. Its text is
+    /// dropped with the write unless it is still queued, or a check that can be
+    /// tried again.
+    pub(super) fn set_follow_up(&self, entry: &ApprovalRequest, state: FollowUp) {
         let update = |ledger: &mut Ledger| {
-            if let Some(answer) = ledger.requests.iter_mut().find(|r| r.request_id == id).and_then(|r| r.answer.as_mut()) {
+            if let Some(answer) = ledger.requests.iter_mut().find(|r| r.is_same_follow_up(entry)).and_then(|r| r.answer.as_mut()) {
                 answer.follow_up = Some(state);
             }
         };
@@ -644,7 +674,8 @@ impl RequestStore {
     }
 
     /// Record an answer. `edit` is the text that replaces the draft; it is
-    /// kept in the same write that says its follow-up is queued.
+    /// kept in the same write that says its follow-up is queued. A no to a
+    /// request whose member was to look again asks for that ([`look_again`]).
     pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edit: Option<&str>) -> Result<(), CrewError> {
         if !self.ledger.lock().requests.iter().any(|r| r.request_id == id) { return Ok(()); }
         let edited = edit.is_some();
@@ -654,10 +685,8 @@ impl RequestStore {
         let update = |ledger: &mut Ledger| {
             if let Some(request) = ledger.requests.iter_mut().find(|r| r.request_id == id) {
                 if request.state == RequestState::Pending {
-                    let at = now_ms();
-                    request.state = RequestState::Answered;
-                    request.resolved_at = Some(at);
-                    request.answer = Some(RequestAnswer { option_id: option.clone(), at, device_id: None, device_name: None, edited, follow_up: None });
+                    let check = ledger.checks.get(id).filter(|_| !request.is_yes(option.as_deref()));
+                    request.take_answer(option.clone(), check);
                 }
                 if let Some(answer) = &mut request.answer {
                     if let Some((id, name)) = &device {
@@ -666,7 +695,10 @@ impl RequestStore {
                     }
                     if edited {
                         answer.edited = true;
-                        answer.follow_up.get_or_insert(FollowUp::Queued);
+                        // Their own words go out instead of a check.
+                        if answer.check_at.take().is_some() || answer.follow_up.is_none() {
+                            answer.follow_up = Some(FollowUp::Queued);
+                        }
                     }
                 }
                 if let Some(text) = edit { ledger.edits.insert(id.to_string(), text.to_string()); }

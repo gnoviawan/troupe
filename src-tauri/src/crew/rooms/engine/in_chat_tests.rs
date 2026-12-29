@@ -137,6 +137,9 @@ async fn an_edited_draft_keeps_the_rule_of_the_turn_it_was_made_in() {
     assert!(!asks_first(&of_own));
     assert!(!asks_first(&of_none));
     assert!(asks_first("crew-edit-gone"));
+    // So does a member that looks again.
+    assert!(asks_first(&format!("{of_group}~5")));
+    assert!(!asks_first(&format!("{of_own}~5")));
     // The ledger names the turn the group can show.
     let chat = chat_of("ana");
     assert_eq!(work_turn(&chat, Some(of_group)), Some(in_group));

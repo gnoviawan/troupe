@@ -1,5 +1,12 @@
 //! Approval commands share the ordinary permission rendezvous and prompt service.
+use std::time::Duration;
+
 use super::*;
+use crate::crew::requests::ToLookAgain;
+use crate::crew::CrewStore;
+
+/// An answer that was first is noted a moment after it was taken.
+const NOTED_WITHIN: Duration = Duration::from_secs(5);
 
 pub(super) fn approval_device(env: &HandlerEnv) -> Option<(String, Option<String>)> {
     let id = env.principal.get()?.device_id().to_string();
@@ -59,6 +66,7 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         };
     }
     let Some(request_id) = parsed.request_id.as_deref() else { return invalid(id, "requestId is required"); };
+    if request == "crew_request_check" { return look_again(id, request_id, env, &store).await; }
     let entry = match store.requests.pending(request_id) {
         Ok(entry) => entry,
         Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
@@ -122,7 +130,45 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         }
         None => {}
     }
+    if let Some(draft) = entry.draft.clone() { store.requests.keep_draft(request_id, draft); }
     crate::crew::follow_up::queue_edit(&env.acp, &env.relay, &store, &entry.session_id);
+    WsReply::ok(id, Some(store.requests.view()))
+}
+
+/// Refuses the request and has the member look again. That it is wanted is
+/// saved before the no is given, so the ledger alone says what came of it,
+/// whoever gave the no.
+async fn look_again(id: String, request_id: &str, env: &HandlerEnv, store: &Arc<CrewStore>) -> WsReply {
+    if let Some(reply) = super::dispatch::approve_capability_refusal(&id, env) {
+        return reply;
+    }
+    if store.requests.member_of(request_id).is_some_and(|member| store.state().member(&member).is_none()) {
+        return invalid(id, "the member of the request is not in the crew any more");
+    }
+    let ToLookAgain { chat, no } = match store.requests.look_again(request_id) {
+        Ok(left) => left,
+        Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
+    };
+    if let Some(no) = no {
+        let response = json!({"requestId": request_id, "agentId": no.agent, "optionId": no.option});
+        let reply = handle_respond_permission(id.clone(), &response, &env.relay, env.connection_id).await;
+        if reply.ok {
+            if store.requests.answer(request_id, Some(no.option), approval_device(env), None).is_err() {
+                log::warn!("[crew-approvals] permission answered but attribution could not be saved");
+            }
+        } else if reply.err.as_ref().is_some_and(|err| matches!(err.code.as_str(), "already_resolved" | "duplicate")) {
+            let began = tokio::time::Instant::now();
+            while store.requests.pending(request_id).is_ok() && began.elapsed() < NOTED_WITHIN {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        } else {
+            store.requests.drop_check(request_id);
+        }
+        if !store.requests.is_looked_at_again(request_id) {
+            return if reply.ok { invalid(id, "request ended before its response could be handed off") } else { reply };
+        }
+    }
+    crate::crew::follow_up::queue_edit(&env.acp, &env.relay, store, &chat);
     WsReply::ok(id, Some(store.requests.view()))
 }
 
@@ -133,3 +179,6 @@ fn invalid(id: String, message: &str) -> WsReply {
 #[cfg(test)]
 #[path = "crew_approvals_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "crew_look_again_tests.rs"]
+mod look_again_tests;

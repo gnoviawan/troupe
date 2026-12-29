@@ -12,11 +12,14 @@ use troupe_protocol::ws::{CrewMemberChat, CrewPlace, CrewRetainedChat};
 use crate::crew::{CrewMemberView, State};
 use crate::crew_activity::PAST;
 
-/// What one chat is for. It never changes for a chat.
+/// What one chat is for. It never changes for a chat, but for a teammate's own one: another takes its
+/// place when they go on with another AI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place<'a> {
     /// The teammate's own chat with the user.
     Personal,
+    /// Their own chat from before they went on with another AI. It is only to be read.
+    Earlier,
     /// Their work in this group. The group can be deleted since.
     Group(&'a str),
     /// What other teammates hand to them outside a group.
@@ -144,7 +147,10 @@ impl State {
                 chat: &chat.chat_id,
                 member: Some(m),
                 name: Some(&m.name),
-                place: Place::of(&chat.place),
+                place: match Place::of(&chat.place) {
+                    Place::Personal if chat.ended => Place::Earlier,
+                    place => place,
+                },
                 ended: chat.ended,
             })
         });

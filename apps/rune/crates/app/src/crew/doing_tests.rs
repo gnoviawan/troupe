@@ -33,6 +33,8 @@ fn a_step_never_shows_the_name_a_machine_gave_it() {
         (json!({"title": "Label 3 emails as Customers", "status": "completed"}), "Label 3 emails as Customers"),
         (json!({"title": "mcp__troupe__crew_skill_read", "status": "completed"}), "Looked up how to do it"),
         (json!({"title": "mcp__troupe__crew_skill_save", "status": "completed"}), "Wrote down how to do it"),
+        (json!({"title": "mcp__troupe__subagent_wait", "status": "completed"}), "Waited for helper"),
+        (json!({"title": "mcp__troupe__subagent_start", "rawInput": {"title": "Test my sub-agent"}, "status": "completed"}), "Started helper Test my sub-agent"),
         (json!({"status": "completed"}), "Used a tool"),
     ] {
         assert_eq!(step_title(&tool(call.clone())), words, "{call}");

@@ -44,7 +44,7 @@ pub fn view(
 ) -> El {
     let look = Look { t, phone };
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
-    let read = s.crew.only_to_read(session);
+    let read = s.only_reads(session);
     let all = read || s.crew.detailed;
     let hooks = super::group_transcript::hooks(s, t, session, look.prose());
     let crew: Vec<&CrewMemberView> = s.crew.members.iter().collect();
@@ -93,6 +93,7 @@ pub fn view(
     // The last message of the run that is left out.
     let mut folded: Option<usize> = None;
     let mut marks = Marks::of(s, look, session);
+    let mut went_on = super::another_ai_view::WentOn::of(s, session);
     let busy = s.session.chat.acp.sessions.get(session).is_some_and(model::acp::types::Session::turn_busy);
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
     // What stands under the last message: what it handed off, what goes on, and what was noted.
@@ -128,6 +129,7 @@ pub fn view(
             over = (n, next_tool - with.len());
         }
         content = content.children(card.map(|i| asked(s, look, member, session, i, true)));
+        content = content.children(went_on.before(look, &member.name, &message.id));
         theirs = message.role != Role::User && folded.is_none();
         let mut handed_off = None;
         match message.role {
@@ -155,7 +157,7 @@ pub fn view(
         if message.role == Role::User
             && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
         {
-            let name = ui::chat::subagent_update::label(update.items.len());
+            let name = doing::helper_updates(update.items.len());
             let body = ui::chat::subagent_update::plain(&update.items);
             let post = Post { kind: Kind::SubAgents, name: &name, body: &body };
             content = content.child(post_marker(s, look, &post, &message.id, &clock(message.timestamp), all)).children(knows);
@@ -232,8 +234,13 @@ pub fn view(
         let parts = tool_steps(s, look, member, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
         // The steps are here before the words: the row keeps its name when they come.
         let id = with.first().map_or(message.id.as_str(), |first| ui::chat::timeline::tool_id(first));
-        // No answer has on record who gave it, so only the newest one says what the chat runs on.
-        let after = (newest == Some(n)).then(|| runs_on(s, member, session)).flatten();
+        // No answer has on record what gave it, so only the newest one says what the chat runs on,
+        // unless that is something else since it was asked.
+        let is_newest = newest == Some(n) && {
+            let asked = shown[..n].iter().rfind(|m| m.role == Role::User).map_or(message.timestamp, |m| m.timestamp);
+            !s.thought_otherwise(&member.id, asked)
+        };
+        let after = is_newest.then(|| runs_on(s, member, session)).flatten();
         let over = Over { at: message.timestamp, after, copy };
         content = content.child(said(s, look, member, session, over, parts.collect()).key(format!("crew-said-{id}")));
     }
@@ -269,7 +276,7 @@ pub fn view(
         content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &later));
         theirs = true;
     }
-    content = content.children(noted);
+    content = content.children(noted).children(went_on.last(look, &member.name));
     // Nothing is being worked on while the card or a question waits for the user.
     if busy && !waiting && !question {
         content = content.child(working(s, look, member, session, now_in, theirs));
@@ -560,7 +567,7 @@ fn tool_steps(s: &State, look: Look, member: &CrewMemberView, session: &str, too
     let c = &look.t.colors;
     let first = tools.first()?;
     let key = format!("crew-steps-{session}-{}", ui::chat::timeline::tool_id(first));
-    let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key) != s.crew.only_to_read(session);
+    let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key) != s.only_reads(session);
     let count = if tools.len() == 1 { "1 step".to_owned() } else { format!("{} steps", tools.len()) };
     let time = took.filter(|ms| *ms >= 1000).map(|ms| format!(" · {}", model::crew_room_words::duration(ms)));
     let fold = (!s.crew.detailed).then(|| {
@@ -585,22 +592,29 @@ fn tool_steps(s: &State, look: Look, member: &CrewMemberView, session: &str, too
     });
     // Every call is watched, open or not, so one that settles while folded still has a time.
     let now = ui::chat::subagents::now_ms();
-    let rows: Vec<El> = tools.iter().map(|tool| step(s, look, member, session, tool, now)).collect();
-    Some(col().key(format!("crew-work-{key}")).w_full().items_start().children(fold).children(open.then_some(rows).into_iter().flatten()))
+    let went: Vec<Went> = tools.iter().map(|tool| went(s, session, tool, now)).collect();
+    // The app of a step and its picture are only looked up for a row that is drawn.
+    let rows = tools.iter().zip(went).filter(|_| open).map(|(tool, went)| step(s, look, member, session, tool, went));
+    Some(col().key(format!("crew-work-{key}")).w_full().items_start().children(fold).children(rows))
 }
 
-/// One step. It is timed as the Code transcript times it: from its host timestamp to the frame that
-/// saw it settle. A call loaded already settled has no time to show.
-fn step(s: &State, look: Look, member: &CrewMemberView, session: &str, tool: &Object, now: f64) -> El {
+/// How a step went. It is timed as the Code transcript times it: from its host timestamp to the
+/// frame that saw it settle. A call loaded already settled has no time to show.
+fn went(s: &State, session: &str, tool: &Object, now: f64) -> Went {
     let id = ui::chat::timeline::tool_id(tool);
     let status = tool.get("status").and_then(serde_json::Value::as_str);
     let settled = matches!(status, Some("completed" | "failed"));
     let seen = s.session.chat.reader.tool_settled_at(&format!("{session}/crew-step-{id}"), settled, now);
-    let went = match status {
+    match status {
         Some("failed") => Went::Failed,
         _ if !settled => Went::Working,
         _ => Went::Done(seen.map(|at| (at - tool_at(tool)) as i64)),
-    };
+    }
+}
+
+/// One step.
+fn step(s: &State, look: Look, member: &CrewMemberView, session: &str, tool: &Object, went: Went) -> El {
+    let id = ui::chat::timeline::tool_id(tool);
     let (glyph, title) = match super::skill_steps::followed(tool) {
         Some(name) => (&i::SPARKLES, super::skill_steps::title(name)),
         None => (ui::chat::tool_call::glyph(tool), doing::step_title(tool)),
