@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.Recorded
+import dev.usetroupe.android.core.data.domain.RefusedSetting
 import dev.usetroupe.android.core.data.domain.SteerStage
 import dev.usetroupe.android.core.data.domain.SwitchAttempt
 import dev.usetroupe.android.core.data.domain.SwitchStep
@@ -834,6 +835,7 @@ class FakeWorkspace(
     }
 
     private val switchFlows = mutableMapOf<String, MutableStateFlow<SwitchState>>()
+    override val refusedSettings = MutableSharedFlow<RefusedSetting>(extraBufferCapacity = 8)
     override val switchOutcomes = MutableSharedFlow<SwitchOutcome>(extraBufferCapacity = 8)
 
     /** Each switch send that reached the gate, as (chat id, draft). */

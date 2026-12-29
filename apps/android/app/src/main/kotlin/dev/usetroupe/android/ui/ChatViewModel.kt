@@ -36,6 +36,7 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.RefusedSetting
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -817,6 +818,10 @@ class ChatViewModel(
             sessions.workspace.flatMapLatest { it?.switchOutcomes ?: emptyFlow() }.collect(::onSwitchOutcome)
         }
         viewModelScope.launch {
+            sessions.workspace.flatMapLatest { ws -> if (ws == null) emptyFlow() else ws.refusedSettings.map { ws to it } }
+                .collect { (ws, setting) -> onRefusedSetting(ws, setting) }
+        }
+        viewModelScope.launch {
             starts.collect { all -> all.values.forEach { start -> start.startedAs?.let { takeOver(start, it) } } }
         }
         // The host's echo takes the message's place, so that has to be on screen first. A turn that
@@ -1480,7 +1485,7 @@ class ChatViewModel(
     /** [opens] is true for the tap that opened the sheet, on whichever of its pages. */
     private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent, opens: Boolean) {
         if (event is ModelPickerEvent.PickAgent) return onPickAgent(event.agentId)
-        val config = chatOf(ws, id)?.agentConfigId?.let { key -> ws.agentEntries.value.firstOrNull { it.configId == key || it.id == key }?.configId ?: key }
+        val config = configOf(ws, id)
         if (opens) {
             AccountProvider.forConfig(config)?.let { viewModelScope.launch { ws.loadAccounts(it) } }
             viewModelScope.launch {
@@ -1524,10 +1529,23 @@ class ChatViewModel(
             val result = ws.pick(id, pick, along.orEmpty().map { (option, value) -> ControlPick.Option(option, value) })
             if (result is ControlResult.Failed) return@launch giveBack(id.value, Returned(notChanged(pick), result.message ?: TRY_AGAIN))
             if (pick is ControlPick.Model) askSettings(ws, id)
-            if (pick !is ControlPick.Mode && config != null) {
-                ws.controls(id).value.use(ws.hostId, config, ws.agentCatalogs.value[config])?.let { modelUses.used(it) }
-            }
+            if (pick !is ControlPick.Mode) remember(ws, id)
         }
+    }
+
+    private fun configOf(ws: HostWorkspace, id: SessionId): String? =
+        chatOf(ws, id)?.agentConfigId?.let { key -> ws.agentEntries.value.firstOrNull { it.configId == key || it.id == key }?.configId ?: key }
+
+    /** The next chat on this model starts with what this one shows. */
+    private fun remember(ws: HostWorkspace, id: SessionId) {
+        val config = configOf(ws, id) ?: return
+        ws.controls(id).value.use(ws.hostId, config, ws.agentCatalogs.value[config])?.let { modelUses.used(it) }
+    }
+
+    private fun onRefusedSetting(ws: HostWorkspace, setting: RefusedSetting) {
+        giveBack(setting.chatId.value, Returned(notChanged(setting.refused.pick), setting.refused.message))
+        // Else the level it was refused comes along with the model again.
+        remember(ws, setting.chatId)
     }
 
     /** A chat whose agent does not run shows what the model it was put on can be set to once some agent said it. */

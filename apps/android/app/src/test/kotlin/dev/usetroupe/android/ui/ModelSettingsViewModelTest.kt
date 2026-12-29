@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ControlPick
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.RefusedPick
+import dev.usetroupe.android.core.data.domain.RefusedSetting
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
 import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
@@ -498,6 +499,24 @@ class ModelSettingsViewModelTest {
         vm.onComposer(ComposerEvent.Picker(event))
         runCurrent()
         return vm.composer.value.picker
+    }
+
+    @Test
+    fun aLevelTheAgentRefusedInAChatIsSaidAndNotRemembered() = runTest(main.dispatcher) {
+        ws.liveControls["c2"] = MutableStateFlow(on("opus"))
+        uses.used(ModelUse(ws.hostId, agent, "opus", "Opus 5.6", "Medium", "effort", mapOf("effort" to JsonPrimitive("medium"))))
+        val vm = chat()
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Next")))
+        ws.refusedSettings.emit(
+            RefusedSetting(SessionId("c2"), RefusedPick(ControlPick.Option("effort", JsonPrimitive("medium")), "Claude Code did not switch to the setting shown.")),
+        )
+        runCurrent()
+
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("The setting was not changed. Claude Code did not switch to the setting shown.", "${notice.title} ${notice.message}")
+        assertEquals("there is no message to send again", false, notice.canRetry)
+        assertEquals("Next", vm.composer.value.draft.text)
+        assertEquals("Low", uses.uses.value.single().effort)
     }
 
     @Test

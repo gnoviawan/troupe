@@ -23,7 +23,7 @@ private val ControlPick.rank: Int
         is ControlPick.Option -> 2
     }
 
-internal fun ControlPick.replaces(other: ControlPick): Boolean =
+private fun ControlPick.replaces(other: ControlPick): Boolean =
     rank == other.rank && (this as? ControlPick.Option)?.id == (other as? ControlPick.Option)?.id
 
 /** A pick the agent does not have yet. */
@@ -37,7 +37,13 @@ internal data class PendingPick(
     val unseen: Boolean = false,
     /** It was set for another model, or goes along with this one. A model that does not have it stays on its own value. */
     val optional: Boolean = false,
-)
+) {
+    /** The reader set this on the model it is for, or on the chat. */
+    val chosen: Boolean get() = own && !optional
+
+    /** A message waits for it. A setting that only came with the model does not hold one back. */
+    val holds: Boolean get() = chosen || pick !is ControlPick.Option
+}
 
 /** What the agent [reported] for one chat, and the picks that are still on their way to it. */
 internal data class ChatControls(
@@ -72,12 +78,15 @@ internal data class ChatControls(
 
     /**
      * What [shown] says the model that was picked is set to. An agent can stay on the values of the model before,
-     * so it has to be told these as well.
+     * so it has to be told these as well. Not those the reader set, unless this model does not have what they set.
      */
     fun settingsOfPick(): List<PendingPick> {
         val model = pending.firstOrNull { it.own && it.pick is ControlPick.Model && !reported.runs(it.pick) } ?: return emptyList()
-        val known = offered[(model.pick as ControlPick.Model).id].orEmpty()
-        return SessionControls(configOptions = known).picks().map { PendingPick(it, own = false, unreported = model.unreported) }
+        val known = SessionControls(configOptions = offered[(model.pick as ControlPick.Model).id].orEmpty())
+        val stands = pending.filter { it.own && (!it.optional || known.offers(it.pick)) }
+        return known.picks()
+            .filterNot { setting -> stands.any { it.pick.replaces(setting) } }
+            .map { PendingPick(it, own = false, unreported = model.unreported) }
     }
 
     /** With [next] in place of what it replaces. */
@@ -141,7 +150,7 @@ internal fun decidesApproval(optionId: String): Boolean =
     optionId.filterNot { it in "-_ " }.lowercase().let { id -> listOf("permission", "approv", "sandbox").any { it in id } }
 
 /** What the reader has to hear about [pick] before anything is sent: mostly that the agent did not take it. */
-internal class PickProblem(val pick: ControlPick, private val what: String, private val cause: String?) {
+internal class PickProblem(val pick: ControlPick, private val what: String, private val cause: String?, val holds: Boolean = true) {
     val text: String get() = "$what. ${cause.orEmpty()}".trim()
 
     /** [text] for the reader whose new chat was not started because of it. */
@@ -185,7 +194,7 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                     val set = picker.set(chat, agent, pick)
                     if (set is ControlResult.Failed && set.code == ControlResult.NO_REPLY) {
                         val waiting = picker.pending(chat)
-                        waiting.filter { it === next || it.own }.mapTo(problems) { PickProblem(it.pick, "$name did not switch to ${it.words}", set.message) }
+                        waiting.filter { it === next || it.own }.mapTo(problems) { PickProblem(it.pick, "$name did not switch to ${it.words}", set.message, it.holds) }
                         waiting.forEach { picker.settled(chat, it) }
                         return problems
                     }
@@ -193,10 +202,10 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                     // An agent can take a mode and stay in its own.
                     val stayed = pick is ControlPick.Mode && picker.reported(chat).let { it.currentModeId != null && !it.runs(pick) }
                     if (set is ControlResult.Failed || stayed) {
-                        problems += PickProblem(pick, "$name did not switch to ${next.words}", (set as? ControlResult.Failed)?.message)
+                        problems += PickProblem(pick, "$name did not switch to ${next.words}", (set as? ControlResult.Failed)?.message, next.holds)
                     }
                 }
-                (next.own && !next.optional) || (pick is ControlPick.Mode && goesPast(configId, now.currentModeId.orEmpty(), pick.id)) ->
+                next.chosen || (pick is ControlPick.Mode && goesPast(configId, now.currentModeId.orEmpty(), pick.id)) ->
                     problems += notOffered(name, pick, next.own)
                 // Its options belong to it.
                 pick is ControlPick.Model -> picker.dropShownOptions(chat)
@@ -208,5 +217,5 @@ internal class PickSettler(private val picker: PickerRepository, private val age
         }
     }
 
-    private val PendingPick.words: String get() = pick.words(own)
+    private val PendingPick.words: String get() = pick.words(chosen)
 }

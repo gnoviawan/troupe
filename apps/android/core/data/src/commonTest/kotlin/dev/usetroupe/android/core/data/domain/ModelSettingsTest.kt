@@ -19,6 +19,8 @@ import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -415,6 +417,88 @@ class ModelSettingsTest : PlatformTest() {
         assertTrue(host.told.none { it.startsWith("thought_level") })
         assertEquals(Running(), host.now)
         assertEquals(Running(), host.shown)
+    }
+
+    @Test
+    fun `a level the new model does not have gives way to the one that is shown`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.efforts = mapOf("opus-5-5" to listOf("low", "medium", "high", "max"))
+        host.knowsSonnet()
+        host.actions.pick(host.chat, ControlPick.Option("thought_level", JsonPrimitive("max")))
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        assertEquals(Running("sonnet-5-5", "medium"), host.shown)
+
+        host.type("go on")
+        runCurrent()
+
+        assertEquals(listOf("model sonnet-5-5", "thought_level medium", "say go on"), host.told)
+        assertEquals(host.now, host.shown)
+    }
+
+    @Test
+    fun `a remembered level that is gone gives way to the one that is shown in a running chat`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        host.runs()
+        host.agents.refresh()
+
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"), listOf(ControlPick.Option("thought_level", JsonPrimitive("max"))))
+
+        assertEquals(listOf("model sonnet-5-5", "thought_level medium"), host.told)
+        assertEquals(Running("sonnet-5-5", "medium"), host.shown)
+    }
+
+    /** What the chats say of settings that held nothing back. */
+    private fun TestScope.saidBy(host: PicksHost): List<String> =
+        mutableListOf<String>().also { said -> backgroundScope.launch { host.actions.refusedSettings.collect { said += it.refused.message } } }
+
+    @Test
+    fun `a message goes out when the agent refuses a level that only came with the model`() = runTest(UnconfinedTestDispatcher()) {
+        for (remembered in listOf(emptyList(), listOf(ControlPick.Option("thought_level", JsonPrimitive("low"))))) {
+            val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+            val said = saidBy(host)
+            host.link.refuse(WsRequestType.SetConfigOption, "acp_error", "Not on this plan.")
+            host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"), remembered)
+
+            assertIs<ReopenResult.Reopened>(host.type("go on"))
+            runCurrent()
+
+            assertEquals("say go on", host.told.last())
+            assertEquals(Running("sonnet-5-5", "high"), host.shown, "what it runs on")
+            assertEquals(listOf("Fake Longrun did not switch to the setting shown. Not on this plan."), said)
+        }
+    }
+
+    @Test
+    fun `a running chat says that its agent refused the level of the new model and goes on`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        val said = saidBy(host)
+        host.runs()
+        host.agents.refresh()
+        host.link.refuse(WsRequestType.SetConfigOption, "acp_error", "Not on this plan.")
+
+        assertEquals(ControlResult.Ok, host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5")))
+        assertEquals(Running("sonnet-5-5", "high"), host.shown)
+        assertEquals(listOf("Fake Longrun did not switch to the setting shown. Not on this plan."), said)
+
+        assertIs<ReopenResult.AlreadyLive>(host.type("go on"))
+        runCurrent()
+        assertEquals("say go on", host.told.last())
+    }
+
+    @Test
+    fun `a level the reader set on the model holds the message back when it is refused`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        val said = saidBy(host)
+        host.link.refuse(WsRequestType.SetConfigOption, "acp_error", "Not on this plan.")
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        host.actions.pick(host.chat, ControlPick.Option("thought_level", JsonPrimitive("low")))
+
+        val refused = assertIs<ReopenResult.Failed>(host.type("go on"))
+        runCurrent()
+
+        assertEquals("Fake Longrun did not switch to the setting you picked. Not on this plan.", refused.message)
+        assertTrue(host.link.sentPrompts.isEmpty())
+        assertEquals(emptyList(), said)
     }
 
     @Test
