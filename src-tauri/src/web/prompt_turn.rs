@@ -607,6 +607,11 @@ async fn start_claimed_prompt(
     if let Some(knows) = knows {
         content.push(ContentBlock::Text(TextContent::new(knows.text.clone())));
     }
+    if origin == TurnOrigin::User && !ephemeral {
+        if let Some(job) = crate::crew::rooms::job_in(&session_id.0, turn_id.as_deref()) {
+            content.push(ContentBlock::Text(TextContent::new(job)));
+        }
+    }
     starting.hand_over();
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the

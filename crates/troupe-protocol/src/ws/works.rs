@@ -188,8 +188,7 @@ impl CrewWork {
     }
 }
 
-/// How many parts are done, and of how many: "2 of 5". The second is 0 when the
-/// job has no parts that could be counted.
+/// How many parts are done, and of how many: "2 of 5".
 #[must_use]
 pub fn work_progress(parts: &[CrewWorkPart], total: Option<u32>) -> (u32, u32) {
     let count = |parts: usize| u32::try_from(parts).unwrap_or(u32::MAX);

@@ -88,6 +88,15 @@ fn only_time_at_the_job_counts_and_a_failed_round_counts_once() {
 }
 
 #[test]
+fn the_chat_is_left_alone_before_a_round_but_not_after_a_press() {
+    let mut work = in_round();
+    work.turn_over(TurnEnd::Finished, MINUTE);
+    assert_eq!(work.next_at, Some(MINUTE + PAUSE_MS));
+    work.start(None, MINUTE);
+    assert_eq!(work.next_at, None);
+}
+
+#[test]
 fn a_yes_after_the_limit_allows_more_rounds_and_time() {
     let mut work = in_round();
     work.rounds = work.rounds_max;

@@ -13,6 +13,7 @@ fn at_work(member: &str, place: Place) -> AtWork {
         member: member.to_string(),
         place,
         waits_for_person: false,
+        is_round: false,
     }
 }
 
@@ -36,6 +37,7 @@ fn person<'a>(member: &'a str, place: &'a Place) -> Ask<'a> {
         place,
         by_person: true,
         one_at_a_time: false,
+        is_round: false,
     }
 }
 
@@ -117,6 +119,30 @@ fn the_own_chat_never_waits_and_is_never_counted() {
     own_chats.remove(0);
     let beside = may_start(&person("raka", &launch), &own_chats, MOST);
     assert_eq!(beside, Ok(()), "one of the member's and one of the host's");
+}
+
+#[test]
+fn a_round_takes_a_place_also_in_the_own_chat() {
+    let own = Place::Personal;
+    let round = Ask {
+        is_round: true,
+        ..host("raka", &own)
+    };
+    let full = Err(Blocked::Host { working: MOST - 1 });
+    assert_eq!(may_start(&round, &others(MOST - 1), MOST), full);
+
+    // It counts for the others, and not for what a person writes there.
+    let mut busy = others(MOST - 2);
+    busy.push(AtWork {
+        is_round: true,
+        ..at_work("ana", own.clone())
+    });
+    assert_eq!(may_start(&round, &busy, MOST), full);
+    assert_eq!(may_start(&person("raka", &own), &busy, MOST), Ok(()));
+    let launch = group("launch");
+    busy.push(at_work("other", launch.clone()));
+    let waits = may_start(&person("raka", &launch), &busy, MOST);
+    assert_eq!(waits, Err(Blocked::Host { working: MOST }));
 }
 
 #[test]

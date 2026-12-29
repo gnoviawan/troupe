@@ -6,6 +6,15 @@ use crate::crew::rooms::works::TurnBy;
 
 const ANSWER: &str = "crew_work_answer";
 
+/// [`host`] whose member is paused, so no round changes the card of a job.
+fn host_at_rest(name: &str) -> Host {
+    let host = host(name);
+    let mut member = host.crew.state().member(name).cloned().unwrap();
+    member.paused = true;
+    host.crew.upsert_member(member, None).unwrap();
+    host
+}
+
 /// The member `name` offers a job in `turn` of its own chat.
 fn offer(name: &str, turn: &str) -> Value {
     let rooms = crate::crew::rooms::installed().unwrap();
@@ -27,7 +36,7 @@ async fn refused(env: &HandlerEnv, command: &str, payload: Value) -> (String, Va
 
 #[tokio::test]
 async fn of_two_presses_one_starts_it_and_the_same_one_again_starts_nothing() {
-    let host = host("rm-press");
+    let host = host_at_rest("rm-press");
     let env = &host.env;
     let offered = offer("rm-press", "answer");
     let go = press(&offered, "go_on");
@@ -55,7 +64,7 @@ async fn of_two_presses_one_starts_it_and_the_same_one_again_starts_nothing() {
 
 #[tokio::test]
 async fn a_chat_goes_on_with_one_job_and_a_wrong_press_does_nothing() {
-    let host = host("rm-one");
+    let host = host_at_rest("rm-one");
     let env = &host.env;
     let first = offer("rm-one", "answer");
     let no = ok(env, ANSWER, Some("no-1"), press(&first, "no")).await;
@@ -102,5 +111,6 @@ async fn a_watching_screen_gets_every_card_and_the_host_knows_that_there_is_one(
     let cards = delta["works"].as_array().unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(cards[0]["why"], "replaced");
+    assert_eq!(cards[0]["answers"], json!(["go_on"]), "nobody pressed");
     assert_eq!(cards[1], second);
 }

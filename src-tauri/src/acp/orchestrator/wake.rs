@@ -389,6 +389,11 @@ impl OrchestratorEngine {
         self.wake.wakes_soon(root)
     }
 
+    /// Whether a sub-agent of `root` works, or what it did is about to be told.
+    pub(crate) fn has_work_for(&self, root: &str) -> bool {
+        self.wakes_soon(root) || !self.ledger.lock().live_runs_of_root(root).is_empty()
+    }
+
     /// `root` is a crew member's chat that takes no new turn, so nobody would
     /// ever read what its sub-agents did.
     fn drop_wakes_of_ended(&self, root: &str) {

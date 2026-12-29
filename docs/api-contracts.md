@@ -2533,9 +2533,9 @@ draws the card: the host remembers for good that somebody did, and offers from t
 | --- | --- | --- |
 | `offered` | Nothing starts until a person says yes. | `go_on`, `no` |
 | `working` | Rounds follow each other. `phase` says what goes on now and is left out between two rounds. | `stop` |
-| `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now` (not at an AI limit), `stop` |
+| `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now`, `stop`; only `stop` at an AI limit, and while a press would begin nothing: the member or the crew is paused, the group is put away, or what it handed to others is still open |
 | `halted` | It stands still for `why`: `limit`, `stuck`, `cannot`, `asks`, `ai_limit`, `failed`, `restarted` or `hand_offs`. | `go_on`, `stop`; only `stop` for `asks`, which the person's next message answers, and for `hand_offs`, which `crew_turn_continue` lets go on |
-| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped` and `declined`, else none |
+| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped`, `declined` and `replaced`, else none |
 
 - **How far:** done parts of `total`, or of all `parts` when there is no `total`. Never more than
   that (`CrewWork::progress`).
@@ -2545,9 +2545,13 @@ draws the card: the host remembers for good that somebody did, and offers from t
 - **Time:** `workedMs` is time at work. While `workingSince` is there, add the time since then.
   Time in which the round waited for a place or for the person does not count. `why: "limit"`
   with `rounds` below `roundsMax` means that the 3 hours are used up.
+- **`roundTurns`** are the turns of the chat that were rounds, the oldest first. A round is in it
+  before its message is in the chat, where that message has the id `turn:<turn id>`. A round done
+  again after an error is a turn of its own. One that was still waiting when a person's message went
+  first is taken out again.
 - **`words`** are the person's own words that started the work without a press.
-- **A paused member or crew** starts no round. The work stays `working`; the Crew view says who is
-  paused.
+- **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
+  says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
 - **Words of a newer host:** `state`, `phase`, `why`, `found` and `answers` may hold more than is
   listed here. Show such a work as one that stands still, with how far it is and the buttons in
   `answers`.
