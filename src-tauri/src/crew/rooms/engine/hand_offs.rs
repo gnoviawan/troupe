@@ -15,6 +15,7 @@ use crate::crew::rooms::model::{
 use crate::crew::rooms::sink::{EndedWork, How};
 use crate::crew::rooms::store::{Ask, Scope};
 use crate::crew::rooms::text;
+use crate::crew::rooms::works::send_works;
 use crate::crew::{CrewError, CrewGroup, CrewMember, CrewState};
 
 /// Why a hand-off was not even looked at. One the limits turned down is a
@@ -256,6 +257,9 @@ impl RoomsEngine {
         };
         log_turn("queued", &turn);
         self.send_changes(&changed);
+        if let Err(error) = self.jobs_may_hand_off(&cap.request_id) {
+            log::warn!("[crew-rooms] a work still stands still after its limit: {error}");
+        }
         self.wake();
         Ok(turn)
     }
@@ -308,7 +312,7 @@ impl RoomsEngine {
 
     /// The row of the turn `root` of `chat`: one of the engine's, or one that
     /// began in the member's own chat and handed work off.
-    fn turn_of(&self, chat: &str, root: &str) -> rusqlite::Result<Option<Turn>> {
+    pub(super) fn turn_of(&self, chat: &str, root: &str) -> rusqlite::Result<Option<Turn>> {
         if let Some(id) = turn_of_chat_turn(root) {
             if let Some(turn) = self.store.turn(id)? {
                 return Ok(Some(turn));
@@ -319,8 +323,13 @@ impl RoomsEngine {
 
     /// A retry is refused where nobody could be told about it: outside its
     /// request's limits, or in a member's own chat. Late work has no text that
-    /// could be sent again.
+    /// could be sent again, and what follows a round is on the card of its job.
     pub(super) fn check_retry(&self, turn: &Turn) -> Result<(), RoomError> {
+        if turn.work_id.is_some() {
+            return Err(RoomError::TurnState(
+                "this is a round of a job; let the job go on from its card",
+            ));
+        }
         if turn.is_own() {
             return Err(RoomError::TurnState(
                 "this turn began in the member's own chat; write there again",
@@ -356,20 +365,38 @@ impl RoomsEngine {
         done.is_ok()
     }
 
-    /// Ends the rows of the turns that ended in the members' own chats, and
-    /// stops what a cancelled turn asked for.
+    /// Ends the rows of the turns that ended in the members' own chats, stops
+    /// what a cancelled turn asked for, and tells the jobs that go on there.
     fn end_own_turns(&self) -> rusqlite::Result<()> {
         let mut done = Ok(());
-        for ended in self.sink.take_ended() {
-            match self.end_work(&ended) {
-                Ok(true) => {}
-                Ok(false) => self.sink.keep_ended(ended),
-                Err(error) => {
-                    self.sink.keep_ended(ended);
-                    done = Err(error);
+        let mut kept: Vec<EndedWork> = Vec::new();
+        let mut left = self.sink.take_ended().into_iter();
+        while let Some(mut ended) = left.next() {
+            if ended.followed {
+                match self.end_work(&ended) {
+                    Ok(is_saved) => ended.followed = !is_saved,
+                    Err(error) => done = Err(error),
                 }
             }
+            // The chat went on with it since: only its last end counts.
+            let mut later = left.as_slice().iter();
+            let is_same = |other: &EndedWork| other.chat == ended.chat && other.root == ended.root;
+            if later.any(|other| !other.heard && is_same(other)) {
+                ended.heard = true;
+            }
+            // In order: a job hears of no turn before it heard of the one before.
+            let waits = |other: &EndedWork| other.chat == ended.chat && !other.heard;
+            if !ended.heard && !kept.iter().any(waits) {
+                ended.heard = self.job_hears(&ended).unwrap_or_else(|error| {
+                    log::warn!("[crew-rooms] a work did not hear of a turn's end: {error}");
+                    false
+                });
+            }
+            if ended.followed || !ended.heard {
+                kept.push(ended);
+            }
         }
+        self.sink.keep_ended(kept);
         done
     }
 
@@ -415,6 +442,12 @@ impl RoomsEngine {
         loop {
             let mut skipped = false;
             for asker in self.store.to_tell()? {
+                // First a job there hears how it ended: the answers are its
+                // next round.
+                let chat = asker.chat_id.as_ref();
+                if chat.is_some_and(|chat| self.sink.has_unheard(chat)) {
+                    continue;
+                }
                 let Some(member) = still_there(crew, &asker) else {
                     self.store.tell_nobody(&asker.id)?;
                     skipped = true;
@@ -448,9 +481,12 @@ impl RoomsEngine {
         Ok(())
     }
 
-    fn queued(&self, turn: &Turn) {
+    pub(super) fn queued(&self, turn: &Turn) {
         log_turn("queued", turn);
         self.send_changes(std::slice::from_ref(turn));
+        if let Some(work) = &turn.work_id {
+            send_works(&self.relay, &self.store, &[work.clone()], Vec::new());
+        }
     }
 
     /// What the agent reads in `chat`, and what its transcript keeps. The agent
@@ -474,6 +510,8 @@ impl RoomsEngine {
         let mut others = askable(&crew, group, &turn.member_id);
         others.retain(|other| waits.as_ref() != Some(&other.id));
         let may_ask = text::may_ask(left, &others);
+        let round = self.round_of(turn).map_err(unreadable)?;
+        let job = (turn.cause == Cause::Message).then(|| self.job_text(chat));
         let (told, record) = match turn.cause {
             Cause::Message => {
                 let message = self
@@ -493,14 +531,21 @@ impl RoomsEngine {
             ),
             Cause::Replies => {
                 let answers = self.store.reported_by(turn).map_err(unreadable)?;
-                (
-                    format!(
-                        "{}\n{}",
-                        text::hand_offs_block(&[text::answers_are_in(group), &may_ask]),
-                        text::answers(&answers)
+                match &round {
+                    // Nothing was handed off before it.
+                    Some(round) if answers.is_empty() => (
+                        text::hand_offs_block(&[&may_ask]),
+                        text::round_text(name, &round.work),
                     ),
-                    text::replies_text(name, &answers),
-                )
+                    _ => (
+                        format!(
+                            "{}\n{}",
+                            text::hand_offs_block(&[text::answers_are_in(group), &may_ask]),
+                            text::answers(&answers)
+                        ),
+                        text::replies_text(name, &answers),
+                    ),
+                }
             }
             Cause::Cap => {
                 let answers = self.store.reported_by(turn).map_err(unreadable)?;
@@ -535,7 +580,9 @@ impl RoomsEngine {
             Some(first) => self.first_request(&first, name).map_err(unreadable)?,
             None => String::new(),
         };
-        let content = format!("{about}{first}{told}\n{record}");
+        let job = round.as_ref().map(text::round_block).or(job.flatten());
+        let job = job.map_or_else(String::new, |job| format!("{job}\n"));
+        let content = format!("{about}{first}{job}{told}\n{record}");
         let tried_in = self.store.tried_in(turn).map_err(unreadable)?;
         if tried_in.as_deref() != Some(chat) {
             return Ok((content, record));

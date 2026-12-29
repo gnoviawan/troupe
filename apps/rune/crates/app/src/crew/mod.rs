@@ -156,7 +156,6 @@ mod group_plan;
 mod group_rail;
 mod group_read;
 mod group_runs;
-pub(crate) use group_runs::folds as group_folds;
 mod group_scenes;
 pub use group_scenes::{
     group_about_asks_scene, group_about_phone_scene, group_about_scene, group_archive_undo_scene, group_archived_scene,
@@ -379,7 +378,30 @@ pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work
 mod work_view;
 mod works;
 mod works_card;
+mod works_group;
+pub(crate) use works_group::watched as watched_talk;
+mod works_group_scenes;
+pub use works_group_scenes::{
+    code_until_away_scene, group_until_away_code_scene, group_until_away_light_scene, group_until_away_scene, group_until_detailed_scene,
+    group_until_hand_offs_scene, until_away_scene, until_hand_offs_scene,
+};
+mod works_halt_scenes;
+pub use works_halt_scenes::{
+    code_until_rounds_scene, group_until_rounds_scene, until_ai_limit_scene, until_asks_scene, until_cannot_scene, until_failed_scene,
+    until_limit_scene, until_needs_yes_scene, until_paused_scene, until_restarted_scene, until_rounds_open_scene, until_rounds_scene,
+    until_stopped_scene, until_stuck_scene, until_waits_scene,
+};
+#[cfg(test)]
+pub(crate) use works_halt_scenes::still as until_still;
+mod works_halts;
+mod works_rounds;
+pub(crate) use works_rounds::chat_folds;
 mod works_scenes;
+mod works_today;
+mod works_today_scenes;
+pub use works_today_scenes::{today_until_light_scene, today_until_needs_scene, today_until_scene};
+#[cfg(test)]
+pub(crate) use works_today_scenes::{cafes as until_cafes, day_of as until_day};
 pub use works_scenes::{
     code_until_scene, group_until_scene, until_between_scene, until_done_scene, until_done_unchecked_scene, until_last_look_scene,
     until_left_scene, until_offer_light_scene, until_offer_rounds_scene, until_offer_scene, until_proof_scene, until_working_many_scene,
@@ -657,6 +679,7 @@ pub fn shell_scene(s: &mut State) {
     s.crew.groups.clear();
     s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
     s.rail.live.heard = model::crew_requests::Heard::Answer;
+    s.crew_ui.works.heard = model::crew_requests::Heard::Answer;
     s.crew_ui.hand_offs.hear(model::crew_requests::Heard::Answer);
     s.crew.enter(CrewPage::Today);
 }

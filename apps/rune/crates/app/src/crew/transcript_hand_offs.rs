@@ -86,7 +86,8 @@ pub(super) struct HandedOff<'a> {
 impl<'a> HandedOff<'a> {
     pub fn of(s: &'a State, t: &'static Tokens, member: &'a CrewMemberView, session: &'a str, phone: bool) -> Self {
         let posts = Posts::of(s, member);
-        let left = posts.room.map(|room| by_chat_turn(room.room.turns(), &member.id)).unwrap_or_default();
+        let mut left = posts.room.map(|room| by_chat_turn(room.room.turns(), &member.id)).unwrap_or_default();
+        super::works_group::leave_to_cards(s, session, &mut left);
         let held = CrewGroupView::new(own_room(&member.id), member.name.clone(), Vec::new());
         let own = !s.crew.only_to_read(session);
         let here = s.crew.seat(session).and_then(|seat| seat.place.group());

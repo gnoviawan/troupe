@@ -100,7 +100,8 @@ async fn every_turn_of_a_member_chat_reads_its_role_and_others_read_none() {
         assert!(role.starts_with("<troupe-role member=\"ana\">\n"), "{role}");
         assert!(role.contains("Answer customer email kindly."), "{role}");
         assert!(role.contains("</troupe-role>"), "{role}");
-        assert!(role.ends_with("</troupe-memory>"), "{role}");
+        assert!(role.contains("</troupe-memory>"), "{role}");
+        assert!(role.ends_with("</troupe-skills>"), "{role}");
     }
     assert_eq!(
         admit_turn(&store, "chat-other", TurnOrigin::Host).await,
@@ -223,6 +224,18 @@ fn a_member_uses_its_routines_for_work_that_repeats() {
         block.contains(&format!("the {tool} tool, never an automation")),
         "{block}"
     );
+}
+
+/// The sentence goes with every chat, so it stays short. While the tool is off
+/// no member hears of it.
+#[test]
+fn a_member_is_told_to_offer_to_go_on_only_when_it_has_the_tool() {
+    let told = role_block(&id("ana"), "Be kind.", true);
+    assert!(told.contains("call crew_until_done: the user then gets a button"));
+    assert!(told.ends_with("\nBe kind.\n</troupe-role>"), "{told}");
+    assert!(UNTIL_DONE.len() <= 340);
+    let now = role_envelope(&id("ana"), "Be kind.");
+    assert!(!now.contains("crew_until_done"), "{now}");
 }
 
 #[test]

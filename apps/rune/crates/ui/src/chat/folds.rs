@@ -1,7 +1,7 @@
 //! Messages that stand somewhere else as well, each run of them as one line: in a crew member's
-//! own chat, what was said in a group.
+//! own chat, what was said in a group, and the rounds of a job that its card folds away.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use model::acp::types::ChatMessage;
@@ -15,6 +15,9 @@ pub struct Folds<S> {
     /// For each run the ids of its messages on the person's side, oldest first. A run has those
     /// and all that comes until the next message on that side.
     pub runs: Rc<Vec<Vec<String>>>,
+    /// Messages on the person's side that the host wrote and that something else on the page says as
+    /// well. They draw nothing, and the answer after them still begins with who speaks.
+    pub quiet: Rc<BTreeSet<String>>,
     /// The line of the run that begins with a message id. It is told whether the run is what the
     /// turn that goes on now belongs to, and whether this is the phone shell.
     pub line: Rc<dyn Fn(&S, &'static Tokens, &str, bool, bool) -> El>,
@@ -22,7 +25,7 @@ pub struct Folds<S> {
 
 impl<S> Clone for Folds<S> {
     fn clone(&self) -> Self {
-        Folds { runs: self.runs.clone(), line: self.line.clone() }
+        Folds { runs: self.runs.clone(), quiet: self.quiet.clone(), line: self.line.clone() }
     }
 }
 

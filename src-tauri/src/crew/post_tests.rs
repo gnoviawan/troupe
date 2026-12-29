@@ -40,6 +40,7 @@ fn a_turn() -> Turn {
         turn_id: format!("turn-{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
         sent_for: None,
+        said: None,
         max_wait: Duration::from_secs(10),
         still_wanted: None,
     }

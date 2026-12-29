@@ -1067,7 +1067,8 @@ The agent of a member's chat keeps what it was told, so the host tells it only w
 | Block | Holds | Told again |
 |---|---|---|
 | `<troupe-role member="<id>">` | `ROLE.md` after what holds for every member: what it always asks about first, and that work that repeats becomes a routine. Or that `ROLE.md` is empty now | Whole, when it changed |
-| `<troupe-memory>` | `MEMORY.md`, how to save a note and what is worth one | The notes that were added and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
+| `<troupe-memory>` | `MEMORY.md`, how to save a note and what is worth one, which is less for a member that learns skills | The notes that were added and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
+| `<troupe-skills>` | The name of each skill that counts in this chat and when it is used, and how to follow and to save one. The part about saving only for a member that learns, and nothing at all when it has no skill and does not learn | Whole, when it changed |
 | `<troupe-place name="<group>">` | In a group's chat: the brief, the members, how to answer, the folder for its files | Whole, when it changed |
 
 A group's message still has its own `<troupe-group>` block before it, with what was said meanwhile.
@@ -1117,7 +1118,7 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 
 #### What a member knows how to do
 
-A skill says how the user wants a kind of work done: a name, when it is used, up to 12 steps and up to 6 lines to look out for. Each line knows whether it is the user's or the member's. The host keeps the skills; no agent reads or writes them yet.
+A skill says how the user wants a kind of work done: a name, when it is used, up to 12 steps and up to 6 lines to look out for. Each line knows whether it is the user's or the member's. The host keeps the skills. A member hears of them in `<troupe-skills>` (see [What a member's session is told](#what-a-members-session-is-told)), and opens and saves its own with two tools of the host MCP server.
 
 `watch {watch:"crew", scope:"skills"}` starts with `CrewSkills`: `{members: CrewMemberSkills[], changes: CrewSkillChange[]}`. Every delta is that whole value again. A member who is not in `members` has no skills and `learns`. Older hosts refuse the scope as `unsupported`, and the seven `crew_skill_*` requests as `not_implemented`.
 
@@ -1141,12 +1142,21 @@ A skill says how the user wants a kind of work done: a name, when it is used, up
 - **Refusals** are `not_found` for a skill, offer or change that is not there, else `VALIDATION_ERROR` or `REVISION_CONFLICT` with `err.details` as `CrewSkillRefused`: `{reason, field?, skillId?, current?}`. `field` is one of `name`, `when`, `steps` and `lookOut`. `changedSince` and `offerClosed` are the two conflicts.
 - **Unknown words:** a client reads a `kind`, `why` or `reason` it does not know as one it cannot name, and an unknown `state` of an offer as closed.
 - **Changes:** a member has its newest 100. The newest 20 carry their lines and can be undone; the older ones say only what happened. `canUndo` is false when the skill was changed since, and when there is no room to put it back.
-- **Offers** are what a member suggests. `why` is why it was not saved at once. One that is kept, refused or gone stays in the list for 30 days, so a chat can say what became of it. An open one is `gone` as soon as its skill is changed or deleted. A closed one has its words in `text`, and no `added` and `removed`.
+- **Offers** are what a member suggests. `why` is why it was not saved at once, the first of these that is true: `newAddress` (a web or mail address, or a long number, that is neither in the user's message nor in the skill), `yourLine` (it takes away or changes a line of the user's), `privateGroup` (in a group that keeps to itself, it changes a skill that counts elsewhere too), `afterUndo` (the user took back a change of this, or said no twice in a row), `ownIdea`, `tooManyOn` (20 are on) and `secondToday` (a second new one in one chat within a day). An offer without `because` is always the member's own idea, whatever its `why`. One that is kept, refused or gone stays in the list for 30 days, so a chat can say what became of it. An open one is `gone` as soon as its skill is changed or deleted. A closed one has its words in `text`, and no `added` and `removed`.
 - **`onlyIn`** names the group in which a skill was learned, while that group keeps to itself: the skill counts there and nowhere else. It follows the switch of the group, in both directions. When the group is deleted the skill goes off and keeps `onlyIn`, and `on: true` is refused as `groupIsGone`. `crew_skill_set` with `everywhere: true` ends all that.
 - **Files:** the record is `crew-skills/<member-id>.json` in the data dir. `skills/<name>/SKILL.md` in the home of the member is a copy to read, in the open format for skills, and changing it changes nothing. The host compares the files when it starts, when somebody begins to watch, and when a skill is read. `fileChanged` then stays until `crew_skill_file` answers it, with the `fileHash` that `crew_skill_get` gave, and the host does not write that file meanwhile. A file that is missing is written again.
 - A record that cannot be read is kept beside the new one as a `.bak` file, and the skills are made anew from the files: off, with `fileChanged`, and without their history. A record of a newer Troupe is not touched, and neither is one that cannot be opened: the member then has `readOnly: true` and no `skills` in the list, and each change is refused as `CREW_READ_ONLY`.
 - When a member is let go its record is deleted. The files stay in its parked home.
+- **Deleted for good:** a day after a skill was deleted, or a new one was taken back, its words are gone from the record, and it cannot be put back.
 - No words of a skill go into a log. Words that look like a password or a key are refused as `mayHoldSecret`.
+
+**What the member does.** The host tools `crew_skill_read` and `crew_skill_save` are only offered to a session that runs in a member's home, and not to its sub-agents: the host starts its MCP server there with `TERMUL_PLAN_SKILLS=1`. Both work only while the member answers in the chat that calls, and only when it is the one chat of that agent at work.
+
+- `crew_skill_read {skill?}` answers with the skill whole, in a `<troupe-skill name base>` block, or without a name with the list. Opening one counts in `uses`, `lastUsedAt` and `lastUses`, once for each answer.
+- `crew_skill_save {skill?, base?, name, when, steps, lookOut?, because?, otherWork?}` answers `saved`, or `waits for the user's yes; go on without it`. A change names the `skill` and the `base` that reading it gave.
+- **The proof.** It is saved at once only when `because` stands word for word in what the person typed for the answer that is being given: the message, what was written while the member worked, or the message in the group that it answers. It has at least two words; case, white space and the kind of quotation mark do not count. The host compares; it does not ask the member. After an account limit the words go on to the turn that continues the answer. The text of a routine, an idea, a hand-off, a draft or a note of the host is no proof. A `because` that is not found is left out, and the skill is then the member's own idea.
+- **At most one** save or offer for each message. Of its own ideas one can wait at a time, and one a day in each chat; what the user refused, or a change the user took back, is not suggested again for 30 days. After two noes in a row everything the member learns waits for the user for 30 days, or until the next yes.
+- **A refusal** is an error with `{code, message}` as its text. `code` is one of `not_a_member_chat`, `no_turn`, `one_per_message`, `learning_off`, `no_such_skill`, `switched_off`, `one_is_there`, `choose_another_name`, `changed_meanwhile` (the message has the skill as it is now), `nothing_new`, `not_now`, `full`, `missing`, `too_long`, `too_many`, `not_one_line`, `may_hold_secret`, `not_readable`, `not_saved` and `internal`. Only the code goes into a log. A skill that does not count in this chat is `no_such_skill`.
 
 #### What a member remembers
 
@@ -2523,21 +2533,35 @@ draws the card: the host remembers for good that somebody did, and offers from t
 | --- | --- | --- |
 | `offered` | Nothing starts until a person says yes. | `go_on`, `no` |
 | `working` | Rounds follow each other. `phase` says what goes on now and is left out between two rounds. | `stop` |
-| `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now` (not at an AI limit), `stop` |
+| `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now`, `stop`; only `stop` at an AI limit, and while a press would begin nothing: the member or the crew is paused, the group is put away, or what it handed to others is still open |
 | `halted` | It stands still for `why`: `limit`, `stuck`, `cannot`, `asks`, `ai_limit`, `failed`, `restarted` or `hand_offs`. | `go_on`, `stop`; only `stop` for `asks`, which the person's next message answers, and for `hand_offs`, which `crew_turn_continue` lets go on |
-| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped` and `declined`, else none |
+| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped`, `declined` and `replaced`, else none |
 
 - **How far:** done parts of `total`, or of all `parts` when there is no `total`. Never more than
   that (`CrewWork::progress`).
 - **Proof:** `found` is what the host saw of it: `seen`, `unchecked` (it is only the member's
-  word) or `missing` (the file is not there, and the part is not done). It is left out on a part
-  the member never called done.
+  word) or `missing` (the file is not there or empty, and the part is not done). It is left out on
+  a part the member never called done. `seen` is a file in the member's home folder that is not
+  older than the work, or links that a tool of the member took or gave in that time. The host opens
+  no link itself, and says nothing of a file outside the home folder.
 - **Time:** `workedMs` is time at work. While `workingSince` is there, add the time since then.
   Time in which the round waited for a place or for the person does not count. `why: "limit"`
   with `rounds` below `roundsMax` means that the 3 hours are used up.
-- **`words`** are the person's own words that started the work without a press.
-- **A paused member or crew** starts no round. The work stays `working`; the Crew view says who is
-  paused.
+- **`roundTurns`** are the turns of the chat that were rounds, the oldest first. A round is in it
+  before its message is in the chat, where that message has the id `turn:<turn id>`. A round done
+  again after an error is a turn of its own. One that was still waiting when a person's message went
+  first is taken out again.
+- **`words`** are the person's own words that started the work without a press. The host found
+  them in what the person wrote for that turn, whatever their case, spaces and quotation marks.
+- **Tool:** the member tells of a work with the host MCP tool `crew_until_done`: `{goal, total?,
+  parts: [{text, done, proof?}], next, why?, look_again_in?, user_said?}`. The answer is `{state,
+  done, total, round, rounds, notThere, notOpened, leftOut, note}`, or `{code, message}` when
+  nothing changed. Without words of the person in `user_said` it can only offer a work and report
+  on one, neither start, shrink nor stop it. Work a teammate handed on is `not_yours`, a member's
+  own idea is `not_here`, and until a client has watched `works` it is `not_shown`. The tool is off
+  (`IS_ON` in `host_mcp/crew_until_done.rs`) until the rounds run: no agent is told of it.
+- **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
+  says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
 - **Words of a newer host:** `state`, `phase`, `why`, `found` and `answers` may hold more than is
   listed here. Show such a work as one that stands still, with how far it is and the buttons in
   `answers`.
@@ -3088,14 +3112,15 @@ that asks (see [Groups that ask first](#groups-that-ask-first)). Two limits:
   The same holds in a group on `allowAll`, where every member may ask every other one and
   `canAsk` does not count.
 
-Three of the host's own MCP tools, `crew_hand_off`, `crew_routine_propose` and `crew_look_back`,
-are allowed once without the user, before the guard, and leave no entry in `crew_requests`. Each
-checks the member itself, and the work the first two start is judged again. This needs an
+Six of the host's own MCP tools, `crew_hand_off`, `crew_until_done`, `crew_routine_propose`,
+`crew_look_back`, `crew_skill_read` and `crew_skill_save`, are allowed once without the user,
+before the guard, and leave no entry in `crew_requests`. Each checks the member itself, and the
+work the first three start is judged again. This needs an
 allow-once option and a call the host can place at its own server, which only Claude's
 adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
 `mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
 client gave the session. One of that name from the user's own Claude settings has another
-source and asks. On every other agent the host answers the three tools as it answers every
+source and asks. On every other agent the host answers the six tools as it answers every
 tool. The name `troupe` is the host's: a server a client or the user's list gives under it is
 left out of the session.
 
@@ -3117,7 +3142,11 @@ they do. A test holds the marks of each one and names what it touches
   talks inside work the user allowed when it started, and a question would hold up a sub-agent
   nobody watches. `subagent_answer`: it answers a sub-agent this agent started, and the user has
   the same question on a card.
-- `crew_look_back` only reads, so Codex does not ask for it either.
+- `crew_look_back` and `crew_skill_read` only read, so Codex does not ask for them either.
+- `crew_until_done` is closed: it changes a card in the member's own chat, and only the user's
+  words or a press let the member go on.
+- `crew_skill_save` is closed: it changes nothing but the member's own skills, and the user sees
+  each change and can take it back.
 - `crew_routine_propose` is closed, so Codex does not ask for it: the routine does not run
   until the user turns it on.
 - The canvas tools other than `export` are closed. So the host refuses what would reach past the

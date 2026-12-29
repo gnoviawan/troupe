@@ -1,6 +1,7 @@
 //! The `crew_hand_off` and `crew_look_back` tools: forward the input to the
 //! parent and return its reply.
 
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
@@ -10,12 +11,24 @@ use crate::acp::host_mcp::crew_tools::{
     HandOffInput, LookBackInput, HAND_OFF_DESCRIPTION, HAND_OFF_LATE, LOOK_BACK_DESCRIPTION,
     LOOK_BACK_LATE,
 };
-use crate::acp::host_mcp::{FrameKind, FrameRequest};
+use crate::acp::host_mcp::{crew_until_done, FrameKind, FrameRequest};
+
+mod until_done;
+
+impl TermulPlanServer {
+    pub(super) fn crew_tools() -> ToolRouter<Self> {
+        let mut tools = Self::crew_tool_router();
+        if crew_until_done::IS_ON {
+            tools += Self::until_done_tool_router();
+        }
+        tools
+    }
+}
 
 /// The host only stores the hand-off before it answers.
 const ROUND_TRIP: std::time::Duration = std::time::Duration::from_secs(20);
 
-#[tool_router(router = crew_tool_router, vis = "pub(super)")]
+#[tool_router(router = crew_tool_router)]
 impl TermulPlanServer {
     // Closed although it reaches another agent: the host decides about each
     // hand-off itself, by the limits and by whom the member may ask, and what

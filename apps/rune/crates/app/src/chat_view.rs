@@ -308,7 +308,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         let transcript = if let Some(member) = s.crew_member_for_chat(session_id) {
             crate::crew::member_transcript(s, t, member, session_id, phone)
         } else {
-            let hooks = Hooks { folds: crate::crew::group_folds(s, session_id), ..hooks_pane(s, Some(session_id), None, pane.as_deref()) };
+            let hooks = Hooks { folds: crate::crew::chat_folds(s, session_id), ..hooks_pane(s, Some(session_id), None, pane.as_deref()) };
             ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks, phone, simple)
         };
         crate::chat_start::stage(s, session_id, transcript)
@@ -352,6 +352,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The desktop start block holds the composer itself.
     let chat = if start && !phone { chat } else { chat.child(crate::chat_docks::bottom(s, t, session_id, place)) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
+    let frame = if s.crew_chat_member(session_id).is_some() { crate::crew::watched_talk(frame, session_id.clone()) } else { frame };
     let title = tab_title(s, tab).unwrap_or_default();
     Some(match (!member_chat && !simple).then(|| crate::subagent_panel_view::subagent_panel(s, t, session_id, phone, &title)).flatten() {
         Some(panel) if phone => frame.child(panel.w_full()),

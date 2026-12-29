@@ -343,10 +343,12 @@ pub struct Turn {
 
 impl Turn {
     /// Whether a person asked for it, so it goes before what the host starts by
-    /// itself (`super::who_first`). Nobody else tries a turn again.
+    /// itself (`super::who_first`). Only a round of a job is tried again by the
+    /// host.
     #[must_use]
     pub fn is_by_person(&self) -> bool {
-        self.cause.origin() == TurnOrigin::User || self.retry_of.is_some()
+        let is_retry = self.retry_of.is_some() && self.work_id.is_none();
+        self.cause.origin() == TurnOrigin::User || is_retry
     }
 
     /// A turn a person or a routine started in the member's own chat. It is
@@ -415,6 +417,8 @@ pub struct NewTurn {
     pub title: Option<String>,
     pub ask: Option<String>,
     pub retry_of: Option<String>,
+    /// See [`Turn::work_id`].
+    pub work_id: Option<String>,
     /// The command of the client that asked for it.
     pub command_id: Option<String>,
 }
@@ -437,6 +441,29 @@ impl NewTurn {
             title: None,
             ask: None,
             retry_of: None,
+            work_id: None,
+            command_id: None,
+        }
+    }
+
+    /// `target` goes on with `turn`, for the same request.
+    #[must_use]
+    pub fn after(turn: &Turn, target: Target, hop: u32, hop_cap: u32) -> Self {
+        Self {
+            group_id: turn.group_id.clone(),
+            request_id: turn.request_id.clone(),
+            target,
+            from_turn_id: Some(turn.id.clone()),
+            from_member_id: Some(turn.member_id.clone()),
+            from_member_name: Some(turn.member_name.clone()),
+            from_chat_turn_id: turn.chat_turn_id.clone(),
+            cause: Cause::Replies,
+            hop,
+            hop_cap,
+            title: None,
+            ask: None,
+            retry_of: None,
+            work_id: None,
             command_id: None,
         }
     }
@@ -458,6 +485,7 @@ impl NewTurn {
             title: turn.title.clone(),
             ask: turn.ask.clone(),
             retry_of: Some(turn.id.clone()),
+            work_id: turn.work_id.clone(),
             command_id: command.map(str::to_string),
         }
     }

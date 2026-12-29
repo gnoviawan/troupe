@@ -101,21 +101,28 @@ impl RoomsEngine {
         };
         let chat = told.chat.clone();
         let mut left_out = Vec::new();
-        let work = self.change_work(Works::Chat(&chat), |works, now| {
+        let since = Works::ChatSince(&chat, told.began_at);
+        let work = self.change_work(since, |works, now| {
             let (at, missing) = hear(works, told, &seat, now)?;
             left_out = missing;
             Ok(Some(at))
         })?;
         let work = work.ok_or(WorkError::NotFound)?;
+        if work.state == CrewWorkState::Ended {
+            self.stop_rounds(&work)?;
+        }
         Ok(Heard { work, left_out })
     }
 
     /// The turn `turn` of `chat` ended as `how`, or waits for the person.
     /// Answers the job of the chat that goes on or halted with it; `None` when
-    /// the turn is none of its business. Told again it changes nothing.
+    /// the turn is none of its business. Tell each end once: an offer that is
+    /// pressed after it would take a second one for a turn of the job.
     ///
     /// Any turn of a member's chat may be told. `is_by_person` says that a
     /// message of a person began it, which also answers what the member asked.
+    /// Whoever stops the answer to a message in between stops only that, and
+    /// what the member asked is still open.
     pub fn work_turn_over(
         &self,
         chat: &str,
@@ -133,6 +140,14 @@ impl RoomsEngine {
                 .filter(|at| works[*at].ended_turn.as_deref() != Some(turn));
             if let Some(at) = at {
                 let work = &mut works[at];
+                let is_its_own = work.open_round.is_some() || work.turn_id == turn;
+                let how = match how {
+                    TurnEnd::Stopped if work.is_asking() && work.wish.is_none() => {
+                        return Ok(Some(at));
+                    }
+                    TurnEnd::Stopped if !is_its_own => TurnEnd::Finished,
+                    how => how,
+                };
                 if how != TurnEnd::NeedsYou {
                     work.ended_turn = Some(turn.to_string());
                 }
@@ -140,6 +155,53 @@ impl RoomsEngine {
             }
             Ok(at)
         })
+    }
+
+    /// Between two rounds the job `id` learns `how`, which no turn of its chat
+    /// told.
+    pub(in crate::crew::rooms) fn work_hears(
+        &self,
+        id: &str,
+        how: TurnEnd,
+    ) -> Result<(), WorkError> {
+        self.change_work(Works::OfWork(id), |works, now| {
+            let at = position(works, id)?;
+            if works[at].is_running() && works[at].open_round.is_none() {
+                works[at].turn_over(how, now);
+            }
+            Ok(Some(at))
+        })?;
+        Ok(())
+    }
+
+    /// The chat of the job `id` goes on with `turn`, which was told to be over.
+    pub(in crate::crew::rooms) fn work_goes_on(
+        &self,
+        id: &str,
+        turn: &str,
+    ) -> Result<(), WorkError> {
+        self.change_work(Works::OfWork(id), |works, _| {
+            let at = position(works, id)?;
+            let work = &mut works[at];
+            if work.is_running() && work.ended_turn.as_deref() == Some(turn) {
+                work.goes_on_with(turn);
+            }
+            Ok(Some(at))
+        })?;
+        Ok(())
+    }
+
+    /// The person let the members hand off again, so the job `id` that stood
+    /// still for that goes on.
+    pub(in crate::crew::rooms) fn work_may_hand_off(&self, id: &str) -> Result<(), WorkError> {
+        self.change_work(Works::OfWork(id), |works, now| {
+            let at = position(works, id)?;
+            if works[at].halted_by_hand_offs() {
+                works[at].start(None, now);
+            }
+            Ok(Some(at))
+        })?;
+        Ok(())
     }
 
     /// What the job `id` does now, while it is `working`. Time counts as work
@@ -150,6 +212,21 @@ impl RoomsEngine {
             if works[at].state == CrewWorkState::Working {
                 works[at].is_in(phase, now);
             }
+            Ok(Some(at))
+        })?;
+        Ok(())
+    }
+
+    /// Whether something else than the time holds the job `id` back that waits,
+    /// so that "Look now" would change nothing.
+    pub(in crate::crew::rooms) fn work_is_held(
+        &self,
+        id: &str,
+        is_held: bool,
+    ) -> Result<(), WorkError> {
+        self.change_work(Works::OfWork(id), |works, _| {
+            let at = position(works, id)?;
+            works[at].is_held = is_held;
             Ok(Some(at))
         })?;
         Ok(())
@@ -175,7 +252,11 @@ impl RoomsEngine {
             press_on(works, press, now).map(Some)
         })?;
         self.wake();
-        answered.ok_or(WorkError::NotFound)
+        let answered = answered.ok_or(WorkError::NotFound)?;
+        if answered.why == Some(CrewWorkWhy::Stopped) {
+            self.stop_rounds(&answered)?;
+        }
+        Ok(answered)
     }
 
     /// A screen that draws the card is connected.
@@ -188,6 +269,10 @@ impl RoomsEngine {
 
     /// Ends the jobs whose member or chat is gone, and those that nobody
     /// answered for a week. Answers whether none is left.
+    ///
+    /// Their rounds end as every turn does then: with the member that was let
+    /// go, and before it begins in a group the member left. One that runs in
+    /// such a group is posted first.
     pub(in crate::crew::rooms) fn end_works_left(&self) -> bool {
         let now = now_ms();
         let is_left =
@@ -220,8 +305,11 @@ impl RoomsEngine {
     fn is_gone(&self, work: &Work) -> Option<CrewWorkWhy> {
         let crew = self.crew().state();
         let hire = u64::try_from(work.hire).unwrap_or(0);
-        let member = crew.member(&work.member_id);
-        if member.is_none_or(|member| member.created_at != hire) {
+        let is_gone = match crew.member(&work.member_id) {
+            Some(member) => member.created_at != hire,
+            None => self.was_let_go(&work.member_id),
+        };
+        if is_gone {
             return Some(CrewWorkWhy::Left);
         }
         self.crew()
@@ -229,7 +317,11 @@ impl RoomsEngine {
             .then_some(CrewWorkWhy::ChatGone)
     }
 
-    fn close_work(&self, id: &str, why: CrewWorkWhy) -> Result<Option<Work>, WorkError> {
+    pub(in crate::crew::rooms) fn close_work(
+        &self,
+        id: &str,
+        why: CrewWorkWhy,
+    ) -> Result<Option<Work>, WorkError> {
         self.change_work(Works::OfWork(id), |works, now| {
             let at = position(works, id)?;
             works[at].end(why, now);

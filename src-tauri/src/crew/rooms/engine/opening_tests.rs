@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::crew::rooms::files::RoomFile;
-use crate::crew::rooms::store::GroupFile;
+use crate::crew::rooms::store::{GroupFile, Works};
+use crate::crew::rooms::works::tests::{by_words, new_work, told};
 
 /// A group whose record is gone and whose entries are not.
 const LOST: &str = "lost";
@@ -71,6 +72,27 @@ async fn a_crew_that_could_not_be_read_loses_no_conversation_and_no_file() {
     first.crew.set_paused_until(Some(1)).unwrap();
     let Host { dir, .. } = first;
     is_kept(&start_again(dir));
+}
+
+#[tokio::test]
+async fn a_crew_that_could_not_be_read_loses_no_job() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(crew(dir.path(), &["ana"], Some("ana")));
+    let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+    let chat = chat_of("ana");
+    let job = new_work(told(&chat, "answer", by_words()));
+    let added = store.change_works(Works::Chat(&chat), 1, |works| {
+        works.push(job);
+        Ok::<_, rusqlite::Error>(Some(0))
+    });
+    added.unwrap();
+    drop(store);
+    std::fs::write(dir.path().join("crew.json"), b"{ half").unwrap();
+
+    let host = start_again(dir);
+    assert!(host.engine.end_works_left());
+    let jobs = host.engine.store.open_works().unwrap();
+    assert_eq!(jobs.len(), 1, "the record can be put back");
 }
 
 fn start_again(dir: tempfile::TempDir) -> Host {

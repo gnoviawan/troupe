@@ -1,54 +1,63 @@
 //! The card of a job that a teammate goes on with until it is done, under the answer it began with:
 //! how far it is, a row for each part with what proves it, and the buttons. It is one card from the
-//! offer to the end. Its title, its line and its rows keep their places: what only an offer has
-//! stands under the rows. While a round runs the talk itself says who works, so the card does not.
+//! offer to the end, and its title, its line and its rows keep their places all the way: the title
+//! has a line of its own, the line under it shares one of a fixed height with Stop, and all that
+//! takes more words stands under the rows (`works_halts`). While a round runs the talk itself says
+//! who works, so the card does not.
 
 use model::crew::CrewMemberView;
-use model::crew_works::{self as works, About, Press, Proof};
+use model::crew_works::{self as works, About, Press, Proof, Words};
 use rune::{El, col, icon, row, text};
 use theme::icons as i;
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer, CrewWorkPart, CrewWorkState as Is, CrewWorkWhy as Why};
 use ui::type_::{TEXT_TOUCH_MEDIUM, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::form_rows::{error, picker, pressed};
+use super::form_rows::{error, pressed};
 use super::talk::{self, Look};
-use super::{local_time, routine_parts, works as state};
+use super::works_group::{self, Spot};
+use super::{local_time, routine_parts};
 use crate::ids::now_ms;
 use crate::{Route, State};
 
 /// The place of the mark before a title and before a part.
-const MARK: f32 = 16.0;
+pub(super) const MARK: f32 = 16.0;
 /// The space at both sides of a card, and between a mark and its words.
-const SIDE: f32 = 12.0;
-const GAP: f32 = 10.0;
+pub(super) const SIDE: f32 = 12.0;
+pub(super) const GAP: f32 = 10.0;
 /// The words of the quiet line start here, as those of what a teammate remembered do.
 const INDENT: f32 = 20.0;
 
-/// The jobs whose card stands under the answer of `turn`. None when there is none.
-pub(super) fn under(s: &State, look: Look, chat: &str, turn: &str) -> Option<El> {
-    let cards: Vec<El> = s.crew_ui.works.list.under(chat, turn).map(|work| Card::of(s, look, work).view()).collect();
+/// The jobs whose card stands under the answer of `turn`. None when there is none. `folds` is
+/// whether this page folds the earlier rounds away; one that shows all of them has no row for them.
+pub(super) fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>, folds: bool) -> Option<El> {
+    let card = |work: &CrewWork| Card { folds, ..Card::of(s, look, work, spot) }.view();
+    let works = s.works_here(chat, turn, spot.group());
+    let cards: Vec<El> = works.map(|work| works_group::watched(card(work), works_group::card_key(&work.id))).collect();
     (!cards.is_empty()).then(|| col().key(format!("crew-works-{chat}-{turn}")).w_full().gap(6.0).children(cards))
 }
 
-struct Card<'a> {
-    s: &'a State,
-    look: Look,
-    work: &'a CrewWork,
+pub(super) struct Card<'a> {
+    pub s: &'a State,
+    pub look: Look,
+    pub work: &'a CrewWork,
+    pub spot: Spot<'a>,
     member: Option<&'a CrewMemberView>,
-    name: &'a str,
+    pub name: &'a str,
     /// Whether the teammate or the crew is paused.
     paused: bool,
     /// Without a link the card says what was last known, and takes no press.
-    live: bool,
+    pub live: bool,
     /// The buttons it has on this device.
-    presses: Vec<Press>,
+    pub presses: Vec<Press>,
     /// Why the last press did nothing.
-    trouble: Option<String>,
+    pub trouble: Option<String>,
+    /// Whether the page folds the earlier rounds away.
+    folds: bool,
 }
 
 impl<'a> Card<'a> {
-    fn of(s: &'a State, look: Look, work: &'a CrewWork) -> Self {
+    fn of(s: &'a State, look: Look, work: &'a CrewWork, spot: Spot<'a>) -> Self {
         let ui = &s.crew_ui.works;
         let member = s.crew.members.iter().find(|m| m.id == work.member_id).or_else(|| s.crew.past_member(&work.chat_id));
         let name = member.map_or("Your teammate", |m| m.name.as_str());
@@ -56,7 +65,8 @@ impl<'a> Card<'a> {
         let (trouble, blocks) = ui.trouble(work, name).map_or((None, false), |(words, blocks)| (Some(words), blocks));
         presses.retain(|press| !blocks || press.answer != Answer::GoOn);
         let paused = routine_parts::held(s, &work.member_id, now_ms() as i64);
-        Self { s, look, work, member, name, paused, live: super::today::link_live(s), presses, trouble }
+        let live = super::today::link_live(s);
+        Self { s, look, work, spot, member, name, paused, live, presses, trouble, folds: false }
     }
 
     fn view(&self) -> El {
@@ -64,23 +74,26 @@ impl<'a> Card<'a> {
         let out = if works::is_line(self.work) {
             self.quiet()
         } else {
-            let mut parts = vec![self.head()];
+            let words = self.words();
+            let mut parts = vec![self.head(&words)];
             parts.extend(self.rows());
-            parts.extend(self.foot());
+            parts.extend(self.handed_on());
+            // Over the buttons, so that it stays under the finger when those come and go.
+            parts.extend(self.earlier().filter(|_| self.folds));
+            parts.extend(self.foot(words.more));
             let lined = parts.into_iter().enumerate();
             let lined = lined.map(|(n, part)| if n == 0 { part } else { part.border_sides([1.0, 0.0, 0.0, 0.0], c.border) });
             col().w_full().radius(10.0).fill(c.card).border(1.0, c.border).children(lined.collect::<Vec<_>>())
         };
-        let out = out.key(format!("crew-work-{}", self.work.id)).role("group").label(self.work.goal.clone());
+        let out = out.key(works_group::card_key(&self.work.id)).role("group").label(self.work.goal.clone());
         if self.live { out } else { out.opacity(0.6) }
     }
 
-    fn key(&self, what: &str) -> String {
+    pub fn key(&self, what: &str) -> String {
         format!("crew-work-{what}-{}", self.work.id)
     }
 
-    /// The line under the title.
-    fn line(&self) -> String {
+    fn words(&self) -> Words {
         let now = now_ms() as i64;
         // Without a link nobody knows whether the teammate is still at work: the time stands still.
         let since = self.work.working_since.and_then(|since| i64::try_from(since).ok()).unwrap_or(now);
@@ -93,13 +106,7 @@ impl<'a> Card<'a> {
             now: if self.live { now } else { since },
             next: next.as_deref(),
         };
-        let line = works::line(self.work, &about);
-        // Without the button there is nothing one could say yes to.
-        let offer = self.work.state == Is::Offered && self.presses.is_empty();
-        match line.split_once(". ").filter(|_| offer) {
-            Some((how_far, _)) => format!("{how_far}."),
-            None => line,
-        }
+        works::words(self.work, &about, !self.s.works_locked())
     }
 
     fn mark(&self) -> El {
@@ -116,33 +123,43 @@ impl<'a> Card<'a> {
         row().key("mark").w(MARK).h(20.0).shrink_by(0.0).center().child(mark.a11y_hidden())
     }
 
-    fn head(&self) -> El {
+    /// The title at its whole width, and under it how far the job is beside the button to stop. The
+    /// second line is as high with the button as without, so nothing under it moves when that goes.
+    fn head(&self, words: &Words) -> El {
         let c = &self.look.t.colors;
-        let line = text(self.line()).key("said").font(self.look.small(400.0)).color(c.muted_foreground).wrap_anywhere();
+        let phone = self.look.phone;
+        let line = text(words.line.clone()).key("said").max_lines(if phone { 2 } else { 1 }).wrap_anywhere().grow(1.0).min_w(0.0);
+        let line = if words.heading {
+            line.font(self.look.small(500.0)).color(c.foreground)
+        } else {
+            line.font(self.look.small(400.0)).color(c.muted_foreground)
+        };
         // The minutes of a job at work are no news to read out.
         let line = if works::goes_on(self.work) { line } else { line.role("status") };
         let title = text(self.work.goal.clone()).font(self.look.body(400.0)).color(c.foreground).wrap_anywhere();
-        let stop = self.stop().map(|stop| {
-            let button = self.button(stop, ButtonVariant::Secondary);
-            // Beside the title, wherever the line under it breaks.
-            button.shrink_by(0.0).mt(if self.look.phone { -8.0 } else { -4.0 })
-        });
-        row()
+        let stop = self.stop().map(|stop| self.button(stop, ButtonVariant::Secondary).shrink_by(0.0));
+        col()
             .key("head")
             .w_full()
-            // On a phone the words of an offer are two lines: the rows stay where they are when it goes on.
-            .min_h(if self.look.phone { 86.0 } else { 58.0 })
             .px(SIDE)
-            .py(if self.look.phone { 12.0 } else { 10.0 })
-            .gap(GAP)
-            .items_start()
-            .child(self.mark())
-            .child(col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(title).child(line))
-            .children(stop)
+            .pt(if phone { 12.0 } else { 10.0 })
+            .pb(if phone { 0.0 } else { 4.0 })
+            .child(row().w_full().gap(GAP).items_start().child(self.mark()).child(title.grow(1.0).min_w(0.0)))
+            .child(
+                row()
+                    .key("how-far")
+                    .w_full()
+                    .min_h(if phone || ui::pointer::coarse() { 44.0 } else { 28.0 })
+                    .pl(MARK + GAP)
+                    .gap(GAP)
+                    .items_center()
+                    .child(line)
+                    .children(stop),
+            )
     }
 
-    /// The press that ends a job that goes on. It has its place beside the title.
-    fn stop(&self) -> Option<&Press> {
+    /// The press that ends a job that goes on. It has its place in the head.
+    pub fn stop(&self) -> Option<&Press> {
         self.presses.iter().find(|press| press.answer == Answer::Stop && works::goes_on(self.work))
     }
 
@@ -153,7 +170,7 @@ impl<'a> Card<'a> {
         if !rows.done.is_empty() {
             let key = self.key("done");
             let open = self.s.session.chat.reader.is_tool_open(&key);
-            out.push(self.done(key, rows.done.len(), open));
+            out.push(self.done(key, format!("{} done", rows.done.len()), open));
             out.extend(rows.done.iter().filter(|_| open).map(|n| self.part(*n)));
         }
         if out.is_empty() {
@@ -165,7 +182,7 @@ impl<'a> Card<'a> {
         Some(col().key("parts").role("list").label("The parts of this job").w_full().children(lined.collect::<Vec<_>>()))
     }
 
-    fn row(&self, mark: El, words: El, end: El) -> El {
+    pub fn row(&self, mark: El, words: El, end: El) -> El {
         row()
             .w_full()
             .min_h(if self.look.phone { 44.0 } else { 40.0 })
@@ -178,8 +195,9 @@ impl<'a> Card<'a> {
             .child(end.shrink_by(0.0))
     }
 
-    /// `line` as a button that opens what is under it.
-    fn opens(&self, line: El, key: String, open: bool) -> El {
+    /// `line` as a button that opens what is under it. It stays under the finger: a talk that stands
+    /// at its end would else go on to the new end.
+    pub fn opens(&self, line: El, key: String, open: bool) -> El {
         let c = &self.look.t.colors;
         line.key(key.clone())
             .role("button")
@@ -188,16 +206,23 @@ impl<'a> Card<'a> {
             .radius(9.0)
             .focus_ring(2.0, -2.0, c.focus_ring)
             .hover(c.row_hover)
-            .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                s.session.chat.reader.toggle_tool(&key);
+                tx.keep_on_screen(key.clone());
+            })
     }
 
-    /// The parts that are done, behind one row when there are many.
-    fn done(&self, key: String, count: usize, open: bool) -> El {
+    pub fn arrow(&self, open: bool) -> El {
+        let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
+        icon(glyph, 14.0).color(self.look.t.colors.muted_foreground).a11y_hidden()
+    }
+
+    /// What is done, behind one row when there is much of it.
+    pub(super) fn done(&self, key: String, said: String, open: bool) -> El {
         let c = &self.look.t.colors;
-        let words = text(format!("{count} done")).font(self.look.body(400.0)).color(c.muted_foreground);
-        let arrow = icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground).a11y_hidden();
-        let line = self.row(icon(&i::CHECK, MARK).color(c.success), words, arrow);
-        col().key("done").role("listitem").w_full().child(self.opens(line, key, open).label(format!("{count} done")))
+        let words = text(said.clone()).font(self.look.body(400.0)).color(c.muted_foreground);
+        let line = self.row(icon(&i::CHECK, MARK).color(c.success), words, self.arrow(open));
+        col().key("done").role("listitem").w_full().child(self.opens(line, key, open).label(said))
     }
 
     fn part(&self, n: usize) -> El {
@@ -264,72 +289,9 @@ impl<'a> Card<'a> {
         Some(self.way(words, part).on_press(move |s: &mut State| super::about::open_path_in_code(s, &path)))
     }
 
-    /// What only an offer needs to say, why a press did nothing, and the buttons.
-    fn foot(&self) -> Option<El> {
-        let main: Vec<&Press> = self.presses.iter().filter(|press| Some(*press) != self.stop()).collect();
-        let trouble = self.trouble.as_deref().map(|words| error(self.look.t, words, self.look.phone).key("trouble"));
-        if main.is_empty() && trouble.is_none() {
-            return None;
-        }
-        let over = works::is_over(self.work);
-        let offered = self.work.state == Is::Offered && main.iter().any(|press| press.answer == Answer::GoOn);
-        let buttons = main.into_iter().map(|press| {
-            let main = press.answer == Answer::GoOn && !over;
-            self.button(press, if main { ButtonVariant::Secondary } else { ButtonVariant::Ghost })
-        });
-        let buttons: Vec<El> = if over {
-            buttons.map(|button| talk::flush(button, self.look.phone)).collect()
-        } else if self.look.phone {
-            buttons.map(|button| button.w_full()).collect()
-        } else {
-            buttons.collect()
-        };
-        let stacked = self.look.phone && !over;
-        let buttons = (!buttons.is_empty()).then(|| {
-            let line = if stacked { col().gap(8.0) } else { row().gap(8.0).items_center().flex_wrap() };
-            line.key("presses").w_full().children(buttons)
-        });
-        Some(
-            col()
-                .key("foot")
-                .w_full()
-                .px(SIDE)
-                .py(if self.look.phone { 12.0 } else { 10.0 })
-                .gap(GAP)
-                .children(offered.then(|| self.limit()))
-                .children(trouble)
-                .children(buttons),
-        )
-    }
-
-    /// "Up to 10 rounds", whose number is a picker, and what a round costs.
-    fn limit(&self) -> El {
-        let c = &self.look.t.colors;
-        let words = |words: String| text(words).font(self.look.small(400.0)).color(c.muted_foreground);
-        let rounds = works::rounds(self.s.crew_ui.works.picked(&self.work.id));
-        let cost = "Each one uses your plan like a message you send.";
-        // A chat's own window has no menus of the crew.
-        if matches!(self.s.route, Route::ThreadWindow(_)) {
-            return words(format!("Up to {rounds}. {cost}")).key("limit").wrap_anywhere();
-        }
-        let locked = !self.live || self.s.crew_ui.works.asked(&self.work.id).is_some();
-        let open = !locked && self.s.overlays.is_open(state::ROUNDS_MENU);
-        let id = self.work.id.clone();
-        let key = state::rounds_key(&id);
-        let number =
-            picker(self.look.t, &key, "How many rounds at most", &rounds, open, locked, self.look.phone, move |s| s.open_work_rounds(&id));
-        let number = row().gap(6.0).shrink_by(0.0).items_center().child(words("Up to".to_owned()).single_line()).child(number.shrink_by(0.0));
-        let cost = words(cost.to_owned()).wrap_anywhere();
-        if self.look.phone {
-            col().key("limit").w_full().gap(6.0).child(number).child(cost)
-        } else {
-            row().key("limit").w_full().gap(GAP).items_center().child(number).child(cost.grow(1.0).min_w(0.0))
-        }
-    }
-
     /// The button for one press. While its answer is on the way it is as wide as it was, with a
     /// spinner in place of its words.
-    fn button(&self, press: &Press, variant: ButtonVariant) -> El {
+    pub fn button(&self, press: &Press, variant: ButtonVariant) -> El {
         let phone = self.look.phone;
         let asked = self.s.crew_ui.works.asked(&self.work.id);
         let slug = match press.answer {
@@ -363,7 +325,7 @@ impl<'a> Card<'a> {
         let c = &self.look.t.colors;
         let side = if self.look.phone { 44.0 } else { 28.0 };
         let mark = icon(&i::LIST_CHECKS, 14.0).color(c.muted_foreground).a11y_hidden();
-        let words = text(self.line()).key("said").font(self.look.small(400.0)).color(c.muted_foreground).wrap_anywhere();
+        let words = text(self.words().line).key("said").font(self.look.small(400.0)).color(c.muted_foreground).wrap_anywhere();
         let line = row()
             .w_full()
             .gap(2.0)
@@ -377,7 +339,7 @@ impl<'a> Card<'a> {
 }
 
 /// "at 15:00", "tomorrow at 08:00", "on Mon 4 Jan at 08:00".
-fn when(at: i64, now: i64) -> String {
+pub(super) fn when(at: i64, now: i64) -> String {
     let clock = local_time::clock(at);
     match local_time::slot_day(at, now) {
         None => format!("at {clock}"),
@@ -387,7 +349,7 @@ fn when(at: i64, now: i64) -> String {
 }
 
 /// What the teammate thinks with, by the name its user knows. None for one this app does not know.
-fn ai_name(s: &State, member: &CrewMemberView) -> Option<String> {
+pub(super) fn ai_name(s: &State, member: &CrewMemberView) -> Option<String> {
     let id = super::about::brain_agent(member);
     let agent = s.session.composer.agents.iter().find(|agent| agent.id == id)?;
     Some(model::setup::agents::crew_name(id, &agent.name))

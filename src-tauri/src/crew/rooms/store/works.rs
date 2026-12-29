@@ -4,7 +4,11 @@
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use troupe_protocol::ws::{CrewWorkState, CrewWorkWhy};
 
-use super::{next_rev, parse, wire_name, Result, RoomStore};
+use super::hand_offs::hops_after;
+use super::{
+    insert_turn, next_rev, parse, prune, read_turn, read_turn_row, wire_name, Result, RoomStore,
+};
+use crate::crew::rooms::model::{chat_turn_id, NewTurn, Target, Turn, TurnState};
 use crate::crew::rooms::works::Work;
 
 /// Jobs that are over and that the store keeps, and how many of them a client
@@ -17,6 +21,8 @@ const SHOWN: i64 = 50;
 pub enum Works<'a> {
     /// All of the chat that are not over.
     Chat(&'a str),
+    /// The same, and those that ended at this time (epoch ms) or later.
+    ChatSince(&'a str, u64),
     /// The job itself, and all of its chat that are not over.
     OfWork(&'a str),
 }
@@ -63,6 +69,11 @@ impl RoomStore {
         let tx = db.unchecked_transaction()?;
         let mut works = match which {
             Works::Chat(chat) => read_all(&tx, "state <> 'ended' AND chat_id = ?1", &chat)?,
+            Works::ChatSince(chat, since) => {
+                let mut works = read_all(&tx, "chat_id = ?1", &chat)?;
+                works.retain(|work| work.ended_at.is_none_or(|at| at >= since));
+                works
+            }
             Works::OfWork(id) => read_all(
                 &tx,
                 "id = ?1 OR (state <> 'ended' AND chat_id = (
@@ -85,6 +96,82 @@ impl RoomStore {
         }
         tx.commit()?;
         Ok((named.map(|at| works[at].clone()), changed))
+    }
+
+    /// Queues the next round of the job `id` for `target` and counts it, both or
+    /// neither. It goes on with the turn `before`, or does that again when it is
+    /// the round that just failed. `None` when the job does not go on, or is in a
+    /// round already.
+    pub fn queue_round(
+        &self,
+        id: &str,
+        before: &Turn,
+        target: Target,
+        now: i64,
+    ) -> Result<Option<Turn>> {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction()?;
+        let works = read_all(&tx, "id = ?1", &id)?;
+        let Some(work) = works.into_iter().find(is_between_rounds) else {
+            return Ok(None);
+        };
+        let failed = before.work_id.is_some() && before.state == TurnState::Failed;
+        let mut new = if failed && work.counts.failed > 0 {
+            NewTurn::again(before, target, None)
+        } else {
+            let (hop, hop_cap) = hops_after(&tx, before)?;
+            NewTurn::after(before, target, hop, hop_cap)
+        };
+        new.work_id = Some(work.id.clone());
+        let turn = insert_turn(&tx, &new, now)?;
+        begin_round(&tx, work, &turn, now)?;
+        prune(&tx, before.group_id.as_deref())?;
+        let queued = read_turn(&tx, &turn)?;
+        tx.commit()?;
+        Ok(queued)
+    }
+
+    /// Takes the round of the job `id` back that waits in the queue, as if it
+    /// was never begun. Answers its turn as stopped, for clients that only know
+    /// changed turns.
+    pub fn take_round_back(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction()?;
+        let Some(mut work) = read_all(&tx, "id = ?1", &id)?.pop() else {
+            return Ok(None);
+        };
+        let round = tx
+            .query_row(
+                "DELETE FROM entry WHERE work_id = ?1 AND state = 'queued' RETURNING *",
+                params![id],
+                read_turn_row,
+            )
+            .optional()?;
+        let Some(mut round) = round else {
+            return Ok(None);
+        };
+        work.take_round_back();
+        work.changed_at = u64::try_from(now).unwrap_or_default();
+        save(&tx, &mut work)?;
+        round.rev = next_rev(&tx)?;
+        (round.state, round.finished_at) = (TurnState::Stopped, Some(now));
+        (round.waiting, round.waits_for, round.working) = (None, None, None);
+        round.apps_wait = false;
+        tx.commit()?;
+        Ok(Some(round))
+    }
+
+    /// The newest turn that `chat` took.
+    pub fn newest_in(&self, chat: &str) -> Result<Option<Turn>> {
+        self.db
+            .lock()
+            .query_row(
+                "SELECT * FROM entry WHERE chat_id = ?1 AND kind = 'turn'
+                 ORDER BY seq DESC LIMIT 1",
+                params![chat],
+                read_turn_row,
+            )
+            .optional()
     }
 
     /// `group` is gone. Answers the jobs that went with it.
@@ -113,6 +200,35 @@ impl RoomStore {
                 row.get(0)
             })
     }
+}
+
+/// Whether the next round of `work` may begin.
+fn is_between_rounds(work: &Work) -> bool {
+    work.is_running() && work.open_round.is_none()
+}
+
+/// The job whose next round brings the answers to what `turn` handed off:
+/// `turn` is a round of it, or the turn that told of it.
+pub(super) fn next_round_of(db: &Connection, turn: &Turn) -> Result<Option<Work>> {
+    let is_its = |work: &Work| {
+        turn.work_id.as_ref() == Some(&work.id) || turn.chat_turn_id.as_ref() == Some(&work.turn_id)
+    };
+    let works = read_all(db, "state <> 'ended' AND chat_id = ?1", &turn.chat_id)?;
+    Ok(works
+        .into_iter()
+        .find(|work| is_between_rounds(work) && is_its(work)))
+}
+
+/// The queued turn `turn` is the next round of `work`.
+pub(super) fn begin_round(
+    tx: &Transaction<'_>,
+    mut work: Work,
+    turn: &str,
+    now: i64,
+) -> Result<()> {
+    work.begin_round(&chat_turn_id(turn));
+    work.changed_at = u64::try_from(now).unwrap_or_default();
+    save(tx, &mut work)
 }
 
 /// Saves `work` under a new `rev`, and drops the oldest of those that are over.
@@ -160,12 +276,25 @@ pub(super) fn host_started(db: &Connection) -> Result<()> {
     tx.commit()
 }
 
+/// The jobs `which`, without those that cannot be read: a newer host may have
+/// left one, and the others and the groups do not go with it.
 fn read_all(db: &Connection, which: &str, key: &dyn rusqlite::ToSql) -> Result<Vec<Work>> {
     let mut query = db.prepare_cached(&format!(
-        "SELECT work_json FROM work WHERE {which} ORDER BY seq"
+        "SELECT id, work_json FROM work WHERE {which} ORDER BY seq"
     ))?;
-    let works = query.query_map(params![key], read)?.collect();
-    works
+    let mut rows = query.query(params![key])?;
+    let mut works = Vec::new();
+    while let Some(row) = rows.next()? {
+        match read(row) {
+            Ok(work) => works.push(work),
+            // Without the error, which may quote the job.
+            Err(_) => {
+                let id: String = row.get("id")?;
+                log::warn!("[crew-rooms] work {id} of another version is left out");
+            }
+        }
+    }
+    Ok(works)
 }
 
 /// A job a newer host left in a state this one does not know stands still.

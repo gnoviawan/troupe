@@ -216,8 +216,6 @@ CREATE TABLE work (
     work_json TEXT NOT NULL
 );
 CREATE UNIQUE INDEX idx_work_running ON work(chat_id) WHERE state IN ('working', 'waiting');
-CREATE INDEX idx_work_chat ON work(chat_id);
-CREATE INDEX idx_work_state ON work(state, rev);
 CREATE TABLE work_shown (
     id INTEGER PRIMARY KEY CHECK (id = 0),
     at INTEGER NOT NULL
@@ -302,7 +300,10 @@ impl RoomStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&db)?;
         fill_posted_rev(&db)?;
-        works::host_started(&db)?;
+        // The groups are read without the jobs, but not the other way round.
+        if let Err(error) = works::host_started(&db) {
+            log::warn!("[crew-rooms] the works of the host before are as it left them: {error}");
+        }
         log::info!("[crew-rooms] store opened");
         Ok(Self {
             db: Mutex::new(db),
@@ -693,9 +694,9 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
     tx.execute(
         "INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
              from_turn_id, from_member_id, from_member_name, from_chat_turn_id, cause, hop,
-             hop_cap, title, ask, state, retry_of, command_id, created_at, can_continue)
+             hop_cap, title, ask, state, retry_of, command_id, created_at, work_id, can_continue)
          VALUES (?1, ?2, 'turn', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-             'queued', ?17, ?18, ?19, ?12 = 'cap' AND EXISTS (
+             'queued', ?17, ?18, ?19, ?20, ?12 = 'cap' AND EXISTS (
                  SELECT 1 FROM request WHERE id = ?4 AND capped IS NOT NULL))",
         params![
             id,
@@ -716,16 +717,18 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
             turn.ask,
             turn.retry_of,
             turn.command_id,
-            now
+            now,
+            turn.work_id
         ],
     )?;
     Ok(id)
 }
 
 /// Drops the oldest entries of a group, or of the hand-offs outside one, past
-/// the cap. What belongs to a request with a turn that is not over, or with
-/// something that is still to be told, stays. A message goes with the last of its turns, which need it to be tried again,
-/// so a few entries more than the cap may be left.
+/// the cap. What belongs to a request with a turn that is not over, with a job
+/// that is not, or with something that is still to be told, stays. A message
+/// goes with the last of its turns, which need it to be tried again, so a few
+/// entries more than the cap may be left.
 fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
     let held: i64 = tx.query_row(
         "SELECT COUNT(*) FROM entry WHERE group_id IS ?1",
@@ -746,6 +749,9 @@ fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
                                  AND asker.state IN ('done', 'failed'))
                      AND NOT EXISTS (SELECT 1 FROM request WHERE request.id = told.request_id
                                      AND capped IS NOT NULL)
+                 UNION SELECT request_id FROM entry
+                     WHERE group_id IS ?1 AND work_id IN (
+                         SELECT id FROM work WHERE state <> 'ended')
                  UNION SELECT id FROM request
                      WHERE group_id IS ?1 AND capped IS NOT NULL AND cap_turn IS NULL),
              old AS (

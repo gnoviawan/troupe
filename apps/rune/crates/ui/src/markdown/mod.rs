@@ -182,7 +182,8 @@ pub struct Hooks<S> {
     pub speaker: Option<Speaker<S>>,
     /// What stands under each answer once its turn left something. A member's chat sets it.
     pub noted: Option<Noted<S>>,
-    /// A press beside Copy of the last answer. The chat a member has with the person sets it.
+    /// A press beside Copy of the last answer; a phone has it in the message's sheet. The chat a
+    /// member has with the person sets it.
     pub taught: Option<Taught<S>>,
     /// Whose chat this is, when a crew member has it: a turn's work row says their name.
     pub worker: Option<String>,

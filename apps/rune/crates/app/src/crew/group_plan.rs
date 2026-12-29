@@ -13,8 +13,11 @@ use super::rooms::Act;
 use super::talk::{self, Went};
 use crate::State;
 
-/// A row per hand-off, or None for a turn that asked nobody.
+/// A row per hand-off, or None for a turn that asked nobody and for one whose job's card has them.
 pub(super) fn card(p: &Page, turn: &Turn, foot: &mut Option<El>) -> Option<El> {
+    if super::works_group::on_card(p, turn) {
+        return None;
+    }
     plan(p, &format!("crew-group-plan-{}", turn.id), &turn.member_name, p.reading.plan(&turn.id), foot)
 }
 
@@ -22,30 +25,39 @@ pub(super) fn card(p: &Page, turn: &Turn, foot: &mut Option<El>) -> Option<El> {
 pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item = &'a Turn>, foot: &mut Option<El>) -> Option<El> {
     let c = &p.t.colors;
     let rows: Vec<&Turn> = rows.collect();
-    // The words stand under each other, in a column no wider than the widest of them.
-    let column = rows.iter().map(|asked| word_width(p, asked)).fold(0.0, f32::max);
     if rows.is_empty() {
         return None;
     }
-    let mut out = col()
+    let out = col()
         .key(key.to_owned())
         .role("list")
         .label(format!("What {who} asked for"))
         .w_full()
         .radius(10.0)
         .fill(c.card)
-        .border(1.0, c.border);
-    for (n, asked) in rows.into_iter().enumerate() {
-        let line = plan_row(p, asked, column);
-        out = out.child(if n == 0 { line } else { line.border_sides([1.0, 0.0, 0.0, 0.0], c.border) });
-    }
+        .border(1.0, c.border)
+        .children(lined(p, plan_rows(p, &rows, false)));
     Some(out.children(foot.take().map(|foot| foot.px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border))))
 }
 
-fn plan_row(p: &Page, asked: &Turn, column: f32) -> El {
+/// A row per hand-off. `named` says who does it where the title does not.
+pub(super) fn plan_rows(p: &Page, rows: &[&Turn], named: bool) -> Vec<El> {
+    // The words stand under each other, in a column no wider than the widest of them.
+    let column = rows.iter().map(|asked| word_width(p, asked)).fold(0.0, f32::max);
+    rows.iter().map(|asked| plan_row(p, asked, column, named)).collect()
+}
+
+/// Rows of one card, with a line between them.
+pub(super) fn lined(p: &Page, rows: Vec<El>) -> Vec<El> {
+    let line = |(n, row): (usize, El)| if n == 0 { row } else { row.border_sides([1.0, 0.0, 0.0, 0.0], p.t.colors.border) };
+    rows.into_iter().enumerate().map(line).collect()
+}
+
+fn plan_row(p: &Page, asked: &Turn, column: f32, named: bool) -> El {
     let c = &p.t.colors;
     let open = p.room.open_rows.contains(&asked.id);
     let title = words::title(asked);
+    let shown = if named && !title.contains(&asked.member_name) { format!("{}: {title}", asked.member_name) } else { title.clone() };
     let state = progress(p, asked).words;
     let column = row().shrink_by(0.0).w(column).child(word(p, asked));
     let line = opens(p, asked, open)
@@ -59,7 +71,7 @@ fn plan_row(p: &Page, asked: &Turn, column: f32) -> El {
         .radius(9.0)
         .focus_ring(2.0, -2.0, c.focus_ring)
         .child(p.face(&asked.member_id, &asked.member_name, if p.phone { 24.0 } else { 20.0 }).key("face"))
-        .child(text(title).font(p.body(400.0)).color(c.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
+        .child(text(shown).font(p.body(400.0)).color(c.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
         .child(column);
     col().key(format!("crew-group-asked-{}", asked.id)).role("listitem").w_full().child(line).children(open.then(|| opened(p, asked)))
 }
@@ -117,6 +129,11 @@ fn progress(p: &Page, asked: &Turn) -> Progress {
     };
     let word = words::state_word(asked, false);
     Progress { words: word.to_owned(), word, mark }
+}
+
+/// Whether nothing of a hand-off goes on any more, and all of it is done.
+pub(super) fn is_done(p: &Page, asked: &Turn) -> bool {
+    progress(p, asked).mark == Mark::Done
 }
 
 /// The side of the dot before a word, and the space at both sides of the amber word.
@@ -223,10 +240,13 @@ fn opened(p: &Page, asked: &Turn) -> El {
         )
 }
 
-/// Detailed's rows over a turn's words: its tool calls, then everything it asked of others.
+/// Detailed's rows over a turn's words: its tool calls, then everything it asked of others that no
+/// card has.
 pub(super) fn work(p: &Page, turn: &Turn) -> Option<El> {
     let mut rows = super::skill_steps::in_group(p, turn, |step| step_row(p, step));
-    rows.extend(asked_rows(p, p.reading.asked(&turn.id)));
+    let on_card = super::works_group::on_card(p, turn);
+    let asked = p.reading.asked(&turn.id).filter(|asked| !on_card || asked.state == TurnState::Refused);
+    rows.extend(asked_rows(p, asked));
     (!rows.is_empty()).then(|| col().key("work").w_full().children(rows))
 }
 

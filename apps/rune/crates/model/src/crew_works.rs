@@ -15,8 +15,10 @@ use crate::crew_room_words::duration;
 pub const SCOPE: &str = "works";
 /// How many rounds an offer can allow.
 pub const ROUNDS: [u32; 3] = [5, 10, 25];
-/// With more parts than this, those that are done are one row.
-const MANY: usize = 8;
+/// With more rows than this, those that are done are one row.
+pub const MANY: usize = 8;
+/// Why a job in a group stands still when its teammates used up their hand-offs.
+const AS_OFTEN: &str = "They asked each other as often as you allow.";
 
 /// The jobs the host told of, the oldest first.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -80,6 +82,21 @@ impl Works {
         self.works.iter().filter(move |work| work.chat_id == chat && work.turn_id == turn)
     }
 
+    /// The job that the turn `turn` of `chat` worked for: as one of its rounds, else as the answer it
+    /// began with. Each turn has one at most, so what it handed on stands in one card.
+    #[must_use]
+    pub fn of_turn(&self, chat: &str, turn: &str) -> Option<&CrewWork> {
+        let find = |is: &dyn Fn(&CrewWork) -> bool| self.works.iter().rev().find(|work| work.chat_id == chat && !is_line(work) && is(work));
+        find(&|work| work.round_turns.iter().any(|round| round == turn)).or_else(|| find(&|work| work.turn_id == turn))
+    }
+
+    /// The turns whose hand-offs stand in the card of `work`, in the order they ran.
+    pub fn turns_of<'a>(&'a self, work: &'a CrewWork) -> impl Iterator<Item = &'a str> {
+        let rounds = work.round_turns.iter().filter(move |round| **round != work.turn_id);
+        let turns = std::iter::once(&work.turn_id).chain(rounds).map(String::as_str);
+        turns.filter(move |turn| self.of_turn(&work.chat_id, turn).is_some_and(|of| of.id == work.id))
+    }
+
     /// The job that goes on in `chat`, or goes on by itself later. A chat has one at most.
     #[must_use]
     pub fn running_in(&self, chat: &str) -> Option<&CrewWork> {
@@ -91,6 +108,18 @@ impl Works {
 #[must_use]
 pub fn goes_on(work: &CrewWork) -> bool {
     matches!(work.state, Is::Working | Is::Waiting)
+}
+
+/// Whether a job began and is not over. An offer is only a question, which may never be answered.
+#[must_use]
+pub fn is_begun(work: &CrewWork) -> bool {
+    !matches!(work.state, Is::Offered | Is::Ended)
+}
+
+/// Whether a job stands still until the person does something.
+#[must_use]
+pub fn needs_you(work: &CrewWork) -> bool {
+    work.state == Is::Halted || (work.state == Is::Working && work.phase == Some(Phase::NeedsYou))
 }
 
 #[must_use]
@@ -127,7 +156,58 @@ pub struct About<'a> {
     pub next: Option<&'a str>,
 }
 
-/// The line under the title of a job.
+/// What the card of a job says under its title and over its buttons.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Words {
+    /// How far it is or what became of it, short enough to stand beside a button.
+    pub line: String,
+    /// Whether `line` is a heading that asks for the person.
+    pub heading: bool,
+    /// Why it stands still or waits, or what a yes to the offer means.
+    pub more: Option<String>,
+}
+
+/// The words of the card. Someone who may only look (`asks` is false) is not asked for anything.
+#[must_use]
+pub fn words(work: &CrewWork, about: &About<'_>, asks: bool) -> Words {
+    let name = about.name;
+    let plain = |line: String, more: Option<String>| Words { line, heading: false, more };
+    match (work.state, work.why) {
+        (Is::Offered, _) => {
+            let count = count(work).map(|count| format!(", {count}")).unwrap_or_default();
+            plain(format!("Not done yet{count}."), asks.then(|| format!("{name} can keep going until it is done.")))
+        }
+        (Is::Waiting, _) if about.paused => plain(at(work, "Paused"), said(work).map(Cow::into_owned)),
+        (Is::Waiting, why) => {
+            let next = about.next.unwrap_or("later");
+            let limit = why == Some(Why::AiLimit);
+            let next = if limit { format!("goes on by itself {next}") } else { format!("{name} looks again {next}") };
+            let line = count(work).map_or_else(|| capital(&next), |count| format!("{count} · {next}"));
+            plain(line, if limit { Some(limit_reached(about)) } else { said(work).map(Cow::into_owned) })
+        }
+        (Is::Halted, Some(Why::Asks)) => {
+            let line = count(work).map_or_else(|| "Needs you".to_owned(), |count| format!("Needs you: {count} so far"));
+            plain(line, Some(if asks { halted(work, about) } else { format!("{name} has a question.") }))
+        }
+        (Is::Halted, Some(Why::AiLimit)) => plain(stands_still(work), Some(limit_reached(about))),
+        (Is::Halted, Some(Why::HandOffs)) => plain(stands_still(work), Some(AS_OFTEN.to_owned())),
+        (Is::Halted, why) => {
+            let heading = match why {
+                Some(Why::Limit) if asks => Some("Keep going?".to_owned()),
+                Some(Why::Stuck) => Some(format!("{name} is stuck")),
+                Some(Why::Cannot) => Some("It can't be done".to_owned()),
+                Some(Why::Failed) => Some("Something went wrong".to_owned()),
+                _ => None,
+            };
+            let more = matches!(why, Some(Why::Limit | Why::Stuck | Why::Cannot | Why::Failed | Why::Restarted));
+            let more = more.then(|| halted(work, about));
+            Words { heading: heading.is_some(), line: heading.unwrap_or_else(|| stands_still(work)), more }
+        }
+        _ => plain(line(work, about), None),
+    }
+}
+
+/// A job in one line, for the places without its card.
 #[must_use]
 pub fn line(work: &CrewWork, about: &About<'_>) -> String {
     match work.state {
@@ -242,7 +322,7 @@ fn halted(work: &CrewWork, about: &About<'_>) -> String {
         Some(Why::Restarted) => {
             format!("Troupe restarted while {name} was working. {name} may have sent something already. Look before you go on.")
         }
-        Some(Why::HandOffs) => so_far(work, "They asked each other as often as you allow."),
+        Some(Why::HandOffs) => so_far(work, AS_OFTEN),
         _ => stands_still(work),
     }
 }
@@ -278,6 +358,15 @@ fn done(work: &CrewWork, about: &About<'_>) -> String {
 #[must_use]
 pub fn rounds(n: u32) -> String {
     if n == 1 { "1 round".to_owned() } else { format!("{n} rounds") }
+}
+
+/// The rounds whose answers stand behind one row of the card, the oldest first: all but the last.
+/// While a round runs the one before it shows too, because its answer is the last there is.
+#[must_use]
+pub fn earlier(work: &CrewWork) -> &[String] {
+    let holds = matches!(work.phase, None | Some(Phase::FreePlace | Phase::YourMessage));
+    let shown = if work.state == Is::Working && !holds { 2 } else { 1 };
+    &work.round_turns[..work.round_turns.len().saturating_sub(shown)]
 }
 
 /// A button of a job, and what a press on it asks of the host.

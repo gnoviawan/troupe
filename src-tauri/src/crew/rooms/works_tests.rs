@@ -30,6 +30,7 @@ pub fn told(chat: &str, turn: &str, by: TurnBy) -> Told {
     Told {
         chat: chat.to_string(),
         turn: turn.to_string(),
+        began_at: 0,
         by,
         goal: "Three suppliers".to_string(),
         total: None,
@@ -85,6 +86,15 @@ fn only_time_at_the_job_counts_and_a_failed_round_counts_once() {
     work.begin_round("round-2");
     assert_eq!(work.rounds, 2);
     assert_eq!(work.round_turns.len(), 3);
+}
+
+#[test]
+fn the_chat_is_left_alone_before_a_round_but_not_after_a_press() {
+    let mut work = in_round();
+    work.turn_over(TurnEnd::Finished, MINUTE);
+    assert_eq!(work.next_at, Some(MINUTE + PAUSE_MS));
+    work.start(None, MINUTE);
+    assert_eq!(work.next_at, None);
 }
 
 #[test]

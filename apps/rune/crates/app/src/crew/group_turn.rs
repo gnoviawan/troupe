@@ -33,7 +33,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(work.into_iter().chain(said));
     let words_end = parts.len();
     parts.extend(turn.truncated.then(|| rest_of_it(p, turn)).into_iter().chain(plan));
-    let empty = parts.len() == before;
+    let empty = parts.len() == before && !super::works_group::on_card(p, turn);
     // One at a time, as in a chat: the next takes its place, so no answer moves another card.
     let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_turn_shows(r));
     let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone, &p.talk));

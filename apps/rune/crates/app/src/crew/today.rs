@@ -70,11 +70,11 @@ fn chat_pane(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Pa
 }
 
 /// The crew's chats that need the user and have no request to approve, plus every request that
-/// waits: Today's headline, the rail and the phone header all show this count.
+/// waits and every job that stands still until the user answers: Today's headline, the rail and the phone header all show this count.
 pub(super) fn things_waiting(s: &State) -> usize {
     let asked = |chat: &str| s.crew_requests().any(|r| r.session_id == chat);
     let ours = |chat: &str| s.crew.crew_chat(chat).is_some();
-    crew::needs_you(&s.rail.live.activity, |chat| ours(chat) && !asked(chat)) + s.crew_requests().count()
+    crew::needs_you(&s.rail.live.activity, |chat| ours(chat) && !asked(chat)) + s.crew_requests().count() + s.jobs_waiting(None)
 }
 
 impl State {
@@ -88,6 +88,7 @@ impl State {
         self.rail.live.heard.link_back();
         self.crew_ui.routines.link_back();
         self.crew_ui.hand_offs.link_back();
+        self.crew_ui.works.heard.link_back();
     }
 }
 
@@ -95,10 +96,10 @@ pub(super) fn link_live(s: &State) -> bool {
     s.session.status == client::link::Status::Live
 }
 
-/// Whether [`things_waiting`] is the whole truth: both lists it counts were read, over the link
+/// Whether [`things_waiting`] is the whole truth: all lists it counts were read, over the link
 /// that is live now.
 fn heard(s: &State) -> Heard {
-    let least = s.crew_ui.approvals.heard.min(s.rail.live.heard);
+    let least = s.crew_ui.approvals.heard.min(s.rail.live.heard).min(s.crew_ui.works.heard);
     if link_live(s) { least } else { least.min(Heard::Old) }
 }
 
@@ -243,7 +244,7 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
     let first = heard >= Heard::Old && super::intro::first_day(s);
     let hour = super::local_time::minute(now as i64).hour;
     let counts = crew_intro::Counts {
-        working: board(s).working.len(),
+        working: super::works_today::working(s).len(),
         done: super::today_routines::done_count(s).unwrap_or(0),
         ideas: super::today_ideas::waiting(s),
     };

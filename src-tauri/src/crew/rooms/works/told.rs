@@ -3,6 +3,7 @@
 use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState, CrewWorkWhy};
 
 use super::{Counts, LastLook, Wish, Work, ROUNDS, WORK_MS};
+use crate::crew::approvals::TOKEN_PREFIXES;
 use crate::crew::secrets::contains_secret;
 
 const MAX_PARTS: usize = 20;
@@ -17,6 +18,8 @@ pub struct Told {
     /// The chat of the call and the turn that runs there.
     pub chat: String,
     pub turn: String,
+    /// When that turn began (epoch ms).
+    pub began_at: u64,
     pub by: TurnBy,
     pub goal: String,
     pub total: Option<u32>,
@@ -72,7 +75,9 @@ pub enum WorkRefused {
     Over,
     /// Too many parts, or a text that is too long.
     TooMuch,
-    Secret,
+    /// A text looks like a password or a key: one of the part with this
+    /// number, counted from 1, or another one of the call.
+    Secret { part: Option<usize> },
 }
 
 impl WorkRefused {
@@ -85,8 +90,51 @@ impl WorkRefused {
             Self::NothingOpen => "nothing_open",
             Self::Over => "job_over",
             Self::TooMuch => "too_much",
-            Self::Secret => "looks_like_a_secret",
+            Self::Secret { .. } => "looks_like_a_secret",
         }
+    }
+
+    /// What the member reads.
+    #[must_use]
+    pub fn advice(self) -> String {
+        let advice = match self {
+            Self::OneAtATime => {
+                "Another job goes on in this chat, and a chat has one at a time. If the user \
+                 changed that job, name its goal or its parts as before, with their exact words \
+                 in user_said. If they want this one instead, stop that job first: its goal, next \
+                 user_stopped and their exact words. If neither, finish your reply without this \
+                 call."
+            }
+            Self::NeedsWords => {
+                "Only the user can stop the job or change how many there must be, in a message. \
+                 Put the exact words of that message in user_said. If the user did not say it, \
+                 call again with the same total and without user_stopped."
+            }
+            Self::NothingOpen => {
+                "The list names no part, or all of them are done, so there is nothing to go on \
+                 with. If parts of a running job are missing, list all of its parts. If not, \
+                 finish your reply without this call."
+            }
+            Self::Over => {
+                "This job is over: the user stopped it, or it reached its end. Do nothing more \
+                 for it and finish your reply."
+            }
+            Self::TooMuch => {
+                "Too long. At most 20 parts and a total of 1 to 20; 120 characters for the goal, \
+                 200 for a part and for why, 500 for a proof and for user_said."
+            }
+            Self::Secret { part: Some(part) } => {
+                return format!(
+                    "Part {part} of the list has something that looks like a password or a key, \
+                     in its text or its proof. Call again without that, with all the parts."
+                )
+            }
+            Self::Secret { part: None } => {
+                "The goal, why or user_said has something that looks like a password or a key. \
+                 Call again without that."
+            }
+        };
+        advice.to_string()
     }
 }
 
@@ -99,24 +147,17 @@ impl Told {
     }
 
     fn check(&self) -> Result<(), WorkRefused> {
-        let parts = self.parts.iter();
-        let texts = [(Some(&self.goal), MAX_GOAL), (self.why.as_ref(), MAX_TEXT)]
-            .into_iter()
-            .chain([(self.words(), MAX_PROOF)])
-            .chain(parts.flat_map(|part| {
-                [
-                    (Some(&part.text), MAX_TEXT),
-                    (part.proof.as_ref(), MAX_PROOF),
-                ]
-            }))
-            .filter_map(|(text, max)| Some((text?, max)));
-        for (text, max) in texts {
-            if text.chars().count() > max {
-                return Err(WorkRefused::TooMuch);
-            }
-            if contains_secret(text) {
-                return Err(WorkRefused::Secret);
-            }
+        let check = |text: Option<&String>, max, part| match text {
+            Some(text) if text.chars().count() > max => Err(WorkRefused::TooMuch),
+            Some(text) if holds_secret(text) => Err(WorkRefused::Secret { part }),
+            _ => Ok(()),
+        };
+        check(Some(&self.goal), MAX_GOAL, None)?;
+        check(self.why.as_ref(), MAX_TEXT, None)?;
+        check(self.words(), MAX_PROOF, None)?;
+        for (at, part) in self.parts.iter().enumerate() {
+            check(Some(&part.text), MAX_TEXT, Some(at + 1))?;
+            check(part.proof.as_ref(), MAX_PROOF, Some(at + 1))?;
         }
         let is_countable = |total: u32| (1..=MAX_PARTS).contains(&(total as usize));
         if self.parts.len() > MAX_PARTS || !self.total.is_none_or(is_countable) {
@@ -126,8 +167,9 @@ impl Told {
     }
 }
 
-/// Changes `works`, all jobs of the chat that are not over, by one call.
-/// Answers which of them it was about, and the parts the member left out.
+/// Changes `works`, all jobs of the chat that are not over and those that ended
+/// since the turn began, by one call. Answers which of them it was about, and
+/// the parts the member left out.
 pub(super) fn hear(
     works: &mut Vec<Work>,
     told: Told,
@@ -135,15 +177,17 @@ pub(super) fn hear(
     now: u64,
 ) -> Result<(usize, Vec<String>), WorkRefused> {
     told.check()?;
-    let is_same_goal = |work: &Work| key(&work.goal) == key(&told.goal);
     let is_for = |work: &Work| {
-        work.is_running() || (work.is_asking() && (told.words().is_some() || is_same_goal(work)))
+        work.is_running()
+            || (work.is_asking() && (work.is_about(&told.goal) || work.is_changed_by(&told)))
     };
     if let Some(at) = works.iter().position(is_for) {
         let left_out = works[at].hear(told, now)?;
         return Ok((at, left_out));
     }
-    if told.by == TurnBy::Round {
+    // A button of the card answers for the whole turn.
+    let was_pressed = |work: &Work| work.was_ended_by_press(told.began_at);
+    if told.by == TurnBy::Round || works.iter().any(was_pressed) {
         return Err(WorkRefused::Over);
     }
     let words = told.words().cloned();
@@ -161,6 +205,7 @@ pub(super) fn hear(
         member_id: seat.member_id.clone(),
         hire: seat.hire,
         turn_id: told.turn,
+        began_at: told.began_at,
         goal: told.goal,
         total: told.total,
         parts: Vec::new(),
@@ -186,6 +231,8 @@ pub(super) fn hear(
         working_since: None,
         counts: Counts::default(),
         last_look: LastLook::No,
+        was_silent: false,
+        is_held: false,
         next_at: None,
         command_id: None,
         created_at: at.map_or(now, |at| works[at].created_at),
@@ -200,7 +247,7 @@ pub(super) fn hear(
         return Err(WorkRefused::NothingOpen);
     }
     for (other, old) in works.iter_mut().enumerate() {
-        if at != Some(other) {
+        if at != Some(other) && old.state != CrewWorkState::Ended {
             old.end(CrewWorkWhy::Replaced, now);
         }
     }
@@ -214,12 +261,32 @@ pub(super) fn hear(
 }
 
 impl Work {
+    /// Whether `goal` names this job.
+    pub fn is_about(&self, goal: &str) -> bool {
+        key(&self.goal) == key(goal)
+    }
+
+    /// Whether Stop or No thanks was pressed since `since` (epoch ms). A person
+    /// who said it in words may ask for another job in the same turn.
+    fn was_ended_by_press(&self, since: u64) -> bool {
+        matches!(self.why, Some(CrewWorkWhy::Stopped | CrewWorkWhy::Declined))
+            && self.wish != Some(Wish::UserStopped)
+            && self.ended_at.is_some_and(|at| at >= since)
+    }
+
+    /// Whether the person's words change this job, not another one: the call
+    /// stops it, or still names a part of it.
+    fn is_changed_by(&self, told: &Told) -> bool {
+        let is_its = |part: &CrewWorkPart| find(&self.before, &part.text).is_some();
+        told.words().is_some() && (told.next == Wish::UserStopped || told.parts.iter().any(is_its))
+    }
+
     /// A call about this job. Without the person's words it can neither end nor
     /// get smaller.
     fn hear(&mut self, told: Told, now: u64) -> Result<Vec<String>, WorkRefused> {
         let has_words = told.words().is_some();
         let is_allowed = match told.by {
-            TurnBy::Person { .. } => has_words || key(&self.goal) == key(&told.goal),
+            TurnBy::Person { .. } => self.is_about(&told.goal) || self.is_changed_by(&told),
             TurnBy::Host => false,
             TurnBy::Round if self.open_round.as_ref() == Some(&told.turn) => true,
             TurnBy::Round => return Err(WorkRefused::Over),
@@ -231,6 +298,15 @@ impl Work {
         if !has_words && (changes_total || told.next == Wish::UserStopped) {
             return Err(WorkRefused::NeedsWords);
         }
+        if told.next == Wish::UserStopped {
+            // Whatever is in the list: what is done stays on the card.
+            self.end(CrewWorkWhy::Stopped, now);
+            self.wish = Some(Wish::UserStopped);
+            return Ok(Vec::new());
+        }
+        if told.parts.is_empty() {
+            return Err(WorkRefused::NothingOpen);
+        }
         if has_words {
             self.goal = told.goal;
         }
@@ -240,9 +316,6 @@ impl Work {
             return Err(WorkRefused::TooMuch);
         }
         self.set_wish(told.next, told.wait_ms, told.why);
-        if told.next == Wish::UserStopped {
-            self.end(CrewWorkWhy::Stopped, now);
-        }
         Ok(left_out)
     }
 
@@ -289,9 +362,53 @@ impl Work {
 }
 
 /// The part named `text`, whatever its case and spaces.
-pub(super) fn find<'a>(parts: &'a [CrewWorkPart], text: &str) -> Option<&'a CrewWorkPart> {
+pub fn find<'a>(parts: &'a [CrewWorkPart], text: &str) -> Option<&'a CrewWorkPart> {
     let text = key(text);
     parts.iter().find(|part| key(&part.text) == text)
+}
+
+/// Whether `text` holds a secret. The long id of a document in a link is none:
+/// it looks like a key, and the person opens the document by it.
+fn holds_secret(text: &str) -> bool {
+    let mut checked = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, link) = rest.split_at(at + 3);
+        let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>');
+        let (link, after) = link.split_at(link.find(ends).unwrap_or(link.len()));
+        checked.push_str(before);
+        checked.push_str(&without_ids(link));
+        rest = after;
+    }
+    checked.push_str(rest);
+    contains_secret(&checked)
+}
+
+/// `link` without the pieces of its path and the `id` behind it. A piece with
+/// the look of a known key stays, and so does all of a link that lets anyone
+/// who has it post something.
+fn without_ids(link: &str) -> String {
+    if link.starts_with("hooks.") || link.contains("webhook") {
+        return link.to_string();
+    }
+    let (path, query) = link.split_at(link.find(['?', '#']).unwrap_or(link.len()));
+    let is_known = |piece: &str| {
+        let is_key = |prefix: &&str| piece.starts_with(prefix);
+        piece.contains([':', '@']) || TOKEN_PREFIXES.iter().any(is_key)
+    };
+    let pieces = path.split('/').enumerate();
+    let pieces = pieces.map(|(at, piece)| {
+        if at == 0 || is_known(piece) {
+            piece
+        } else {
+            "x"
+        }
+    });
+    let path: Vec<&str> = pieces.collect();
+    let is_id = |field: &str| field.trim_start_matches(['?', '#']).starts_with("id=");
+    let fields = query.split('&');
+    let fields: Vec<&str> = fields.map(|f| if is_id(f) { "?id=" } else { f }).collect();
+    format!("{}{}", path.join("/"), fields.join("&"))
 }
 
 fn key(text: &str) -> String {

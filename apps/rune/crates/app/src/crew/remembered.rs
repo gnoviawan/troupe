@@ -22,6 +22,7 @@ use super::group_transcript::Page;
 use super::local_time;
 use super::members::Call;
 use super::talk::Look;
+use super::works_group::Spot;
 use crate::State;
 use crate::sync::Pending;
 
@@ -136,14 +137,14 @@ impl State {
 /// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
 /// with, a routine or a skill it suggested, what the teammate learned to do, then what it left in the
 /// notes. None when it left nothing. One question at a time: the suggestions wait until the job is
-/// over.
-fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
+/// over. `folds` is whether the page folds the earlier rounds of a job away.
+fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>, folds: bool, placed: impl Fn(&str) -> bool) -> Option<El> {
     let noted = in_notes(s, look, chat, turn, &placed);
-    let works = super::works_card::under(s, look, chat, turn);
+    let works = super::works_card::under(s, look, chat, turn, spot, folds);
     let learned = super::learned::under(s, look, chat, turn, &placed);
-    let later = s.crew_ui.works.stands_open(chat, turn);
-    let suggested = if later { None } else { super::suggested::under(s, look, chat, turn, &placed) };
-    let skills = if later { None } else { super::skill_offer::under(s, look, chat, turn, placed) };
+    let asks = s.works_here(chat, turn, spot.group()).any(|work| !model::crew_works::is_over(work));
+    let suggested = if asks { None } else { super::suggested::under(s, look, chat, turn, &placed) };
+    let skills = if asks { None } else { super::skill_offer::under(s, look, chat, turn, placed) };
     let mut left: Vec<El> = [works, suggested, skills, learned, noted].into_iter().flatten().collect();
     if left.len() < 2 {
         return left.pop();
@@ -261,7 +262,7 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
     col().key(format!("crew-remembered-one-{}", change.id)).w_full().child(line).children(under.collect::<Vec<_>>())
 }
 
-fn has_turn(messages: &[ChatMessage], turn: &str) -> bool {
+pub(super) fn has_turn(messages: &[ChatMessage], turn: &str) -> bool {
     messages.iter().any(|message| turn_id(&message.id).as_deref() == Some(turn))
 }
 
@@ -301,7 +302,9 @@ impl<'a> Told<'a> {
     }
 
     fn line(&self, turn: &str) -> Option<El> {
-        let line = under(self.s, self.look, self.chat, turn, |id| has_turn(self.messages, id))?;
+        let folds = !self.s.crew.detailed && !self.s.crew.only_to_read(self.chat);
+        let spot = Spot::chat(self.s, self.chat);
+        let line = under(self.s, self.look, self.chat, turn, spot, folds, |id| has_turn(self.messages, id))?;
         Some(line.pl(if self.look.phone { 0.0 } else { super::transcript::FACE + 12.0 }))
     }
 }
@@ -314,7 +317,8 @@ pub(super) fn entry(turn: &str) -> Option<&str> {
 /// The line under a teammate's answer in a group.
 pub(super) fn in_group(p: &Page, turn: &Turn) -> Option<El> {
     let (chat, own) = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref())?;
-    under(p.s, p.look(), chat, own, |id| entry(id).is_some_and(|id| p.room.room.turn(id).is_some()))
+    let placed = |id: &str| entry(id).is_some_and(|id| p.room.room.turn(id).is_some());
+    under(p.s, p.look(), chat, own, Spot::Group(p), !p.detailed(), placed)
 }
 
 impl State {
@@ -332,7 +336,8 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     s.crew_chat_member(&session)?;
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
-        under(s, Look { t, phone }, &session, &turn_id(asked)?, |id| has_turn(messages, id))
+        let (spot, folds) = (Spot::chat(s, &session), !s.crew.only_to_read(&session));
+        under(s, Look { t, phone }, &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
     }))
 }
 

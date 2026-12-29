@@ -51,6 +51,10 @@ pub(crate) use places::{place_for, place_for_turn_in, Taken};
 mod read_mark;
 mod rounds;
 mod take_back;
+mod until_done;
+pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
+mod works;
+pub(crate) use works::job_in;
 
 use super::files::stand_in;
 use super::live::{self, Live};
@@ -73,7 +77,8 @@ use crate::web::WsRelaySink;
 const GROUPS_EVERY: Duration = Duration::from_millis(500);
 /// The longest the queue goes without a look while turns are open.
 const ROUND: Duration = Duration::from_secs(30);
-/// How long a turn may wait for its member.
+/// How long a turn may wait for its member. A round waits as long as its job
+/// goes on.
 const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the transcript waits for a turn; the chat goes on after it.
 const MAX_RUN: Duration = Duration::from_secs(2 * 60 * 60);
@@ -475,7 +480,9 @@ impl RoomsEngine {
         let is_clean = self.clean_up();
         self.save_again();
         self.end_late();
-        let followed = self.follow_up(&self.crew.state());
+        let crew = self.crew.state();
+        let followed = self.follow_up(&crew);
+        let job_is_due = self.follow_jobs(&crew);
         let mut queued = match self.store.queued() {
             Ok(queued) => queued,
             Err(error) => {
@@ -486,7 +493,8 @@ impl RoomsEngine {
         let is_saved = is_clean && followed && self.unsaved.lock().is_empty();
         if queued.is_empty() && is_saved && self.active.lock().is_empty() {
             self.wake_refused();
-            return self.next_file_goes_in();
+            let look_in = [job_is_due, self.next_file_goes_in()];
+            return look_in.into_iter().flatten().min();
         }
         who_first::in_order(&mut queued, Turn::is_by_person);
         // Read after the queue: a turn made for a new hire has it.
@@ -510,7 +518,7 @@ impl RoomsEngine {
             .paused_until
             .and_then(|until| until.checked_sub(now_ms()))
             .map(|left| Duration::from_millis(left.saturating_add(1)));
-        Some(pause.map_or(ROUND, |pause| pause.min(ROUND)))
+        [pause, job_is_due, Some(ROUND)].into_iter().flatten().min()
     }
 
     /// Starts, ends or marks one queued turn. Answers the turn when it
@@ -520,7 +528,16 @@ impl RoomsEngine {
             Ok(member) => member,
             Err(reason) => return self.give_up(turn, reason),
         };
-        if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {
+        if let Some(work) = &turn.work_id {
+            let Some(work) = self.job_of(work, turn)? else {
+                let queued = TurnState::Queued;
+                return self.store.finish(&turn.id, queued, End::Stopped, now());
+            };
+            // A person's turn ended there, and what came of it goes first.
+            if self.sink.has_unheard(&work.chat_id) {
+                return Ok(None);
+            }
+        } else if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {
             return self.give_up(
                 turn,
                 match turn.waits_for {

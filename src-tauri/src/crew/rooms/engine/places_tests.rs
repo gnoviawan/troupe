@@ -8,6 +8,9 @@ use crate::web::permissions::QuestionRendezvous;
 use crate::web::prompt_turn::PromptTurnError;
 use crate::web::sink::EventSink;
 
+#[path = "works_tests.rs"]
+mod works_tests;
+
 const SHOP: &str = "shop";
 const ADS: &str = "ads";
 
