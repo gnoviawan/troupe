@@ -482,7 +482,8 @@ impl Page<'_> {
             let when = when.font(words(self.touch, 500.0)).color(self.t.colors.foreground).role("heading");
             let mut out = self.part(&format!("crew-skill-version-{n}")).gap(12.0).items_start().child(when).child(self.reading(&version.text));
             if !self.locked {
-                out = out.child(self.button(&format!("crew-skill-use-{n}"), "Use this one", ButtonVariant::Secondary, move |s| s.use_skill_version(n)));
+                let until = version.until;
+                out = out.child(self.button(&format!("crew-skill-use-{n}"), "Use this one", ButtonVariant::Secondary, move |s| s.use_skill_version(until)));
             }
             out
         };

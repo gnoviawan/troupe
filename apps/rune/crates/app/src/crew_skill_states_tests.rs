@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::DeviceAccess;
 
-use crate::crew::{new_skill_offer as new_offer, skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer, skill_row};
+use crate::crew::{new_skill_offer as new_offer, skill_detail as detail, skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer, skill_row, skill_words as words};
 use crate::crew_groups_tests::{disabled, live, says, tells};
 use crate::crew_routines_tests::calls;
 use crate::crew_skill_sheet_tests::{drawn, rect, refuse, reply, sheet_open, update, write};
@@ -234,4 +234,18 @@ fn from_your_chat_leads_out_of_a_sheet_that_stands_over_that_chat() {
         sheet_open(&rt)
     };
     assert!(!pressed(false) && pressed(true), "what is typed stays in sight");
+}
+
+#[test]
+fn use_this_one_takes_the_version_that_was_read() {
+    let mut rt = drawn(crew::skill_sheet_versions_scene, DESKTOP);
+    let until = rt.state.crew_ui.skill_work.sheets[0].detail.as_ref().expect("the skill").earlier[0].until;
+    update(&mut rt, |s| {
+        let mut now = detail(&invoices(&json!({"rev": 4})), &words("Put the total on page 2."));
+        now["earlier"] = json!([{"until": until + 5, "text": words("Put the total on top.")}, {"until": until, "text": words("Put the total at the end.")}]);
+        s.crew_ui.skill_work.sheets[0].heard(serde_json::from_value(now).expect("a skill"));
+        s.use_skill_version(until);
+    });
+    let sent = calls(&rt.state, "crew_skill_write")[0].1.clone();
+    assert_eq!((&sent["base"], &sent["fields"]["steps"][1]), (&json!(4), &json!("Put the total at the end.")));
 }

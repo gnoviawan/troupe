@@ -450,11 +450,12 @@ impl State {
         });
     }
 
-    /// "Use this one": the words of an earlier version are the skill's again.
-    pub(super) fn use_skill_version(&mut self, n: usize) {
+    /// "Use this one": the words of the version that counted until then are the skill's again. A newer
+    /// one can have come in before the press, so its place in the list says nothing.
+    pub(crate) fn use_skill_version(&mut self, until: u64) {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
-        let Some(text) = sheet.detail.as_ref().and_then(|detail| detail.earlier.get(n)).map(|version| version.text.clone()) else { return };
+        let Some(text) = sheet.detail.as_ref().and_then(|detail| detail.earlier.iter().find(|version| version.until == until)).map(|version| version.text.clone()) else { return };
         sheet.versions = false;
         sheet.fill(&text);
         self.save_skill_sheet();
