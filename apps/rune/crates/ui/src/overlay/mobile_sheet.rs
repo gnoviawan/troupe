@@ -33,6 +33,19 @@ pub fn safe_area_bottom() -> f32 {
     SAFE_BOTTOM.with(std::cell::Cell::get)
 }
 
+thread_local! {
+    static KEYBOARD: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// How much of the window's bottom an on-screen keyboard covers, set by the app at the top of each
+/// build. A sheet then stands on the keyboard, and gets no taller than the window above it.
+pub fn sync_keyboard(inset: f32) {
+    KEYBOARD.with(|c| c.set(inset.max(0.0)));
+}
+
+/// What a sheet leaves free above itself while it stands on a keyboard.
+const ABOVE_KEYBOARD_GAP: f32 = 12.0;
+
 /// Pointer travel before a press becomes a drag, so a tap on Back or the handle stays a tap.
 pub const DRAG_SLOP: f32 = 4.0;
 /// A release this fast downward closes the sheet by itself (0.11 px/ms).
@@ -223,7 +236,9 @@ impl MobileSheet {
     pub fn build(self, t: &Tokens, window: (f32, f32), layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
+        let keyboard = KEYBOARD.with(std::cell::Cell::get);
         let max_h = self.fixed_height.unwrap_or(window.1 * 0.85);
+        let max_h = if keyboard > 0.0 { max_h.min((window.1 - keyboard - ABOVE_KEYBOARD_GAP).max(0.0)) } else { max_h };
         // The pill is 36 × 5, centred in the 28 pt handle row. The button around it is 68 × 44,
         // focusable, from the sheet's top edge down (never over the scrim above it), keeping the
         // row's 28 pt footprint. Its focus ring and pressed wash draw on the 52 × 20 rounded
@@ -315,7 +330,8 @@ impl MobileSheet {
             .items_stretch();
         // A filling body is not a scroll viewport: its child (a panel with its own list) takes
         // the sheet's remaining height, so its footer sits at the sheet's bottom.
-        let pad_bottom = BODY_PAD_BOTTOM.max(self.safe_bottom);
+        let safe_bottom = if keyboard > 0.0 { 0.0 } else { self.safe_bottom };
+        let pad_bottom = BODY_PAD_BOTTOM.max(safe_bottom);
         let body = if self.fill_body {
             let body = body.pb(pad_bottom);
             // Growing starts from no height, so without a height of its own a pinned sheet would be
@@ -331,7 +347,7 @@ impl MobileSheet {
             .role("dialog")
             .label(self.title)
             // Pinned with no wrapper around it, so it slides out by its own height too.
-            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .pin(Some(0.0), None, Some(0.0), Some(keyboard))
             .max_h(max_h)
             .corners([14.0, 14.0, 0.0, 0.0])
             .fill(c.popover)
@@ -340,7 +356,7 @@ impl MobileSheet {
             .child(header)
             .child(body);
         if let Some(h) = self.fixed_height {
-            sheet = sheet.h(h);
+            sheet = sheet.h(h.min(max_h));
         }
         // The sheet's lift is the overlay elevation (`elevation-lg`), as every modal surface's.
         let slide = OverlayMotion::Sheet { edge: Edge::Bottom };

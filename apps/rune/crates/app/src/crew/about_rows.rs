@@ -9,6 +9,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, SwitchSize};
 
 use super::super::form_rows::{FADE, pressed};
+use super::super::member_view::{older_title, older_ways};
 use crate::State;
 
 /// A part of the page: its title and note beside its card, over it where there is no room. A
@@ -148,6 +149,6 @@ pub(super) fn blank(
 
 /// The computer runs a Troupe that does not know this part yet. `it` is what an update lets a person
 /// do, from its verb on.
-pub(super) fn older(t: &'static Tokens, key: &str, glyph: &'static Icon, it: &str, phone: bool, again: El) -> El {
-    blank(t, key, glyph, "Your computer has an older Troupe", &format!("Update it to {it}."), phone, Some(again))
+pub(super) fn older(s: &State, t: &'static Tokens, key: &str, glyph: &'static Icon, it: &str, phone: bool, again: El) -> El {
+    blank(t, key, glyph, &older_title(s), &format!("Update it to {it}."), phone, Some(older_ways(t, again, phone)))
 }

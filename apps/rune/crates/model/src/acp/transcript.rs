@@ -415,14 +415,17 @@ impl State {
         {
             return;
         }
-        let (guard, blocks) = split_read_only_guard(event.content.unwrap_or_default());
+        let content = event.content.unwrap_or_default();
+        // No client framed what was typed on a phone, so nothing of it is taken for a frame.
+        let framed = event.via.is_none();
+        let (guard, blocks) = if framed { split_read_only_guard(content) } else { (None, content) };
         // The echo carries the WIRE blocks; the display blocks are what the dedup below
         // compares and what the bubble draws as chips.
-        let (display, wire_skills) = wire_blocks_to_display_with_skills(blocks);
+        let (display, wire_skills) = if framed { wire_blocks_to_display_with_skills(blocks) } else { (blocks, Vec::new()) };
         let mut content: Vec<Value> = display.into_iter().map(clamp::content_block).collect();
         if let Some(first) = content
             .first()
-            .filter(|first| is_text(first) && first.get("text").is_some_and(Value::is_string))
+            .filter(|first| framed && is_text(first) && first.get("text").is_some_and(Value::is_string))
         {
             let text = text_of(first).to_owned();
             match strip_handoff_preamble(&text) {

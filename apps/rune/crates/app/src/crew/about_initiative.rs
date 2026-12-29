@@ -71,7 +71,7 @@ struct Draw<'a> {
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let x = match (&s.crew_ui.initiative.list.status, s.member_initiative(&m.id)) {
         (Status::Ready, Some(x)) => x,
-        (status, _) => return vec![alone(s, t, m, phone, vec![not_ready(t, status, phone)])],
+        (status, _) => return vec![alone(s, t, m, phone, vec![not_ready(s, t, status, phone)])],
     };
     let d = Draw { s, t, m, x: &x, locked: s.ideas_locked(), phone };
     let quiet = x.level == Level::Quiet;
@@ -97,12 +97,12 @@ fn alone(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool, content: Vec<El
 }
 
 /// What stands in for the settings until the host has sent them.
-pub(in crate::crew) fn not_ready(t: &'static Tokens, status: &Status, phone: bool) -> El {
+pub(in crate::crew) fn not_ready(s: &State, t: &'static Tokens, status: &Status, phone: bool) -> El {
     let again = |label| button(t, "crew-initiative-retry", label, phone, false, State::retry_initiative);
     match status {
         Status::Unsupported => {
             let it = "let teammates look around for you";
-            older(t, "crew-initiative-unsupported", &i::COMPASS, it, phone, again("Check again"))
+            older(s, t, "crew-initiative-unsupported", &i::COMPASS, it, phone, again("Check again"))
         }
         Status::Error(_) => {
             let title = "Could not read who looks around";

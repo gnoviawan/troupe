@@ -272,7 +272,7 @@ fn a_computer_that_did_not_understand_is_told_from_one_that_changed() {
     pick(&mut rt, SIZES[0]);
     // It opens the chat there is, as it always did.
     answer(&mut rt, Ok(json!({"memberId": "mia", "chatId": FROM})));
-    assert!(tells(&rt, "Your computer has an older Troupe. Update it, and Mia can go on with another AI here."));
+    assert!(tells(&rt, "Your computer has an older Troupe. Update it to let Mia go on with another AI here."));
     assert!(present(&rt, PICK) && sent(&rt).is_empty());
     assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
 }

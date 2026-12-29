@@ -44,7 +44,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
             card(t, "crew-initiative-nobody", vec![words])
         }
         Status::Ready if s.crew.loaded => card(t, "crew-initiative-members", rows),
-        status => not_ready(t, status, phone),
+        status => not_ready(s, t, status, phone),
     };
     page = page.child(section(t, phone, "Your crew", None, "Everyone starts Quiet. You choose who looks around.", body));
     let scroller = col()

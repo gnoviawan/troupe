@@ -194,7 +194,7 @@ fn a_busy_member_keeps_the_idea() {
         frame(s, &[in_state("a", "starting")]);
         answer(s, "crew_idea_start", Err(("CREW_MEMBER_BUSY", "busy")));
     });
-    assert_eq!(text_of(&rt, "crew-idea-error-a").as_deref(), Some("Leo is busy. Try again in a moment"));
+    assert_eq!(text_of(&rt, "crew-idea-error-a").as_deref(), Some("Leo is busy. Try again in a moment."));
     tap(&mut rt, "crew-idea-start-a");
     let sent = starts(&rt.state);
     assert_eq!(sent.len(), 2);
@@ -409,13 +409,13 @@ fn a_lost_start_the_host_still_works_on_has_no_error() {
 #[test]
 fn a_refused_start_says_why() {
     let ask = "Leo has to ask first, so this was not sent: Leo's agent has no mode that asks before it runs commands.";
-    let stopped = "This start was stopped before Leo got it";
+    let stopped = "This start was stopped before Leo got it.";
     let host = "This was stopped before it was sent.";
     for (code, message, said) in [
         ("CREW_CANNOT_ASK_FIRST", ask, ask),
         ("TURN_STOPPED_BEFORE_SENT", host, stopped),
         ("STOPPED", host, stopped),
-        ("CREW_CHAT_FAILED", "the member could not take the idea now", "Leo didn't get this idea. You can start it again"),
+        ("CREW_CHAT_FAILED", "the member could not take the idea now", "Leo didn't get this idea. You can start it again."),
     ] {
         let mut rt = open(with(&[idea("a")]), DESKTOP);
         update(&mut rt, |s| {

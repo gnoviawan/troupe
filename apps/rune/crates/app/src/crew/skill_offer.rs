@@ -14,7 +14,7 @@ use troupe_protocol::ws::{CrewSkillOffer, CrewSkillOfferState as Is};
 use super::about::when_line;
 use super::member_view;
 use super::offer_rows::{self, Offered};
-use super::remembered::{mark, with, words};
+use super::remembered::{marked_words, with};
 use super::skill_form::Over;
 use super::skill_words;
 use super::talk::Look;
@@ -189,14 +189,14 @@ fn measured(out: El, offer: &CrewSkillOffer, kept: fn(&mut OffersUi) -> &mut Kep
 
 /// A suggestion that was kept some time ago.
 fn line(s: &State, look: Look, over: &Over, member: &str, offer: &CrewSkillOffer) -> El {
-    let said = words(look, format!("You kept \u{201c}{}\u{201d}.", offer.text.name));
+    let said = marked_words(look, &i::SPARKLES, format!("You kept \u{201c}{}\u{201d}.", offer.text.name));
     let out = row().key(format!("crew-talk-skill-line-{}", offer.id)).w_full().gap(2.0).items_start();
-    out.child(mark(look, &i::SPARKLES)).child(said).children(button(s, look, over, member, offer))
+    out.child(said).children(button(s, look, over, member, offer))
 }
 
 /// The suggestions on Today, after those of routines. None while there are none.
 pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     let ui = &s.crew_ui.skills;
     let mut offers: Vec<_> = ui.list.offers().collect();
     offers.retain(|(_, offer)| ui.offers.today.shows(offer));

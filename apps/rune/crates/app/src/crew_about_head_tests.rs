@@ -101,3 +101,16 @@ fn the_head_keeps_room_for_the_name_in_a_narrow_window() {
         assert!(open[0] - head[0] > 150.0, "{open:?} in {head:?} at {width}");
     }
 }
+
+/// The lines of a page stand between its parts, and the tabs have their own line over the first.
+#[test]
+fn the_job_has_a_line_between_its_parts_and_none_over_the_first() {
+    for scene in [crew::about_scene as Scene, crew::code_about_scene] {
+        let rt = show(scene, DESKTOP);
+        let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        let top = |words: &str| all.iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("no {words}")).rect[1];
+        let (tabs, what, where_) = (rect(&rt, "crew-about-tabs-line")[1], top("What Mia does"), top("Where Mia works"));
+        let lines = |from: f32, to: f32| all.iter().filter(|e| e.key.as_deref() == Some("rule") && e.rect[1] > from && e.rect[1] < to).count();
+        assert_eq!((lines(tabs, what), lines(what, where_)), (0, 1), "the tabs at {tabs}, the parts at {what} and {where_}");
+    }
+}

@@ -196,12 +196,7 @@ impl State {
         self.drop_gone_routines(&before);
         self.crew_groups_watched();
         self.other_ai_watched(&before);
-        // The link closed on a hire and the crew has them now: it landed.
-        let landed = self.crew_ui.editor.as_ref().filter(|e| e.id.is_none() && !e.saving).and_then(|e| e.sent.clone());
-        if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
-            self.hire_landed(&id);
-        }
-        self.drop_landed_hire();
+        self.settle_lost_hires();
         self.folders_watched();
         self.drop_gone_roles();
         self.note_landed_roles();
@@ -369,6 +364,7 @@ impl State {
             can_ask: Vec::new(),
             works: Default::default(),
             sent: None,
+            not_there: false,
             error: None,
             suggestion: None,
             saving: false,
@@ -473,7 +469,7 @@ impl State {
             if !e.works.projects.is_empty() {
                 member["worksIn"] = json!(e.works.projects);
             }
-            e.sent = Some(id.clone());
+            (e.sent, e.not_there) = (Some(id.clone()), false);
             if let Some(instead) = &mut e.instead {
                 instead.name = e.name.text.trim().to_owned();
             }

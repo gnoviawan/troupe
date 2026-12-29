@@ -11,7 +11,7 @@ use ui::overlay::{ConfirmDialog, ConfirmVariant, Sheet};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant, Switch, SwitchSize};
 
-use super::form_rows::{FADE, choices_for, small_button};
+use super::form_rows::{FADE, choices_for, removes, small_button};
 use super::local_time;
 use super::routine_app::{count_today, failing_line, failing_reason, offers_edit};
 use super::routine_commands::run_now;
@@ -19,6 +19,7 @@ use super::routine_parts::{
     ASLEEP, MISSED_LABELS, last_failure, missed_at, panel_when_words, paused_note, picker, runs_failed, time,
 };
 use super::routines::RunsOf;
+use super::rule_sheet::part;
 use crate::State;
 
 const WIDTH: f32 = 420.0;
@@ -41,10 +42,6 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     } else {
         ui::shell::COLLAPSED_RAIL
     };
-    let remove = Button::new("Delete routine…")
-        .variant(ButtonVariant::Ghost)
-        .ink(t.colors.destructive)
-        .disabled(s.routines_locked());
     Sheet::new("crew-routine-panel", "Routine")
         .pane(phone.map_or(WIDTH, |window| window.0))
         .touch(touch)
@@ -52,12 +49,10 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(about(s, t, routine, member, touch))
         .child(asleep(s, t, routine, touch, menus))
-        .child(last_runs(s, t, routine, member, touch))
+        .child(recent_runs(s, t, routine, member, touch))
         .footer(
-            small_button(t, remove, touch)
+            removes(t, "Delete routine…", s.routines_locked(), touch)
                 .key("crew-routine-panel-delete")
-                // Its words start where the page's do.
-                .ml(if touch { -16.0 } else { -8.0 })
                 .on_press(move |s: &mut State| s.crew_ui.routines.delete = Some(delete.clone())),
         )
         .open(true)
@@ -101,16 +96,6 @@ pub(super) fn delete_dialog(s: &State, t: &'static Tokens, phone: bool, layer: &
         .build(t, layer);
 }
 
-fn section(t: &Tokens, key: &str) -> El {
-    col()
-        .key(key.to_owned())
-        .w_full()
-        .px(20.0)
-        .py(16.0)
-        .gap(10.0)
-        .border_sides([0.0, 0.0, 0.5, 0.0], t.colors.border)
-}
-
 fn heading(t: &Tokens, words: &str, touch: bool) -> El {
     text(words.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, 400.0, if touch { 20.0 } else { 16.0 })).color(t.colors.muted_foreground)
 }
@@ -135,7 +120,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
     let running = s.routine_busy("crew_routine_run_now", &run_now(&routine.id, routine.revision));
     let when = [Some(panel_when_words(s, routine)), count_today(s, routine)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let last_failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
-    let out = section(t, "crew-routine-panel-about")
+    let out = part("crew-routine-panel-about").gap(10.0)
         .child(
             row()
                 .w_full()
@@ -230,7 +215,7 @@ fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, men
         menus,
         move |s, n| s.set_routine_missed(&id, Missed::ALL[n]),
     );
-    section(t, "crew-routine-panel-asleep").child(heading(t, ASLEEP, touch)).child(
+    part("crew-routine-panel-asleep").gap(10.0).child(heading(t, ASLEEP, touch)).child(
         picker(
             t,
             "crew-routine-panel-missed-pick",
@@ -245,14 +230,8 @@ fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, men
     )
 }
 
-fn last_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberView, touch: bool) -> El {
-    let out = col()
-        .key("crew-routine-panel-runs")
-        .w_full()
-        .px(20.0)
-        .py(16.0)
-        .gap(10.0)
-        .child(heading(t, "Last runs", touch));
+fn recent_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberView, touch: bool) -> El {
+    let out = part("crew-routine-panel-runs").gap(10.0).child(heading(t, "Recent runs", touch));
     let runs = s.crew_ui.routines.runs(&RunsOf::Routine(routine.id.clone()));
     let failed = runs.is_some_and(|runs| runs.failed).then(|| {
         runs_failed(t, "crew-routine-panel-runs-failed", RunsOf::Routine(routine.id.clone()), touch)

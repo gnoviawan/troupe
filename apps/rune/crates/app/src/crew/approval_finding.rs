@@ -145,17 +145,18 @@ pub(super) fn command_note(t: &Tokens, r: &ApprovalRequest, words: &Words, phone
 }
 
 /// Why this asks, when that is only because the person has not seen what was written in Telegram.
-/// Where that stands in another talk, the way there.
+/// The way there, unless all of it was in front of them in this very talk.
 pub(super) fn unseen_note(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
     let talk = r.unseen.clone().filter(|_| r.is_pending())?;
     let id = &r.request_id;
     let says = asks_because_unseen(&s.crew_approval_name(r));
     let says = over_buttons(says, phone).color(t.colors.muted_foreground).wrap().key(format!("crew-approval-unread-{id}"));
-    let opens = !s.talk_on_screen(&talk) && s.talk_opens(&talk);
+    let is_left = !s.talk_on_screen(&talk) || s.crew_ui.rooms.looks.first(&talk).is_some();
+    let opens = is_left && s.talk_opens(&talk);
     let read = opens.then(|| {
         let read = Button::new("Read it").variant(ButtonVariant::Outline).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs });
         let read = read.build(t).key(format!("crew-approval-read-{id}"));
-        row().child(read.on_press(move |s: &mut State| s.open_talk(&talk)))
+        row().child(read.on_press(move |s: &mut State| s.read_unseen(&talk)))
     });
     Some(col().w_full().gap(8.0).child(says).children(read))
 }

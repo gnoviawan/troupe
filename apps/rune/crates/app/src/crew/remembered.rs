@@ -175,8 +175,7 @@ fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str)
         .w_full()
         .gap(2.0)
         .items_start()
-        .child(mark(look, &i::BRAIN))
-        .child(words(look, with(notes::several_words(&changes), all.as_deref())))
+        .child(marked_words(look, &i::BRAIN, with(notes::several_words(&changes), all.as_deref())))
         .child(arrow(look, IN_NOTES, key.clone(), open));
     let list = open.then(|| {
         let kept = |one: &CrewRemembered| kept_words(s, &one.only_in).filter(|_| all.is_none());
@@ -191,14 +190,23 @@ pub(super) fn side(look: Look) -> f32 {
     if look.phone { 44.0 } else { 28.0 }
 }
 
-pub(super) fn mark(look: Look, glyph: &'static rune::Icon) -> El {
+/// `words` beside the icon of what they are about, which stands at their first line.
+pub(super) fn marked_words(look: Look, glyph: &'static rune::Icon, words: String) -> El {
     let glyph = icon(glyph, 14.0).color(look.t.colors.muted_foreground).a11y_hidden();
-    row().shrink_by(0.0).w(INDENT - 2.0).min_h(side(look)).items_center().child(glyph)
+    let mark = row().key("mark").shrink_by(0.0).w(INDENT - 2.0).h(look.small(400.0).line_height).items_center().child(glyph);
+    line_of(look, row().min_w(0.0).shrink().gap(2.0).items_start().child(mark).child(said(look, words)))
 }
 
-pub(super) fn words(look: Look, words: String) -> El {
-    let words = text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
-    row().min_w(0.0).shrink().min_h(side(look)).items_center().child(words.role("status"))
+fn words(look: Look, words: String) -> El {
+    line_of(look, said(look, words))
+}
+
+fn said(look: Look, words: String) -> El {
+    text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink().role("status")
+}
+
+fn line_of(look: Look, said: El) -> El {
+    row().min_w(0.0).shrink().min_h(side(look)).items_center().child(said)
 }
 
 pub(super) fn arrow(look: Look, label: &str, key: String, open: bool) -> El {
@@ -248,12 +256,14 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
             .key(format!("crew-remembered-undo-{}", change.id));
         pressed(button, waits, move |s| s.turn_round(&id))
     });
+    let said = with(said, kept.as_deref());
+    // In a list the buttons stand under each other.
+    let said = if marked { marked_words(look, &i::BRAIN, said) } else { words(look, said).grow(1.0) };
     let line = row()
         .w_full()
         .gap(2.0)
         .items_start()
-        .children(marked.then(|| mark(look, &i::BRAIN)))
-        .child(words(look, with(said, kept.as_deref())))
+        .child(said)
         .children(undo)
         .children(arrow);
     let other = notes::other(change).filter(|_| whole && !change.secret).map(|other| format!("It was \u{201c}{other}\u{201d}."));
@@ -339,7 +349,7 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
         let (spot, folds) = (Spot::chat(s, &session), !s.crew.only_to_read(&session));
-        under(s, Look { t, phone }, &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
+        under(s, Look::new(t, phone), &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
     }))
 }
 

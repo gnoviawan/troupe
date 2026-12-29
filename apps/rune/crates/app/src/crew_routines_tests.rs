@@ -944,7 +944,7 @@ fn a_sentence_is_sent_to_the_member_and_kept_when_they_are_busy() {
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
     s.ask_for_routine("mia");
     answer(&mut s, "crew_routine_ask", Err(("CREW_MEMBER_BUSY", "busy")));
-    assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy. Try again in a minute.".into())));
+    assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy. Try again in a moment.".into())));
     assert_eq!(s.crew_ui.routines.ask.text, "Every Friday, send me the sales");
     s.ask_for_routine("mia");
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));

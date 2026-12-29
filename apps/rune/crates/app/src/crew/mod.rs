@@ -20,7 +20,7 @@ mod another_ai_view;
 mod apart;
 pub(crate) use apart::dock as apart_dock;
 mod apart_bar;
-pub(crate) use apart_bar::top as apart_top;
+pub(crate) use apart_bar::{over_code as apart_over_code, phone_head as apart_head, top as apart_top};
 mod apart_row;
 mod apart_scenes;
 pub use apart_scenes::{
@@ -137,7 +137,7 @@ pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
     apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_chat_apps_scene, code_folded_scene, code_initiative_scene,
-    activity_beside, code_activity_narrow_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
+    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
 };
 pub(crate) mod code_tabs;
 mod code_home_parts;
@@ -474,6 +474,7 @@ pub use via_scenes::{
     code_chat_via_scene, group_via_light_scene, group_via_scene,
 };
 pub(crate) mod unseen;
+mod written;
 mod waiting_row;
 pub mod where_scenes;
 mod work_scenes;

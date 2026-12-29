@@ -65,13 +65,18 @@ pub fn unseen_scene(s: &mut State) {
 pub(super) fn waiting(s: &mut State, entry: Value, raw: Option<Value>) {
     super::simple_scene(s);
     supported(s);
+    pending(s, &entry, raw);
+    s.crew_ui.approvals.apply(&json!({"requests": [entry]})).expect("scene requests");
+}
+
+/// The same request as Mia's chat has it.
+pub(super) fn pending(s: &mut State, entry: &Value, raw: Option<Value>) {
     let pending: model::acp::approvals::PendingPermission = serde_json::from_value(json!({
         "requestId": "perm-mia", "agentId": "assistant", "sessionId": "crew-mia",
         "options": entry["options"].clone(),
         "toolCall": {"toolCallId": "call-perm-mia", "title": entry["title"].clone(), "rawInput": raw}
     }))
     .expect("scene permission");
-    s.crew_ui.approvals.apply(&json!({"requests": [entry]})).expect("scene requests");
     s.session.chat.acp.pending_permissions.insert("perm-mia".into(), pending);
 }
 

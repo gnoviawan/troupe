@@ -175,7 +175,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
     let phone = spec.phone;
     let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let mut secondary = Vec::new();
-    let mut hang = 0.0;
+    let mut ghosts = Vec::new();
     let mut primary = None;
     if let Some((words, cancelling)) = &spec.scheduled {
         secondary.push(scheduled(t, spec, words, *cancelling, on));
@@ -194,10 +194,8 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         Next::Switch { lead, menu, primary: label, primary_icon, target } => {
             secondary.extend(lead.map(|lead| text(lead).font(font).color(c.muted_foreground)));
             if let Some(menu) = menu {
-                if secondary.is_empty() && matches!(menu.trigger, MenuTrigger::Words(_)) {
-                    hang = dock::size(phone).1;
-                }
-                secondary.push(account_menu(t, spec, menu, on, layer));
+                let list = if matches!(menu.trigger, MenuTrigger::Words(_)) { &mut ghosts } else { &mut secondary };
+                list.push(account_menu(t, spec, menu, on, layer));
             }
             let mut b = dock::primary(phone, label.clone());
             if *primary_icon {
@@ -207,10 +205,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         }
         Next::NoRoom { add_account, resume, passed } => {
             if *add_account {
-                if secondary.is_empty() {
-                    hang = dock::size(phone).1;
-                }
-                secondary.push(
+                ghosts.push(
                     dock::ghost(phone, "Add account")
                         .rest_ink(c.muted_foreground)
                         .build(t)
@@ -235,16 +230,22 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         Next::Warning { .. } | Next::None => {}
     }
     if spec.pick_ai && !matches!(spec.next, Next::Switching(_) | Next::GoingOn(_)) {
-        if secondary.is_empty() {
-            hang = dock::size(phone).1;
-        }
-        secondary.push(
+        ghosts.push(
             dock::ghost(phone, "Pick another AI")
                 .rest_ink(c.muted_foreground)
                 .build(t)
                 .key(format!("{}-pick-ai", spec.key))
                 .on_press(press(on, LimitAct::PickAi)),
         );
+    }
+    // The words of a button without a box start where the text does, so its padding hangs outside.
+    let pad = dock::size(phone).1;
+    let hang = if secondary.is_empty() && !ghosts.is_empty() { pad } else { 0.0 };
+    if phone && !secondary.is_empty() && !ghosts.is_empty() {
+        // Beside what comes first a phone has no room for them, so they have a line of their own.
+        secondary.push(row().w_full().ml(-pad).gap(8.0).items_center().flex_wrap().children(ghosts));
+    } else {
+        secondary.extend(ghosts);
     }
     Dock {
         key: spec.key.clone(),

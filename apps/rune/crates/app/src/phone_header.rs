@@ -91,10 +91,11 @@ pub(crate) fn place(s: &State, drawer: bool) -> Place {
 
 /// The phone frame: header, main area, and the drawer when open.
 pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
-    // Crew's pages and groups have a header of their own, with its way back.
-    if s.code_crew_heads_phone() {
+    // Crew's pages, its groups and a chat apart have a header of their own, with its way back.
+    let apart = crate::crew::apart_head(s, t);
+    if apart.is_some() || s.code_crew_heads_phone() {
         let drawer = s.overlays.is_open(DRAWER).then(|| drawer(s, t));
-        return col().w_full().h_full().child(main).children(drawer);
+        return col().w_full().h_full().children(apart).child(main).children(drawer);
     }
     let attention = attention_count(s);
     let folded = attention > 0 && width <= phone_shell::NARROW_WIDTH;

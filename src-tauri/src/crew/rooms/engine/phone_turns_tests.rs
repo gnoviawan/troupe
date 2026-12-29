@@ -59,7 +59,7 @@ impl OnPhone {
     /// Dina looks at what was written there, on a screen of Troupe.
     fn looks(&self) {
         let engine = &self.room.host.engine;
-        for unseen in engine.store().unseen().unwrap() {
+        for unseen in engine.store().unseen(|_, _| true).unwrap() {
             assert!(engine.talk_seen(&unseen).unwrap());
         }
     }

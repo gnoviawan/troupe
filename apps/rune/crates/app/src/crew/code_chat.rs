@@ -10,6 +10,7 @@ use rune::{El, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
+use ui::chat::sizes;
 use ui::crew_face::Motion;
 use ui::markdown::Speaker;
 use ui::overlay::{Menu, MenuItem, Placement};
@@ -22,6 +23,8 @@ use crate::{Route, State};
 
 /// How long after the hire the card still says so.
 const JUST_NOW_MS: u64 = 60 * 60 * 1000;
+/// In a pane narrower than this the card has its tags on a line of their own.
+const TWO_LINES: f32 = 480.0;
 
 impl State {
     /// The member whose home chat `session` is, whichever workspace shows it.
@@ -176,19 +179,18 @@ pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker
     s.crew_chat_member(&session)?;
     Some(Rc::new(move |s: &State, t: &'static Tokens, asked: Option<&str>, at: Option<f64>, phone: bool| {
         let c = &t.colors;
-        let size = if phone { 15.0 } else { 12.0 };
         let m = s.crew_chat_member(&session);
-        let (face, name) = m.map(|m| teller(s, t, m, &session, 20.0)).unzip();
+        let (face, name) = m.map(|m| teller(s, t, m, &session, sizes::FACE)).unzip();
         let messages = s.session.chat.acp.messages.get(&session);
         let asked = messages.zip(asked).and_then(|(messages, asked)| messages.iter().rfind(|message| message.id == asked));
-        let knows = m.zip(asked).and_then(|(m, asked)| super::knows::line(s, Look { t, phone }, m, asked));
+        let knows = m.zip(asked).and_then(|(m, asked)| super::knows::line(s, Look::new(t, phone), m, asked));
         let line = row()
-            .gap(8.0)
+            .gap(sizes::BESIDE_FACE)
             .items_center()
             .children(face)
-            .child(text(name.unwrap_or_default()).font(sans(size, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+            .child(text(name.unwrap_or_default()).font(sizes::speaker(phone, 500.0)).color(c.foreground).single_line().truncate().min_w(0.0))
             .children(at.map(|at| {
-                text(super::local_time::clock(at as i64)).font(sans(size, 400.0, 20.0)).color(c.muted_foreground).single_line()
+                text(super::local_time::clock(at as i64)).font(sizes::speaker(phone, 400.0)).color(c.muted_foreground).single_line()
             }));
         col().w_full().child(line).children(knows)
     }))
@@ -230,16 +232,57 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
         let (state, apart) = (unusual(t, allow, asks, held(true)), super::apart_row::under_card(s, t, m, true));
         return (state.is_some() || apart.is_some()).then(|| col().w_full().px(16.0).children(state).children(apart));
     }
-    let tags = row()
-        .gap(8.0)
-        .items_center()
-        .child(member_runs(s, t, m))
-        .children((apps > 0).then(|| apps_tag(t, apps, false)))
-        .child(asks_tag(t, allow, asks, false))
-        .children(held(false));
+    let tags: Vec<El> = std::iter::once(member_runs(s, t, m))
+        .chain((apps > 0).then(|| apps_tag(t, apps, false)))
+        .chain([asks_tag(t, allow, asks, false)])
+        .chain(held(false))
+        .collect();
+    let over = format!("code-crew-card-over-{}", m.id);
+    // A tab that comes to the front has no layout yet. The box under the card keeps the width it had.
+    let host = crate::composer::Host::Chat(session.to_owned());
+    let kept = || s.session.composer.widths.get(&host).map(|pane| *pane < TWO_LINES);
+    let half = rune::memo::layout_with(&over, |[_, _, w, _]| w < TWO_LINES).or_else(kept).unwrap_or(false);
     let (id, more) = (m.id.clone(), m.id.clone());
     let menu_open = s.crew_ui.code_tabs.card_menu.as_ref() == Some(&m.id);
-    let card = row()
+    let about_them = format!("About {}", m.name);
+    let about_button = if half {
+        Button::icon_only(&i::INFO, about_them.clone(), ButtonSize::IconXs).variant(ButtonVariant::Ghost).build(t).help(about_them)
+    } else {
+        Button::new(about_them).variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t)
+    };
+    let face = super::member_view::avatar(s, m, 32.0, Motion::Ambient);
+    let who = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(if half { 0.0 } else { 120.0 })
+        .child(text(m.name.clone()).font(sans(12.0, 500.0, 18.0)).color(c.foreground).single_line().truncate())
+        .children((!about.is_empty()).then(|| {
+            text(about.join(" · "))
+                .key("code-crew-card-about")
+                .font(sans(12.0, 400.0, 18.0))
+                .color(c.muted_foreground)
+                .single_line()
+                .truncate()
+        }));
+    let ways = row()
+        .gap(4.0)
+        .items_center()
+        .child(about_button.key("code-crew-card-about-button").on_press(move |s: &mut State| s.open_about_here(&id)))
+        .child(
+            Button::icon_only(&i::MORE_HORIZONTAL, format!("More for {}", m.name), ButtonSize::IconXs)
+                .variant(ButtonVariant::Ghost)
+                .build(t)
+                .key(format!("code-crew-card-more-{}", m.id))
+                .expanded(menu_open)
+                .on_press(move |s: &mut State| s.crew_ui.code_tabs.card_menu = Some(more.clone())),
+        );
+    let card = if half {
+        let line = row().w_full().gap(12.0).items_center().child(face).child(who).child(ways.shrink_by(0.0));
+        col().gap(8.0).child(line).child(one_line(tags))
+    } else {
+        row().gap(12.0).flex_wrap().items_center().child(face).child(who).child(row().gap(8.0).items_center().children(tags)).child(ways)
+    };
+    let card = card
         .key(format!("code-crew-card-{}", m.id))
         .role("region")
         .label(format!("{}, from your crew", m.name))
@@ -247,54 +290,20 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
         .min_h(52.0)
         .px(12.0)
         .py(8.0)
-        .gap(12.0)
-        .flex_wrap()
-        .items_center()
         .radius(12.0)
         .fill(c.card)
-        .border(1.0, c.border)
-        .child(super::member_view::avatar(s, m, 32.0, Motion::Ambient))
-        .child(
-            col()
-                .grow(1.0)
-                .flex_basis(0.0)
-                .min_w(120.0)
-                .child(text(m.name.clone()).font(sans(12.0, 500.0, 18.0)).color(c.foreground).single_line().truncate())
-                .children((!about.is_empty()).then(|| {
-                    text(about.join(" · "))
-                        .key("code-crew-card-about")
-                        .font(sans(12.0, 400.0, 18.0))
-                        .color(c.muted_foreground)
-                        .single_line()
-                        .truncate()
-                })),
-        )
-        .child(tags)
-        .child(
-            row()
-                .gap(4.0)
-                .items_center()
-                .child(
-                    Button::new(format!("About {}", m.name))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key("code-crew-card-about-button")
-                        .on_press(move |s: &mut State| s.open_about_here(&id)),
-                )
-                .child(
-                    Button::icon_only(&i::MORE_HORIZONTAL, format!("More for {}", m.name), ButtonSize::IconXs)
-                        .variant(ButtonVariant::Ghost)
-                        .build(t)
-                        .key(format!("code-crew-card-more-{}", m.id))
-                        .expanded(menu_open)
-                        .on_press(move |s: &mut State| s.crew_ui.code_tabs.card_menu = Some(more.clone())),
-                ),
-        );
+        .border(1.0, c.border);
     // As wide as the composer under it.
-    let host = crate::composer::Host::Chat(session.to_owned());
     let gutter = crate::composer::chat_gutter(s.composer_narrow(&host));
-    Some(col().w_full().items_center().px(gutter).pt(12.0).child(card.max_w(ui::chat::COLUMN_MAX_W)).children(super::apart_row::under_card(s, t, m, false)))
+    let out = col().key(over).w_full().items_center().px(gutter).pt(12.0);
+    Some(out.child(card.max_w(ui::chat::COLUMN_MAX_W)).children(super::apart_row::under_card(s, t, m, false)))
+}
+
+/// The tags in one line, where the last gives way before the others.
+fn one_line(tags: Vec<El>) -> El {
+    let last = tags.len().saturating_sub(1);
+    let tags = tags.into_iter().enumerate().map(|(n, tag)| tag.min_w(0.0).shrink_by(if n == last { 100.0 } else { 1.0 }));
+    row().key("code-crew-card-tags").w_full().min_w(0.0).gap(8.0).items_center().children(tags.collect::<Vec<_>>())
 }
 
 /// The ⋯ of a card: the way to the Crew workspace, by name.

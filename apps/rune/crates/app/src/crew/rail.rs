@@ -117,8 +117,9 @@ pub fn body(
         add.on_press(|s: &mut State| s.edit_crew_member(None))
     };
     nav = nav.child(section(t, "Crew", hire_help(s, add), collapsed, false));
+    // Until the crew was read nobody knows that it is empty, and the page beside says why.
     if s.crew.members.is_empty() {
-        nav = nav.child(hire_row(s, t, collapsed));
+        nav = nav.children(s.crew.loaded.then(|| hire_row(s, t, collapsed)));
     } else {
         for member in &s.crew.members {
             let id = member.id.clone();

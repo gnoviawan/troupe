@@ -215,6 +215,23 @@ fn a_teammate_is_new_only_until_somebody_wrote() {
 }
 
 #[test]
+fn the_rail_says_that_nobody_is_there_only_once_the_crew_was_read() {
+    let empty = |rt: &Runtime<State>| (present(rt, "crew-zero-No groups yet"), present(rt, "crew-zero-Hire someone"));
+    for scene in [crew::shell_scene, crew::computer_off_light_scene, crew::unavailable_scene] {
+        let rt = drawn(scene, DESKTOP);
+        assert_eq!(empty(&rt), (false, false));
+        assert!(present(&rt, "crew-group-new") && present(&rt, "crew-hire-add"), "the parts keep their names");
+    }
+    let mut s = State::default();
+    crew::shell_scene(&mut s);
+    s.crew.apply_watch(json!({"members": []})).expect("an empty crew");
+    assert_eq!(empty(&runtime_with(s, DESKTOP)), (true, true));
+    // The link went away after the crew was read: who was there stays.
+    let rt = drawn(crew::computer_off_scene, DESKTOP);
+    assert!(present(&rt, "crew-member-mia"));
+}
+
+#[test]
 fn the_folded_rail_has_a_line_and_a_whole_plus_for_each_part() {
     let mut rt = drawn(crew::rail_folded_scene, DESKTOP);
     for (key, name) in [("crew-group-new", "New group"), ("crew-hire-add", "Hire someone")] {
@@ -240,6 +257,8 @@ fn codes_folded_rail_shows_that_there_is_more_and_that_a_hidden_row_waits() {
     };
     // There is room for everybody in a window of this height.
     let rt = folded(DESKTOP, |_| {});
+    let tops = ["rail-automations", "rail-section-crew", "code-crew-home", "code-crew-toggle", "code-crew-add"].map(|key| of(&rt, key).rect[1]);
+    assert!(tops.is_sorted(), "a line, then who it is, then what one can do: {tops:?}");
     let band = of(&rt, "code-crew-rows").rect;
     let last = of(&rt, "crew-rail-group-month-end").rect;
     assert!(last[1] + last[3] <= band[1] + band[3] + 0.5, "nobody is cut: {last:?} in {band:?}");

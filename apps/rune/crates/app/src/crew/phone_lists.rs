@@ -77,7 +77,7 @@ fn people_bar(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
 /// Everybody on the crew, then the groups, with nothing picked: a row opens its page over this one.
 fn people(s: &State, t: &'static Tokens) -> Vec<El> {
     if let Some(reason) = &s.crew.unavailable {
-        return vec![col().w_full().padding(8.0).child(super::member_view::unavailable(t, reason, true))];
+        return vec![col().w_full().padding(8.0).child(super::member_view::unavailable(s, t, reason, true))];
     }
     if !s.crew.loaded {
         return vec![quiet(t, "Loading crew…").key("crew-people-loading").px(8.0).py(12.0)];

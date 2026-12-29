@@ -58,12 +58,18 @@ impl State {
     }
 
     /// How many things this chat waits for: its requests, or one when it needs the person for
-    /// something else.
-    pub(super) fn chat_waiting(&self, chat: &str) -> usize {
+    /// something else. A question is there before the host's record of the chat says so.
+    pub(crate) fn chat_waiting(&self, chat: &str) -> usize {
         match self.crew_ui.approvals.pending().filter(|r| r.session_id == chat).count() {
-            0 => usize::from(self.chat_needs_you(chat, false)),
+            0 => usize::from(self.chat_needs_you(chat, false) || self.has_question(chat)),
             asked => asked,
         }
+    }
+
+    /// Whether a question or a form of this chat stands open on this device.
+    pub(super) fn has_question(&self, chat: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        acp.pending_questions.values().any(|q| q.session_id == chat) || acp.pending_elicitations.values().any(|e| e.session_id == chat)
     }
 
     /// How many things wait in the chats a teammate has apart from their own.
@@ -126,7 +132,7 @@ pub(super) fn works_words(s: &State, chat: &str) -> &'static str {
 /// group: it is a press on Back away, with Stop at the turn.
 pub(crate) fn dock(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec<El> {
     let Some(seat) = s.crew.seat(chat) else { return Vec::new() };
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     // Somebody who left waits for nothing.
     let waits = seat.member.filter(|_| s.chat_waiting(chat) > 0);
     let words = waits.map_or_else(|| "You can only read this.".to_owned(), |member| format!("{} needs you", member.name));

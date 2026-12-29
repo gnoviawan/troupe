@@ -1164,7 +1164,8 @@ export type CrewSkillVersion = {
  * Why the host asks before it saves what a member wants to keep. `tooManyOn`:
  * it is a new one and as many are on as can be. `secondToday`: the member
  * learned a new one in this chat today already. `fromPhone`: what the user
- * wrote in a messenger on their phone began the work.
+ * wrote in a messenger on their phone began the work. `unseenWords`: the member
+ * knows of such words that the user has not seen in Troupe.
  */
 export type CrewSkillWhy =
   | 'ownIdea'
@@ -1173,6 +1174,7 @@ export type CrewSkillWhy =
   | 'afterUndo'
   | 'privateGroup'
   | 'fromPhone'
+  | 'unseenWords'
   | 'tooManyOn'
   | 'secondToday'
   | 'unknown'
@@ -1184,6 +1186,7 @@ export const CrewSkillWhyValues = [
   'afterUndo',
   'privateGroup',
   'fromPhone',
+  'unseenWords',
   'tooManyOn',
   'secondToday',
   'unknown'
@@ -2382,6 +2385,11 @@ export type UserSteerEvent = {
   steerId?: string
   /** The running turn the input joined (`None` for a turnless prompt). */
   turnId?: string
+  /**
+   * The messenger a person wrote it in, `telegram`: what they typed there
+   * into a question of the running turn. Absent for what came from Troupe.
+   */
+  via?: string
 }
 
 /** The delta the host sends when it could not queue the one before it. */

@@ -115,13 +115,10 @@ pub(super) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     let picked = choices[at];
     let cancel = Button::new("Cancel").variant(ButtonVariant::Secondary);
     let go = Button::new(picked.act()).disabled(s.crew.read_only || s.crew_ui.mutation_pending);
-    // "Pause until tomorrow" does not fit in half a phone, so there each has the whole width.
-    let button = |button: Button| {
-        if phone { button.size(ButtonSize::Touch).build(t).radius(10.0).w_full() } else { button.size(ButtonSize::Sm).build(t) }
-    };
+    let button = |button: Button| button.size(if phone { ButtonSize::Touch } else { ButtonSize::Sm }).build(t);
     let cancel = button(cancel).key("crew-pause-cancel").on_press(|s: &mut State| s.crew_ui.pause_all = false);
     let go = button(go).key("crew-pause-save").on_press(|s: &mut State| s.set_crew_paused(true));
-    let out = Dialog::new("crew-pause-all", TITLE).width(560.0).header(header(t, phone)).child(until(t, choices, at, phone)).child(card(
+    let means = card(
         t,
         "crew-pause-means",
         vec![
@@ -129,9 +126,9 @@ pub(super) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
             line(t, "Routines", &picked.routines(counted(s, picked, now)), phone),
             line(t, "Work under way", "It is finished. Nothing new starts by itself.", phone),
         ],
-    ));
-    let out = if phone { out.child(col().w_full().gap(8.0).child(go).child(cancel)) } else { out.footer(cancel).footer(go) };
-    out.open(true).on_close(|s: &mut State| s.crew_ui.pause_all = false).build(t, layer);
+    );
+    let out = Dialog::new("crew-pause-all", TITLE).width(560.0).header(header(t, phone)).child(until(t, choices, at, phone)).child(means);
+    out.footer(cancel).footer(go).stacked(phone).open(true).on_close(|s: &mut State| s.crew_ui.pause_all = false).build(t, layer);
 }
 
 /// What the Schedule page has between now and the end of the pause. None while its list isn't read.

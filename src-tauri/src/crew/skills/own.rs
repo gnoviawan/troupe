@@ -8,7 +8,9 @@ use super::proof::NoSave;
 use super::{tell, Book, Lesson, NotDone, Skill, SkillError, Wish};
 use crate::crew::model::CrewMember;
 use crate::crew::place::Place;
-use crate::crew::rooms::{at_work_in, began_on_phone, chat_turn_of};
+use crate::crew::rooms::{
+    at_work_in, began_on_phone, chat_turn_of, unseen_in, unseen_without_a_turn,
+};
 use crate::crew::store::CrewStore;
 
 /// What became of a skill that a member wanted to keep.
@@ -21,10 +23,12 @@ pub enum Learned {
 
 const NO_TURN: &str = "This only works while you answer in this chat, and nowhere else.";
 
-/// Whether the user wrote on their phone any of what `chat` works on.
-fn works_from_phone(chat: &str) -> bool {
-    let mut turns = at_work_in(chat).into_iter().chain(chat_turn_of(chat));
-    turns.any(|turn| began_on_phone(&turn))
+/// The turns that began what `chat` works on now.
+fn works_for(chat: &str) -> Vec<String> {
+    at_work_in(chat)
+        .into_iter()
+        .chain(chat_turn_of(chat))
+        .collect()
 }
 
 impl CrewStore {
@@ -156,11 +160,14 @@ impl CrewStore {
         let Some(from) = self.works_from(chat) else {
             return not_done("no_turn", NO_TURN);
         };
+        let turns = works_for(chat);
+        let unseen = |turn: &String| unseen_in(turn).is_some();
         let moment = Moment {
             said: &said,
             from,
             is_private: self.keeps_to_itself(place),
-            on_phone: works_from_phone(chat),
+            on_phone: turns.iter().any(|turn| began_on_phone(turn)),
+            has_unseen: turns.iter().any(unseen) || unseen_without_a_turn(chat).is_some(),
             may_tell: &|skill: &Skill| self.may_tell_skill(skill, place),
         };
         let mut learned = Learned::Saved;

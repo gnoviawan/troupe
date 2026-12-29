@@ -316,6 +316,8 @@ mod crew_activity_told_tests;
 #[cfg(test)]
 mod crew_small_phone_tests;
 #[cfg(test)]
+mod crew_phone_feet_tests;
+#[cfg(test)]
 mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;
@@ -1589,7 +1591,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
     changed |= read_changed;
-    let next_look = state.crew_unseen_tick(now);
+    let (look_changed, next_look) = state.crew_unseen_tick(now, tx);
+    changed |= look_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_talk_end_tick(tx);
@@ -2321,6 +2324,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-activity-handoffs", crew::activity_hand_offs_scene),
             ("code-crew-groups", crew::code_groups_scene),
             ("code-crew-group", crew::code_group_scene),
+            ("code-crew-group-beside", crew::code_group_beside_scene),
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),

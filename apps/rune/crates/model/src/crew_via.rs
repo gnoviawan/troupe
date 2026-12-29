@@ -25,17 +25,37 @@ pub fn of(message: &ChatMessage) -> Option<&'static str> {
     words(message.rest.get(KEY)?.as_str())
 }
 
-/// Whether something in the message is somebody else's: forwarded, or what it replies to.
+/// Whether it was not written in Troupe, also when this app does not know where.
 #[must_use]
-pub fn quotes(text: &str) -> bool {
-    text.lines().any(|line| line.starts_with('>'))
+pub fn is_elsewhere(message: &ChatMessage) -> bool {
+    message.rest.contains_key(KEY)
 }
 
-/// The Markdown that draws each line on a line of its own, as the phone shows it. Markdown alone
-/// makes one line of a list of beans.
+/// A run of lines of a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Typed(String),
+    /// Somebody else's words: forwarded, or what the message answers. Without the sign that begins
+    /// each line of a quote.
+    Quoted(String),
+}
+
+/// All the words of `text`, with each quote by itself. What stands between two parts keeps its
+/// distance, so blank lines around one are not in it.
 #[must_use]
-pub fn as_written(text: &str) -> String {
-    text.replace('\n', "  \n")
+pub fn parts(text: &str) -> Vec<Part> {
+    let mut parts: Vec<(bool, Vec<&str>)> = Vec::new();
+    for line in text.split('\n') {
+        let quoted = line.strip_prefix('>');
+        let line = quoted.map_or(line, |line| line.strip_prefix(' ').unwrap_or(line));
+        match parts.last_mut() {
+            Some((is_quote, lines)) if *is_quote == quoted.is_some() => lines.push(line),
+            _ => parts.push((quoted.is_some(), vec![line])),
+        }
+    }
+    let parts = parts.into_iter().map(|(is_quote, lines)| (is_quote, lines.join("\n").trim_matches('\n').to_owned()));
+    let parts = parts.filter(|(_, words)| !words.is_empty());
+    parts.map(|(is_quote, words)| if is_quote { Part::Quoted(words) } else { Part::Typed(words) }).collect()
 }
 
 #[cfg(test)]

@@ -54,7 +54,7 @@ impl Page<'_> {
             return vec![line.children(said)];
         }
         let no = self.button("crew-skill-refuse", "No thanks", ButtonVariant::Ghost, |s| s.answer_skill_offer(false));
-        let keep = line.child(keep(if self.sheet.doing == Some(Doing::Keep) { "Saving\u{2026}" } else { "Keep it" }));
-        if self.touch { vec![keep, no.w_full()] } else { vec![keep.child(no)] }
+        let keep = keep(if self.sheet.doing == Some(Doing::Keep) { "Saving\u{2026}" } else { "Keep it" });
+        if self.touch { vec![line.child(keep), no.w_full()] } else { vec![line.justify_end().child(no).child(keep)] }
     }
 }

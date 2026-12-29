@@ -54,7 +54,9 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, la
     };
     let head = header(s, t, target, &shown.title, &shown.line, phone);
     let body = col().key("install-body").w_full().gap(16.0).items_stretch().children(shown.body);
-    let mut out = Dialog::new(KEY, shown.title).header(head).width(WIDTH).child(scroller(t, height, body));
+    // On a phone the dialog itself scrolls what stands between the header and the buttons.
+    let body = if phone { body } else { scroller(t, height, body) };
+    let mut out = Dialog::new(KEY, shown.title).header(head).width(WIDTH).stacked(phone).child(body);
     for button in shown.footer {
         out = out.footer(button);
     }
@@ -102,7 +104,11 @@ fn header(s: &State, t: &'static Tokens, target: &Target, title: &str, line: &st
 /// A button of the footer: the one that goes on, or a quieter one.
 fn act(t: &Tokens, key: &str, label: &str, main: bool, disabled: bool, phone: bool, press: fn(&mut State)) -> El {
     let out = Button::new(label)
-        .variant(if main { ButtonVariant::Default } else { ButtonVariant::Outline })
+        .variant(match (main, phone) {
+            (true, _) => ButtonVariant::Default,
+            (false, true) => ButtonVariant::Secondary,
+            (false, false) => ButtonVariant::Outline,
+        })
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
         .disabled(disabled)
         .build(t)

@@ -452,6 +452,8 @@ impl State {
                     self.session.chat_route.code.drop_link();
                     self.after_hire(chat_route::navigate(&self.target_hash(), &id, None))
                 }
+                // It was left by its arrow, and what is in front now has an address (`code_address_sync`).
+                (None, Some(_)) if self.crew_address.up && self.code_front().is_some() => None,
                 (None, Some(old)) => chat_route::clear(&self.target_hash(), Some(&old)),
                 (None, None) => None,
             };

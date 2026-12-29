@@ -163,7 +163,7 @@ fn today_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
 /// `lead` is an icon button of 44 px. Its glyph of 16 starts with the page's words, and the title
 /// stands 6 px behind the glyph, over the button's empty edge, as on About a teammate.
 pub(super) fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
-    let (start, back) = if lead.is_some() { (2.0, -12.0) } else { (16.0, 0.0) };
+    let (start, back) = if lead.is_some() { (super::member_view::BACK_AT, -12.0) } else { (16.0, 0.0) };
     row()
         .key("crew-phone-header")
         .w_full()

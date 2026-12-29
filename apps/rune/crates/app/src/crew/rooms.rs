@@ -239,6 +239,12 @@ impl RoomsUi {
         self.groups.values().any(|group| group.is_sending() || waits(group))
     }
 
+    /// The link is back. What was written meanwhile is on its way.
+    pub fn link_back(&mut self) {
+        self.looks.link_back();
+        self.groups.values_mut().for_each(|group| group.fresh = false);
+    }
+
     /// The link was replaced. A read on the old one never answers.
     pub fn relink(&mut self) {
         self.ask_afresh();

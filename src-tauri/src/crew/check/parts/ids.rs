@@ -200,7 +200,7 @@ impl Look {
         }
         let is_id = at.is_id || is_number || is_unreadable(text);
         if at.in_talk {
-            self.found.to_talk |= is_id || text.starts_with('#');
+            self.found.to_talk |= is_id || text.starts_with(['#', '!']) || is_of_talk(text);
         } else {
             self.found.others |= is_id || word_parts(at.name).iter().any(|part| part == "webhook");
         }
@@ -216,6 +216,15 @@ fn is_id_by_name(name: &str) -> bool {
         let one = last.strip_suffix('s').unwrap_or(last);
         ENDINGS.iter().any(|ending| one.ends_with(ending))
     })
+}
+
+/// "spaces/AAAAMpdlehY", also without what stands before the "/". Such an id
+/// needs no digit, so only the field tells it from a name like "WhatsApp".
+fn is_of_talk(text: &str) -> bool {
+    let is_word = !text.contains(char::is_whitespace);
+    let capitals = text.chars().filter(char::is_ascii_uppercase).count();
+    let is_code = capitals > 2 && text.contains(|c: char| c.is_ascii_lowercase());
+    is_word && (text.contains('/') || is_code)
 }
 
 /// Whether nothing in `text` is a word.

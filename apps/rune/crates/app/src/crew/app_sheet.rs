@@ -12,7 +12,8 @@ use ui::overlay::{ConfirmDialog, ConfirmVariant, Sheet};
 
 use super::apps::{AppState, Asking};
 use super::apps_view::{NOBODY_USES, SIGN_IN_FAILED, button, cancel_sign_in, line_of, quiet, sign_in, state_mark, tile, waiting, who_can_use, words};
-use super::form_rows::{disclosure, pressed};
+use super::form_rows::{disclosure, pressed, removes};
+use super::rule_sheet::part;
 use crate::State;
 use crate::settings_mcp::id_of;
 
@@ -38,10 +39,6 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, phone: bool, window: (f32, f3
     super::another_ai_view::layer(s, t, phone.then_some(window), layer);
 }
 
-fn sheet_section(t: &Tokens, key: &str) -> El {
-    col().key(key.to_owned()).w_full().px(20.0).py(16.0).gap(12.0).border_sides([0.0, 0.0, 0.5, 0.0], t.colors.border)
-}
-
 /// An installed app: its state, its sign-in, and who can use it.
 fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, layer: &mut Vec<El>) {
     let c = &t.colors;
@@ -56,21 +53,21 @@ fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, lay
         .items_center()
         .child(tile(s, t, &name, Some(id), 32.0))
         .child(quiet(t, touch, line_of(s, server)).wrap().grow(1.0).min_w(0.0));
-    let who = sheet_section(t, "crew-app-sheet-who")
+    let who = part("crew-app-sheet-who").gap(12.0)
         .child(text("Who can use it").font(words(touch, 500.0)).color(c.foreground).role("heading"))
         .child(who_can_use(s, t, id, &name, touch));
     let more = button(t, "crew-app-sheet-settings", "More in Troupe's settings", ButtonVariant::Ghost, false, touch)
         .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE)));
     let off = s.crew_apps_view_only().is_some();
-    let remove = button(t, "crew-app-remove", "Remove app…", ButtonVariant::Outline, off, touch);
+    let remove = removes(t, "Remove app…", off, touch).key("crew-app-remove");
     let remove = pressed(remove, off, |s| s.crew_apps.asking = Some(Asking::Remove));
     Sheet::new("crew-app-sheet", name.clone())
         .pane(phone.unwrap_or(SHEET))
         .touch(touch)
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
-        .child(sheet_section(t, "crew-app-sheet-about").child(head).child(status_line(s, t, server, touch)).children(trouble(s, t, server, &name, touch)))
+        .child(part("crew-app-sheet-about").gap(12.0).child(head).child(status_line(s, t, server, touch)).children(trouble(s, t, server, &name, touch)))
         .child(who)
-        .child(sheet_section(t, "crew-app-sheet-remove").items_start().child(remove))
+        .child(part("crew-app-sheet-remove").items_start().child(remove))
         // Its words start where the page's do.
         .footer(more.ml(if touch { -16.0 } else { -8.0 }))
         .open(true)

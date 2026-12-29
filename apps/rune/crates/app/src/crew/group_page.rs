@@ -3,7 +3,7 @@
 
 use model::crew_groups::CrewGroupView;
 use model::crew_routines::Status;
-use rune::{El, col, el, row, text};
+use rune::{Align, El, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Menu, MenuItem, Placement};
@@ -12,6 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_side::{Panel, TOGGLE_INSET};
 use super::groups::MENU;
+use super::member_view::{older_ways, older_words};
 use super::page::Page;
 use crate::State;
 
@@ -21,7 +22,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: 
     let out = if phone || s.in_crew() { out } else { out.bar(el()) };
     let Some(group) = s.shown_group(id) else {
         if let Some(reason) = &s.crew.unavailable {
-            return out.child(super::member_view::unavailable(t, reason, phone).px(16.0).py(16.0));
+            return out.child(super::member_view::unavailable(s, t, reason, phone).px(16.0).py(16.0));
         }
         return out.child(quiet(t, "Loading crew…", phone));
     };
@@ -37,20 +38,16 @@ pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: 
     if panel == Panel::Open { super::group_side::beside(out, s, t, &group, layer) } else { out }
 }
 
-/// A computer whose Troupe does not know groups, by its name when it is not this one.
+/// A computer whose Troupe does not know groups.
 fn older(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool) -> El {
-    let computer = s.session.remote_host.as_ref().map(|host| host.display_name.trim()).filter(|name| !name.is_empty());
     let id = group.id.clone();
-    quiet(t, &format!("{} has an older Troupe. Update it to use groups.", computer.unwrap_or("Your computer")), phone)
-        .gap(8.0)
-        .child(
-            Button::new("Check again")
-                .variant(ButtonVariant::Secondary)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                .build(t)
-                .key("crew-group-check-again")
-                .on_press(move |s: &mut State| s.check_groups_again(&id)),
-        )
+    let again = Button::new("Check again")
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .build(t)
+        .key("crew-group-check-again")
+        .on_press(move |s: &mut State| s.check_groups_again(&id));
+    quiet(t, &older_words(s, "use groups"), phone).gap(8.0).child(older_ways(t, again, phone))
 }
 
 /// The transcript, or why there is none yet.
@@ -66,7 +63,7 @@ fn conversation(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: boo
     }
     let Status::Error(why) = &room.status else { return loading() };
     let id = group.id.clone();
-    quiet(t, "The messages didn't load.", phone).gap(8.0).child(note(t, why, phone)).child(
+    quiet(t, "The messages didn't load.", phone).gap(8.0).child(note(t, why, phone).align(Align::Center)).child(
         Button::new("Try again")
             .variant(ButtonVariant::Secondary)
             .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
@@ -119,7 +116,7 @@ fn note(t: &Tokens, words: &str, phone: bool) -> El {
 }
 
 fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
-    col().key("crew-group-quiet").grow(1.0).w_full().min_h(0.0).px(16.0).center().child(note(t, words, phone))
+    col().key("crew-group-quiet").grow(1.0).w_full().min_h(0.0).px(16.0).center().child(note(t, words, phone).align(Align::Center))
 }
 
 fn open_settings(id: String) -> impl Fn(&mut State) + 'static {
@@ -185,9 +182,6 @@ fn phone_header(s: &State, t: &'static Tokens, group: &CrewGroupView, layer: &mu
     const MORE: &str = "crew-group-more";
     let c = &t.colors;
     let back = group.id.clone();
-    let square = |glyph: &'static rune::Icon, words: &str| {
-        Button::icon_only(glyph, words, ButtonSize::IconXs).variant(ButtonVariant::Ghost).build(t).min_w(44.0).min_h(44.0).shrink_by(0.0)
-    };
     let about = row()
         .key("crew-group-about")
         .role("button")
@@ -224,19 +218,13 @@ fn phone_header(s: &State, t: &'static Tokens, group: &CrewGroupView, layer: &mu
             }))
             .overlay(t, layer, MORE);
     }
-    row()
-        .key("crew-group-head")
-        .w_full()
-        .min_h(ui::mobile::HEADER)
-        .px(8.0)
-        .gap(4.0)
-        .items_center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
+    super::member_view::bar(t, "crew-group-head", true)
         .child(
-            square(&i::CHEVRON_LEFT, s.leave_crew_page_words())
+            ui::mobile::icon_button(t, &i::CHEVRON_LEFT, s.leave_crew_page_words())
                 .key("crew-group-back")
+                .shrink_by(0.0)
                 .on_press(move |s: &mut State| s.leave_group_page(&back)),
         )
         .child(about)
-        .child(square(&i::MORE_HORIZONTAL, "More").key(MORE).on_press(|s: &mut State| s.overlays.open(MENU)))
+        .child(ui::mobile::icon_button(t, &i::MORE_HORIZONTAL, "More").key(MORE).shrink_by(0.0).on_press(|s: &mut State| s.overlays.open(MENU)))
 }

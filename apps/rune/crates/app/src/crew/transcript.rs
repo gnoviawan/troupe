@@ -42,7 +42,7 @@ pub fn view(
     session: &str,
     phone: bool,
 ) -> El {
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
     let read = s.only_reads(session);
     let all = read || s.crew.detailed;
@@ -148,7 +148,7 @@ pub fn view(
         }
         if let Some(run) = runs.get(&n) {
             folded = Some(run.last);
-            content = content.child(group_runs::line(look, &message.id, run));
+            content = content.child(group_runs::line(look, &message.id, run, marks.say_the_day_of(run.at)));
         }
         if folded.is_some() {
             continue;
@@ -185,7 +185,10 @@ pub fn view(
             }
             words = post.body.to_owned();
         }
+        let via = model::crew_via::of(message);
+        let is_elsewhere = model::crew_via::is_elsewhere(message);
         if message.role == Role::User
+            && !is_elsewhere
             && message.blocks.iter().all(|b| b.get("text").is_some())
             && model::crew_intro::hired_marker(&words).is_some()
         {
@@ -197,18 +200,12 @@ pub fn view(
             }
             continue;
         }
-        let via = model::crew_via::of(message);
-        let mut linked = model::crew_mentions::linked(&words, &crew);
-        if via.is_some() {
-            linked = model::crew_via::as_written(&linked);
-        }
-        let prose = ui::markdown::prose(
-            t,
-            &format!("md-{}", message.id),
-            &linked,
-            message.streaming,
-            &hooks.for_message(&message.id),
-        );
+        let prose = if is_elsewhere {
+            super::written::elsewhere(s, look, &words, &crew)
+        } else {
+            let linked = model::crew_mentions::linked(&words, &crew);
+            ui::markdown::prose(t, &format!("md-{}", message.id), &linked, message.streaming, &hooks.for_message(&message.id))
+        };
         let items = model::chat_media::attachments(&message.blocks);
         let media = ui::chat::attachments::media_blocks(
             t,
@@ -223,8 +220,9 @@ pub fn view(
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
             let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
-            let written = talk::written(look, COLUMN, via, media, copy, body);
-            content = content.child(talk::held(look, written.key(key), own, false)).children(knows);
+            let written = talk::written(look, via, media, copy, body);
+            let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
+            content = content.child(written).children(knows);
             continue;
         }
         let took = with.first().map(|first| (message.timestamp - tool_at(first)) as i64);
@@ -342,7 +340,7 @@ pub fn view(
     // Older messages that are read or did not come. That there are no more needs no word.
     let older = ui::chat::older_status::older_banner_kind(&s.session.chat.acp, session, false)
         .map(|kind| ui::chat::older_status::banner(t, kind, session, crate::chat_view::lenses().step));
-    el().key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(older).children(jump)
+    super::unseen::stands(el(), session).key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(older).children(jump)
 }
 
 impl State {
@@ -565,7 +563,7 @@ fn instructions(s: &State, look: Look, post: &Post<'_>, id: &str, body: &str) ->
 
 /// The words under a work row that stands for a post. They begin where those of an answer do.
 pub(super) fn post_body(t: &'static Tokens, key: String, words: &str, phone: bool) -> El {
-    text(words.to_owned()).key(key).font(Look { t, phone }.body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
+    text(words.to_owned()).key(key).font(Look::new(t, phone).body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
 }
 
 /// What the member does now, under the last message. `group` is where, when that is not this chat's

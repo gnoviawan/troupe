@@ -63,44 +63,49 @@ pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
     Some(if spec.resuming && !spec.busy { hint.role("status").label(words) } else { hint })
 }
 
-pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
+/// "+" of a message box. It is lit while its menu is open.
+pub fn plus(t: &Tokens, label: &str, phone: bool, open: bool) -> Button {
     let c = &t.colors;
+    let (side, reach, glyph) = if phone { (36.0, TOUCH_TARGET, 20.0) } else { (32.0, 32.0, 18.0) };
+    let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
+        .variant(ButtonVariant::Ghost)
+        .side(side)
+        .reach(reach)
+        .glyph(glyph)
+        .rest_ink(if open { c.foreground } else { c.muted_foreground });
+    if open { button.fill(c.foreground.alpha(CHIP_OPEN)) } else { button }
+}
+
+pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     // `text-muted-foreground hover:text-foreground` on the ghost's wash. A closed session keeps the
     // button (and its menu's attach rows) and only drops it from the tab order.
-    let add = |side: f32, reach: f32, glyph: f32| {
+    let add = || {
         let label = if spec.talk.is_some() && !spec.skills.any { "Add files or photos" } else { "Add to chat" };
-        let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
-            .variant(ButtonVariant::Ghost)
+        plus(t, label, spec.place == Place::Phone, spec.add_open)
             // It keeps its place while the chat takes nothing.
             .disabled(spec.locked)
-            .side(side)
-            .reach(reach)
-            .glyph(glyph)
-            .rest_ink(if spec.add_open { c.foreground } else { c.muted_foreground });
-        let button = if spec.add_open { button.fill(c.foreground.alpha(CHIP_OPEN)) } else { button };
-        button
             .build(t)
             .key(format!("{}-add", spec.key))
             .focusable(!spec.disabled)
             .press_on_return()
     };
     if spec.locked {
-        return if spec.place == Place::Phone { add(36.0, TOUCH_TARGET, 20.0) } else { add(32.0, 32.0, 18.0) };
+        return add();
     }
     if spec.place == Place::Phone {
         let sheet = hooks.add_sheet.clone();
-        return add(36.0, TOUCH_TARGET, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
+        return add().on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
     // A teammate is given files, and skills to use. The menu's other rows are Code's.
     if spec.talk.is_some() && spec.skills.any {
-        return skills::add_menu(t, &spec.key, spec.add_open, &spec.skills, &hooks.into(), add(32.0, 32.0, 18.0), layer);
+        return skills::add_menu(t, &spec.key, spec.add_open, &spec.skills, &hooks.into(), add(), layer);
     }
     if spec.talk.is_some() {
         let pick = hooks.add.clone();
-        return add(32.0, 32.0, 18.0).help("Add files or photos").on_press(move |s: &mut S, tx: &mut Tx| pick(s, "attach", tx));
+        return add().help("Add files or photos").on_press(move |s: &mut S, tx: &mut Tx| pick(s, "attach", tx));
     }
     let open = hooks.add_menu.clone();
-    let trigger = add(32.0, 32.0, 18.0).on_press(move |s: &mut S| open(s, true));
+    let trigger = add().on_press(move |s: &mut S| open(s, true));
     let pick = |id: &'static str| {
         let add = hooks.add.clone();
         move |s: &mut S, tx: &mut Tx| add(s, id, tx)
