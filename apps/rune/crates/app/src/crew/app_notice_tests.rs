@@ -33,7 +33,7 @@ fn state(s: &mut State, app: &str, state: &str) {
 }
 
 #[test]
-fn an_app_that_signed_out_stands_under_the_last_answer_until_somebody_signs_in() {
+fn an_app_that_signed_out_stands_under_the_last_answer_until_it_works() {
     for size in SIZES {
         let mut rt = runtime_with(scene(), size);
         assert!(says(&rt, "Gmail needs you to sign in again"));
@@ -44,14 +44,33 @@ fn an_app_that_signed_out_stands_under_the_last_answer_until_somebody_signs_in()
         tap(&mut rt, "sign-in");
         assert_eq!(posted(&rt.state, "/mcp-servers/oauth/start"), 1);
         assert!(rt.state.mcp_flag(&rt.state.session.chat.acp.mcp_oauth_connecting, "gmail"));
-        assert!(!present(&rt, ROW), "somebody signs in now");
+        assert!(present(&rt, ROW) && says(&rt, "Finish signing in to Gmail in your browser") && !present(&rt, "sign-in"));
 
+        // The page in the browser was closed again.
+        tap(&mut rt, "sign-in-cancel");
+        assert!(says(&rt, "Gmail needs you to sign in again") && present(&rt, "sign-in"));
+
+        // It was finished, and the host looks at the app once more.
         update(&mut rt, |s| {
             s.session.chat.acp.mcp_oauth_connecting.clear();
+            s.session.chat.acp.mcp_probing.insert("gmail".into(), json!(true));
+        });
+        assert!(present(&rt, ROW) && says(&rt, "Checking if Gmail works now…") && !present(&rt, "sign-in"));
+        update(&mut rt, |s| {
+            s.session.chat.acp.mcp_probing.clear();
             state(s, "gmail", "connected");
         });
         assert!(!present(&rt, ROW));
     }
+}
+
+/// An app whose state nobody knows yet needs nothing of the person.
+#[test]
+fn a_first_check_draws_no_row() {
+    let mut s = scene();
+    s.session.chat.acp.mcp_probe_status.clear();
+    s.session.chat.acp.mcp_probing.insert("gmail".into(), json!(true));
+    assert!(!present(&runtime_with(s, SIZES[0]), ROW));
 }
 
 #[test]

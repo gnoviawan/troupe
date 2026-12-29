@@ -24,6 +24,8 @@ pub use apart_scenes::{
 };
 pub(crate) mod apps;
 mod app_notice;
+mod app_notice_scenes;
+pub use app_notice_scenes::signing_in_scene as member_app_signing_in_scene;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;
 pub(crate) mod app_shelf;

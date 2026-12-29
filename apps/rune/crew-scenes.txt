@@ -325,6 +325,7 @@ crew-let-go
 crew-let-go-since
 crew-looking-around
 crew-member-app-sign-in
+crew-member-app-signing-in
 crew-member-arrived
 crew-member-days
 crew-member-detailed
