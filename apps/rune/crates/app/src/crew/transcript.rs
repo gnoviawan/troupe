@@ -237,7 +237,9 @@ pub fn view(
             let ends = item.is_none() && next_tool == tools.len() && !question && after.iter().all(Option::is_none);
             under = (phone && can_copy && !busy && ends).then(|| talk::copy(s, look, own));
         }
-        let prose = col().w_full().child(prose).children(media);
+        // The first piece of an answer can be blank. It has the height of the line that comes.
+        let line = if message.streaming { look.prose().line_height } else { 0.0 };
+        let prose = col().w_full().min_h(line).child(prose).children(media);
         let words = talk::held(look, prose.key(key), own, true);
         let parts = tool_steps(s, look, member, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
         // The steps are here before the words: the row keeps its name when they come.
