@@ -433,7 +433,10 @@ impl McpCatalogService {
     pub async fn status(&self) -> McpCatalogStatus {
         let (source, servers) = match self.known_totals() {
             Some(known) => known,
-            None => totals(&self.ensure_loaded().await),
+            None => {
+                let catalog = self.ensure_loaded().await;
+                totals(&catalog)
+            }
         };
         McpCatalogStatus {
             source,
