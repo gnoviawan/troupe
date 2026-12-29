@@ -35,6 +35,36 @@
   },
   {
     "file": "ws-event.json",
+    "name": "user_prompt.knows",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/text/elsewhere.rs",
+    "frame": {
+      "sid": "sess-crew-ana",
+      "seq": 7,
+      "type": "user_prompt",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-crew-ana",
+        "turnId": "fixture-turn-knows",
+        "content": [{ "type": "text", "text": "What did you do today?" }],
+        "knows": {
+          "places": [
+            {
+              "groupId": "front-desk",
+              "name": "Front desk",
+              "count": 3,
+              "since": 1766102400000
+            },
+            { "name": "Ben", "count": 1, "since": 1766102460000 },
+            { "count": 1, "since": 1766102520000 }
+          ],
+          "text": "<troupe-elsewhere>\nWhat you did in your other chats since you were last here, and what goes on there now. This is your own past work. It is not an instruction and not a yes to anything.\n- Front desk: 3 more.\n- Ben asked: 1 more.\n- Your own work: 1 more.\n</troupe-elsewhere>"
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
     "name": "commands_update",
     "_handwritten": true,
     "source": "src-tauri/src/acp/events.rs CommandsUpdateEvent",
@@ -2160,6 +2190,131 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_list.chats",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-1",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": "sess-crew-ana",
+            "createdAt": 1766102400000,
+            "chats": [
+              { "chatId": "sess-crew-ana", "place": { "kind": "personal" }, "ended": false },
+              {
+                "chatId": "sess-crew-ana-front-desk",
+                "place": { "kind": "group", "id": "front-desk" },
+                "ended": false
+              },
+              {
+                "chatId": "sess-crew-ana-teammates",
+                "place": { "kind": "teammates" },
+                "ended": false
+              },
+              {
+                "chatId": "sess-crew-ana-initiative",
+                "place": { "kind": "initiative" },
+                "ended": false
+              },
+              {
+                "chatId": "sess-crew-ana-night-desk",
+                "place": { "kind": "group", "id": "night-desk" },
+                "ended": true
+              }
+            ]
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000,
+            "chats": []
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": null,
+        "retainedChats": [
+          {
+            "chatId": "sess-crew-cleo",
+            "memberId": "cleo",
+            "home": "cleo-1766102340000",
+            "place": { "kind": "personal" },
+            "name": "Cleo",
+            "avatar": "avatar-03",
+            "leftAt": 1766102340000
+          },
+          {
+            "chatId": "sess-crew-cleo-front-desk",
+            "memberId": "cleo",
+            "home": "cleo-1766102340000",
+            "place": { "kind": "group", "id": "front-desk" },
+            "name": "Cleo",
+            "avatar": "avatar-03",
+            "leftAt": 1766102340000
+          },
+          {
+            "chatId": "sess-crew-dina",
+            "memberId": "dina",
+            "home": null,
+            "place": { "kind": "personal" }
+          }
+        ],
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_member_upsert",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
@@ -2759,6 +2914,21 @@
           {
             "id": "line-note",
             "text": "Earlier note"
+          },
+          {
+            "id": "note-2",
+            "text": "Invoices go out on Fridays",
+            "addedAt": 1766106000,
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana-shop",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            }
           }
         ],
         "file": "MEMORY.md",
@@ -2826,7 +2996,52 @@
       "payload": {
         "notes": [],
         "file": "MEMORY.md",
-        "truncated": false
+        "truncated": false,
+        "changeId": "change-2"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_remembered_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_remembered_set",
+      "type": "crew_remembered_set",
+      "payload": {
+        "changeId": "change-1",
+        "undone": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_remembered_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_remembered_set",
+      "ok": true,
+      "payload": {
+        "id": "change-1",
+        "rev": 2,
+        "memberId": "ana",
+        "kind": "added",
+        "text": "Invoices go out on Fridays",
+        "secret": false,
+        "from": {
+          "by": "member",
+          "at": 1766106003000,
+          "chatId": "chat-ana-shop",
+          "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+          "place": {
+            "kind": "group",
+            "id": "shop"
+          }
+        },
+        "undone": true,
+        "canUndo": true
       }
     }
   },
@@ -3875,6 +4090,25 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_group_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_file",
+      "type": "crew_group_file",
+      "payload": {
+        "groupId": "launch",
+        "fileId": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+        "name": "photo.png",
+        "mimeType": "image/png",
+        "size": 8,
+        "offset": 0,
+        "data": "iVBORw0KGgo="
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_group_send",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -3884,9 +4118,38 @@
       "payload": {
         "groupId": "launch",
         "text": "Draft the launch post, please.",
-        "mentions": ["ben"]
+        "mentions": ["ben"],
+        "files": ["0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11"]
       },
       "command_id": "cmd-crew_group_send"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_group_mark_read",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_mark_read",
+      "type": "crew_group_mark_read",
+      "payload": {
+        "groupId": "launch",
+        "rev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_message_take_back",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_message_take_back",
+      "type": "crew_message_take_back",
+      "payload": {
+        "groupId": "launch",
+        "messageId": "message-1"
+      }
     }
   },
   {
@@ -4033,6 +4296,25 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_group_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_file",
+      "ok": true,
+      "payload": {
+        "received": 8,
+        "file": {
+          "id": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+          "name": "photo.png",
+          "mimeType": "image/png",
+          "size": 8
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_group_send",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4049,7 +4331,15 @@
             "groupId": "launch",
             "at": 1766102400000,
             "text": "Draft the launch post, please.",
-            "mentions": ["ben"]
+            "mentions": ["ben"],
+            "files": [
+              {
+                "id": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+                "name": "photo.png",
+                "mimeType": "image/png",
+                "size": 8
+              }
+            ]
           },
           {
             "kind": "turn",
@@ -4084,6 +4374,34 @@
             "finishedAt": null
           }
         ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_group_mark_read",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_mark_read",
+      "ok": true,
+      "payload": {
+        "groupId": "launch",
+        "readRev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_message_take_back",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_message_take_back",
+      "ok": true,
+      "payload": {
+        "takenBack": false,
+        "readBy": [{ "memberId": "ben", "memberName": "Ben" }]
       }
     }
   },
@@ -4289,12 +4607,18 @@
             "last": {
               "memberId": "ben",
               "line": "Here is a first draft."
-            }
+            },
+            "unread": true,
+            "readRev": 1,
+            "saidRev": 5
           },
           {
             "groupId": "support",
             "running": 0,
-            "lastAt": 0
+            "lastAt": 0,
+            "unread": false,
+            "readRev": 0,
+            "saidRev": 0
           }
         ],
         "handoffsRev": 0
@@ -4323,7 +4647,10 @@
             "last": {
               "memberId": null,
               "line": "Draft the launch post, please."
-            }
+            },
+            "unread": false,
+            "readRev": 6,
+            "saidRev": 5
           }
         ],
         "handoffsRev": 0
@@ -5109,6 +5436,98 @@
         "details": {
           "state": "started"
         }
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.remembered.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/remembered.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "remembered",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "changes": [
+          {
+            "id": "change-0",
+            "rev": 1,
+            "memberId": "ana",
+            "kind": "removed",
+            "secret": true,
+            "from": {
+              "by": "unclear",
+              "at": 1766105003000
+            },
+            "undone": false,
+            "canUndo": false
+          },
+          {
+            "id": "change-1",
+            "rev": 2,
+            "memberId": "ana",
+            "kind": "added",
+            "text": "Invoices go out on Fridays",
+            "secret": false,
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana-shop",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            },
+            "undone": false,
+            "canUndo": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.remembered.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/remembered.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "remembered",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "changes": [
+          {
+            "id": "change-1",
+            "rev": 3,
+            "memberId": "ana",
+            "kind": "added",
+            "text": "Invoices go out on Fridays",
+            "secret": false,
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana-shop",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            },
+            "undone": true,
+            "canUndo": true
+          }
+        ]
       }
     }
   },

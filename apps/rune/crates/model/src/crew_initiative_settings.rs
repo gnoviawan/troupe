@@ -129,15 +129,10 @@ impl Hours {
         (!days.is_empty()).then(|| Hours { days, ..self.clone() })
     }
 
-    /// "Mon to Sat, 08 to 20".
+    /// "Mon to Sat, 08:00 to 20:00", with the hours as a routine says them.
     #[must_use]
     pub fn words(&self) -> String {
-        let whole = |time: &str| time.strip_suffix(":00").map(str::to_owned);
-        let times = match (whole(&self.from), whole(&self.to)) {
-            (Some(from), Some(to)) => format!("{from} to {to}"),
-            _ => format!("{} to {}", self.from, self.to),
-        };
-        format!("{}, {times}", self.days_words())
+        format!("{}, {} to {}", self.days_words(), self.from, self.to)
     }
 
     fn days_words(&self) -> String {
@@ -154,12 +149,6 @@ impl Hours {
 }
 
 impl MemberInitiative {
-    /// A look of theirs is on.
-    #[must_use]
-    pub fn looks_somewhere(&self) -> bool {
-        self.looks.iter().any(|look| look.enabled)
-    }
-
     /// What a list of the crew says beside their level: "Looks at Mail, 2 ideas this week".
     #[must_use]
     pub fn hint(&self, ideas_this_week: usize) -> String {
@@ -200,7 +189,7 @@ impl LookRun {
             },
             LookOutcome::NoIdeas => "Nothing new".to_owned(),
             LookOutcome::Skipped => match reason {
-                "paused" => "Stopped, it was paused",
+                "paused" => return format!("Stopped: {name} was paused"),
                 "outside_hours" => "Stopped, the hours were over",
                 "plan_limit" => "Stopped, the plan is almost used up",
                 "cancelled" => "Stopped, something was changed here",
@@ -215,10 +204,10 @@ impl LookRun {
 
 fn failed_words(reason: &str, name: &str) -> String {
     match reason {
-        "agent_sign_in_needed" => format!("{name}'s agent needs you to sign in"),
-        "model_unavailable" => format!("{name}'s agent doesn't offer the model picked here"),
+        "agent_sign_in_needed" => format!("{name}'s AI needs you to sign in"),
+        "model_unavailable" => format!("{name}'s AI doesn't offer the model picked here"),
         "agent_timeout" => "Took too long".to_owned(),
-        "agent_used_tool" => format!("{name}'s agent tried to do more than look, so Troupe stopped it"),
+        "agent_used_tool" => format!("{name}'s AI tried to do more than look, so Troupe stopped it"),
         "agent_not_installed" | "agent_did_not_start" | "host_stopped" | "stranded" | "member_gone" => {
             reason_words(reason, name)
         }

@@ -199,8 +199,11 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
         s.session.chat.selection.sheet_copy = Some(SheetCopy { close, copied: !copy.text.is_empty() });
         tx.wake_at(close);
     })];
-    let select = sheet.clone();
-    rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
+    // A talk of the crew has Copy alone, and leaves the excerpt out.
+    if !sheet.excerpt.text.is_empty() {
+        let select = sheet.clone();
+        rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
+    }
     if s.keeps_notes(&sheet.session) && !sheet.excerpt.text.is_empty() {
         let save = sheet.clone();
         rows.push(mobile::sheet_row(t, glyph("Note"), "Save to Notes", false).key("message-sheet-save-note").on_press(move |s: &mut State| s.save_sheet_message(&save)));

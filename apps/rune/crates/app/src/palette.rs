@@ -143,6 +143,7 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     }
     out.push(command("report-bug", Tools, "Report a bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
     out.extend(crate::palette_launch::ssh_rows(s));
+    out.extend(crate::crew::palette_rows::pages(s));
     if crate::client_switch::OFFERED {
         let (id, label) = (crate::client_switch::PALETTE_ID, crate::client_switch::LABEL);
         out.push(command(id, Navigation, label, "Open the classic client on this device", &["classic", "react", "rune", "switch", "client", "experimental", "old"]));
@@ -150,11 +151,13 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     out
 }
 
-/// The rows in the order the list shows them, with the group each sits in: the chat groups
-/// above the commands, as the palette renders them.
+/// The rows in the order the list shows them, with the group each sits in: the crew and the chat
+/// groups above the commands, as the palette renders them.
 fn shown(s: &State) -> Vec<(Heading, Row)> {
     let rows = rows(s, s.palette.phone);
-    let mut out = chat_rows(s);
+    let crew = crate::crew::palette_rows::found(s, &s.palette.query.text);
+    let mut out: Vec<(Heading, Row)> = crew.into_iter().map(|row| (Heading::Crew, row)).collect();
+    out.extend(chat_rows(s));
     out.extend(
         palette::groups(&rows, &s.palette.query.text, &s.palette.lists)
             .into_iter()
@@ -327,6 +330,11 @@ fn glyph(id: &str) -> &'static rune::Icon {
         "change-color-theme" => "Palette",
         "open-shortcut-menu" => "Keyboard",
         "report-bug" => "Bug",
+        "crew-home" => "Users",
+        "crew-activity" => "History",
+        "crew-schedule" => "CalendarClock",
+        "crew-settings" => "SlidersHorizontal",
+        "crew-hire" => "UserPlus",
         crate::client_switch::PALETTE_ID => "ArrowRightLeft",
         ssh if ssh.starts_with(crate::palette_launch::SSH) => "Monitor",
         _ => "Terminal",
@@ -344,7 +352,7 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
         Some(p) => crate::project_icons::view(s, t, p, 16.0),
         None => icon(glyph(&r.id), 16.0).color(if lit { c.foreground } else { c.muted_foreground }),
     };
-    if matches!(heading, Heading::Chats | Heading::QuickChats | Heading::OtherComputers) {
+    if matches!(heading, Heading::Crew | Heading::Chats | Heading::QuickChats | Heading::OtherComputers) {
         return chat_item(s, t, r, index, lit);
     }
     let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate());
@@ -385,7 +393,7 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     let prefix = match heading {
         Heading::Pinned => "pinned:",
         Heading::Recent => "recent:",
-        Heading::Chats | Heading::QuickChats | Heading::OtherComputers | Heading::Category(_) => "",
+        Heading::Crew | Heading::Chats | Heading::QuickChats | Heading::OtherComputers | Heading::Category(_) => "",
     };
     let mut e = row()
         .key(format!("cmd-{prefix}{}", r.id))
@@ -414,11 +422,13 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     e
 }
 
-/// A chat row: the agent glyph in its box, the title, and the branch or "Quick chat" under it.
+/// A chat row, or a row of the crew with a face for the glyph: the agent glyph in its box, the title, and the branch or "Quick chat" under it.
 /// Picking it opens the chat; it is not a command, so it has no pin and no recent entry.
 fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) -> El {
     let c = &t.colors;
-    let agent = if let Some((host, session)) = r.id.strip_prefix(HOST_CHAT).and_then(|rest| rest.split_once('|')) {
+    let agent = if let Some(face) = crate::crew::palette_rows::face(s, t, &r.id) {
+        face
+    } else if let Some((host, session)) = r.id.strip_prefix(HOST_CHAT).and_then(|rest| rest.split_once('|')) {
         // The chat's own computer knows its agents.
         match s.fleet.parked.get(host).and_then(|p| Some((p, p.session.chats.get(session)?))) {
             Some((parked, chat)) => crate::rail_live_view::chat_icon(parked, t, chat, c.popover, 14.0, false),
@@ -582,7 +592,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));
     layer.push(el().key("palette-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden());
     let placed = col().key("palette-layer").absolute(0.0, 0.0).w_full().h_full().items_center();
-    layer.push(if phone { placed.justify_end().px(12.0).pb(32.0).child(card) } else { placed.pt(window.1 * 0.07).child(card) });
+    layer.push(if phone { placed.justify_end().px(12.0).pb(32.0).child(card) } else { placed.pt((window.1 * 0.07).max(ui::shell::caption_height())).child(card) });
 }
 
 impl State {
@@ -630,6 +640,13 @@ impl State {
             self.open_chat(chat);
             return Dispatch::Handled;
         }
+        // Nobody pins a teammate or runs them again as a command.
+        if crate::crew::palette_rows::is_found(id) {
+            log::info!("[palette] open {id}");
+            self.close(KEY);
+            self.run_crew_row(id);
+            return Dispatch::Handled;
+        }
         log::info!("[palette] run {id}");
         self.palette.lists.step(Event::AddRecentCommand(id.to_owned()));
         if self.palette.recent_ready {
@@ -662,7 +679,7 @@ impl State {
             _ => {
                 if let Some(project) = id.strip_prefix("project-") {
                     self.select_project(project);
-                } else if !self.run_launch_command(id) {
+                } else if !self.run_crew_row(id) && !self.run_launch_command(id) {
                     log::warn!("[palette] command {id} has no handler");
                     return Dispatch::Unhandled;
                 }

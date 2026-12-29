@@ -4,6 +4,7 @@
 
 use client::ws::Output;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
+use model::crew_activity::Filter;
 use rune::Runtime;
 use serde_json::json;
 use troupe_protocol::ws::WsWatchName;
@@ -35,6 +36,11 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)))
 }
 
+/// Where it will stay. The two sums can differ in their last bits.
+fn at_rest(e: &rune::ElementInfo) -> bool {
+    e.rect.iter().zip(e.target).all(|(now, then)| (now - then).abs() < 0.05)
+}
+
 /// `act` swaps the page holding `gone` for the one holding `shown`, in one frame.
 fn lands(rt: &mut Runtime<State>, act: impl FnOnce(&mut State), shown: &str, gone: &str) {
     // Whatever the page before still animates is not this switch.
@@ -49,7 +55,7 @@ fn lands(rt: &mut Runtime<State>, act: impl FnOnce(&mut State), shown: &str, gon
         let page = all(rt, shown);
         assert_eq!(page.len(), 1, "frame {frame}: {shown} is mounted once");
         assert_eq!(page[0].opacity, 1.0, "frame {frame}: {shown} shows whole, no fade in");
-        assert_eq!(page[0].rect, page[0].target, "frame {frame}: {shown} does not slide in");
+        assert!(at_rest(&page[0]), "frame {frame}: {shown} does not slide in");
         assert!(all(rt, gone).is_empty(), "frame {frame}: {gone} left at once, no fade out");
         let leaving: Vec<_> = rt.elements().into_iter().filter(|e| e.exiting).map(|e| e.path).collect();
         assert!(leaving.is_empty(), "frame {frame}: after {gone}, on {shown}, still leaving: {leaving:?}");
@@ -101,14 +107,34 @@ fn all_that_was_done_alone_opens_in_one_frame() {
     });
 }
 
+/// A tap never lands on a row that is still on its way.
+#[test]
+fn another_filter_shows_its_rows_in_one_frame() {
+    everywhere(crew::activity_hand_offs_scene, |rt| {
+        for filter in [Filter::Failed, Filter::All, Filter::NeedsYou, Filter::All] {
+            rt.settle_all();
+            rt.frame(0.016);
+            rt.update(|s, _| s.crew_ui.feeds.filter = filter);
+            rt.frame(0.016);
+            let listed = |key: &str| key.starts_with("crew-activity-") && !key.starts_with("crew-activity-filter");
+            let rows: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(listed)).collect();
+            assert!(rows.len() > 1, "{filter:?} lists something or says why not");
+            for row in rows {
+                let what = format!("{filter:?}: {}", row.path);
+                assert!(!row.exiting && row.opacity == 1.0 && at_rest(&row), "{what}");
+            }
+        }
+    });
+}
+
 #[test]
 fn a_group_opens_in_one_frame() {
     there_and_back(|s| s.open_crew_page(CrewPage::Group { id: "shop-team".into() }), "crew-group-page");
 }
 
 #[test]
-fn a_chat_from_today_opens_in_one_frame() {
-    there_and_back(|s| s.open_crew_chat("crew-mia"), "crew-chat");
+fn a_routines_chat_from_today_opens_in_one_frame() {
+    there_and_back(|s| s.open_crew_chat("run-sweep"), "crew-chat");
 }
 
 #[test]
@@ -199,6 +225,14 @@ fn the_hire_page_opens_in_one_frame() {
         lands(rt, |s| s.edit_crew_member(None), "crew-hire-dialog", "crew-today");
         lands(rt, |s| s.crew_ui.editor = None, "crew-today", "crew-hire-dialog");
     });
+    // A phone's hire is two steps.
+    let mut s = showing_alpha();
+    on_today(&mut s);
+    let mut rt = runtime_with(s, PHONE);
+    rt.update(|s, _| s.edit_crew_member(None));
+    rt.settle_all();
+    rt.frame(0.016);
+    lands(&mut rt, |s| s.crew_job("Writer"), "crew-hire-name", "crew-job-Writer");
 }
 
 #[test]
@@ -247,7 +281,12 @@ fn a_member_never_read_swaps_the_waiting_line_for_the_conversation_in_one_frame(
             };
             rt.update(|s, _| opened(s));
             rt.frame(0.016);
-            assert!(all(rt, "crew-member-opening").is_empty(), "the waiting line leaves with no fade");
+            let line = all(rt, "crew-member-opening");
+            assert!(line.len() == 1 && line[0].opacity == 1.0, "it stays until the words are here");
+            let read = |s: &mut State| {
+                s.session.chat.loaded.insert("crew-mia".into());
+            };
+            lands(rt, read, "chat-transcript-crew-mia", "crew-member-opening");
         },
     );
 }
@@ -295,8 +334,8 @@ fn simple_and_detailed_swap_in_one_frame() {
 #[test]
 fn about_a_group_opens_in_one_frame() {
     everywhere(crew::group_chat_scene, |rt| {
-        lands(rt, |s| s.open_group_about("shop-team"), "crew-group-about-page", "crew-group-main");
-        lands(rt, State::close_group_about, "crew-group-main", "crew-group-about-page");
+        lands(rt, |s| s.open_group_about("shop-team"), "crew-group-about-page", "crew-group-head");
+        lands(rt, State::close_group_about, "crew-group-head", "crew-group-about-page");
     });
 }
 
@@ -327,6 +366,10 @@ fn crew_and_code_swap_in_one_frame() {
 fn codes_crew_page_and_its_hire_form_open_in_one_frame() {
     for size in [DESKTOP, PHONE] {
         let mut s = showing_alpha();
+        // The project's panes are read, so the pages have tabs to open in.
+        for call in [8, 9] {
+            s.apply(crate::tests::read_reply(call, serde_json::Value::Null));
+        }
         on_today(&mut s);
         let mut rt = runtime_with(s, size);
         // Straight from Crew: the page is laid out for the room it has, not for a guess.
@@ -380,19 +423,14 @@ fn each_step_of_first_run_shows_in_one_frame() {
 }
 
 #[test]
-fn a_phones_crew_tab_covers_the_page_in_one_frame_and_a_member_opens_from_it() {
+fn a_phones_crew_tab_opens_in_one_frame_and_a_member_opens_from_it() {
     for still in [false, true] {
         let mut s = State::default();
         on_today(&mut s);
         let mut rt = runtime_with(s, PHONE);
         rt.set_system_reduced_motion(still);
-        rt.settle_all();
-        rt.frame(0.016);
-        rt.update(|s, _| s.open_drawer());
-        rt.frame(0.016);
-        let drawer = all(&rt, "crew-drawer");
-        assert_eq!((drawer.len(), drawer[0].opacity), (1, 1.0), "the member list shows whole");
-        lands(&mut rt, |s| s.open_crew_member("mia"), "crew-member-chat", "crew-drawer");
+        lands(&mut rt, State::open_phone_people, "crew-people", "crew-today");
+        lands(&mut rt, |s| s.open_crew_member("mia"), "crew-member-chat", "crew-people");
     }
 }
 

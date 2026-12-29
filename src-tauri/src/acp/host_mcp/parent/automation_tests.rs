@@ -77,12 +77,64 @@ async fn a_proposal_is_not_saved_once_its_caller_may_be_gone() {
     let late = Instant::now()
         .checked_sub(PROPOSAL_SAVED_WITHIN + Duration::from_secs(1))
         .unwrap();
-    let saved = save_proposal(&service, &crew, &member, "Late".into(), draft.clone(), late);
+    let save = |asked| {
+        let (name, draft) = ("Late".into(), draft.clone());
+        save_proposal(&service, &crew, &member, name, draft, None, asked)
+    };
+    let saved = save(late);
     assert_eq!(saved.map_err(|refusal| refusal.code), Err("unavailable"));
     assert!(service.routines().unwrap().is_empty());
 
-    let now = Instant::now();
-    let saved = save_proposal(&service, &crew, &member, "Late".into(), draft, now);
-    assert!(saved.is_ok());
+    assert!(save(Instant::now()).is_ok());
     assert_eq!(service.routines().unwrap().len(), 1);
+}
+
+fn digest() -> Value {
+    json!({
+        "name": "Digest", "message": "Sum up my inbox.",
+        "when": { "kind": "cron", "expr": "0 8 * * 1-5", "timezone": "UTC" }
+    })
+}
+
+/// `(chat, turn, goes on with)` of the only routine.
+fn suggested_in(service: &AutomationService) -> (Option<String>, Option<String>, Option<String>) {
+    let routines = service.routines().unwrap();
+    assert_eq!(routines.len(), 1);
+    let from = routines[0].suggested_in.clone().unwrap();
+    assert!(from.at > 0);
+    (from.chat_id, from.turn_id, from.goes_on_with)
+}
+
+#[tokio::test]
+async fn a_proposal_tells_the_answer_it_is_part_of_and_the_newest_one_wins() {
+    let (crew, member) = hired("mcp-link");
+    let hire = crew.state().member("mcp-link").unwrap().created_at;
+    let (service, _) = host();
+    let text = |text: &str| Some(text.to_string());
+    let turn = |id: &str, goes_on_with: Option<String>| {
+        let admitted = crate::crew::turns::AdmittedTurn {
+            chat: "mcp-link-chat".to_string(),
+            member: member.clone(),
+            hire,
+        };
+        crew.remembers(admitted, text(id), goes_on_with)
+    };
+    let propose = || propose_routine(service.clone(), "mcp-link-chat", Some(digest()));
+
+    let first = turn("t-1", None).await.unwrap();
+    assert!(propose().await.ok);
+    first.end().await;
+    let chat = text("mcp-link-chat");
+    assert_eq!(suggested_in(&service), (chat.clone(), text("t-1"), None));
+
+    // The same again is the same routine, and it waits where it was said last.
+    let second = turn("t-2", text("t-1")).await.unwrap();
+    assert!(propose().await.ok);
+    second.end().await;
+    let newest = (chat.clone(), text("t-2"), text("t-1"));
+    assert_eq!(suggested_in(&service), newest);
+
+    // Outside a turn only the chat is known.
+    assert!(propose().await.ok);
+    assert_eq!(suggested_in(&service), (chat, None, None));
 }

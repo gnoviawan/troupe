@@ -164,7 +164,7 @@ impl Dialog {
         }
         let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(wash)));
-        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.max_h.or_else(window_height)));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.width, self.max_h.or_else(window_height)));
     }
 }
 
@@ -347,7 +347,7 @@ impl ConfirmDialog {
         let card = clipped(card, 8.0, col().padding(1.0).child(lead).child(footer));
         let card = cancel.surface(shadows(card, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        layer.push(centred_layer(t, format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), card, 400.0, self.max_h.or_else(window_height)));
     }
 
     /// [`ConfirmDialog::phone`]'s card.

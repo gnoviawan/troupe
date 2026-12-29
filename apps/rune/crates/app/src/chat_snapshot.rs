@@ -134,7 +134,7 @@ impl State {
 
         // A prompt the host hasn't got or refused is not in its log. Its message stays, and one that
         // waits keeps its turn open until the host answers.
-        let unheard = self.session.chat.acp.unheard_prompts(session_id, |turn_id| {
+        let mut unheard = self.session.chat.acp.unheard_prompts(session_id, |turn_id| {
             events.iter().any(|event| {
                 matches!(event.kind, WsEventType::UserPrompt | WsEventType::PromptComplete)
                     && event.payload.get("turnId").and_then(Value::as_str) == Some(turn_id)
@@ -222,6 +222,7 @@ impl State {
 
         let running = events.iter().rev().find(|event| event.kind == WsEventType::UserPrompt).filter(|_| open);
         self.session.chat.acp.set_other_turn(session_id, running.and_then(|event| event.payload.get("turnId")).and_then(Value::as_str));
+        self.session.chat.acp.keep_unheard_messages(session_id, &mut unheard);
         // The turn this chat showed is over in the log: it ends as it does live, and what waited
         // for it moves on.
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
@@ -253,7 +254,7 @@ impl State {
                 message.streaming = false;
             }
         }
-        self.session.chat.acp.keep_unheard_prompts(session_id, unheard);
+        self.session.chat.acp.keep_unheard_turn(session_id, unheard);
     }
 
     fn note_snapshot_watermark(&mut self, session_id: &str, watermark: u64) {

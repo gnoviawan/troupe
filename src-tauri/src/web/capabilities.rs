@@ -419,9 +419,9 @@ pub fn device_store_prefix(device_id: &str) -> Option<String> {
 /// What a `/ws` request type needs from the connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Requirement {
-    /// Reads, ping, subscribe and a chat read (`mark_chat_read` moves only
-    /// the shared unread marker a viewer clears by reading): any
-    /// authenticated connection.
+    /// Reads, ping, subscribe and a chat or group read (`mark_chat_read` and
+    /// `crew_group_mark_read` move only the shared unread marker a viewer
+    /// clears by reading): any authenticated connection.
     View,
     /// `store_write` / `store_delete`: view-only connections only for keys
     /// under their own `device/<deviceId>/` prefix.
@@ -505,6 +505,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "crew_initiative"
         | "crew_list"
         | "crew_group_messages"
+        | "crew_group_mark_read"
         | "crew_handoffs"
         | "crew_member_memory"
         | "crew_turn_steps"

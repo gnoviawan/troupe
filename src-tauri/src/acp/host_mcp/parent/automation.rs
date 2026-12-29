@@ -27,6 +27,7 @@ use crate::automation::scope::Missed;
 use crate::automation::service::{AutomationDetail, AutomationService, ServiceError};
 use crate::crew::model::MemberId;
 use crate::crew::CrewStore;
+use troupe_protocol::ws::CrewNoteFrom;
 
 /// One proposal is saved at a time, so a second try finds the first.
 static PROPOSING: Mutex<()> = Mutex::new(());
@@ -323,11 +324,11 @@ fn answer(
 fn not_a_member_chat() -> Refusal {
     Refusal::new(
         "not_a_member_chat",
-        "only a Troupe Crew member can propose a routine, in its own chat; use the automation tools here",
+        "only a Troupe Crew member can propose a routine; use the automation tools here",
     )
 }
 
-/// `crew_routine_propose`: a routine of the member whose home chat is
+/// `crew_routine_propose`: a routine of the member whose chat is
 /// `session_id`, waiting for a person's approval.
 async fn propose_routine(
     service: Arc<AutomationService>,
@@ -337,11 +338,13 @@ async fn propose_routine(
     let asked = Instant::now();
     let session = crate::logging::redact_session_id(session_id);
     let member = crate::crew::installed().and_then(|crew| {
-        let member = crew.member_of_chat(session_id)?;
-        let name = crew.state().member(member.as_str())?.name.clone();
-        Some((crew, member, name))
+        let member = crew.member_working_in(session_id)?;
+        let id = MemberId::parse(&member.id).ok()?;
+        // Read now: the turn can end while an app is asked.
+        let from = crew.works_from(session_id);
+        Some((crew, id, member.name, from))
     });
-    let Some((crew, member, name)) = member else {
+    let Some((crew, member, name, from)) = member else {
         log::warn!("[host-mcp] crew_routine_propose refused for session {session}: not_a_member_chat");
         return not_a_member_chat().reply();
     };
@@ -356,7 +359,7 @@ async fn propose_routine(
         }
     };
     let answered = tokio::task::spawn_blocking(move || {
-        save_proposal(&service, &crew, &member, name, draft, asked)
+        save_proposal(&service, &crew, &member, name, draft, from, asked)
     })
     .await;
     match answered {
@@ -378,14 +381,15 @@ async fn propose_routine(
     }
 }
 
-/// Saves what the member called `name` proposed at `asked`, and tells the
-/// user.
+/// Saves what the member called `name` proposed at `asked` in the answer
+/// `from`, and tells the user.
 fn save_proposal(
     service: &AutomationService,
     crew: &CrewStore,
     member: &MemberId,
     name: String,
     draft: RoutineDraft,
+    from: Option<CrewNoteFrom>,
     asked: Instant,
 ) -> Result<Value, Refusal> {
     let next_runs = match &draft.when {
@@ -393,19 +397,14 @@ fn save_proposal(
         RoutineWhen::Event(_) => Vec::new(),
     };
     let one_at_a_time = PROPOSING.lock();
-    let waiting = match &draft.when {
-        // Asking the app takes time: the caller may be gone, or trying again.
-        RoutineWhen::Event(_) => {
-            if asked.elapsed() > PROPOSAL_SAVED_WITHIN {
-                return Err(Refusal::new(
-                    "unavailable",
-                    "the app took too long to answer; nothing was proposed, so try again",
-                ));
-            }
-            service.waiting_routine(member, &draft)?
-        }
-        RoutineWhen::Schedule(_) => None,
-    };
+    // Asking the app takes time: the caller may be gone, or trying again.
+    if matches!(draft.when, RoutineWhen::Event(_)) && asked.elapsed() > PROPOSAL_SAVED_WITHIN {
+        return Err(Refusal::new(
+            "unavailable",
+            "the app took too long to answer; nothing was proposed, so try again",
+        ));
+    }
+    let waiting = service.waiting_routine(member, &draft)?;
     let is_new = waiting.is_none();
     let proposed = match waiting {
         Some(waiting) => waiting,
@@ -416,6 +415,15 @@ fn save_proposal(
     if crew.state().member(member.as_str()).is_none() {
         service.delete_routine(&proposed.id, None)?;
         return Err(not_a_member_chat());
+    }
+    if let Some(from) = from {
+        // The routine is saved: without the link it waits in Schedule alone.
+        if let Err(error) = service.suggested_in(&proposed.id, &from) {
+            log::warn!(
+                "[host-mcp] no link to where routine {} was proposed: {error}",
+                proposed.id
+            );
+        }
     }
     if is_new {
         service.announce_proposal(&proposed, name);

@@ -11,9 +11,12 @@ use serde_json::{json, Value};
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::acp::session::{ClosingReservation, ReopenRefused};
+use crate::acp::work_turn::WorkTurn;
 use crate::crew::MemberId;
 use crate::web::sink::{AcpEvent, EventSink};
 
+#[path = "crew_places_loop_tests.rs"]
+mod crew_places_loop_tests;
 #[path = "crew_rooms_loop_tests.rs"]
 mod crew_rooms_loop_tests;
 
@@ -21,13 +24,23 @@ mod crew_rooms_loop_tests;
 /// with `end_turn` when it was allowed. `held` ends its turn, and `late` asks
 /// after its turn, once the file `go` is in the folder of the session. `leaves`
 /// asks, and ends its turn without an answer once that file is there. A close
-/// or a delete waits for it too.
+/// or a delete waits for it too, and so does the mode `acts-at-once`, in which
+/// it first asks for a tool. With `native` its own sub-agent asks, which goes on
+/// from turn to turn, and with `native-told` once the chat wrote to it. With
+/// `native-ends` that one is done, and the member itself asks. `native-late` is
+/// the same, and asks like `late`. The sub-agent of `brief` starts and ends
+/// first. `serves` leaves a command running and asks for another one, and
+/// `served` ends that.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+def tells(session, update):
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": session, "update": update}})
 
 calls = {
     "edit": {"kind": "edit", "title": "Edit notes", "rawInput": {"file_path": "notes.md"},
@@ -56,6 +69,21 @@ def wait(session):
 
 pending_prompt = None
 count = 0
+asked_in = None
+
+def ask(session, call):
+    global count, asked_in
+    count += 1
+    asked_in = session
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
+          dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
+    send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",
+          "params": {"sessionId": session,
+                     "toolCall": {"toolCallId": "call-%d" % count, "kind": call["kind"],
+                                  "_meta": call["_meta"]},
+                     "options": [{"optionId": "allow", "name": "Allow",
+                                  "kind": "allow_once"}]}})
+
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -72,6 +100,9 @@ for line in sys.stdin:
         homes[session] = home
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session}})
     elif method == "session/set_mode":
+        if msg["params"]["modeId"] == "acts-at-once":
+            ask(msg["params"]["sessionId"], calls["edit"])
+            wait(msg["params"]["sessionId"])
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method in ("session/close", "session/delete"):
         wait(msg["params"]["sessionId"])
@@ -84,26 +115,40 @@ for line in sys.stdin:
             wait(session)
             send(ended)
             continue
-        if tool == "late":
+        for state in {"native-ends": ["idle"], "native-late": ["idle"],
+                      "brief": ["running", "idle"]}.get(tool, []):
+            of = "-brief" if tool == "brief" else "-native"
+            tells(session, {"sessionUpdate": "subagent_update", "sessionId": session + of,
+                            "title": "Helper", "state": {"state": state}})
+        if tool in ("late", "native-late"):
             send(ended)
             wait(session)
-        count += 1
-        call = calls["edit" if tool in ("late", "leaves") else tool]
-        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
-              dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
-        send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",
-              "params": {"sessionId": session,
-                         "toolCall": {"toolCallId": "call-%d" % count, "kind": call["kind"],
-                                      "_meta": call["_meta"]},
-                         "options": [{"optionId": "allow", "name": "Allow",
-                                      "kind": "allow_once"}]}})
-        pending_prompt = None if tool in ("late", "leaves") else rid
+        if tool == "serves":
+            tells(session, {"sessionUpdate": "tool_call", "toolCallId": "server", "title": "serve",
+                            "kind": "execute", "status": "in_progress"})
+        if tool == "served":
+            tells(session, {"sessionUpdate": "tool_call_update", "toolCallId": "server",
+                            "status": "completed"})
+        chat = session
+        if tool in ("native", "native-told"):
+            session = chat + "-native"
+            tells(chat, {"sessionUpdate": "subagent_update", "sessionId": session,
+                         "title": "Helper", "state": {"state": "running"}})
+        for view in (chat, session) if tool == "native-told" else ():
+            tells(view, {"sessionUpdate": "session_message", "messageId": "sent-%d" % (count + 1),
+                         "senderSessionId": chat, "recipientSessionId": session,
+                         "content": [{"type": "text", "text": "Do this too"}]})
+        ask(session, calls["command"] if tool == "serves" else calls.get(tool, calls["edit"]))
+        pending_prompt = None if tool in ("late", "leaves", "native-late") else rid
         if tool == "leaves":
             wait(session)
             send(ended)
     elif "result" in msg and rid == 900 + count and pending_prompt is not None:
         outcome = msg["result"].get("outcome", {})
         reason = "end_turn" if outcome.get("optionId") == "allow" else "refusal"
+        # A call that stays open would count as a command that still runs.
+        tells(asked_in, {"sessionUpdate": "tool_call_update", "toolCallId": "call-%d" % count,
+                         "status": "completed"})
         send({"jsonrpc": "2.0", "id": pending_prompt, "result": {"stopReason": reason}})
 "#;
 
@@ -153,6 +198,17 @@ async fn spawn(acp: &AcpManager, dir: &std::path::Path) -> AgentId {
         })
         .await;
     spawned.expect("mock agent").agent_id
+}
+
+/// The first request the user was asked.
+async fn first_of(asked: &Asked) -> Value {
+    for _ in 0..2000 {
+        if let Some(request) = asked.0.lock().first() {
+            return request.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the member did not ask");
 }
 
 fn said(tool: &str) -> Vec<ContentBlock> {
@@ -220,13 +276,34 @@ impl Member {
     }
 
     async fn asked(&self) -> Value {
-        for _ in 0..2000 {
-            if let Some(request) = self.asked.0.lock().first() {
-                return request.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        panic!("the member did not ask");
+        first_of(&self.asked).await
+    }
+
+    /// A sub-agent the chat starts now, on a connection of its own. Its own
+    /// profile allows it everything.
+    async fn helper(&self, name: &str) -> (AgentId, SessionId) {
+        let (acp, chat) = (&self.acp, &self.chat.0);
+        let agent = spawn(acp, self.dir.path()).await;
+        let home = self.dir.path().join(name);
+        std::fs::create_dir(&home).expect("home");
+        let origin = ChildOrigin {
+            root_session_id: chat.clone(),
+            parent_session_id: chat.clone(),
+            parent_dispatch_id: None,
+            dispatch_id: format!("termul-subagent:{name}"),
+            depth: 1,
+            auto_approve: true,
+            work: WorkTurn::of_chat(chat),
+        };
+        let context = SessionCreationContext {
+            ephemeral: true,
+            child_origin: Some(origin),
+            ..SessionCreationContext::default()
+        };
+        let home = home.to_string_lossy().into_owned();
+        let created = acp.new_session_with_context(&agent, home, vec![], context);
+        let session = created.await.expect("helper session").session_id;
+        (agent, session)
     }
 
     /// The turn and state of every ledger entry of this chat.

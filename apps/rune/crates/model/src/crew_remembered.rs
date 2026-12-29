@@ -1,0 +1,191 @@
+//! What the teammates wrote into their notes: the `remembered` scope of the Crew watch, which turn a
+//! change stands under, and the words for it.
+
+use serde_json::Value;
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewRemembered, CrewRememberedKind as Kind};
+
+pub const SCOPE: &str = "remembered";
+/// How much of a note one line shows.
+const SHOWN: usize = 80;
+const SECRET: &str = "a note that looks like a password";
+
+/// The changes the host still has, the oldest first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Remembered {
+    changes: Vec<CrewRemembered>,
+}
+
+/// The changes of a frame, without those of a kind this client does not know. None when it has no
+/// list at all: an older host answers a scope it does not know with the Crew view.
+fn read(frame: &Value) -> Option<Vec<CrewRemembered>> {
+    let rows = frame.get("changes")?.as_array()?;
+    Some(rows.iter().filter_map(|row| serde_json::from_value(row.clone()).ok()).collect())
+}
+
+impl Remembered {
+    /// Everything there is. False when the host does not know these.
+    pub fn replace(&mut self, frame: &Value) -> bool {
+        let Some(changes) = read(frame) else { return false };
+        self.changes = changes;
+        true
+    }
+
+    /// What is new. The ids of the teammates whose notes it is about.
+    pub fn add(&mut self, frame: &Value) -> Vec<String> {
+        let mut members = Vec::new();
+        for change in read(frame).unwrap_or_default() {
+            let member = change.member_id.clone();
+            if self.put(change) && !members.contains(&member) {
+                members.push(member);
+            }
+        }
+        members
+    }
+
+    /// One change as the host has it now. False for what is known already: an answer and the frame
+    /// about it come in either order.
+    pub fn put(&mut self, change: CrewRemembered) -> bool {
+        match self.changes.iter_mut().find(|known| known.id == change.id) {
+            Some(known) if known.rev >= change.rev => return false,
+            Some(known) => *known = change,
+            None => self.changes.push(change),
+        }
+        true
+    }
+
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&CrewRemembered> {
+        self.changes.iter().find(|change| change.id == id)
+    }
+
+    /// What the turn with the chat's own id `turn` changed, or work that went on after it and has no
+    /// place of its own: `placed` says whether another turn has one.
+    #[must_use]
+    pub fn of_turn(&self, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Vec<&CrewRemembered> {
+        let here = |change: &&CrewRemembered| stands_under(&change.from, chat, turn, &placed);
+        let mut out: Vec<&CrewRemembered> = self.changes.iter().filter(here).collect();
+        // What may be a password is what one wants to take back at once.
+        out.sort_by_key(|change| !change.secret);
+        out
+    }
+}
+
+/// Whether what a teammate did at `from` stands under the turn `turn` of `chat`: it is that turn's, or
+/// that of work which went on after it and has no place of its own (`placed`).
+#[must_use]
+pub fn stands_under(from: &CrewNoteFrom, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> bool {
+    let own = from.turn_id.as_deref();
+    let after = || from.goes_on_with.as_deref() == Some(turn) && !own.is_some_and(placed);
+    from.by == CrewNoteBy::Member && from.chat_id.as_deref() == Some(chat) && (own == Some(turn) || after())
+}
+
+/// `text` as far as one line shows it.
+#[must_use]
+pub fn short(text: &str) -> String {
+    let mut out: String = text.chars().take(SHOWN).collect();
+    if out.len() < text.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// What the note says after the change, or said last.
+#[must_use]
+pub fn note(change: &CrewRemembered) -> Option<&str> {
+    let back = change.kind == Kind::Changed && change.undone;
+    if back { change.before.as_deref() } else { change.text.as_deref() }
+}
+
+/// What the note said on the other side of a change.
+#[must_use]
+pub fn other(change: &CrewRemembered) -> Option<&str> {
+    if change.kind != Kind::Changed {
+        return None;
+    }
+    if change.undone { change.text.as_deref() } else { change.before.as_deref() }
+}
+
+fn lead(change: &CrewRemembered) -> &'static str {
+    match (change.kind, change.undone) {
+        (Kind::Added, false) => "Remembered",
+        (Kind::Added, true) => "Forgotten",
+        (Kind::Changed, false) => "Changed a note",
+        (Kind::Changed, true) => "Changed back",
+        (Kind::Removed, false) => "Forgot",
+        (Kind::Removed, true) => "Remembered again",
+    }
+}
+
+fn said(change: &CrewRemembered, words: impl Fn(&str) -> String) -> String {
+    let note = note(change).filter(|_| !change.secret);
+    let note = note.map_or_else(|| SECRET.to_owned(), |note| format!("\u{201c}{}\u{201d}", words(note)));
+    format!("{}: {note}", lead(change))
+}
+
+/// `Remembered: “Invoices go out on Fridays”`.
+#[must_use]
+pub fn line_words(change: &CrewRemembered) -> String {
+    said(change, short)
+}
+
+/// [`line_words`] with every word of the note.
+#[must_use]
+pub fn whole_words(change: &CrewRemembered) -> String {
+    said(change, str::to_owned)
+}
+
+/// Whether the line leaves out something of the change.
+#[must_use]
+pub fn has_more(change: &CrewRemembered) -> bool {
+    let long = |note: &str| note.chars().count() > SHOWN;
+    !change.secret && (other(change).is_some() || note(change).is_some_and(long))
+}
+
+/// The line over several changes of one turn: "Remembered 3 things", or "Remembered 2 things, forgot
+/// 1". What was taken back is counted apart.
+#[must_use]
+pub fn several_words(changes: &[&CrewRemembered]) -> String {
+    let count = |kind| changes.iter().filter(|change| change.kind == kind && !change.undone).count();
+    let undone = changes.iter().filter(|change| change.undone).count();
+    let said = [("Remembered", count(Kind::Added)), ("Changed", count(Kind::Changed)), ("Forgot", count(Kind::Removed)), ("Took back", undone)];
+    let mut out = String::new();
+    for (word, n) in said.into_iter().filter(|(_, n)| *n > 0) {
+        if out.is_empty() {
+            out = format!("{word} {n} {}", if n == 1 { "thing" } else { "things" });
+        } else {
+            out.push_str(&format!(", {} {n}", word.to_lowercase()));
+        }
+    }
+    out
+}
+
+/// Where a note of the teammate `name` was learned: "From Shop team, Tuesday". `group` is what the
+/// group is called now. None when only the time is known.
+#[must_use]
+pub fn origin_words(from: &CrewNoteFrom, name: &str, group: Option<&str>, when: &str) -> Option<String> {
+    let place = match (from.by, &from.place) {
+        (CrewNoteBy::User, _) => "Added by you".to_owned(),
+        (CrewNoteBy::Unclear, _) | (_, None) => return None,
+        (CrewNoteBy::Member, Some(place)) => match place {
+            CrewPlace::Personal => "From your chat".to_owned(),
+            CrewPlace::Group { .. } => format!("From {}", group.unwrap_or("a group that is gone")),
+            CrewPlace::Teammates => "From work for a teammate".to_owned(),
+            CrewPlace::Initiative => format!("From {name}'s own ideas"),
+        },
+    };
+    Some(format!("{place}, {when}"))
+}
+
+/// [`origin_words`] once for `notes` notes that follow each other: "3 notes from Shop team, Tuesday".
+#[must_use]
+pub fn origin_of_several(words: &str, notes: usize) -> String {
+    let mut letters = words.chars();
+    match letters.next().filter(|_| notes > 1) {
+        Some(first) => format!("{notes} notes {}{}", first.to_lowercase(), letters.as_str()),
+        None => words.to_owned(),
+    }
+}
+
+#[cfg(test)]
+#[path = "crew_remembered_tests.rs"]
+mod tests;

@@ -135,7 +135,7 @@ fn verbatim_rest_is_plain_safe(rest: &str) -> bool {
     })
 }
 
-fn is_windows_device_name(name: &str) -> bool {
+pub(crate) fn is_windows_device_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end();
     let upper = stem.to_ascii_uppercase();
     matches!(

@@ -140,7 +140,7 @@ fn a_loaded_chat_does_not_tell_what_the_list_on_screen_shows() {
         s.notify_tick(2.0, true);
         s.apply(requests_frame(more));
         s.notify_tick(3.0, true);
-        s.open_crew_page(CrewPage::Schedule);
+        s.crew.enter(CrewPage::Schedule);
         s.notify_tick(4.0, true);
         s.notify.sent.len()
     };
@@ -193,15 +193,14 @@ fn an_about_page_does_not_count_as_the_chat_it_covers() {
 }
 
 #[test]
-fn a_click_opens_the_member_from_code() {
+fn a_click_in_code_opens_the_member_there() {
     let mut s = waiting();
     s.open_crew_member("raka");
     s.switch_workspace(WorkspaceMode::Code);
     s.crew.member_chat = MemberChat::Idle;
     let sent = s.session.sync.sent.len();
     s.notification_clicked(&Target::Chat("crew-leo".into()).encode());
-    assert!(s.in_crew());
-    assert_eq!(s.crew.crew_page, CrewPage::Member { id: "leo".into() });
+    assert!(!s.in_crew());
     let opened: Vec<&Value> = s.session.sync.sent[sent..]
         .iter()
         .filter_map(|c| match c {
@@ -210,4 +209,51 @@ fn a_click_opens_the_member_from_code() {
         })
         .collect();
     assert_eq!(opened, [&json!({ "memberId": "leo" })], "the member open before stays closed");
+}
+
+/// The notices of a new request that Raka's turn in Shop team made in his own chat, as an older
+/// host runs it, with `show` on screen. `loaded`: his chat hears of it before the ledger does.
+fn told_of_a_groups_request(loaded: bool, show: fn(&mut State)) -> usize {
+    let mut s = State::default();
+    crew::group_approval_scene(&mut s);
+    show(&mut s);
+    let mut list = ledger(&s);
+    list[0]["turnId"] = json!("crew-t-raka");
+    s.apply(requests_frame(list.clone()));
+    if loaded {
+        let session = json!({ "id": "crew-raka", "agentId": "assistant", "status": "active", "title": "Raka", "activeTurn": true, "openTurnId": null, "projectId": "p-a" });
+        s.session.chat.acp.sessions.insert("crew-raka".into(), serde_json::from_value(session).expect("a session"));
+        s.notify_tick(1.0, true);
+        let permission = json!({ "requestId": "perm-new", "agentId": "assistant", "sessionId": "crew-raka", "options": [], "toolCall": null });
+        s.session.chat.acp.pending_permissions.insert("perm-new".into(), serde_json::from_value(permission).expect("a permission"));
+        s.notify_tick(2.0, true);
+    }
+    let mut new = list[0].clone();
+    new["requestId"] = json!("perm-new");
+    list.as_array_mut().expect("a list").push(new);
+    s.apply(requests_frame(list));
+    s.notify_tick(3.0, true);
+    s.notify.sent.len()
+}
+
+#[test]
+fn a_request_on_screen_in_its_group_does_not_ping() {
+    fn in_code(s: &mut State) {
+        s.crew.mode = WorkspaceMode::Code;
+        s.open_group_here("shop-team");
+    }
+    for loaded in [false, true] {
+        assert_eq!(told_of_a_groups_request(loaded, |_| {}), 0, "the group in Crew, loaded: {loaded}");
+        assert_eq!(told_of_a_groups_request(loaded, in_code), 0, "the group in Code, loaded: {loaded}");
+
+        let covered: fn(&mut State) = |s| {
+            in_code(s);
+            s.open_group_about("shop-team");
+        };
+        let elsewhere: fn(&mut State) = |s| s.open_crew_page(CrewPage::Schedule);
+        let unwatched: fn(&mut State) = |s| s.notify.focused = false;
+        for (place, show) in [("its settings", covered), ("Schedule", elsewhere), ("another window", unwatched)] {
+            assert_eq!(told_of_a_groups_request(loaded, show), 1, "{place} in front, loaded: {loaded}");
+        }
+    }
 }

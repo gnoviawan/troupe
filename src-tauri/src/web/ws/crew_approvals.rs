@@ -12,6 +12,12 @@ pub(super) fn approval_device(env: &HandlerEnv) -> Option<(String, Option<String
     Some((id, name))
 }
 
+/// A rule was turned on. The reply does not wait for the agents.
+pub(super) fn answer_what_waits(env: &HandlerEnv) {
+    let (acp, relay) = (Arc::clone(&env.acp), Arc::clone(&env.relay));
+    tokio::spawn(crate::crew::waiting::answer_what_waits(acp, relay));
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ApprovalPayload {
@@ -45,7 +51,10 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
             Some(enabled)
         } else { None };
         return match store.change_rule(rule_id, enabled) {
-            Ok(()) => WsReply::ok(id, Some(json!({"rules": store.state().rules}))),
+            Ok(()) => {
+                if enabled == Some(true) { answer_what_waits(env); }
+                WsReply::ok(id, Some(json!({"rules": store.state().rules})))
+            }
             Err(error) => WsReply::err_with_code(id, error.code(), error.to_string()),
         };
     }
@@ -73,24 +82,46 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         (Some(option), false)
     };
     let device = approval_device(env);
+    let label = parsed.label.as_deref();
+    let by = device.as_ref().map(|(id, _)| id.clone());
     // The rule must be saved before the tool is allowed: a rule that cannot
     // be saved (read-only crew.json, rule cap, write failure) answers nothing.
-    let rule = if edited { None } else {
-        match store.rule_from_request(&entry, parsed.label.as_deref(), device.as_ref().map(|(id, _)| id.clone())) {
-            Ok(rule) => Some(rule),
+    // It is on only once the answer counted.
+    let new_rule = if edited { None } else {
+        match store.save_rule_off(&entry, label, by.clone()) {
+            Ok(new_rule) => new_rule,
             Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
         }
     };
     let response = json!({"requestId": request_id, "agentId": entry.agent_id, "optionId": option});
     let reply = handle_respond_permission(id.clone(), &response, &env.relay, env.connection_id).await;
-    if !reply.ok { return reply; }
-    if store.requests.is_expired(request_id) {
-        return invalid(id, "request expired before its response could be handed off");
+    let missed = if !reply.ok {
+        Some(reply)
+    } else if store.requests.is_expired(request_id) {
+        Some(invalid(id.clone(), "request expired before its response could be handed off"))
+    } else { None };
+    if let Some(missed) = missed {
+        // It lets nothing through, so one that stays only stands in the list.
+        if let Some(Err(error)) = new_rule.map(|rule| store.drop_rule_left_off(&rule)) {
+            log::warn!("[crew-approvals] the rule of an answer that did not count is still there, switched off: {error}");
+        }
+        return missed;
     }
+    let rule = (!edited).then(|| store.rule_from_request(&entry, label, by));
     if store.requests.answer(request_id, option, device, parsed.text.as_deref().filter(|_| edited)).is_err() {
         log::warn!("[crew-approvals] permission answered but attribution could not be saved");
     }
-    if let Some(rule) = rule { return WsReply::ok(id, Some(json!({"rule": rule}))); }
+    match rule {
+        Some(Ok(rule)) => {
+            answer_what_waits(env);
+            return WsReply::ok(id, Some(json!({"rule": rule})));
+        }
+        Some(Err(error)) => {
+            log::error!("[crew-approvals] the rule of an answer could not be turned on: {error}");
+            return WsReply::err_with_code(id, error.code(), "the request was allowed this once, but its rule could not be turned on: turn it on in Approvals");
+        }
+        None => {}
+    }
     crate::crew::follow_up::queue_edit(&env.acp, &env.relay, &store, &entry.session_id);
     WsReply::ok(id, Some(store.requests.view()))
 }

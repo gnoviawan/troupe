@@ -226,7 +226,8 @@ async fn different_turn_id_while_running_is_busy_not_a_receipt() {
     assert!(matches!(busy, Err(PromptTurnError::Busy { .. })));
     // The busy reply on the desktop boundary keeps the stable renderer code.
     assert!(PromptTurnError::Busy {
-        session_id: SESSION.to_string()
+        session_id: SESSION.to_string(),
+        keeps_app: false,
     }
     .into_message()
     .starts_with("ACP_TURN_IN_PROGRESS"));

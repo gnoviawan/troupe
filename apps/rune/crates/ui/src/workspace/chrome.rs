@@ -4,7 +4,7 @@
 use crate::overlay::FieldMenu as _;
 use std::rc::Rc;
 
-use model::workspace::{Leaf, Tab};
+use model::workspace::{CrewTab, Leaf, Tab};
 use rune::{Beat, Drag, Easing, El, Icon, Key, KeyEvent, Phase, Sequence, Transition, Tx, el, icon, row, text, text_input};
 use theme::icons as i;
 
@@ -77,6 +77,13 @@ pub fn tab_identity(tab: &Tab, title: Option<String>, dark: bool) -> (&'static I
         ),
         Tab::Canvas { doc_path, .. } => (&i::CANVAS, file_name(doc_path).to_owned()),
         Tab::Automations { .. } => (&i::CALENDAR_CLOCK, "Automations".to_owned()),
+        Tab::CrewGroup { .. } => (&i::USERS, title.unwrap_or_else(|| "Group".to_owned())),
+        Tab::CrewPage { page, .. } => match page {
+            CrewTab::Home => (&i::USERS, "Crew".to_owned()),
+            CrewTab::Activity => (&i::HISTORY, "Activity".to_owned()),
+            CrewTab::Hire => (&i::USER_PLUS, "Hire someone".to_owned()),
+            CrewTab::About { .. } => (&i::USER, title.unwrap_or_else(|| "About".to_owned())),
+        },
     }
 }
 
@@ -94,7 +101,14 @@ fn plural(tab: &Tab) -> &'static str {
         Tab::AgentChat { .. } => "Agent Chats",
         Tab::Canvas { .. } => "Canvas Tabs",
         Tab::Automations { .. } => "Automations Tabs",
+        Tab::CrewGroup { .. } => "Groups",
+        Tab::CrewPage { .. } => "Crew Tabs",
     }
+}
+
+/// A conversation: its tab says whether somebody works or waits in it.
+fn talks(tab: &Tab) -> bool {
+    matches!(tab, Tab::AgentChat { .. } | Tab::CrewGroup { .. })
 }
 
 fn same_kind(a: &Tab, b: &Tab) -> bool {
@@ -129,11 +143,11 @@ fn tab_badge<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
     })
 }
 
-/// The single trailing status slot of an agent chat tab (`AgentChatTabInline`). A live turn
+/// The single trailing status slot of a chat's tab (`AgentChatTabInline`) and of a Crew group's. A live turn
 /// spins, a pending request is the warning CircleDot, and an unread turn end is the primary
 /// dot; their priority is Needs you, then Working, then New activity.
 fn chat_status<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
-    if !matches!(tab, Tab::AgentChat { .. }) {
+    if !talks(tab) {
         return None;
     }
     let status = (ctx.chat_tab)(tab).status;
@@ -160,7 +174,7 @@ fn chat_status<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
 /// one leaf control whose name already says the status, so a child there is pruned from the
 /// accessibility tree. It paints nothing, so it needs no opacity (zero opacity also prunes it).
 pub(super) fn chat_status_live<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
-    if !matches!(tab, Tab::AgentChat { .. }) {
+    if !talks(tab) {
         return None;
     }
     let status = (ctx.chat_tab)(tab).status;
@@ -341,7 +355,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
     } else {
         chrome.hover(c.secondary).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
     };
-    if matches!(tab, Tab::AgentChat { .. }) && chat.busy {
+    if talks(tab) && chat.busy {
         let edge = el().key(format!("tab-live-{}", tab.id()))
             .h(2.0)
             .radius(1.0)

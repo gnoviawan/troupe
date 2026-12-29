@@ -6,7 +6,8 @@ use std::rc::Rc;
 use model::chat_media::{Attachment, ChatImage, ImageSource, Lightbox};
 use rune::{Cx, El, Env, Image, Key, KeyEvent, Mods, Runtime, col};
 
-use super::attachments::{OnImageOpen, media_blocks};
+use super::attachments::{OnImageOpen, Stands, media_blocks};
+use super::picture::{Again, NOT_READ, Pictures};
 use super::lightbox;
 use crate::markdown::{ChatMedia, Hooks, Images, prose};
 
@@ -26,6 +27,10 @@ struct S {
     asked: Rc<RefCell<Vec<String>>>,
     /// Sources the hook has a picture for.
     known: Vec<String>,
+    /// The picture it has, instead of one that is 1×1.
+    shown: Option<Image>,
+    /// Sources that could not be read.
+    failed: Vec<String>,
     viewer: Option<Lightbox>,
     downloads: usize,
 }
@@ -41,17 +46,24 @@ fn opener() -> OnImageOpen<S> {
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
     let (asked, known) = (s.asked.clone(), s.known.clone());
+    let shown = s.shown.clone();
     let images: Images = Rc::new(move |src: &str| {
         asked.borrow_mut().push(src.to_owned());
-        known.iter().any(|k| k == src).then(picture)
+        known.iter().any(|k| k == src).then(|| shown.clone().unwrap_or_else(picture))
     });
     let open = opener();
+    let failed = s.failed.clone();
+    let again = Again::<S> {
+        failed: Rc::new(move |src: &str| failed.iter().any(|k| k == src)),
+        ask: Rc::new(|s: &mut S, src: &str| s.failed.retain(|k| k != src)),
+    };
     let mut root = col().key("root").w_full().h_full();
-        if let Some(block) = media_blocks(t, "m1", &s.attachments, Some(&images), Some(&open), None) {
+    let from = Pictures { images: Some(&images), open: Some(&open), again: Some(&again), clips: None, phone: false };
+    if let Some(block) = media_blocks(t, "m1", &s.attachments, from, Stands::Reply) {
         root = root.child(block);
     }
     if let Some(reply) = &s.reply {
-        let hooks = Hooks::<S> { images: images.clone(), chat_media: Some(ChatMedia { open: open.clone(), cwd: Some("/w".into()), workspace: None, clips: None, mark: None, message_id: None }), ..Hooks::default() };
+        let hooks = Hooks::<S> { images: images.clone(), chat_media: Some(ChatMedia { open: open.clone(), again: None, cwd: Some("/w".into()), workspace: None, clips: None, mark: None, message_id: None }), ..Hooks::default() };
         root = root.child(prose(t, "reply", reply, false, &hooks));
     }
     let mut layer = Vec::new();
@@ -134,6 +146,49 @@ fn an_image_still_loading_shows_its_file_card_and_opens_nothing() {
     assert!(find(&rt, |e| e.label.as_deref() == Some("Open image: shot.png")).is_none());
     press_label(&mut rt, "shot.png");
     assert!(rt.state.viewer.is_none());
+}
+
+fn one(shape: Option<[u32; 2]>) -> S {
+    let known = shape.map(|_| "/w/a.png".to_owned()).into_iter().collect();
+    let shown = shape.map(|[w, h]| crate::test_image::png_sized(w, h));
+    S { attachments: vec![Attachment::Image(image("shot.png", "/w/a.png"))], known, shown, ..S::default() }
+}
+
+fn keyed(rt: &Runtime<S>, key: &str) -> [f32; 4] {
+    find(rt, |e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}")).rect
+}
+
+#[test]
+fn a_photo_that_is_alone_keeps_its_height_when_it_comes_and_a_small_one_has_its_own() {
+    assert_eq!(keyed(&run(one(None)), "m1-att0")[2..], [224.0, 168.0], "before it is here");
+    let photo = run(one(Some([400, 300])));
+    assert_eq!(keyed(&photo, "m1-att0")[2..], [224.0, 168.0]);
+    assert_eq!(keyed(&run(one(Some([300, 400]))), "m1-att0")[2..], [126.0, 168.0]);
+    let tiny = run(one(Some([20, 20])));
+    let (place, shown) = (keyed(&tiny, "m1-att0"), keyed(&tiny, "m1-att0-picture"));
+    assert_eq!((place[2..].to_vec(), shown[2..].to_vec()), (vec![96.0, 96.0], vec![20.0, 20.0]), "never blown up");
+    assert_eq!([shown[0] - place[0], shown[1] - place[1]], [38.0, 38.0], "in the middle of a square");
+    let small = run(one(Some([160, 120])));
+    assert_eq!(keyed(&small, "m1-att0")[2..], [160.0, 120.0], "nothing above or below it");
+}
+
+#[test]
+fn a_picture_that_cannot_be_read_says_so_and_a_press_asks_again() {
+    let failed = || vec!["/w/a.png".to_owned()];
+    let mut rt = run(S { failed: failed(), ..one(None) });
+    assert!(texts(&rt).contains(&NOT_READ.to_owned()), "{:?}", texts(&rt));
+    assert_eq!(keyed(&rt, "m1-att0")[2..], [224.0, 168.0], "as large as before");
+    press_label(&mut rt, "shot.png. This picture can't be read right now. Try again");
+    assert!(rt.state.failed.is_empty() && rt.state.viewer.is_none());
+    assert!(!texts(&rt).contains(&NOT_READ.to_owned()), "it is on its way again");
+
+    // Among others it says the same in its square.
+    let other = Attachment::Image(image("b.png", "/w/b.png"));
+    let mut two = S { failed: failed(), ..one(None) };
+    two.attachments.push(other);
+    let rt = run(two);
+    assert!(texts(&rt).contains(&NOT_READ.to_owned()));
+    assert_eq!(keyed(&rt, "m1-att0")[2..], [96.0, 96.0]);
 }
 
 #[test]

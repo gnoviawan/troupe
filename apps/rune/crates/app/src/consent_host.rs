@@ -247,10 +247,11 @@ pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f
         wake();
     }
     if s.session.strips.overlay_drawn.replace(overlay) != overlay
-        && !s.session.chat.acp.pending_comu_consents.is_empty()
+        && (!s.session.chat.acp.pending_comu_consents.is_empty() || !s.groups_on_screen().is_empty())
         && let Some(wake) = &s.waker
     {
         // The chats drew their Computer Use cards for the last overlay state: draw them again.
+        // A group that lay under one is looked at now, which its read mark goes by.
         wake();
     }
     let unhosted = s.unhosted_comu_consents(overlay);

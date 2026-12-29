@@ -19,7 +19,7 @@ use crate::web::prompt_turn::{
 use crate::web::WsRelaySink;
 
 mod reopen;
-pub(crate) use reopen::owner_for_send;
+pub(crate) use reopen::{owner_for_send, RecoverError};
 
 /// A chat the host opened on a new agent.
 pub(crate) struct OpenedChat {
@@ -100,9 +100,11 @@ pub(crate) async fn live_owner(acp: &AcpManager, chat: &SessionId) -> Option<Age
 }
 
 /// Start a turn of `text` on `session_id` and return once the agent accepted
-/// it. The turn finishes in the background. `turn_prefix` names the turn id
-/// (`<prefix>-<uuid>`); `log_tag` is the caller's log prefix, e.g.
-/// `worker-chats`.
+/// it. The turn finishes in the background. When `agent_id` lost the chat, it is
+/// opened again once: the agent stopped since it was found, or was closed
+/// because the member it works for has other apps or another sign-in.
+/// `turn_prefix` names the turn id (`<prefix>-<uuid>`); `log_tag` is the
+/// caller's log prefix, e.g. `worker-chats`.
 pub(crate) async fn start_text_turn(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
@@ -113,16 +115,29 @@ pub(crate) async fn start_text_turn(
     log_tag: &'static str,
 ) -> Result<(), PromptTurnError> {
     let blocks = vec![ContentBlock::Text(TextContent::new(text))];
-    let request = PromptTurnRequest {
-        agent_id: agent_id.clone(),
-        session_id: session_id.clone(),
-        content: blocks.clone(),
-        record_content: blocks,
-        turn_id: Some(format!("{turn_prefix}-{}", uuid::Uuid::new_v4())),
-        origin: TurnOrigin::Host,
-    };
+    let turn_id = format!("{turn_prefix}-{}", uuid::Uuid::new_v4());
     let chat = redact_session_id(&session_id.0);
-    match accept_prompt_turn(acp, relay, request).await {
+    let mut agent_id = agent_id.clone();
+    let mut lost_agent = false;
+    let accepted = loop {
+        let request = PromptTurnRequest {
+            agent_id: agent_id.clone(),
+            session_id: session_id.clone(),
+            content: blocks.clone(),
+            record_content: blocks.clone(),
+            turn_id: Some(turn_id.clone()),
+            origin: TurnOrigin::Host,
+        };
+        match accept_prompt_turn(acp, relay, request).await {
+            Err(PromptTurnError::NotOwned) if !lost_agent => lost_agent = true,
+            answer => break answer,
+        }
+        match owner_for_send(acp, session_id).await {
+            Ok(agent) => agent_id = agent,
+            Err(_) => break Err(PromptTurnError::NotOwned),
+        }
+    };
+    match accepted {
         Ok(PromptAdmission::Running(running)) => {
             let acp = Arc::clone(acp);
             tokio::spawn(async move {
@@ -151,6 +166,7 @@ pub(crate) fn is_busy(error: &PromptTurnError) -> bool {
         PromptTurnError::Failed(reason) => reason.starts_with("ACP_TURN_IN_PROGRESS"),
         PromptTurnError::NotOwned
         | PromptTurnError::Paused(_)
+        | PromptTurnError::Ended(_)
         | PromptTurnError::CannotAsk(_)
         | PromptTurnError::Stopped => false,
     }

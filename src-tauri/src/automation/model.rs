@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::events::{AppItems, EventTrigger, RunEvent};
 use super::scope::{default_chat_timeout_ms, Missed};
+use troupe_protocol::ws::CrewNoteFrom;
 
 /// The serde name of a unit enum variant, e.g. `RunStatus::CatchUp` -> `catch_up`.
 pub fn wire_name<T: Serialize>(value: &T) -> String {
@@ -182,6 +183,11 @@ pub struct Automation {
     pub missed: Missed,
     #[serde(skip)]
     pub purpose: Purpose,
+    /// The answer in which a crew member proposed it. Written only by
+    /// `AutomationStore::set_suggested_in` and no part of the revision, so an
+    /// approval and an edit keep it.
+    #[serde(skip)]
+    pub suggested_in: Option<CrewNoteFrom>,
     pub next_run_at: Option<i64>,
     pub consecutive_errors: u32,
     pub schedule_error_count: u32,
@@ -207,6 +213,7 @@ impl Automation {
             isolation: Isolation::SharedInRoot,
             missed: Missed::RunOnce,
             purpose: Purpose::Routine,
+            suggested_in: None,
             next_run_at: None,
             consecutive_errors: 0,
             schedule_error_count: 0,

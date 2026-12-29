@@ -77,7 +77,7 @@ fn a_reply_never_undoes_a_newer_frame() {
 }
 
 #[test]
-fn coming_up_is_the_soonest_slots_of_what_is_on() {
+fn coming_up_has_each_routine_once_with_its_next_slot() {
     let with = |id: &str, slots: &[i64]| {
         let mut out = routine(id, "mia");
         out["upcoming"] = json!(slots);
@@ -91,7 +91,7 @@ fn coming_up_is_the_soonest_slots_of_what_is_on() {
     let next = |held: fn(&str, i64) -> bool| -> Vec<i64> {
         routines.coming_up(10, 3, held).into_iter().map(|(at, _)| at).collect()
     };
-    assert_eq!(next(|_, _| false), [20, 30, 40]);
+    assert_eq!(next(|_, _| false), [20, 30]);
     assert_eq!(next(|_, at| at < 30), [30, 40], "the crew is paused until then");
     assert!(next(|member, _| member == "mia").is_empty());
 }
@@ -150,25 +150,25 @@ fn every_stop_reason_has_plain_words() {
     for (reason, words) in [
         ("paused", "Paused, didn't run"),
         ("member_busy", "Mia was busy"),
-        ("missed", "Skipped, the computer was asleep"),
+        ("missed", "Skipped, your computer was asleep"),
         ("still_working", "Still working after 2 hours"),
         ("member_gone", "Mia isn't on the crew any more"),
         ("host_stopped", "Troupe stopped mid-run"),
         ("stranded", "Troupe stopped mid-run"),
         ("turn_failed", "Mia couldn't finish it"),
         ("chat_unavailable", "Mia's chat didn't open"),
-        ("agent_did_not_start", "Mia's agent didn't start"),
-        ("routines_unavailable", "Routines weren't running on this computer"),
+        ("agent_did_not_start", "Mia's AI didn't start"),
+        ("routines_unavailable", "Routines weren't running on your computer"),
         ("not_a_routine", "It was changed outside Crew"),
         ("overlap", "Still running from last time"),
-        ("cannot_ask_first", "Not sent, Mia's agent can't ask you first"),
+        ("cannot_ask_first", "Not sent, Mia's AI can't ask you first"),
         ("account_move_failed", "Mia couldn't go on after an account change"),
         ("node exploded", "Didn't finish"),
     ] {
         assert_eq!(reason_words(reason, "Mia"), words);
     }
     assert_eq!(run("failed", json!({})).line("Mia", |_| String::new()), "Didn't finish");
-    assert_eq!(run("cancelled", json!({})).line("Mia", |_| String::new()), "You stopped it");
+    assert_eq!(run("cancelled", json!({})).line("Mia", |_| String::new()), "Stopped by you");
 }
 
 #[test]
@@ -260,9 +260,47 @@ fn a_routines_post_is_told_from_a_persons_message() {
 fn a_name_comes_from_what_the_routine_does() {
     assert_eq!(name_from("\n Sort the inbox. \nThen stop."), "Sort the inbox");
     assert_eq!(name_from("Sort\tthe  inbox"), "Sort the inbox");
-    let long = name_from("Total the sales from Monday to Friday and then list every unpaid invoice");
-    assert_eq!(long, "Total the sales from Monday to Friday and then");
-    assert!(name_from(&"x".repeat(500)).chars().count() <= MAX_NAME_CHARS);
+    assert_eq!(name_from(", then sort the inbox"), "then sort the inbox");
+    assert_eq!(name_from("\n - Sort the inbox"), "Sort the inbox");
+    assert_eq!(name_from("Mail"), "Mail");
+    assert_eq!(name_from("!!"), "!!");
+    assert_eq!(name_from(" \n\t"), "");
+}
+
+#[test]
+fn the_name_of_a_long_routine_ends_where_its_words_do_or_says_that_it_goes_on() {
+    for (message, name) in [
+        ("Total this month's sales and list the unpaid invoices.", "Total this month's sales and list the unpaid…"),
+        ("Every Monday, prepare a list of what we have to order for the shop", "Every Monday, prepare a list of what we have to…"),
+        ("Answer the new reviews, but do not post anything before I have read it", "Answer the new reviews, but do not post…"),
+        ("Balas semua ulasan baru, tapi jangan kirim apa pun sebelum saya setuju", "Balas semua ulasan baru, tapi jangan kirim apa…"),
+        ("Read the reviews. Then write an answer to each one that has none.", "Read the reviews"),
+        ("Is there new stock today? Tell me which of the shelves has room for it.", "Is there new stock today?"),
+        ("Ask Mr. Budi Santoso how many of the 1,000 boxes came before 08:00", "Ask Mr. Budi Santoso how many of the 1,000…"),
+        ("Rapikan semua email baru di kotak masuk toko setiap pagi sebelum buka", "Rapikan semua email baru di kotak masuk toko…"),
+        ("整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里，再告诉我一共有多少封需要今天处理的邮件", "整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里，再告诉我一共有多少封需要今天…"),
+    ] {
+        assert_eq!(name_from(message), name);
+    }
+    assert_eq!(name_from(&"x".repeat(500)), format!("{}…", "x".repeat(47)));
+    assert_eq!(name_from(&"é".repeat(500)), format!("{}…", "é".repeat(47)));
+}
+
+#[test]
+fn the_host_takes_every_name_a_message_gives() {
+    let words = ["", "a", ",", ".", "，", "Sort", "the", "\n", "\t", "\u{1}", "and", "x".repeat(60).as_str(), "早上好"].map(str::to_owned);
+    for a in &words {
+        for b in &words {
+            for by in ["", " "] {
+                let message = [a, b, a, b, a, b, a, b, a, b, a, b].map(String::as_str).join(by);
+                let name = name_from(&message);
+                let blank = message.chars().all(|c| c.is_whitespace() || c.is_control());
+                assert_eq!(name.is_empty(), blank, "{message:?} gives {name:?}");
+                assert!(name == name.trim() && !name.chars().any(char::is_control), "{message:?} gives {name:?}");
+                assert!(name.chars().count() <= MAX_NAME_CHARS, "{message:?} gives {name:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -281,4 +319,19 @@ fn a_full_list_of_runs_is_cut_unless_it_reaches_far_enough_back() {
     assert!(runs_cut(&runs, 8 * DAY));
     runs.push(run("succeeded", json!({"startedAt": 6 * DAY})));
     assert!(!runs_cut(&runs, 8 * DAY));
+}
+
+#[test]
+fn where_it_was_suggested_is_read_and_a_strange_place_hides_no_routine() {
+    let list = |from: Value| {
+        let mut routine = json!({"id": "a", "memberId": "mia", "name": "Sweep", "proposed": true});
+        routine["from"] = from;
+        let mut out = Routines::default();
+        out.replace(&json!({"routines": [routine]})).expect("a list");
+        out.get("a").expect("the routine").from.clone()
+    };
+    let read = list(json!({"by": "member", "at": 5, "chatId": "c", "turnId": "t", "place": {"kind": "personal"}}));
+    assert_eq!(read.and_then(|from| from.turn_id).as_deref(), Some("t"));
+    assert_eq!(list(json!({"by": "a robot", "at": 5})), None);
+    assert_eq!(list(Value::Null), None);
 }

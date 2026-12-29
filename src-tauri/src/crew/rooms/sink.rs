@@ -5,8 +5,11 @@
 //! sub-agent reports, or after it moved the chat to another account. Such a
 //! turn belongs to the work of the turn before it ([`Work`]), so it uses the
 //! limits of that turn and ends what that turn began.
+//!
+//! In a group's chat such work can go on after the turn the group waited for.
+//! That is [`Late`] work, which gets an entry of its own in the group.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -15,6 +18,8 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use super::engine::RoomsEngine;
+use super::live::Live;
+use super::model::{is_engine_turn, turn_of_chat_turn};
 use crate::acp::events;
 use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
@@ -49,6 +54,34 @@ pub(super) struct EndedWork {
     pub(super) how: How,
 }
 
+/// Work of a group's chat that no turn of the group waits for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Late {
+    /// The entry that shows it. It gets one with its first words, or with what
+    /// it asks the user.
+    entry: Option<String>,
+    /// The agent went on by itself, without a turn.
+    unprompted: bool,
+}
+
+/// [`Late`] work as the engine needs it to make its entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LateWork {
+    pub(super) chat: String,
+    /// The turn that says for whom it is, like [`RoomsSink::work_of_member`].
+    pub(super) works_for: String,
+    /// The newest turn of it.
+    pub(super) turn: String,
+    pub(super) entry: Option<String>,
+    pub(super) unprompted: bool,
+}
+
+/// Late work that is over.
+pub(super) struct EndedLate {
+    pub(super) work: LateWork,
+    pub(super) how: How,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Runs,
@@ -73,6 +106,13 @@ struct Work {
     /// Its next turn is cancelled at once.
     stopping: bool,
     waiter: Option<oneshot::Sender<Over>>,
+    late: Option<Late>,
+    /// It took longer than a transcript waits for, so it holds up no other
+    /// work any more. A next turn of it does again.
+    outlived: bool,
+    /// The newest turn whose words were read after an unprompted end, and all
+    /// of them so far. The agent goes on behind these.
+    told: Option<(String, String)>,
 }
 
 impl Work {
@@ -85,7 +125,31 @@ impl Work {
             followed: false,
             stopping: false,
             waiter: None,
+            late: None,
+            outlived: false,
+            told: None,
         }
+    }
+
+    /// Whether it is on a turn that others wait for.
+    fn is_at_work(&self) -> bool {
+        let is_unprompted = self.late.as_ref().is_some_and(|late| late.unprompted);
+        self.is_open() && !self.outlived && !is_unprompted
+    }
+
+    fn works_for(&self) -> &str {
+        self.asks_as.as_ref().unwrap_or(&self.root)
+    }
+
+    fn late_work(&self, chat: &str) -> Option<LateWork> {
+        let late = self.late.as_ref()?;
+        Some(LateWork {
+            chat: chat.to_string(),
+            works_for: self.works_for().to_string(),
+            turn: self.turn.clone(),
+            entry: late.entry.clone(),
+            unprompted: late.unprompted,
+        })
     }
 
     fn is_open(&self) -> bool {
@@ -132,16 +196,50 @@ struct Chats {
     /// The wake turn about to start in a chat, and the turn whose sub-agent
     /// it is for.
     wakes: HashMap<String, (String, String)>,
+    /// What sub-agents told the members' chats.
+    reports: HashMap<String, Vec<Report>>,
     ended: Vec<EndedWork>,
+    ended_late: Vec<EndedLate>,
+}
+
+/// A sub-agent told a chat what it did for `turn`.
+struct Report {
+    turn: String,
+    /// The chat began a turn since. The agent may hear of the end of a
+    /// sub-agent only then.
+    in_turn: bool,
 }
 
 impl Chats {
     fn end(&mut self, chat: &str, how: How) {
-        let ended = self
-            .works
-            .get_mut(chat)
-            .and_then(|work| work.end(chat, how));
-        self.ended.extend(ended);
+        let Some(work) = self.works.get_mut(chat).filter(|work| work.is_open()) else {
+            return;
+        };
+        let late = work.late_work(chat);
+        work.late = None;
+        self.ended.extend(work.end(chat, how));
+        self.ended_late
+            .extend(late.map(|work| EndedLate { work, how }));
+    }
+
+    /// Ends what the agent of `chat` did without a turn.
+    fn end_unprompted(&mut self, chat: &str) -> bool {
+        let is_unprompted = |work: &Work| work.late.as_ref().is_some_and(|late| late.unprompted);
+        let was = self.works.get(chat).is_some_and(is_unprompted);
+        if was {
+            self.end(chat, How::Done);
+        }
+        was
+    }
+
+    /// The turn that `chat` ran is over, and does not go on elsewhere.
+    fn drop_reports(&mut self, chat: &str) {
+        if let Some(reports) = self.reports.get_mut(chat) {
+            reports.retain(|report| !report.in_turn);
+            if reports.is_empty() {
+                self.reports.remove(chat);
+            }
+        }
     }
 
     /// The turn whose sub-agent the turn `wake` of `chat` is for.
@@ -172,6 +270,8 @@ pub struct RoomsSink {
     /// What the running sub-agents inside the members' own agents work for,
     /// by chat. One that ended is dropped.
     helpers: Mutex<HashMap<String, Vec<Weak<WorkTurn>>>>,
+    /// What the members say in their groups now.
+    pub(super) live: Live,
 }
 
 impl RoomsSink {
@@ -234,8 +334,92 @@ impl RoomsSink {
     /// [`Self::works_for`] when `chat` is a member's.
     pub(super) fn work_of_member(&self, chat: &str) -> Option<String> {
         let chats = self.chats.lock();
-        let work = chats.works.get(chat)?;
-        Some(work.asks_as.as_ref().unwrap_or(&work.root).clone())
+        Some(chats.works.get(chat)?.works_for().to_string())
+    }
+
+    /// The newest turn of a member's chat, also once it is over.
+    fn newest_turn(&self, chat: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        Some(chats.works.get(chat)?.turn.clone())
+    }
+
+    /// Whether the group waits for what `chat` does now.
+    pub(super) fn is_waited_for(&self, chat: &str) -> bool {
+        let chats = self.chats.lock();
+        let work = chats.works.get(chat);
+        work.is_some_and(|work| work.is_open() && work.late.is_none())
+    }
+
+    /// The late work `chat` does now.
+    pub(super) fn late(&self, chat: &str) -> Option<LateWork> {
+        let chats = self.chats.lock();
+        let work = chats.works.get(chat).filter(|work| work.is_open())?;
+        work.late_work(chat)
+    }
+
+    /// `entry` shows `late` from now on. `false` when that is over.
+    pub(super) fn show_late(&self, late: &LateWork, entry: &str) -> bool {
+        let mut chats = self.chats.lock();
+        let shown = chats
+            .works
+            .get_mut(&late.chat)
+            .filter(|work| work.is_open() && work.works_for() == late.works_for)
+            .and_then(|work| work.late.as_mut())
+            .filter(|late| late.entry.is_none());
+        let Some(shown) = shown else {
+            return false;
+        };
+        shown.entry = Some(entry.to_string());
+        true
+    }
+
+    /// The chats that run a turn or are moved to go on with one, without those
+    /// whose turn takes too long ([`Self::lets_others_go`]).
+    pub(super) fn at_work(&self) -> HashSet<String> {
+        let chats = self.chats.lock();
+        let works = chats.works.iter();
+        let at_work = works.filter(|(_, work)| work.is_at_work());
+        // A turn without an id has no work that is known.
+        let unknown = chats.running.keys();
+        let unknown = unknown.filter(|chat| !chats.works.contains_key(*chat));
+        at_work
+            .map(|(chat, _)| chat)
+            .chain(unknown)
+            .cloned()
+            .collect()
+    }
+
+    /// The work `root` of `chat` goes on, and nobody has to wait for its place
+    /// any longer.
+    pub(super) fn lets_others_go(&self, chat: &str, root: &str) {
+        self.with_open(chat, root, |work| work.outlived = true);
+    }
+
+    /// Nobody waits any more for the work `root` of `chat`, which goes on.
+    pub(super) fn outlives_its_turn(&self, chat: &str, root: &str) {
+        self.with_open(chat, root, |work| {
+            work.waiter = None;
+            work.late.get_or_insert_default();
+        });
+    }
+
+    /// What the group has of the words that the agent of `chat` wrote by itself
+    /// behind those of `turn`, with these. `None` when it has none yet.
+    pub(super) fn told(&self, chat: &str, turn: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        let told = chats.works.get(chat)?.told.as_ref();
+        told.filter(|(of, _)| of == turn)
+            .map(|(_, text)| text.clone())
+    }
+
+    pub(super) fn set_told(&self, chat: &str, turn: &str, text: &str) {
+        if let Some(work) = self.chats.lock().works.get_mut(chat) {
+            work.told = Some((turn.to_string(), text.to_string()));
+        }
+    }
+
+    pub(super) fn take_ended_late(&self) -> Vec<EndedLate> {
+        std::mem::take(&mut self.chats.lock().ended_late)
     }
 
     /// A sub-agent in `chat` works for `work` until that is dropped.
@@ -251,6 +435,28 @@ impl RoomsSink {
         let helpers = self.helpers.lock();
         let works = helpers.get(chat).into_iter().flatten();
         works.filter_map(|work| work.upgrade()?.get()).collect()
+    }
+
+    /// A sub-agent told the member's chat `chat` what it did for `turn`.
+    pub(super) fn reported(&self, chat: &str, turn: &str) {
+        let mut chats = self.chats.lock();
+        if !chats.works.contains_key(chat) {
+            return;
+        }
+        let reports = chats.reports.entry(chat.to_string()).or_default();
+        reports.retain(|report| report.turn != turn);
+        let turn = turn.to_string();
+        reports.push(Report {
+            turn,
+            in_turn: false,
+        });
+    }
+
+    /// The turns of [`Self::reported`] that `chat` may still go on with.
+    pub(super) fn reported_in(&self, chat: &str) -> Vec<String> {
+        let chats = self.chats.lock();
+        let reports = chats.reports.get(chat).into_iter().flatten();
+        reports.map(|report| report.turn.clone()).collect()
     }
 
     /// The first turn of what `chat` works on now, also while it is moved.
@@ -392,6 +598,7 @@ impl RoomsSink {
             let runs = |work: &&mut Work| work.stage == Stage::Runs;
             if !moves {
                 chats.end(chat, how);
+                chats.drop_reports(chat);
             } else if let Some(work) = chats.works.get_mut(chat).filter(runs) {
                 work.stage = Stage::Moves;
                 cut_off = Some(work.turn.clone());
@@ -414,25 +621,46 @@ impl RoomsSink {
 
     /// A member's chat took the turn `turn`: work of its own, or the next
     /// turn of the work before it. Answers the work to stop at once.
-    fn began(&self, chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Option<String> {
+    fn began(
+        &self,
+        chat: &str,
+        turn: Option<&str>,
+        origin: TurnOrigin,
+        is_groups: bool,
+    ) -> Option<String> {
+        self.live.began(chat);
         let mut chats = self.chats.lock();
+        chats.end_unprompted(chat);
         chats
             .running
             .insert(chat.to_string(), turn.map(str::to_string));
+        let goes_on_with = turn.filter(|id| origin == TurnOrigin::Host && goes_on(id));
+        if goes_on_with.is_none() {
+            // Nothing said that the turn before it was over.
+            chats.drop_reports(chat);
+        }
+        let reports = chats.reports.get_mut(chat).into_iter().flatten();
+        reports.for_each(|report| report.in_turn = true);
         // Another turn may get in before the wake that was announced.
         let woken_for = turn.and_then(|id| chats.wakes_for(chat, id));
         if woken_for.is_some() {
             chats.wakes.remove(chat);
         }
-        if let Some(id) = turn.filter(|id| origin == TurnOrigin::Host && goes_on(id)) {
+        if let Some(id) = goes_on_with {
+            // The group heard the end of it already, or never waited.
+            let was_over = chats.works.get(chat).is_none_or(|work| !work.is_open());
             let work = chats
                 .works
                 .entry(chat.to_string())
                 .or_insert_with(|| Work::begin(id));
             // A stop is for the work it found open, not for what comes later.
             work.stopping &= work.is_open();
+            if is_groups && was_over {
+                work.late.get_or_insert_default();
+            }
             work.turn = id.to_string();
             work.stage = Stage::Runs;
+            work.outlived = false;
             if woken_for.is_some() {
                 work.asks_as = woken_for;
             }
@@ -440,10 +668,93 @@ impl RoomsSink {
         }
         chats.end_replaced(chat);
         match turn {
-            Some(turn) => chats.works.insert(chat.to_string(), Work::begin(turn)),
+            Some(turn) => {
+                let mut work = Work::begin(turn);
+                // A draft that the user edited, for example.
+                work.late = (is_groups && !is_engine_turn(turn)).then(Late::default);
+                chats.works.insert(chat.to_string(), work)
+            }
             None => chats.works.remove(chat),
         };
         None
+    }
+
+    /// The agent of `chat` began or ended work without a turn.
+    fn works_alone(&self, chat: &str, working: bool) {
+        if !working {
+            if self.chats.lock().end_unprompted(chat) {
+                self.member_chat_freed(chat);
+            }
+            return;
+        }
+        if !self.engine().is_some_and(|engine| engine.is_groups(chat)) {
+            return;
+        }
+        let mut chats = self.chats.lock();
+        if chats.running.contains_key(chat) {
+            return;
+        }
+        if let Some(work) = chats.works.get_mut(chat).filter(|work| !work.is_open()) {
+            work.stage = Stage::Runs;
+            work.stopping = false;
+            work.late = Some(Late {
+                entry: None,
+                unprompted: true,
+            });
+        }
+    }
+
+    /// The agent of `chat` said something: late work that did is shown, and
+    /// the words go to those who watch the group.
+    fn said(&self, chat: &str, event: &Value) {
+        // A sub-agent did.
+        if event.get("parentToolCallId").is_some() {
+            return;
+        }
+        if event["role"] == "thought" {
+            self.live.pause(chat);
+        }
+        let text = event["content"]["text"].as_str();
+        let Some(text) = text.filter(|_| event["role"] == "agent") else {
+            return;
+        };
+        // What the agent says without a turn may be the end of what it said in
+        // the turn before. That is seen once it is over.
+        let is_hidden = |late: LateWork| late.entry.is_none() && !late.unprompted;
+        if !text.trim().is_empty() && self.late(chat).is_some_and(is_hidden) {
+            if let Some(engine) = self.engine() {
+                engine.late_entry(chat);
+            }
+        }
+        if let Some(turn) = self.shown_turn(chat) {
+            let group_of = |turn: &str| self.engine()?.group_of_running(turn);
+            self.live.add(chat, &turn, text, group_of);
+        }
+    }
+
+    /// The turn of the transcripts that shows what `chat` says now.
+    fn shown_turn(&self, chat: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        let work = chats.works.get(chat)?;
+        if work.stage != Stage::Runs {
+            return None;
+        }
+        match &work.late {
+            None => turn_of_chat_turn(&work.root)
+                .filter(|_| is_engine_turn(&work.root))
+                .map(str::to_string),
+            Some(late) => late.entry.clone().filter(|_| !late.unprompted),
+        }
+    }
+
+    /// `chat` began to use a tool. The words after that are a new text, in the
+    /// saved answer too. When a sub-agent did, those before it stay until then.
+    fn used_tool(&self, chat: &str, tool: &Value) {
+        if tool["_meta"]["claudeCode"]["parentToolUseId"].is_string() {
+            self.live.pause(chat);
+        } else {
+            self.live.clear(chat);
+        }
     }
 }
 
@@ -467,6 +778,8 @@ impl EventSink for RoomsSink {
         let Some(chat) = event.sid.as_deref() else {
             return;
         };
+        crate::crew::told::hears(chat, event);
+        crate::crew::remembered::hears(chat, event, || self.newest_turn(chat));
         match event.type_ {
             events::EVENT_PROMPT_COMPLETE => {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);
@@ -474,6 +787,11 @@ impl EventSink for RoomsSink {
                 self.ended(chat, turn, how(text("stopReason")));
             }
             events::EVENT_SESSION_CLOSED => self.ended(chat, None, How::Failed),
+            events::EVENT_MESSAGE_CHUNK => self.said(chat, &event.payload),
+            events::EVENT_TOOL_CALL => self.used_tool(chat, &event.payload["toolCall"]),
+            events::EVENT_AGENT_WORKING => {
+                self.works_alone(chat, event.payload["working"] == true);
+            }
             _ => {}
         }
     }
@@ -490,9 +808,13 @@ impl EventSink for RoomsSink {
                 .insert(session_id.to_string(), turn_id.map(str::to_string));
             chats.end_replaced(session_id);
             chats.works.remove(session_id);
+            chats.reports.remove(session_id);
             return;
         }
-        let to_stop = self.began(session_id, turn_id, origin);
+        let is_groups = engine
+            .as_ref()
+            .is_some_and(|engine| engine.is_groups(session_id));
+        let to_stop = self.began(session_id, turn_id, origin, is_groups);
         if let (Some(engine), Some(root)) = (engine, to_stop) {
             engine.cancel_work(session_id, &root);
         }

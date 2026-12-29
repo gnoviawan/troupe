@@ -24,13 +24,17 @@ const CONFLICT: &str = "REVISION_CONFLICT";
 const CANNOT_CHANGE: &str = "This device can't change groups";
 const CANNOT_ALLOW: &str = "This device can't turn that on";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
-const TOO_FEW: &str = "A group needs at least 2 members.";
+const TOO_FEW: &str = "A group needs at least 2 teammates.";
+pub(super) const FULL: &str = "A group can have 32 teammates.";
 
 /// Overlay keys of the menus on the group surfaces.
 pub(super) const NEW_ANSWERS: &str = "crew-group-new-answers";
 pub(super) const NEW_HOPS: &str = "crew-group-new-hops";
 pub(super) const ANSWERS: &str = "crew-group-answers";
+pub(super) const HOPS: &str = "crew-group-hops";
 pub(super) const ADD: &str = "crew-group-add";
+/// A phone's menu in the header of the conversation.
+pub(super) const MENU: &str = "crew-group-menu";
 
 /// Who answers a message that mentions nobody, as the form has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,13 +43,15 @@ pub(crate) enum Answers {
     #[default]
     First,
     Member(String),
-    /// Only a member who is mentioned.
+    /// Only a teammate who is mentioned.
     Nobody,
 }
 
 /// The new group form.
 pub(crate) struct Draft {
     pub name: TextEdit,
+    /// Words in the search over a long crew.
+    pub find: TextEdit,
     /// Member ids in the order they were picked.
     pub picked: Vec<String>,
     pub answers: Answers,
@@ -62,6 +68,7 @@ impl Draft {
     fn new() -> Self {
         Self {
             name: TextEdit::new(""),
+            find: TextEdit::new(""),
             picked: Vec::new(),
             answers: Answers::First,
             hops: DEFAULT_HOPS,
@@ -80,8 +87,20 @@ impl Draft {
         }
     }
 
-    pub fn ready(&self) -> bool {
-        name_ok(&self.name.text) && (NEW_GROUP_MEMBERS..=MAX_MEMBERS).contains(&self.picked.len())
+    /// What the group still needs before it can be made.
+    pub fn missing(&self) -> Option<&'static str> {
+        match (name_ok(&self.name.text), self.picked.len() >= NEW_GROUP_MEMBERS) {
+            (true, true) => None,
+            (false, true) => Some("Give the group a name."),
+            (true, false) => Some("Pick 2 teammates or more."),
+            (false, false) => Some("Give the group a name and pick 2 teammates or more."),
+        }
+    }
+
+    /// Something would be lost if the form closed now. A save on the wire still lands.
+    pub fn filled(&self) -> bool {
+        let changed = self.hops != DEFAULT_HOPS || self.just_do_it;
+        !self.saving && (changed || !self.picked.is_empty() || !self.name.text.trim().is_empty())
     }
 
     pub fn toggle(&mut self, id: &str) {
@@ -90,18 +109,20 @@ impl Draft {
             self.picked.remove(at);
         } else if self.picked.len() < MAX_MEMBERS {
             self.picked.push(id.to_owned());
+        } else {
+            self.error = Some(FULL.to_owned());
         }
     }
 }
 
-/// What everyone in a group knows, as it is being typed.
-pub(crate) struct Brief {
+/// Words being typed over what the host has: a group's name, or what everyone in it knows.
+pub(crate) struct Typed {
     pub edit: TextEdit,
     /// The host's text the edit started from.
     opened: String,
 }
 
-impl Brief {
+impl Typed {
     pub fn dirty(&self) -> bool {
         self.edit.text.trim() != self.opened.trim()
     }
@@ -146,23 +167,28 @@ pub(crate) enum GroupCall {
 #[derive(Default)]
 pub(crate) struct GroupsUi {
     pub draft: Option<Draft>,
-    /// About is open on the group's page.
-    pub about: bool,
-    /// The group's name while it is being edited.
-    pub name: Option<TextEdit>,
+    /// The group whose page shows About.
+    pub about: Option<String>,
+    /// "Why?" is open under "Before anyone acts".
+    pub why: bool,
+    /// The name of the group under About while it is being edited, and until the host has it.
+    pub name: Option<Typed>,
     /// The member row whose menu is open.
     pub menu: Option<String>,
     /// The group the delete question asks about.
     pub delete: Option<String>,
     pub archived_open: bool,
     /// Unsaved words stay with their group while the user looks elsewhere.
-    briefs: BTreeMap<String, Brief>,
+    briefs: BTreeMap<String, Typed>,
     /// Takes a key press that lands after its field closed.
     pub scratch: TextEdit,
+    /// The ways back that notices on screen offer.
+    pub(super) undos: Vec<super::group_undo::Undo>,
+    pub(super) pressed: super::group_undo::Pressed,
     /// Changes the host has not taken yet, by group. `sending` is on the wire and `waiting`
     /// goes after it, so quick presses never send a group without the press before.
     sending: Vec<(String, Change)>,
-    waiting: Vec<(String, Change)>,
+    pub(super) waiting: Vec<(String, Change)>,
     /// A group another device changed first, and the revision this device's edit was made over.
     /// Its changes wait until the newer group is here.
     behind: Option<(String, i64)>,
@@ -185,16 +211,20 @@ impl GroupsUi {
     pub fn unsaved(&self) -> bool {
         self.draft.is_some()
             || self.name.is_some()
-            || self.briefs.values().any(Brief::dirty)
+            || self.briefs.values().any(Typed::dirty)
             || !self.waiting.is_empty()
     }
 
-    pub fn brief(&self, group: &str) -> Option<&Brief> {
+    pub fn brief(&self, group: &str) -> Option<&Typed> {
         self.briefs.get(group)
     }
 
     pub fn saving_brief(&self, group: &str) -> bool {
         self.pending().any(|(id, change)| id == group && matches!(change, Change::Brief(_)))
+    }
+
+    pub fn saving_name(&self, group: &str) -> bool {
+        self.pending().any(|(id, change)| id == group && matches!(change, Change::Name(_)))
     }
 
     fn pending(&self) -> impl Iterator<Item = &(String, Change)> {
@@ -211,7 +241,7 @@ fn words(error: &WsError) -> String {
         CLOSED => NOT_ANSWERED.to_owned(),
         "APPROVE_NOT_ALLOWED" => CANNOT_ALLOW.to_owned(),
         "forbidden" => CANNOT_CHANGE.to_owned(),
-        code if error.message.is_empty() => code.to_owned(),
+        _ if error.message.is_empty() => "It wasn't saved. Try again.".to_owned(),
         _ => error.message.clone(),
     }
 }
@@ -262,6 +292,7 @@ impl State {
 
     /// Close the form. A save on the wire still lands.
     pub(crate) fn close_new_group(&mut self) {
+        super::keep_draft::closed(self);
         self.crew_ui.groups.draft = None;
         self.close(NEW_ANSWERS);
         self.close(NEW_HOPS);
@@ -273,7 +304,11 @@ impl State {
         }
         let approvals = self.group_approvals_offered();
         let Some(draft) = &mut self.crew_ui.groups.draft else { return };
-        if draft.saving || !draft.ready() {
+        if draft.saving {
+            return;
+        }
+        if let Some(missing) = draft.missing() {
+            draft.error = Some(missing.to_owned());
             return;
         }
         let name = draft.name.text.trim().to_owned();
@@ -366,9 +401,11 @@ impl State {
         if !closed {
             ui.unanswered.retain(|(sent, ..)| *sent != call);
         }
+        let mut of = None;
         if call == GroupCall::Change {
             let mut sent = std::mem::take(&mut ui.sending);
-            if let (Some(over), Some((id, _))) = (over, sent.first().cloned()) {
+            of = sent.first().map(|(id, _)| id.clone());
+            if let (Some(over), Some(id)) = (over, of.clone()) {
                 log::info!("[crew.groups] another device changed the group first; the edit goes over the newer one");
                 sent.append(&mut ui.waiting);
                 ui.waiting = sent;
@@ -379,10 +416,14 @@ impl State {
         }
         if let GroupCall::Delete(id) = &call {
             ui.deleting.remove(id);
+            of = Some(id.clone());
         }
         match result {
             Ok(view) => {
                 log::info!("[crew.groups] saved");
+                if call == GroupCall::Change {
+                    self.group_undos_answered();
+                }
                 if let Some(view) = view {
                     self.crew_watched(view);
                 }
@@ -395,19 +436,21 @@ impl State {
             Err(e) => {
                 log::warn!("[crew.groups] refused: {}", e.code);
                 ui.view_only |= e.code == "forbidden";
-                self.group_refused(&call, &e);
+                self.group_refused(&call, of.as_deref(), &e);
             }
         }
         self.send_group_changes();
     }
 
-    /// Say why a command failed: in the form it came from, or as a notice.
-    fn group_refused(&mut self, call: &GroupCall, error: &WsError) {
+    /// Say why a command failed: in the form it came from, or as a notice. `of` is the group that
+    /// was changed or deleted.
+    fn group_refused(&mut self, call: &GroupCall, of: Option<&str>, error: &WsError) {
         let ui = &mut self.crew_ui.groups;
-        // What was pressed after it was built on a change that did not land.
+        // What was pressed after it on this group was built on a change that did not land. What
+        // waits for another group still goes.
         if *call == GroupCall::Change {
-            ui.waiting.clear();
-            ui.behind = None;
+            ui.waiting.retain(|(id, _)| Some(id.as_str()) != of);
+            ui.behind.take_if(|(id, _)| Some(id.as_str()) == of);
         }
         if let GroupCall::Create(id) = call
             && let Some(draft) = ui.draft.as_mut().filter(|draft| draft.id.as_ref() == Some(id))
@@ -419,20 +462,26 @@ impl State {
             }
             return;
         }
+        let name = of.and_then(|id| self.group_named(id)).map_or("the group", |group| group.name.as_str());
         let title = match call {
-            GroupCall::Create(_) => "Could not create the group",
-            GroupCall::Change => "Could not change the group",
-            GroupCall::Delete(_) => "Could not delete the group",
+            GroupCall::Create(_) => "Could not create the group".to_owned(),
+            GroupCall::Change => format!("Could not change {name}"),
+            GroupCall::Delete(_) => format!("Could not delete {name}"),
         };
-        self.toast_error(title, &words(error));
+        self.drop_stale_group_undos();
+        self.toast_error(&title, &words(error));
+        if *call == GroupCall::Change {
+            if error.code == CLOSED {
+                self.group_undos_lost();
+            } else {
+                self.group_undos_answered();
+            }
+        }
     }
 
     fn group_created(&mut self, id: String) {
         self.close_new_group();
-        // The user may be in Code by now.
-        if self.crew.mode == WorkspaceMode::Crew {
-            self.open_crew_page(CrewPage::Group { id });
-        }
+        self.open_group_here(&id);
     }
 
     /// A Crew frame arrived. What is being typed stays; what is gone closes.
@@ -444,6 +493,12 @@ impl State {
             if let Some(brief) = ui.briefs.get_mut(&group.id) {
                 brief.follow(&group.brief);
             }
+        }
+        // The group has the new name, whether or not the answer came.
+        let about = ui.about.as_ref().and_then(|id| groups.iter().find(|group| group.id == *id));
+        let named = |name: &Typed| name.dirty() && about.is_some_and(|group| group.name == name.edit.text.trim());
+        if ui.name.as_ref().is_some_and(named) {
+            ui.name = None;
         }
         let gone = |id: &String| !groups.iter().any(|group| group.id == *id);
         // The crew shows that these were done, whether or not their answer came.
@@ -469,6 +524,8 @@ impl State {
         }
         self.leave_gone_group();
         self.send_group_changes();
+        self.drop_stale_group_undos();
+        self.offer_lost_group_undos();
     }
 
     /// Every group surface over the page: the form, the archived list, the delete question, then
@@ -483,6 +540,7 @@ impl State {
 
     /// The open group was deleted, here or on another device.
     pub(crate) fn leave_gone_group(&mut self) {
+        self.close_gone_group_tabs();
         let CrewPage::Group { id } = &self.crew.crew_page else { return };
         let gone = self.crew.loaded && !self.crew.groups.iter().any(|group| group.id == *id);
         if gone && self.crew.mode == WorkspaceMode::Crew {
@@ -494,26 +552,71 @@ impl State {
     pub(crate) fn open_group_about(&mut self, id: &str) {
         let Some(group) = self.crew.groups.iter().find(|group| group.id == id) else { return };
         let ui = &mut self.crew_ui.groups;
-        ui.briefs.entry(group.id.clone()).or_insert_with(|| Brief::of(&group.brief));
-        ui.about = true;
+        ui.briefs.entry(group.id.clone()).or_insert_with(|| Typed::of(&group.brief));
+        if ui.about.as_deref().is_some_and(|open| open != id) {
+            self.close_group_about();
+        }
+        self.crew_ui.groups.about = Some(id.to_owned());
     }
 
     /// Close About and everything open on it. Unsaved words stay.
     pub(crate) fn close_group_about(&mut self) {
         let ui = &mut self.crew_ui.groups;
-        ui.about = false;
+        ui.about = None;
         ui.name = None;
         ui.menu = None;
         ui.delete = None;
-        for menu in [ANSWERS, ADD, super::group_side::ACTS, super::group_side::HOPS] {
+        ui.why = false;
+        self.crew_ui.rooms.work = None;
+        for menu in [ANSWERS, HOPS, ADD, MENU].into_iter().chain(super::group_parts::PICK_AI) {
             self.close(menu);
         }
     }
 
+    /// The way back on a group's settings, to its conversation.
+    pub(super) fn leave_group_about(&mut self) {
+        self.crew_address.up = true;
+        self.close_group_about();
+    }
+
+    /// Show or hide "About this group" beside the conversation. It stays so on this device.
+    pub(crate) fn show_group_panel(&mut self, open: bool) {
+        self.close(ANSWERS);
+        self.close(ADD);
+        self.crew.group_panel_closed = !open;
+        self.persist_crew();
+    }
+
+    /// Open the Brain tab of a teammate, where their AI is picked, in the workspace on screen.
+    pub(crate) fn pick_another_ai(&mut self, id: &str) {
+        self.close_group_about();
+        self.open_about_here(id);
+        self.select_about_tab(super::about_state::AboutTab::Brain);
+    }
+
+    /// "Check again", on a computer whose Troupe did not know groups: ask it for this one anew.
+    pub(crate) fn check_groups_again(&mut self, id: &str) {
+        self.crew_ui.rooms.unsupported = false;
+        self.reload_room(id);
+    }
+
+    pub(crate) fn rename_group(&mut self, id: &str) {
+        let Some(group) = self.shown_group(id) else { return };
+        let mut name = Typed::of(&group.name);
+        name.edit.focused = true;
+        self.crew_ui.groups.name = Some(name);
+    }
+
+    /// Save the name in the field. It stays there until the host has it, so a lost link loses
+    /// nothing.
     pub(crate) fn save_group_name(&mut self, id: &str) {
-        let Some(name) = self.crew_ui.groups.name.as_ref().map(|edit| edit.text.trim().to_owned()) else { return };
-        if name_ok(&name) {
+        let Some(name) = self.crew_ui.groups.name.as_ref().map(|name| name.edit.text.trim().to_owned()) else { return };
+        if !name_ok(&name) || self.crew_ui.groups.saving_name(id) {
+            return;
+        }
+        if self.shown_group(id).is_some_and(|group| group.name == name) {
             self.crew_ui.groups.name = None;
+        } else {
             self.change_group(id, Change::Name(name));
         }
     }
@@ -527,7 +630,7 @@ impl State {
     /// Give up the typing for what another device saved.
     pub(crate) fn use_saved_group_brief(&mut self, id: &str) {
         if let Some(group) = self.crew.groups.iter().find(|group| group.id == id) {
-            self.crew_ui.groups.briefs.insert(group.id.clone(), Brief::of(&group.brief));
+            self.crew_ui.groups.briefs.insert(group.id.clone(), Typed::of(&group.brief));
         }
     }
 
@@ -538,13 +641,11 @@ impl State {
     }
 
     /// The brief field's text, or a spare one when the group closed under a key press.
-    pub(crate) fn group_brief_edit(&mut self) -> &mut TextEdit {
+    pub(crate) fn group_brief_edit(&mut self, id: &str) -> &mut TextEdit {
         let ui = &mut self.crew_ui.groups;
-        match &self.crew.crew_page {
-            CrewPage::Group { id } if ui.briefs.contains_key(id) => {
-                &mut ui.briefs.get_mut(id).expect("checked above").edit
-            }
-            _ => &mut ui.scratch,
+        match ui.briefs.get_mut(id) {
+            Some(brief) => &mut brief.edit,
+            None => &mut ui.scratch,
         }
     }
 
@@ -555,7 +656,11 @@ impl State {
         }
         self.change_group(id, Change::Archived(archived));
         if archived {
-            self.open_crew_page(CrewPage::Today);
+            self.say_group_archived(id);
+            match self.crew.mode {
+                WorkspaceMode::Crew => self.open_crew_page(CrewPage::Today),
+                WorkspaceMode::Code => self.leave_code_group(id),
+            }
         } else if !self.any_archived() {
             self.crew_ui.groups.archived_open = false;
         }

@@ -8,7 +8,7 @@
 
 use serde_json::{Value, json};
 
-use super::history::{OpenId, OpenWaiter};
+use super::history::{OpenHistoryOptions, OpenId, OpenWaiter};
 use super::history_install::project_transcript;
 use super::host_error::HostError;
 use super::splice::{Band, SPLICE_PREFIX, splice_switch_transcript, with_switch_marker};
@@ -226,7 +226,11 @@ impl State {
         if live {
             return self.on_redirect_opened(open, &None, fx);
         }
-        self.open_history_for(target, None, OpenWaiter::Redirect(open), fx);
+        let options = self.open_of(open).map(|o| OpenHistoryOptions {
+            attach_only: o.options.attach_only,
+            ..Default::default()
+        });
+        self.open_history_for(target, options, OpenWaiter::Redirect(open), fx);
     }
 
     /// The continuation's own open ended: splice the chain under it, or on

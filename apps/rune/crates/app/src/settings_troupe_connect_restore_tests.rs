@@ -1,9 +1,10 @@
 //! An aborted cross-computer launch never loses its prompt, and its toast says what was kept.
 
 use serde_json::json;
+use troupe_protocol::ws::WsRequestType;
 
 use crate::composer::Host;
-use crate::launch_claim_tests::ready;
+use crate::launch_claim_tests::{calls, ready};
 use crate::new_chat::QUICK;
 use crate::settings_troupe_connect_restore::{COPY_HINT, KeptPrompt, expired_launch_message};
 use crate::settings_troupe_connect_tests::{arrived_with, intent_here, launcher_text, toast_titles};
@@ -116,8 +117,9 @@ fn intent_with_image(text: &str, expires_at: f64) -> crate::settings_troupe_conn
         }
     }
     intent.source = Some(crate::settings_troupe_connect::SourceDraft {
+        computer: model::remote_cache::LOCAL_HOST_ID.into(),
         host: Host::Launcher("p-a".into()),
-        edit: rune::TextEdit::new(""),
+        edit: rune::TextEdit::new(text),
         attachments: vec![image()],
     });
     intent
@@ -132,6 +134,45 @@ fn an_image_only_launch_that_fails_to_start_puts_the_image_back() {
     s.launch_ended();
     let draft = s.draft(&Host::Launcher("p-a".into())).expect("launcher draft");
     assert_eq!(draft.attachments, vec![image()]);
+}
+
+/// The desktop links a launcher's images by path for an agent that takes none.
+#[test]
+fn a_launch_from_another_computer_never_sends_the_draft_here() {
+    let mut s = ready();
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.into();
+    s.host_switcher.is_local_supervised = true;
+    let launcher = Host::Launcher("p-a".into());
+    s.draft_mut(&launcher).edit.insert("my own draft");
+    s.draft_mut(&launcher).attachments = vec![image()];
+    let mut intent = intent_with_image("describe this", 1.0e9);
+    intent.source.as_mut().unwrap().computer = "host-b".into();
+    arrived_with(&mut s, intent);
+
+    s.troupe_connect_cross_host_tick(10.0);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-1" }))));
+
+    assert!(calls(&s, WsRequestType::CreateSession).is_empty(), "the agent takes no image, so no chat starts");
+    let draft = s.draft(&launcher).expect("launcher draft");
+    assert_eq!((draft.edit.text.as_str(), &draft.attachments), ("my own draft", &vec![image()]));
+    assert_eq!(launcher_text(&s, QUICK), "describe this");
+}
+
+const LOST: &str = "Its attached context could not be kept; add it again.";
+
+#[test]
+fn a_switch_that_fails_says_which_part_of_the_prompt_found_no_composer() {
+    for (text, toast) in [("", LOST.to_owned()), ("describe this", format!("{COPY_HINT} {LOST}"))] {
+        let mut s = ready();
+        for launcher in ["p-a", QUICK] {
+            s.draft_mut(&Host::Launcher(launcher.into())).edit.insert("my own draft");
+        }
+        s.troupe_connect.cross_host_intent = Some(intent_with_image(text, 1.0e9));
+
+        s.troupe_connect_abort_switch("the switch failed");
+
+        assert_eq!(toast_titles(&s), [toast]);
+    }
 }
 
 #[test]
@@ -159,6 +200,22 @@ fn a_handed_over_launch_cancelled_by_another_switch_keeps_its_send() {
     let draft = s.draft(&Host::Launcher(QUICK.into())).expect("quick launcher draft");
     assert_eq!(draft.edit.text, "ship the release notes");
     assert_eq!(draft.attachments, vec![image()]);
+}
+
+#[test]
+fn a_cancelled_launch_says_which_part_of_its_prompt_found_no_composer() {
+    for (text, toast) in [("", LOST.to_owned()), ("describe this", format!("{COPY_HINT} {LOST}"))] {
+        let mut s = ready();
+        s.draft_mut(&Host::Launcher(QUICK.into())).edit.insert("a quick note");
+        arrived_with(&mut s, intent_with_image(text, 1.0e9));
+        s.troupe_connect_cross_host_tick(10.0);
+        assert!(s.session.composer.launching.is_some());
+
+        s.cancel_launch("host-switch");
+
+        assert_eq!(launcher_text(&s, QUICK), "a quick note");
+        assert_eq!(toast_titles(&s), [toast]);
+    }
 }
 
 #[test]

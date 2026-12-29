@@ -384,11 +384,31 @@ impl OrchestratorEngine {
         });
     }
 
+    /// Whether `root` is about to get a wake, so its agent is needed.
+    pub(crate) fn wakes_soon(&self, root: &str) -> bool {
+        self.wake.wakes_soon(root)
+    }
+
+    /// `root` is a crew member's chat that takes no new turn, so nobody would
+    /// ever read what its sub-agents did.
+    fn drop_wakes_of_ended(&self, root: &str) {
+        self.wake.dispose_root(root);
+        self.forget_owed_wakes_of(root);
+        log::info!(
+            "[orchestrator] chat {} has ended; its sub-agent updates are dropped",
+            crate::logging::redact_session_id(root)
+        );
+    }
+
     async fn try_deliver(self: Arc<Self>, root: String) {
         let Some(relay) = self.relay.clone() else {
             return;
         };
         loop {
+            if crate::crew::is_over(&root) {
+                self.drop_wakes_of_ended(&root);
+                return;
+            }
             if !self.wake.begin_delivery(&root) {
                 return;
             }
@@ -516,6 +536,10 @@ impl OrchestratorEngine {
                         "[orchestrator] wake prompt for chat {chat} was not accepted ({})",
                         error.kind()
                     );
+                    if matches!(error, PromptTurnError::Ended(_)) {
+                        self.drop_wakes_of_ended(&root);
+                        return;
+                    }
                     // The chat says why; the updates go with its next turn. A
                     // retry would only say it again. Others may be for work
                     // that need not ask.

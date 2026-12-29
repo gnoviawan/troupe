@@ -10,7 +10,9 @@ use tauri::State;
 
 use crate::acp::claude_accounts::usage::ClaudeAccountUsage;
 use crate::acp::claude_accounts::ClaudeAccountsSnapshot;
+use crate::acp::worker_chats::Provider;
 use crate::acp::{ClaudeAgentService, SignInCheck};
+use crate::crew::picks::picked_sign_in;
 
 #[tauri::command]
 pub async fn claude_accounts_list(
@@ -81,7 +83,7 @@ pub async fn claude_accounts_set_chat(
     expected_account_id: Option<String>,
 ) -> Result<bool, String> {
     let service = Arc::clone(service.inner());
-    service
+    let applied = service
         .set_chat_account(
             &project_id,
             &session_id,
@@ -89,7 +91,11 @@ pub async fn claude_accounts_set_chat(
             expected_account_id.as_deref(),
             SignInCheck::Required,
         )
-        .await
+        .await?;
+    if applied {
+        picked_sign_in(&session_id, Provider::Claude, account_id.as_deref());
+    }
+    Ok(applied)
 }
 
 #[tauri::command]

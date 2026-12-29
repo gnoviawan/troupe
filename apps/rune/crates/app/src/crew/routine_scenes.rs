@@ -51,13 +51,25 @@ pub(super) fn run(id: &str, routine: (&str, &str), member: &str, status: &str, a
     out
 }
 
+pub(super) const GMAIL: (&str, &str, &str) = ("gmail", "Gmail", "search_mail");
+
+/// Makes `out` a routine that an app starts, checked every 10 minutes by day, with the label a host gives it.
+pub(super) fn looks_into(out: &mut Value, (server, app, tool): (&str, &str, &str)) {
+    let zone = crate::chat_strips::user_timezone();
+    out["whenLabel"] = json!(format!("When {app} has something new ({tool}), checked every 10m, 08:00 to 20:00 ({zone})"));
+    out["when"] = json!({
+        "kind": "app_items", "server_id": server, "tool": tool, "arguments": [],
+        "items": "{{result.messages}}", "key": "{{item.id}}", "every_ms": 10 * MINUTE,
+        "active_hours": {"from": "08:00", "to": "20:00", "timezone": zone},
+    });
+    out["upcoming"] = json!([]);
+}
+
 fn rows() -> Vec<Value> {
     let mut sweep = routine("sweep", "mia", "Morning inbox sweep", "0 8 * * *", today(DAY + 8 * HOUR));
     sweep["lastRun"] = json!({"runId": "r1", "status": "succeeded", "finishedAt": today(5 * MINUTE)});
     let mut emails = routine("emails", "mia", "When a customer emails", "0 8 * * *", 0);
-    emails["when"] = json!({"kind": "app_items"});
-    emails["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
-    emails["upcoming"] = json!([]);
+    looks_into(&mut emails, GMAIL);
     emails["eventsToday"] = json!(6);
     emails["failing"] = json!(false);
     emails["lastRun"] = json!({"runId": "r2", "status": "succeeded", "finishedAt": today(5 * MINUTE)});
@@ -75,7 +87,7 @@ pub(super) fn show(s: &mut State, routines: Vec<Value>) {
 fn member_runs() -> Vec<Value> {
     let mut failed = run("r3", ("emails", "When a customer emails"), "mia", "failed", today(-10 * HOUR), Value::Null);
     failed["trigger"] = json!("event");
-    failed["stopReason"] = json!("app_sign_in_needed: WhatsApp");
+    failed["stopReason"] = json!("app_sign_in_needed: Gmail");
     let mut answered = run("r2", ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!("replied to Bu Sari about beans stock"));
     answered["trigger"] = json!("event");
     answered["eventCount"] = json!(3);
@@ -98,9 +110,16 @@ pub fn routines_scene(s: &mut State) {
     s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &json!({ "runs": member_runs() }));
 }
 
+/// `--scene crew-routines-light`: the same in the light theme.
+pub fn routines_light_scene(s: &mut State) {
+    routines_scene(s);
+    s.dark = false;
+}
+
 /// An event routine whose app checks fail for `reason`, since just after midnight.
-fn failing(id: &str, name: &str, reason: &str, times: u32) -> (Value, Value) {
+fn failing(id: &str, name: &str, app: (&str, &str, &str), reason: &str, times: u32) -> (Value, Value) {
     let mut out = rows().swap_remove(1);
+    looks_into(&mut out, app);
     out["id"] = json!(id);
     out["name"] = json!(name);
     out["eventsToday"] = json!(times);
@@ -119,9 +138,9 @@ fn failing(id: &str, name: &str, reason: &str, times: u32) -> (Value, Value) {
 pub fn routines_failing_scene(s: &mut State) {
     tab(s);
     let (routines, runs): (Vec<Value>, Vec<Value>) = [
-        failing("emails", "When a customer emails", "app_sign_in_needed: Gmail", 6),
-        failing("orders", "When an order comes in", "app_items_invalid: Shop: orders", 0),
-        failing("stock", "When beans run low", "app_unavailable: Warehouse", 1),
+        failing("emails", "When a customer emails", GMAIL, "app_sign_in_needed: Gmail", 6),
+        failing("orders", "When an order comes in", ("shop", "Shop", "list_orders"), "app_items_invalid: Shop: orders", 0),
+        failing("stock", "When beans run low", ("warehouse", "Warehouse", "low_stock"), "app_unavailable: Warehouse", 1),
     ]
     .into_iter()
     .unzip();
@@ -132,7 +151,7 @@ pub fn routines_failing_scene(s: &mut State) {
 /// The panel of the one that wants a sign-in, over the runs it had before.
 pub fn panel_sign_in_scene(s: &mut State) {
     routines_failing_scene(s);
-    let (_, stopped) = failing("emails", "When a customer emails", "app_sign_in_needed: Gmail", 6);
+    let (_, stopped) = failing("emails", "When a customer emails", GMAIL, "app_sign_in_needed: Gmail", 6);
     let mut runs = vec![stopped];
     for (n, (count, words)) in [(3, "Replied to Bu Sari about beans stock"), (1, "Sorted one invoice")].into_iter().enumerate() {
         let mut done = run(&format!("e{n}"), ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!(words));
@@ -166,7 +185,7 @@ fn proposed() -> Vec<Value> {
 }
 
 /// The next Friday at 17:00 that is not today.
-fn next_friday() -> i64 {
+pub(super) fn next_friday() -> i64 {
     let day = (1..8).find(|day| super::local_time::weekday_date(today(day * DAY + 12 * HOUR)).starts_with("Fri"));
     today(day.unwrap_or(1) * DAY + 17 * HOUR)
 }
@@ -282,13 +301,63 @@ pub fn routines_unsupported_scene(s: &mut State) {
     );
 }
 
-/// "Set it up yourself", with the When row unfolded.
+/// "Set it up yourself": the questions, with nothing filled in.
 pub fn dialog_new_scene(s: &mut State) {
     routines_empty_scene(s);
     s.new_routine("mia");
+}
+
+/// Mia's month end, saved: its panel says which months have no run.
+pub fn panel_late_date_scene(s: &mut State) {
+    tab(s);
+    let mut month = routine("month", "mia", "Month end", "0 8 31 * *", 0);
+    month["upcoming"] = json!([]);
+    show(s, vec![month]);
+    s.crew_ui.routines.fill(RunsOf::Routine("month".into()), &json!({ "runs": [] }));
+    s.crew_ui.routines.panel = Some("month".into());
+}
+
+/// The same one while it is written: when it runs next, and that short months are skipped.
+pub fn dialog_late_date_scene(s: &mut State) {
+    dialog_new_scene(s);
     if let Some(draft) = &mut s.crew_ui.routines.dialog {
-        draft.when_open = true;
+        draft.when.repeat = model::crew_routine_when::Repeat::Month;
+        draft.dates = rune::TextEdit::new("31");
+        draft.message = rune::TextEdit::new("Total this month's sales and list the unpaid invoices.");
+        draft.message_changed();
     }
+}
+
+/// Escape on a filled form: the question comes first.
+pub fn dialog_throw_away_scene(s: &mut State) {
+    dialog_late_date_scene(s);
+    super::routine_dialog::leave(s);
+}
+
+/// The same over a changed routine that is saved already: that one stays.
+pub fn dialog_throw_changes_scene(s: &mut State) {
+    routines_scene(s);
+    s.edit_routine("sweep");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.message = rune::TextEdit::new("Sort the new emails, and flag what can't wait.");
+        draft.message_changed();
+    }
+    super::routine_dialog::leave(s);
+}
+
+/// An edit with its title turned into a field.
+pub fn dialog_rename_scene(s: &mut State) {
+    routines_scene(s);
+    s.edit_routine("sweep");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.naming = true;
+    }
+}
+
+/// "Delete routine…" pressed in the panel.
+pub fn routine_delete_scene(s: &mut State) {
+    panel_scene(s);
+    s.crew_ui.routines.delete = Some("sweep".into());
 }
 
 pub fn dialog_proposal_scene(s: &mut State) {
@@ -311,7 +380,8 @@ pub fn panel_scene(s: &mut State) {
     failed["stopReason"] = json!("app_unavailable: Gmail");
     let done = run("p1", sweep, "mia", "succeeded", today(-DAY), json!("42 emails, 1 needs you"));
     s.crew_ui.routines.panel = Some("sweep".into());
-    s.crew_ui.routines.fill(RunsOf::Routine("sweep".into()), &json!({ "runs": [running, done, late, failed] }));
+    let stopped = run("p4", sweep, "mia", "cancelled", today(-4 * DAY), Value::Null);
+    s.crew_ui.routines.fill(RunsOf::Routine("sweep".into()), &json!({ "runs": [running, done, late, failed, stopped] }));
 }
 
 /// The Job tab, which on a phone ends in the routines and their switches.
@@ -320,14 +390,17 @@ pub fn about_phone_scene(s: &mut State) {
     show(s, rows());
 }
 
-/// "Done today" with every run shown: longer than the window.
+/// "Done today" after thirty runs of a few routines.
 pub fn today_all_scene(s: &mut State) {
     today_columns_scene(s);
+    let names = ["Morning inbox sweep", "Match payments to invoices", "Answer new questions", "Order check", "Weekly sales"];
     let done: Vec<Value> = (0..30)
-        .map(|n| run(&format!("d{n}"), ("sweep", "Morning inbox sweep"), "mia", "succeeded", today(0), json!("Mia sorted 42 emails")))
+        .map(|n| {
+            let name = names[n % names.len()];
+            run(&format!("d{n}"), (name, name), "mia", "succeeded", today(0), json!("Mia sorted 42 emails"))
+        })
         .collect();
     s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": done }));
-    s.crew_ui.routines.done_all = true;
 }
 
 /// A few routines on the host, for a scene of another page.
@@ -335,11 +408,17 @@ pub(super) fn some_routines(s: &mut State) {
     show(s, rows());
 }
 
+/// Mia's routines and what they did today, for a scene of Today.
+pub(super) fn mias_day(s: &mut State) {
+    some_routines(s);
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": member_runs() }));
+}
+
 pub fn today_columns_scene(s: &mut State) {
     members_scene(s);
     // A paused member has nothing coming up.
     s.crew.members.iter_mut().for_each(|m| m.paused = false);
-    s.crew.open_page(CrewPage::Today);
+    s.crew.enter(CrewPage::Today);
     let mut all = rows();
     all.push(routine("promo", "leo", "Weekend promo post", "0 10 * * *", today(DAY + 10 * HOUR)));
     all.push(routine("sales", "mia", "December sales so far", "0 12 * * *", today(DAY + 12 * HOUR)));

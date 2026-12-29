@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::crew_offers::plain_label;
+use crate::crew_request_words::Verb;
 
 /// Host error code: an edit was answered (the tool rejected) but its replacement prompt was
 /// not sent because the chat's agent is not running.
@@ -18,7 +18,7 @@ pub const APPROVE_NOT_ALLOWED: &str = "APPROVE_NOT_ALLOWED";
 /// The host caps edited text at 8 KiB of UTF-8.
 pub const MAX_EDIT_BYTES: usize = 8192;
 
-pub const READ_ONLY_COPY: &str = "Waiting for someone who can approve";
+pub const READ_ONLY_COPY: &str = "This device can't answer. Use one that can approve.";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +80,10 @@ pub struct ApprovalRequest {
     /// `chatTurnId`. None from an older host.
     #[serde(default)]
     pub turn_id: Option<String>,
+    /// The group entry that shows it, when that is not the turn in `turn_id`: the member asked
+    /// after that turn had ended.
+    #[serde(default)]
+    pub entry_id: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
@@ -192,7 +196,10 @@ pub struct AlwaysAsk {
 /// What the user does with a pending request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
+    /// This one, once.
     Allow,
+    /// This one, and the rule that the card's switch names. Only for a card that shows it.
+    AllowAndRule,
     Reject,
 }
 
@@ -200,9 +207,9 @@ pub enum Act {
 /// through a host rule instead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Offer {
-    /// The `allow_once` option and its label ("Send" or "Allow").
+    /// The `allow_once` option and its label ("Send", "Allow").
     pub allow: Option<(String, &'static str)>,
-    /// The `reject_once` option and its label ("Don't send" or "Don't allow").
+    /// The `reject_once` option and its label ("Don't send", "Don't allow").
     pub reject: Option<(String, &'static str)>,
     /// Edit answers `reject_once` and sends the edited text as a follow-up.
     pub edit: bool,
@@ -217,16 +224,6 @@ impl Offer {
     }
 }
 
-/// What the card shows of the request's content.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Preview {
-    /// The words themselves.
-    Text(String),
-    /// Only how much there is: the host kept sizes, not contents.
-    Shape(String),
-}
-
-const SEND_WORDS: [&str; 7] = ["send", "reply", "message", "email", "post", "publish", "dm"];
 /// The host guard's payment words (`crew::approvals`), matched on the tool name and title.
 const PAYMENT_WORDS: [&str; 12] = [
     "pay", "payment", "payout", "refund", "charge", "invoice", "checkout", "subscription",
@@ -256,13 +253,6 @@ impl ApprovalRequest {
             .map(|o| o.option_id.clone())
     }
 
-    /// The request sends something on the user's behalf (a reply, a post, a message).
-    #[must_use]
-    pub fn sends(&self) -> bool {
-        let tool = self.tool_name.as_deref().unwrap_or_default();
-        contains_word(tool, &SEND_WORDS) || contains_word(&self.title, &SEND_WORDS)
-    }
-
     /// It was answered with one of its allow options.
     #[must_use]
     pub fn allowed(&self) -> bool {
@@ -276,25 +266,16 @@ impl ApprovalRequest {
         self.draft.as_deref().filter(|d| !d.trim().is_empty())
     }
 
-    /// The request answers someone ("Send reply" rather than "Send").
-    #[must_use]
-    pub fn replies(&self) -> bool {
-        contains_word(self.tool_name.as_deref().unwrap_or_default(), &["reply"]) || contains_word(&self.title, &["reply"])
-    }
-
     /// Option mapping. Only `allow_once` and `reject_once` are buttons; `allow_always`
     /// and `reject_always` never are.
     #[must_use]
     pub fn offer(&self, edit_supported: bool) -> Offer {
-        let sends = self.sends();
-        let allow = self
-            .option("allow_once")
-            .map(|id| (id, if sends { "Send" } else { "Allow" }));
-        let reject = self
-            .option("reject_once")
-            .map(|id| (id, if sends { "Don't send" } else { "Don't allow" }));
-        // Edit sends the user's words as a message, which only makes sense for a message.
-        let edit = edit_supported && reject.is_some() && (sends || self.drafted().is_some());
+        let verb = self.verb();
+        let allow = self.option("allow_once").map(|id| (id, verb.yes()));
+        let reject = self.option("reject_once").map(|id| (id, verb.no()));
+        // Edit gives the member other words, which only makes sense for something with words.
+        let worded = matches!(verb, Verb::Send | Verb::Post) || self.drafted().is_some();
+        let edit = edit_supported && reject.is_some() && worded;
         Offer { allow, reject, edit }
     }
 
@@ -338,7 +319,7 @@ impl ApprovalRequest {
         categories.iter().find(|c| hit(&c.id)).map(|c| c.label.clone())
     }
 
-    /// Whether "Send replies like this without asking" can show: the host supports rules,
+    /// Whether the "without asking" switch can show: the host supports rules,
     /// the request names a member and a tool or server, and it is not an Always-asks one.
     #[must_use]
     pub fn rule_switch(&self, rules: Support, categories: &[AlwaysAsk]) -> bool {
@@ -364,47 +345,6 @@ impl ApprovalRequest {
     pub fn edit_queued(&self) -> bool {
         !self.is_pending() && self.answer.as_ref().is_some_and(|a| a.edited && a.follow_up.as_deref() == Some("queued"))
     }
-
-    /// The preview box: the draft or plain text as is, a shape as a readable summary. The
-    /// host cuts a shape at 2 KiB, so one that no longer parses is still a shape and its raw
-    /// JSON never shows. None when there is nothing to show.
-    #[must_use]
-    pub fn preview_line(&self) -> Option<Preview> {
-        if let Some(draft) = self.drafted() {
-            return Some(Preview::Text(draft.trim().to_owned()));
-        }
-        let p = self.preview.trim();
-        if p.is_empty() {
-            return None;
-        }
-        let parses = serde_json::from_str::<Value>(p).is_ok();
-        if !parses && !p.starts_with(['[', '{']) && !p.starts_with("\"[") {
-            return Some(Preview::Text(p.to_owned()));
-        }
-        let fields = p.matches("\"fieldBytes\"").count();
-        let bytes: usize = p
-            .split("[text: ")
-            .skip(1)
-            .filter_map(|rest| rest.split_once(" bytes]")?.0.parse::<usize>().ok())
-            .sum();
-        let mut parts = Vec::new();
-        if fields > 0 {
-            parts.push(plural(fields, "detail"));
-        }
-        if bytes > 0 {
-            parts.push(format!("{} of text", plural(bytes, "byte")));
-        }
-        if parts.is_empty() {
-            return (!parses).then(|| Preview::Shape("Contents not shown".to_owned()));
-        }
-        // The host folds the fields that did not fit into one "N more fields" entry.
-        let more = if parses && !p.contains(" more field") { "" } else { " or more" };
-        Some(Preview::Shape(format!("Contents not shown · {}{more}", parts.join(", "))))
-    }
-}
-
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
 /// `gmail_send` → "Gmail send"; `whatsapp` → "Whatsapp".
@@ -417,15 +357,56 @@ pub(crate) fn humanize(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What the host has answered so far to a watch that says who needs the user. In order of what
+/// may be said when two of them count together: the least one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Heard {
+    /// It refused, and the link asks again by itself.
+    Refused,
+    #[default]
+    Nothing,
+    /// It sent its state over a link that dropped since. The rows of then may stay, and their
+    /// number with them, but no "nobody" comes from them.
+    Old,
+    /// It sent its state over the link that is live, or it is too old to have any.
+    Answer,
+    /// It does not know this watch, and a link that comes back does not ask it again.
+    HasNone,
+}
+
+impl Heard {
+    /// A refusal does not take back what is on screen.
+    pub fn refuse(&mut self) {
+        if !self.known() {
+            *self = Heard::Refused;
+        }
+    }
+
+    /// Nothing can have changed since without this client hearing it.
+    #[must_use]
+    pub fn known(self) -> bool {
+        self >= Heard::Answer
+    }
+
+    /// The link came back. What was sent over the one before it is old until the host sends it again.
+    pub fn link_back(&mut self) {
+        if *self == Heard::Answer {
+            *self = Heard::Old;
+        }
+    }
+}
+
 /// The client's approvals: the ledger, which commands this host has, and per-card UI.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Approvals {
-    /// Pending first (newest first), then resolved (newest first).
+    /// Pending first (oldest first), then resolved (newest first).
     pub requests: Vec<ApprovalRequest>,
     /// The `requests` watch answered with a ledger.
     pub loaded: bool,
     /// The host has no request ledger (an older host): Today shows no group.
     pub unsupported: bool,
+    /// Whether "nobody needs you" can be known at all.
+    pub heard: Heard,
     pub edit: Support,
     pub rules: Support,
     pub always_asks: Vec<AlwaysAsk>,
@@ -439,8 +420,9 @@ pub struct Approvals {
 impl Approvals {
     /// Replace the ledger from a watch frame or a command reply (`{requests: [...]}`).
     /// Entries that cannot be read are skipped; a frame without `requests` is an error.
-    /// Returns the requests that resolved since the last ledger: answered ones, and ones a
-    /// rule allowed. The first ledger returns none, as nothing was seen to change.
+    /// Returns the requests that resolved since the last ledger: answered ones, ones that no
+    /// longer wait, and ones a rule allowed. The first ledger returns none, as nothing was seen
+    /// to change.
     pub fn apply(&mut self, value: &Value) -> Result<Vec<Resolved>, &'static str> {
         let list = value
             .get("requests")
@@ -459,7 +441,7 @@ impl Approvals {
                 let before = self.get(&r.request_id);
                 let was_pending = before.is_some_and(ApprovalRequest::is_pending);
                 let seen = match r.state {
-                    RequestState::Answered => was_pending,
+                    RequestState::Answered | RequestState::Expired => was_pending,
                     RequestState::AutoAllowed => was_pending || before.is_none(),
                     _ => false,
                 };
@@ -470,10 +452,11 @@ impl Approvals {
         self.requests = requests;
         self.loaded = true;
         self.unsupported = false;
+        self.heard = Heard::Answer;
         Ok(resolved)
     }
 
-    /// Pending requests, newest first.
+    /// Pending requests, oldest first, which is the order they are answered in.
     pub fn pending(&self) -> impl Iterator<Item = &ApprovalRequest> {
         self.requests.iter().filter(|r| r.is_pending())
     }
@@ -488,15 +471,6 @@ impl Approvals {
         self.requests.iter().find(|r| r.request_id == id)
     }
 
-    /// The pending request behind a chat's permission card.
-    #[must_use]
-    pub fn for_permission(&self, session_id: &str, request_id: &str, tool_call_id: Option<&str>) -> Option<&ApprovalRequest> {
-        self.pending().find(|r| {
-            r.request_id == request_id
-                || (r.session_id == session_id && tool_call_id.is_some_and(|t| t == r.tool_call_id))
-        })
-    }
-
     /// Why an answered request's outcome did not reach the member: its edit was never
     /// delivered. The host resolves the request before it reports this, so it belongs on the
     /// result line, not only on the card.
@@ -509,42 +483,10 @@ impl Approvals {
         self.errors.get(&r.request_id).cloned().or_else(|| undelivered.then(|| not_delivered_copy(name)))
     }
 
-    /// The rule the host says let `r` through, or the first that `fits` when it names none.
-    fn rule_named_or(&self, r: &ApprovalRequest, fits: impl Fn(&Rule) -> bool) -> Option<&Rule> {
-        self.saved_rules.iter().find(|rule| r.rule_id.as_ref().map_or_else(|| fits(rule), |id| rule.id == *id))
-    }
-
-    /// The rule that let `r` through.
+    /// The rule that let `r` through: the one the host names, or the first that fits when it names none.
     #[must_use]
     pub fn rule_behind(&self, r: &ApprovalRequest) -> Option<&Rule> {
-        self.rule_named_or(r, |rule| rule.let_through(r))
-    }
-
-    /// One-line outcome: "Sent", "Edited", "Didn't send", "Allowed by rule <label>", plus
-    /// "· from <device>".
-    #[must_use]
-    pub fn result_line(&self, r: &ApprovalRequest) -> String {
-        let sends = r.sends();
-        let answer = r.answer.as_ref();
-        let base = match r.state {
-            RequestState::AutoAllowed => match self.rule_named_or(r, |rule| rule.matches(r)) {
-                Some(rule) => format!("Allowed by rule {}", plain_label(&rule.label)),
-                // A member set to allow everything has no rule to name.
-                None => "Allowed without asking".to_owned(),
-            },
-            RequestState::Expired => "No longer waiting".to_owned(),
-            _ if answer.is_some_and(|a| a.edited) => match answer.and_then(|a| a.follow_up.as_deref()) {
-                Some("queued") => "Edit queued",
-                _ => "Edited",
-            }
-            .to_owned(),
-            _ if r.allowed() => (if sends { "Sent" } else { "Allowed" }).to_owned(),
-            _ => (if sends { "Didn't send" } else { "Didn't allow" }).to_owned(),
-        };
-        match answer.and_then(|a| a.device_name.as_deref()).filter(|n| !n.is_empty()) {
-            Some(device) => format!("{base} · from {device}"),
-            None => base,
-        }
+        self.saved_rules.iter().find(|rule| r.rule_id.as_ref().map_or_else(|| rule.let_through(r), |id| rule.id == *id))
     }
 
     /// The `crew_always_asks` reply.
@@ -588,22 +530,17 @@ pub struct Resolved {
 /// An edit whose follow-up never reached the member.
 #[must_use]
 pub fn not_delivered_copy(name: &str) -> String {
-    format!("Not sent: {name} isn't running. Your version wasn't delivered")
+    format!("Not sent, and {name} didn't get your version. Write to {name} in the chat")
 }
 
-/// Pending first, newest first; then resolved, newest first by when they resolved.
+/// Pending first, oldest first, so that a new one never takes the place of the one being read;
+/// then resolved, newest first by when they resolved.
 fn sort(requests: &mut [ApprovalRequest]) {
-    requests.sort_by(|a, b| {
-        b.is_pending().cmp(&a.is_pending()).then_with(|| {
-            let at = |r: &ApprovalRequest| {
-                if r.is_pending() {
-                    r.created_at
-                } else {
-                    r.resolved_at.or(r.answer.as_ref().map(|x| x.at)).unwrap_or(r.created_at)
-                }
-            };
-            at(b).cmp(&at(a))
-        })
+    let resolved = |r: &ApprovalRequest| r.resolved_at.or(r.answer.as_ref().map(|x| x.at)).unwrap_or(r.created_at);
+    requests.sort_by(|a, b| match (a.is_pending(), b.is_pending()) {
+        (true, true) => a.created_at.cmp(&b.created_at).then_with(|| a.request_id.cmp(&b.request_id)),
+        (false, false) => resolved(b).cmp(&resolved(a)),
+        (a, b) => b.cmp(&a),
     });
 }
 

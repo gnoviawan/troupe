@@ -36,7 +36,8 @@ pub(crate) fn lenses() -> Lenses<State> {
         },
         edit_message: |s: &mut State, session_id, typed, tx| s.seed_composer(session_id, &typed, tx),
         can_retry: |s: &State, session_id| {
-            s.can_retry_failed_launch(session_id) || (!s.session.chat.acp.is_failed_launch(session_id) && (s.can_offer_retry(session_id) || s.can_retry_stopped(session_id)))
+            !s.crew.only_to_read(session_id)
+                && (s.can_retry_failed_launch(session_id) || (!s.session.chat.acp.is_failed_launch(session_id) && (s.can_offer_retry(session_id) || s.can_retry_stopped(session_id))))
         },
         retry: |s: &mut State, session_id| {
             if s.session.chat.acp.is_failed_launch(session_id) {
@@ -125,6 +126,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
     Hooks {
         chat_media: Some(ui::markdown::ChatMedia {
             open: crate::chat_lightbox::opener(),
+            again: crate::chat_lightbox::again(s),
             cwd,
             workspace: workspace.map(str::to_owned),
             clips: Some(ui::chat::playable::Clips {
@@ -266,6 +268,10 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             .and_then(|id| s.crew_home_member(id))
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
         speaker: crate::crew::member_speaker(s, session),
+        noted: crate::crew::member_noted(s, session),
+        // Of somebody an older host kept no name of there is nobody to name.
+        worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
+        folds: None,
         scope,
         href_as_written: false,
         body_font: None,
@@ -298,7 +304,12 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
     } else if loaded {
-        let transcript = if let Some(member) = s.crew_member_for_chat(session_id) { crate::crew::member_transcript(s,t,member,session_id,phone) } else { ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone, simple) };
+        let transcript = if let Some(member) = s.crew_member_for_chat(session_id) {
+            crate::crew::member_transcript(s, t, member, session_id, phone)
+        } else {
+            let hooks = Hooks { folds: crate::crew::group_folds(s, session_id), ..hooks_pane(s, Some(session_id), None, pane.as_deref()) };
+            ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks, phone, simple)
+        };
         crate::chat_start::stage(s, session_id, transcript)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
@@ -310,6 +321,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
     chat = chat.children(crate::crew::member_card(s, t, session_id, phone));
+    chat = chat.children(crate::crew::apart_top(s, t, session_id, phone));
     if let Some(banner) = crate::chat_notices::pending_restart_banner(s, t, session_id, phone) {
         chat = chat.child(banner);
     }
@@ -353,8 +365,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
 /// resumes on input) and no card standing in its place.
 pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     let Some(session) = s.session.chat.acp.sessions.get(session_id) else { return false };
-    (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
-        && !s.session.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
+    !s.crew.only_to_read(session_id)
+        && (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
+        && crate::chat_docks::pending_elicitation(s, session_id).is_none()
         && s.pending_mcp_install(session_id).is_none()
         && crate::chat_docks::pending_question(s, session_id).is_none()
 }
@@ -388,7 +401,7 @@ impl State {
 
     /// Whether this message of the chat must not go again as the person's own words.
     pub(crate) fn not_typed(&self, session_id: &str, message: &str) -> bool {
-        model::crew_posts::not_typed(message, self.crew_home_member(session_id).is_some())
+        model::crew_posts::not_typed(message, self.crew_chat_member(session_id).is_some())
     }
 
     /// The last user message's display blocks, when one has something to send again
@@ -489,7 +502,7 @@ pub(crate) fn elicitation_prompt(s: &State, t: &'static Tokens, e: &model::acp::
         request_link: |s: &mut State, url: &str| s.request_link_open(url),
         form: |s: &mut State, id: &str| s.session.chat.reader.form(id),
     };
-    ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks, layer)
+    ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks, layer, crate::chat_docks::asker(s, &e.session_id))
 }
 
 /// The open list of an elicitation form's select, which floats over the window.
@@ -501,12 +514,19 @@ fn elicitation_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     }
 }
 
-/// A chat tab's label (`AgentChatTabInline`): the live session's title, then the session
-/// index's title, then the agent's name for a chat nobody has named yet.
+/// A chat tab's label (`AgentChatTabInline`): the teammate it belongs to, the live session's
+/// title, then the session index's title, then the agent's name for a chat nobody has named yet.
 pub fn tab_title(s: &State, tab: &Tab) -> Option<String> {
     let Tab::AgentChat { session_id, .. } = tab else {
         return None;
     };
+    // It is in no list, and the host names it after nothing the user wrote.
+    if let Some(title) = s.work_title(session_id) {
+        return Some(title);
+    }
+    if let Some(member) = s.crew_home_member(session_id) {
+        return Some(member.name.clone());
+    }
     let nonempty = |title: Option<&str>| title.filter(|title| !title.trim().is_empty()).map(str::to_owned);
     if let Some(title) = nonempty(s.session.chat.acp.sessions.get(session_id).and_then(|session| session.title.as_deref())) {
         return Some(title);

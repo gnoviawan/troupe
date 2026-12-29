@@ -9,8 +9,8 @@
 use super::moves::MOVE_FAILED;
 use super::{hired, log_turn, now, target, RoomsEngine};
 use crate::crew::rooms::model::{
-    turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn, TurnState,
-    MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
+    is_engine_turn, turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn,
+    TurnState, MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
 };
 use crate::crew::rooms::sink::{EndedWork, How};
 use crate::crew::rooms::store::{Ask, Scope};
@@ -28,7 +28,8 @@ pub enum HandOffError {
     LostTurn,
     /// It is, or may be, for a group that the new turn would not be in.
     GroupWork,
-    /// A sub-agent that works for such a group runs in the chat's agent and
+    /// A sub-agent that works for such a group, or for others who ask more
+    /// strictly than the new turn would, runs in the chat's agent and
     /// may be who asks.
     GroupHelper,
     Room(RoomError),
@@ -66,7 +67,7 @@ impl std::fmt::Display for HandOffError {
                  group",
             ),
             Self::GroupHelper => f.write_str(
-                "a sub-agent in this chat still does work of a group, and Troupe cannot tell \
+                "a sub-agent in this chat still does other work, and Troupe cannot tell \
                  whether it or you asked, so nothing was handed off; this works again once that \
                  sub-agent has ended, so try again then, do it yourself, or tell the user",
             ),
@@ -96,7 +97,7 @@ impl From<rusqlite::Error> for HandOffError {
 }
 
 impl RoomsEngine {
-    /// The member whose home chat is `chat` asks the member `to`, by id or
+    /// The member whose chat is `chat` asks the member `to`, by id or
     /// name, to do `message`. Answers at once; a refused hand-off is an
     /// answer too.
     pub fn hand_off(
@@ -108,7 +109,7 @@ impl RoomsEngine {
     ) -> Result<HandedOff, HandOffError> {
         let asker = self
             .crew
-            .member_of_chat(chat)
+            .member_working_in(chat)
             .ok_or(HandOffError::NotAMemberChat)?;
         self.crew.writable()?;
         if !self.is_open() {
@@ -118,9 +119,7 @@ impl RoomsEngine {
         let root = running.root.clone().ok_or(HandOffError::LostTurn)?;
         let goes_on = running.turn != root;
         let crew = self.crew.state();
-        let asker = crew
-            .member(asker.as_str())
-            .ok_or(HandOffError::NotAMemberChat)?;
+        let asker = crew.member(&asker.id).ok_or(HandOffError::NotAMemberChat)?;
         let to = named(&crew, to.trim())?;
         if to.id == asker.id {
             return Err(invalid("you cannot hand work to yourself; do it now").into());
@@ -161,7 +160,7 @@ impl RoomsEngine {
                 }
                 Some(_) => return Err(HandOffError::NoTurn),
                 // A group's turn whose group is gone.
-                None if is_group_turn(&root) => return Err(HandOffError::NoTurn),
+                None if is_engine_turn(&root) => return Err(HandOffError::NoTurn),
                 None => self.store.open_own_turn(
                     target(&crew, &asker.id)?,
                     chat,
@@ -178,12 +177,30 @@ impl RoomsEngine {
                 return Err(HandOffError::NoTurn);
             }
             let group = group_of(&crew, &from)?;
+            let barred = barred(group, asker, to);
+            // A turn that ended has no more reply that could say it instead,
+            // and nobody outside the group gets one.
+            let answers = from.state == TurnState::Running && barred != Some(Refused::NotInGroup);
+            if answers && self.store.waits_for(&from)?.as_ref() == Some(&to.id) {
+                log::info!(
+                    "[crew-rooms] turn {} of {} may not go back to {}, who waits for it",
+                    from.id,
+                    asker.id,
+                    to.id
+                );
+                return Ok(HandedOff {
+                    turn: None,
+                    refused: Some(Refused::WaitsForYou),
+                    left: self.store.hand_offs_left(&from, hop_cap(group))?,
+                    dropped: Vec::new(),
+                });
+            }
             let ask = Ask {
                 target: target(&crew, &to.id)?,
                 title,
                 message,
                 chat_turn: &running.turn,
-                barred: barred(group, asker, to),
+                barred,
             };
             let handed = self.store.hand_off(&from, ask, hop_cap(group), now())?;
             (from, handed)
@@ -261,14 +278,19 @@ impl RoomsEngine {
     }
 
     /// Marks the work in `scope` that [`Self::end_open`] does not cancel: that
-    /// of the members' own turns and of turns that ended and go on. Answers
-    /// its chats and first turns.
+    /// of the members' own turns, of turns that ended and go on, and late work.
+    /// Answers its chats and first turns.
     fn stop_works(&self, scope: Scope<'_>) -> rusqlite::Result<Vec<(String, String)>> {
         let mut works = Vec::new();
         // Under the lock: what such a turn hands off is stored before this
         // and stops too, or is refused.
         let _active = self.active.lock();
         for (chat, root) in self.sink.open_works() {
+            if self.is_late_in_scope(&chat, scope)? {
+                self.sink.stop(&chat, &root);
+                works.push((chat, root));
+                continue;
+            }
             let Some(turn) = self.turn_of(&chat, &root)? else {
                 continue;
             };
@@ -296,11 +318,17 @@ impl RoomsEngine {
     }
 
     /// A retry is refused where nobody could be told about it: outside its
-    /// request's limits, or in a member's own chat.
+    /// request's limits, or in a member's own chat. Late work has no text that
+    /// could be sent again.
     pub(super) fn check_retry(&self, turn: &Turn) -> Result<(), RoomError> {
         if turn.is_own() {
             return Err(RoomError::TurnState(
                 "this turn began in the member's own chat; write there again",
+            ));
+        }
+        if turn.follows.is_some() {
+            return Err(RoomError::TurnState(
+                "nobody asked for this; it only went on with an earlier turn",
             ));
         }
         let capped = self.store.is_capped(&turn.request_id)?;
@@ -425,8 +453,12 @@ impl RoomsEngine {
         self.send_changes(std::slice::from_ref(turn));
     }
 
-    /// What the agent reads, and what the chat's transcript keeps.
-    pub(super) fn texts(&self, turn: &Turn) -> Result<(String, String), &'static str> {
+    /// What the agent reads in `chat`, and what its transcript keeps. The agent
+    /// gets the whole request also when it is tried again, because nobody can
+    /// know what it kept of the first try; the transcript has it already. A chat
+    /// that did not get the first try, or has nothing of the work the turn goes
+    /// on with, is told all of it.
+    pub(super) fn texts(&self, turn: &Turn, chat: &str) -> Result<(String, String), &'static str> {
         let unreadable = |error: rusqlite::Error| {
             log::warn!("[crew-rooms] turn {} could not be read: {error}", turn.id);
             "turn_failed"
@@ -438,7 +470,10 @@ impl RoomsEngine {
             .store
             .hand_offs_left(turn, hop_cap(group))
             .map_err(unreadable)?;
-        let may_ask = text::may_ask(left, &askable(&crew, group, &turn.member_id));
+        let waits = self.store.waits_for(turn).map_err(unreadable)?;
+        let mut others = askable(&crew, group, &turn.member_id);
+        others.retain(|other| waits.as_ref() != Some(&other.id));
+        let may_ask = text::may_ask(left, &others);
         let (told, record) = match turn.cause {
             Cause::Message => {
                 let message = self
@@ -461,7 +496,7 @@ impl RoomsEngine {
                 (
                     format!(
                         "{}\n{}",
-                        text::hand_offs_block(&[text::ANSWERS_ARE_IN, &may_ask]),
+                        text::hand_offs_block(&[text::answers_are_in(group), &may_ask]),
                         text::answers(&answers)
                     ),
                     text::replies_text(name, &answers),
@@ -484,21 +519,51 @@ impl RoomsEngine {
                 text::go_on_text(name, turn.hop_cap.saturating_sub(turn.hop)),
             ),
         };
-        let Some(group) = group else {
-            return Ok((format!("{told}\n{record}"), record));
+        let about = match group {
+            Some(group) => {
+                let missed = self
+                    .store
+                    .recent(turn, chat, text::MAX_RECENT)
+                    .map_err(unreadable)?;
+                let also_asked = self.store.also_asked(turn, chat).map_err(unreadable)?;
+                format!("{}\n", text::group_block(group, &missed, &also_asked))
+            }
+            None => String::new(),
         };
-        let recent = self
-            .store
-            .recent(turn, text::MAX_RECENT)
-            .map_err(unreadable)?;
-        let block = text::group_block(group, &crew, &recent);
-        Ok((format!("{block}\n{told}\n{record}"), record))
+        let first = self.store.goes_on_with(turn, chat).map_err(unreadable)?;
+        let first = match first {
+            Some(first) => self.first_request(&first, name).map_err(unreadable)?,
+            None => String::new(),
+        };
+        let content = format!("{about}{first}{told}\n{record}");
+        let tried_in = self.store.tried_in(turn).map_err(unreadable)?;
+        if tried_in.as_deref() != Some(chat) {
+            return Ok((content, record));
+        }
+        let again = text::hand_offs_block(&[text::TRY_AGAIN]);
+        Ok((format!("{again}\n{content}"), text::tried_again_text(name)))
     }
-}
 
-/// Whether `root` has the form of the id of a turn the engine started.
-fn is_group_turn(root: &str) -> bool {
-    turn_of_chat_turn(root).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+    /// What `first`, which began the work, was asked, for a chat without it.
+    /// Empty for work of the member's own chat, whose text is only there.
+    fn first_request(&self, first: &Turn, group: Option<&str>) -> rusqlite::Result<String> {
+        let asked = match first.cause {
+            Cause::Handoff => {
+                let from = text::asked_by(first);
+                let block = text::hand_offs_block(&[text::NOT_IN_THIS_CHAT, &from]);
+                format!("{block}\n{}\n", text::hand_off_text(group, first))
+            }
+            _ => match (self.store.message_text(&first.request_id)?, group) {
+                (Some(message), Some(group)) => format!(
+                    "{}\n{}\n",
+                    text::hand_offs_block(&[text::NOT_IN_THIS_CHAT]),
+                    text::message_text(group, &message)
+                ),
+                _ => String::new(),
+            },
+        };
+        Ok(asked)
+    }
 }
 
 fn invalid(message: impl Into<String>) -> RoomError {

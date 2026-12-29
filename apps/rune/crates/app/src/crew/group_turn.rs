@@ -1,16 +1,20 @@
 //! One member's turn in a group: who, when and for whom, then what they said, what they asked of
 //! others, and whatever they need from the person.
 
+use std::rc::Rc;
+
+use model::crew_knows::looked_words;
 use model::crew_room_words as words;
 use model::crew_rooms::{Question, Turn, TurnState};
-use rune::{El, Key, col, row, text};
-use ui::ButtonVariant;
-use ui::base::diff_stat_counts::tabular;
-use ui::base::panel_styles::panel_field_state;
-use ui::overlay::FieldMenu;
+use rune::{El, col, row, text};
+use theme::icons as i;
+use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::card_places::Side;
+use super::doing::{self, Doing};
 use super::group_transcript::Page;
 use super::rooms::Act;
+use super::talk::{self, NameLine};
 use crate::State;
 
 const FACE: f32 = 28.0;
@@ -18,11 +22,21 @@ const FACE: f32 = 28.0;
 pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let mut parts: Vec<El> = Vec::new();
     let work = if p.detailed() { super::group_plan::work(p, turn) } else { None };
-    let said = turn.said().map(|said| p.markdown(turn, said));
-    let plan = if p.detailed() { None } else { super::group_plan::card(p, turn) };
-    parts.extend(work.into_iter().chain(said).chain(turn.truncated.then(|| rest_of_it(p, turn))).chain(plan));
-    let empty = parts.is_empty();
-    let requests = p.s.turn_requests(turn).map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone));
+    let writing = p.room.room.writing(turn);
+    let quiet = writing.is_some() && follows(p) && p.room.has_quiet_row(turn);
+    let said = turn.said().or(writing).map(|said| p.markdown(turn, said, writing.is_some()));
+    let mut limit = turn.can_continue.then(|| limit(p, turn));
+    let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
+    let looked = looked_words(turn, |id| p.s.crew.groups.iter().find(|group| group.id == id).map(|group| group.name.clone()));
+    parts.extend(looked.map(|words| super::knows::looked(p.look(), words)));
+    let before = parts.len();
+    parts.extend(work.into_iter().chain(said));
+    let words_end = parts.len();
+    parts.extend(turn.truncated.then(|| rest_of_it(p, turn)).into_iter().chain(plan));
+    let empty = parts.len() == before;
+    // One at a time, as in a chat: the next takes its place, so no answer moves another card.
+    let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_turn_shows(r));
+    let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone, &p.talk));
     parts.extend(requests);
     if let Some(asks) = p.s.turn_question(turn) {
         parts.push(question(p, turn, asks));
@@ -33,92 +47,159 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     if p.s.turn_blocked(turn) {
         parts.push(blocked(p, turn));
     }
+    parts.extend(words::new_chat_words(turn).map(|words| note(p, words).key("new-chat")));
     let needs = p.s.turn_needs(turn);
+    let noted = super::remembered::in_group(p, turn);
+    let went_on = matches!(turn.state, TurnState::Failed | TurnState::Stopped) || limit.is_some() || noted.is_some();
+    let words_last = parts.len() == words_end && !went_on;
     if parts.is_empty() && turn.open() {
         return waiting(p, turn);
     }
     match turn.state {
-        TurnState::Running if !needs => parts.push(writing(p, turn)),
-        TurnState::Queued => parts.push(note(p, words::waiting_words(turn))),
+        // While words come the name line says it: a line under them would go when they are all there.
+        TurnState::Running if !needs && (writing.is_none() || quiet) => parts.push(works(p, turn)),
+        TurnState::Queued => parts.push(queued(p, turn)),
         TurnState::Failed => parts.push(ended(p, turn, p.s.failure_words(turn))),
-        TurnState::Stopped => parts.push(ended(p, turn, "Stopped.".to_owned())),
+        TurnState::Stopped => parts.push(ended(p, turn, format!("{} was stopped before the end.", turn.member_name))),
         TurnState::Done if empty => parts.push(note(p, format!("{} finished without a message.", turn.member_name))),
         TurnState::Other if empty => parts.push(note(p, words::state_word(turn, false).to_owned())),
         _ => {}
     }
-    parts.extend(turn.can_continue.then(|| more(p, turn)));
-    row()
-        .w_full()
-        .gap(12.0)
-        .items_start()
-        .child(p.face(&turn.member_id, &turn.member_name, FACE))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(header(p, turn))
-                .child(col().key("body").w_full().pt(4.0).gap(10.0).children(parts)),
-        )
+    parts.extend(limit);
+    let copied = turn.said().filter(|_| !turn.open()).map(|said| p.said(&turn.id, said));
+    let copy = copied.filter(|_| !p.phone).map(|said| talk::copy(p.s, p.look(), said));
+    // Between the words and what stands under them it would part the two. A long press has it too.
+    let is_last = words_last && p.last.as_ref() == Some(&turn.id);
+    parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
+    // Copy takes this place, so that the words do not move when it comes.
+    parts.extend(writing.filter(|_| is_last).map(|_| rune::el().key("copy-place").h(talk::COPY_PHONE)));
+    parts.extend(noted);
+    let face = p.face(&turn.member_id, &turn.member_name, FACE);
+    let mut line = name(p, turn, copy);
+    if writing.is_some() && !needs && !quiet {
+        line.so_far = Some(match held(p, turn) {
+            Some(Side::Above) => "· goes on after your answer above",
+            Some(Side::Below) => "· goes on after your answer below",
+            None if writes(p, turn) => "· writing…",
+            None => "· the words so far",
+        });
+    }
+    let block = talk::said(p.look(), face, line, parts);
+    match copied {
+        Some(said) => talk::held(p.look(), block, said, true),
+        None => block,
+    }
 }
 
-/// Name, time, then for whom; Detailed also says what the member runs on. A phone has the name
-/// alone in Simple, as the design does.
-fn header(p: &Page, turn: &Turn) -> El {
-    let c = &p.t.colors;
+/// Without a link nobody knows what a teammate does now.
+fn follows(p: &Page) -> bool {
+    p.s.session.status == client::link::Status::Live && p.room.fresh
+}
+
+/// Words come in, also when they do not show yet because a card waits.
+fn writes(p: &Page, turn: &Turn) -> bool {
+    follows(p) && p.room.is_writing(turn)
+}
+
+/// Where the card is that this turn's words wait for, which is another turn's. None while it is in
+/// view, where it says so itself.
+fn held(p: &Page, turn: &Turn) -> Option<Side> {
+    let waits = p.room.room.keeps_words() && (writes(p, turn) || follows(p) && p.room.room.holds_words(turn));
+    if waits { p.s.group_card_out_of_view(&p.group.id) } else { None }
+}
+
+/// Name, time, then for whom; Detailed also says what the member runs on, when that is known.
+fn name(p: &Page, turn: &Turn, copy: Option<El>) -> NameLine {
     let leads = p.group.lead.as_ref() == Some(&turn.member_id);
-    let runs = p.detailed().then(|| p.member(&turn.member_id)).flatten().map(|m| super::about::runs_on(p.s, m));
-    let after: String = runs
-        .into_iter()
-        .flatten()
-        .chain(words::cause_words(turn, leads, p.detailed()))
-        .map(|part| format!("· {part}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let at = super::local_time::clock(turn.started_at.unwrap_or(turn.created_at));
-    let name = text(turn.member_name.clone()).font(p.small(500.0)).color(c.foreground).single_line();
-    if p.phone && !p.detailed() {
-        return row().key("header").w_full().min_h(20.0).items_center().child(name);
+    let mut runs = p.member(&turn.member_id).filter(|_| p.detailed()).map(|m| super::about::runs_on(p.s, m)).unwrap_or_default();
+    // An agent this app does not know has only an id, which is no name.
+    if runs.first().is_some_and(|agent| !p.s.session.composer.agents.iter().any(|a| a.name == *agent)) {
+        runs.remove(0);
     }
-    row()
-        .key("header")
-        .w_full()
-        .min_h(20.0)
-        .gap(6.0)
-        .items_center()
-        .child(name)
-        .child(text(at).font(tabular(p.small(400.0))).color(c.muted_foreground).single_line())
-        .children((!after.is_empty()).then(|| {
-            text(after).font(p.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)
-        }))
+    let after: Vec<String> =
+        runs.into_iter().chain(words::cause_words(turn, leads, p.detailed())).map(|part| format!("· {part}")).collect();
+    let name = if p.left(&turn.member_id) { format!("{}, left the crew", turn.member_name) } else { turn.member_name.clone() };
+    NameLine {
+        name,
+        time: super::local_time::clock(turn.started_at.unwrap_or(turn.created_at)),
+        so_far: None,
+        after: (!after.is_empty()).then(|| after.join(" ")),
+        copy,
+    }
 }
 
 fn note(p: &Page, words: String) -> El {
-    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap().min_w(0.0).shrink().role("status")
+    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink().role("status")
 }
 
-/// A turn with nothing to show yet: the face, and what it waits for or that it works.
+/// A turn with nothing to show yet: the face, and what it waits for or what it does.
 fn waiting(p: &Page, turn: &Turn) -> El {
-    let words = if turn.state == TurnState::Running { writing(p, turn) } else { note(p, words::waiting_words(turn)) };
-    row()
-        .w_full()
-        .min_h(FACE)
-        .gap(12.0)
-        .items_center()
-        .child(p.face(&turn.member_id, &turn.member_name, FACE))
-        .child(col().grow(1.0).min_w(0.0).child(words))
+    let runs = turn.state == TurnState::Running;
+    let words = if runs { works(p, turn) } else { queued(p, turn) };
+    let face = p.face(&turn.member_id, &turn.member_name, FACE);
+    let out = row().w_full().min_h(FACE).gap(12.0);
+    // On a phone the words beside Skip can have two lines, and the face stands at the first.
+    let out = if p.phone && !runs {
+        out.items_start().child(row().h(SKIP).items_center().child(face))
+    } else {
+        out.items_center().child(face)
+    };
+    out.child(col().grow(1.0).min_w(0.0).items_start().child(words))
 }
 
-fn writing(p: &Page, turn: &Turn) -> El {
-    let c = &p.t.colors;
-    let words = format!("{} is writing…", turn.member_name);
-    row()
-        .key("writing")
-        .role("status")
-        .label(words.clone())
-        .gap(8.0)
-        .items_center()
-        .child(ui::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false))
-        .child(text(words).font(p.body(400.0)).color(c.muted_foreground))
+/// What a turn that runs does: from the member's chat when this window has it, else from the steps
+/// that were read.
+pub(super) fn now(p: &Page, turn: &Turn) -> Doing {
+    let since = turn.started_at.map(|at| at as f64);
+    let chat = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref());
+    if let Some(now) = chat.and_then(|(chat, id)| doing::in_chat(p.s, chat, Some(id))) {
+        return Doing { since, ..now };
+    }
+    let step = p.room.steps(&turn.id).iter().rfind(|step| step.open());
+    step.map_or_else(|| Doing::working(since), |step| Doing { what: super::group_plan::step_words(step), since })
+}
+
+fn works(p: &Page, turn: &Turn) -> El {
+    if let Some(side) = held(p, turn) {
+        let side = if side == Side::Above { "above" } else { "below" };
+        return note(p, format!("What {} writes shows after your answer {side}.", turn.member_name)).key("writing");
+    }
+    let mut doing = now(p, turn);
+    let writes = writes(p, turn);
+    // Their chat calls it writing until the message ends, also when no word of it comes.
+    if writes || doing.what == "writing" && p.room.has_quiet_row(turn) {
+        doing.what = if writes { "writing" } else { "working" }.to_owned();
+    }
+    doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing)
+}
+
+/// The side of Skip on a phone.
+const SKIP: f32 = 44.0;
+
+/// Why a turn has not started, and the way to do without it. On a phone that is an icon at the end
+/// of the line, so that the line is no higher than its words.
+fn queued(p: &Page, turn: &Turn) -> El {
+    let label = format!("Skip {}", turn.member_name);
+    let line = super::waiting_row::line(p, turn);
+    let skip = (!p.locked).then(|| {
+        let button = if p.phone {
+            Button::icon_only(&i::X, label, ButtonSize::IconLg).variant(ButtonVariant::Ghost).rest_ink(p.t.colors.muted_foreground)
+        } else {
+            p.small_button(label, ButtonVariant::Ghost)
+        };
+        pressed(p, turn, Act::Stop, button).key(format!("crew-group-skip-{}", turn.id))
+    });
+    let out = row().key("queued").w_full().gap(8.0);
+    if p.phone {
+        let line = row().grow(1.0).min_w(0.0).min_h(SKIP).items_center().child(line);
+        return out.items_start().child(line).children(skip.map(|skip| skip.shrink_by(0.0)));
+    }
+    out.items_center().flex_wrap().child(line).children(skip)
+}
+
+/// A ghost button after a note. On a phone it mostly stands under the note.
+fn after(p: &Page, button: El) -> El {
+    if p.phone { talk::flush(button, true) } else { button }
 }
 
 fn rest_of_it(p: &Page, turn: &Turn) -> El {
@@ -128,7 +209,7 @@ fn rest_of_it(p: &Page, turn: &Turn) -> El {
         .items_center()
         .flex_wrap()
         .child(note(p, "This is the start of a long answer.".to_owned()))
-        .children(p.open_chat(turn))
+        .children(p.open_chat(turn).map(|open| after(p, open)))
 }
 
 /// Why a turn ended without its work done, and the way to run it again.
@@ -150,23 +231,35 @@ pub(super) fn again(p: &Page, turn: &Turn) -> Option<El> {
 }
 
 pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: ButtonVariant) -> El {
+    pressed(p, turn, act, p.small_button(label, variant))
+}
+
+fn pressed(p: &Page, turn: &Turn, act: Act, button: Button) -> El {
     let (group, id) = (p.group.id.clone(), turn.id.clone());
     let kind = match act {
         Act::Stop => "stop",
+        Act::StopAndEdit => "stop-and-edit",
         Act::Retry => "retry",
         Act::Continue => "continue",
     };
-    p.small_button(label, variant)
+    button
         .disabled(p.s.turn_acting(&id, act))
         .build(p.t)
         .key(format!("crew-group-{kind}-{id}"))
         .on_press(move |s: &mut State| s.turn_act(&group, &id, act))
 }
 
-/// The members ran into the hand-off limit: let them go on.
-pub(super) fn more(p: &Page, turn: &Turn) -> El {
-    let button = act(p, turn, Act::Continue, words::more_words(p.group.hop_cap), ButtonVariant::Ghost);
-    row().key("more").child(if p.locked { button.disabled(true).opacity(0.5) } else { button })
+/// They asked each other as often as the group lets them: why it is quiet now, and the way on.
+pub(super) fn limit(p: &Page, turn: &Turn) -> El {
+    let button = after(p, act(p, turn, Act::Continue, words::more_words(p.group.hop_cap), ButtonVariant::Ghost));
+    row()
+        .key("limit")
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(note(p, words::limit_words(p.group.hop_cap)))
+        .child(if p.locked { button.disabled(true).opacity(0.5) } else { button })
 }
 
 /// The member's chat waits for something this page cannot show.
@@ -185,109 +278,43 @@ fn blocked(p: &Page, turn: &Turn) -> El {
         .border(1.0, c.border)
         .child(rune::el().size(6.0, 6.0).radius(3.0).fill(c.warning))
         .child(
-            text(words::needs_words(turn)).font(p.body(400.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0),
+            text(words::needs_words(turn)).font(p.body(400.0)).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0),
         )
         .children(p.open_chat(turn))
 }
 
-/// A member's question: its choices as chips, and a field when they take other words.
+/// A member's question, with the way to their chat when the host cut it.
 fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
-    let c = &p.t.colors;
-    let id = &asks.question_id;
-    let picks = &p.s.session.chat.reader.picks;
-    let send = {
-        let (turn, chat, asks) = (turn.id.clone(), turn.chat_id.clone(), asks.clone());
-        move |s: &mut State| {
-            let values = s.session.chat.reader.picks.answer(&asks.question_id, asks.multi_select);
-            s.answer_turn_question(&turn, chat.as_deref(), &asks, values);
-        }
+    let (id, chat, asked) = (turn.id.clone(), turn.chat_id.clone(), asks.clone());
+    let choice = |choice: &model::crew_rooms::Choice| super::question::Choice {
+        value: choice.answer().to_owned(),
+        label: choice.label.clone(),
+        more: choice.description.clone(),
     };
-    let mut chips = row().key("choices").w_full().gap(8.0).flex_wrap();
-    for (n, choice) in asks.options.iter().enumerate() {
-        let picked = picks.of(id).iter().any(|value| value == choice.answer());
-        let (turn, chat) = (turn.id.clone(), turn.chat_id.clone());
-        let (question, value) = (asks.clone(), choice.answer().to_owned());
-        let chip = row()
-            .key(format!("crew-group-choice-{id}-{n}"))
-            .role(if asks.multi_select { "checkbox" } else { "button" })
-            .label(choice.label.clone())
-            .min_h(if p.phone { 44.0 } else { 32.0 })
-            .px(12.0)
-            .py(5.0)
+    let card = super::question::Card {
+        keys: "crew-group",
+        id: asks.question_id.clone(),
+        list: p.talk.clone(),
+        name: turn.member_name.clone(),
+        words: asks.text.clone(),
+        note: None,
+        choices: asks.options.iter().map(choice).collect(),
+        multi: asks.multi_select,
+        free_text: asks.allow_free_text,
+        locked: p.locked,
+        phone: p.phone,
+        send: Rc::new(move |s: &mut State, values: Vec<String>| s.answer_turn_question(&id, chat.as_deref(), &asked, values)),
+        skip: None,
+    };
+    let cut = asks.truncated.then(|| {
+        row()
+            .key("cut")
+            .w_full()
+            .gap(8.0)
             .items_center()
-            .radius(if p.phone { 22.0 } else { 16.0 })
-            .border(1.0, c.border)
-            .child(text(choice.label.clone()).font(p.body(400.0)).color(c.foreground).wrap());
-        let chip = if picked { chip.fill(c.foreground.alpha(0.10)) } else { chip };
-        let chip = if asks.multi_select { chip.checked(picked) } else { chip };
-        let chip = match &choice.description {
-            Some(more) => chip.help(more.clone()),
-            None => chip,
-        };
-        chips = chips.child(if p.locked {
-            chip.disabled(true).opacity(0.5)
-        } else {
-            // One choice is the whole answer; several are sent together.
-            chip.focusable(true).focus_ring(2.0, 2.0, c.focus_ring).hover(c.row_hover).on_press(move |s: &mut State| {
-                if question.multi_select {
-                    s.session.chat.reader.picks.toggle(&question.question_id, &value, true);
-                } else {
-                    s.answer_turn_question(&turn, chat.as_deref(), &question, vec![value.clone()]);
-                }
-            })
-        });
-    }
-    let field = asks.allow_free_text.then(|| {
-        let spare = rune::TextEdit::default();
-        let edit = picks.other_of(id).unwrap_or(&spare);
-        let hint = if asks.options.is_empty() { "Your answer" } else { "Or write your own answer" };
-        let (other, enter) = (id.clone(), send.clone());
-        panel_field_state(p.t, edit, hint, p.phone, p.locked)
-            .key(format!("crew-group-answer-{id}"))
-            .label("Your answer")
-            .grow(1.0)
-            .min_w(0.0)
-            .on_edit_menu(move |s: &mut State| s.session.chat.reader.picks.other(&other))
-            .on_input_key(move |s: &mut State, key, _| {
-                let sends = key.key == Key::Enter && !key.mods.shift;
-                if sends {
-                    enter(s);
-                }
-                sends
-            })
+            .flex_wrap()
+            .child(note(p, format!("Some of this question is only in {}'s chat.", turn.member_name)))
+            .children(p.open_chat(turn).map(|open| after(p, open)))
     });
-    let foot = (field.is_some() || asks.multi_select).then(|| {
-        let ready = !picks.answer(id, asks.multi_select).is_empty();
-        row().key("answer").w_full().gap(8.0).items_center().children(field).child(
-            p.small_button("Send".to_owned(), ButtonVariant::Secondary)
-                .disabled(p.locked || !ready)
-                .build(p.t)
-                .key(format!("crew-group-answer-send-{id}"))
-                .on_press(send),
-        )
-    });
-    col()
-        .key(format!("crew-group-question-{id}"))
-        .role("region")
-        .label(format!("{} asks you", turn.member_name))
-        .w_full()
-        .px(16.0)
-        .py(14.0)
-        .gap(12.0)
-        .radius(12.0)
-        .fill(c.card)
-        .border(1.0, c.border)
-        .child(text(asks.text.clone()).font(p.body(500.0)).color(c.foreground).wrap())
-        .children((!asks.options.is_empty()).then_some(chips))
-        .children(foot)
-        .children(asks.truncated.then(|| {
-            row()
-                .key("cut")
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .flex_wrap()
-                .child(note(p, format!("Some of this question is only in {}'s chat.", turn.member_name)))
-                .children(p.open_chat(turn))
-        }))
+    super::card_places::stands(card.view(p.s, p.t, cut), &p.talk, &asks.question_id)
 }

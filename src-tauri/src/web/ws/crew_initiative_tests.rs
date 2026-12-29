@@ -192,14 +192,26 @@ impl Host {
 
     /// Starts a turn in the chat of `member`, as another device would.
     async fn prompt(&self, member: &str, turn_id: &str) -> PromptAdmission {
+        let chat = format!("{member}-chat");
+        self.prompt_in(member, &chat, turn_id, TurnOrigin::User)
+            .await
+    }
+
+    async fn prompt_in(
+        &self,
+        member: &str,
+        chat: &str,
+        turn_id: &str,
+        origin: TurnOrigin,
+    ) -> PromptAdmission {
         let content = vec![ContentBlock::Text(TextContent::new("hello"))];
         let request = PromptTurnRequest {
             agent_id: AgentId(format!("{member}-agent")),
-            session_id: SessionId(format!("{member}-chat")),
+            session_id: SessionId(chat.to_string()),
             content: content.clone(),
             record_content: content,
             turn_id: Some(turn_id.to_string()),
-            origin: TurnOrigin::User,
+            origin,
         };
         match accept_prompt_turn(&self.env.acp, &self.env.relay, request).await {
             Ok(admission) => admission,
@@ -211,18 +223,29 @@ impl Host {
     async fn works(&self, member: &str) -> oneshot::Sender<()> {
         let chat = format!("{member}-chat");
         self.home_chat(member, &chat);
+        self.works_in(member, &chat, TurnOrigin::User).await
+    }
+
+    /// The same for `chat`, which `member` has already.
+    pub(super) async fn works_in(
+        &self,
+        member: &str,
+        chat: &str,
+        origin: TurnOrigin,
+    ) -> oneshot::Sender<()> {
         let (release, held) = oneshot::channel();
         let (entered, running) = oneshot::channel();
         self.env.acp.install_test_agent_with_turns(
             AgentId(format!("{member}-agent")),
-            HashSet::from([chat]),
+            HashSet::from([chat.to_string()]),
             vec![FakeTurn::Hold {
                 release: held,
                 entered,
             }],
             false,
         );
-        let PromptAdmission::Running(turn) = self.prompt(member, "another").await else {
+        let turn = self.prompt_in(member, chat, "another", origin).await;
+        let PromptAdmission::Running(turn) = turn else {
             panic!("a new turn runs");
         };
         let acp = Arc::clone(&self.env.acp);

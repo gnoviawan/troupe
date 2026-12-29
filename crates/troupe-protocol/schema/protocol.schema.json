@@ -611,6 +611,211 @@
       ],
       "type": "object"
     },
+    "CrewMemberChat": {
+      "description": "One chat of a member on the crew: an entry of a member's `chats` in the\nCrew view. Only this list names a chat that is not the personal one; no\nchat list does. Older hosts send no `chats`.",
+      "properties": {
+        "chatId": {
+          "type": "string"
+        },
+        "ended": {
+          "description": "The chat takes no new turn: the member left the group, or its agent\nchanged. It can still be read, and a turn that began before goes on.",
+          "type": "boolean"
+        },
+        "place": {
+          "$ref": "#/$defs/CrewPlace"
+        }
+      },
+      "required": ["chatId", "place", "ended"],
+      "type": "object"
+    },
+    "CrewNoteBy": {
+      "description": "Who changed a note, as far as the host can tell: the member, in the chat\nthat is named beside it, or a person on the page with the notes. `unclear`\nwhen two chats of the member worked in the same moment; only the time is\nknown then.",
+      "enum": ["member", "user", "unclear"],
+      "type": "string"
+    },
+    "CrewNoteFrom": {
+      "description": "Where and when a note was written, changed or removed.",
+      "properties": {
+        "at": {
+          "description": "Epoch ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/CrewNoteBy"
+        },
+        "chatId": {
+          "description": "The chat of the member that did it. Only with `by: \"member\"`, like all\nbelow.",
+          "type": "string"
+        },
+        "goesOnWith": {
+          "description": "The earlier turn whose work `turnId` goes on with, when it does.",
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/$defs/CrewPlace",
+          "description": "What that chat is for."
+        },
+        "turnId": {
+          "description": "The turn of that chat, or the newest one before it when the agent went\non by itself.",
+          "type": "string"
+        }
+      },
+      "required": ["by", "at"],
+      "type": "object"
+    },
+    "CrewPlace": {
+      "description": "What one chat of a crew member is for. It never changes for a chat. A\nclient leaves out a chat whose `kind` it does not know.",
+      "oneOf": [
+        {
+          "description": "The member's own chat with the user: its `chatId`.",
+          "properties": {
+            "kind": {
+              "const": "personal",
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "description": "The member's work in the group `id`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "group",
+              "type": "string"
+            }
+          },
+          "required": ["kind", "id"],
+          "type": "object"
+        },
+        {
+          "description": "What the members hand to it outside a group.",
+          "properties": {
+            "kind": {
+              "const": "teammates",
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "description": "What the member looks for by itself.",
+          "properties": {
+            "kind": {
+              "const": "initiative",
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        }
+      ]
+    },
+    "CrewRemembered": {
+      "description": "One change of one note of a member: an entry of `changes` in the\n`remembered` scope of the `crew` watch, and the reply to\n`crew_remembered_set`.",
+      "properties": {
+        "before": {
+          "description": "What a changed note said before. Absent like `text`.",
+          "type": "string"
+        },
+        "canUndo": {
+          "description": "The host still has what it takes to set `undone` to the other value. It\nnever saves the words of a note that looks like a secret, so they are\ngone once it restarted.",
+          "type": "boolean"
+        },
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CrewRememberedKind"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "rev": {
+          "description": "Higher for each later change of any entry. Of two with one `id` the\nhigher one counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "secret": {
+          "description": "The note looks like a password or a key.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The words of the note, or those it had when it was removed. Absent when\nthey look like a secret.",
+          "type": "string"
+        },
+        "undone": {
+          "description": "Somebody took the change back.",
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "rev", "memberId", "kind", "secret", "from", "undone", "canUndo"],
+      "type": "object"
+    },
+    "CrewRememberedKind": {
+      "description": "What happened to a note.",
+      "enum": ["added", "changed", "removed"],
+      "type": "string"
+    },
+    "CrewRememberedSetPayload": {
+      "description": "Payload of `crew_remembered_set`: take a change back, or put it in place\nagain.",
+      "properties": {
+        "changeId": {
+          "description": "The `id` of a [`CrewRemembered`].",
+          "type": "string"
+        },
+        "undone": {
+          "type": "boolean"
+        }
+      },
+      "required": ["changeId", "undone"],
+      "type": "object"
+    },
+    "CrewRetainedChat": {
+      "description": "A chat of a member who was let go: an entry of `retainedChats` in the Crew\nview. The personal one is listed as a quick chat; the others are in no\nchat list.",
+      "properties": {
+        "avatar": {
+          "description": "The member's `avatar` when it was let go.",
+          "type": "string"
+        },
+        "chatId": {
+          "type": "string"
+        },
+        "home": {
+          "description": "The parked folder's name, `null` when the member had none.",
+          "type": ["string", "null"]
+        },
+        "leftAt": {
+          "description": "When the member was let go (epoch ms). Absent when nothing tells it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "description": "The member's name when it was let go. Absent for a member an older\nhost let go; the chat's own title says it then.",
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/$defs/CrewPlace",
+          "description": "Older hosts send none: then it is the personal chat."
+        }
+      },
+      "required": ["chatId", "memberId", "home"],
+      "type": "object"
+    },
     "DeleteSessionPayload": {
       "additionalProperties": false,
       "description": "`delete_session` request payload. The reply is `true` when the record was\ndeleted and `false` when it was already absent.",
@@ -1516,6 +1721,51 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "PromptKnows": {
+      "description": "What the host told the agent of a crew member, with a turn in the member's\nown chat, of what it did in its other chats.",
+      "properties": {
+        "places": {
+          "description": "Where the finished work was done, the newest first. Empty when the text\nonly says what goes on now.",
+          "items": {
+            "$ref": "#/$defs/PromptKnowsPlace"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "What the agent read, word for word.",
+          "type": "string"
+        }
+      },
+      "required": ["places", "text"],
+      "type": "object"
+    },
+    "PromptKnowsPlace": {
+      "description": "The finished work of one place that a member was told of.",
+      "properties": {
+        "count": {
+          "description": "How many pieces of work, also those the text only counts.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "groupId": {
+          "description": "Only on work in a group.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the group, or else of the teammate who asked. Absent when\nno teammate did.",
+          "type": "string"
+        },
+        "since": {
+          "description": "When the first of them was done (epoch ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["count", "since"],
       "type": "object"
     },
     "PromptOrigin": {
@@ -2507,6 +2757,10 @@
         "content": {
           "items": true,
           "type": "array"
+        },
+        "knows": {
+          "$ref": "#/$defs/PromptKnows",
+          "description": "Only on a turn in a crew member's own chat that told the member of its\nwork in its other chats."
         },
         "origin": {
           "$ref": "#/$defs/PromptOrigin",
@@ -3559,7 +3813,10 @@
         "crew_group_delete",
         "crew_group_messages",
         "crew_turn_steps",
+        "crew_group_file",
         "crew_group_send",
+        "crew_group_mark_read",
+        "crew_message_take_back",
         "crew_turn_stop",
         "crew_turn_retry",
         "crew_turn_continue",
@@ -3569,6 +3826,7 @@
         "crew_member_memory",
         "crew_member_memory_add",
         "crew_member_memory_remove",
+        "crew_remembered_set",
         "list_claude_accounts",
         "list_claude_usage",
         "set_default_claude_account",

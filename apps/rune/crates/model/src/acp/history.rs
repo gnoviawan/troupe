@@ -35,6 +35,10 @@ pub struct OpenHistoryOptions {
     /// Reload: never reuse the agent the chat ran on.
     #[serde(default)]
     pub force_new_agent: bool,
+    /// Start no agent. The chat is live again only when an agent on the host has it. With none
+    /// it shows its history and stays stopped.
+    #[serde(default)]
+    pub attach_only: bool,
     /// The MCP servers to reopen with; `None` picks the registry's.
     #[serde(default)]
     pub mcp_servers: Option<Vec<Value>>,
@@ -82,6 +86,8 @@ pub(crate) struct Open {
     /// The payload starts at the conversation head (not a tail cut mid-turn).
     pub(super) head_anchored: bool,
     pub(super) turn_live: bool,
+    /// The host refused the reopen: another agent works on the chat.
+    pub(super) owner_refused: bool,
     pub(super) keep_error: bool,
     pub(super) owner_connected: bool,
     pub(super) live_agent: String,
@@ -165,6 +171,11 @@ fn text(value: &Value, key: &str) -> Option<String> {
 /// `isReopenTurnActiveError`.
 fn turn_active(error: &HostError) -> bool {
     error_text(error).contains("ACP_REOPEN_TURN_ACTIVE")
+}
+
+/// `isSessionOwnedByOtherError`: a turn started on another agent since the history was read.
+fn owned_by_other(error: &HostError) -> bool {
+    error_text(error).contains("ACP_SESSION_OWNED_BY_OTHER")
 }
 
 impl State {
@@ -252,6 +263,8 @@ impl State {
             .and_then(|id| book.opens.get_mut(id))
             .filter(|open| open.generation == current)
         {
+            // Who wants to write needs an agent, also in an open that began without one.
+            open.options.attach_only &= options.is_some_and(|options| options.attach_only);
             return open.waiters.push(waiter);
         }
         self.invalidate_session_reopen(&session_id);
@@ -274,6 +287,7 @@ impl State {
                 payload: Value::Null,
                 head_anchored: true,
                 turn_live: false,
+                owner_refused: false,
                 keep_error: false,
                 owner_connected: false,
                 live_agent: String::new(),
@@ -798,6 +812,9 @@ impl State {
             return self.attach_live_turn(id, fx);
         }
         let session_id = open.session_id.clone();
+        if owned_by_other(&error) && !open.owner_refused && !open.options.force_new_agent {
+            return self.read_refused_reopen_again(id, session_id, fx);
+        }
         if let Effect::ResumeSession {
             agent_id,
             session_id: _,
@@ -834,6 +851,25 @@ impl State {
         // payload's back.
         self.restore_history_transcript(&session_id, &open.payload, open.head_anchored, fx);
         self.fail_open(id, &error, fx);
+    }
+
+    /// Reads the history again, which says whether the turn runs yet, and then asks for the agent
+    /// that has the chat. Once per open: a second refusal fails it.
+    fn read_refused_reopen_again(&mut self, id: OpenId, session_id: String, fx: &mut Vec<Effect>) {
+        if let Some(open) = self.book.history.opens.get_mut(&id) {
+            open.owner_refused = true;
+        }
+        if let Some(session) = self.sessions.get_mut(&session_id) {
+            session.replaying = Some(None);
+        }
+        fx.push(Effect::info(
+            SOURCE,
+            format!("Another agent works on session {session_id}; looking for it instead of failing the reopen"),
+        ));
+        fx.push(Effect::ReadSessionPayload {
+            session_id,
+            read: PayloadRead::HistoryTail(id),
+        });
     }
 
     fn clear_replay_if_current(&mut self, open: &Open) {

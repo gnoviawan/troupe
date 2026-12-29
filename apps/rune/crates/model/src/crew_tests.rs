@@ -16,7 +16,7 @@ fn activity(sessions: serde_json::Value) -> ChatActivity {
 #[test]
 fn switching_to_crew_and_back_restores_each_place() {
     let mut state = State::default();
-    state.open_page(CrewPage::Chat {
+    state.enter(CrewPage::Chat {
         session_id: "leo".into(),
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
@@ -48,11 +48,22 @@ fn switching_to_crew_and_back_restores_each_place() {
 }
 
 #[test]
+fn opening_a_page_of_crew_leaves_the_workspace_on_screen() {
+    let mut state = State::default();
+    state.open_page(CrewPage::Settings);
+    assert_eq!(state.mode, WorkspaceMode::Code);
+    state.switch(WorkspaceMode::Crew, None);
+    assert_eq!(state.crew_page, CrewPage::Settings, "Crew opens on it");
+    state.open_page(CrewPage::Today);
+    assert_eq!(state.mode, WorkspaceMode::Crew);
+}
+
+#[test]
 fn a_switch_to_the_mode_already_shown_does_nothing() {
     let mut state = State::default();
     state.switch(WorkspaceMode::Code, Some("tab".into()));
     assert_eq!(state.last_code_tab, None);
-    state.open_page(CrewPage::Settings);
+    state.enter(CrewPage::Settings);
     state.switch(WorkspaceMode::Crew, Some("tab".into()));
     assert_eq!(state.crew_page, CrewPage::Settings);
 }
@@ -68,7 +79,9 @@ fn hydrate_restores_mode_and_place() {
         last_code_tab: Some("edit-1".into()),
         detailed: false,
         code_rail_collapsed: false,
+        group_panel_closed: false,
         last_member: None,
+        group_tabs: BTreeMap::new(),
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));
@@ -76,28 +89,49 @@ fn hydrate_restores_mode_and_place() {
 }
 
 #[test]
-fn today_rows_come_from_needs_you_then_working_flags() {
+fn the_group_tabs_are_part_of_the_place_and_older_places_have_none() {
+    let place = json!({
+        "mode": "code", "crewPage": "today", "lastCodeTab": null,
+        "groupTabs": { "p": [
+            { "tab": { "type": "crew-group", "id": "crew-group-shop", "groupId": "shop" }, "pane": "left", "at": 1, "active": true },
+            { "tab": { "type": "crew-page", "id": "crew-about", "page": { "about": { "member": "mia" } } }, "pane": "left", "at": 2, "active": false }
+        ] }
+    });
+    let mut state = State::default();
+    state.hydrate(serde_json::from_value(place.clone()).expect("a place"));
+    assert_eq!(serde_json::to_value(state.record()).expect("a place")["groupTabs"], place["groupTabs"]);
+
+    let mut older = place;
+    older.as_object_mut().expect("a place").remove("groupTabs");
+    state.hydrate(serde_json::from_value(older).expect("an older place"));
+    assert!(serde_json::to_value(state.record()).expect("a place").get("groupTabs").is_none());
+}
+
+#[test]
+fn today_lists_the_chats_of_the_crew_and_no_other() {
+    let mut crew = State::default();
+    crew.apply_watch(json!({"members": [
+        {"id": "mia", "name": "Mia", "chatId": "home-mia"},
+        {"id": "raka", "name": "Raka", "chatId": "home-raka", "chats": [
+            {"chatId": "home-raka", "place": {"kind": "personal"}, "ended": false},
+            {"chatId": "shop-raka", "place": {"kind": "group", "id": "shop"}, "ended": false}
+        ]}
+    ]}))
+    .expect("a crew");
     let activity = activity(json!({
-        "idle": { "busy": false, "needsYou": false, "unread": true },
-        "needs": { "busy": true, "needsYou": true, "unread": false },
-        "work": { "busy": true, "needsYou": false, "unread": false },
-        "also": { "busy": false, "needsYou": true, "unread": false }
+        "home-mia": { "busy": true, "needsYou": true },
+        "home-raka": { "busy": true },
+        "shop-raka": { "needsYou": true },
+        "project-waits": { "needsYou": true },
+        "project-works": { "busy": true }
     }));
-    let board = today_board(&activity, |id| format!("Chat {id}"));
-    let needs: Vec<_> = board
-        .needs_you
-        .iter()
-        .map(|r| r.session_id.as_str())
-        .collect();
-    let working: Vec<_> = board
-        .working
-        .iter()
-        .map(|r| r.session_id.as_str())
-        .collect();
-    assert_eq!(needs, ["also", "needs"]);
-    assert_eq!(working, ["work"]);
-    assert_eq!(board.needs_you[0].title, "Chat also");
-    assert!(board.needs_you.iter().all(|r| r.session_id != "work"));
+    let board = today_board(&crew, &activity);
+    let who = |rows: &[TodayRow<'_>]| {
+        rows.iter().map(|row| (row.chat.member.name.clone(), row.chat.group.map(str::to_owned))).collect::<Vec<_>>()
+    };
+    assert_eq!(who(&board.needs_you), [("Mia".to_owned(), None), ("Raka".to_owned(), Some("shop".to_owned()))]);
+    assert_eq!(who(&board.working), [("Raka".to_owned(), None)], "a chat that waits is not at work too");
+    assert!(crew.crew_chat("project-waits").is_none());
 }
 
 #[test]
@@ -173,7 +207,7 @@ fn home_chat_state_machine_ignores_stale_replies_and_can_retry() {
     assert!(matches!(s.member_chat, MemberChat::Error { .. }));
     s.begin_member_chat("mia");
     s.settle_member_chat("mia", s.open_attempt, Ok("home".into()));
-    s.open_page(CrewPage::Member { id: "mia".into() });
+    s.enter(CrewPage::Member { id: "mia".into() });
     assert_eq!(s.open_chat(), Some("home"));
 }
 
@@ -236,7 +270,7 @@ fn a_reconnect_to_the_same_host_keeps_the_place_and_rereads_the_view() {
         !state.relink("local"),
         "the first link has no place to keep"
     );
-    state.open_page(CrewPage::Member { id: "mia".into() });
+    state.enter(CrewPage::Member { id: "mia".into() });
     state.detailed = true;
     state
         .apply_watch(json!({"members":[{"id":"mia","name":"Mia"}],"readOnly":true}))
@@ -266,15 +300,12 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
         state.hire_blocked().as_deref(),
         Some("The crew is still loading.")
     );
-    state.watch_failed("Unknown watch: crew");
-    assert_eq!(
-        state.hire_blocked().as_deref(),
-        Some("Crew isn't available on this host: Unknown watch: crew")
-    );
+    state.watch_failed(OUTDATED);
+    assert_eq!(state.hire_blocked().as_deref(), Some(OUTDATED));
     state.apply_watch(json!({"members":[]})).expect("view");
     assert_eq!(state.unavailable, None);
     assert_eq!(state.hire_blocked(), None);
-    state.watch_failed("rate_limited");
+    state.watch_failed(UNAVAILABLE);
     assert_eq!(state.unavailable, None, "a view already shown stays");
 }
 
@@ -317,6 +348,22 @@ fn code_rail_collapse_round_trips_and_survives_same_host_relink() {
     assert!(!s.code_rail_collapsed);
     let legacy: Record = serde_json::from_value(json!({"mode":"code"})).unwrap();
     assert!(!legacy.code_rail_collapsed);
+}
+
+#[test]
+fn a_closed_group_panel_stays_closed_on_this_device() {
+    let mut s = State::default();
+    s.relink("host-a");
+    assert!(serde_json::to_value(s.record()).unwrap().get("groupPanelClosed").is_none());
+    s.group_panel_closed = true;
+    let saved = serde_json::to_value(s.record()).unwrap();
+    let mut restored = State::default();
+    restored.hydrate(serde_json::from_value(saved).unwrap());
+    assert!(restored.group_panel_closed);
+    s.relink("host-a");
+    assert!(s.group_panel_closed);
+    let older: Record = serde_json::from_value(json!({"mode": "crew"})).unwrap();
+    assert!(!older.group_panel_closed);
 }
 
 #[test]
@@ -434,6 +481,12 @@ fn memory_responses_parse_notes_and_the_collapsed_count() {
     let (shown, hidden) = visible_memory_notes(&view.notes, true);
     assert_eq!(shown.len(), 6);
     assert_eq!(hidden, 0);
+
+    let told = json!({"notes":[{"id":"a","text":"First","from":{"by":"user","at":5}}],"file":"MEMORY.md","changeId":"c1"});
+    let told = parse_memory(&told).unwrap();
+    assert_eq!(told.notes[0].from.as_ref().map(|from| from.at), Some(5));
+    assert_eq!(told.change_id.as_deref(), Some("c1"));
+    assert!(view.notes[0].from.is_none() && view.change_id.is_none(), "an older host says neither");
 
     let enveloped = parse_memory(&json!({"memory":{"notes":[],"file":"MEMORY.md"}})).unwrap();
     assert!(enveloped.notes.is_empty());

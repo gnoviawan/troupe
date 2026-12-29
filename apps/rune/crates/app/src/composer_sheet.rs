@@ -136,13 +136,23 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
             .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
     };
+    let tiles = row()
+        .w_full()
+        .gap(8.0)
+        .child(tile(t, &i::CAMERA, "Camera", PickKind::Camera, can_pick_images))
+        .child(tile(t, &i::IMAGE_ICON, "Photos", PickKind::Photos, can_pick_images))
+        .child(tile(t, &i::FILE_TEXT, "Files", PickKind::Files, can_pick));
+    // A teammate in Crew and a group are given files. The other rows are Code's.
+    let is_crew = match host {
+        Some(Host::Chat(id)) => s.crew_member_for_chat(id).is_some(),
+        Some(Host::Group(_)) => true,
+        _ => false,
+    };
+    if is_crew {
+        return vec![tiles];
+    }
     vec![
-        row()
-            .w_full()
-            .gap(8.0)
-            .child(tile(t, &i::CAMERA, "Camera", PickKind::Camera, can_pick_images))
-            .child(tile(t, &i::IMAGE_ICON, "Photos", PickKind::Photos, can_pick_images))
-            .child(tile(t, &i::FILE_TEXT, "Files", PickKind::Files, can_pick)),
+        tiles,
         group(
             t,
             vec![

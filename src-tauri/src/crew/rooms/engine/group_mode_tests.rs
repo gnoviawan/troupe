@@ -1,7 +1,8 @@
 //! A group set to "Ask me first" has a member on "Just do it" ask in all work
 //! it does for the group, also in a mode that never asks. The member's own
-//! turns run in its own mode. The host looks members up in the installed crew,
-//! so each test has a member and a group of its own there, and runs on one
+//! turns run in its own mode. The group has a chat of its own; work from before
+//! that goes on in the member's. The host looks members up in the installed
+//! crew, so each test has a member and a group of its own there, and runs on one
 //! thread, where the rooms are installed.
 
 use super::*;
@@ -26,11 +27,11 @@ struct Room {
     _installed: test_install::Installed,
 }
 
-fn prompt(member: &str, id: &str, origin: TurnOrigin) -> PromptTurnRequest {
+fn prompt(chat: &str, member: &str, id: &str, origin: TurnOrigin) -> PromptTurnRequest {
     let blocks = vec![ContentBlock::Text(TextContent::new("Go on"))];
     PromptTurnRequest {
         agent_id: agent_of(member),
-        session_id: SessionId(chat_of(member)),
+        session_id: SessionId(chat.to_string()),
         content: blocks.clone(),
         record_content: blocks,
         turn_id: Some(id.to_string()),
@@ -64,11 +65,21 @@ impl Room {
             _installed: installed,
         };
         room.set_group(SubagentApprovals::Ask);
+        let crew = &room.host.crew;
+        crew.chat_in_group(member, &room.group(), &room.group_chat());
         room
     }
 
     fn group(&self) -> String {
         format!("{}-group", self.member)
+    }
+
+    fn own_chat(&self) -> String {
+        chat_of(self.member)
+    }
+
+    fn group_chat(&self) -> String {
+        chat_in(&self.group(), self.member)
     }
 
     fn set_group(&self, approvals: SubagentApprovals) {
@@ -88,29 +99,32 @@ impl Room {
         turn.unwrap()
     }
 
-    /// The mode the chat runs the turn `id` in, which then ends.
+    /// The mode the member's own chat runs the turn `id` in, which then ends.
     async fn mode_of(&mut self, id: &str, origin: TurnOrigin) -> Option<String> {
-        let running = self.begins(id, origin);
-        let chat = chat_of(self.member);
+        self.mode_of_in(&self.own_chat(), id, origin).await
+    }
+
+    async fn mode_of_in(&mut self, chat: &str, id: &str, origin: TurnOrigin) -> Option<String> {
+        let running = self.begins(chat, id, origin);
         let sink = &self.host.engine.sink;
         self.host
             .wait("the turn", || {
-                sink.running_turn(&chat).as_deref() == Some(id)
+                sink.running_turn(chat).as_deref() == Some(id)
             })
             .await;
-        let mode = self.host.mode(self.member).await;
+        let mode = self.host.mode_in(chat).await;
         release(&mut self.ends);
         assert!(running.await.unwrap(), "{id}");
         mode
     }
 
     /// Runs the turn `id` once the chat is free. Answers whether it ran.
-    fn begins(&self, id: &str, origin: TurnOrigin) -> tokio::task::JoinHandle<bool> {
+    fn begins(&self, chat: &str, id: &str, origin: TurnOrigin) -> tokio::task::JoinHandle<bool> {
         let (acp, relay) = (Arc::clone(&self.host.acp), Arc::clone(&self.host.relay));
-        let (member, id) = (self.member, id.to_string());
+        let (chat, member, id) = (chat.to_string(), self.member, id.to_string());
         tokio::spawn(async move {
             loop {
-                match run_prompt_turn(&acp, &relay, prompt(member, &id, origin)).await {
+                match run_prompt_turn(&acp, &relay, prompt(&chat, member, &id, origin)).await {
                     Err(PromptTurnError::Busy { .. }) => {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                     }
@@ -120,9 +134,9 @@ impl Room {
         })
     }
 
-    /// Runs the turn `id` if the chat is free.
+    /// Runs the turn `id` in the group's chat if that is free.
     async fn tries(&self, id: &str, origin: TurnOrigin) -> bool {
-        let request = prompt(self.member, id, origin);
+        let request = prompt(&self.group_chat(), self.member, id, origin);
         run_prompt_turn(&self.host.acp, &self.host.relay, request)
             .await
             .is_ok()
@@ -133,15 +147,15 @@ impl Room {
     async fn mode_of_a_group_turn(&mut self) -> (Option<String>, String) {
         let turn = self.posts();
         self.host.runs(&turn).await;
-        let mode = self.host.mode(self.member).await;
+        let mode = self.host.mode_in(&self.group_chat()).await;
         release(&mut self.ends);
         assert_eq!(self.host.ended(&turn.id).await.state, TurnState::Done);
         (mode, chat_turn_id(&turn.id))
     }
 
-    /// How far a device that may not approve may loosen the chat now.
-    fn reach(&self) -> Option<u8> {
-        self.host.crew.asking_chat_reach(&chat_of(self.member))
+    /// How far a device that may not approve may loosen `chat` now.
+    fn reach(&self, chat: &str) -> Option<u8> {
+        self.host.crew.asking_chat_reach(chat)
     }
 }
 
@@ -157,13 +171,15 @@ async fn all_work_for_an_asking_group_asks_and_the_members_own_keeps_its_mode() 
 
     let (mode, group) = room.mode_of_a_group_turn().await;
     assert_eq!(mode.as_deref(), ASKING);
-    let moved = room.mode_of("claude-limit-1", by_host).await;
-    assert_eq!(moved.as_deref(), ASKING);
+    let group_chat = room.group_chat();
+    let moved = room.mode_of_in(&group_chat, "claude-limit-1", by_host);
+    assert_eq!(moved.await.as_deref(), ASKING);
     assert_eq!(room.mode_of("own-2", user).await.as_deref(), OWN);
     // The host goes on with the member's own work.
     let moved = room.mode_of("claude-limit-2", by_host).await;
     assert_eq!(moved.as_deref(), OWN);
 
+    // A sub-agent from before the group had a chat of its own.
     wakes_for(&chat, "subagent-wake-1", group.clone());
     // Another turn gets in first, and leaves the wake what it is for.
     assert_eq!(room.mode_of("own-3", user).await.as_deref(), OWN);
@@ -238,47 +254,46 @@ fn without_the_groups_a_turn_that_goes_on_with_unknown_work_asks() {
 }
 
 #[tokio::test]
-async fn a_turn_that_finds_the_chat_busy_leaves_the_mode_of_the_running_one() {
-    let mut room = Room::open("mode-ben", 4).await;
+async fn a_groups_turn_keeps_its_mode_whatever_else_begins() {
+    let mut room = Room::open("mode-ben", 2).await;
+    let (own_chat, group_chat) = (room.own_chat(), room.group_chat());
     let turn = room.posts();
     room.host.runs(&turn).await;
     assert!(!room.tries("own-1", TurnOrigin::User).await);
-    assert_eq!(room.host.mode(room.member).await.as_deref(), ASKING);
+    assert_eq!(room.host.mode_in(&group_chat).await.as_deref(), ASKING);
+
+    // The member's own chat runs a turn at the same time, in its own mode.
+    let own = room.begins(&own_chat, "own-2", TurnOrigin::User);
+    let sink = &room.host.engine.sink;
+    let runs = || sink.running_turn(&own_chat).as_deref() == Some("own-2");
+    room.host.wait("the own turn", runs).await;
+    assert_eq!(room.host.mode_in(&own_chat).await.as_deref(), OWN);
+    assert_eq!(room.host.mode_in(&group_chat).await.as_deref(), ASKING);
     release(&mut room.ends);
     room.host.ended(&turn.id).await;
-
-    let own = room.begins("own-2", TurnOrigin::User);
-    let (sink, chat) = (&room.host.engine.sink, chat_of(room.member));
-    let runs = || sink.running_turn(&chat).as_deref() == Some("own-2");
-    room.host.wait("the own turn", runs).await;
-    let turn = room.posts();
-    let waits = |turn: &Turn| turn.waiting == Some(Waiting::Busy);
-    room.host.until(&turn.id, waits).await;
-    assert_eq!(room.host.mode(room.member).await.as_deref(), OWN);
     release(&mut room.ends);
     assert!(own.await.unwrap());
-    room.host.runs(&turn).await;
-    assert_eq!(room.host.mode(room.member).await.as_deref(), ASKING);
-    release(&mut room.ends);
-    room.host.ended(&turn.id).await;
 }
 
 #[tokio::test]
-async fn a_device_that_may_not_approve_cannot_loosen_a_chat_in_a_groups_turn() {
+async fn a_device_that_may_not_approve_cannot_loosen_a_chat_that_works_for_a_group() {
     let mut room = Room::open("mode-cleo", 2).await;
-    assert_eq!(room.reach(), None);
+    let (own, of_group) = (room.own_chat(), room.group_chat());
+    assert_eq!(room.reach(&of_group), Some(0));
     let turn = room.posts();
     room.host.runs(&turn).await;
-    assert_eq!(room.reach(), Some(0));
+    assert_eq!(room.reach(&of_group), Some(0));
+    assert_eq!(room.reach(&own), None, "it does nothing for the group");
     release(&mut room.ends);
     room.host.ended(&turn.id).await;
-    assert_eq!(room.reach(), None);
+    assert_eq!(room.reach(&of_group), Some(0));
 
+    // A sub-agent from before the group had a chat of its own.
     let helper = Arc::new(WorkTurn::new(Some(chat_turn_id(&turn.id))));
-    helper_works(&chat_of(room.member), &helper);
-    assert_eq!(room.reach(), Some(0));
+    helper_works(&own, &helper);
+    assert_eq!(room.reach(&own), Some(0));
     drop(helper);
-    assert_eq!(room.reach(), None);
+    assert_eq!(room.reach(&own), None);
 }
 
 #[tokio::test]
@@ -315,4 +330,16 @@ async fn a_turn_that_must_ask_and_cannot_is_refused_with_the_name_of_who_asks() 
     // The member itself may go on in its own mode.
     let own = room.mode_of("own-1", TurnOrigin::User).await;
     assert_eq!(own.as_deref(), OWN);
+}
+
+/// A turn that got there under an ordinary id would count as the member's own.
+#[tokio::test]
+async fn in_the_chat_for_a_group_the_place_decides_whatever_the_turn_is_called() {
+    let mut room = Room::open("mode-place", 2).await;
+    let chat = room.group_chat();
+    let mode = room.mode_of_in(&chat, "own-1", TurnOrigin::User).await;
+    assert_eq!(mode.as_deref(), ASKING);
+    room.set_group(SubagentApprovals::AllowAll);
+    let mode = room.mode_of_in(&chat, "own-2", TurnOrigin::User).await;
+    assert_eq!(mode.as_deref(), OWN);
 }

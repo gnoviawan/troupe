@@ -268,6 +268,24 @@ fn user_prompt_replays_what_the_host_sent_it_for() {
     assert!(messages[2].get("origin").is_none());
 }
 
+/// A client that reopens the chat shows what one that was there showed.
+#[test]
+fn user_prompt_replays_what_the_member_was_told() {
+    let knows = json!({
+        "places": [{"groupId": "shop", "name": "Shop team", "count": 3, "since": 5}],
+        "text": "<troupe-elsewhere>\n- Shop team: 3 more.\n</troupe-elsewhere>"
+    });
+    let mut told = user_prompt(1, Some("turn-1"), "What did you do?");
+    told.payload["knows"] = knows.clone();
+    let mut newer = user_prompt(2, Some("turn-2"), "From a newer host");
+    newer.payload["knows"] = json!(["not", "known", "yet"]);
+    let payload = materialize_session_payload(&metadata(), &[told, newer]);
+    let messages = serde_json::to_value(&payload).unwrap()["messages"].clone();
+    assert_eq!(messages[0]["knows"], knows);
+    assert_eq!(messages[1]["blocks"][0]["text"], "From a newer host");
+    assert!(messages[1].get("knows").is_none());
+}
+
 #[test]
 fn user_prompt_with_empty_turn_id_falls_back_to_seq_id() {
     let records = vec![user_prompt(5, Some(""), "empty turn id")];

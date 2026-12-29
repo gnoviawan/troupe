@@ -149,6 +149,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_member_memory", CommandClass::read()),
     ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
     ("crew_member_memory_remove", CommandClass::command(Replay::Payload)),
+    ("crew_remembered_set", CommandClass::idempotent()),
     ("crew_member_upsert", CommandClass::idempotent()),
     // The first run moves the home folder; a resend of the same commandId
     // must replay that outcome, not answer `not_found`.
@@ -157,8 +158,12 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_group_delete", CommandClass::idempotent()),
     ("crew_group_messages", CommandClass::read()),
     ("crew_turn_steps", CommandClass::read()),
+    // The client names the file, so a repeat finds it stored.
+    ("crew_group_file", CommandClass::idempotent()),
     // A resend after a lost reply must not post the message again.
     ("crew_group_send", CommandClass::command(Replay::Payload)),
+    ("crew_group_mark_read", CommandClass::idempotent()),
+    ("crew_message_take_back", CommandClass::idempotent()),
     ("crew_turn_stop", CommandClass::idempotent()),
     ("crew_turn_retry", CommandClass::command(Replay::Payload)),
     ("crew_turn_continue", CommandClass::command(Replay::Payload)),

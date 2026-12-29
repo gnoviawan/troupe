@@ -12,22 +12,18 @@ use model::crew_groups::CrewGroupView;
 use model::crew_mentions;
 use model::crew_requests::ApprovalRequest;
 use model::crew_room_words as words;
-use model::crew_rooms::{self, Item, Message, Reading, Turn};
+use model::crew_rooms::{self, Item, Message, Reading, Turn, TurnState};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
 use ui::markdown::{Hooks, LinkTarget, Mentions};
-use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::rooms::GroupRoom;
+use super::talk::{self, Look, Said};
+use super::talk_seen::Marks;
 use crate::State;
-
-/// The conversation's column, Simple and Detailed.
-pub(super) fn column(s: &State) -> f32 {
-    if s.crew.detailed { 680.0 } else { 640.0 }
-}
 
 /// How near the top the page before this one is read.
 const NEAR_TOP: f32 = 240.0;
@@ -46,6 +42,10 @@ pub(super) struct Page<'a> {
     pub phone: bool,
     /// The hand-offs of a member's own chat, drawn in that chat.
     pub own: bool,
+    /// The talk's key, which its scroller and its Copy buttons have.
+    pub talk: String,
+    /// The turn with the last answer, on a phone.
+    pub last: Option<String>,
     /// Markdown hooks by the chat a member wrote in: its files and images are that chat's.
     hooks: RefCell<BTreeMap<String, Hooks<State>>>,
 }
@@ -54,36 +54,44 @@ impl<'a> Page<'a> {
     /// The hand-offs one member made in their own chat. `held` is the group that stands for it.
     pub fn own(s: &'a State, t: &'static Tokens, held: &'a CrewGroupView, room: &'a GroupRoom, phone: bool) -> Self {
         let locked = s.groups_locked().is_some();
-        Self { s, t, group: held, room, reading: Reading::default(), locked, phone, own: true, hooks: RefCell::default() }
+        Self { s, t, group: held, room, reading: Reading::default(), locked, phone, own: true, talk: held.id.clone(), last: None, hooks: RefCell::default() }
     }
 
     pub fn detailed(&self) -> bool {
         self.s.crew.detailed
     }
 
-    /// 12 px on a desktop, 15 px on a phone.
+    pub fn look(&self) -> Look {
+        Look { t: self.t, phone: self.phone }
+    }
+
     pub fn small(&self, weight: f32) -> rune::TextStyle {
-        if self.phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) }
+        self.look().small(weight)
     }
 
-    /// 14 px on a desktop, 15 px on a phone.
     pub fn body(&self, weight: f32) -> rune::TextStyle {
-        sans(if self.phone { 15.0 } else { 14.0 }, weight, 20.0)
+        self.look().body(weight)
     }
 
-    fn prose(&self) -> rune::TextStyle {
-        if self.phone { sans(15.0, 400.0, 22.0) } else { sans(16.0, 400.0, 24.0) }
+    /// A message of this group that can be copied.
+    pub fn said<'b>(&'b self, id: &'b str, words: &'b str) -> Said<'b> {
+        Said { session: &self.talk, id, words }
     }
 
     pub fn member(&self, id: &str) -> Option<&CrewMemberView> {
         self.s.crew.members.iter().find(|m| m.id == id)
     }
 
-    /// A member's face, or a neutral one for somebody who left.
+    /// The crew is known and this member is not on it any more.
+    pub fn left(&self, id: &str) -> bool {
+        self.s.crew.loaded && self.member(id).is_none()
+    }
+
+    /// A member's face. Somebody who left keeps one, at half its ink.
     pub fn face(&self, id: &str, name: &str, side: f32) -> El {
         match self.member(id) {
-            Some(m) => super::member_view::avatar(self.s, m, side, ui::crew_face::Motion::Still),
-            None => super::today::initials(self.t, name, side),
+            Some(m) => super::member_view::avatar_on_page(self.s, m, side, ui::crew_face::Motion::Still),
+            None => super::today::initials(self.t, name, side).opacity(0.5),
         }
     }
 
@@ -91,25 +99,35 @@ impl<'a> Page<'a> {
         Button::new(label).variant(variant).size(if self.phone { ButtonSize::Touch } else { ButtonSize::Xs })
     }
 
-    /// "Open Raka's chat", while Raka is on the crew.
+    /// The way to the chat a turn ran in: "Open Raka's work" for one Raka has for the group, also
+    /// after they left, else "Open Raka's chat", while Raka is on the crew.
     pub fn open_chat(&self, turn: &Turn) -> Option<El> {
+        if let Some(chat) = turn.chat_id.clone().filter(|chat| self.s.crew.only_to_read(chat)) {
+            let id = turn.id.clone();
+            return Some(
+                self.small_button(format!("Open {}'s work", turn.member_name), ButtonVariant::Ghost)
+                    .build(self.t)
+                    .key(format!("crew-group-open-chat-{}", turn.id))
+                    .on_press(move |s: &mut State| s.open_work(&chat, Some(&id))),
+            );
+        }
         let id = self.member(&turn.member_id)?.id.clone();
         Some(
             self.small_button(format!("Open {}'s chat", turn.member_name), ButtonVariant::Ghost)
                 .build(self.t)
                 .key(format!("crew-group-open-chat-{}", turn.id))
-                .on_press(move |s: &mut State| s.open_crew_member(&id)),
+                .on_press(move |s: &mut State| s.open_member_here(&id)),
         )
     }
 
-    /// A member's Markdown, with the names in it as chips.
-    pub fn markdown(&self, turn: &Turn, said: &str) -> El {
+    /// A member's Markdown, with the names in it as chips. `open` while more words come.
+    pub fn markdown(&self, turn: &Turn, said: &str, open: bool) -> El {
         let chat = turn.chat_id.clone().unwrap_or_default();
         let mut cache = self.hooks.borrow_mut();
-        let hooks = cache.entry(chat.clone()).or_insert_with(|| hooks(self.s, self.t, &chat, self.prose()));
+        let hooks = cache.entry(chat.clone()).or_insert_with(|| hooks(self.s, self.t, &chat, self.look().prose()));
         let crew: Vec<&CrewMemberView> = self.s.crew.members.iter().collect();
         let linked = crew_mentions::linked(said, &crew);
-        ui::markdown::prose(self.t, &format!("md-{}", turn.id), &linked, false, &hooks.for_message(&turn.id))
+        ui::markdown::prose(self.t, &format!("md-{}", turn.id), &linked, open, &hooks.for_message(&turn.id))
     }
 }
 
@@ -121,7 +139,7 @@ pub(super) fn portrait(s: &State, m: &CrewMemberView) -> Option<rune::Pixels> {
 }
 
 /// The chat's own hooks, plus member links: a chip that opens the member's chat.
-fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextStyle) -> Hooks<State> {
+pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextStyle) -> Hooks<State> {
     let mut hooks = crate::chat_view::hooks(s, Some(chat).filter(|chat| !chat.is_empty()));
     let faces: BTreeMap<String, Option<rune::Pixels>> =
         s.crew.members.iter().map(|m| (m.id.clone(), portrait(s, m))).collect();
@@ -140,7 +158,7 @@ fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextStyle) -> Ho
         if let LinkTarget::Url(url) = &target
             && let Some(id) = url.strip_prefix(crew_mentions::SCHEME)
         {
-            s.open_crew_member(id);
+            s.open_member_here(id);
             return;
         }
         open(s, target, tx);
@@ -156,7 +174,7 @@ fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextStyle) -> Ho
     hooks
 }
 
-fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
+pub(super) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
     room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn))
 }
 
@@ -188,34 +206,60 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         locked: s.groups_locked().is_some() || group.archived,
         phone,
         own: false,
+        talk: crew_rooms::scope(&group.id),
+        last: last_answer(room).filter(|_| phone),
         hooks: RefCell::default(),
     };
+    let look = page.look();
     let mut content = col()
         .key("crew-group-entries")
         .w_full()
-        .max_w(column(s))
-        .gap(if phone { 14.0 } else { 16.0 })
+        .max_w(talk::COLUMN)
+        .gap(look.gap())
         .pt(if phone { 14.0 } else { 24.0 })
         .pb(24.0)
         .growth(rune::GrowthSpec::default())
         .children(room.room.has_more.then(|| earlier(&page)));
-    for item in &page.reading.items {
-        let drawn = match item {
-            Item::Message(message) => written(&page, message),
-            Item::Turn(turn) => super::group_turn::view(&page, turn),
-            Item::Chain { cap, turns, open } => chain(&page, cap, turns, *open),
+    let mut marks = Marks::of(s, look, &page.talk);
+    let new_at = s.crew_ui.rooms.reads.new_at(&group.id, &page.reading);
+    for (n, item) in page.reading.items.iter().enumerate() {
+        let (at, said, drawn) = match item {
+            Item::Message(message) => (message.at, None, written(&page, message)),
+            Item::Turn(turn) => {
+                let said = turn.said().or(room.room.writing(turn)).and(turn.finished_at.or(turn.started_at));
+                (turn.started_at.unwrap_or(turn.created_at), said, super::group_turn::view(&page, turn))
+            }
+            Item::Chain { cap, turns, open } => (cap.created_at, None, chain(&page, cap, turns, *open)),
         };
-        content = content.child(drawn.key(key(item)));
+        let lines = match new_at {
+            Some(new_at) => marks.lines(at as f64, new_at == Some(n)),
+            None => marks.before(at as f64, said.map(|said| said as f64)),
+        };
+        content = content.children(lines).child(drawn.key(key(item)));
     }
-    let strays: Vec<&ApprovalRequest> = s.stray_requests(group).collect();
-    if room.room.is_empty() && strays.is_empty() {
+    let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_turn_shows(r)).collect();
+    let waiting: Vec<_> = s.stray_chats(&group.id).collect();
+    if room.room.is_empty() && strays.is_empty() && waiting.is_empty() {
         return empty(&page);
     }
-    content = content.children(strays.into_iter().map(|request| stray(&page, request)));
+    // Nothing that holds a card grows or fades: it and the rows by it take their places at once. All
+    // requests count, not only this group's, since Code can have two groups side by side.
+    let asks = ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s));
+    // The talk opens at the "New" line, so the line does not grow in either.
+    let news = ui::workspace::swapped("crew-group-new", s.crew_ui.rooms.reads.lines());
+    // While a card waits it is pressed where it is drawn, so an answer above it lands at once too.
+    // So do the words that it held.
+    let held = ui::workspace::swapped("crew-group-held", s.crew_ui.rooms.held());
+    if asks || news || held || room.room.keeps_words() {
+        content = content.instant_changes();
+    }
+    content = content
+        .children(strays.into_iter().map(|request| stray(&page, request)))
+        .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
 
-    let session = crew_rooms::scope(&group.id);
+    let session = page.talk.clone();
     let (at_end, top) = (session.clone(), group.id.clone());
-    let list = col()
+    let list = super::card_places::scrolls(col(), &session)
         .key(ui::chat::scroll_key(&session))
         .w_full()
         .h_full()
@@ -233,7 +277,16 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(content)
         .thin_bar(t);
     let jump = s.session.chat.reader.is_away(&session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, &session, 0));
-    el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump)
+    let out = el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
+    if !s.crew_ui.rooms.reads.is_opening(&group.id) {
+        return out;
+    }
+    let id = group.id.clone();
+    out.on_any_press(move |s: &mut State, _, p: rune::PointerEvent, _: &mut rune::Tx| {
+        if (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y) {
+            s.crew_ui.rooms.reads.touch(&id);
+        }
+    })
 }
 
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.
@@ -254,43 +307,52 @@ fn earlier(p: &Page) -> El {
     )
 }
 
+/// The turn with the last answer there is, once nobody works any more, or the one that is still
+/// being written and will be that.
+fn last_answer(room: &GroupRoom) -> Option<String> {
+    let turns = || room.room.turns();
+    let writing = |turn: &Turn| room.room.writing(turn).is_some();
+    let is_busy = turns().any(|turn| turn.state == TurnState::Running);
+    if turns().any(|turn| turn.state == TurnState::Running && !writing(turn)) {
+        return None;
+    }
+    let answers = turns().filter(|turn| turn.said().is_some() || writing(turn));
+    let last = answers.max_by_key(|turn| turn.started_at.unwrap_or(turn.created_at));
+    last.filter(|turn| !is_busy || writing(turn)).map(|turn| turn.id.clone())
+}
+
 fn empty(p: &Page) -> El {
-    let lead = p.s.group_lead(p.group).map(|m| m.name.as_str());
-    col()
-        .key("crew-group-empty")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .px(24.0)
-        .gap(12.0)
-        .center()
-        .child(super::group_faces::faces(p.s, p.group, 48.0, p.t.colors.background))
-        .child(text(words::empty(lead)).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap())
+    let lead = p.s.group_lead(p.group);
+    let id = p.group.id.clone();
+    let asks = lead.is_none();
+    let ideas = talk::ideas(p.look(), p.s.group_people(p.group), |idea, member| {
+        let (id, member) = (id.clone(), member.id.clone());
+        move |s: &mut State, tx: &mut rune::Tx| s.start_group_message(&id, idea.words, Some(member.as_str()).filter(|_| asks), tx)
+    });
+    let say = text(words::empty(lead.map(|m| m.name.as_str()))).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap();
+    let faces = super::group_faces::faces(p.s, p.group, 48.0, p.t.colors.background);
+    talk::nothing_yet("crew-group-empty", faces, [say].into_iter().chain(ideas.filter(|_| !p.locked)))
 }
 
 /// The person's message.
 fn written(p: &Page, message: &Message) -> El {
-    let c = &p.t.colors;
     let named: Vec<&CrewMemberView> = message.mentions.iter().filter_map(|id| p.member(id)).collect();
     let (shown, names) = crew_mentions::shown(&message.text, &named);
     let style = ui::mention_pill(p.t);
     let bold: Vec<rune::Span> = names.iter().map(|(at, _)| rune::Span::new(at.start, at.end).weight(600.0)).collect();
-    let mut body = text(shown).font(p.prose()).color(c.foreground).wrap().spans(bold);
+    let mut body = text(shown).font(p.look().prose()).color(p.t.colors.foreground).wrap_anywhere().spans(bold);
     for (at, member) in names {
         body = match portrait(p.s, member) {
             Some(face) => body.pill_with_image(at, style, face),
             None => body.pill(at, style),
         };
     }
-    row().w_full().justify_end().child(
-        col()
-            .max_w(if p.phone { 270.0 } else { column(p.s) * 0.75 })
-            .px(14.0)
-            .py(8.0)
-            .radius(16.0)
-            .fill(c.muted)
-            .child(body),
-    )
+    let has_words = !message.text.trim().is_empty();
+    let files = super::group_file_view::files(p, message);
+    let own = p.said(&message.id, &message.text);
+    let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
+    let body = (has_words || files.is_none()).then_some(body);
+    talk::held(p.look(), talk::written(p.look(), talk::COLUMN, files, copy, body), own, false)
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.
@@ -348,6 +410,26 @@ fn stray(p: &Page, request: &ApprovalRequest) -> El {
                 .min_w(0.0)
                 .gap(10.0)
                 .child(text(name).font(p.small(500.0)).color(p.t.colors.foreground))
-                .child(super::approval_card::turn_card(p.s, p.t, request, p.phone)),
+                .child(super::approval_card::turn_card(p.s, p.t, request, p.phone, &p.talk)),
         )
+}
+
+impl State {
+    /// An idea from an empty group fills its box. `to` is who gets it where nobody leads.
+    fn start_group_message(&mut self, id: &str, words: &str, to: Option<&str>, tx: &mut rune::Tx) {
+        tx.focus(self.group_field(id), true);
+        let draft = self.group_draft(id);
+        let typed = draft.text.trim();
+        // What somebody typed themselves stays.
+        if !(typed.is_empty() || model::crew_intro::is_idea(typed)) {
+            return;
+        }
+        draft.replace_text(if to.is_some() { "@" } else { words });
+        draft.set_caret(draft.text.len());
+        if let Some(member) = to {
+            self.pick_group_mention(id, member);
+            self.group_draft(id).insert(words);
+        }
+        self.group_draft_changed(id);
+    }
 }

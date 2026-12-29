@@ -1,20 +1,45 @@
 //! What the hire and edit form holds until it is saved.
 
+use model::crew::{CrewMemberView, suggested_id};
+use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
+use troupe_protocol::ws::WsError;
 
 use super::members::{UNFINISHED, UNFINISHED_DETAIL};
+use super::refusals::lasting;
+use crate::State;
+
+/// What the host takes for a name or a job.
+pub(super) const MAX_NAME: usize = 80;
+/// Hire is off without a name, and Enter in the empty field says why.
+pub(super) const NO_NAME: &str = "Give them a name";
+
+/// A kept hire that opened in place of the job that was pressed.
+pub struct Instead {
+    /// "Throw away" goes on with it.
+    pub job: &'static str,
+    /// Whom the form was hiring when it was left, or when it last went to the host. What is typed
+    /// in it now is no news to the person.
+    pub name: String,
+}
 
 pub struct Editor {
     pub id: Option<String>,
     pub name: TextEdit,
     pub title: TextEdit,
-    pub model: TextEdit,
+    /// The job the form filled in. Another pick replaces it only while it is unchanged.
+    pub title_opened: String,
+    /// The model picked for the agent. Empty is the agent's own.
+    pub model: String,
+    /// An edit changes what they think with, not their name and face.
+    pub brain: bool,
+    /// What a hire will do. An edit leaves the role to About's Job tab.
     pub role: TextEdit,
-    /// The role text the sheet opened with. An edit sends `role` only when it differs.
+    /// The words the form filled in. Another pick replaces them only while they are unchanged.
     pub role_opened: String,
-    /// The sheet opened with only the start of ROLE.md, so its role is never sent.
-    pub role_locked: bool,
     pub agent: String,
+    /// The user chose the AI, so the one they used last leaves it alone when it is read.
+    pub agent_picked: bool,
     pub face: model::crew_face::Face,
     /// The user chose the face, so a job card leaves it alone.
     pub face_picked: bool,
@@ -23,6 +48,10 @@ pub struct Editor {
     pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
+    /// Why this hire is here again, when a job on the empty Today was pressed.
+    pub instead: Option<Instead>,
+    /// A phone shows a hire in two steps. Past the list of jobs, it shows the form.
+    pub on_form: bool,
     /// What a hire starts from.
     pub start: super::code_hire::Start,
     /// The sub-agent profile a hire copies.
@@ -33,7 +62,7 @@ pub struct Editor {
     pub in_code: bool,
     /// Registry ids of the apps a hire starts with. An edit leaves apps to Abilities.
     pub apps: Vec<String>,
-    /// A hire that acts without asking ("Just do it").
+    /// A hire that acts without asking.
     pub allow: bool,
     /// The thinking level picked for a hire: the agent's option and its value.
     pub thinking: Option<(String, String)>,
@@ -42,6 +71,7 @@ pub struct Editor {
     /// The id of a hire on its way. It stays after a lost link: the hire may have landed.
     pub sent: Option<String>,
     pub error: Option<String>,
+    /// The free id the host offered for a name somebody had before. It is tried once.
     pub suggestion: Option<String>,
     pub saving: bool,
 }
@@ -54,21 +84,27 @@ impl Editor {
             return;
         }
         self.agent = agent.to_owned();
-        self.model = TextEdit::new("");
+        self.model.clear();
         self.thinking = None;
     }
 
-    /// Why a device that may not approve cannot hire them. A copied mode is never why: only one
-    /// known to ask first is copied.
-    pub(super) fn hire_refused(&self) -> Option<&'static str> {
-        if self.id.is_some() {
-            return None;
+    /// Writes the job, unless the user has typed one.
+    pub(super) fn fill_title(&mut self, job: &str) {
+        if self.title.text.trim().is_empty() || self.title.text == self.title_opened {
+            self.title = TextEdit::new(job);
+            self.title_opened = job.to_owned();
         }
-        Some(if self.allow {
-            "This device cannot let a teammate act without asking. Pick Ask me first, or hire from a device that can approve."
-        } else {
-            "This device cannot approve, so it cannot hire a teammate who might act without asking you. Hire from a device that can approve."
-        })
+    }
+
+    /// What a refused save says. One that no second try can cure does not offer one.
+    pub(super) fn refusal(&self, refused: &WsError) -> String {
+        let name = self.name.text.trim();
+        let (verb, not) = if self.id.is_none() { ("hire", "couldn't be hired") } else { ("change", "wasn't changed") };
+        // This one the form can cure.
+        if self.id.is_none() && self.allow && refused.code == APPROVE_NOT_ALLOWED {
+            return format!("This device can't approve, so pick Ask me first, or hire {name} from one that can.");
+        }
+        lasting(refused, verb, name).unwrap_or_else(|| format!("{name} {not}. Try again."))
     }
 
     /// The link closed under the form. A save on its way may have landed.
@@ -87,5 +123,35 @@ impl Editor {
         if let Some(clipped) = clipped {
             self.role.amend_text(clipped);
         }
+    }
+}
+
+/// Why `name` can't be given to `id`, or to somebody new: another teammate has it, and "@Leo"
+/// reaches only one Leo. A teammate who has shared a name since before keeps it.
+pub(super) fn namesake(members: &[CrewMemberView], id: Option<&str>, name: &str) -> Option<String> {
+    let same = |m: &&CrewMemberView| m.name.trim().to_lowercase() == name.to_lowercase();
+    if members.iter().filter(same).any(|m| Some(m.id.as_str()) == id) {
+        return None;
+    }
+    let other = members.iter().find(same)?.name.trim();
+    let a = if other.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    Some(format!("You already have {a} {other}. Pick another name."))
+}
+
+impl State {
+    /// Somebody who left had this name, and their id is still taken: the hire goes out again
+    /// under the id the host offers, once. True when it did.
+    pub(super) fn hire_under_offered_id(&mut self, refused: &WsError) -> bool {
+        let Some(e) = self.crew_ui.editor.as_mut().filter(|e| e.id.is_none() && e.suggestion.is_none()) else {
+            return false;
+        };
+        let Some(id) = suggested_id(&refused.message).filter(|_| refused.code == "VALIDATION_ERROR") else {
+            return false;
+        };
+        log::info!("[crew] hiring again under the id the host offers");
+        e.suggestion = Some(id);
+        e.saving = false;
+        self.save_crew_member(true);
+        self.crew_ui.editor.as_ref().is_some_and(|e| e.saving)
     }
 }

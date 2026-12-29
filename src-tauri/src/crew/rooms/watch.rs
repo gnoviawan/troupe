@@ -3,7 +3,8 @@
 
 use serde_json::{json, Value};
 
-use super::model::{Entry, DEFAULT_PAGE};
+use super::live::Live;
+use super::model::{Entry, Turn, DEFAULT_PAGE};
 use super::store::{Page, RoomStore};
 use crate::crew::model::validate_slug;
 use crate::crew::routine_chat::summary_line;
@@ -31,8 +32,9 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 }
 
 /// The state and every delta of the `groups` scope. A group nobody wrote in
-/// has `lastAt` 0 and no `last`. `handoffsRev` changes when a hand-off is
-/// stored or ends.
+/// has `lastAt` 0 and no `last`. `unread`, `readRev` and `saidRev` are how far
+/// it was read, and are left out when that is not known. `handoffsRev` changes
+/// when a hand-off is stored or ends.
 #[must_use]
 pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     let groups: Vec<Value> = crew
@@ -55,6 +57,19 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
                     "line": summary_line(&last.text).unwrap_or_default(),
                 });
             }
+            match store.read_mark(&group.id) {
+                Ok(mark) => {
+                    value["unread"] = json!(mark.is_unread());
+                    value["readRev"] = json!(mark.read_rev);
+                    value["saidRev"] = json!(mark.said_rev);
+                }
+                Err(error) => {
+                    log::warn!(
+                        "[crew-rooms] how far {} was read is not known: {error}",
+                        group.id
+                    );
+                }
+            }
             value
         })
         .collect();
@@ -65,7 +80,9 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     json!({ "groups": groups, "handoffsRev": hand_offs })
 }
 
-/// The state of a `group:<id>` scope: the newest entries.
+/// The newest entries of a `group:<id>` scope, and that this host takes a
+/// message back and takes files. The scope's state has the words of the running turns too
+/// ([`RoomsEngine::group_state`](super::RoomsEngine::group_state)).
 #[must_use]
 pub fn group_value(store: &RoomStore, group: &str) -> Value {
     let page = store
@@ -77,7 +94,31 @@ pub fn group_value(store: &RoomStore, group: &str) -> Value {
                 has_more: false,
             }
         });
-    json!({ "groupId": group, "entries": page.entries, "hasMore": page.has_more })
+    json!({
+        "groupId": group,
+        "entries": page.entries,
+        "hasMore": page.has_more,
+        "canTakeBack": true,
+        "takesFiles": true,
+    })
+}
+
+/// The message `id` left `group` with its `turns`. `entries` has the turns as
+/// ended, for a client that does not know `removed`.
+pub(super) fn send_removed(relay: &WsRelaySink, group: &str, id: &str, turns: Vec<Turn>) {
+    relay
+        .watches()
+        .publish(WatchKind::Crew, &group_scope(group), || {
+            let removed: Vec<&str> = std::iter::once(id)
+                .chain(turns.iter().map(|turn| turn.id.as_str()))
+                .collect();
+            let removed = json!(removed);
+            let entries: Vec<Entry> = turns
+                .into_iter()
+                .map(|turn| Entry::Turn(Box::new(turn)))
+                .collect();
+            json!({ "groupId": group, "entries": entries, "removed": removed })
+        });
 }
 
 /// Sends the entries `ids` of `group` as they are now. The rows are read as
@@ -92,6 +133,16 @@ pub(super) fn send_entries(relay: &WsRelaySink, store: &RoomStore, group: &str, 
             });
             json!({ "groupId": group, "entries": entries })
         });
+}
+
+/// Sends what the running turns of `group` said since the last time. `entries`
+/// is there for a client that does not know `live`.
+pub(super) fn send_live(relay: &WsRelaySink, live: &Live, group: &str) {
+    relay.watches().publish(
+        WatchKind::Crew,
+        &group_scope(group),
+        || json!({ "groupId": group, "entries": [], "live": live.take_news(group) }),
+    );
 }
 
 pub(super) fn send_groups(relay: &WsRelaySink, crew: &CrewStore, store: &RoomStore) {

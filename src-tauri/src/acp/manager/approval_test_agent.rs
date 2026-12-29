@@ -10,11 +10,67 @@ impl AcpManager {
         session: &str,
         turns: Vec<FakeTurn>,
     ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
+        self.install_scripted_agent_with_chats(agent, vec![session.to_string()], turns)
+    }
+
+    /// [`Self::install_scripted_agent`] with several chats. They share `turns`:
+    /// each prompt takes the next one, in whichever chat it comes.
+    pub(crate) fn install_scripted_agent_with_chats(
+        &self,
+        agent: AgentId,
+        chats: Vec<String>,
+        turns: Vec<FakeTurn>,
+    ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
         let capture = Arc::new(Mutex::new(Vec::new()));
         let driver = FakeDriver::new(self.sinks.clone(), agent.clone(), turns, false);
-        let sessions = std::collections::HashSet::from([session.to_string()]);
+        let sessions = chats.into_iter().collect();
         self.install_fake_driver_agent(agent, sessions, driver, Some(Arc::clone(&capture)));
         capture
+    }
+
+    /// `agent` says from here on that it takes pictures.
+    pub(crate) fn let_agent_take_pictures(&self, agent: &AgentId) {
+        let mut agents = self.agents.lock();
+        agents.get_mut(agent).unwrap().capabilities.prompt_capabilities.image = true;
+    }
+
+    /// An agent that holds `sessions` and takes no prompts. It can close one
+    /// when `closes`. Answers the sessions it was told to cancel.
+    pub(crate) fn install_agent_with_chats(
+        &self,
+        agent: AgentId,
+        sessions: &[&str],
+        closes: bool,
+    ) -> Arc<Mutex<Vec<String>>> {
+        let mut sessions: Vec<String> = sessions.iter().map(|chat| (*chat).to_string()).collect();
+        let cancelled = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&cancelled);
+        let (command_tx, mut command_rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(command) = command_rx.recv().await {
+                match command {
+                    AcpCommand::OwnsSession { session_id, reply } => { let _ = reply.send(Ok(sessions.contains(&session_id.0))); }
+                    AcpCommand::SessionIds { reply } => { let _ = reply.send(Ok(sessions.clone())); }
+                    AcpCommand::CloseSession { session_id, reply, .. } => {
+                        sessions.retain(|held| *held != session_id.0);
+                        let _ = reply.send(Ok(()));
+                    }
+                    AcpCommand::CancelPrompt { session_id, reply, .. } => {
+                        told.lock().push(session_id.0);
+                        let _ = reply.send(Ok(false));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let mut capabilities = AgentCapabilities::default();
+        capabilities.session_capabilities.close = closes.then(Default::default);
+        self.agents.lock().insert(agent, AgentEntry {
+            command_tx, capabilities, stable_namespace: None,
+            name: "holds-chats".into(), config_id: None, join_handle: None,
+            exit: Default::default(), stamp: SpawnStamp::default(),
+        });
+        cancelled
     }
 
     /// An agent that owns `session` and never answers a mode switch. Answers

@@ -6,7 +6,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
-use crate::tests::{present, runtime_with, showing_alpha, tap};
+use crate::tests::{present, runtime_with, showing_alpha, tap, tap_settled};
 use crate::{State, crew};
 
 fn text_of(rt: &Runtime<State>, key: &str) -> Option<String> {
@@ -126,7 +126,8 @@ fn settings_waits_under_a_hire_that_is_saving() {
     assert_eq!((editor.name.text.as_str(), editor.title.text.as_str()), ("Sari", "Writer"));
     assert_eq!(editor.role.text, typed);
 
-    tap(&mut rt, "crew-hire-cancel");
+    tap_settled(&mut rt, "crew-hire-cancel");
+    tap_settled(&mut rt, "confirm");
     assert!(present(&rt, "crew-settings-back"), "Settings was opened under it");
 }
 
@@ -160,7 +161,7 @@ fn detailed_shows_how_long_a_call_took_once_it_settles() {
         ],
     );
     let mut rt = runtime_with(s, (1440.0, 900.0));
-    let key = "crew-step-time-crew-mia-send";
+    let key = "crew-step-crew-mia-send-time";
     assert_eq!(text_of(&rt, key).as_deref(), Some("Working"));
     rt.update(|s, _| {
         s.session.chat.acp.tool_calls.get_mut("crew-mia").unwrap()[0]
@@ -168,7 +169,7 @@ fn detailed_shows_how_long_a_call_took_once_it_settles() {
     });
     rt.frame(0.05);
     let time = text_of(&rt, key).expect("a duration");
-    let seconds: f64 = time.trim_end_matches('s').parse().unwrap();
+    let seconds: f64 = time.trim_end_matches(" s").parse().unwrap();
     assert!((2.0..10.0).contains(&seconds), "{time}");
 }
 
@@ -184,7 +185,8 @@ fn badges_count_what_needs_you() {
     let rt = runtime_with(s, (1440.0, 900.0));
     assert_eq!(
         label_of(&rt, "crew-nav-Today-count").as_deref(),
-        Some("2 things need you")
+        Some("1 thing needs you"),
+        "the project's chat is not the crew's"
     );
     assert_eq!(
         label_of(&rt, "crew-member-mia-count").as_deref(),
@@ -239,7 +241,7 @@ fn a_replying_member_shows_the_working_row() {
     crew::working_scene(&mut s);
     let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-working-crew-mia"));
-    assert!(shows_text(&rt, "Mia is working…"));
+    assert!(shows_text(&rt, "Mia is thinking…"));
     let mut s = State::default();
     crew::simple_scene(&mut s);
     let rt = runtime_with(s, (1440.0, 900.0));
@@ -253,10 +255,10 @@ fn the_desktop_chat_header_has_modes_and_about_but_no_back() {
     let mut rt = runtime_with(s, (1440.0, 900.0));
     assert!(!present(&rt, "crew-member-back"));
     assert!(present(&rt, "crew-mode/0") && present(&rt, "crew-mode/1"));
-    assert!(!shows_text(&rt, "Copy"), "Simple has no Copy rows");
+    assert!(present(&rt, "crew-copy-a2") && !shows_text(&rt, "Copy"), "Copy is an icon");
     tap(&mut rt, "crew-mode/1");
     assert!(rt.state.crew.detailed);
-    assert!(shows_text(&rt, "Copy"), "Detailed keeps them");
+    assert!(present(&rt, "crew-copy-a2") && !shows_text(&rt, "Copy"), "in Detailed too");
     tap(&mut rt, "crew-member-about");
     assert!(present(&rt, "crew-about-page"));
 }
@@ -319,14 +321,15 @@ fn truncated_memory_says_the_newest_end_is_shown_and_disables_writes() {
         notes: vec![model::crew::MemoryNote {
             id: "note-1".into(),
             text: "The newest note".into(),
-            added_at: None,
+            ..Default::default()
         }],
         file: "MEMORY.md".into(),
         truncated: true,
+        ..Default::default()
     });
     s.crew_ui.memory.stale = false;
     let rt = runtime_with(s, (1440.0, 900.0));
-    assert!(shows_text(&rt, "Showing the newest part of MEMORY.md. Open it in Code to trim it."));
+    assert!(shows_text(&rt, "The list is too long, so only the newest notes are here. Make it shorter to add or remove any."));
     let elements = rt.elements();
     for key in ["crew-memory-add", "crew-memory-remove-note-1"] {
         let element = elements
@@ -359,11 +362,28 @@ fn let_go_offers_a_pause_instead() {
     crew::let_go_scene(&mut s);
     let mut rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-let-go-list"));
+    for told in [
+        "Mia leaves your crew. Tasks from groups and teammates stop, also what is under way.",
+        "What Mia may do without asking is forgotten.",
+        "Your chat with Mia is kept.",
+        "Mia's folder is archived, not deleted.",
+    ] {
+        assert!(shows_text(&rt, told), "{told}");
+    }
     tap(&mut rt, "crew-let-go-pause");
     assert_eq!(rt.state.crew_ui.let_go, None);
     let sent = last_upsert(&rt.state);
     assert_eq!(sent["member"]["id"], json!("mia"));
     assert_eq!(sent["member"]["paused"], json!(true));
+}
+
+#[test]
+fn the_pause_switch_says_that_your_own_messages_are_answered() {
+    let mut s = State::default();
+    crew::about_scene(&mut s);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    let said = "Turn off to pause Mia's routines and tasks from others. Mia still answers what you write.";
+    assert!(shows_text(&rt, said));
 }
 
 #[test]
@@ -382,24 +402,54 @@ fn the_paused_banner_names_the_deadline_and_resumes() {
 }
 
 #[test]
-fn the_hire_form_has_one_runs_on_control_and_tucks_title_away() {
+fn the_hire_form_shows_the_job_and_no_model_without_a_choice() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
-    // Tall enough that the hire form leaves the disclosure in view without scrolling.
-    let mut rt = runtime_with(s, (1440.0, 1200.0));
+    let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-hire-bar"));
     assert!(present(&rt, "crew-hire-job-bar"));
-    assert!(present(&rt, "crew-runs-on"));
-    assert!(!present(&rt, "crew-hire-model"));
-    assert!(!present(&rt, "crew-hire-title"));
-    rt.try_click("crew-hire-more")
-        .expect("More options in view");
     assert!(present(&rt, "crew-hire-title"));
-    assert!(present(&rt, "crew-hire-model"));
-    assert_eq!(
-        label_of(&rt, "crew-runs-on").as_deref(),
-        Some("Runs on Assistant · Agent default")
-    );
+    assert!(!present(&rt, "crew-hire-model"));
+    assert!(!present(&rt, "crew-hire-role-view"), "Crew has no Preview or Markdown");
+    assert_eq!(label_of(&rt, "crew-runs-on").as_deref(), Some("Thinks with Assistant"));
+}
+
+/// The field that opens a menu looks as ready as the ones to type in.
+#[test]
+fn every_field_of_the_hire_form_has_one_edge() {
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        let mut s = State::default();
+        crew::hire_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let edge = |key: &str| {
+            let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+            field.unwrap_or_else(|| panic!("no {key} at {size:?}")).border_color
+        };
+        assert!(edge("crew-hire-name").is_some());
+        assert_eq!(edge("crew-runs-on"), edge("crew-hire-name"), "{size:?}");
+    }
+}
+
+#[test]
+fn a_pause_lasts_as_long_as_was_picked() {
+    let mut s = State::default();
+    crew::pause_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    rt.settle_all();
+    rt.frame(0.016);
+    tap(&mut rt, "crew-pause-open");
+    tap(&mut rt, "crew-pause-save");
+    assert!(!rt.state.crew_ui.pause_all);
+    let sent = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Call { kind: WsRequestType::CrewSetPaused, payload, .. } => Some(payload.clone()),
+        _ => None,
+    });
+    let until = sent.expect("a pause")["pausedUntil"].as_u64().expect("a deadline");
+    assert!(until > crate::ids::now_ms() as u64 + 365 * 86_400_000);
+    // Nobody is told of the year 9999.
+    rt.update(|s, _| s.crew.paused_until = Some(until));
+    rt.frame(0.1);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Your crew is paused")));
 }
 
 #[test]
@@ -439,7 +489,8 @@ fn leaving_a_hire_that_is_saving_keeps_the_form_for_the_reply() {
     });
     assert_eq!(
         s.crew_ui.editor.as_ref().unwrap().error.as_deref(),
-        Some("CONFLICT: The crew record changed")
+        Some("Sari couldn't be hired. Try again."),
+        "the code goes to the log"
     );
     s.open_crew_page(model::crew::CrewPage::Today);
     assert!(s.crew_ui.editor.is_none(), "an idle form closes");
@@ -453,9 +504,9 @@ fn rect_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
         .rect
 }
 
-/// Mockups 26 and 29 at 1440 px: the column starts 56 px from the rail and is 900 px wide.
+/// Mockups 26 and 29 at 1440 px: a column of 900 px, in the middle of a pane this wide.
 #[test]
-fn about_sits_at_the_left_in_the_designs_column() {
+fn about_sits_in_the_middle_in_the_designs_column() {
     for tab in [
         crew::about_state::AboutTab::Job,
         crew::about_state::AboutTab::Brain,
@@ -467,11 +518,11 @@ fn about_sits_at_the_left_in_the_designs_column() {
         let rt = runtime_with(s, (1440.0, 900.0));
         let rail = rect_of(&rt, "crew-rail");
         let [x, y, w, h] = rect_of(&rt, "crew-about-head");
-        // The main pane keeps 1 px for the rail's edge.
-        assert!((x - rail[0] - rail[2] - 57.0).abs() < 1.0, "{tab:?}: starts at {x}");
+        let pane = rail[0] + rail[2];
+        assert!((x + w / 2.0 - (pane + 1440.0) / 2.0).abs() < 1.5, "{tab:?}: starts at {x}");
         assert!((w - 900.0).abs() < 1.0, "{tab:?}: {w} wide");
         assert!((h - 56.0).abs() < 1.0, "{tab:?}: the face is 56 px, the head is {h}");
-        let strip = rect_of(&rt, "crew-about-tabs");
+        let strip = rect_of(&rt, "crew-about-tabs-line");
         assert!((strip[1] - y - h - 18.0).abs() < 1.0, "{tab:?}: the tabs start at {}", strip[1]);
         assert!((strip[2] - 900.0).abs() < 1.0, "{tab:?}: the tabs are {} wide", strip[2]);
     }
@@ -485,11 +536,11 @@ fn about_splits_its_sections_only_where_both_columns_fit() {
         crew::routines_scene(&mut s);
         let rt = runtime_with(s, size);
         let [x, y, _, _] = rect_of(&rt, "crew-routines-card");
-        let strip = rect_of(&rt, "crew-about-tabs");
+        let strip = rect_of(&rt, "crew-about-tabs-line");
         (x - strip[0], y - strip[1] - strip[3])
     };
     let (indent, below) = card((1440.0, 900.0));
-    assert!((indent - 272.0).abs() < 1.0, "beside its heading: {indent}");
+    assert!((indent - 264.0).abs() < 1.0, "beside its heading, as in Crew Settings: {indent}");
     assert!((below - 24.0).abs() < 1.0, "24 px under the tabs: {below}");
     let (indent, below) = card((1024.0, 768.0));
     assert!(indent.abs() < 1.0, "under its heading: {indent}");
@@ -510,14 +561,14 @@ fn a_members_failed_turn_only_names_the_button_it_has() {
         s.session.chat.acp.messages.get_mut("crew-mia").expect("the transcript").push(serde_json::from_value(message).expect("a message"));
         runtime_with(s, (1280.0, 800.0))
     };
-    let told = |rt: &Runtime<State>, next: &str| shows_text(rt, &format!("Your teammate couldn’t finish this turn. {next}"));
+    let told = |rt: &Runtime<State>, next: &str| shows_text(rt, &format!("Something went wrong while Mia was working. {next}"));
     let retry = "chat-error-crew-mia-retry";
     // The host's notice after a limit is not the person's to send again, so there is no button.
     let rt = say("turn:claude-limit-1", SessionStatus::Active);
     assert!(present(&rt, "chat-error-crew-mia") && !present(&rt, retry));
-    assert!(told(&rt, "Send them a message to carry on."));
+    assert!(told(&rt, "Write to go on."));
     let rt = say("turn:1", SessionStatus::Active);
-    assert!(present(&rt, retry) && told(&rt, "Try it again."));
+    assert!(present(&rt, retry) && told(&rt, "Try again."));
     let rt = say("turn:claude-limit-1", SessionStatus::Error);
-    assert!(present(&rt, retry) && told(&rt, "Try resuming the conversation."));
+    assert!(present(&rt, retry) && told(&rt, "Try again."));
 }

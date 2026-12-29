@@ -1,5 +1,6 @@
-//! A member that goes on with a group's work after it did something else
-//! hands nothing off from there: the new turn would leave the group.
+//! A member that goes on with a group's work in its own chat hands nothing off
+//! from there: the new turn would leave the group. A group has a chat of its own
+//! by now, so that is work from before the update, of which a sub-agent reports.
 
 use super::*;
 use crate::acp::session::DriverState;
@@ -22,7 +23,11 @@ fn ana_asks_ben() -> (Host, VecDeque<oneshot::Sender<()>>) {
 
 impl Host {
     fn may_ana_ask_ben(&self) -> Result<Turn, &'static str> {
-        let handed = self.engine.hand_off(&chat_of("ana"), "ben", TITLE, "Hi");
+        self.may_ana_ask_ben_in(&chat_of("ana"))
+    }
+
+    fn may_ana_ask_ben_in(&self, chat: &str) -> Result<Turn, &'static str> {
+        let handed = self.engine.hand_off(chat, "ben", TITLE, "Hi");
         handed
             .map(|handed| handed.turn.unwrap())
             .map_err(|error| error.code())
@@ -33,19 +38,38 @@ impl Host {
             .await;
     }
 
-    /// Ana's chat runs the turn `id`, which is work of its own unless the
+    /// Ana's own chat runs the turn `id`, which is work of its own unless the
     /// host goes on with the last one.
     async fn ana_runs(&self, id: &str) {
         self.ana_is_free().await;
-        self.goes_on("ana", id).await;
+        self.goes_on_in(&chat_of("ana"), "ana", id).await;
     }
 
-    /// A turn of the group that ended. Answers its id in Ana's chat.
-    async fn group_turn_ended(&self, ends: &mut VecDeque<oneshot::Sender<()>>) -> String {
-        let turn = self.send("Go", &[]).remove(0);
-        self.runs(&turn).await;
+    /// A turn of the group runs in Ana's own chat, as before the update.
+    async fn old_group_turn(&self, text: &str) -> Turn {
+        let store = &self.engine.store;
+        let ana = target(&self.crew.state(), "ana").unwrap();
+        let entries = store.post(GROUP, text, &[], vec![ana], None, now());
+        let id = entries.unwrap()[1].id().to_string();
+        store.claim(&id, now()).unwrap().unwrap();
+        store.accepted(&id, &chat_of("ana")).unwrap().unwrap();
+        self.ana_runs(&chat_turn_id(&id)).await;
+        self.turn(&id)
+    }
+
+    async fn ends_old(&self, turn: &Turn, ends: &mut VecDeque<oneshot::Sender<()>>) {
         release(ends);
-        self.ended(&turn.id).await;
+        self.ana_is_free().await;
+        let store = &self.engine.store;
+        let done = store.finish(&turn.id, TurnState::Running, End::Done(None), now());
+        assert!(done.unwrap().is_some());
+        self.engine.wake();
+    }
+
+    /// An old turn of the group that ended. Answers its id in Ana's own chat.
+    async fn old_group_turn_ended(&self, ends: &mut VecDeque<oneshot::Sender<()>>) -> String {
+        let turn = self.old_group_turn("Go").await;
+        self.ends_old(&turn, ends).await;
         chat_turn_id(&turn.id)
     }
 
@@ -57,7 +81,7 @@ impl Host {
 #[tokio::test]
 async fn a_wake_for_a_groups_sub_agent_after_other_work_hands_nothing_off() {
     let (host, mut ends) = ana_asks_ben();
-    let group = host.group_turn_ended(&mut ends).await;
+    let group = host.old_group_turn_ended(&mut ends).await;
     host.ana_runs("own-1").await;
     release(&mut ends);
     host.ana_is_free().await;
@@ -86,19 +110,20 @@ async fn a_wake_for_a_groups_sub_agent_after_other_work_hands_nothing_off() {
 #[tokio::test]
 async fn a_wake_after_another_turn_of_the_group_hands_off_in_the_group() {
     let (host, mut ends) = ana_asks_ben();
-    let first = host.group_turn_ended(&mut ends).await;
+    let first = host.send("Go", &[]).remove(0);
+    host.runs(&first).await;
+    release(&mut ends);
+    host.ended(&first.id).await;
     let newest = host.send("And this", &["ana"]).remove(0);
     host.runs(&newest).await;
     release(&mut ends);
     host.ended(&newest.id).await;
 
-    let woken_for_the_first = |wake: &str| {
-        let sink = &host.engine.sink;
-        sink.wakes_for(&chat_of("ana"), wake, first.clone());
-    };
-    woken_for_the_first("subagent-wake-1");
-    host.ana_runs("subagent-wake-1").await;
-    let handed = host.may_ana_ask_ben().unwrap();
+    let (chat, wake) = (group_chat_of("ana"), "subagent-wake-1");
+    let sink = &host.engine.sink;
+    sink.wakes_for(&chat, wake, chat_turn_id(&first.id));
+    host.goes_on("ana", wake).await;
+    let handed = host.may_ana_ask_ben_in(&chat).unwrap();
     assert_eq!(handed.group_id.as_deref(), Some(GROUP));
     assert_eq!(handed.from_turn_id, Some(newest.id));
     assert_eq!(handed.hop, 1);
@@ -107,32 +132,12 @@ async fn a_wake_after_another_turn_of_the_group_hands_off_in_the_group() {
     host.runs(&replies).await;
     release(&mut ends);
     host.ended(&replies.id).await;
-
-    // The newest turn is of another group.
-    let other = json!({
-        "id": "other", "name": "Other", "members": ["ana", "ben"], "lead": "ana", "brief": ""
-    });
-    let other: CrewGroup = serde_json::from_value(other).unwrap();
-    host.crew.upsert_group(other).unwrap();
-    let sent = host.engine.send("other", "Go", &[], None).unwrap();
-    let turn = sent.into_iter().find_map(|entry| match entry {
-        Entry::Turn(turn) => Some(*turn),
-        Entry::Message(_) => None,
-    });
-    let turn = turn.unwrap();
-    host.runs(&turn).await;
-    release(&mut ends);
-    host.ended(&turn.id).await;
-    woken_for_the_first("subagent-wake-2");
-    host.ana_runs("subagent-wake-2").await;
-    assert_eq!(host.may_ana_ask_ben().unwrap_err(), REFUSED);
-    release(&mut ends);
 }
 
 #[tokio::test]
 async fn an_edited_draft_of_a_groups_turn_hands_nothing_off() {
     let (host, mut ends) = ana_asks_ben();
-    let group = host.group_turn_ended(&mut ends).await;
+    let group = host.old_group_turn_ended(&mut ends).await;
     let raised_in = |id: &str, turn: &str| {
         let entry = json!({
             "requestId": id, "agentId": "ana-agent", "sessionId": chat_of("ana"),
@@ -166,12 +171,10 @@ async fn nothing_leaves_the_group_while_its_sub_agent_runs_in_the_members_agent(
     let _installed = test_install::install(Arc::clone(&host.engine));
     let chat = chat_of("ana");
     let mut agent = DriverState::new();
-    let turn = host.send("Go", &[]).remove(0);
-    host.runs(&turn).await;
+    let turn = host.old_group_turn("Go").await;
     agent.register_subagent(&chat, "helper").unwrap();
     agent.register_subagent("helper", "nested").unwrap();
-    release(&mut ends);
-    host.ended(&turn.id).await;
+    host.ends_old(&turn, &mut ends).await;
 
     host.ana_runs("own-1").await;
     agent.register_subagent(&chat, "of-own").unwrap();
@@ -186,11 +189,10 @@ async fn nothing_leaves_the_group_while_its_sub_agent_runs_in_the_members_agent(
     assert!(host.hand_offs().is_empty());
 
     // In another turn of its group the hand-off stays there.
-    let turn = host.send("And this", &["ana"]).remove(0);
-    host.runs(&turn).await;
+    let turn = host.old_group_turn("And this").await;
     let handed = host.may_ana_ask_ben().unwrap();
     assert_eq!(handed.group_id.as_deref(), Some(GROUP));
-    release(&mut ends);
+    host.ends_old(&turn, &mut ends).await;
     let replies = host.first(Cause::Replies).await;
     host.runs(&replies).await;
     release(&mut ends);

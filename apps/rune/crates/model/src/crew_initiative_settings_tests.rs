@@ -59,12 +59,12 @@ fn a_setting_shows_until_the_host_has_it() {
 fn hours_read_as_the_days_and_the_times() {
     let week = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
     for (days, from, to, words) in [
-        (&week[..6], "08:00", "20:00", "Mon to Sat, 08 to 20"),
-        (&week[..], "00:00", "12:00", "Every day, 00 to 12"),
+        (&week[..6], "08:00", "20:00", "Mon to Sat, 08:00 to 20:00"),
+        (&week[..], "00:00", "12:00", "Every day, 00:00 to 12:00"),
         (&week[..5], "08:30", "17:00", "Mon to Fri, 08:30 to 17:00"),
-        (&["mon", "wed", "fri"][..], "08:00", "20:00", "Mon, Wed, Fri, 08 to 20"),
-        (&["sat", "sun"][..], "22:00", "06:00", "Sat, Sun, 22 to 06"),
-        (&["tue"][..], "08:00", "20:00", "Tue, 08 to 20"),
+        (&["mon", "wed", "fri"][..], "08:00", "20:00", "Mon, Wed, Fri, 08:00 to 20:00"),
+        (&["sat", "sun"][..], "22:00", "06:00", "Sat, Sun, 22:00 to 06:00"),
+        (&["tue"][..], "08:00", "20:00", "Tue, 08:00 to 20:00"),
     ] {
         assert_eq!(hours_of(days, from, to).words(), words);
     }
@@ -89,7 +89,6 @@ fn the_hint_names_the_apps_and_counts_the_week() {
     let three = json!({"looks": [look("a", "Mail", true), look("b", "Shop", true), look("c", "Sheets", true)]});
     assert_eq!(member(&three).hint(0), "Looks at 3 apps");
     let off = member(&json!({"looks": [look("a", "Mail", false)]}));
-    assert!(!off.looks_somewhere());
     assert_eq!(off.hint(0), "Nothing to look at yet");
 }
 
@@ -103,10 +102,10 @@ fn a_look_says_how_it_ended() {
         ("ideas", None, 1, "1 idea"),
         ("ideas", None, 3, "3 ideas"),
         ("no_ideas", None, 0, "Nothing new"),
-        ("skipped", Some("paused"), 0, "Stopped, it was paused"),
+        ("skipped", Some("paused"), 0, "Stopped: Leo was paused"),
         ("skipped", Some("cancelled"), 0, "Stopped, something was changed here"),
-        ("failed", Some("agent_sign_in_needed"), 0, "Leo's agent needs you to sign in"),
-        ("failed", Some("agent_did_not_start"), 0, "Leo's agent didn't start"),
+        ("failed", Some("agent_sign_in_needed"), 0, "Leo's AI needs you to sign in"),
+        ("failed", Some("agent_did_not_start"), 0, "Leo's AI didn't start"),
         ("failed", Some("app_unavailable: Mail"), 0, "Mail didn't answer"),
         ("failed", Some("something_new"), 0, "Couldn't look"),
         ("later", None, 0, "Ended"),

@@ -1,11 +1,13 @@
 //! What a group's transcript holds: the messages people write and the turns
-//! its members take. A turn is one piece of work by one member, in that
-//! member's home chat.
+//! its members take. A turn is one piece of work by one member, in the chat
+//! that member has for the group.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
+use super::files::RoomFile;
+use crate::crew::place::Place;
 use crate::crew::CrewError;
 use crate::web::prompt_turn::TurnOrigin;
 
@@ -46,6 +48,13 @@ pub fn turn_of_chat_turn(id: &str) -> Option<&str> {
     id.strip_prefix(CHAT_TURN)
 }
 
+/// Whether `id` is the id a chat has for a turn the engine started. Other
+/// turns of a chat may begin with the same word.
+#[must_use]
+pub fn is_engine_turn(id: &str) -> bool {
+    turn_of_chat_turn(id).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+}
+
 /// Why a turn exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +72,7 @@ pub enum Cause {
 }
 
 impl Cause {
-    /// A person's turn runs while the crew is paused, and before the others.
+    /// A person's turn runs while the crew is paused.
     #[must_use]
     pub const fn origin(self) -> TurnOrigin {
         match self {
@@ -92,6 +101,9 @@ pub enum Refused {
     NotInGroup,
     /// The asker may not ask this member outside a group.
     NotTeammate,
+    /// The member handed the asker this very work and waits for the answer.
+    /// The host keeps no row of it.
+    WaitsForYou,
     /// The turn handed off as often as one turn may.
     TurnCap,
     /// Too many hand-offs in a row.
@@ -118,6 +130,11 @@ impl Refused {
                 "You may not ask that member. Do it yourself, or tell the user, who can switch \
                  teammates on under About, Abilities."
             }
+            Self::WaitsForYou => {
+                "That member handed you this work and waits for your answer, so nothing was \
+                 handed off. Your reply goes to them by itself. Finish it now, and say in it \
+                 what you still need from them."
+            }
             Self::TurnCap => {
                 "You handed off as often as one turn may. Finish your reply now: you get the \
                  answers in a new turn."
@@ -138,6 +155,72 @@ pub enum Waiting {
     Busy,
     /// The member or the crew is paused.
     Paused,
+}
+
+/// What a [`Waiting::Busy`] turn waits for. It is a field of its own, so a
+/// client that does not know it, or what it holds, still reads `busy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitsFor {
+    /// As many members work on this host as it takes at once.
+    Host,
+    /// Its member, who works there. `None` when the reader is not to know
+    /// where: the place keeps to itself, or is gone.
+    Place(Option<Place>),
+}
+
+/// Why a turn waits, as the store keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wait {
+    pub waiting: Waiting,
+    pub waits_for: Option<WaitsFor>,
+    /// See [`Turn::working`].
+    pub working: Option<u32>,
+    /// See [`Turn::apps_wait`].
+    pub apps_wait: bool,
+}
+
+impl Wait {
+    /// The host takes no more turns now. `working` members are at work, 0 when
+    /// that is not known.
+    #[must_use]
+    pub fn for_the_host(working: usize) -> Self {
+        Self {
+            waits_for: Some(WaitsFor::Host),
+            working: u32::try_from(working).ok().filter(|working| *working > 0),
+            ..Waiting::Busy.into()
+        }
+    }
+
+    /// The member works in `place`.
+    #[must_use]
+    pub fn for_place(place: Option<Place>) -> Self {
+        Self {
+            waits_for: Some(WaitsFor::Place(place)),
+            ..Waiting::Busy.into()
+        }
+    }
+
+    /// Something still runs in `place` with an app the member does not have any
+    /// more.
+    #[must_use]
+    pub fn for_apps(place: Place) -> Self {
+        Self {
+            apps_wait: true,
+            ..Self::for_place(Some(place))
+        }
+    }
+}
+
+impl From<Waiting> for Wait {
+    fn from(waiting: Waiting) -> Self {
+        Self {
+            waiting,
+            waits_for: None,
+            working: None,
+            apps_wait: false,
+        }
+    }
 }
 
 /// One row of a transcript, as clients read it.
@@ -178,6 +261,12 @@ pub struct Message {
     pub at: i64,
     pub text: String,
     pub mentions: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<RoomFile>,
+    /// The person wrote nothing: `text` only stands for the files, for a client
+    /// that does not know them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_files: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -205,10 +294,34 @@ pub struct Turn {
     pub truncated: bool,
     pub state: TurnState,
     pub waiting: Option<Waiting>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<WaitsFor>,
+    /// How many members are at work, when the turn waits for a free place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working: Option<u32>,
+    /// The turn waits because the member's apps changed and something, such as a
+    /// command, still runs in the place of `waits_for` with one it had before.
+    /// A field of its own, so a client that does not know it still reads where
+    /// the member is busy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub apps_wait: bool,
     pub reason: Option<String>,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,
+    /// Set for late work: the ended turn after which the member went on in the
+    /// group's chat, because a sub-agent reported or the user edited a draft.
+    /// Empty when the host no longer knows that turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+    /// The member's other places it looked in during the turn (`crew_look_back`).
+    /// Clients say so, and no agent reads it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub looked_in: Vec<Place>,
+    /// Set once there is something of it to read: an answer, or that it failed.
+    /// A person has read it when the group is read up to here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said_rev: Option<i64>,
     pub chat_id: Option<String>,
     /// Set once the member's chat took the turn.
     pub chat_turn_id: Option<String>,
@@ -225,6 +338,13 @@ pub struct Turn {
 }
 
 impl Turn {
+    /// Whether a person asked for it, so it goes before what the host starts by
+    /// itself (`super::who_first`). Nobody else tries a turn again.
+    #[must_use]
+    pub fn is_by_person(&self) -> bool {
+        self.cause.origin() == TurnOrigin::User || self.retry_of.is_some()
+    }
+
     /// A turn a person or a routine started in the member's own chat. It is
     /// kept while it runs, as the one that hands work off.
     #[must_use]
@@ -257,7 +377,8 @@ impl Turn {
 /// What became of one hand-off.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HandedOff {
-    /// `None` when a turn was refused so often that no more rows are kept.
+    /// `None` when a turn was refused so often that no more rows are kept, and
+    /// for [`Refused::WaitsForYou`].
     pub turn: Option<Turn>,
     pub refused: Option<Refused>,
     /// How many more hand-offs the asking turn may make.
@@ -355,11 +476,16 @@ pub enum RoomError {
     Crew(CrewError),
     Invalid(String),
     TurnNotFound,
+    MessageNotFound,
+    /// A file of the message is not here, or belongs to another one.
+    FileNotFound,
     NeedsMention,
     Archived,
     /// The turn's state does not allow it.
     TurnState(&'static str),
     Store(rusqlite::Error),
+    /// The bytes of a file could not be saved.
+    Disk(std::io::Error),
 }
 
 impl RoomError {
@@ -370,11 +496,12 @@ impl RoomError {
             Self::Unavailable => "CREW_ROOMS_UNAVAILABLE",
             Self::Crew(error) => error.code(),
             Self::Invalid(_) => "VALIDATION_ERROR",
-            Self::TurnNotFound => "not_found",
+            Self::TurnNotFound | Self::MessageNotFound => "not_found",
+            Self::FileNotFound => "CREW_FILE_NOT_FOUND",
             Self::NeedsMention => "CREW_GROUP_NEEDS_MENTION",
             Self::Archived => "CREW_GROUP_ARCHIVED",
             Self::TurnState(_) => "CREW_TURN_STATE",
-            Self::Store(_) => "CREW_WRITE_FAILED",
+            Self::Store(_) | Self::Disk(_) => "CREW_WRITE_FAILED",
         }
     }
 }
@@ -388,10 +515,13 @@ impl std::fmt::Display for RoomError {
             Self::Crew(error) => write!(f, "{error}"),
             Self::Invalid(message) => f.write_str(message),
             Self::TurnNotFound => f.write_str("turn not found"),
+            Self::MessageNotFound => f.write_str("message not found"),
+            Self::FileNotFound => f.write_str("a file of this message is not here; send it again"),
             Self::NeedsMention => f.write_str("nobody leads this group; mention who should answer"),
             Self::Archived => f.write_str("the group is archived"),
             Self::TurnState(message) => f.write_str(message),
             Self::Store(_) => f.write_str("the group's conversation could not be read or saved"),
+            Self::Disk(_) => f.write_str("the file could not be saved on this host"),
         }
     }
 }

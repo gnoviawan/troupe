@@ -3,8 +3,10 @@
 //! changes of a turn's state that may happen once.
 
 use super::*;
+use crate::crew::rooms::model::Waiting;
 
 const GROUP: &str = "launch";
+const CHAT: &str = "a-chat";
 
 fn store() -> (RoomStore, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
@@ -34,7 +36,7 @@ fn post(store: &RoomStore, text: &str, members: &[&str], at: i64) -> Vec<String>
 /// Takes the queued turn `id` and gives it to the member's chat.
 fn run(store: &RoomStore, id: &str) -> Turn {
     let turn = store.claim(id, 5).unwrap().unwrap();
-    store.accepted(id, "a-chat").unwrap().unwrap();
+    store.accepted(id, CHAT).unwrap().unwrap();
     turn
 }
 
@@ -42,8 +44,9 @@ fn finish(store: &RoomStore, id: &str, end: End) -> Option<Turn> {
     store.finish(id, TurnState::Running, end, 9).unwrap()
 }
 
-fn texts(posted: &[Posted]) -> Vec<&str> {
-    posted.iter().map(|posted| posted.text.as_str()).collect()
+fn texts(missed: &Missed) -> Vec<&str> {
+    let posted = missed.posted.iter();
+    posted.map(|posted| posted.text.as_str()).collect()
 }
 
 #[test]
@@ -120,6 +123,36 @@ fn a_command_sent_again_after_a_reopen_stores_nothing_new() {
 }
 
 #[test]
+fn a_taken_turn_has_not_begun_until_there_is_a_place_for_its_agent() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana"], 1);
+    let id = &ids[1];
+    assert!(store.begin(id, 2).unwrap().is_none(), "still queued");
+    let taken = store.take(id, 3).unwrap().unwrap();
+    assert_eq!((taken.state, taken.started_at), (TurnState::Running, None));
+    let begun = store.begin(id, 4).unwrap().unwrap();
+    assert_eq!(begun.started_at, Some(4));
+    store.requeue(id, Waiting::Busy, 5).unwrap().unwrap();
+    let again = store.take(id, 6).unwrap().unwrap();
+    assert_eq!(again.started_at, None);
+}
+
+#[test]
+fn a_turn_that_began_a_new_chat_says_so_unless_it_fails() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana", "ben"], 1);
+    for id in &ids[1..] {
+        run(&store, id);
+        let told = store.began_new_chat(id).unwrap().unwrap();
+        assert_eq!(told.reason.as_deref(), Some(NEW_CHAT));
+    }
+    let done = finish(&store, &ids[1], End::Done(Some("Here".to_string()))).unwrap();
+    assert_eq!(done.reason.as_deref(), Some(NEW_CHAT));
+    let failed = finish(&store, &ids[2], End::Failed("turn_failed")).unwrap();
+    assert_eq!(failed.reason.as_deref(), Some("turn_failed"));
+}
+
+#[test]
 fn a_turn_is_taken_once_and_ends_once() {
     let (store, _dir) = store();
     let ids = post(&store, "Go", &["ana"], 1);
@@ -155,53 +188,129 @@ fn a_long_reply_is_cut_at_a_character() {
 }
 
 #[test]
-fn a_persons_turns_come_before_the_hosts() {
-    let (store, _dir) = store();
-    let from_host = NewTurn {
-        cause: Cause::Handoff,
-        ..NewTurn::on_message(GROUP, "a-request", target("ana"))
-    };
-    let host = store.queue(&from_host, 1).unwrap();
-    let first = post(&store, "First", &["ana"], 2).remove(1);
-    let second = post(&store, "Second", &["ana"], 3).remove(1);
-    let order: Vec<String> = store
-        .queued()
-        .unwrap()
-        .into_iter()
-        .map(|turn| turn.id)
-        .collect();
-    assert_eq!(order, [first, second, host.id]);
-}
-
-#[test]
 fn a_member_reads_what_it_missed_since_its_last_turn() {
     let (store, _dir) = store();
     post(&store, "Hello all", &[], 1);
     let ana = post(&store, "Ana, draft it", &["ana"], 2).remove(1);
     let turn = run(&store, &ana);
-    assert_eq!(texts(&store.recent(&turn, 20).unwrap()), ["Hello all"]);
+    assert_eq!(
+        texts(&store.recent(&turn, CHAT, 20).unwrap()),
+        ["Hello all"]
+    );
     finish(&store, &ana, End::Done(Some("Here it is".to_string())));
 
     let ben = post(&store, "Ben, check it", &["ben"], 3).remove(1);
     let turn = run(&store, &ben);
-    let missed = store.recent(&turn, 20).unwrap();
+    let missed = store.recent(&turn, CHAT, 20).unwrap();
     assert_eq!(texts(&missed), ["Hello all", "Ana, draft it", "Here it is"]);
-    assert_eq!(missed[0].member, None);
-    assert_eq!(missed[2].member.as_ref().unwrap().name, "ANA");
-    assert_eq!(texts(&store.recent(&turn, 1).unwrap()), ["Here it is"]);
+    assert_eq!(missed.total, 3);
+    assert_eq!(missed.posted[0].member, None);
+    assert_eq!(missed.posted[2].member.as_ref().unwrap().name, "ANA");
+    let newest = store.recent(&turn, CHAT, 1).unwrap();
+    assert_eq!(texts(&newest), ["Here it is"]);
+    assert_eq!(newest.total, 3, "it knows that two are left out");
     finish(&store, &ben, End::Done(Some("Looks good".to_string())));
 
     let ana = post(&store, "Ana, send it", &["ana"], 4).remove(1);
     let later = post(&store, "Then rest", &["ana"], 5).remove(1);
     let turn = run(&store, &ana);
     assert_eq!(
-        texts(&store.recent(&turn, 20).unwrap()),
+        texts(&store.recent(&turn, CHAT, 20).unwrap()),
         ["Ben, check it", "Looks good"],
         "not its own reply, nor a message it answers next"
     );
     finish(&store, &ana, End::Stopped);
     let turn = run(&store, &later);
-    assert!(store.recent(&turn, 20).unwrap().is_empty());
+    assert_eq!(store.recent(&turn, CHAT, 20).unwrap(), Missed::default());
+}
+
+/// The member did all of it, but in a chat that this one took the place of.
+#[test]
+fn a_new_chat_gets_what_its_member_had_and_said_in_the_old_one() {
+    let (store, _dir) = store();
+    let first = post(&store, "Draft it", &["ana", "ben"], 1);
+    run(&store, &first[1]);
+    run(&store, &first[2]);
+    finish(&store, &first[2], End::Done(Some("Looks good".to_string())));
+    finish(&store, &first[1], End::Done(Some("Here it is".to_string())));
+    let again = post(&store, "Send it", &["ana"], 2).remove(1);
+    let turn = run(&store, &again);
+    let missed = store.recent(&turn, CHAT, 20).unwrap();
+    assert_eq!(texts(&missed), ["Looks good"]);
+
+    let missed = store.recent(&turn, "new-chat", 20).unwrap();
+    assert_eq!(texts(&missed), ["Draft it", "Looks good", "Here it is"]);
+    assert_eq!(missed.total, 3);
+    let own: Vec<bool> = missed.posted.iter().map(|posted| posted.is_own).collect();
+    assert_eq!(own, [false, false, true]);
+
+    let once_more = store.turn(&first[1]).unwrap().unwrap();
+    let once_more = NewTurn::again(&once_more, target("ana"), None);
+    let once_more = run(&store, &store.queue(&once_more, 4).unwrap().id);
+    let answer = |chat| store.also_asked(&once_more, chat).unwrap()[0].answer;
+    assert_eq!(answer(CHAT), Some(Read::Before));
+    assert_eq!(answer("new-chat"), Some(Read::NotYet));
+}
+
+/// Turns queue, so an answer may be there when the next member starts.
+#[test]
+fn who_else_was_asked_is_worked_out_when_a_turn_starts() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana", "ben", "cleo"], 1);
+    let asked = |turn: &Turn| -> Vec<(String, Option<Read>)> {
+        let asked = store.also_asked(turn, CHAT).unwrap();
+        asked.into_iter().map(|a| (a.name, a.answer)).collect()
+    };
+    let named = |name: &str, answer| (name.to_string(), answer);
+    let ana = run(&store, &ids[1]);
+    assert_eq!(asked(&ana), [named("BEN", None), named("CLEO", None)]);
+
+    let ben = run(&store, &ids[2]);
+    finish(&store, &ids[1], End::Done(Some("Here".to_string())));
+    assert_eq!(
+        asked(&ben),
+        [named("ANA", None), named("CLEO", None)],
+        "it came after ben started"
+    );
+    let cleo = run(&store, &ids[3]);
+    let ana_answered = named("ANA", Some(Read::NotYet));
+    assert_eq!(asked(&cleo), [ana_answered.clone(), named("BEN", None)]);
+    assert_eq!(store.also_asked(&cleo, CHAT).unwrap()[0].turn, ids[1]);
+
+    finish(&store, &ids[2], End::Failed("turn_failed"));
+    finish(&store, &ids[3], End::Failed("turn_failed"));
+    let again = NewTurn::again(&cleo, target("cleo"), None);
+    let again = store.queue(&again, 3).unwrap();
+    let again = run(&store, &again.id);
+    assert_eq!(
+        asked(&again),
+        [named("ANA", Some(Read::Before))],
+        "read in the first try, and ben never answered"
+    );
+}
+
+#[test]
+fn a_try_is_known_by_the_chat_that_took_it() {
+    let (store, _dir) = store();
+    let first = post(&store, "Go", &["ana"], 1).remove(1);
+    let first = store.claim(&first, 2).unwrap().unwrap();
+    assert_eq!(store.tried_in(&first).unwrap(), None);
+    finish(&store, &first.id, End::Failed("turn_failed"));
+    let retry = |tried: &Turn| {
+        let again = NewTurn::again(tried, target("ana"), None);
+        store.queue(&again, 3).unwrap()
+    };
+    let second = retry(&first);
+    assert_eq!(store.tried_in(&second).unwrap(), None, "no chat took it");
+    run(&store, &second.id);
+    finish(&store, &second.id, End::Failed("turn_failed"));
+    let third = retry(&second);
+    assert_eq!(store.tried_in(&third).unwrap().as_deref(), Some("a-chat"));
+    store
+        .finish(&third.id, TurnState::Queued, End::Failed("turn_failed"), 4)
+        .unwrap();
+    let fourth = retry(&third);
+    assert_eq!(store.tried_in(&fourth).unwrap().as_deref(), Some("a-chat"));
 }
 
 #[test]

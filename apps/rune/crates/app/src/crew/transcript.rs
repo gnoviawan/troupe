@@ -1,30 +1,62 @@
-//! Crew's reading view. Tool detail is opt-in; a pending approval sits where it was asked
-//! (mockup 14), and questions stay in the shared chat dock. Never expose raw transport errors as conversation text.
+//! Crew's reading view, for every chat of a teammate that Crew shows. Tool detail is opt-in; a
+//! pending approval sits where it was asked (mockup 14), and a question is the last row. Work that
+//! the person only reads shows every step. Never expose raw transport errors as conversation text.
+use super::code_chat::teller;
+use super::doing::{self, Doing};
+use super::group_runs;
+use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
+use super::talk_seen::Marks;
 use crate::State;
-use model::acp::types::Role;
+use model::acp::types::{Object, Role};
+use model::crew::CrewMemberView;
 use model::crew_posts::{self, Kind, Post};
 use rune::{El, col, el, icon, row, text};
+use std::collections::BTreeMap;
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
-use ui::type_::sans;
+use ui::chat::attachments::Stands;
+use ui::chat::picture::Pictures;
+use ui::{Button, ButtonSize, ButtonVariant};
+
+/// The face beside what a teammate said.
+pub(super) const FACE: f32 = 32.0;
+/// Where the words of an answer begin: beside its face.
+const WORDS: f32 = FACE + 12.0;
+
+/// How near the top of a talk its older messages are read.
+const NEAR_TOP: f32 = 240.0;
+/// How many of them at once.
+const OLDER: usize = 100;
+
+/// The column of all rows of a talk, in its scroller.
+pub(super) fn rows_key(session: &str) -> String {
+    format!("crew-chat-rows-{session}")
+}
 
 pub fn view(
     s: &State,
     t: &'static Tokens,
-    member: &model::crew::CrewMemberView,
+    member: &CrewMemberView,
     session: &str,
     phone: bool,
 ) -> El {
-    let hooks = crate::chat_view::hooks(s, Some(session));
+    let look = Look { t, phone };
+    // Work that is only to read is opened to see how it went, so nothing of it is left out.
+    let read = s.crew.only_to_read(session);
+    let all = read || s.crew.detailed;
+    let hooks = super::group_transcript::hooks(s, t, session, look.prose());
+    let crew: Vec<&CrewMemberView> = s.crew.members.iter().collect();
     // A growth stack, as the Code transcript is: each row's place follows the drawn height of the
     // rows above. In a plain column a streamed line draws at once while the rows below still
     // glide to their new place, so they cover it.
     let mut content = col()
+        .key(rows_key(session))
         .w_full()
-        .max_w(680.0)
-        .gap(20.0)
-        .py(28.0)
+        .max_w(COLUMN)
+        .gap(look.gap())
+        .pt(if phone { 14.0 } else { 24.0 })
+        .pb(24.0)
         .growth(rune::GrowthSpec::default());
     let messages = s
         .session
@@ -42,12 +74,29 @@ pub fn view(
         .map_or(&[][..], Vec::as_slice);
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
-    let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, phone);
+    let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, session, phone);
+    let mut told = super::remembered::Told::of(s, look, session, messages);
     let mut hired = false;
     let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
     let mut item = super::approval_card::chat_item(s, t, session, phone);
-    let waiting = item.as_ref().is_some_and(|i| i.asked.is_some());
+    let mut asks = item.as_ref().map_or_else(String::new, |i| i.shape.clone());
+    // How many messages and steps stand over the card.
+    let mut over = (0, 0);
+    // Whether the last row drawn is the member's own, so that a card under it needs no face.
+    let mut theirs = false;
+    // What was said in a group is in the group: here one line opens it. Detailed shows all of it.
+    let runs = if all { BTreeMap::new() } else { group_runs::runs(handed.posts, &shown) };
+    // The last message of the run that is left out.
+    let mut folded: Option<usize> = None;
+    let mut marks = Marks::of(s, look, session);
+    let busy = s.session.chat.acp.sessions.get(session).is_some_and(model::acp::types::Session::turn_busy);
+    let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
+    // What stands under the last message: what it handed off, what goes on, and what was noted.
+    let mut under_last = None;
     for (n, message) in shown.iter().enumerate() {
+        // The steps and the hand-offs before this message are the run's too.
+        let after_run = folded.is_some();
+        folded = folded.filter(|last| n <= *last);
         let mut steps = Vec::new();
         while let Some(tool) = tools.get(next_tool) {
             if tool_at(tool) > message.timestamp {
@@ -56,25 +105,56 @@ pub fn view(
             steps.push(tool);
             next_tool += 1;
         }
-        let due = item.take_if(|i| i.at < message.timestamp);
-        content = content.children(with_item(s, t, member, phone, tool_steps(s, t, session, &steps), due));
-        content = content.children(match message.role {
-            Role::User => handed.next(crew_posts::turn_id(&message.id)),
-            _ => handed.before(message.timestamp),
-        });
-        let mut words = message
-            .blocks
-            .iter()
-            .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n");
+        if after_run {
+            steps.clear();
+        }
+        // Steps stand with the words that came after them. Those before the person's next message,
+        // or before a card, have no such words.
+        let card = item.take_if(|i| i.at < message.timestamp);
+        let alone = match &card {
+            _ if message.role == Role::User => steps.len(),
+            Some(card) => steps.partition_point(|tool| tool_at(tool) <= card.at),
+            None => 0,
+        };
+        let with = steps.split_off(alone);
+        if let Some(first) = steps.first() {
+            content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &steps));
+        }
+        if card.is_some() {
+            over = (n, next_tool - with.len());
+        }
+        content = content.children(card.map(|i| asked(s, look, member, session, i, true)));
+        theirs = message.role != Role::User && folded.is_none();
+        let mut handed_off = None;
+        match message.role {
+            Role::User if after_run => handed.skip(crew_posts::turn_id(&message.id)),
+            Role::User => content = content.children(handed.next(crew_posts::turn_id(&message.id))),
+            _ => handed_off = handed.before(message.timestamp),
+        }
+        if message.role == Role::User {
+            content = content.children(told.next(message, !after_run));
+        }
+        if folded.is_none() {
+            let from = with.first().map_or(message.timestamp, |first| tool_at(first));
+            content = content.children(marks.before(from, theirs.then_some(message.timestamp)));
+        }
+        if let Some(run) = runs.get(&n) {
+            folded = Some(run.last);
+            content = content.child(group_runs::line(look, &message.id, run));
+        }
+        if folded.is_some() {
+            continue;
+        }
+        // Under the message it came with, so over the answer.
+        let knows = super::knows::line(s, look, member, message).map(|line| line.pl(if phone { 0.0 } else { FACE + 12.0 }));
+        let mut words = group_runs::words(message);
         if message.role == Role::User
             && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
         {
             let name = ui::chat::subagent_update::label(update.items.len());
             let body = ui::chat::subagent_update::plain(&update.items);
             let post = Post { kind: Kind::SubAgents, name: &name, body: &body };
-            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
+            content = content.child(post_marker(s, look, &post, &message.id, &clock(message.timestamp), all)).children(knows);
             continue;
         }
         if message.role == Role::User
@@ -82,12 +162,13 @@ pub fn view(
         {
             let time = clock(message.timestamp);
             let Some(marker) = handed.marker(&post, &message.id, &time) else {
-                content = content.child(post_marker(s, t, &post, &message.id, &time, phone));
+                content = content.child(post_marker(s, look, &post, &message.id, &time, all)).children(knows);
                 continue;
             };
             content = content.child(marker);
             // What a person wrote in a group is their message here too.
             if post.kind != Kind::Group || post.hand_off(|_| true).is_some() || post.body.is_empty() {
+                content = content.children(knows);
                 continue;
             }
             words = post.body.to_owned();
@@ -99,15 +180,16 @@ pub fn view(
             // A Retry puts the marker on record again, but they were hired once.
             if !std::mem::replace(&mut hired, true) {
                 let words = hired_words(message.timestamp);
-                let marker = marker_row(t, &i::USER_PLUS, words, false, phone);
+                let marker = marker_row(look, &i::USER_PLUS, words, false);
                 content = content.child(marker.key(format!("crew-hired-marker-{}", message.id)));
             }
             continue;
         }
+        let linked = model::crew_mentions::linked(&words, &crew);
         let prose = ui::markdown::prose(
             t,
             &format!("md-{}", message.id),
-            &words,
+            &linked,
             message.streaming,
             &hooks.for_message(&message.id),
         );
@@ -116,66 +198,98 @@ pub fn view(
             t,
             &format!("media-{}", message.id),
             &items,
-            Some(&hooks.images),
-            hooks.chat_media.as_ref().map(|m| &m.open),
-            hooks.chat_media.as_ref().and_then(|m| m.clips.as_ref()),
+            Pictures::of(&hooks, phone),
+            if message.role == Role::User { Stands::Own } else { Stands::Reply },
         );
-        let mut prose = col().w_full().child(prose).children(media);
-        // Simple reads like a conversation; Copy rows are a Detailed tool.
-        if let Some(copy) = hooks.on_copy.clone().filter(|_| s.crew.detailed) {
-            let copied = words.clone();
-            let key = format!("copy:message:{session}:{}", message.id);
-            prose = prose.child(
-                ui::Button::new("Copy")
-                    .variant(ui::ButtonVariant::Ghost)
-                    .build(t)
-                    .min_h(if phone { 44.0 } else { 28.0 })
-                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
-                        copy(s, &key, copied.clone(), tx)
-                    }),
-            );
-        }
         let key = format!("crew-message-{}", message.id);
+        let own = Said { session, id: &message.id, words: &words };
+        let can_copy = !message.streaming && !words.trim().is_empty();
+        let copy = (can_copy && !phone).then(|| talk::copy(s, look, own));
         if message.role == Role::User {
-            content = content.child(
-                row().key(key).w_full().justify_end().child(
-                    col()
-                        .max_w(if phone { 300.0 } else { 540.0 })
-                        .px(14.0)
-                        .py(10.0)
-                        .radius(18.0)
-                        .fill(t.colors.muted)
-                        .child(prose),
-                ),
-            );
-        } else {
-            // An approval that comes next is part of this message (mockup 14).
-            let next = shown.get(n + 1).map(|m| m.timestamp);
-            let steps_follow = tools.get(next_tool).is_some_and(|tool| next.is_none_or(|at| tool_at(tool) <= at));
-            let due = item.take_if(|i| !steps_follow && next.is_none_or(|at| i.at < at));
-            let prose = prose.children(due.map(|i| col().w_full().pt(6.0).child(i.el)));
-            content = content.child(said(s, t, member, message.timestamp, phone, prose).key(key));
+            let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
+            let written = talk::written(look, COLUMN, media, copy, body);
+            content = content.child(talk::held(look, written.key(key), own, false)).children(knows);
+            continue;
+        }
+        let took = with.first().map(|first| (message.timestamp - tool_at(first)) as i64);
+        // A phone has no pointer to find Copy with, so an answer with nothing under it shows it.
+        let mut under = None;
+        if n + 1 == shown.len() {
+            let after = under_last.insert([handed.next(None), handed.rest(), told.last()]);
+            let ends = item.is_none() && next_tool == tools.len() && !question && after.iter().all(Option::is_none);
+            under = (phone && can_copy && !busy && ends).then(|| talk::copy(s, look, own));
+        }
+        let prose = col().w_full().child(prose).children(media);
+        let words = talk::held(look, prose.key(key), own, true);
+        let parts = tool_steps(s, look, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
+        // The steps are here before the words: the row keeps its name when they come.
+        let id = with.first().map_or(message.id.as_str(), |first| ui::chat::timeline::tool_id(first));
+        content = content.child(said(s, look, member, session, message.timestamp, copy, parts.collect()).key(format!("crew-said-{id}")));
+    }
+    let now_in = folded.and_then(|_| runs.values().next_back()).map(|run| run.group.name.as_str());
+    let mut later = Vec::new();
+    if now_in.is_some() {
+        handed.skip(None);
+    }
+    let [handed_off, goes_on, noted] = under_last.unwrap_or_else(|| {
+        let next = if now_in.is_none() { handed.next(None) } else { None };
+        [next, handed.rest(), if now_in.is_none() { told.last() } else { None }]
+    });
+    if now_in.is_none() {
+        let mut steps: Vec<&Object> = tools[next_tool..].iter().collect();
+        // What they did since the answer goes under it.
+        let since = item.as_ref().map_or(steps.len(), |i| steps.partition_point(|tool| tool_at(tool) <= i.at));
+        later = steps.split_off(since);
+        if let Some(first) = steps.first() {
+            content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &steps));
+            theirs = true;
         }
     }
-    let steps = tool_steps(s, t, session, &tools[next_tool..].iter().collect::<Vec<_>>());
-    content = content.children(with_item(s, t, member, phone, steps, item));
-    content = content.children(handed.next(None)).children(handed.rest());
-    let busy = s.session
-        .chat
-        .acp
-        .sessions
-        .get(session)
-        .is_some_and(model::acp::types::Session::turn_busy);
-    let asked = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session);
+    content = content.children(handed_off).children(goes_on);
+    if item.is_some() {
+        asks.push_str(if theirs { " under their words" } else { " under their name" });
+        over = (shown.len(), tools.len() - later.len());
+    }
+    // The waiting card is the last row there is, and the one with an answer on its way until the
+    // teammate goes on.
+    let waiting = later.is_empty() && item.as_ref().is_some_and(|i| i.asked.is_some());
+    content = content.children(item.map(|i| asked(s, look, member, session, i, theirs)));
+    if let Some(first) = later.first() {
+        content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &later));
+        theirs = true;
+    }
+    content = content.children(noted);
     // Nothing is being worked on while the card or a question waits for the user.
-    if busy && !waiting && !asked {
-        content = content.child(working(s, t, member, session, phone));
+    if busy && !waiting && !question {
+        content = content.child(working(s, look, member, session, now_in, theirs));
     }
-    if messages.is_empty() && !busy && !waiting {
-        content = content.child(super::intro::empty_chat(s, t, member, phone));
+    // Nobody says hello in a chat that is not the teammate's own.
+    if messages.is_empty() && !busy && !waiting && !question && s.crew_home_member(session).is_none() {
+        let words = text("Nothing here yet.").key("crew-chat-empty").font(look.body(400.0)).color(t.colors.muted_foreground);
+        return talk::nothing_yet("crew-chat-nothing-yet", teller(s, t, member, session, 48.0).0, [words]);
     }
-    let id = session.to_owned();
-    let list = col()
+    if messages.is_empty() && !busy && !waiting && !question {
+        let id = session.to_owned();
+        let ideas = talk::ideas(look, [member], |idea, _| {
+            let id = id.clone();
+            move |s: &mut State, tx: &mut rune::Tx| {
+                let typed = s.draft_mut(&crate::composer::Host::Chat(id.clone())).edit.text.trim();
+                // What somebody typed themselves stays.
+                if typed.is_empty() || model::crew_intro::is_idea(typed) {
+                    s.seed_composer(&id, idea.words, tx);
+                }
+            }
+        });
+        let hello = super::intro::empty_chat(s, t, member, phone).items_center();
+        let face = super::member_view::avatar_on_page(s, member, 48.0, ui::crew_face::Motion::Still);
+        return talk::nothing_yet("crew-chat-nothing-yet", face, [hello].into_iter().chain(ideas));
+    }
+    // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
+    // It stays so while the card waits: it is pressed where it is drawn.
+    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}"));
+    let content = if swapped || s.chat_card_waits(session) { content.instant_changes() } else { content };
+    let (id, top) = (session.to_owned(), session.to_owned());
+    let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))
         .w_full()
         .h_full()
@@ -183,51 +297,91 @@ pub fn view(
         .items_center()
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
-        .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
-        .child(content)
+        // What is read stays put when something above it grows or arrives.
+        .scroll_anchor()
+        .on_at_bottom_if(move |s: &mut State, at_end| s.talk_at_end(&id, at_end))
+        .on_near_top_if(NEAR_TOP, move |s: &mut State, near| s.talk_near_top(&top, near))
+        .child(super::question::after(s, t, member, session, phone, content))
         .thin_bar(t);
-    // The waiting card is the last thing here: scrolled up from it, the way back shows.
-    let jump = (waiting && s.session.chat.reader.is_away(session))
-        .then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, 1));
-    el().key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(jump)
+    // Scrolled up, the way back shows. It is marked while a card or a question waits there.
+    let waits = usize::from(waiting || question);
+    let jump = s.session.chat.reader.is_away(session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, waits));
+    // Older messages that are read or did not come. That there are no more needs no word.
+    let older = ui::chat::older_status::older_banner_kind(&s.session.chat.acp, session, false)
+        .map(|kind| ui::chat::older_status::banner(t, kind, session, crate::chat_view::lenses().step));
+    el().key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(older).children(jump)
 }
 
-/// Something the member said: face, name, time, then `body`.
-fn said(s: &State, t: &'static Tokens, member: &model::crew::CrewMemberView, at: f64, phone: bool, body: El) -> El {
-    let size = if phone { 15.0 } else { 12.0 };
-    let header = row()
-        .items_center()
-        .gap(6.0)
-        .child(text(member.name.clone()).font(sans(size, 500.0, 20.0)).color(t.colors.foreground))
-        .child(text(clock(at)).font(sans(size, 400.0, 20.0)).color(t.colors.muted_foreground));
-    row()
-        .w_full()
-        .gap(12.0)
-        .items_start()
-        .child(super::member_view::avatar(s, member, 32.0, ui::crew_face::Motion::Still))
-        .child(col().grow(1.0).min_w(0.0).gap(4.0).child(header).child(body))
+impl State {
+    /// The top of a talk came near, or is far again. A page can be shorter than the window, so more
+    /// of them are read as long as it stays near (`crew_talk_tick`).
+    pub(super) fn talk_near_top(&mut self, session: &str, near: bool) -> bool {
+        let talk = &mut self.crew_ui.talk;
+        talk.near_top = near.then(|| session.to_owned());
+        talk.older_than = None;
+        near && self.read_older_in(session)
+    }
+
+    /// The end of a talk came into view, or left it. Back at the end, what was read back is let go,
+    /// as in Code. A talk whose top is in view as well would read it and let it go in turn.
+    pub(super) fn talk_at_end(&mut self, session: &str, at_end: bool) -> bool {
+        let changed = self.session.chat.reader.set_at_end(session, at_end);
+        if changed && at_end && self.crew_ui.talk.near_top.as_deref() != Some(session) {
+            self.acp_step(model::acp::Event::ClearSessionBackfill(session.to_owned()));
+        }
+        changed
+    }
+
+    /// Asks for the messages before the ones that are here. A page that did not come waits for the
+    /// person, who has Try again over the talk.
+    pub(super) fn read_older_in(&mut self, session: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        if !acp.history_cut(session) || acp.loading_older(session) || acp.older_failed(session) {
+            return false;
+        }
+        let first = acp.messages.get(session).and_then(|messages| messages.first()).map(|message| message.id.clone());
+        if first.is_none() || first == self.crew_ui.talk.older_than {
+            return false;
+        }
+        self.crew_ui.talk.older_than = first;
+        self.acp_step(model::acp::Event::LoadOlderMessages(session.to_owned(), OLDER));
+        true
+    }
 }
 
-/// The steps before a message, with an approval that belongs after them. An approval with
-/// nothing above it to belong to gets its own message header.
-fn with_item(
+/// Something the member did and said: face, name, time, then `parts`.
+fn said(s: &State, look: Look, member: &CrewMemberView, session: &str, at: f64, copy: Option<El>, parts: Vec<El>) -> El {
+    let (face, name) = teller(s, look.t, member, session, FACE);
+    talk::said(look, face, NameLine { name, time: clock(at), so_far: None, after: None, copy }, parts)
+}
+
+/// Steps that no words came after yet.
+fn steps_alone(s: &State, look: Look, member: &CrewMemberView, session: &str, steps: &[&Object]) -> El {
+    let (id, at) = steps.first().map_or(("none", 0.0), |first| (ui::chat::timeline::tool_id(first), tool_at(first)));
+    let parts = tool_steps(s, look, session, steps, None).into_iter().collect();
+    said(s, look, member, session, at, None, parts).key(format!("crew-said-{id}"))
+}
+
+/// An approval's row, the same one before and after the answer. It is never a part of a message or
+/// of the steps: a card that went from one to the other was on screen twice while the first left. A
+/// card with nothing of the member's above it has their face over it.
+fn asked(
     s: &State,
-    t: &'static Tokens,
-    member: &model::crew::CrewMemberView,
-    phone: bool,
-    steps: Option<El>,
-    item: Option<super::approval_card::ChatItem>,
-) -> Option<El> {
-    let Some(item) = item else { return steps };
-    Some(match (steps, item.asked) {
-        (Some(steps), _) => steps.child(col().w_full().pt(6.0).child(item.el)),
-        (None, Some(asked)) => said(s, t, member, asked, phone, item.el).key("crew-chat-item"),
-        (None, None) => col().key("crew-chat-item").w_full().pl(44.0).child(item.el),
-    })
+    look: Look,
+    member: &CrewMemberView,
+    session: &str,
+    item: super::approval_card::ChatItem,
+    theirs: bool,
+) -> El {
+    let row = match item.asked.filter(|_| !theirs) {
+        Some(at) => said(s, look, member, session, at, None, vec![item.el]),
+        None => col().w_full().pl(44.0).child(item.el),
+    };
+    row.key(format!("crew-approval-place-{}", item.id))
 }
 
 /// A tool call's host timestamp.
-fn tool_at(tool: &model::acp::types::Object) -> f64 {
+fn tool_at(tool: &Object) -> f64 {
     tool.get("timestamp").and_then(serde_json::Value::as_f64).unwrap_or(0.0)
 }
 
@@ -260,26 +414,28 @@ pub(crate) fn hired_words(at: f64) -> String {
 }
 
 /// A work row that stands in for a message nobody typed. `whole` breaks its words over lines.
-fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, whole: bool, phone: bool) -> El {
-    let words = text(words)
-        .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
-        .color(t.colors.muted_foreground)
-        .shrink()
-        .min_w(0.0);
+pub(super) fn marker_row(look: Look, glyph: &'static rune::Icon, words: String, whole: bool) -> El {
+    let c = &look.t.colors;
+    let words = text(words).font(look.small(400.0)).color(c.muted_foreground).shrink().min_w(0.0);
     let words = if whole { words.wrap_anywhere() } else { words.single_line().truncate() };
     row()
         .w_full()
         .min_h(20.0)
         .gap(6.0)
         .items_center()
-        .child(icon(glyph, 14.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
         .child(words)
 }
 
+/// The time of a marker, after its words. A long name gives way to it.
+pub(super) fn marker_time(look: Look, time: &str) -> El {
+    text(format!("· {time}")).font(look.small(400.0)).color(look.t.colors.muted_foreground).single_line().shrink_by(0.0)
+}
+
 /// The start of a turn the host began, such as a routine's run or a hand-off: a work row in place
-/// of the message it posted. Detailed shows what it asked under it. An idea shows that in either
-/// reading, unless its title says it all: the person started it, perhaps in their own words.
-fn post_marker(s: &State, t: &'static Tokens, post: &Post<'_>, id: &str, time: &str, phone: bool) -> El {
+/// of the message it posted. What it asked stands under it where `all` is shown. An idea shows that
+/// always, unless its title says it all: the person started it, perhaps in their own words.
+fn post_marker(s: &State, look: Look, post: &Post<'_>, id: &str, time: &str, all: bool) -> El {
     let slug = match post.kind {
         Kind::Routine => "routine",
         Kind::Group => "group",
@@ -288,175 +444,131 @@ fn post_marker(s: &State, t: &'static Tokens, post: &Post<'_>, id: &str, time: &
         Kind::Notice => "notice",
         Kind::SubAgents => "sub-agent",
     };
-    let idea = post.kind == Kind::Idea;
-    // The detailed view names the kind of turn too (mockup 13).
-    let lead = post.kind.word().filter(|_| s.crew.detailed || idea).map(|word| format!("{word} · ")).unwrap_or_default();
-    let words = format!("{lead}{} · {time}", post.name);
-    let mut out = col()
-        .key(format!("crew-{slug}-marker-{id}"))
-        .w_full()
-        .gap(4.0)
-        .child(marker_row(t, ui::chat::crew_post::glyph(post), words, idea, phone));
-    let body = if idea { post.body != post.name } else { s.crew.detailed };
-    if body && !post.body.is_empty() {
-        out = out.child(post_body(t, format!("crew-{slug}-marker-body-{id}"), post.body, phone));
+    let (idea, routine) = (post.kind == Kind::Idea, post.kind == Kind::Routine);
+    // The detailed view names the kind of turn too (mockup 13). The sign of a routine is that word.
+    let lead = post.kind.word().filter(|_| !routine && (s.crew.detailed || idea)).map(|word| format!("{word} · ")).unwrap_or_default();
+    let words = format!("{lead}{}", post.name);
+    let glyph = ui::chat::crew_post::glyph(post);
+    let marker = if idea {
+        marker_row(look, glyph, format!("{words} · {time}"), true)
+    } else {
+        marker_row(look, glyph, words, false).child(marker_time(look, time))
+    };
+    let marker = if routine { marker.role("group").label(format!("Started by the routine “{}” · {time}", post.name)) } else { marker };
+    let out = col().key(format!("crew-{slug}-marker-{id}")).w_full().gap(4.0).child(marker);
+    let body = format!("crew-{slug}-marker-body-{id}");
+    if routine {
+        return out.children(all.then(|| instructions(s, look, post, id, &body)).flatten());
     }
-    out
+    let shows = if idea { post.body != post.name } else { all };
+    out.children((shows && !post.body.is_empty()).then(|| post_body(look.t, body, post.body, look.phone)))
 }
 
-/// The words under a work row that stands for a post.
-pub(super) fn post_body(t: &Tokens, key: String, words: &str, phone: bool) -> El {
-    text(words.to_owned())
-        .key(key)
-        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-        .color(t.colors.foreground)
-        .wrap_anywhere()
-        .pl(20.0)
-}
-
-/// The design's typing row: who is working, under the last message.
-fn working(
-    s: &State,
-    t: &'static Tokens,
-    member: &model::crew::CrewMemberView,
-    session: &str,
-    phone: bool,
-) -> El {
-    let words = format!("{} is working…", member.name);
-    row()
-        .key(format!("crew-working-{session}"))
-        .role("status")
-        .label(words.clone())
-        .w_full()
-        .gap(12.0)
-        .items_center()
-        .child(super::member_view::avatar(
-            s,
-            member,
-            32.0,
-            ui::crew_face::Motion::Ambient,
-        ))
-        .child(
-            ui::Spinner::new()
-                .size(14.0)
-                .decorative()
-                .build(t.colors.muted_foreground, false),
-        )
-        .child(
-            text(words)
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(t.colors.muted_foreground),
-        )
-}
-
-fn steps_count(steps: usize) -> String {
-    format!("{steps} {}", if steps == 1 { "step" } else { "steps" })
-}
-
-fn tool_steps(
-    s: &State,
-    t: &'static Tokens,
-    session: &str,
-    tools: &[&model::acp::types::Object],
-) -> Option<El> {
-    let first = tools.first()?;
-    let key = format!(
-        "crew-steps-{session}-{}",
-        ui::chat::timeline::tool_id(first)
-    );
-    let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key);
-    let count = steps_count(tools.len());
-    let mut list = col().key(format!("crew-work-{key}")).w_full().pl(44.0).gap(4.0);
-    if !s.crew.detailed {
-        list = list.child(
-            row()
-                .key(key.clone())
-                .role("button")
-                .label(format!("What I did, {count}"))
-                .expanded(open)
-                .focusable(true)
-                .min_h(32.0)
-                .gap(6.0)
-                .items_center()
-                .radius(6.0)
-                .hover(t.colors.row_hover)
-                .child(
-                    icon(
-                        if open {
-                            &i::CHEVRON_DOWN
-                        } else {
-                            &i::CHEVRON_RIGHT
-                        },
-                        14.0,
-                    )
-                    .color(t.colors.muted_foreground),
-                )
-                .child(
-                    text(format!("What I did · {count}"))
-                        .font(sans(13.0, 400.0, 18.0))
-                        .color(t.colors.muted_foreground),
-                )
-                .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key)),
-        );
+/// What a routine asks for and what came in, each behind a press. What the host adds for the
+/// teammate stays in the chat's record: a person has no use for it.
+fn instructions(s: &State, look: Look, post: &Post<'_>, id: &str, body: &str) -> Option<El> {
+    let (task, arrived) = post.task();
+    let open = |key: &str| s.session.chat.reader.is_tool_open(key);
+    let press = |key: String, words: String, open: bool| {
+        Button::new(words)
+            .variant(ButtonVariant::Ghost)
+            .size(if look.phone { ButtonSize::Touch } else { ButtonSize::Xs })
+            .build(look.t)
+            .key(format!("{key}-open"))
+            .expanded(open)
+            .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key))
+    };
+    let (came, came_open) = (format!("crew-routine-came-{id}"), open(&format!("crew-routine-came-{id}")));
+    let shown = open(body);
+    let mut ways = Vec::new();
+    let mut under = Vec::new();
+    if !task.is_empty() {
+        let words = if shown { "Hide the instructions" } else { "Show the instructions" };
+        ways.push(press(body.to_owned(), words.to_owned(), shown));
+        under.extend(shown.then(|| post_body(look.t, body.to_owned(), task, look.phone)));
     }
-    // Every call is watched, open or not, so one that settles while folded still has a time.
-    let now = ui::chat::subagents::now_ms();
-    let times: Vec<_> = tools
-        .iter()
-        .map(|tool| step_time(s, session, tool, now))
-        .collect();
-    if open {
-        for (tool, time) in tools.iter().zip(times) {
-            let id = ui::chat::timeline::tool_id(tool);
-            let title = tool
-                .get("title")
-                .or_else(|| tool.get("name"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("Tool call");
-            list = list.child(
-                row()
-                    .key(format!("crew-step-{session}-{id}"))
-                    .w_full()
-                    .items_center()
-                    .gap(12.0)
-                    .py(4.0)
-                    .child(
-                        text(title.to_owned())
-                            .font(sans(15.0, 400.0, 20.0))
-                            .color(t.colors.foreground)
-                            .grow(1.0)
-                            .wrap(),
-                    )
-                    .children(time.map(|time| {
-                        text(time)
-                            .key(format!("crew-step-time-{session}-{id}"))
-                            .font(sans(12.0, 400.0, 20.0))
-                            .color(t.colors.muted_foreground)
-                    })),
-            );
+    if let Some(arrived) = arrived.filter(|arrived| arrived.count > 0) {
+        if arrived.titles.is_empty() {
+            ways.push(text(arrived.words()).font(look.small(400.0)).color(look.t.colors.muted_foreground));
+        } else {
+            ways.push(press(came.clone(), arrived.words(), came_open));
+            under.extend(came_open.then(|| post_body(look.t, came, &arrived.titles.join("\n"), look.phone)));
         }
     }
-    Some(list)
+    (!ways.is_empty()).then(|| {
+        // The words of the first button begin where everything under the marker does.
+        let room = if look.phone { 16.0 } else { 8.0 };
+        let ways = row().w_full().pl(WORDS - room).gap(4.0).items_center().flex_wrap().children(ways);
+        col().w_full().gap(4.0).child(ways).children(under)
+    })
 }
 
-/// How long a call took, timed as the Code transcript times it: from its host timestamp
-/// to the frame that saw it settle. A call loaded already settled has no time to show.
-fn step_time(
-    s: &State,
-    session: &str,
-    tool: &model::acp::types::Object,
-    now: f64,
-) -> Option<String> {
-    let settled = matches!(
-        tool.get("status").and_then(serde_json::Value::as_str),
-        Some("completed" | "failed")
-    );
-    let key = format!("{session}/crew-step-{}", ui::chat::timeline::tool_id(tool));
-    let seen = s.session.chat.reader.tool_settled_at(&key, settled, now);
-    if !settled {
-        return Some("Working".to_owned());
-    }
-    let settled = seen?;
-    let started = tool.get("timestamp").and_then(serde_json::Value::as_f64)?;
-    Some(ui::chat::tool_call::format_duration(settled - started))
+/// The words under a work row that stands for a post. They begin where those of an answer do.
+pub(super) fn post_body(t: &'static Tokens, key: String, words: &str, phone: bool) -> El {
+    text(words.to_owned()).key(key).font(Look { t, phone }.body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
+}
+
+/// What the member does now, under the last message. `group` is where, when that is not this chat's
+/// own work: then the group says what. Under their own words the row needs no face.
+fn working(s: &State, look: Look, member: &CrewMemberView, session: &str, group: Option<&str>, theirs: bool) -> El {
+    let now = doing::in_chat(s, session, None);
+    let now = match group {
+        Some(name) => Doing { what: format!("working in {name}"), since: now.and_then(|now| now.since) },
+        None => now.unwrap_or_else(|| Doing::working(None)),
+    };
+    let line = doing::line(look, format!("crew-working-{session}"), &member.name, &now);
+    let face = (!theirs).then(|| super::member_view::avatar_on_page(s, member, FACE, ui::crew_face::Motion::Ambient));
+    row().w_full().gap(12.0).items_center().pl(if theirs { FACE + 12.0 } else { 0.0 }).children(face).child(line)
+}
+
+/// What the member did, folded in Simple: "What I did · 2 steps · 1 min". Work that is only to read
+/// has it open, and a press folds it. `took` is the time from the first step to the words that came
+/// after them.
+fn tool_steps(s: &State, look: Look, session: &str, tools: &[&Object], took: Option<i64>) -> Option<El> {
+    let c = &look.t.colors;
+    let first = tools.first()?;
+    let key = format!("crew-steps-{session}-{}", ui::chat::timeline::tool_id(first));
+    let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key) != s.crew.only_to_read(session);
+    let count = if tools.len() == 1 { "1 step".to_owned() } else { format!("{} steps", tools.len()) };
+    let time = took.filter(|ms| *ms >= 1000).map(|ms| format!(" · {}", model::crew_room_words::duration(ms)));
+    let fold = (!s.crew.detailed).then(|| {
+        row()
+            .key(key.clone())
+            .role("button")
+            .label(format!("What I did, {count}"))
+            .expanded(open)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .min_h(if look.phone { 44.0 } else { 28.0 })
+            .gap(4.0)
+            .items_center()
+            .radius(6.0)
+            .hover(c.row_hover)
+            .child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground))
+            .child(text(format!("What I did · {count}{}", time.unwrap_or_default())).font(look.body(400.0)).color(c.muted_foreground))
+            .on_press({
+                let key = key.clone();
+                move |s: &mut State| s.session.chat.reader.toggle_tool(&key)
+            })
+    });
+    // Every call is watched, open or not, so one that settles while folded still has a time.
+    let now = ui::chat::subagents::now_ms();
+    let rows: Vec<El> = tools.iter().map(|tool| step(s, look, session, tool, now)).collect();
+    Some(col().key(format!("crew-work-{key}")).w_full().items_start().children(fold).children(open.then_some(rows).into_iter().flatten()))
+}
+
+/// One step. It is timed as the Code transcript times it: from its host timestamp to the frame that
+/// saw it settle. A call loaded already settled has no time to show.
+fn step(s: &State, look: Look, session: &str, tool: &Object, now: f64) -> El {
+    let id = ui::chat::timeline::tool_id(tool);
+    let status = tool.get("status").and_then(serde_json::Value::as_str);
+    let settled = matches!(status, Some("completed" | "failed"));
+    let seen = s.session.chat.reader.tool_settled_at(&format!("{session}/crew-step-{id}"), settled, now);
+    let went = match status {
+        Some("failed") => Went::Failed,
+        _ if !settled => Went::Working,
+        _ => Went::Done(seen.map(|at| (at - tool_at(tool)) as i64)),
+    };
+    let glyph = ui::chat::tool_call::glyph(tool);
+    talk::step_row(look, Step { key: format!("crew-step-{session}-{id}"), glyph, title: doing::step_title(tool), went })
 }

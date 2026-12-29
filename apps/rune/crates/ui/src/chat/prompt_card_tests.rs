@@ -64,9 +64,14 @@ fn permission(width: f32, call: Value, options: Value) -> Runtime<S> {
 }
 
 fn permission_on(phone: bool, width: f32, call: Value, options: Value) -> Runtime<S> {
+    permission_of(None, phone, width, call, options)
+}
+
+/// The request of `asker`, a teammate, or of a chat that is nobody's.
+fn permission_of(asker: Option<&'static str>, phone: bool, width: f32, call: Value, options: Value) -> Runtime<S> {
     let p = json!({ "requestId": "p", "agentId": "a", "sessionId": "s", "options": options, "toolCall": call });
     let p = serde_json::from_value(p).expect("a permission request");
-    show(width, Form::default(), move |_, t| permission_prompt(t, &p, None, phone, lenses()))
+    show(width, Form::default(), move |_, t| permission_prompt(t, &p, None, phone, lenses(), asker))
 }
 
 fn question(width: f32, multi: bool) -> Runtime<S> {
@@ -81,7 +86,7 @@ fn question_on(phone: bool, width: f32, multi: bool) -> Runtime<S> {
     let q = serde_json::from_value(q).expect("a question");
     show(width, Form::default(), move |s, t| {
         let picks = &s.reader.picks;
-        question_card(t, &q, picks.of("q"), picks.other_of("q"), picks.is_minimized("q"), phone, lenses())
+        question_card(t, &q, picks.of("q"), picks.other_of("q"), picks.is_minimized("q"), phone, lenses(), None)
     })
 }
 
@@ -92,7 +97,7 @@ fn request(width: f32, form: Form, request: Value) -> Runtime<S> {
 fn request_on(phone: bool, width: f32, form: Form, request: Value) -> Runtime<S> {
     let p = serde_json::from_value(request).expect("a request");
     let hooks = Hooks { toast: |_: &mut S, _: &str| {}, request_link: |_: &mut S, _: &str| {}, form: |s: &mut S, _: &str| &mut s.form };
-    show(width, form, move |s, t| prompt(t, &p, &s.form, phone, lenses(), hooks, &mut Vec::new()))
+    show(width, form, move |s, t| prompt(t, &p, &s.form, phone, lenses(), hooks, &mut Vec::new(), None))
 }
 
 fn batch() -> Value {
@@ -180,6 +185,27 @@ fn a_long_permission_command_stays_inside_a_narrow_card() {
     for key in ["permission-option-once", "permission-option-always", "permission-option-no"] {
         let b = at(&rt, key);
         assert!(b.rect[1] + b.rect[3] <= card.rect[1] + card.rect[3] && card.rect[3] < 480.0, "{key} stays within reach: {:?} in {:?}", b.rect, card.rect);
+    }
+}
+
+/// A chat that is nobody's asks in the words of an AI, and a teammate in a sentence with their name.
+#[test]
+fn a_teammates_request_is_a_sentence_and_no_full_stop_stands_alone() {
+    let options = || json!([{ "optionId": "no", "name": "Reject", "kind": "reject_once" }, { "optionId": "once", "name": "Allow once", "kind": "allow_once" }]);
+    let resumes = |rt: &Runtime<S>| all(rt).iter().any(|e| e.text.as_deref().is_some_and(|w| w.contains("resume the agent")));
+    for (phone, width) in [(false, 680.0), (true, 366.0)] {
+        let call = json!({ "title": "Read the order sheet of December" });
+        let rt = permission_on(phone, width, call.clone(), options());
+        assert!(says(&rt, "The agent is waiting for permission to run") && says(&rt, "Read the order sheet of December"));
+        assert!(!says(&rt, ".") && resumes(&rt));
+
+        let rt = permission_of(Some("Mia"), phone, width, call, options());
+        assert!(says(&rt, "Mia wants to read the order sheet of December."));
+        assert!(!says(&rt, "Read the order sheet of December") && !says(&rt, ".") && !resumes(&rt));
+        holds(&rt);
+        // What is no sentence stands as it came, after the name.
+        let rt = permission_of(Some("Mia"), phone, width, json!({ "title": "git status" }), options());
+        assert!(says(&rt, "Mia wants to run") && says(&rt, "git status") && !resumes(&rt));
     }
 }
 

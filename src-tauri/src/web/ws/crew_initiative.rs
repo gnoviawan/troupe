@@ -420,10 +420,12 @@ async fn start(
         .await
         .map_err(|error| match error {
             IdeaStartError::Refused(refused) => idea_refusal(refused),
-            IdeaStartError::Chat(StartError::Busy) => Refusal::new(
-                "CREW_MEMBER_BUSY",
-                "the member is still working; try again in a moment",
-            ),
+            IdeaStartError::Chat(StartError::Busy | StartError::KeepsApp | StartError::NoRoom) => {
+                Refusal::new(
+                    "CREW_MEMBER_BUSY",
+                    "the member is still working; try again in a moment",
+                )
+            }
             IdeaStartError::Chat(StartError::MemberGone) => {
                 Refusal::unknown_member(idea.hire.member.as_str())
             }

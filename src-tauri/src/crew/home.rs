@@ -142,14 +142,21 @@ impl CrewHomes {
     /// callers run it on a blocking thread.
     #[must_use]
     pub fn read_role(&self, id: &MemberId) -> RoleText {
+        self.role_if_readable(id).unwrap_or_default()
+    }
+
+    /// [`Self::read_role`], but `None` when there is a file that could not be
+    /// read.
+    #[must_use]
+    pub fn role_if_readable(&self, id: &MemberId) -> Option<RoleText> {
         let home =
             std::fs::canonicalize(&self.root).and_then(|root| contained(&self.home_dir(id), &root));
         match home.and_then(|home| read_capped(&home.join(ROLE_FILE))) {
-            Ok(role) => role,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => RoleText::default(),
+            Ok(role) => Some(role),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(RoleText::default()),
             Err(error) => {
                 log::warn!("[crew] could not read the role of {id}: {error}");
-                RoleText::default()
+                None
             }
         }
     }
@@ -296,7 +303,7 @@ fn has_parked_owner(name: &str) -> bool {
 
 /// `path` as its real path when it is a real folder (not a link) whose
 /// real parent is `parent`, which the caller passes already real.
-fn contained(path: &Path, parent: &Path) -> io::Result<PathBuf> {
+pub(super) fn contained(path: &Path, parent: &Path) -> io::Result<PathBuf> {
     if !std::fs::symlink_metadata(path)?.is_dir() {
         return Err(io::Error::other(format!(
             "{} is a link or a file, not a folder",

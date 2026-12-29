@@ -67,6 +67,11 @@ fn title(rt: &Runtime<State>, id: &str) -> String {
     text_of(rt, &format!("crew-offer-title-{id}")).unwrap_or_default()
 }
 
+/// What became of the question.
+fn outcome(rt: &Runtime<State>, id: &str) -> String {
+    text_of(rt, &format!("crew-offer-said-{id}")).unwrap_or_default()
+}
+
 fn done(rule_id: Option<&str>) -> Value {
     json!({"total": 9, "groups": [
         {"memberId": "leo", "ruleId": rule_id, "label": "Label mail", "count": 8, "lastAt": 2},
@@ -95,7 +100,7 @@ fn requests_frame(s: &mut State) {
 fn an_offer_says_what_a_yes_covers_and_a_yes_makes_the_rule() {
     for size in TALL {
         let mut rt = open(today(&[offer("a", 9)]), size);
-        assert_eq!(title(&rt, "a"), "You said yes 5 times to \"Label mail\" in Gmail. Should Leo just do it from now on?");
+        assert_eq!(title(&rt, "a"), "You said yes 5 times to \"Label mail\" in Gmail. Should Leo do it without asking from now on?");
         let covers = text_of(&rt, "crew-offer-covers-a").expect("what a yes covers");
         assert!(covers.starts_with("Every time Leo uses \"Label mail\" in Gmail"), "{covers}");
         tap(&mut rt, "crew-offer-yes-a");
@@ -107,7 +112,8 @@ fn an_offer_says_what_a_yes_covers_and_a_yes_makes_the_rule() {
         update(&mut rt, |s| offers(s, &[]));
         assert!(present(&rt, "crew-offer-yes-a"), "the answer is still on its way");
         update(&mut rt, |s| answer(s, ANSWER, Ok(json!({"rule": rule(true)}))));
-        assert_eq!(title(&rt, "a"), "Done. You can stop this in About Leo.");
+        assert_eq!(outcome(&rt, "a"), "Done. You can stop this in About Leo.");
+        assert!(title(&rt, "a").starts_with("You said yes 5 times"), "the question stays over it");
         assert!(!present(&rt, "crew-offer-yes-a") && !present(&rt, "crew-offer-covers-a"));
         tap(&mut rt, "crew-offer-about-a");
         assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Initiative);
@@ -131,9 +137,9 @@ fn keep_asking_makes_no_rule_and_comes_back_only_after_more_yeses() {
     tap(&mut rt, "crew-offer-keep-a");
     assert_eq!(calls(&rt.state, ANSWER)[0].1["answer"], "keep_asking");
     update(&mut rt, |s| answer(s, ANSWER, Ok(json!({}))));
-    assert_eq!(title(&rt, "a"), "Leo goes on asking.");
+    assert_eq!(outcome(&rt, "a"), "Leo goes on asking.");
     update(&mut rt, |s| offers(s, &[offer("a", 9)]));
-    assert_eq!(title(&rt, "a"), "Leo goes on asking.", "a view from before the answer");
+    assert_eq!(outcome(&rt, "a"), "Leo goes on asking.", "a view from before the answer");
     update(&mut rt, |s| offers(s, &[offer("a", 20)]));
     assert!(present(&rt, "crew-offer-yes-a"), "ten yeses later");
 }
@@ -146,7 +152,7 @@ fn a_device_that_may_not_approve_reads_why_and_has_no_yes() {
     assert!(calls(&s, ANSWER).is_empty());
     let mut rt = open(s, TALL[0]);
     assert!(!present(&rt, "crew-offer-yes-a"));
-    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some("Waiting for someone who can approve"));
+    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some(model::crew_requests::READ_ONLY_COPY));
     tap(&mut rt, "crew-offer-keep-a");
     assert_eq!(calls(&rt.state, ANSWER).len(), 1, "keeping things as they are needs no right to approve");
 
@@ -166,11 +172,11 @@ fn a_device_that_may_not_approve_reads_why_and_has_no_yes() {
 fn an_offer_that_went_away_keeps_its_place_and_says_so() {
     let mut rt = open(today(&[offer("a", 9), offer("b", 8)]), TALL[0]);
     update(&mut rt, |s| offers(s, &[offer("b", 8)]));
-    assert_eq!(title(&rt, "a"), "This question isn't open any more.");
+    assert_eq!(outcome(&rt, "a"), "This question isn't open any more.");
     update(&mut rt, |s| {
         s.crew_rules_learned(&json!({"rules": [rule(true)]}));
     });
-    assert_eq!(title(&rt, "a"), "Leo does this without asking now. You can stop it in About Leo.", "someone else said yes");
+    assert_eq!(outcome(&rt, "a"), "Leo does this without asking now. You can stop it in About Leo.", "someone else said yes");
     // One the host refuses before its view arrives.
     wait(&mut rt, 1.0);
     tap(&mut rt, "crew-offer-keep-b");
@@ -273,10 +279,11 @@ fn today_lists_who_did_what_and_its_menu_turns_the_rule_off_everywhere() {
         let mut rt = open(done_today(), size);
         assert!(present(&rt, "crew-done-r"), "Leo's");
         assert!(!present(&rt, "crew-done-left-Read"), "someone who left has no row");
-        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Label mail · 8 times")));
+        assert!(["Label mail", "8 times"].iter().all(|words| rt.elements().iter().any(|e| e.text.as_deref() == Some(words))));
         assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Undo")), "nothing here can be undone");
         tap_settled(&mut rt, "crew-done-more-r");
         assert!(says(&rt, "Covers every \"Label mail\" in Gmail"), "what the label can hide");
+        assert!(says(&rt, "Ask me again"));
         tap_settled(&mut rt, "crew-done-menu-item3");
         assert_eq!(calls(&rt.state, ENABLE)[0].1, json!({"ruleId": "r", "enabled": false}));
         update(&mut rt, |s| answer(s, ENABLE, Ok(json!({"rules": [rule(false)]}))));
@@ -286,6 +293,19 @@ fn today_lists_who_did_what_and_its_menu_turns_the_rule_off_everywhere() {
         update(&mut rt, |s| s.open_member_initiative("leo"));
         assert!(present(&rt, "crew-rule-switch-r"), "the same rule in About");
     }
+}
+
+#[test]
+fn the_times_of_every_block_on_today_end_alike() {
+    let rt = open(done_today(), DESKTOP);
+    let all = rt.elements();
+    let rect = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (block, line, more) = (rect("crew-today-alone"), rect("crew-done-r"), rect("crew-done-more-r"));
+    let ends = line[0] + line[2];
+    assert!((ends - block[0] - block[2]).abs() < 0.5, "the row is as wide as its block: {line:?} in {block:?}");
+    // The button takes a press from 8 pt around what is drawn.
+    // Edges land on whole pixels, each for itself, so the two can be 1 pt apart.
+    assert!(more[0] + 9.0 >= ends && more[0] + more[2] <= DESKTOP.0, "its menu stands beside it: {more:?}");
 }
 
 #[test]
@@ -323,10 +343,11 @@ fn a_members_own_rules_say_what_they_cover_and_share_their_switch_with_settings(
         crew::own_rules_scene(&mut s);
         s.session.status = client::link::Status::Live;
         let mut rt = runtime_with(s, size);
-        assert!(says(&rt, "On Leo's own"));
+        assert!(says(&rt, "What Leo does without asking"));
         assert!(says(&rt, "Covers every command"), "the label names one command");
         assert!(says(&rt, "Covers changing files in the folder of the chat"));
         assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Changing files")), "as Today names it");
+        assert!(says(&rt, "These count in your chat and in every group. Turn one off"));
         assert!(!present(&rt, "crew-rule-rows"), "that is Bima's");
         tap(&mut rt, "crew-rule-switch-label");
         assert_eq!(calls(&rt.state, ENABLE)[0].1, json!({"ruleId": "label", "enabled": false}));
@@ -380,12 +401,12 @@ fn a_member_on_just_do_it_is_never_said_to_ask_again() {
         assert_eq!(toast.title, "Leo may still act without asking");
         assert!(toast.description.is_some_and(|words| words.contains("under Brain. Leo now asks only in groups that ask first")));
         tap_settled(&mut rt, "crew-done-more-r");
-        assert!(says(&rt, "Stopped. With \"Just do it\" on, Leo asks only in groups that ask first.") && !says(&rt, "asks again"));
+        assert!(says(&rt, "Stopped. Leo asks only in groups that ask first.") && !says(&rt, "asks again"));
         tap_settled(&mut rt, "crew-done-menu-item3");
         assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Brain);
 
         update(&mut rt, |s| s.open_member_initiative("leo"));
-        assert!(!says(&rt, "they ask again next time") && says(&rt, "Leo asks again in groups that ask first"));
+        assert!(says(&rt, "Leo asks again in groups that ask first"));
         update(&mut rt, |s| {
             s.crew_rules_learned(&json!({"rules": []}));
         });
@@ -442,12 +463,12 @@ fn keep_asking_and_settings_say_where_a_member_on_just_do_it_still_asks() {
     let mut rt = open(s, TALL[0]);
     tap(&mut rt, "crew-offer-keep-a");
     update(&mut rt, |s| answer(s, ANSWER, Ok(json!({}))));
-    assert_eq!(title(&rt, "a"), "With \"Just do it\" on, Leo asks only in groups that ask first.");
-    let words = "Leo is on \"Just do it\" and asks only in groups that ask first.";
+    assert_eq!(outcome(&rt, "a"), "Leo asks only in groups that ask first.");
+    let words = "A teammate on \"Without asking\" then asks only in groups that ask first.";
     update(&mut rt, State::open_crew_approvals);
-    assert!(says(&rt, words));
+    assert!(says(&rt, words) && says(&rt, "Acts without asking, except in groups that ask first"));
     update(&mut rt, |s| s.crew.members.iter_mut().for_each(|m| drop(m.rest.remove("approvals"))));
-    assert!(!says(&rt, words) && says(&rt, "they ask again next time"));
+    assert!(!says(&rt, words) && says(&rt, "that teammate asks again next time"));
 }
 
 #[test]

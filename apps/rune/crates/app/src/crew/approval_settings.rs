@@ -30,6 +30,9 @@ const RULE_FAILED: &str = "Could not change this. Try again.";
 const RULE_NOT_ALLOWED: &str = "This device can't approve, so it can't turn this on.";
 const DEVICE_FAILED: &str = "Could not change this device. Try again.";
 const NOT_AN_APPROVER: &str = "This device can't approve, so it can't let another one.";
+/// What always asks, and how far that holds: the host sees only what an AI sends a request for.
+/// The same words wherever Troupe says it.
+pub(crate) const ALWAYS_ASKS: &str = "Troupe asks you before a teammate pays, deletes, messages many people or uses an app that teammate wasn't given, also on \"Without asking\". An AI that doesn't check with Troupe first can still do these.";
 pub(crate) const NEEDS_FULL_CONTROL: &str = "Give it full control in Remote access first.";
 
 /// A rule change on the wire, drawn at once and dropped when the host answers.
@@ -61,6 +64,8 @@ pub struct Ui {
     pub asked: bool,
     pub devices_asked: bool,
     pub(crate) probed: bool,
+    /// The rule whose sheet is open, by id.
+    pub sheet: Option<String>,
     /// Where Back to Crew goes.
     pub back: Option<CrewPage>,
 }
@@ -119,11 +124,24 @@ impl State {
         let ui = &mut self.crew_ui.approval_settings;
         ui.asked = false;
         ui.devices_asked = false;
+        ui.sheet = None;
         ui.rules_failed = false;
         ui.always_failed = false;
         ui.rule_errors.clear();
         ui.approve_errors.clear();
         self.crew_approval_settings_tick();
+    }
+
+    /// Check again, after the computer got a newer Troupe: both lists are asked for once more.
+    pub(crate) fn crew_rules_check_again(&mut self) {
+        let ui = &mut self.crew_ui.approval_settings;
+        for support in [&mut ui.rules_support, &mut ui.always_support] {
+            if *support == Support::No {
+                *support = Support::Unknown;
+            }
+        }
+        self.crew_ui.approval.probed = false;
+        self.crew_approval_settings_opened();
     }
 
     /// Send the open page's reads once they can be answered. Cheap when there is nothing to do.
@@ -145,8 +163,13 @@ impl State {
         self.raw_call_with_command_id(kind, payload, crate::ids::uuid(), |_| Pending::Crew(Call::Settings(call)));
     }
 
-    /// Back to Crew: the page Settings was opened from.
+    /// The way out of Settings: the page it was opened from, in Code too.
     pub(crate) fn leave_crew_settings(&mut self) {
+        if self.page_from_code().is_some() {
+            self.leave_crew_page();
+            return;
+        }
+        self.crew_address.up = true;
         match self.crew_ui.approval_settings.back.take() {
             Some(CrewPage::Member { id }) => self.show_crew_member(&id),
             Some(page) => self.open_crew_page(page),
@@ -288,7 +311,7 @@ impl State {
         let name = &m.name;
         let (words, detail) = if m.just_does_it() {
             let detail = format!(
-                "\"Just do it\" is on in About {name}, under Brain. {name} now asks only in groups that ask first."
+                "About {name} still says \"Without asking\", under Brain. {name} now asks only in groups that ask first."
             );
             (format!("{name} may still act without asking"), Some(detail))
         } else {

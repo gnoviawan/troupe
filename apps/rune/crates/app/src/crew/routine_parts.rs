@@ -6,14 +6,17 @@ use rune::{El, row, text};
 use theme::Tokens;
 use ui::base::diff_stat_counts::tabular;
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::ButtonVariant;
 
 pub(super) use super::form_rows::{FADE, choices, picker};
 use super::local_time;
 use super::routine_app::count_today;
 use super::routines::{RUNS_READ, RunsOf};
+use super::schedule::small;
 use crate::State;
 
+/// The question about a run that comes due while the computer sleeps.
+pub(super) const ASLEEP: &str = "If your computer is asleep";
 pub(super) const MISSED_LABELS: [&str; 2] = ["Run when it wakes", "Skip it"];
 
 pub(super) fn missed_at(missed: Missed) -> Option<usize> {
@@ -38,6 +41,15 @@ pub(super) fn when_words(routine: &CrewRoutine) -> String {
     routine.when_words(&device_zone(), local_time::date_at)
 }
 
+/// The same in a routine's own panel, where Detailed adds what of the app is used to look.
+pub(super) fn panel_when_words(s: &State, routine: &CrewRoutine) -> String {
+    let when = when_words(routine);
+    match routine.tool_words().filter(|_| s.crew.detailed) {
+        Some(tool) => format!("{when} · Uses {tool}"),
+        None => when,
+    }
+}
+
 /// Whether the host will skip what is due at `at`: the member, or the whole crew, is paused.
 pub(super) fn held(s: &State, member: &str, at: i64) -> bool {
     s.crew.members.iter().any(|m| m.id == member && m.paused)
@@ -47,9 +59,9 @@ pub(super) fn held(s: &State, member: &str, at: i64) -> bool {
 /// Why nothing runs right now, over the routines of a paused member.
 pub(super) fn paused_note(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool) -> Option<El> {
     let words = if m.paused {
-        format!("{} is paused. Their routines don't run until you resume them.", m.name)
+        format!("{0} is paused. Routines wait until you resume {0}.", m.name)
     } else if held(s, &m.id, crate::ids::now_ms() as i64) {
-        "Your crew is paused. Routines don't run until you resume it.".to_owned()
+        "Your crew is paused. Routines wait until you resume it.".to_owned()
     } else {
         return None;
     };
@@ -68,9 +80,9 @@ pub(super) fn runs_failed(t: &'static Tokens, key: &str, of: RunsOf, phone: bool
     read_failed(t, key, "Could not read the runs.", phone, move |s| s.retry_runs(&of))
 }
 
-/// The same for the crew's hand-offs.
+/// The same for the work teammates gave each other.
 pub(super) fn hand_offs_failed(t: &'static Tokens, key: &str, phone: bool) -> El {
-    read_failed(t, key, "Could not read the hand-offs.", phone, State::retry_hand_offs)
+    read_failed(t, key, "Could not read who gave work to whom.", phone, State::retry_hand_offs)
 }
 
 pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: bool, retry: impl Fn(&mut State) + 'static) -> El {
@@ -83,39 +95,25 @@ pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: boo
         .items_center()
         .child(
             text(words.to_owned())
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                 .color(t.colors.muted_foreground)
                 .wrap()
                 .shrink()
                 .min_w(0.0),
         )
         .child(
-            Button::new("Try again")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .build(t)
+            small(t, "Try again", ButtonVariant::Ghost, phone)
                 .key(format!("{key}-retry"))
-                .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| retry(s)),
         )
-}
-
-/// Asks for the routines again, under a page that has none to show.
-pub(super) fn try_again(t: &'static Tokens) -> El {
-    Button::new("Try again")
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key("crew-routines-retry")
-        .min_h(32.0)
-        .on_press(|s: &mut State| s.retry_routines())
 }
 
 /// What stops when a member leaves: how many routines, and the next thing that won't happen.
 pub(super) fn stops_words(s: &State, member: &str) -> Option<String> {
     let list = &s.crew_ui.routines.list;
     let count = list.count(member).filter(|n| *n > 0)?;
-    let stops = if count == 1 { "Their routine stops.".to_owned() } else { format!("Their {count} routines stop.") };
+    let name = s.crew_name(member);
+    let stops = if count == 1 { format!("{name}'s routine stops.") } else { format!("{name}'s {count} routines stop.") };
     let now = crate::ids::now_ms() as i64;
     let tomorrow = |r: &&CrewRoutine| {
         let due = |at: &i64| local_time::is_tomorrow(*at, now) && !held(s, member, *at);

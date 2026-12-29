@@ -1,0 +1,167 @@
+//! What the files of a group look like: the chips in its box, and the pictures and files under a
+//! message. The pieces are those of a chat (`ui::composer::attachments`, `ui::chat::attachments`).
+
+use std::rc::Rc;
+
+use model::chat_media::ChatImage;
+use model::crew_group_files::{self as files, GroupFile};
+use model::crew_rooms::Message;
+use rune::{El, Tx, col, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+use ui::ButtonVariant;
+use ui::chat::attachments::{Stands, resource_text, tiles};
+use ui::chat::picture::{Pictures, picture};
+use ui::composer::attach::format_size;
+use ui::composer::attachments::{Chips, attachments, drop_overlay};
+use ui::composer::talk::RADIUS;
+use ui::composer::view::{AttachAct, OnAttachment};
+use ui::markdown::Images;
+use ui::overlay::PANELS;
+
+use super::group_files::Opened;
+use super::group_transcript::Page;
+use super::rooms::GroupRoom;
+use crate::State;
+use crate::composer::Host;
+
+/// What waits in the box to go with the message, and the cards its pictures open under a pointer.
+pub(super) fn staged(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Host, phone: bool) -> (Option<El>, Vec<El>) {
+    let mut layer = Vec::new();
+    let Some(draft) = s.draft(host) else { return (None, layer) };
+    let at = host.clone();
+    let act: OnAttachment<State> = Rc::new(move |s: &mut State, act| s.composer_attachment(&at, act));
+    let chips = Chips {
+        key: &host.key(),
+        attachments: &draft.attachments,
+        thumbs: &s.attachment_thumbs(&draft.attachments),
+        hover: draft.attachment_hover,
+        phone,
+        disabled: room.is_sending(),
+    };
+    let chips = attachments(t, &chips, &act, &mut layer);
+    // On their way they stay, and cannot be taken out. They dim with the line that says so.
+    let dims = room.sending_files().is_some();
+    (chips.map(|chips| if dims { chips.opacity(0.6) } else { chips }), layer)
+}
+
+/// The box as a place to drop files on.
+pub(super) fn drop_target(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Host, boxed: El, layer: Vec<El>) -> El {
+    let (dropped, hovered) = (host.clone(), host.clone());
+    let is_over = room.room.takes_files && s.draft(host).is_some_and(|draft| draft.drop_active);
+    let target = col()
+        .key(format!("{}-tray", host.key()))
+        .w_full()
+        .child(boxed)
+        .on_drop_files(move |s: &mut State, files, _| s.composer_attachment(&dropped, AttachAct::Drop(files.to_vec())))
+        .on_drop_hover(move |s: &mut State, over, _| s.composer_attachment(&hovered, AttachAct::DropHover(over)))
+        .children(is_over.then(|| drop_overlay(t, &host.key(), RADIUS)));
+    layer.into_iter().fold(target, |target, card| target.portal(PANELS, card))
+}
+
+/// The files of a message: its pictures as in a chat, then the others, each with its words under it
+/// while it is open. None for a message without any.
+pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
+    if message.files.is_empty() {
+        return None;
+    }
+    let (pictures, others): (Vec<&GroupFile>, Vec<&GroupFile>) = message.files.iter().partition(|file| file.is_picture());
+    let set: Rc<[ChatImage]> = pictures.iter().map(|file| file.image(&p.group.id)).collect();
+    let (open, again) = (crate::chat_lightbox::opener(), crate::chat_lightbox::again(p.s));
+    let alone = pictures.len() == 1;
+    let shown = pictures.iter().enumerate().map(|(n, file)| {
+        let key = format!("crew-file-{}", file.id);
+        let images = pictures_of(p.s, is_near(p, &key));
+        let from = Pictures { images: images.as_ref(), open: Some(&open), again: again.as_ref(), clips: None, phone: p.phone };
+        picture(p.t, &key, &set, n, from, alone)
+    });
+    let shown = (!pictures.is_empty()).then(|| tiles(shown.collect(), Stands::Own));
+    let others = others.into_iter().map(|file| other(p, file));
+    Some(col().key(format!("crew-files-{}", message.id)).min_w(0.0).gap(8.0).items_end().children(shown).children(others))
+}
+
+/// Whether a picture is asked for: it is on screen, or less than a window away from it. Its place is
+/// as large before. A talk that opens is laid out from its top first, and only then goes to its end,
+/// so what is near its top is not near the screen.
+fn is_near(p: &Page, key: &str) -> bool {
+    let Some([_, window]) = rune::memo::layout_size("overlay-root") else { return false };
+    let ends = move |[_, y, _, h]: [f32; 4]| y + h < 2.0 * window;
+    let talk = ui::chat::scroll_key(&p.talk);
+    let follows = !p.s.session.chat.reader.is_away(&p.talk);
+    if follows && rune::memo::window_layout_in_with(&talk, "crew-group-entries", ends) != Some(true) {
+        return false;
+    }
+    let near = move |[_, y, _, h]: [f32; 4]| y + h > -window && y < 2.0 * window;
+    rune::memo::window_layout_with(key, near) == Some(true)
+}
+
+/// The pictures that are here. One that is `near` and not here yet is asked for.
+fn pictures_of(s: &State, near: bool) -> Option<Images> {
+    let store = s.session.chat.images.clone()?;
+    Some(Rc::new(move |src: &str| if near { store.get(src) } else { store.kept(src) }))
+}
+
+/// A file that is no picture: its name and size, and under it what it says once it was pressed.
+fn other(p: &Page, file: &GroupFile) -> El {
+    let opened = p.room.opened.get(&file.id);
+    let under = match opened {
+        None | Some(Opened::Reading) => None,
+        Some(Opened::Failed) => Some(quiet(p, files::NOT_READ)),
+        Some(Opened::Here(bytes)) => Some(content(p, file, bytes)),
+    };
+    col().key(format!("crew-file-{}-all", file.id)).min_w(0.0).gap(6.0).items_end().child(chip(p, file, opened)).children(under)
+}
+
+fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>) -> El {
+    let c = &p.t.colors;
+    let size = format_size(file.size);
+    let glyph = match opened {
+        Some(Opened::Reading) => ui::Spinner::new().size(16.0).label("Opening the file").build(c.muted_foreground, false),
+        _ => icon(&i::FILE_TEXT, 16.0).color(c.muted_foreground),
+    };
+    let words = col()
+        .min_w(0.0)
+        .child(text(file.name.clone()).font(p.small(500.0)).color(c.foreground).single_line().truncate())
+        .child(text(size.clone()).font(p.small(400.0)).color(c.muted_foreground).single_line());
+    let (group, id) = (p.group.id.clone(), file.id.clone());
+    row()
+        .key(format!("crew-file-{}", file.id))
+        .role("button")
+        .label(format!("{}, {size}", file.name))
+        .help(file.name.clone())
+        .expanded(matches!(opened, Some(Opened::Here(_))))
+        .focusable(true)
+        .focus_ring(2.0, 2.0, c.focus_ring)
+        .max_w(260.0)
+        .min_h(if p.phone { 48.0 } else { 44.0 })
+        .px(10.0)
+        .py(4.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .border(1.0, c.border)
+        .fill(c.background)
+        .hover(c.row_hover)
+        .child(glyph)
+        .child(words)
+        .on_press(move |s: &mut State| s.press_group_file(&group, &id))
+}
+
+/// What an opened file says, and the way to keep a copy.
+fn content(p: &Page, file: &GroupFile, bytes: &[u8]) -> El {
+    let shown = match files::words(bytes) {
+        Ok(words) => resource_text(p.t, &format!("crew-file-{}-text", file.id), &file.name, words),
+        Err(why) => quiet(p, why),
+    };
+    let (group, saved) = (p.group.id.clone(), file.clone());
+    let save = p
+        .small_button(files::SAVE.to_owned(), ButtonVariant::Ghost)
+        .build(p.t)
+        .key(format!("crew-file-{}-save", file.id))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.save_group_file(&group, &saved, tx));
+    col().min_w(0.0).w_full().gap(4.0).items_start().child(shown).child(super::talk::flush(save, p.phone))
+}
+
+fn quiet(p: &Page, words: &str) -> El {
+    text(words.to_owned()).role("status").font(p.small(400.0)).color(p.t.colors.muted_foreground).wrap()
+}

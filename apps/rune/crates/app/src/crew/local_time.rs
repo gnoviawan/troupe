@@ -1,6 +1,8 @@
 //! Times of day and days as Crew writes them ("08:05", "Tomorrow 08:00", "Thu 10 Dec"), in the
 //! user's local zone on both targets.
 
+use model::crew_room_words::name_list;
+use model::crew_routine_when::When;
 use ui::overlay::Minute;
 
 const DAY_MS: f64 = 86_400_000.0;
@@ -103,6 +105,21 @@ fn over_gap(
     Some(if later { before + gap * 60_000 } else { before })
 }
 
+/// The next `n` moments of a schedule that runs at one time on some days, on this device's clock. A
+/// time that the clocks skip has no run that day.
+pub(super) fn slots(when: &When, now: i64, n: usize) -> Vec<i64> {
+    // The longest wait for two 31sts: from the end of August to the end of December.
+    const DAYS_AHEAD: i64 = 125;
+    let Some(noon) = moment_ms(Minute { hour: 12, minute: 0, ..minute(now) }) else { return Vec::new() };
+    (0..DAYS_AHEAD)
+        .filter_map(|ahead| local(noon + ahead * DAY_MS as i64))
+        .filter(|(day, weekday)| when.runs_on(*weekday as u8, day.day) == Some(true))
+        .map(|(day, _)| Minute { hour: when.hour, minute: when.minute, ..day })
+        .filter_map(|at| moment_ms(at).filter(|ms| *ms > now && minute(*ms) == at))
+        .take(n)
+        .collect()
+}
+
 /// Whole local days from `now` to `ms`: 0 today, 1 tomorrow, -1 yesterday.
 pub(super) fn days_from(ms: i64, now: i64) -> i64 {
     let start = |at: i64| crate::ids::day_start(at as f64);
@@ -133,6 +150,17 @@ pub(super) fn weekday_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, day)| format!("{} {}", DAYS[day % 7], date(at)))
 }
 
+/// The name of a day in a talk: "Today", "Yesterday", "Fri 25 Dec", with the year when it is not the
+/// one `now` is in.
+pub(super) fn day_name(ms: i64, now: i64) -> String {
+    match days_from(ms, now) {
+        0 => "Today".to_owned(),
+        -1 => "Yesterday".to_owned(),
+        _ if minute(ms).year == minute(now).year => weekday_date(ms),
+        _ => format!("{} {}", weekday_date(ms), minute(ms).year),
+    }
+}
+
 /// "Saturday".
 pub(super) fn weekday(ms: i64) -> &'static str {
     local(ms).map_or("", |(_, day)| model::crew_routine_when::WEEKDAYS[day % 7])
@@ -143,16 +171,39 @@ pub(super) fn day_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, _)| date(at))
 }
 
-/// "Thursday 17 December".
-pub(super) fn long_day(ms: i64) -> String {
+/// "17 December".
+fn long_date(at: Minute) -> String {
     const LONG: [&str; 12] = [
         "January", "February", "March", "April", "May", "June", "July", "August", "September",
         "October", "November", "December",
     ];
-    local(ms).map_or_else(String::new, |(at, _)| {
-        let month = LONG.get(usize::from(at.month).wrapping_sub(1)).unwrap_or(&"");
-        format!("{} {} {month}", weekday(ms), at.day)
-    })
+    let month = LONG.get(usize::from(at.month).wrapping_sub(1)).unwrap_or(&"");
+    format!("{} {month}", at.day)
+}
+
+/// "Thursday 17 December".
+pub(super) fn long_day(ms: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| format!("{} {}", weekday(ms), long_date(at)))
+}
+
+/// When something was last said: "08:05" today, "Yesterday", "17 December", with the year when it is
+/// not the one `now` is in.
+pub(super) fn said_on(ms: i64, now: i64) -> String {
+    match (days_from(ms, now), local(ms)) {
+        (0, _) | (_, None) => clock(ms),
+        (-1, _) => "Yesterday".to_owned(),
+        (_, Some((at, _))) if at.year == minute(now).year => long_date(at),
+        (_, Some((at, _))) => format!("{} {}", long_date(at), at.year),
+    }
+}
+
+/// Since when something is new: "14:05" today, "yesterday", "Tuesday" within a week, "17 December".
+pub(super) fn since(ms: i64, now: i64) -> String {
+    match days_from(ms, now) {
+        -1 => "yesterday".to_owned(),
+        -6..=-2 => weekday(ms).to_owned(),
+        _ => said_on(ms, now),
+    }
 }
 
 /// "12 Dec at 08:00", or "12 Dec 2027 at 08:00" in another year.
@@ -169,16 +220,38 @@ pub(super) fn is_tomorrow(ms: i64, now: i64) -> bool {
     days_from(ms, now) == 1
 }
 
+/// The day of a slot ahead, and nothing for today: "Tomorrow", "Fri", "19 Dec".
+pub(super) fn slot_day(ms: i64, now: i64) -> Option<String> {
+    match (days_from(ms, now), local(ms)) {
+        (0, _) | (_, None) => None,
+        (1, _) => Some("Tomorrow".to_owned()),
+        (2..=6, Some((_, day))) => Some(DAYS[day % 7].to_owned()),
+        (_, Some((at, _))) => Some(dated(at, now)),
+    }
+}
+
 /// A slot ahead: "Today 15:00", "Tomorrow 08:00", "Fri 08:00".
 pub(super) fn slot(ms: i64, now: i64) -> String {
     let time = clock(ms);
-    match (days_from(ms, now), local(ms)) {
-        (0, _) => format!("Today {time}"),
-        (1, _) => format!("Tomorrow {time}"),
-        (2..=6, Some((_, day))) => format!("{} {time}", DAYS[day % 7]),
-        (_, Some((at, _))) => format!("{} {time}", dated(at, now)),
-        (_, None) => time,
+    match slot_day(ms, now) {
+        Some(day) => format!("{day} {time}"),
+        None if time.is_empty() => time,
+        None => format!("Today {time}"),
     }
+}
+
+/// Slots ahead inside a sentence, each day named once: "tomorrow at 08:00 and 09:00, then Wed at 08:00".
+pub(super) fn slots_ahead(ahead: &[i64], now: i64) -> String {
+    let day = |at: i64| match days_from(at, now) {
+        1 => "tomorrow".to_owned(),
+        _ => slot_day(at, now).unwrap_or_else(|| "today".to_owned()),
+    };
+    let days = ahead.chunk_by(|a, b| day(*a) == day(*b)).map(|same| {
+        let times: Vec<String> = same.iter().map(|at| clock(*at)).collect();
+        let times: Vec<&str> = times.iter().map(String::as_str).collect();
+        format!("{} at {}", day(same[0]), name_list(&times))
+    });
+    days.collect::<Vec<_>>().join(", then ")
 }
 
 /// When something goes on: "at 08:00" within a day, else as [`slot`] says it.

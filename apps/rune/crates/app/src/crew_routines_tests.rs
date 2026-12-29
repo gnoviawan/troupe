@@ -120,7 +120,7 @@ fn routines_are_watched_once_and_only_when_a_page_shows_them() {
     crew::simple_scene(&mut s);
     s.session.status = client::link::Status::Live;
     s.crew_routines_tick();
-    assert_eq!(watches(&s), 0, "a chat needs no routines");
+    assert_eq!(watches(&s), 0, "nothing is on screen yet");
     s.open_crew_about("mia");
     s.crew_routines_tick();
     s.crew_routines_tick();
@@ -531,7 +531,8 @@ fn a_member_who_left_takes_no_place_on_today() {
     };
     assert_eq!(count("crew-today-slot-later-"), 1);
     assert_eq!(count("crew-today-slot-"), 1);
-    assert_eq!(count("crew-today-done-d"), 3);
+    assert_eq!(count("crew-today-done-d"), 1, "Mia did one thing three times");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("3 times")));
     assert!(!present(&rt, "crew-today-done-more"), "nothing is hidden");
 }
 
@@ -623,7 +624,7 @@ fn a_newer_version_fills_what_was_not_touched_here() {
     newer["message"] = json!("Their words.");
     frame(&mut s, &[newer]);
     let (_, why) = dialog(&s).error.clone().expect("a notice");
-    assert!(why.contains("changed here: message."), "{why}");
+    assert!(why.contains("What you changed under “What” is still here."), "{why}");
 }
 
 #[test]
@@ -662,10 +663,10 @@ fn a_routine_is_renamed_and_a_new_one_is_named_after_its_message_until_then() {
     draft.message = TextEdit::new("Chase unpaid invoices.");
     draft.message_changed();
     assert_eq!(draft.name.text, "Chase unpaid invoices", "what is sent is on screen");
-    draft.message = TextEdit::new("...");
-    draft.message_changed();
+    draft.name = TextEdit::new(" ");
+    draft.name_changed();
     s.submit_routine(Then::Close);
-    assert!(matches!(dialog(&s).error, Some((Field::Name, _))));
+    assert!(matches!(dialog(&s).error, Some((Field::Name, _))), "a name taken away is asked for");
 }
 
 #[test]
@@ -727,7 +728,7 @@ fn only_the_answer_to_a_sentence_quotes_it() {
     assert_eq!(dialog(&s).routine.as_deref(), Some("q"));
     assert!(dialog(&s).sentence.is_none(), "nobody asked for this one");
     let rt = runtime_with(s, DESKTOP);
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("suggests this routine")));
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Mia suggests this routine")));
 }
 
 #[test]
@@ -737,8 +738,68 @@ fn a_custom_schedule_and_its_next_runs_are_readable() {
     let rt = runtime_with(s, DESKTOP);
     let says = |start: &str| rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with(start)));
     assert!(says("Every hour from 08:00 to 17:00 on weekdays"));
-    assert!(says("Next: Tomorrow 08:00, then Tomorrow 09:00, then Tomorrow 10:00"));
-    assert!(present(&rt, "crew-routine-name-whole"));
+    assert!(says("Next: tomorrow at 08:00, 09:00 and 10:00"));
+    let title = "Check the shop inbox for wholesale orders and flag the urgent ones";
+    let elements = rt.elements();
+    let shown = elements.iter().find(|e| e.key.as_deref() == Some("crew-routine-title")).expect("the title");
+    assert_eq!(shown.text.as_deref(), Some(title), "a proposal is approved under the whole name");
+}
+
+#[test]
+fn a_name_is_changed_in_the_title() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = with(&[routine("a")]);
+        s.edit_routine("a");
+        let mut rt = runtime_with(s, size);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(!present(&rt, "crew-routine-name"), "it is a title until then");
+        tap_settled(&mut rt, "crew-routine-rename");
+        assert!(present(&rt, "crew-routine-name") && !present(&rt, "crew-routine-title"));
+        let draft = rt.state.crew_ui.routines.dialog.as_mut().expect("the dialog");
+        draft.name = TextEdit::new("Inbox");
+        draft.name_changed();
+        tap(&mut rt, "crew-routine-save");
+        assert_eq!(calls(&rt.state, "crew_routine_save")[0].1["name"], "Inbox", "at {size:?}");
+    }
+}
+
+#[test]
+fn room_for_the_message_is_counted_only_near_its_end() {
+    use model::crew_routines::MAX_MESSAGE_BYTES;
+    let said = |left: usize| {
+        let mut s = with(&[routine("a")]);
+        s.edit_routine("a");
+        set_message(&mut s, &"a".repeat(MAX_MESSAGE_BYTES - left));
+        let rt = runtime_with(s, DESKTOP);
+        let elements = rt.elements();
+        elements.iter().find(|e| e.key.as_deref() == Some("crew-routine-message-count")).and_then(|e| e.text.clone())
+    };
+    assert_eq!(said(201), None);
+    assert_eq!(said(120).as_deref(), Some("120 characters left"));
+    assert_eq!(said(0).as_deref(), Some("It can't be longer"));
+}
+
+#[test]
+fn a_form_asks_its_questions_and_folds_the_rest() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::dialog_new_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        let reads = |rt: &rune::Runtime<State>, words: &str| {
+            rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+        };
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(reads(&rt, "When") && reads(&rt, "What"));
+        assert!(!reads(&rt, "How often to look"), "a clock is not looked at");
+        assert!(!present(&rt, "crew-routine-missed-pick"));
+        assert!(reads(&rt, "If asleep: run when it wakes"), "the fold says how it stands");
+        tap_settled(&mut rt, "crew-routine-rest");
+        assert!(present(&rt, "crew-routine-missed-pick"), "at {size:?}");
+        // On a phone the sheet's own button is the way out, and Save takes the width.
+        assert_eq!(present(&rt, "crew-routine-cancel"), size == DESKTOP);
+    }
 }
 
 #[test]
@@ -934,7 +995,7 @@ fn a_replaced_link_keeps_the_dialog_and_watches_again() {
 
 #[test]
 fn every_scene_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 18] = [
+    let scenes: [(fn(&mut State), &str); 20] = [
         (crew::routines_scene, "crew-routines-card"),
         (crew::routines_empty_scene, "crew-routines-empty"),
         (crew::routines_proposal_scene, "crew-routine-look-friday"),
@@ -944,6 +1005,8 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::dialog_late_scene, "crew-routine-when-picker"),
         (crew::dialog_custom_scene, "crew-routine-next"),
         (crew::dialog_changed_scene, "crew-routine-name-row"),
+        (crew::dialog_rename_scene, "crew-routine-name"),
+        (crew::routine_delete_scene, "crew-routine-delete-facts"),
         (crew::dialog_off_scene, "crew-routine-off"),
         (crew::routines_paused_scene, "crew-routine-paused-note"),
         (crew::today_all_scene, "crew-today-done-d0"),
@@ -951,7 +1014,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::routines_failing_scene, "crew-routine-failing-orders-fix"),
         (crew::panel_sign_in_scene, "crew-routine-panel-failing-fix"),
         (crew::once_failed_scene, "crew-routine-panel-new-time"),
-        (crew::today_columns_scene, "crew-today-done-more"),
+        (crew::today_columns_scene, "crew-today-all-routines"),
         (crew::marker_simple_scene, "crew-routine-marker-turn:routine-r1"),
     ];
     for size in [DESKTOP, PHONE] {
@@ -966,7 +1029,11 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
     assert!(present(&runtime_with(s, PHONE), "crew-about-phone-routines-card"));
     let mut s = State::default();
     crew::marker_detailed_scene(&mut s);
-    assert!(present(&runtime_with(s, DESKTOP), "crew-routine-marker-body-turn:routine-r1"));
+    let mut rt = runtime_with(s, DESKTOP);
+    let body = "crew-routine-marker-body-turn:routine-r1";
+    assert!(!present(&rt, body));
+    tap_settled(&mut rt, &format!("{body}-open"));
+    assert!(present(&rt, body), "the instructions are one press away");
 }
 
 #[test]
@@ -974,7 +1041,7 @@ fn letting_someone_go_counts_the_routines_that_stop() {
     let mut s = with(&[routine("a"), routine("b")]);
     s.crew_ui.let_go = Some("mia".into());
     let rt = runtime_with(s, DESKTOP);
-    let said = rt.elements().iter().any(|e| e.text.as_deref() == Some("Their 2 routines stop."));
+    let said = rt.elements().iter().any(|e| e.text.as_deref() == Some("Mia's 2 routines stop."));
     assert!(said);
     let mut due = routine("a");
     let noon = crate::ids::day_start(crate::ids::now_ms()) as i64 + 36 * 3_600_000;
@@ -982,7 +1049,7 @@ fn letting_someone_go_counts_the_routines_that_stop() {
     let mut s = with(&[due]);
     s.crew_ui.let_go = Some("mia".into());
     let rt = runtime_with(s, DESKTOP);
-    let said = "Their routine stops. Morning sweep won't run tomorrow.";
+    let said = "Mia's routine stops. Morning sweep won't run tomorrow.";
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
 }
 

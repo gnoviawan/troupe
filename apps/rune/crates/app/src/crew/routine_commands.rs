@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
-use super::app_source::issues;
+use super::app_source::{Part, issues};
 use super::members::Call;
-use super::routine_draft::{CHANGED, Field};
+use super::routine_draft::{CHANGED, Draft, Field, MAY_BE_SAVED};
+use super::routine_event::HOST;
 use super::routines::{Act, Then};
 use crate::State;
 use crate::ids::now_ms;
@@ -20,7 +21,8 @@ use crate::sync::{CLOSED, Pending};
 pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
-const RUN_NEEDS_NEWER: &str = "Running a routine needs a newer Troupe server";
+const RUN_NEEDS_NEWER: &str = "Your computer has an older Troupe. Update it to run a routine from here.";
+const NO_NEEDS_NEWER: &str = "Your computer has an older Troupe. Update it to say no from here.";
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
 pub(super) fn words(error: &WsError) -> String {
@@ -32,7 +34,7 @@ pub(super) fn words(error: &WsError) -> String {
         "REVISION_CONFLICT" => CHANGED.to_owned(),
         "CREW_CHAT_FAILED" => "The chat didn't open. Try again in a minute.".to_owned(),
         _ if past(error) => TIME_PASSED.to_owned(),
-        "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on this computer right now.".to_owned(),
+        "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on your computer right now.".to_owned(),
         code if error.message.is_empty() => code.to_owned(),
         _ => error.message.clone(),
     }
@@ -75,7 +77,7 @@ impl State {
             return;
         }
         let Some(draft) = &mut self.crew_ui.routines.dialog else { return };
-        if draft.saving.is_some() {
+        if draft.saving.is_some() || draft.looking() {
             return;
         }
         draft.error = None;
@@ -90,7 +92,7 @@ impl State {
                     let payload = json!({"routineId": id, "revision": revision, "enabled": true});
                     self.send_draft("crew_routine_approve", payload, Act::Approve(then), then);
                 }
-                Then::Close => self.crew_ui.routines.dialog = None,
+                Then::Close => super::routine_dialog::close(self),
                 Then::Try => self.try_routine(&id, revision),
             }
             return;
@@ -101,6 +103,15 @@ impl State {
         };
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
             Ok(payload) => self.send_draft("crew_routine_save", payload, act, then),
+            Err((field @ Field::Source(Part::Look), why)) => {
+                draft.waits = Some(then);
+                if self.look_to_save(HOST) {
+                    log::info!("[crew.routines] looking into the app before the save");
+                } else if let Some(draft) = &mut self.crew_ui.routines.dialog {
+                    draft.waits = None;
+                    draft.refuse(field, why);
+                }
+            }
             Err((field, why)) => draft.refuse(field, why),
         }
     }
@@ -110,6 +121,7 @@ impl State {
         let print = self.routine_command(kind, payload, act);
         if let Some(draft) = &mut self.crew_ui.routines.dialog {
             draft.saving = Some(then);
+            draft.unanswered = false;
             draft.sent = print;
         }
     }
@@ -136,7 +148,7 @@ impl State {
         }
     }
 
-    /// The panel's "If this computer is asleep", saved with the rest of the routine as it is.
+    /// The panel's "If your computer is asleep", saved with the rest of the routine as it is.
     /// Whether it is on is left out, so the host keeps it.
     pub(crate) fn set_routine_missed(&mut self, id: &str, missed: Missed) {
         let Some(routine) = self.crew_ui.routines.list.get(id) else { return };
@@ -181,6 +193,30 @@ impl State {
         if !self.routines_locked() {
             self.routine_command("crew_routine_delete", json!({"routineId": id}), Act::Delete(id));
         }
+    }
+
+    /// "No thanks", to the suggestion on screen. Only the version shown goes: one that somebody
+    /// turned on meanwhile stays, and so does a newer one of the teammate.
+    pub(crate) fn decline_routine(&mut self) {
+        let open = self.crew_ui.routines.dialog.as_ref();
+        let open = open.filter(|draft| draft.waits_for_an_answer() && draft.saving.is_none() && !draft.looking());
+        let Some((id, revision)) = open.and_then(|draft| Some((draft.routine.clone()?, draft.revision))) else { return };
+        if self.routines_locked() {
+            return;
+        }
+        super::routine_dialog::close(self);
+        let payload = json!({"routineId": id, "revision": revision});
+        self.routine_command("crew_routine_delete", payload, Act::Decline(id));
+    }
+
+    /// The suggestion is still there: say why. Its card and its row still have the way to it.
+    fn no_refused(&mut self, error: &WsError) {
+        if error.code == "REVISION_CONFLICT" {
+            self.toast_error("The suggestion just changed", "Check it again before you answer.");
+            return self.read_routines();
+        }
+        let why = if takes_no_revision(error) { NO_NEEDS_NEWER.to_owned() } else { words(error) };
+        self.toast_error("The suggestion is still there", &why);
     }
 
     /// Whether this exact command is still unanswered.
@@ -283,6 +319,13 @@ impl State {
                 Ok(_) => self.routine_deleted(&id),
                 Err(e) => self.toast_error("Could not delete the routine", &words(&e)),
             },
+            Act::Decline(id) => match result {
+                Err(e) if e.code != "not_found" => self.no_refused(&e),
+                _ => {
+                    self.crew_ui.routines.suggested.said_no(&id);
+                    self.routine_deleted(&id);
+                }
+            },
             Act::Replace { id, revision, again } => match result {
                 // It may have reached the host: the next list says whether to send it again.
                 Err(e) if e.code == CLOSED && !again => self.crew_ui.routines.unanswered.push((id, revision)),
@@ -322,7 +365,7 @@ impl State {
     fn replaced_stays(&mut self, id: &str, error: &WsError) {
         let name = self.crew_ui.routines.list.get(id).map_or("The proposal", |r| r.name.as_str());
         let why = if takes_no_revision(error) {
-            format!("{name} is on both teammates. Taking it off the first one needs a newer Troupe server.")
+            format!("{name} is on both teammates. Your computer has an older Troupe. Update it to take it off the first one.")
         } else if error.code == "REVISION_CONFLICT" {
             format!("{name} just changed, so the first one stays too. Check it before you remove it.")
         } else if error.code == CLOSED {
@@ -383,6 +426,33 @@ impl State {
         }
     }
 
+    /// The list came after a link had taken the answer to a save with it. A new routine that is in
+    /// it was saved: its form goes, so nobody saves it twice.
+    pub(super) fn drop_landed_routines(&mut self) {
+        let ui = &mut self.crew_ui.routines;
+        let landed = |draft: &Draft| {
+            ui.list.all().iter().find(|routine| draft.landed_as(routine)).map(|r| (draft.sent, r.clone()))
+        };
+        let mut saved: Vec<(u64, CrewRoutine)> = ui.parked.iter().filter_map(landed).collect();
+        ui.parked.retain(|draft| !saved.iter().any(|(sent, _)| *sent == draft.sent));
+        let open = ui.dialog.as_ref().and_then(landed);
+        if open.is_some() {
+            super::routine_dialog::close(self);
+        }
+        saved.extend(open);
+        for (sent, routine) in saved {
+            log::info!("[crew.routines] an unanswered save is in the list; dropping its form");
+            // The same routine again, made later, is a new one.
+            self.crew_ui.routines.commands.remove(&sent);
+            self.told_saved(&routine);
+        }
+    }
+
+    fn told_saved(&mut self, routine: &CrewRoutine) {
+        let how = if routine.enabled { "is on" } else { "is saved" };
+        self.toasts.push(self.now, ToastKind::Success, format!("{} {how}", routine.name), None);
+    }
+
     fn routine_saved(&mut self, then: Then, tag: u64, result: Result<Option<Value>, WsError>) {
         match result {
             Ok(value) => {
@@ -391,14 +461,12 @@ impl State {
                 if let Some(routine) = &routine {
                     ui.list.upsert(routine.clone());
                 }
+                ui.parked.retain(|draft| !draft.waits_for(tag));
                 // The dialog may be closed, or open on another routine, by the time this lands.
                 let mine = ui.dialog_of(tag).is_some();
                 match (then, routine) {
-                    (Then::Close, _) if mine => ui.dialog = None,
-                    (Then::Close, Some(routine)) => {
-                        let how = if routine.enabled { "is on" } else { "is saved" };
-                        self.toasts.push(self.now, ToastKind::Success, format!("{} {how}", routine.name), None);
-                    }
+                    (Then::Close, _) if mine => super::routine_dialog::close(self),
+                    (Then::Close, Some(routine)) => self.told_saved(&routine),
                     (Then::Close, None) => {}
                     (Then::Try, Some(routine)) if mine => {
                         if let Some(draft) = &mut ui.dialog {
@@ -416,11 +484,29 @@ impl State {
             }
             Err(e) => {
                 let conflict = e.code == "REVISION_CONFLICT";
+                // The link took the answer with it, so nobody here knows whether it is saved.
+                let unanswered = e.code == CLOSED;
+                let why = if unanswered { MAY_BE_SAVED.to_owned() } else { words(&e) };
                 let ui = &mut self.crew_ui.routines;
                 let Some(draft) = ui.dialog_of(tag) else {
-                    return self.toast_error("Could not save the routine", &words(&e));
+                    let aside = ui.parked.iter_mut().find(|draft| draft.waits_for(tag));
+                    let title = match aside {
+                        Some(draft) => {
+                            draft.saving = None;
+                            draft.unanswered = unanswered;
+                            if unanswered {
+                                "What you wrote is kept"
+                            } else {
+                                "The routine isn't saved. What you wrote is kept"
+                            }
+                        }
+                        None if unanswered => "Check your routines",
+                        None => "Could not save the routine",
+                    };
+                    return self.toast_error(title, &why);
                 };
                 draft.saving = None;
+                draft.unanswered = unanswered;
                 if conflict {
                     draft.stale();
                 } else if e.code == "not_found" && draft.routine.is_some() && draft.replaces().is_none() {
@@ -434,7 +520,7 @@ impl State {
                     let (field, why) = reason.unwrap_or_else(|| (Field::of_issue(&e.message), e.message.clone()));
                     draft.refuse(field, why);
                 } else {
-                    draft.error = Some((Field::Form, words(&e)));
+                    draft.error = Some((Field::Form, why));
                 }
                 // A frame that came while this was on the wire waited for its answer.
                 ui.follow_dialog();

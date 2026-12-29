@@ -30,6 +30,9 @@ pub enum Host {
     Chat(String),
     /// The launcher's composer, by project.
     Launcher(String),
+    /// The box of a group in Crew, by group. Only its files are here (`crew::group_files`): the
+    /// words are in the group's room.
+    Group(String),
 }
 
 impl Host {
@@ -37,6 +40,7 @@ impl Host {
         match self {
             Host::Chat(id) => format!("composer-chat-{id}"),
             Host::Launcher(id) => format!("composer-launcher-{id}"),
+            Host::Group(id) => format!("crew-group-box-{id}"),
         }
     }
 }
@@ -64,7 +68,7 @@ pub(crate) fn chat_gutter(narrow: bool) -> f32 {
 fn composer_outer(host: &Host, width: f32, narrow: bool) -> f32 {
     match host {
         Host::Chat(_) => width + if narrow { CHAT_DOCK_GUTTERS_NARROW } else { CHAT_DOCK_GUTTERS },
-        Host::Launcher(_) => width,
+        Host::Launcher(_) | Host::Group(_) => width,
     }
 }
 
@@ -323,6 +327,7 @@ impl State {
     pub(crate) fn project_of(&self, host: &Host) -> Option<String> {
         match host {
             Host::Launcher(id) => Some(id.clone()),
+            Host::Group(_) => None,
             Host::Chat(id) => self
                 .session.chats
                 .get(id)
@@ -358,6 +363,7 @@ impl State {
                 Some((worktree, branch)) => ui::composer::view::Foot::Chat { worktree: Some(worktree), branch },
                 None => ui::composer::view::Foot::Chat { worktree: None, branch },
             },
+            Host::Group(_) => ui::composer::view::Foot::Chat { worktree: None, branch },
             Host::Launcher(id) if id == crate::new_chat::QUICK => ui::composer::view::Foot::Quick,
             Host::Launcher(id) => {
                 let workspace = self.launch_workspace(id, branch.as_deref());
@@ -395,7 +401,7 @@ impl State {
             TriggerKind::Slash => {
                 let commands = match host {
                     Host::Chat(id) => self.session.chat.acp.commands.get(id).cloned().unwrap_or_default(),
-                    Host::Launcher(_) => Vec::new(),
+                    Host::Launcher(_) | Host::Group(_) => Vec::new(),
                 };
                 let root = self.root_of(host).unwrap_or_default();
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
@@ -415,7 +421,7 @@ impl State {
                     .map(|r| menu::normalize_root(&r));
                 let skip = match host {
                     Host::Chat(id) => id.as_str(),
-                    Host::Launcher(_) => NO_DRAFT,
+                    Host::Launcher(_) | Host::Group(_) => NO_DRAFT,
                 };
                 let chats: Vec<ChatRef> = self
                     .project_of(host)
@@ -449,7 +455,7 @@ impl State {
                             kind: model::notes::note_kind_label(n).to_owned(),
                         })
                         .collect(),
-                    Host::Launcher(_) => Vec::new(),
+                    Host::Launcher(_) | Host::Group(_) => Vec::new(),
                 };
                 let searching = self
                     .draft(host)
@@ -964,6 +970,7 @@ impl State {
             .is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty())
         {
             self.start_auto_resume(session);
+            self.reopen_for_send(session);
         }
         if !self.notes_ready_for(session, &token_text) || !self.skills_ready_for(host, &token_text)
         {

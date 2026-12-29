@@ -243,12 +243,30 @@ fn only_the_export_tool_writes_an_export_to_a_file() {
     let seen = mount_renderer(&harness.router(), "conn-a", "proj-1", 1, |_| {
         Some(Ok(json!({"format": "svg", "data": "PHN2Zy8+"}).to_string()))
     });
-    let file = harness.cwd.join("main.svg");
-    std::fs::write(&file, "the user's").unwrap();
-    for command in ["file.export", "file.exportSvg", "file.exportFramesPdf"] {
-        let export = json!({"command": command, "params": {"path": "main.svg"}});
+    let files = ["main.svg", "main.pdf"].map(|name| harness.cwd.join(name));
+    for file in &files {
+        std::fs::write(file, "the user's").unwrap();
+    }
+    for (command, path, says) in [
+        (
+            "file.export",
+            "main.svg",
+            "with the `export` tool and its `path`",
+        ),
+        (
+            "file.exportSvg",
+            "main.svg",
+            "with the `export` tool and its `path`",
+        ),
+        (
+            "file.exportFramesPdf",
+            "main.pdf",
+            "with the `export` tool, `framesPdf: true`",
+        ),
+    ] {
+        let export = json!({"command": command, "params": {"path": path}});
         for (tool, args, says) in [
-            ("run_command", export.clone(), "with the `export` tool"),
+            ("run_command", export.clone(), says),
             ("batch", json!({"commands": [export]}), "export"),
         ] {
             let mut bridge = Bridge::new(configs[0].clone()).with_tool(tool);
@@ -263,7 +281,9 @@ fn only_the_export_tool_writes_an_export_to_a_file() {
         seen.recv_timeout(Duration::from_millis(200)).is_err(),
         "no call reached the editor"
     );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "the user's");
+    for file in &files {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "the user's");
+    }
 }
 
 #[test]

@@ -488,6 +488,41 @@ fn close_tab_on_an_unavailable_quick_chat_leaves_the_quick_chat_view() {
     assert_eq!(rt.state.new_chat.quick, None, "the quick chat view closes");
 }
 
+/// The host closes the agent of a chat before a turn when the teammate has other apps.
+#[test]
+fn a_prompt_whose_agent_was_closed_first_goes_out_once_the_chat_is_back() {
+    use crate::composer_accounts_tests::{calls, claude_chat, reopen, settle};
+    let mut rt = claude_chat();
+    let host = Host::Chat("chat-1".into());
+    rt.update_if(|s, _| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("hello").rich();
+        s.composer_send(&host);
+        true
+    });
+    settle(&mut rt);
+    let sent = calls(&rt.state, WsRequestType::SendPrompt);
+    let (_, prompt) = sent.last().expect("the prompt goes out");
+    let turn = prompt["turnId"].as_str().expect("turn id").to_owned();
+    let refused = WsError {
+        code: "not_found".into(),
+        message: "session does not belong to the supplied live agent".into(),
+        details: None,
+    };
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.status = SessionStatus::Closed;
+        s.prompt_settled("chat-1".into(), turn.clone(), Err(refused.clone()));
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.toasts.visible().is_empty(), "nothing failed");
+    reopen(&mut rt, "agent-2");
+    let again = calls(&rt.state, WsRequestType::SendPrompt);
+    assert_eq!(again.len(), sent.len() + 1);
+    let (_, last) = again.last().expect("the prompt again");
+    assert_eq!((&last["agentId"], &last["content"]), (&json!("agent-2"), &prompt["content"]));
+}
+
 #[test]
 fn a_prompt_queued_during_the_automatic_resume_goes_out_once_the_chat_is_back() {
     use crate::composer_accounts_tests::{answer, calls, claude_chat, reopen, settle};
@@ -834,6 +869,33 @@ fn a_members_page_reads_the_messages_again_when_the_host_stopped_the_chat_off_sc
     let before = payload_reads(&rt.state).len();
     let (call, _) = reads(&rt.state, WsRequestType::CrewMemberOpenChat).pop().expect("the page asks for her chat");
     answer(&mut rt, call, &Ok(Some(json!({ "memberId": "mia", "chatId": "chat-1" }))));
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "the page reads its history");
+}
+
+#[test]
+fn crews_chat_page_reads_the_messages_again_when_the_host_stopped_the_chat_while_code_showed() {
+    use model::crew::{CrewPage, WorkspaceMode};
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default();
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.open_crew_page(CrewPage::Chat { session_id: "chat-1".into() });
+        s.sync_chats();
+        close_tab(s, "chat-1");
+        s.sync_chats();
+        s.switch_workspace(WorkspaceMode::Code);
+        s.sync_chats();
+    });
+    let before = payload_reads(&rt.state).len();
+    set(&mut rt, |s| {
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.switch_workspace(WorkspaceMode::Code);
+    });
+    assert_eq!(payload_reads(&rt.state).len(), before, "a chat that kept its messages shows at once");
+    set(&mut rt, |s| {
+        s.session.chat.acp.messages.remove("chat-1");
+        s.switch_workspace(WorkspaceMode::Crew);
+    });
     assert_eq!(payload_reads(&rt.state).len(), before + 1, "the page reads its history");
 }
 

@@ -51,6 +51,8 @@ pub struct QueueSpec<'a> {
     /// Steer's offer, none while the chat reopens (nothing can be sent yet): whether the agent
     /// takes input into its running turn, so Steer does not stop it.
     pub steer_joins_turn: Option<bool>,
+    /// The teammate the prompts go to, in Crew: the panel says it in plain words.
+    pub teammate: Option<&'a str>,
 }
 
 /// The Steer button's tooltip (`PromptQueuePanel`'s `hint`).
@@ -144,13 +146,25 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
     let on_hover = |action: El| if spec.phone { action } else { action.group_opacity(0.0, 1.0) };
     let steer = spec.steer_joins_turn.map(|joins| {
         let (steer, id) = (on.clone(), item.id.clone());
-        let button = Button::new("Steer").variant(ButtonVariant::Ghost).icon(&super::glyphs::CORNER_DOWN_RIGHT).glyph(12.0);
+        let (words, hint) = match spec.teammate {
+            Some(name) if joins => ("Send now", format!("{name} reads it while working")),
+            Some(name) => ("Send now", format!("{name} stops and reads this first")),
+            None => ("Steer", steer_hint(joins).to_owned()),
+        };
+        let glyph = &super::glyphs::CORNER_DOWN_RIGHT;
+        // On a phone "Send now" would leave the message itself about 100 points.
+        let button = if spec.phone && spec.teammate.is_some() {
+            Button::icon_only(glyph, words, ButtonSize::Touch).glyph(14.0)
+        } else {
+            Button::new(words).icon(glyph).glyph(12.0)
+        };
+        let button = button.variant(ButtonVariant::Ghost);
         let button = if spec.phone { button.size(ButtonSize::Touch) } else { button.size(ButtonSize::Xs).fill(c.foreground.alpha(0.1)) };
         let button = button
             .build(t)
             .key(format!("{key}-queue-steer-{n}"))
-            .label(named("Steer"))
-            .help(steer_hint(joins))
+            .label(named(words))
+            .help(hint)
             .help_side(rune::Side::Top)
             .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx));
         // An agent that takes input mid-turn shows Steer at rest: nothing else says it can.
@@ -164,8 +178,8 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         t,
         format!("{key}-queue-remove-{n}"),
         &i::TRASH2,
-        named("Remove from queue"),
-        "Remove",
+        named(if spec.teammate.is_some() { "Take back" } else { "Remove from queue" }),
+        if spec.teammate.is_some() { "Take back" } else { "Remove" },
         QueueAct::Remove(item.id.clone()),
         on,
     )));
@@ -207,7 +221,11 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
     let key = spec.key;
     let count = spec.rows.len();
     let toggle = on.clone();
-    let clear = queue_icon(t, format!("{key}-queue-clear"), &i::X, "Clear queue".to_owned(), "Clear queue", QueueAct::Clear, on);
+    let (count_words, clear_words) = match spec.teammate {
+        Some(_) => (format!("{count} waiting"), "Take all back"),
+        None => (format!("{count} queued"), "Clear queue"),
+    };
+    let clear = queue_icon(t, format!("{key}-queue-clear"), &i::X, clear_words.to_owned(), clear_words, QueueAct::Clear, on);
     let head = if spec.phone { row_height(true) } else { 32.0 };
     let header = row()
         .key(format!("{key}-queue-head"))
@@ -226,13 +244,13 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
                 .gap(6.0)
                 .items_center()
                 .role("button")
-                .label(format!("{count} queued"))
+                .label(count_words.clone())
                 .child(
                     row().w(16.0).h(16.0).center().child(
                         icon(if spec.open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground),
                     ),
                 )
-                .child(text(format!("{count} queued")).font(tabular(if spec.phone { TEXT_TOUCH } else { TEXT_XS })).color(c.muted_foreground))
+                .child(text(count_words).font(tabular(if spec.phone { TEXT_TOUCH } else { TEXT_XS })).color(c.muted_foreground))
                 .on_press(move |s: &mut S, tx: &mut rune::Tx| toggle(s, QueueAct::Toggle, tx)),
         )
         .child(clear);

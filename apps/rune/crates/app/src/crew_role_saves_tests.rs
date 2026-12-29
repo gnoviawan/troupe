@@ -161,7 +161,7 @@ fn a_waiting_text_that_meets_someone_elses_change_says_so() {
         toasts(&s),
         [(
             "Mia's job was changed somewhere else".to_owned(),
-            Some("Your text is not saved yet. Open their job to choose which one to keep.".to_owned())
+            Some("Your text is not saved yet. Open the job to choose which one to keep.".to_owned())
         )]
     );
     s.open_crew_member("mia");

@@ -7,7 +7,7 @@ pub mod account_chip;
 mod actions;
 pub mod agent_menu;
 pub mod attach;
-mod attachments;
+pub mod attachments;
 pub mod connectors;
 pub mod controls;
 pub mod field;
@@ -24,6 +24,7 @@ pub mod mentions;
 pub mod queue;
 pub mod selector;
 pub mod send;
+pub mod talk;
 pub mod view;
 pub mod viewer;
 

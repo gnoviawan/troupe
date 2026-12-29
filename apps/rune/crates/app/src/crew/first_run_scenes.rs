@@ -1,10 +1,12 @@
 //! Snapshot scenes of Crew's first run and of Today with nobody hired.
 
-use model::crew::WorkspaceMode;
+use model::crew::{OUTDATED, WorkspaceMode};
+use model::crew_requests::APPROVE_NOT_ALLOWED;
 use model::settings::accounts::Provider;
 use model::setup::Decision;
 use rune::TextEdit;
 use serde_json::{Value, json};
+use troupe_protocol::ws::WsError;
 
 use super::first_run::{Hire, Path, Step};
 use crate::State;
@@ -30,11 +32,18 @@ pub fn welcome_code_scene(s: &mut State) {
     s.first_run.crew.choice = Some(WorkspaceMode::Code);
 }
 
-/// A host without Crew: its card says why, and Code is picked.
+/// A computer whose Troupe is from before Crew: its card says so, and Code is picked.
 pub fn welcome_off_scene(s: &mut State) {
     first_run(s);
     s.crew.loaded = false;
-    s.crew.watch_failed("Update Troupe on this computer to use Crew.");
+    s.crew.watch_failed(OUTDATED);
+}
+
+/// The same computer, opened in Crew.
+pub fn unavailable_scene(s: &mut State) {
+    super::shell_scene(s);
+    s.crew.loaded = false;
+    s.crew.watch_failed(OUTDATED);
 }
 
 fn ai(s: &mut State, claude: Value) {
@@ -50,6 +59,8 @@ fn ai(s: &mut State, claude: Value) {
               "distribution": { "binary": { "linux-x86_64": { "archive": "https://example.com/codex.tar.gz", "cmd": "codex-acp" } } } },
             { "id": "gemini", "name": "Gemini CLI", "status": "needs-runtime",
               "distribution": { "npx": { "package": "@google/gemini-cli" } } },
+            { "id": "cursor", "name": "Cursor", "status": "manual-install",
+              "distribution": { "binary": { "linux-x86_64": { "cmd": "cursor-agent" } } } },
             { "id": "opencode", "name": "OpenCode", "status": "install-required",
               "distribution": { "binary": { "linux-x86_64": { "archive": "https://example.com/opencode.tar.gz", "cmd": "opencode" } } } },
         ],
@@ -77,6 +88,20 @@ pub fn ai_installing_scene(s: &mut State) {
     s.first_run.agents_step.busy.insert("codex-acp".into(), "Installing…".into());
 }
 
+/// "Other AI" and one "Why?" are open.
+pub fn ai_other_scene(s: &mut State) {
+    ai(s, signed_out());
+    let step = &mut s.first_run.agents_step;
+    step.show_all = true;
+    step.guides.insert("gemini".into());
+}
+
+/// `--scene crew-first-ai-why`: Gemini needs Node.js on the computer, and "Why?" says so.
+pub fn ai_why_scene(s: &mut State) {
+    ai_ready_scene(s);
+    s.first_run.agents_step.guides.insert("gemini".into());
+}
+
 /// Nina's question, nothing typed yet.
 pub fn meet_scene(s: &mut State) {
     first_run(s);
@@ -94,6 +119,12 @@ pub fn suggested_scene(s: &mut State) {
     s.suggest_crew();
 }
 
+/// `--scene crew-first-suggested-light`: the same in light mode.
+pub fn suggested_light_scene(s: &mut State) {
+    suggested_scene(s);
+    s.dark = false;
+}
+
 /// Two hired, one refused, one on the way and one in line.
 pub fn hiring_scene(s: &mut State) {
     suggested_scene(s);
@@ -101,12 +132,30 @@ pub fn hiring_scene(s: &mut State) {
     let states = [
         Hire::Hired,
         Hire::Hired,
-        Hire::Failed("The crew record changed. Try again.".into()),
+        Hire::Failed("Mia could not join. Try again.".into()),
         Hire::Hiring,
         Hire::Waiting,
     ];
     for (person, state) in s.first_run.crew.people.iter_mut().zip(states) {
         person.hire = state;
+    }
+}
+
+/// Two people were refused, and nobody is on the way.
+pub fn refused_scene(s: &mut State) {
+    suggested_scene(s);
+    for (at, person) in s.first_run.crew.people.iter_mut().enumerate() {
+        let name = person.name.text.clone();
+        person.hire = if matches!(at, 1 | 2) { Hire::Failed(format!("{name} could not join. Try again.")) } else { Hire::Hired };
+    }
+}
+
+/// `--scene crew-first-refused-all`: this device may not approve, so nobody could be hired from it.
+pub fn refused_all_scene(s: &mut State) {
+    suggested_scene(s);
+    let refused = WsError { code: APPROVE_NOT_ALLOWED.into(), message: String::new(), details: None };
+    for person in &mut s.first_run.crew.people {
+        person.hire = super::first_run::refusal(person.name.text.trim(), &refused);
     }
 }
 

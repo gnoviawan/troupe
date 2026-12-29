@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use model::chat_media::ImageSource;
+use model::crew_group_files::of_key;
 use model::picture_bytes::picture_bytes;
 use rune::{Image, ImageCache, Waker};
 
@@ -93,6 +94,11 @@ impl ChatImages {
         };
         self.seen.borrow_mut().insert(src.to_owned(), image.clone());
         image
+    }
+
+    /// The picture for `src` if it is here. One that is not is not asked for.
+    pub fn kept(&self, src: &str) -> Option<Image> {
+        self.seen.borrow().get(src).cloned().flatten()
     }
 
     /// A decoded 1×1 picture for a video or audio image, so the reply can draw its player.
@@ -212,6 +218,29 @@ impl ChatImages {
         });
         self.seen.borrow_mut().insert(key.to_owned(), image);
         true
+    }
+
+    /// A new link: the files of a group that could not be read on the old one are asked for again
+    /// when they show.
+    pub fn ask_refused_again(&self) {
+        self.seen.borrow_mut().retain(|key, image| image.is_some() || of_key(key).is_none());
+    }
+
+    /// Whether the read of `key` failed. One that is on its way did not.
+    pub fn has_failed(&self, key: &str) -> bool {
+        matches!(self.seen.borrow().get(key), Some(None))
+    }
+
+    /// Somebody wants the picture for `key` that could not be read or decoded: it is asked for
+    /// when it is drawn next.
+    pub fn ask_again(&self, key: &str) {
+        let is_here = |image: &Option<Image>| image.as_ref().is_some_and(|image| image.error().is_none());
+        if self.seen.borrow().get(key).is_none_or(is_here) {
+            return;
+        }
+        log::info!("[chat] a picture is asked for again");
+        self.seen.borrow_mut().remove(key);
+        self.bytes.borrow_mut().remove(key);
     }
 
     /// Whether a read or fetch of `key` is on its way.

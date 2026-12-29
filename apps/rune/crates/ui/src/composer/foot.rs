@@ -99,6 +99,8 @@ pub struct Workspace {
     pub computers: Vec<ComputerChoice>,
     pub computer: Option<String>,
     pub current_computer_label: String,
+    /// The shown computer's id in `computers`; its row is the "Current" one.
+    pub current_computer: Option<String>,
     pub repos: Vec<RepoChoice>,
     pub repo: Option<String>,
     pub current_project_label: Option<String>,
@@ -120,9 +122,8 @@ pub struct Workspace {
 /// The working copy a composer shows under its card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Foot {
-    /// A Crew member's home folder, which has no checkout. `connectors` is off in the Crew
-    /// workspace, whose chats read as conversations.
-    Member { name: String, connectors: bool },
+    /// A Crew member's home folder in Code, which has no checkout and no connectors of its own.
+    Member { name: String },
     /// A running chat's, read-only (`ComposerWorktreeLabel`): "Current checkout · branch", or
     /// the worktree folder's name in its place for a chat in a worktree.
     Chat { worktree: Option<String>, branch: Option<String> },
@@ -328,8 +329,9 @@ fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Wor
             None => current,
         };
         let monitor = named("Monitor");
-        let mut items = vec![choice(current.to_owned(), w.computer.is_none(), false, WorkspaceAct::Computer(None)).icon(monitor).badge("Current")];
-        items.extend(w.computers.iter().map(|c| {
+        let is_here = w.computer.is_none() || w.computer == w.current_computer;
+        let mut items = vec![choice(current.to_owned(), is_here, false, WorkspaceAct::Computer(None)).icon(monitor).badge("Current")];
+        items.extend(w.computers.iter().filter(|c| w.current_computer.as_ref() != Some(&c.id)).map(|c| {
             choice(c.label.clone(), w.computer.as_ref() == Some(&c.id), !c.online, WorkspaceAct::Computer(Some(c.id.clone()))).icon(monitor).badge(c.status.clone())
         }));
         out.push(picker(StripMenu::Computer, "computer", "Target computer", 280.0, monitor, (shown, ""), items));
@@ -407,7 +409,7 @@ fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Wor
 /// leaves the branch to its tooltip. The phone shows none for a chat.
 pub(super) fn working_copy<'a, S: 'static>(t: &'a Tokens, key: &str, foot: &Foot, narrow: bool, phone: bool, locked: bool, on: &OnWorkspace<S>) -> WorkingCopy<'a> {
     match foot {
-        Foot::Member { name, .. } if !phone => {
+        Foot::Member { name } if !phone => {
             let words = format!("{name}'s folder");
             WorkingCopy { picks: vec![read_only(t, "crew-member-folder".to_owned(), &i::FOLDER, words.clone(), words, false)], place: Vec::new() }
         }

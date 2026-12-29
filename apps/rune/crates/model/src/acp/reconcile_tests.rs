@@ -212,6 +212,7 @@ fn an_echo_before_the_lost_reply_accepts_the_turn() {
             session_id: "s1".into(),
             turn_id: Some("id-1".into()),
             content: Some(vec![json!({ "type": "text", "text": "hello" })]),
+            knows: None,
         },
         Some(3.0),
     ));
@@ -254,6 +255,7 @@ fn a_resend_whose_command_was_confirmed_meanwhile_is_ignored() {
             session_id: "s1".into(),
             turn_id: Some("id-1".into()),
             content: Some(vec![json!({ "type": "text", "text": "hello" })]),
+            knows: None,
         },
         Some(3.0),
     ));

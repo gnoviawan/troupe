@@ -72,6 +72,7 @@ pub async fn ask(
 ) -> Result<String, StartError> {
     let turn = Turn {
         content: ask_text(sentence),
+        pictures: Vec::new(),
         record: sentence.to_string(),
         turn_id: format!("routine-ask-{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
@@ -122,6 +123,7 @@ impl HostMemberChats {
         let turn_id = format!("routine-{}", post.run_id);
         let turn = Turn {
             content: text.clone(),
+            pictures: Vec::new(),
             record: text,
             turn_id: turn_id.clone(),
             origin: TurnOrigin::Host,
@@ -144,7 +146,7 @@ impl HostMemberChats {
         .await
         .map_err(|error| match error {
             StartError::Paused => RoutinePostError::Paused,
-            StartError::Busy => RoutinePostError::Busy,
+            StartError::Busy | StartError::KeepsApp | StartError::NoRoom => RoutinePostError::Busy,
             StartError::MemberGone => RoutinePostError::MemberGone,
             StartError::CannotAsk(_) => RoutinePostError::Unavailable(CannotAsk::REASON),
             StartError::Unavailable(reason) => RoutinePostError::Unavailable(reason),
@@ -271,8 +273,8 @@ impl MemberChats for HostMemberChats {
         let Some(crew) = super::installed().map(|crew| crew.state()) else {
             return futures::future::ready(StartOutcome::Unknown).boxed();
         };
-        let chat = super::initiative::home_chat(&crew, hire);
-        super::initiative::find_turn(self.acp.persistence(), chat, turn_id).boxed()
+        let chats = super::initiative::idea_chats(&crew, hire);
+        super::initiative::find_turn(self.acp.persistence(), chats, turn_id).boxed()
     }
 
     fn rules(&self, hire: &Hire) -> Vec<LookRule> {

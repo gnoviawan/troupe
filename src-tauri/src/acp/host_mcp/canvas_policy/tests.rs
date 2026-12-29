@@ -109,10 +109,14 @@ fn save_is_the_host_save_whatever_path_it_names() {
 }
 
 fn export_to(params: Value) -> (String, Value) {
+    written_by_troupe("file.export", params)
+}
+
+fn written_by_troupe(command: &str, params: Value) -> (String, Value) {
     let CanvasRoute::ExportTo { path, execute } =
-        route("engine.execute", &execute("file.export", params))
+        route("engine.execute", &execute(command, params))
     else {
-        panic!("an export with a path is written by Troupe");
+        panic!("{command} with a path is written by Troupe");
     };
     (path, execute)
 }
@@ -131,6 +135,41 @@ fn an_export_with_a_path_runs_without_it_and_keeps_its_options() {
         ),
         "the format the path's extension named, which the editor no longer sees"
     );
+}
+
+/// The command takes no `format`.
+#[test]
+fn a_pdf_of_all_frames_runs_without_its_path_and_gets_no_format() {
+    let (path, stripped) = written_by_troupe(
+        "file.exportFramesPdf",
+        json!({"path": "out/deck.PDF", "page": 7, "cmyk": true}),
+    );
+    assert_eq!(path, "out/deck.PDF");
+    assert_eq!(
+        stripped,
+        execute("file.exportFramesPdf", json!({"page": 7, "cmyk": true}))
+    );
+    assert_eq!(
+        route(
+            "engine.execute",
+            &execute("file.exportFramesPdf", json!({"cmyk": true}))
+        ),
+        CanvasRoute::Forward
+    );
+}
+
+#[test]
+fn a_pdf_of_all_frames_replaces_nothing_but_a_pdf() {
+    for requested in ["src/main.rs", "out/deck", "hero.png"] {
+        let route = route(
+            "engine.execute",
+            &execute("file.exportFramesPdf", json!({"path": requested})),
+        );
+        let CanvasRoute::Refuse(error) = route else {
+            panic!("{requested} is not a PDF");
+        };
+        assert!(error.message.contains(".pdf"), "{}", error.message);
+    }
 }
 
 #[test]
@@ -253,12 +292,6 @@ fn a_command_that_names_a_file_is_refused_and_its_inline_form_goes_to_the_editor
             "file.exportSvg",
             json!({"ids": [4], "path": "brand/logo.svg"}),
             json!({"ids": [4]}),
-            "the `export` tool",
-        ),
-        (
-            "file.exportFramesPdf",
-            json!({"path": "out/deck.pdf", "cmyk": true}),
-            json!({"cmyk": true}),
             "the `export` tool",
         ),
         (

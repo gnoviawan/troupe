@@ -15,6 +15,7 @@ use crate::acp::antigravity_agent::AntigravityLaunchAuth;
 use crate::acp::claude_limit::schedule::{Schedule, ScheduledResume};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::events::EVENT_ANTIGRAVITY_LIMIT_ACTION;
+use crate::acp::manager::PromptAcceptHook;
 use crate::acp::{AcpManager, AntigravitySignInCheck};
 use crate::logging::redact_session_id;
 use crate::web::WsRelaySink;
@@ -35,7 +36,7 @@ pub(super) struct Supervisor {
     grace: Duration,
     limited: Arc<LimitedAccounts>,
     attempts: HashSet<Attempt>,
-    clock: Arc<TurnClock>,
+    pub(super) clock: Arc<TurnClock>,
 }
 
 impl Supervisor {
@@ -116,11 +117,11 @@ impl Supervisor {
         self.acp.forget_recipes_without_agent();
     }
 
-    fn hold_recipe(&self, session_id: &str) {
+    pub(super) fn hold_recipe(&self, session_id: &str) {
         self.acp.keep_launch_recipe(session_id, true);
     }
 
-    fn release_recipe(&mut self, session_id: &str) {
+    pub(super) fn release_recipe(&mut self, session_id: &str) {
         self.acp.keep_launch_recipe(session_id, false);
         self.forget_unheld_recipes();
     }
@@ -282,6 +283,7 @@ impl Supervisor {
                     account_id: Some(agent_account),
                     window: Some(kind),
                     turn_mark: self.clock.now(),
+                    retry: None,
                 });
                 self.emit(
                     &session_id,
@@ -329,6 +331,7 @@ impl Supervisor {
                     account_id: Some(account_id),
                     window: None,
                     turn_mark: self.clock.now(),
+                    retry: None,
                 });
                 log::info!("[antigravity-limit] chat {chat} continues at {at} (asked by a client)");
                 self.emit(
@@ -469,24 +472,34 @@ impl Supervisor {
                 }
             },
         };
-        self.emit(
-            &session_id,
-            &entry.project_id,
-            AntigravityLimitAction::Resumed {
-                from_agent_id,
-                new_agent_id: agent_id.0.clone(),
-            },
-        );
-        let account = match (&entry.account_id, &snapshot) {
-            (Some(id), Some(snapshot)) => account_ref(snapshot, id).name,
-            _ => "the account".to_string(),
+        let notice = match &entry.retry {
+            Some(retry) => retry.notice.clone(),
+            None => {
+                let account = match (&entry.account_id, &snapshot) {
+                    (Some(id), Some(snapshot)) => account_ref(snapshot, id).name,
+                    _ => "the account".to_string(),
+                };
+                let reset = chrono::DateTime::from_timestamp(entry.at, 0)
+                    .map_or_else(String::new, |at| at.format("%H:%M UTC").to_string());
+                resume_notice(&account, window_name(entry.window.as_deref()), &reset)
+            }
         };
-        let reset = chrono::DateTime::from_timestamp(entry.at, 0)
-            .map_or_else(String::new, |at| at.format("%H:%M UTC").to_string());
-        let notice = resume_notice(&account, window_name(entry.window.as_deref()), &reset);
-        self.send_notice(&agent_id, &session_id, &notice).await;
-        drop(moving);
-        finish(self);
+        // Only the first try holds the chat for a client that waits for it: an
+        // agent that is to be closed for other apps is not while it is held.
+        let held = entry.retry.is_none().then_some(moving);
+        let resumed = AntigravityLimitAction::Resumed {
+            from_agent_id,
+            new_agent_id: agent_id.0.clone(),
+        };
+        let resumed = self.says(&session_id, &entry.project_id, resumed);
+        let taken = self
+            .send_notice(&agent_id, &session_id, &notice, Some(resumed))
+            .await;
+        drop(held);
+        match taken {
+            Ok(()) => finish(self),
+            Err(why) => self.did_not_go_on(entry, notice, why),
+        }
     }
 
     pub(super) async fn live_owner(
@@ -503,15 +516,25 @@ impl Supervisor {
         project_id: &str,
         action: AntigravityLimitAction,
     ) {
-        self.acp.record_session_event(
-            &session_id.0,
-            EVENT_ANTIGRAVITY_LIMIT_ACTION,
-            &AntigravityLimitActionEvent {
-                session_id: session_id.0.clone(),
-                project_id: project_id.to_string(),
-                action,
-            },
-        );
+        self.says(session_id, project_id, action)();
+    }
+
+    /// [`Self::emit`] at a moment that someone else picks.
+    pub(super) fn says(
+        &self,
+        session_id: &SessionId,
+        project_id: &str,
+        action: AntigravityLimitAction,
+    ) -> PromptAcceptHook {
+        let acp = Arc::clone(&self.acp);
+        let event = AntigravityLimitActionEvent {
+            session_id: session_id.0.clone(),
+            project_id: project_id.to_string(),
+            action,
+        };
+        Box::new(move || {
+            acp.record_session_event(&event.session_id, EVENT_ANTIGRAVITY_LIMIT_ACTION, &event);
+        })
     }
 }
 
@@ -533,7 +556,7 @@ fn epoch(secs: i64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).unwrap_or(0))
 }
 
-fn epoch_secs(at: SystemTime) -> i64 {
+pub(super) fn epoch_secs(at: SystemTime) -> i64 {
     at.duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }

@@ -194,6 +194,18 @@ fn nothing_is_written_before_the_read_lands_and_text_typed_meanwhile_stays() {
 }
 
 #[test]
+fn words_added_to_a_draft_that_was_never_read_go_under_the_saved_one() {
+    let (mut s, host) = chat();
+    s.composer_words_add(&host, "my version");
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 1, "it is read, on screen or not");
+    answer_read(&mut s, Some("older draft"));
+    assert_eq!(text(&s, &host), "older draft\n\nmy version");
+    s.composer_words_add(&host, "one more");
+    assert_eq!(text(&s, &host), "older draft\n\nmy version\n\none more");
+}
+
+#[test]
 fn a_failed_read_is_asked_again_after_a_pause_and_gates_writes_meanwhile() {
     for code in [crate::sync::CLOSED, "STORE_READ_FAILED"] {
         let (mut s, host) = chat();

@@ -33,10 +33,10 @@ async fn a_question_in_a_group_is_answered_from_another_connection() {
     let turn = &sent["entries"][1]["id"];
     runs.await.unwrap();
     env.relay.emit(&AcpEvent {
-        sid: Some("rm-ask-chat".to_string()),
+        sid: Some("rm-ask-launch".to_string()),
         type_: "acp:question_request",
         payload: json!({
-            "agentId": "helper", "sessionId": "rm-ask-chat", "questionId": "rm-q-1",
+            "agentId": "helper", "sessionId": "rm-ask-launch", "questionId": "rm-q-1",
             "question": "Ship it?", "options": [{ "value": "Yes", "label": "Yes" }]
         }),
     });

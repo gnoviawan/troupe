@@ -175,6 +175,10 @@ pub fn protocol_schema() -> Value {
     add::<ws::WsCanvasReplyPayload>(g);
     add::<ws::WsAgentSummary>(g);
     add::<ws::BackgroundCommandList>(g);
+    add::<ws::CrewMemberChat>(g);
+    add::<ws::CrewRetainedChat>(g);
+    add::<ws::CrewRemembered>(g);
+    add::<ws::CrewRememberedSetPayload>(g);
     add::<ws::AccountEnrollmentGrantClaims>(g);
     add::<ws::EphemeralGithubCloneToken>(g);
     add::<ws::EnsureGithubRepoRequest>(g);

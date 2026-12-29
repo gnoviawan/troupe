@@ -214,12 +214,16 @@ wire_enum! {
         // Crew (host-owned members and groups, `src-tauri/src/crew`): `list`
         // `{}` reads the Crew view `{ version, members, groups, pausedUntil,
         // roles, readOnly }`; every change answers the new view and sends it
-        // to each `crew` watcher. `member_upsert` `{ member, role? }` (role
+        // to each `crew` watcher. A member's `chats` ([`super::CrewMemberChat`])
+        // and `retainedChats` ([`super::CrewRetainedChat`]) say whose chat a
+        // session is and what for. `member_upsert` `{ member, role? }` (role
         // writes the member's ROLE.md), `member_let_go` `{ memberId }`,
         // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
         // `set_paused` `{ pausedUntil | null }`. A refused change is
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
-        // `CREW_WRITE_FAILED`.
+        // `CREW_WRITE_FAILED`. `remembered_set`
+        // ([`super::CrewRememberedSetPayload`]) answers the change of a note
+        // ([`super::CrewRemembered`]), or `CREW_NOTE_CHANGED`.
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",
@@ -289,18 +293,27 @@ wire_enum! {
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
-        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
-        // text, mentions }` → `{ entries }` (the message and its turns),
+        // limit? }` → `{ entries, hasMore }`, `crew_group_file` `{ groupId,
+        // fileId, name, mimeType, size, offset, data }` → `{ received, file? }`
+        // (one part of a file for a message that is still to come),
+        // `crew_group_send` `{ groupId, text, mentions,
+        // files? }` → `{ entries }` (the message and its turns),
+        // `crew_group_mark_read` `{ groupId, rev }` → `{ groupId, readRev }`,
+        // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,
+        // readBy }` (who has read it, and then it stays),
         // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
         // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
         // `crew_turn_retry` and, after a reached hand-off limit,
         // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
         // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
         // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
-        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        // `CREW_FILE_NOT_FOUND`, `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
         CrewTurnSteps = "crew_turn_steps",
+        CrewGroupFile = "crew_group_file",
         CrewGroupSend = "crew_group_send",
+        CrewGroupMarkRead = "crew_group_mark_read",
+        CrewMessageTakeBack = "crew_message_take_back",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",
         CrewTurnContinue = "crew_turn_continue",
@@ -314,6 +327,7 @@ wire_enum! {
         CrewMemberMemory = "crew_member_memory",
         CrewMemberMemoryAdd = "crew_member_memory_add",
         CrewMemberMemoryRemove = "crew_member_memory_remove",
+        CrewRememberedSet = "crew_remembered_set",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where

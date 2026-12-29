@@ -8,13 +8,13 @@ The job is intentionally a live end-to-end test, not a set of mocked view-model 
 2. `run-crew-e2e.sh` starts the real `troupe-rune` desktop binary under Xvfb, attached to that server over loopback, with a throwaway app data directory.
 3. `drive-crew.mjs` drives the running window through Rune's automation socket (`RUNE_DRIVE_SOCK`), clicking keyed controls or the centre of the element carrying the visible label. It does not use hard-coded coordinates.
 
-The journey covers the Crew zero state, hiring, the member rail, the member chat and a deterministic fake-agent reply, Simple/Detailed, a group of two that hand work to each other (the hand-off limit, a request in a turn, a hand-off that waits while the crew is paused, and one outside the group), pause/resume, let-go confirmation, the suggested-id retry after rehiring a let-go name, an event routine on a fake app, the 390×844 phone-width member list and chat, and Crew inside Code: the section's menu, a hire from a job and from a profile, the Crew page, and the same tabs after an app restart.
+The journey covers the Crew zero state, hiring, the member rail, the member chat and a deterministic fake-agent reply, Simple/Detailed, a group whose answer is unread until somebody looks at it, and whose two members hand work to each other (the hand-off limit, a request in a turn, a hand-off that waits while the crew is paused, and one outside the group), pause/resume, let-go confirmation, the suggested-id retry after rehiring a let-go name, an event routine on a fake app, the 390×844 phone-width member list and chat, and Crew inside Code: the section's menu, a hire from a job and from a profile, the Crew page, and the same tabs after an app restart.
 
 The app cannot make an event routine yet. `event-routines.ts` asks the host for two of them on `fake-app.ts`, a small MCP server: one counts ("Not yet today") and one fails its first check, which comes within half a minute. A real new item would take the host's shortest cadence, five minutes, so no run is waited for.
 
 The drive turns Ana from Quiet to Suggest in About → Initiative, which asks for something to look at first, and picks a list of the fake shop. A member's ideas come from looks that take a quarter of an hour, and the fake agent may not look. `ideas.ts` puts two ideas in the isolated server's store instead; the drive starts one, reads the reply in the chat, and puts the other away and back. On a host without crew initiative the step is skipped and `summary.md` says so.
 
-Near the end Ana asks five times to read ROLE.md in her own folder (`[ASK:permission-read]`), and the drive says yes on each card. Today then asks if she should just do it, the drive says yes, and the sixth request goes without a card and is counted under Done on their own. The drive stops the rule from that row's menu and looks at it in About → Initiative. The driver cannot scroll, so the phone's page of the same rows is shot by the snapshot scenes only. The step comes after the phone pass, which needs Settings → Approvals without a rule.
+Near the end Ana asks five times to read ROLE.md in her own folder (`[ASK:permission-read]`), and the drive says yes on each card. Today then asks if she should do it without asking, the drive says yes, and the sixth request goes without a card and is counted under Done without asking. The drive stops the rule from that row's menu and looks at it in About → Initiative. The driver cannot scroll, so the phone's page of the same rows is shot by the snapshot scenes only. The step comes after the phone pass, which needs Settings → Approvals without a rule.
 
 After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up, with no project and no profile) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
 
@@ -37,7 +37,7 @@ The app's data dir is not uploaded: it holds the run's throwaway device key.
 CI is the supported gate. On a Linux checkout with the two binaries already built, the equivalent invocation is:
 
 ```bash
-sudo apt-get install xvfb xdotool mesa-vulkan-drivers
+sudo apt-get install xvfb xdotool xclip mesa-vulkan-drivers
 icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
 VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24' \
   apps/rune/e2e/run-crew-e2e.sh \

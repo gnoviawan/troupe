@@ -3,6 +3,8 @@
 //! same suggestions from its own field. The state lives in `FirstRun`, not `crew_ui`, which is
 //! rebuilt on every link and would lose the answers.
 
+use std::collections::BTreeSet;
+
 use client::http::HttpRequest;
 use client::link::Status;
 use model::crew::{CrewPage, WorkspaceMode, clip_role_bytes, suggested_id};
@@ -14,9 +16,9 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
-use super::members::{Call, recommended_agent};
+use super::members::Call;
+use super::refusals::lasting;
 use crate::State;
-use crate::composer::AgentConfig;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::sync::{CLOSED, Pending};
 
@@ -59,7 +61,10 @@ pub enum Hire {
     Waiting,
     Hiring,
     Hired,
+    /// With the line their row shows.
     Failed(String),
+    /// Not hired, and trying again would end the same way. With the line their row shows.
+    Refused(String),
 }
 
 /// One person on the Meet screen.
@@ -122,6 +127,8 @@ pub struct CrewRun {
     pub running: bool,
     /// The link dropped a hire: the crew here is older than that, so the line waits for a new one.
     pub(super) stale: bool,
+    /// The AIs "Set up" was pressed for, by catalog id, until each is installed and signed in to.
+    pub(super) setting_up: BTreeSet<String>,
     /// The app whose "who may use it" menu is open.
     pub app: Option<String>,
     /// The computer these people are for: another one never gets their hires.
@@ -153,6 +160,32 @@ impl CrewRun {
         self.people.iter().filter(|p| p.hire == Hire::Hired).count()
     }
 
+    /// The people whose hire can be tried again.
+    pub fn failed(&self) -> usize {
+        self.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_))).count()
+    }
+
+    /// Everybody who was not hired.
+    pub fn refused(&self) -> usize {
+        self.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_) | Hire::Refused(_))).count()
+    }
+
+    /// The crew takes nobody that was picked, and a second try cures it for no one.
+    pub fn refused_for_good(&self) -> bool {
+        !self.people.is_empty() && self.people.iter().all(|p| matches!(p.hire, Hire::Refused(_)))
+    }
+
+    /// What keeps two or more people out for the same reason, without their names.
+    pub fn shared_refusal(&self) -> Option<String> {
+        let mut whys = self.people.iter().filter_map(|p| match &p.hire {
+            Hire::Refused(why) => Some(why.replacen(&format!(" hire {}", p.name.text.trim()), " hire", 1)),
+            _ => None,
+        });
+        let first = whys.next()?;
+        let mut others = whys.peekable();
+        (others.peek().is_some() && others.all(|why| why == first)).then_some(first)
+    }
+
     /// Someone picked has no name yet.
     pub fn unnamed(&self) -> bool {
         self.people.iter().any(|p| p.to_hire() && p.name.text.trim().is_empty())
@@ -167,6 +200,17 @@ impl CrewRun {
     pub fn started(&self) -> bool {
         self.running || self.hired() > 0
     }
+}
+
+/// Where a refused hire stands, with what its row says. The code is in the log.
+pub(super) fn refusal(name: &str, refused: &WsError) -> Hire {
+    if let Some(why) = lasting(refused, "hire", name) {
+        return Hire::Refused(why);
+    }
+    Hire::Failed(match refused.code.as_str() {
+        "CONFLICT" | "REVISION_CONFLICT" => "Someone else changed your crew. Look again.".to_owned(),
+        _ => format!("{name} could not join. Try again."),
+    })
 }
 
 impl State {
@@ -251,14 +295,6 @@ impl State {
         }
     }
 
-    /// The agent every hire starts on: the one Connect picked, else the one a new hire gets.
-    pub(crate) fn crew_run_agent(&self) -> Option<&AgentConfig> {
-        let agents = &self.session.composer.agents;
-        let picked = self.first_run.agent.as_deref();
-        let id = picked.filter(|id| agents.iter().any(|a| a.id == *id)).or_else(|| recommended_agent(agents));
-        agents.iter().find(|a| Some(a.id.as_str()) == id).or_else(|| agents.first())
-    }
-
     /// "Suggest people", and the send button of Crew's empty Today.
     pub(crate) fn suggest_crew(&mut self) {
         let answer = clip_role_bytes(self.first_run.crew.answer.text.trim()).to_owned();
@@ -273,8 +309,12 @@ impl State {
         let mut taken = self.faces_in_use();
         let run = &mut self.first_run.crew;
         // Someone the user added by hand stays when they change the answer.
-        let by_hand: Vec<Candidate> =
+        let mut by_hand: Vec<Candidate> =
             std::mem::take(&mut run.people).into_iter().filter(|p| p.person.is_none()).collect();
+        // The reason they were refused for may be gone.
+        for p in by_hand.iter_mut().filter(|p| matches!(p.hire, Hire::Refused(_))) {
+            p.hire = Hire::Idle;
+        }
         taken.extend(by_hand.iter().map(|p| p.face));
         run.people = people
             .map(|person| {
@@ -336,7 +376,7 @@ impl State {
             && run.to_hire() > 0
             && !run.unnamed()
             && self.crew.hire_blocked().is_none()
-            && self.crew_run_agent().is_some()
+            && self.new_hire_agent().is_some()
     }
 
     /// "Hire N": everyone picked goes in line, one crew write at a time.
@@ -356,7 +396,7 @@ impl State {
 
     /// One refused person's "Try again"; they join the line if others are still going out.
     pub(crate) fn hire_again(&mut self, at: usize) {
-        if self.crew.hire_blocked().is_some() || self.crew_run_agent().is_none() {
+        if self.crew.hire_blocked().is_some() || self.new_hire_agent().is_none() {
             return;
         }
         let run = &mut self.first_run.crew;
@@ -370,8 +410,11 @@ impl State {
         self.crew_hire_next();
     }
 
-    /// The link was replaced and took a hire's answer with it: that person is back in line.
+    /// The link was replaced and took a hire's answer with it: that person is back in line. An
+    /// install's answer went with it too, so its row can be pressed again.
     pub(crate) fn crew_hires_relinked(&mut self) {
+        self.first_run.crew.setting_up.clear();
+        self.first_run.agents_step.busy.clear();
         for p in self.first_run.crew.people.iter_mut().filter(|p| p.hire == Hire::Hiring) {
             log::warn!("[crew] a hire went unanswered: the link was replaced");
             p.hire = Hire::Waiting;
@@ -439,7 +482,7 @@ impl State {
 
     /// False when there is no agent to hire them on: they are marked refused.
     fn send_hire(&mut self, at: usize) -> bool {
-        let Some(agent) = self.crew_run_agent().map(|a| a.id.clone()) else {
+        let Some(agent) = self.new_hire_agent().map(|a| a.id.clone()) else {
             self.first_run.crew.people[at].hire = Hire::Failed("Set up an AI first.".into());
             return false;
         };
@@ -509,11 +552,11 @@ impl State {
                 return;
             }
             Err(e) => {
-                log::warn!("[crew] a hire was refused: {}", e.code);
+                log::warn!("[crew] a hire was refused: {}: {}", e.code, e.message);
                 if let Some(at) = at {
                     let p = &mut self.first_run.crew.people[at];
                     let other = (e.code == "VALIDATION_ERROR" && !p.suggested).then(|| suggested_id(&e.message)).flatten();
-                    p.hire = if other.is_some() { Hire::Waiting } else { Hire::Failed(e.message) };
+                    p.hire = if other.is_some() { Hire::Waiting } else { refusal(p.name.text.trim(), &e) };
                     p.suggested |= other.is_some();
                     // Refused is not hired, so a retry may take another id.
                     p.id = other;
@@ -543,7 +586,7 @@ impl State {
     fn crew_hires_settled(&mut self) {
         let run = &mut self.first_run.crew;
         run.running = false;
-        let failed = run.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_))).count();
+        let failed = run.refused();
         log::info!("[crew] hires settled: {} hired, {failed} refused", run.hired());
         if failed == 0 {
             self.leave_meet();
@@ -563,7 +606,7 @@ impl State {
         }
     }
 
-    /// "Open Crew", "Skip for now" and "Set up later": first run ends in Crew's Today.
+    /// "Open Crew" and "Set up later": first run ends in Crew's Today.
     pub(crate) fn finish_crew_first_run(&mut self) {
         if !self.onboarding_shown() || self.first_run.crew.running {
             return;
@@ -572,6 +615,8 @@ impl State {
         self.mark_onboarded();
         self.first_run.latched = Some(Decision::Skip);
         self.first_run.crew = CrewRun::default();
+        // An AI they set up on the way may still be on its way to the computer. They moved on.
+        self.first_run.agents_step.sign_in_after_save = None;
         self.switch_workspace(WorkspaceMode::Crew);
         self.open_crew_page(CrewPage::Today);
     }

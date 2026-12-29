@@ -90,6 +90,10 @@ const PATH_EXPORT: CommandPolicy = files_unless(PATH, WITH_THE_EXPORT_TOOL);
 const WITH_THE_EXPORT_TOOL: &str =
     "write the file with the `export` tool and its `path`, or leave out `path` here to get the \
      file back as `data`";
+/// For the export behind that tool's `framesPdf`.
+const WITH_FRAMES_PDF: &str =
+    "write the file with the `export` tool, `framesPdf: true` and its `path`, or leave out \
+     `path` here to get the file back as `data`";
 const LEAVES_TERMUL: CommandPolicy =
     outside("shares the document outside Troupe, with a server or a live session");
 const PLUGIN_CODE: CommandPolicy = CommandPolicy::Refuse(ALWAYS, Why::PluginCode);
@@ -123,7 +127,7 @@ const COMMANDS: &[(&str, CommandPolicy)] = &[
     ("file.save", CommandPolicy::HostSave),
     ("file.export", CommandPolicy::ExportTo),
     ("file.exportSvg", PATH_EXPORT),
-    ("file.exportFramesPdf", PATH_EXPORT),
+    ("file.exportFramesPdf", CommandPolicy::ExportTo),
     ("file.saveAs", FILES),
     ("file.open", FILES),
     ("file.openRecent", FILES),
@@ -277,6 +281,9 @@ const METHODS: &[(&str, &[When])] = &[("ui.render", PATH), ("ui.screenshot", PAT
 
 const EXECUTE: &str = "engine.execute";
 const EXPORT: &str = "file.export";
+/// Every top-level frame of a page as one PDF. Always a PDF, so it takes no
+/// `format`.
+pub const EXPORT_FRAMES_PDF: &str = "file.exportFramesPdf";
 const BATCH: &str = "command.batch";
 const PREVIEW: &str = "text.preview";
 const KEY: &str = "ui.key";
@@ -328,12 +335,15 @@ fn route_execute(execute: &Value) -> CanvasRoute {
         }
         Some((_, CommandPolicy::ExportTo)) => match string_param(params, "path") {
             None => CanvasRoute::Forward,
+            Some(path) if command == EXPORT_FRAMES_PDF && export_format(path) != Some("pdf") => {
+                CanvasRoute::Refuse(no_pdf(path))
+            }
             Some(path) => {
                 let mut execute = execute.clone();
                 if let Some(params) = execute.get_mut("params").and_then(Value::as_object_mut) {
                     params.remove("path");
                     let unnamed = params.get("format").and_then(Value::as_str).is_none();
-                    if unnamed {
+                    if command == EXPORT && unnamed {
                         let Some(format) = export_format(path) else {
                             return CanvasRoute::Refuse(unknown_format(path));
                         };
@@ -509,13 +519,27 @@ fn unknown_format(path: &str) -> CanvasError {
     )
 }
 
-/// The refusal of an export with a `path` that did not come from the `export`
-/// tool. An agent may ask the user by a tool's marks, and only `export` is
-/// marked as one that can replace a file.
+/// A PDF under another ending could take the place of any file.
+fn no_pdf(path: &str) -> CanvasError {
+    CanvasError::new(
+        CanvasErrorCode::EngineError,
+        format!("a PDF of every frame needs a path that ends in `.pdf`, and `{path}` does not"),
+    )
+}
+
+/// The refusal of the export `execute` with a `path` that did not come from
+/// the `export` tool. An agent may ask the user by a tool's marks, and only
+/// `export` is marked as one that can replace a file.
 #[must_use]
-pub fn export_through_another_tool() -> CanvasError {
-    let instead = Some(WITH_THE_EXPORT_TOOL);
-    refusal(EXPORT, Why::Files { instead })
+pub fn export_through_another_tool(execute: &Value) -> CanvasError {
+    let command = execute.get("command").and_then(Value::as_str);
+    let command = command.unwrap_or(EXPORT);
+    let instead = Some(if command == EXPORT_FRAMES_PDF {
+        WITH_FRAMES_PDF
+    } else {
+        WITH_THE_EXPORT_TOOL
+    });
+    refusal(command, Why::Files { instead })
 }
 
 fn refusal(name: &str, why: Why) -> CanvasError {

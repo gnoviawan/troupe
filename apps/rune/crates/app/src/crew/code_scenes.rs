@@ -7,14 +7,14 @@ use serde_json::json;
 
 use super::code_hire::{Profiles, Start};
 use super::code_home::ADD_MENU;
-use super::intro_scenes::first_chat_scene;
+use super::intro_scenes::first_chat;
 use super::scenes::{code_expanded_scene, hire_scene};
 use super::routines::RunsOf;
 use super::{approval_scenes, routine_scenes};
 use crate::State;
 
 /// A project with nothing open in it, so a chat opens as a tab.
-fn with_project(s: &mut State) {
+pub(super) fn with_project(s: &mut State) {
     let project = json!({"id": "shop", "name": "kopi-arunika-web", "color": "blue", "isArchived": false});
     let projects = &mut s.session.projects.store;
     projects.projects = vec![serde_json::from_value(project).expect("scene project")];
@@ -23,7 +23,7 @@ fn with_project(s: &mut State) {
     s.session.workspace.activate("shop", None);
 }
 
-fn profiles(s: &mut State) {
+pub(super) fn profiles(s: &mut State) {
     let list = json!({"profiles": [
         {"id": "reviewer", "agentId": "assistant", "agentName": "Assistant", "model": "large", "mode": "auto", "approvals": "ask",
          "description": "Review changes for bugs before they merge. Say what breaks and how to see it."},
@@ -51,10 +51,17 @@ pub fn code_home_empty_scene(s: &mut State) {
     s.open_crew_home();
 }
 
-/// `--scene code-crew-home`: requests waiting, the members, a group and what runs next.
+/// `--scene code-crew-home`: requests waiting, the crew, a group, what runs next and what they did.
 pub fn code_home_scene(s: &mut State) {
     with_project(s);
     approval_scenes::today_waiting_scene(s);
+    let mia = json!({"id": "mia", "name": "Mia", "avatar": "mia", "title": "Newsletter", "chatId": "crew-mia",
+                     "brain": {"agentId": "acp-registry:claude-acp"}});
+    s.crew.members.push(serde_json::from_value(mia).expect("scene member"));
+    for (id, agent) in [("leo", "claude-acp"), ("raka", "codex-acp"), ("bima", "gemini")] {
+        let member = s.crew.members.iter_mut().find(|m| m.id == id).expect("a scene member");
+        member.rest.insert("brain".into(), json!({"agentId": format!("acp-registry:{agent}")}));
+    }
     let hour = 3_600_000;
     let next = |id: &str, member: &str, name: &str, at: i64| {
         routine_scenes::routine(id, member, name, "0 8 * * *", routine_scenes::today(at * hour))
@@ -68,7 +75,9 @@ pub fn code_home_scene(s: &mut State) {
     let team = ["raka", "bima", "leo"].map(str::to_owned).to_vec();
     let mut shop = CrewGroupView::new("shop-team".into(), "Shop team".into(), team);
     shop.lead = Some("raka".into());
-    s.crew.groups = vec![shop];
+    let mut old = CrewGroupView::new("old-shop".into(), "Old shop".into(), vec!["raka".into(), "leo".into()]);
+    old.archived = true;
+    s.crew.groups = vec![shop, old];
     let now = crate::ids::now_ms() as i64;
     let run = |n: usize, member: &str| {
         json!({"runId": format!("run-{n}"), "routineId": "newsletter", "memberId": member, "status": "succeeded",
@@ -76,6 +85,13 @@ pub fn code_home_scene(s: &mut State) {
     };
     let runs: Vec<_> = ["leo", "leo", "leo", "mia", "mia", "raka"].into_iter().enumerate().map(|(n, m)| run(n, m)).collect();
     s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": runs }));
+    let did = |id: &str, member: &str, name: &str, hours: i64| {
+        let at = now - hours * hour;
+        json!({"runId": id, "routineId": id, "memberId": member, "routineName": name, "status": "succeeded",
+               "startedAt": at, "finishedAt": at})
+    };
+    let week = [did("w1", "leo", "Draft the newsletter", 2), did("w2", "mia", "Answer the inbox", 5), did("w3", "leo", "Tidy the drive", 26)];
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": week }));
     s.crew.mode = WorkspaceMode::Code;
     s.crew_ui.place_loaded = true;
     s.rail
@@ -86,6 +102,12 @@ pub fn code_home_scene(s: &mut State) {
     s.open_crew_home();
 }
 
+/// `--scene code-crew-home-light`: the same in light mode.
+pub fn code_home_light_scene(s: &mut State) {
+    code_home_scene(s);
+    s.dark = false;
+}
+
 /// `--scene code-crew-groups`: the crew and its groups in Code's rail, with one group at work.
 pub fn code_groups_scene(s: &mut State) {
     with_project(s);
@@ -93,7 +115,41 @@ pub fn code_groups_scene(s: &mut State) {
     s.crew.mode = WorkspaceMode::Code;
     s.crew.code_rail_collapsed = false;
     s.crew_ui.place_loaded = true;
-    s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": 1}], "handoffsRev": 1}));
+    s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": routine_scenes::today(9 * 3_600_000)}], "handoffsRev": 1}));
+}
+
+/// `--scene code-crew-group`: a group's conversation as a tab in Code, with one at work and one
+/// request that waits.
+pub fn code_group_scene(s: &mut State) {
+    group_tab(s, super::room_scenes::group_approval_scene);
+}
+
+/// `--scene code-crew-group-settings`: the settings of a group in its tab in Code.
+pub fn code_group_settings_scene(s: &mut State) {
+    group_tab(s, super::room_scenes::group_chat_scene);
+    s.open_group_about("shop-team");
+}
+
+/// `--scene code-crew-new-group`: the new group form over a group's tab in Code.
+pub fn code_new_group_scene(s: &mut State) {
+    group_tab(s, super::room_scenes::group_chat_scene);
+    s.new_group();
+    let draft = s.crew_ui.groups.draft.as_mut().expect("the form opened");
+    draft.name = rune::TextEdit::new("Front shop");
+    for id in ["raka", "mia"] {
+        draft.toggle(id);
+    }
+}
+
+/// Two groups open in Code's panes, Shop team in front.
+pub(super) fn group_tab(s: &mut State, conversation: fn(&mut State)) {
+    with_project(s);
+    conversation(s);
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew.code_rail_collapsed = false;
+    s.crew_ui.place_loaded = true;
+    s.open_group_here("month-end");
+    s.open_group_here("shop-team");
 }
 
 /// `--scene code-crew-hire-profile`: a hire that copies a profile, but not its lax mode.
@@ -120,10 +176,22 @@ pub fn code_hire_profile_scene(s: &mut State) {
     s.pick_hire_profile("reviewer");
 }
 
+/// `--scene code-crew-chat-group`: Nina's own chat as a Code tab. What was said in Shop team is one
+/// line, and what the person asked here stands in full.
+pub fn code_chat_group_scene(s: &mut State) {
+    with_project(s);
+    super::room_scenes::chat_hand_offs_scene(s);
+    let nina = json!({"id": "crew-nina", "agentId": "assistant", "status": "active", "title": null, "activeTurn": false});
+    s.session.chat.acp.sessions.insert("crew-nina".into(), serde_json::from_value(nina).expect("scene session"));
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew_ui.place_loaded = true;
+    s.show_home_chat_in_code("crew-nina");
+}
+
 /// `--scene code-crew-first-chat`: Sari's first chat as a Code tab.
 pub fn code_first_chat_scene(s: &mut State) {
     with_project(s);
-    first_chat_scene(s);
+    first_chat(s);
     s.crew.mode = WorkspaceMode::Code;
     s.crew_ui.place_loaded = true;
     s.show_home_chat_in_code("crew-sari");

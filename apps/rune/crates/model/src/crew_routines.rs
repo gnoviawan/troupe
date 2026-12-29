@@ -2,8 +2,9 @@
 //! replaces, and what a run reads as in plain words. The host owns every fact; this module
 //! only orders, compares and describes them.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use troupe_protocol::ws::CrewNoteFrom;
 
 use crate::crew_routine_event as event;
 use crate::crew_routine_when::When;
@@ -16,8 +17,6 @@ pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 pub const MAX_ASK_BYTES: usize = 2 * 1024;
 /// A run that starts this long after its slot was late: the computer was asleep.
 pub const LATE_MS: i64 = 15 * 60_000;
-/// Shown in place of routines on a host without them.
-pub const UNSUPPORTED: &str = "Routines need a newer Troupe server";
 /// The first line of the message a routine posts in the member's chat.
 const MARKER: &str = "Routine · ";
 
@@ -110,6 +109,10 @@ pub struct CrewRoutine {
     /// The member set it up and nobody has approved this revision.
     #[serde(default)]
     pub proposed: bool,
+    /// The answer in which the member suggested it. None for one a person made, and from an older
+    /// host.
+    #[serde(default, deserialize_with = "readable")]
+    pub from: Option<CrewNoteFrom>,
     #[serde(default)]
     pub revision: i64,
     /// Slots in the next seven days, epoch ms.
@@ -130,6 +133,11 @@ pub struct CrewRoutine {
     /// An event routine's next app check, or a clock routine's next slot.
     #[serde(default)]
     pub next_run_at: Option<i64>,
+}
+
+/// A place this client cannot read hides no routine.
+fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Option<CrewNoteFrom>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
 }
 
 impl CrewRoutine {
@@ -160,15 +168,25 @@ impl CrewRoutine {
         once && gone && !self.proposed && !self.armed
     }
 
-    /// When it runs: plain words where the schedule has them, else the host's label.
+    /// What of its app is used to look for something new: "Search mail".
+    #[must_use]
+    pub fn tool_words(&self) -> Option<String> {
+        event::tool_words(&self.when, &self.when_label)
+    }
+
+    /// When it runs: plain words where the schedule has them, else the host's label. A date that
+    /// short months do not have is said behind it.
     #[must_use]
     pub fn when_words(&self, zone: &str, at: impl Fn(i64) -> String) -> String {
-        let words = if self.is_event() {
-            event::row_words(&self.when, &self.when_label, zone)
-        } else {
-            When::parse(&self.when).words(zone, at)
-        };
-        words.unwrap_or_else(|| self.when_label.clone())
+        if self.is_event() {
+            return event::row_words(&self.when, &self.when_label, zone).unwrap_or_else(|| self.when_label.clone());
+        }
+        let when = When::parse(&self.when);
+        let words = when.words(zone, at).unwrap_or_else(|| self.when_label.clone());
+        match when.skipped() {
+            Some(skipped) => format!("{words} · {}", skipped.trim_end_matches('.')),
+            None => words,
+        }
     }
 }
 
@@ -240,7 +258,7 @@ impl RoutineRun {
     pub fn line(&self, member: &str, clock: impl Fn(i64) -> String) -> String {
         match self.status {
             RunStatus::Running => "Working on it".to_owned(),
-            RunStatus::Cancelled => "You stopped it".to_owned(),
+            RunStatus::Cancelled => "Stopped by you".to_owned(),
             RunStatus::Succeeded if self.late() => {
                 format!("Ran at {} when the computer woke", clock(self.started_at))
             }
@@ -348,20 +366,20 @@ pub fn reason_words(reason: &str, member: &str) -> String {
     match reason {
         "paused" => "Paused, didn't run".to_owned(),
         "member_busy" => format!("{member} was busy"),
-        "missed" => "Skipped, the computer was asleep".to_owned(),
+        "missed" => "Skipped, your computer was asleep".to_owned(),
         "still_working" => "Still working after 2 hours".to_owned(),
         "member_gone" => format!("{member} isn't on the crew any more"),
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
         "account_move_failed" => format!("{member} couldn't go on after an account change"),
-        "cannot_ask_first" => format!("Not sent, {member}'s agent can't ask you first"),
-        "agent_not_installed" => format!("{member}'s agent isn't installed"),
-        "agent_did_not_start" => format!("{member}'s agent didn't start"),
+        "cannot_ask_first" => format!("Not sent, {member}'s AI can't ask you first"),
+        "agent_not_installed" => format!("{member}'s AI isn't installed"),
+        "agent_did_not_start" => format!("{member}'s AI didn't start"),
         "chat_unavailable" | "chat_did_not_open" | "chat_refused_the_turn" => {
             format!("{member}'s chat didn't open")
         }
         "routines_unavailable" | "crew_unavailable" => {
-            "Routines weren't running on this computer".to_owned()
+            "Routines weren't running on your computer".to_owned()
         }
         "not_a_routine" => "It was changed outside Crew".to_owned(),
         "overlap" => "Still running from last time".to_owned(),
@@ -457,17 +475,15 @@ impl Routines {
         (self.status == Status::Ready).then(|| self.of(member).len())
     }
 
-    /// The next `n` slots across the crew, soonest first. The host skips a slot of a `held`
-    /// member, but still lists it.
+    /// The next `n` routines across the crew, each once with its next slot, soonest first. The
+    /// host skips a slot of a `held` member, but still lists it.
     #[must_use]
     pub fn coming_up(&self, now: i64, n: usize, held: impl Fn(&str, i64) -> bool) -> Vec<(i64, &CrewRoutine)> {
-        let mut out: Vec<_> = self
-            .all
-            .iter()
-            .filter(|r| r.enabled && !r.proposed)
-            .flat_map(|r| r.upcoming.iter().map(move |at| (*at, r)))
-            .filter(|(at, r)| *at > now && !held(&r.member_id, *at))
-            .collect();
+        let next = |r: &CrewRoutine| {
+            r.upcoming.iter().copied().filter(|at| *at > now && !held(&r.member_id, *at)).min()
+        };
+        let on = self.all.iter().filter(|r| r.enabled && !r.proposed);
+        let mut out: Vec<_> = on.filter_map(|r| Some((next(r)?, r))).collect();
         out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
         out.truncate(n);
         out
@@ -514,28 +530,51 @@ pub(crate) fn posted<'a>(marker: &str, text: &'a str) -> Option<(&'a str, &'a st
     (!name.is_empty()).then_some((name, body.trim()))
 }
 
-/// A new routine's name, from what it does: the first line, cut at a word.
+/// A new routine's name, from what it does: its first line. A long one gives its first sentence, else the words that
+/// fit and "…". A clause alone would be a name that is not true: "Every Monday" of "Every Monday, list what to order",
+/// or "Answer the reviews" of "Answer the reviews, but post nothing".
 #[must_use]
 pub fn name_from(message: &str) -> String {
     const WANT: usize = 48;
-    let line = message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    const LEAST: usize = 12;
     // The host refuses control characters in a name, a tab included.
-    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let line = line.trim_end_matches(['.', '!', ',', ';', ':']);
-    if line.chars().count() <= WANT {
-        return line.to_owned();
+    let one_line = |line: &str| {
+        let words = line.split(|c: char| c.is_whitespace() || c.is_control()).filter(|word| !word.is_empty());
+        words.collect::<Vec<_>>().join(" ")
+    };
+    // A bullet or the comma of an unfinished thought is no part of a name.
+    let bare = |line: &str| {
+        let line = one_line(line);
+        let line = line.trim_start_matches([' ', ',', ';', ':', '.', '-', '*', '•', '，', '、']);
+        without_end_marks(line).to_owned()
+    };
+    let line = message.lines().map(bare).find(|line| !line.is_empty());
+    let line = line.or_else(|| message.lines().map(one_line).find(|line| !line.is_empty())).unwrap_or_default();
+    // Where the character with this number starts, in bytes. None past the end.
+    let at = |n: usize| line.char_indices().nth(n).map(|(at, _)| at);
+    let (Some(least), Some(most), Some(cut)) = (at(LEAST), at(WANT), at(WANT - 1)) else { return line };
+    if let Some(name) = sentence_end(&line, least, most).map(|end| without_end_marks(&line[..end])).filter(|name| !name.is_empty()) {
+        return name.to_owned();
     }
-    let mut out = String::new();
-    for word in line.split_whitespace() {
-        if !out.is_empty() && out.chars().count() + 1 + word.chars().count() > WANT {
-            break;
-        }
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    out.chars().take(MAX_NAME_CHARS).collect()
+    // A word longer than the name, an address or a language without spaces, is cut where it is.
+    let fits = if line[cut..].starts_with(' ') { Some(cut) } else { line[..cut].rfind(' ') };
+    format!("{}…", without_end_marks(&line[..fits.filter(|&end| end >= least).unwrap_or(cut)]))
+}
+
+fn without_end_marks(words: &str) -> &str {
+    words.trim_end_matches([' ', '.', '!', ',', ';', ':', '，', '；', '：', '。', '、', '،'])
+}
+
+/// Where the first sentence of `line` ends, between two bytes. "Mr. Budi" and "2.5" do not end one.
+fn sentence_end(line: &str, least: usize, most: usize) -> Option<usize> {
+    let marks = line.match_indices(['.', '!', '?']).filter(|(at, _)| (least..=most).contains(at));
+    let ends = marks.filter(|&(at, _)| {
+        let word = line[..at].rsplit(' ').next().unwrap_or("");
+        let mut after = line[at + 1..].chars();
+        word.chars().count() > 3 && after.next() == Some(' ') && after.next().is_some_and(|c| c.is_alphabetic() && !c.is_lowercase())
+    });
+    // A question keeps its mark.
+    ends.map(|(at, mark)| if mark == "?" { at + 1 } else { at }).next()
 }
 
 /// The longest whole-character prefix of `text` within `max` bytes.

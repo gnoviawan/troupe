@@ -3,8 +3,10 @@
 //!
 //! The host must know that a call is for its own server. A name says nothing:
 //! a user can have a server called `troupe` in the agent's own settings. Only
-//! Claude's adapter says where the server of a call comes from, so a member on
-//! any other agent asks.
+//! Claude's adapter says where the server of a call comes from, so on any other
+//! agent the host answers a request for these tools as it answers every
+//! request. Codex sends none: it goes by the marks of a tool, and these are
+//! marked closed or read-only.
 
 use agent_client_protocol::schema::v1::{McpServer, Meta};
 
@@ -12,8 +14,9 @@ use agent_client_protocol::schema::v1::{McpServer, Meta};
 const HOST_SERVER: &str = "troupe";
 /// Where Claude says a server comes from that the client gave the session.
 const GIVEN_BY_CLIENT: &str = "dynamic";
-const NEVER_ASK: [&str; 2] = [
+const NEVER_ASK: [&str; 3] = [
     "mcp__troupe__crew_hand_off",
+    "mcp__troupe__crew_look_back",
     "mcp__troupe__crew_routine_propose",
 ];
 

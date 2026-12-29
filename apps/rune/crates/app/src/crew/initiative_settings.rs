@@ -149,6 +149,8 @@ pub(crate) struct SettingsUi {
     topics: BTreeMap<(String, String), Request>,
     errors: BTreeMap<(String, Spot), String>,
     pub hours: Option<HoursEdit>,
+    /// Limits are unfolded.
+    pub limits: bool,
     pub dialog: Option<LookDialog>,
     /// The look whose menu is open.
     pub menu: Option<String>,
@@ -195,7 +197,7 @@ pub(super) fn words(error: &WsError, name: &str) -> String {
         CLOSED => NOT_ANSWERED.to_owned(),
         "REVISION_CONFLICT" => CHANGED.to_owned(),
         "CREW_ACT_UNAVAILABLE" => format!("{name} can't act alone yet"),
-        "CREW_ROUTINES_UNAVAILABLE" => "Looking around isn't running on this computer right now.".to_owned(),
+        "CREW_ROUTINES_UNAVAILABLE" => "Looking around isn't running on your computer right now.".to_owned(),
         "forbidden" => "This device can't change this".to_owned(),
         code => {
             let issue = issues(error).into_iter().map(|issue| issue.message).find(|words| !words.is_empty());
@@ -234,7 +236,7 @@ impl State {
 
     /// The member whose Initiative tab is on screen.
     pub(crate) fn initiative_tab_member(&self) -> Option<String> {
-        self.about_member_id().filter(|_| self.in_crew() && self.crew_ui.about_tab == AboutTab::Initiative)
+        self.about_member_id().filter(|_| self.crew_ui.about_tab == AboutTab::Initiative)
     }
 
     /// Save one setting. While one of this member's is on its way, it waits for the revision the
@@ -257,7 +259,12 @@ impl State {
         // While one of the same setting is on its way, the page shows that and not the host's.
         let over = waits.or(sent).unwrap_or(shown.revision);
         queue.waiting.retain(|(waits, _)| !same(waits));
+        let quiet = matches!(setting, Setting::Level(Level::Quiet));
         queue.waiting.push((setting, over));
+        if quiet {
+            // They read these, and the press takes their places off the tab.
+            self.take_hidden_faults(member);
+        }
         self.send_setting(member);
     }
 
@@ -328,12 +335,14 @@ impl State {
         self.choose_level(member, level);
     }
 
-    /// The saved list of the models a member's agent offers, for the picker. Read once.
+    /// The saved list of the models a member's agent offers, for the picker, and its sign-in, for
+    /// Brain. Read once.
     pub(super) fn read_member_models(&mut self, member: &str) {
         let member = self.crew.members.iter().find(|m| m.id == member);
         let agent = member.map(|m| super::about::brain_agent(m).to_owned()).filter(|agent| !agent.is_empty());
         if let Some(agent) = agent.filter(|_| self.session.status == client::link::Status::Live) {
             self.read_catalog(&agent);
+            self.sign_in_read(&agent);
         }
     }
 
@@ -477,9 +486,48 @@ impl State {
         for spot in spots {
             self.crew_ui.initiative.settings.fail(member, spot, why);
         }
-        if !settings && self.initiative_tab_member().as_deref() != Some(member) {
-            let title = format!("Could not save how {} looks around", self.crew_name(member));
-            self.toast_error(&title, why);
+        if settings {
+            return;
+        }
+        if self.initiative_tab_member().as_deref() == Some(member) {
+            self.say_hidden_faults(member);
+        } else {
+            self.say_not_saved(member, why);
+        }
+    }
+
+    fn say_not_saved(&mut self, member: &str, why: &str) {
+        let title = format!("Could not save how {} looks around", self.crew_name(member));
+        self.toast_error(&title, why);
+    }
+
+    /// Whether the member's tab draws what this is about. One who only does what is asked has no
+    /// more than the level on it.
+    fn on_initiative_tab(&self, member: &str, spot: &Spot) -> bool {
+        let Some(shown) = self.member_initiative(member) else { return true };
+        match spot {
+            Spot::Field(Field::Level) => true,
+            _ if shown.level == Level::Quiet => false,
+            Spot::Look(id) => shown.looks.iter().any(|look| look.id == *id),
+            Spot::Topic(topic) => shown.muted_topics.contains(topic),
+            Spot::Field(_) | Spot::Times => true,
+        }
+    }
+
+    /// The faults of this member at places that are not on their tab now, taken out.
+    fn take_hidden_faults(&mut self, member: &str) -> Option<String> {
+        let errors = &self.crew_ui.initiative.settings.errors;
+        let hidden: Vec<_> =
+            errors.keys().filter(|(of, spot)| of == member && !self.on_initiative_tab(member, spot)).cloned().collect();
+        let errors = &mut self.crew_ui.initiative.settings.errors;
+        hidden.iter().filter_map(|key| errors.remove(key)).reduce(|first, _| first)
+    }
+
+    /// The place where a change was made can be gone by the time it is refused, or go with the
+    /// view that is read after it. Then a toast says it.
+    fn say_hidden_faults(&mut self, member: &str) {
+        if let Some(why) = self.take_hidden_faults(member) {
+            self.say_not_saved(member, &why);
         }
     }
 
@@ -593,6 +641,9 @@ impl State {
         }
         self.look_dialog_watched();
         self.refresh_hours();
+        if let Some(member) = self.initiative_tab_member() {
+            self.say_hidden_faults(&member);
+        }
     }
 
     pub(crate) fn crew_member_initiative_reply(&mut self, call: MemberCall, result: Result<Option<Value>, WsError>) {

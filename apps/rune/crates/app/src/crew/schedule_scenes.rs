@@ -2,14 +2,17 @@
 
 use model::crew::CrewPage;
 use model::crew_activity::Filter;
+use model::crew_requests::{Approvals, Heard};
+use rune::TextEdit;
 use serde_json::{Value, json};
 
 use super::approval_scenes::{request, today_waiting_scene};
-use super::routine_scenes::{propose, routine, run, show, today};
+use super::routine_scenes::{GMAIL, looks_into, propose, routine, run, show, today};
 use super::routines::RunsOf;
 use crate::State;
 
-const HOUR: i64 = 3_600_000;
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// Leo, Raka and Bima, with nothing waiting on the ledger.
@@ -20,9 +23,18 @@ fn crew(s: &mut State) {
 
 fn event(id: &str, member: &str, name: &str) -> Value {
     let mut out = routine(id, member, name, "0 8 * * *", 0);
-    out["when"] = json!({"kind": "app_items"});
-    out["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
-    out["upcoming"] = json!([]);
+    looks_into(&mut out, GMAIL);
+    out
+}
+
+const PRICES: (&str, &str) = ("prices", "Check the supplier's price list for changes");
+
+/// Raka's look at the price list, every half hour.
+fn prices() -> Value {
+    let next = today(DAY);
+    let mut out = routine(PRICES.0, "raka", PRICES.1, "0 0 * * *", next);
+    out["when"] = json!({"kind": "every", "every_ms": 30 * MINUTE, "anchor_ms": next});
+    out["upcoming"] = json!((0..5).map(|n| next + n * 30 * MINUTE).collect::<Vec<_>>());
     out
 }
 
@@ -40,7 +52,7 @@ fn week() -> Vec<Value> {
     chase["upcoming"] = json!([]);
     let mut friday = routine("friday", "bima", "Weekly sales summary", "0 17 * * 5", today(5 * DAY + 17 * HOUR));
     propose(&mut friday);
-    vec![sweep, stock, sales, promo, event("emails", "leo", "When a customer emails"), chase, friday]
+    vec![sweep, stock, prices(), sales, promo, event("emails", "leo", "When a customer emails"), chase, friday]
 }
 
 fn runs() -> Vec<Value> {
@@ -48,10 +60,11 @@ fn runs() -> Vec<Value> {
     let mut out: Vec<Value> = (1..=6)
         .map(|n| run(&format!("e{n}"), emails, "leo", "succeeded", today(n), json!("Answered Bu Sari about the beans")))
         .collect();
+    out.extend((1..=3).map(|n| run(&format!("p{n}"), PRICES, "raka", "succeeded", today(n), json!("No price changed"))));
     out.push(run("r1", ("sweep", "Morning inbox sweep"), "leo", "succeeded", today(7), json!("42 emails, 1 needs you")));
     out.push(run("r2", ("stock", "Stock update to regulars"), "raka", "cancelled", today(8), Value::Null));
     let mut failed = run("r3", emails, "leo", "failed", today(-10 * HOUR), Value::Null);
-    failed["stopReason"] = json!("app_sign_in_needed: WhatsApp");
+    failed["stopReason"] = json!("app_sign_in_needed: Gmail");
     out.push(failed);
     let mut stuck = run("r4", ("sales", "December sales so far"), "bima", "failed", today(-3 * DAY), Value::Null);
     stuck["stopReason"] = json!("turn_failed");
@@ -64,7 +77,12 @@ pub fn schedule_scene(s: &mut State) {
     crew(s);
     show(s, week());
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
-    s.crew.open_page(CrewPage::Schedule);
+    s.crew.enter(CrewPage::Schedule);
+}
+
+pub fn schedule_light_scene(s: &mut State) {
+    schedule_scene(s);
+    s.dark = false;
 }
 
 pub fn schedule_all_scene(s: &mut State) {
@@ -76,7 +94,20 @@ pub fn schedule_empty_scene(s: &mut State) {
     crew(s);
     show(s, vec![]);
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": [] }));
-    s.crew.open_page(CrewPage::Schedule);
+    s.crew.enter(CrewPage::Schedule);
+}
+
+/// Something went wrong today: Leo's daily routine lost its app, and Raka's failed once of four.
+pub fn schedule_failed_scene(s: &mut State) {
+    schedule_scene(s);
+    let sweep = ("sweep", "Morning inbox sweep");
+    let mut lost = run("r1", sweep, "leo", "failed", today(7), Value::Null);
+    lost["stopReason"] = json!("app_sign_in_needed: Gmail");
+    let mut slow = run("p4", PRICES, "raka", "failed", today(0), Value::Null);
+    slow["stopReason"] = json!("turn_failed");
+    let mut all: Vec<Value> = runs().into_iter().filter(|run| run["runId"] != "r1").collect();
+    all.extend([lost, slow]);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
 }
 
 /// `--scene crew-activity`: something of every kind.
@@ -96,8 +127,18 @@ pub fn activity_scene(s: &mut State) {
         "createdAt": 1, "match": {"toolName": "mcp__gmail__send_reply", "kind": "other"},
     }]}));
     show(s, week());
-    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
-    s.crew.open_page(CrewPage::Activity);
+    let mut slept = run("r5", ("sweep", "Morning inbox sweep"), "leo", "skipped", today(-16 * HOUR), Value::Null);
+    slept["stopReason"] = json!("missed");
+    slept["chatId"] = Value::Null;
+    let mut all = runs();
+    all.push(slept);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
+    s.crew.enter(CrewPage::Activity);
+}
+
+pub fn activity_light_scene(s: &mut State) {
+    activity_scene(s);
+    s.dark = false;
 }
 
 pub fn activity_needs_you_scene(s: &mut State) {
@@ -108,4 +149,32 @@ pub fn activity_needs_you_scene(s: &mut State) {
 pub fn activity_failed_scene(s: &mut State) {
     activity_scene(s);
     s.crew_ui.feeds.filter = Filter::Failed;
+}
+
+/// The host would not list the runs: whether anything failed is not known.
+pub fn activity_unread_scene(s: &mut State) {
+    activity_failed_scene(s);
+    s.crew_ui.routines.fail(RunsOf::Week);
+}
+
+/// The host would not list the requests, so nobody knows who needs the user.
+pub fn activity_requests_refused_scene(s: &mut State) {
+    activity_needs_you_scene(s);
+    s.crew_ui.approvals = Approvals { heard: Heard::Refused, ..Approvals::default() };
+}
+
+/// The line of six equal runs, open.
+pub fn activity_times_scene(s: &mut State) {
+    activity_scene(s);
+    s.crew_ui.feeds.activity.open.insert("e1".to_owned());
+}
+
+pub fn activity_search_scene(s: &mut State) {
+    activity_scene(s);
+    s.crew_ui.feeds.activity.search = TextEdit::new("customer");
+}
+
+pub fn activity_no_match_scene(s: &mut State) {
+    activity_scene(s);
+    s.crew_ui.feeds.activity.search = TextEdit::new("invoice from Pak Budi");
 }

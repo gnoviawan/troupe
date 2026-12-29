@@ -5,10 +5,11 @@ use rune::{El, col, el, row, text};
 use theme::Tokens;
 use ui::ThinBar as _;
 use ui::crew_face::Motion;
+use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
 use ui::{ButtonSize, ButtonVariant};
 
-use super::code_hire::{Start, blank_choice, choice, choices, copied, profile_choice, profile_list, start_label};
+use super::code_hire::{Profiles, Start, copied, profile_list};
 use super::code_hire_brain;
 use super::editor::{self, field, note};
 use super::members::Editor;
@@ -20,6 +21,8 @@ const ASIDE: f32 = 282.0;
 const WITH_ASIDE: f32 = 860.0;
 /// Under this a group's name goes over its controls.
 const STACKED: f32 = 640.0;
+/// Overlay key of the "Start from" menu.
+pub(super) const START_MENU: &str = "crew-start-menu";
 
 pub(super) fn page(s: &State, t: &'static Tokens) -> El {
     let e = s.crew_ui.editor.as_ref().expect("hire page");
@@ -35,7 +38,7 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
         .children(list)
         .child(rule(group(t, "Who", None, stacked, who(s, t, stacked))))
         .child(rule(group(t, "Role", Some("Sent with every message."), stacked, role(s, t))))
-        .child(rule(group(t, "Brain", None, stacked, brain(s, t, locked))))
+        .child(rule(group(t, "Brain", None, stacked, brain(s, t))))
         .child(group(t, "Can use", None, stacked, can_use(s, t, locked)));
     let body = row()
         .w_full()
@@ -46,13 +49,11 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
         .items_start()
         .child(form)
         .children((width >= WITH_ASIDE).then(|| aside(s, t, e)));
-    let problems = editor::problems(s, t, false);
-    let problems = (!problems.is_empty())
-        .then(|| col().key("crew-hire-problems").w_full().px(PAD).pt(16.0).gap(8.0).items_start().children(problems));
+    let problems = editor::problems(s, t, false).map(|words| col().w_full().px(PAD).pt(16.0).child(words));
     col()
         .key("crew-hire-dialog")
         .role("form")
-        .label("New member")
+        .label("Hire someone")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -71,36 +72,58 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
 }
 
 fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
-    let mut starts = vec![blank_choice(t, e, false)];
-    for (title, face, _) in model::crew::JOBS.into_iter().filter(|job| job.0 != "Custom") {
-        let face = s.crew_faces.view(face, model::crew_face::FaceState::Idle, 16.0, Motion::Still);
-        let picked = e.start == Start::Job && e.job == Some(title);
-        starts.push(
-            choice(t, format!("crew-job-{title}"), title, Some(face), picked, e.saving, false)
-                .on_press(move |s: &mut State| s.crew_job(title)),
-        );
-    }
-    starts.extend(profile_choice(s, t, false));
+    let from = match e.start {
+        Start::Blank => "Blank",
+        Start::Job => e.job.unwrap_or("Pick a job"),
+        Start::Profile => e.profile.as_ref().map_or("Pick a profile", |p| p.id.as_str()),
+    };
+    let words = format!("Start from: {from}");
+    let start = editor::picker_button(s, t, "crew-start", START_MENU, false)
+        .label(words.clone())
+        .child(editor::picker_words(t, &words, false))
+        .child(editor::chevrons(t));
     row()
         .key("code-hire-bar")
         .w_full()
-        .min_h(52.0)
+        .h(52.0)
         .px(24.0)
-        .py(8.0)
         .gap(10.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(10.0)
-                .items_center()
-                .child(start_label(t, false))
-                .child(row().grow(1.0).min_w(0.0).child(choices(t, "crew-start", "Start from", starts).shrink().min_w(0.0))),
-        )
+        .child(col().w(264.0).shrink().min_w(0.0).child(start))
+        .child(el().grow(1.0))
         .child(editor::cancel_button(s, t, ButtonVariant::Ghost, ButtonSize::Sm))
         .child(editor::save_button(s, t, ButtonSize::Sm))
+}
+
+/// Blank, the jobs, and a sub-agent profile to copy.
+pub(super) fn start_menu(s: &State, t: &'static Tokens, e: &Editor, layer: &mut Vec<El>) {
+    let pick = |label: &str, start: Start, job: &'static str| {
+        MenuItem::new(label).picked(e.start == start && (start != Start::Job || e.job == Some(job))).on_select(
+            move |s: &mut State| {
+                s.close(START_MENU);
+                match start {
+                    Start::Job => s.crew_job(job),
+                    _ => s.hire_start(start),
+                }
+            },
+        )
+    };
+    let mut menu = Menu::new(START_MENU)
+        .name("Start from")
+        .width(264.0)
+        .open(true)
+        .on_close(|s: &mut State| s.close(START_MENU))
+        .item(pick("Blank", Start::Blank, ""));
+    let taken = s.faces_in_use();
+    for (title, face, _) in model::crew::JOBS.into_iter().filter(|job| job.0 != super::hire::CUSTOM) {
+        let face = s.crew_faces.view(face.free(&taken), model::crew_face::FaceState::Idle, 16.0, Motion::Still);
+        menu = menu.item(pick(title, Start::Job, title).leading(face));
+    }
+    if s.crew_ui.profiles != Profiles::Hidden {
+        menu = menu.separator().item(pick("Sub-agent profile", Start::Profile, "").icon(&theme::icons::GIT_BRANCH));
+    }
+    menu.overlay(t, layer, "crew-start");
 }
 
 fn group(t: &Tokens, title: &str, about: Option<&str>, stacked: bool, body: El) -> El {
@@ -124,7 +147,7 @@ fn group(t: &Tokens, title: &str, about: Option<&str>, stacked: bool, body: El) 
 fn who(s: &State, t: &'static Tokens, stacked: bool) -> El {
     let half = |e: El| e.grow(1.0).flex_basis(0.0).min_w(0.0);
     let name = field(t, "Name", false, editor::name_input(s, t, false));
-    let job = field(t, "Job", false, editor::title_input(s, t, "Job", false));
+    let job = field(t, "Job", false, editor::title_input(s, t, false));
     let fields = if stacked {
         col().gap(10.0).child(name).child(job)
     } else {
@@ -191,12 +214,10 @@ fn can_use(s: &State, t: &'static Tokens, locked: bool) -> El {
     col().w_full().gap(8.0).child(super::hire::apps(s, t, false, locked)).children(asks)
 }
 
-fn brain(s: &State, t: &'static Tokens, locked: bool) -> El {
+fn brain(s: &State, t: &'static Tokens) -> El {
     let wide = |e: El| col().w(264.0).shrink().min_w(0.0).child(e);
-    let mut rows = vec![
-        line(t, "code-hire-runs", "Runs on", wide(editor::runs_on(s, t, false, locked))),
-        line(t, "code-hire-model", "Model", wide(editor::model_input(s, t, false))),
-    ];
+    let mut rows = vec![line(t, "code-hire-runs", "Runs on", wide(editor::runs_on(s, t, false)))];
+    rows.extend(editor::model_control(s, t, false).map(|control| line(t, "code-hire-model", "Model", wide(control))));
     rows.extend(code_hire_brain::thinking(s, t, false).map(|control| line(t, "code-hire-thinking", "Thinking", control)));
     rows.extend(code_hire_brain::acting(s, t, false).map(|control| line(t, "code-hire-asks", "Before acting", control)));
     col()
@@ -204,7 +225,7 @@ fn brain(s: &State, t: &'static Tokens, locked: bool) -> El {
         .gap(8.0)
         .child(ui::settings::card(t, "code-hire-brain", rows))
         .children(code_hire_brain::acting_note(s, t, false))
-        .child(editor::runs_on_hint(s, t, false))
+        .children(editor::runs_on_hint(s, t, false))
 }
 
 /// The card the crew shows for them.
@@ -220,7 +241,7 @@ fn aside(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .gap(6.0)
         .flex_wrap()
         .justify_center()
-        .child(super::code_chat::runs_tag(s, t, &e.agent, &e.model.text, false))
+        .child(super::code_chat::runs_tag(s, t, &e.agent, &e.model, false))
         .children((apps > 0).then(|| super::code_chat::apps_tag(t, apps, false)))
         .child(super::code_chat::asks_tag(t, e.allow, e.asks(s.crew.asks.as_ref()), false));
     let card = col()

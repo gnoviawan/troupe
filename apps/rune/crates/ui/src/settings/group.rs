@@ -20,11 +20,14 @@ pub const SPLIT_FROM: f32 = 832.0;
 /// The heading column of a split group (`grid-cols-[240px_minmax(0,1fr)]`).
 pub const HEADING: f32 = 240.0;
 /// The space between a split group's heading and its content (`gap-x-8`).
-pub const SPLIT_GAP: f32 = 32.0;
+const SPLIT_GAP: f32 = 32.0;
+/// The same on a page about a teammate or a group, as Crew's own Settings pages have it.
+const CREW_SPLIT_GAP: f32 = 24.0;
 
 thread_local! {
     static WIDTH: Cell<f32> = const { Cell::new(0.0) };
     static SECTIONS: Cell<usize> = const { Cell::new(0) };
+    static CREW: Cell<bool> = const { Cell::new(false) };
     static TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
@@ -35,6 +38,19 @@ pub fn page<R>(width: f32, build: impl FnOnce() -> R) -> R {
     WIDTH.set(was.0);
     SECTIONS.set(was.1);
     out
+}
+
+/// [`page`] in the measures of Crew: help in 12/16 straight under the title, and 24 px to the cards.
+pub fn crew_page<R>(width: f32, build: impl FnOnce() -> R) -> R {
+    let was = CREW.replace(true);
+    let out = page(width, build);
+    CREW.set(was);
+    out
+}
+
+/// The space between a split group's heading and its content on the page being built.
+pub fn split_gap() -> f32 {
+    if CREW.get() { CREW_SPLIT_GAP } else { SPLIT_GAP }
 }
 
 /// Build a page whose row keyed `target` is a search jump's target (`data-settings-target`).
@@ -141,7 +157,7 @@ fn title_line(t: &Tokens, heading: Heading<'_>) -> El {
 
 /// Help under a title (`text-xs leading-relaxed text-muted-foreground`).
 fn help(t: &Tokens, description: &str) -> El {
-    text(description).key("description").font(TEXT_XS_RELAXED).color(t.colors.muted_foreground).wrap()
+    text(description).key("description").font(if CREW.get() { TEXT_XS } else { TEXT_XS_RELAXED }).color(t.colors.muted_foreground).wrap()
 }
 
 fn stacked(t: &Tokens, key: &str, heading: Heading<'_>, actions: Vec<El>, content: Vec<El>) -> El {
@@ -173,7 +189,8 @@ fn stacked(t: &Tokens, key: &str, heading: Heading<'_>, actions: Vec<El>, conten
 
 /// A split section's left column: the title and meta, the help, then the actions.
 pub fn split_heading(t: &Tokens, heading: Heading<'_>, actions: Vec<El>) -> El {
-    let mut left = col().key("head").w(HEADING).pt(4.0).gap(6.0).items_start().child(title_line(t, heading));
+    let (top, gap) = if CREW.get() { (0.0, 4.0) } else { (4.0, 6.0) };
+    let mut left = col().key("head").w(HEADING).pt(top).gap(gap).items_start().child(title_line(t, heading));
     if !heading.description.is_empty() {
         left = left.child(help(t, heading.description));
     }
@@ -193,7 +210,7 @@ pub fn split_row(t: &Tokens, key: &str, label: &str, left: El, right: El) -> El 
     if !first {
         out = out.child(el().key("rule").h(0.5).w_full().fill(t.colors.border).a11y_hidden()).child(el().key("rule-space").h(24.0));
     }
-    out.child(row().key("split").w_full().gap(SPLIT_GAP).items_start().child(left).child(right))
+    out.child(row().key("split").w_full().gap(split_gap()).items_start().child(left).child(right))
 }
 
 #[cfg(test)]

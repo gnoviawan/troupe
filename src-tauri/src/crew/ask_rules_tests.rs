@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use super::asking::opening_ask_rules;
 use super::cannot_ask::CannotAskWhy;
 use super::chat::open_member_chat;
-use super::model::CrewMember;
+use super::model::{CrewMember, CrewState};
+use super::place::Place;
 use super::rooms::store::{RoomStore, DB_FILE_NAME};
 use super::rooms::{test_install, RoomsEngine, RoomsSink};
 use super::store::CrewStore;
@@ -25,7 +26,7 @@ use crate::acp::limit_runtime::{relaunch, Relaunch};
 use crate::acp::manager::{
     AskRules, BackgroundWork, ChildOrigin, ConfigOptionValue, NoAskRules, SessionCreationContext,
 };
-use crate::acp::orchestrator::SubagentApprovals::{AllowAll, Ask};
+use crate::acp::orchestrator::SubagentApprovals::{self, AllowAll, Ask};
 use crate::acp::session_persistence::PersistedSessionStatus;
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{AgentRegistry, FILE_NAME};
@@ -53,12 +54,16 @@ pub(super) struct Crew {
 impl Crew {
     pub(super) async fn start() -> Option<Self> {
         let host = Host::start(&[("default", 10.0)], "default").await?;
+        Some(Self::on(host))
+    }
+
+    pub(super) fn on(host: Host) -> Self {
         let log = host.state().join("requests.jsonl");
-        Some(Self {
+        Self {
             host,
             store: installed_for_test(),
             log,
-        })
+        }
     }
 
     pub(super) fn set(&self, id: &str, edit: impl FnOnce(&mut CrewMember)) {
@@ -252,7 +257,7 @@ impl Crew {
         assert!(matches!(moved, Ok(Relaunch::Done(new)) if new != old));
     }
 
-    fn requests(&self) -> Vec<(String, Value)> {
+    pub(super) fn requests(&self) -> Vec<(String, Value)> {
         let log = std::fs::read_to_string(&self.log).unwrap_or_default();
         let lines = log.lines().map(|line| {
             let mut request: Value = serde_json::from_str(line).unwrap();
@@ -853,7 +858,7 @@ fn a_chat_is_opened_to_ask_about_what_its_member_asks_about() {
         let mut member = test_member("ana");
         member.approvals = approvals;
         member.brain.mode = mode.map(str::to_string);
-        opening_ask_rules(&member)
+        opening_ask_rules(&CrewState::default(), &member, &Place::Personal)
     };
     assert_eq!(rules(Ask, None), AskRules::All);
     assert_eq!(rules(Ask, Some("bypassPermissions")), AskRules::All);
@@ -861,4 +866,39 @@ fn a_chat_is_opened_to_ask_about_what_its_member_asks_about() {
     assert_eq!(rules(Ask, Some("auto")), AskRules::AllButEdits);
     assert_eq!(rules(AllowAll, None), AskRules::NoTimers);
     assert_eq!(rules(AllowAll, Some("default")), AskRules::NoTimers);
+
+    // The chat for a group also asks when the group has its members ask.
+    let in_group = |approvals: &str| {
+        let group = json!({
+            "id": "shop", "name": "Shop team", "members": ["ana"], "approvals": approvals
+        });
+        let crew = CrewState {
+            groups: vec![serde_json::from_value(group).unwrap()],
+            ..CrewState::default()
+        };
+        let mut member = test_member("ana");
+        member.approvals = AllowAll;
+        let shop = Place::Group {
+            id: "shop".to_string(),
+        };
+        opening_ask_rules(&crew, &member, &shop)
+    };
+    assert_eq!(in_group("ask"), AskRules::All);
+    assert_eq!(in_group("allowAll"), AskRules::NoTimers);
+
+    // Work of its own always asks, and work of others while one of them does.
+    let outside = |place: Place, others: SubagentApprovals| {
+        let mut ana = test_member("ana");
+        ana.approvals = AllowAll;
+        let mut ben = test_member("ben");
+        ben.approvals = others;
+        let crew = CrewState {
+            members: vec![ana.clone(), ben],
+            ..CrewState::default()
+        };
+        opening_ask_rules(&crew, &ana, &place)
+    };
+    assert_eq!(outside(Place::Teammates, Ask), AskRules::All);
+    assert_eq!(outside(Place::Teammates, AllowAll), AskRules::NoTimers);
+    assert_eq!(outside(Place::Initiative, AllowAll), AskRules::All);
 }

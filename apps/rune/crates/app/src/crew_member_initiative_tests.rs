@@ -65,6 +65,13 @@ pub(crate) fn looking() -> State {
     on_tab(&json!({"level": "suggest", "looks": [look("a")]}))
 }
 
+/// The same with Limits unfolded.
+fn limits() -> State {
+    let mut s = looking();
+    s.crew_ui.initiative.settings.limits = true;
+    s
+}
+
 /// The host's yes to the last change: Leo as he is now, one revision on.
 pub(crate) fn saved(s: &mut State, revision: i64, extra: &Value) {
     let mut now = member("leo", extra);
@@ -93,7 +100,7 @@ fn disabled(rt: &Runtime<State>, key: &str) -> bool {
     all.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).disabled
 }
 
-/// The card of the level a member has is the one with the foreground's edge.
+/// The card of the level a member has is the one with the ring of a picked thing.
 fn picked(rt: &Runtime<State>, level: &str) -> bool {
     let (key, all) = (format!("crew-initiative-level-{level}"), rt.elements());
     let card = all.iter().find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting).unwrap_or_else(|| panic!("no {key}"));
@@ -137,7 +144,7 @@ fn the_tab_is_whole_on_both_sizes_and_reads_the_view_the_page_already_watches() 
         s.session.status = client::link::Status::Live;
         s.crew_initiative_tick();
         assert_eq!(watches(&s), 1, "About a member reads it before the tab opens");
-        frame(&mut s, &[member("mia", &json!({"looks": []}))]);
+        frame(&mut s, &[member("mia", &json!({"level": "suggest", "looks": []}))]);
         let mut rt = runtime_with(s, size);
         assert!(!disabled(&rt, "crew-about-tab-initiative"));
         if size == DESKTOP {
@@ -184,11 +191,11 @@ fn each_control_sends_its_own_setting_on_the_hosts_revision() {
         ),
         (|rt| pick(rt, "crew-initiative-stop-pick", "crew-initiative-stop-item2"), json!({"stopAtPercent": 70})),
         (|rt| tap(rt, "crew-initiative-per-day-inc"), json!({"maxLooksPerDay": 13})),
-        // The agent's default comes before the models it offers.
+        // Its usual model comes before the ones the AI offers.
         (|rt| pick(rt, "crew-initiative-model-pick", "crew-initiative-model-item2"), json!({"model": "opus"})),
     ];
     for (press, setting) in cases {
-        let mut s = looking();
+        let mut s = limits();
         let models = json!([{"modelId": "sonnet", "name": "Sonnet"}, {"modelId": "opus", "name": "Opus"}]);
         let saved = json!({"models": {"currentModelId": "sonnet", "availableModels": models}});
         s.session.composer.selector.catalogs.on_read("assistant", Some(saved));
@@ -226,13 +233,54 @@ fn a_change_made_elsewhere_wins_and_says_so_at_its_field() {
     s.set_initiative("leo", Setting::LooksPerDay(20));
     answer(&mut s, SET, Err(("REVISION_CONFLICT", "it is at revision 9")));
     assert_eq!(sent(&s, SET).len(), 1, "what waited was picked over old values");
-    answer(&mut s, "crew_initiative", Ok(json!({"members": [member("leo", &json!({"stopAtPercent": 60}))], "ideas": []})));
+    let now = member("leo", &json!({"level": "suggest", "stopAtPercent": 60}));
+    answer(&mut s, "crew_initiative", Ok(json!({"members": [now], "ideas": []})));
     assert_eq!(s.member_initiative("leo").expect("Leo").stop_at_percent, 60);
     for field in [Field::StopAt, Field::LooksPerDay] {
         assert_eq!(fault(&s, &Spot::Field(field)).as_deref(), Some(CHANGED));
     }
     let rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, CHANGED));
+}
+
+/// What the toasts say was not saved, and why.
+fn not_saved(s: &State) -> Vec<&str> {
+    let of_leo = s.toasts.visible().iter().filter(|t| t.title == "Could not save how Leo looks around");
+    of_leo.filter_map(|t| t.description.as_deref()).collect()
+}
+
+#[test]
+fn a_refused_change_whose_field_left_the_tab_is_said_in_a_toast() {
+    // The other device made him quiet: the limits leave the tab with the view that comes after the
+    // refusal.
+    let mut s = looking();
+    s.set_initiative("leo", Setting::StopAt(70));
+    answer(&mut s, SET, Err(("REVISION_CONFLICT", "it is at revision 9")));
+    assert!(not_saved(&s).is_empty(), "the field is there to say it");
+    let now = member("leo", &json!({"stopAtPercent": 60}));
+    answer(&mut s, "crew_initiative", Ok(json!({"members": [now], "ideas": []})));
+    assert_eq!(not_saved(&s), [CHANGED]);
+    frame(&mut s, &[member("leo", &json!({"stopAtPercent": 60}))]);
+    assert_eq!(not_saved(&s), [CHANGED], "it is said once");
+
+    // The field is gone before the refusal comes.
+    let mut s = looking();
+    s.set_initiative("leo", Setting::StopAt(70));
+    frame(&mut s, &[member("leo", &json!({"stopAtPercent": 80}))]);
+    answer(&mut s, SET, Err(("CREW_WRITE", "The disk is full.")));
+    assert_eq!(not_saved(&s), ["The disk is full."]);
+}
+
+#[test]
+fn a_fault_somebody_read_is_not_said_again_when_they_turn_looking_off() {
+    let mut s = looking();
+    s.set_initiative("leo", Setting::StopAt(70));
+    answer(&mut s, SET, Err(("CREW_WRITE", "The disk is full.")));
+    assert!(fault(&s, &Spot::Field(Field::StopAt)).is_some());
+    s.set_initiative("leo", Setting::Level(Level::Quiet));
+    saved(&mut s, 4, &json!({"level": "quiet"}));
+    frame(&mut s, &[member("leo", &json!({"revision": 4}))]);
+    assert!(not_saved(&s).is_empty());
 }
 
 #[test]
@@ -285,7 +333,7 @@ fn what_waited_never_goes_over_a_change_nobody_here_saw() {
             let mut s = looking();
             s.set_initiative("leo", Setting::StopAt(70));
             s.set_initiative("leo", waits);
-            frame(&mut s, &[member("leo", &json!({"revision": 5, "maxLooksPerDay": 30}))]);
+            frame(&mut s, &[member("leo", &json!({"revision": 5, "level": "suggest", "maxLooksPerDay": 30}))]);
             answered(&mut s);
             assert_eq!(sent(&s, SET).len(), 1, "{field:?}");
             assert_eq!(fault(&s, &Spot::Field(field)).as_deref(), Some(CHANGED));
@@ -316,7 +364,7 @@ fn a_value_picked_while_ones_own_hides_another_devices_gives_way_to_it() {
     s.set_initiative("leo", Setting::LooksPerDay(13));
     answer(&mut s, SET, Err((CLOSED, "")));
     s.set_initiative("leo", Setting::LooksPerDay(13));
-    frame(&mut s, &[member("leo", &json!({"revision": 5, "maxLooksPerDay": 30}))]);
+    frame(&mut s, &[member("leo", &json!({"revision": 5, "level": "suggest", "maxLooksPerDay": 30}))]);
     let looks = |s: &State| s.member_initiative("leo").expect("Leo").max_looks_per_day;
     assert_eq!(looks(&s), 13, "30 is not on the page");
     s.set_initiative("leo", Setting::LooksPerDay(14));
@@ -379,7 +427,7 @@ fn suggest_with_nothing_to_look_at_picks_the_first_look_and_then_starts() {
     crew::initiative_look_scene(&mut s);
     frame(&mut s, &[member("leo", &json!({}))]);
     let mut rt = settled(s);
-    assert!(says(&rt, "New items from Gmail are read by Leo's agent and use your plan."));
+    assert!(says(&rt, "Leo reads the new items from Gmail, and that uses your plan."));
     tap_settled(&mut rt, "crew-look-save");
     let saves = sent(&rt.state, SAVE);
     assert_eq!(saves.len(), 1);
@@ -406,6 +454,27 @@ fn the_first_look_leaves_a_level_another_device_picked_meanwhile() {
     });
     assert!(sent(&rt.state, SET).is_empty());
     assert_eq!(level(&rt.state), Level::Act);
+}
+
+#[test]
+fn a_save_looks_into_the_app_itself_and_goes_on_when_it_answers() {
+    let mut s = State::default();
+    crew::initiative_look_scene(&mut s);
+    frame(&mut s, &[member("leo", &json!({}))]);
+    let mut rt = settled(s);
+    // Another thing to check: what the app had for the first one says nothing about it.
+    pick(&mut rt, "crew-source-tool-pick", "crew-source-tool-item1");
+    tap_settled(&mut rt, "crew-look-save");
+    tap_settled(&mut rt, "crew-look-save");
+    assert!(sent(&rt.state, SAVE).is_empty());
+    assert_eq!(sent(&rt.state, "crew_app_sample").len(), 1, "one look for one save");
+    assert!(present(&rt, "crew-look-saving"), "it says what it waits for");
+    let labels = json!({"lists": [{"items": "{{result.labels}}", "count": 3, "keys": ["{{item.id}}"], "times": [],
+        "preview": []}]});
+    rt.update(|s, _| answer(s, "crew_app_sample", Ok(labels)));
+    let saves = sent(&rt.state, SAVE);
+    assert_eq!(saves.len(), 1);
+    assert_eq!((&saves[0]["source"]["tool"], &saves[0]["source"]["key"]), (&json!("list_labels"), &json!("{{item.id}}")));
 }
 
 #[test]
@@ -459,11 +528,11 @@ fn four_looks_are_the_most() {
 
 #[test]
 fn a_muted_kind_is_allowed_again() {
-    let mut rt = runtime_with(on_tab(&json!({"mutedTopics": ["newsletters"]})), DESKTOP);
+    let mut rt = runtime_with(on_tab(&json!({"level": "suggest", "mutedTopics": ["newsletters"]})), DESKTOP);
     assert!(says(&rt, "newsletters"));
     tap(&mut rt, "crew-initiative-allow-0");
     assert_eq!(sent(&rt.state, "crew_topic_unmute"), [json!({"memberId": "leo", "topic": "newsletters"})]);
-    rt.update(|s, _| answer(s, "crew_topic_unmute", Ok(json!({ "member": member("leo", &json!({})) }))));
+    rt.update(|s, _| answer(s, "crew_topic_unmute", Ok(json!({ "member": member("leo", &json!({"level": "suggest"})) }))));
     rt.settle_all();
     rt.frame(0.016);
     assert!(!present(&rt, "crew-initiative-muted"));
@@ -474,7 +543,7 @@ fn an_older_host_a_failed_read_and_the_wait_for_it_each_say_so() {
     let mut s = on_tab(&json!({}));
     s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "initiative".into(), delta: Value::Null });
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Initiative needs a newer Troupe server"));
+    assert!(says(&rt, "Your computer has an older Troupe"));
     assert!(!present(&rt, "crew-initiative-levels"));
 
     let mut s = State::default();
@@ -499,6 +568,7 @@ fn a_device_that_may_only_look_sees_all_of_it_and_changes_nothing() {
     let mut s = on_tab(&extra);
     s.crew.read_only = true;
     s.toggle_hours("leo");
+    s.crew_ui.initiative.settings.limits = true;
     let mut rt = runtime_with(s, DESKTOP);
     for control in [
         "crew-initiative-level-quiet", "crew-look-switch-a", "crew-look-more-a", "crew-look-add", "crew-initiative-every-pick",
@@ -520,7 +590,7 @@ fn a_device_that_may_only_look_sees_all_of_it_and_changes_nothing() {
 
 #[test]
 fn a_paused_member_says_so_and_keeps_the_settings() {
-    let mut s = looking();
+    let mut s = limits();
     s.crew.members.iter_mut().find(|m| m.id == "leo").expect("Leo").paused = true;
     let mut rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-initiative-paused"));
@@ -533,11 +603,23 @@ fn the_page_says_why_nothing_looks_and_when_the_plan_cannot_be_read() {
     let mut s = State::default();
     crew::initiative_limit_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
-    assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Plan is above 80%"));
+    assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Not looking now: your AI plan is past 80%"));
     let mut s = State::default();
     crew::initiative_unknown_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-initiative-plan-unknown"));
+}
+
+#[test]
+fn an_ai_that_cannot_look_around_comes_with_the_way_to_another() {
+    let held = json!({"reason": "agent_not_supported"});
+    for size in [DESKTOP, PHONE] {
+        let leo = on_tab(&json!({"level": "suggest", "looks": [look("a")], "holding": held}));
+        let mut rt = runtime_with(leo, size);
+        assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Can't look around with this AI"));
+        tap(&mut rt, "crew-initiative-brain");
+        assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Brain);
+    }
 }
 
 #[test]
@@ -554,6 +636,12 @@ fn settings_list_the_crew_and_send_a_member_without_a_look_to_their_page() {
             assert!(present(&rt, &format!("crew-initiative-row-{id}")));
             assert!(says(&rt, hint), "{hint} at {size:?}");
         }
+        let boxes = ["leo", "raka", "bima"].map(|id| {
+            let key = format!("crew-initiative-of-{id}");
+            let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("the level").rect;
+            (rect[0], rect[2])
+        });
+        assert!(boxes[0] == boxes[1] && boxes[1] == boxes[2], "one column at {size:?}: {boxes:?}");
         pick(&mut rt, "crew-initiative-of-leo", "crew-initiative-level-item0");
         assert_eq!(sent(&rt.state, SET), [json!({"memberId": "leo", "baseRevision": 1, "level": "quiet"})]);
         assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);

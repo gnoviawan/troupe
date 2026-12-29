@@ -324,6 +324,8 @@ pub struct Sync {
     pages_due: Option<(Vec<(String, String)>, f64)>,
     /// Projects whose stored record failed to read or decode: this session never writes over it.
     unwritable: HashSet<String>,
+    /// Projects whose Crew group tabs are back in the panes (`crew::group_tab`).
+    pub(crate) group_tabs_back: HashSet<String>,
 }
 
 /// `schedulePersist`'s delay (`use-editor-persistence.ts`): a page change is written once no
@@ -534,6 +536,9 @@ impl State {
             self.leave_crew();
         }
         let kept = self.crew.relink(&computer);
+        if let Some(images) = &self.session.chat.images {
+            images.ask_refused_again();
+        }
         // About and its unsaved ROLE.md drafts are screen state, not link state: replacing
         // the link to the same host must not throw away text the user typed before the blur
         // save can run again. Memory and the mutation flags do re-read or settle on the new
@@ -576,6 +581,8 @@ impl State {
             }
         }
         memory.stale = kept;
+        // The answers that the old link owes come as `closed` after this.
+        let memory_undo = if kept { std::mem::take(&mut self.crew_ui.memory_undo) } else { Default::default() };
         let mut routines = if kept {
             std::mem::take(&mut self.crew_ui.routines)
         } else {
@@ -593,6 +600,8 @@ impl State {
         rooms.relink();
         let mut hand_offs = if kept { std::mem::take(&mut self.crew_ui.hand_offs) } else { Default::default() };
         hand_offs.relink();
+        let mut remembered = if kept { std::mem::take(&mut self.crew_ui.remembered) } else { Default::default() };
+        remembered.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -603,10 +612,11 @@ impl State {
         };
         approvals.relink();
         approval.relink();
-        // The page over Code's panes and the hire half-filled on it wait for the new link too.
-        let code_page = self.crew_ui.code_page.take().filter(|_| kept);
-        let mut hiring = self.crew_ui.editor.take().filter(|e| code_page.is_some() && e.in_code);
-        if let Some(e) = &mut hiring {
+        // A half-filled hire waits for the new link too, in Code and in Crew, and so does a form
+        // that changes a teammate.
+        let code_tabs = if kept { std::mem::take(&mut self.crew_ui.code_tabs) } else { Default::default() };
+        let mut editor = self.crew_ui.editor.take().filter(|_| kept);
+        if let Some(e) = &mut editor {
             e.link_lost();
         }
         let mut profiles = if kept { std::mem::take(&mut self.crew_ui.profiles) } else { Default::default() };
@@ -617,6 +627,8 @@ impl State {
             about_tab,
             role,
             memory,
+            memory_undo,
+            remembered,
             routines,
             initiative,
             offers,
@@ -628,10 +640,10 @@ impl State {
             intro,
             approvals,
             approval,
-            more_open: hiring.is_some() && self.crew_ui.more_open,
-            editor: hiring,
-            code_page,
+            editor,
+            code_tabs,
             from_code: self.crew_ui.from_code.take().filter(|_| kept),
+            phone_list: self.crew_ui.phone_list.filter(|_| kept),
             profiles,
             ..Default::default()
         };
@@ -714,6 +726,7 @@ impl State {
                     if self.crew.loaded && self.crew.mode == model::crew::WorkspaceMode::Crew { self.show_crew_member(&id); }
                 }
                 self.leave_gone_group();
+                self.restore_group_tabs();
             }
             return;
         }
@@ -1025,6 +1038,10 @@ impl State {
         let fetched = host.fetched();
         let streamed = host.streamed();
         let changed = self.apply_all(outputs) || !fetched.is_empty() || !streamed.is_empty();
+        // After the outputs: one of them may have moved the host to another address.
+        if let Some(host) = &mut self.session.host {
+            host.send_released();
+        }
         for (tag, frame) in streamed {
             if let crate::host::Fetch::Worktree(tag) = tag {
                 self.worktree_frame(&tag, &frame);
@@ -1090,6 +1107,7 @@ impl State {
                     self.folder_picker_listed(session, &path, result)
                 }
                 crate::host::Fetch::FileLink(request) => self.file_link_answered(request, result),
+                crate::host::Fetch::CrewFolder(path) => self.crew_folder_read(&path, result),
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
@@ -1144,6 +1162,7 @@ impl State {
                     self.unread_reconnected();
                     self.reread_lost_writes();
                     self.sidebar_reconnected();
+                    self.crew_link_back();
                     // Authentication has established the device partition. A legacy copy
                     // finishes before its first snapshot is read.
                     if self.session.sync.legacy_migration.is_none() {
@@ -1156,6 +1175,12 @@ impl State {
             }
             Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if crew_rooms::scope_group(&scope).is_some() => {
                 self.crew_room_watched(&scope, &delta, true);
+            }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_remembered::SCOPE => {
+                self.crew_remembered_watched(&state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_remembered::SCOPE => {
+                self.crew_remembered_watched(&delta, true);
             }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
@@ -1258,11 +1283,16 @@ impl State {
                 if watch == WsWatchName::Fs {
                     self.fs_ended(&scope);
                 }
+                if watch == WsWatchName::ChatActivity {
+                    self.chat_activity_refused(&error);
+                }
                 if watch == WsWatchName::Crew {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
                         model::crew_initiative::SCOPE => self.crew_initiative_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
+                        // An older host has none of this, and nothing is shown.
+                        model::crew_remembered::SCOPE => {}
                         // Only the crew's own watch says that there is no crew.
                         scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
                             self.crew_room_refused(scope, &error);
@@ -1274,6 +1304,7 @@ impl State {
                     }
                 }
             }
+            Output::Route { host_id, base_url } => self.route_adopted(&host_id, &base_url),
             Output::Authenticated(reply) => {
                 self.adopt_host_device_id(&reply);
                 self.device_trust_authenticated(&reply);
@@ -1817,7 +1848,11 @@ impl State {
                 log::info!("[browser] {} restored browser tabs carry a saved page", self.browser.restored.len());
             }
         }
+        if hydrated.is_some() {
+            self.session.sync.group_tabs_back.remove(project_id);
+        }
         self.session.workspace.activate(project_id, hydrated);
+        self.restore_group_tabs();
         self.troupe_connect_check_waiting_launch();
     }
 
@@ -1942,6 +1977,7 @@ impl State {
                 ui::workspace::Request::SaveAndCloseBulk { token, tabs } => {
                     self.save_and_close_bulk(token, tabs)
                 }
+                ui::workspace::Request::AskToClose { tab } => self.ask_to_close_tab(&tab),
             }
         }
         asked
@@ -1992,6 +2028,9 @@ impl State {
         self.session.sync.pages_due = None;
         self.session.sync.persisted_revision = self.session.workspace.revision;
         self.session.sync.persisted_pages = pages;
+        if tree_changed {
+            self.keep_group_tabs();
+        }
         let (Some(project_id), Some(record)) = (
             self.session.workspace.project().map(str::to_owned),
             self.session.workspace.record(),

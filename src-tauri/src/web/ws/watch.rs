@@ -151,6 +151,9 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                         crate::crew::routine_watch::watch_value(service, &crew.state())
                     }
                     None if scope == "requests" => Ok(crew.requests.view()),
+                    None if scope == crate::crew::remembered::REMEMBERED_SCOPE => {
+                        Ok(crew.remembered.value())
+                    }
                     None => Ok(crate::crew::view_value(&crew.view())),
                 };
                 read.inspect_err(|error| log::warn!("[ws] watch crew could not be read: {error}"))
@@ -187,7 +190,7 @@ fn watch_rooms(
     crew: &crate::crew::CrewStore,
     env: &HandlerEnv,
 ) -> WsReply {
-    use crate::crew::rooms::watch::{group_value, groups_value};
+    use crate::crew::rooms::watch::groups_value;
 
     let Some(rooms) = crate::crew::rooms::installed() else {
         return super::crew_rooms::unavailable(id);
@@ -199,7 +202,7 @@ fn watch_rooms(
     let kind = WatchKind::Crew;
     let hub = env.relay.watches();
     let subscribed = hub.subscribe(kind, scope, &env.out_tx, || match group {
-        Some(group) => group_value(rooms.store(), group),
+        Some(group) => rooms.group_state(group),
         None => groups_value(crew, rooms.store()),
     });
     // Again after the subscription: a group deleted from here on ends it, so

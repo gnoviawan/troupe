@@ -285,6 +285,143 @@ export type ConnectLinkStatus = {
 }
 
 /**
+ * One chat of a member on the crew: an entry of a member's `chats` in the
+ * Crew view. Only this list names a chat that is not the personal one; no
+ * chat list does. Older hosts send no `chats`.
+ */
+export type CrewMemberChat = {
+  chatId: string
+  /**
+   * The chat takes no new turn: the member left the group, or its agent
+   * changed. It can still be read, and a turn that began before goes on.
+   */
+  ended: boolean
+  place: CrewPlace
+}
+
+/**
+ * Who changed a note, as far as the host can tell: the member, in the chat
+ * that is named beside it, or a person on the page with the notes. `unclear`
+ * when two chats of the member worked in the same moment; only the time is
+ * known then.
+ */
+export type CrewNoteBy = 'member' | 'user' | 'unclear'
+
+export const CrewNoteByValues = ['member', 'user', 'unclear'] as const
+
+/** Where and when a note was written, changed or removed. */
+export type CrewNoteFrom = {
+  /** Epoch ms. */
+  at: number
+  by: CrewNoteBy
+  /**
+   * The chat of the member that did it. Only with `by: "member"`, like all
+   * below.
+   */
+  chatId?: string
+  /** The earlier turn whose work `turnId` goes on with, when it does. */
+  goesOnWith?: string
+  /** What that chat is for. */
+  place?: CrewPlace
+  /**
+   * The turn of that chat, or the newest one before it when the agent went
+   * on by itself.
+   */
+  turnId?: string
+}
+
+/**
+ * What one chat of a crew member is for. It never changes for a chat. A
+ * client leaves out a chat whose `kind` it does not know.
+ */
+export type CrewPlace =
+  | {
+      kind: 'personal'
+    }
+  | {
+      id: string
+      kind: 'group'
+    }
+  | {
+      kind: 'teammates'
+    }
+  | {
+      kind: 'initiative'
+    }
+
+/**
+ * One change of one note of a member: an entry of `changes` in the
+ * `remembered` scope of the `crew` watch, and the reply to
+ * `crew_remembered_set`.
+ */
+export type CrewRemembered = {
+  /** What a changed note said before. Absent like `text`. */
+  before?: string
+  /**
+   * The host still has what it takes to set `undone` to the other value. It
+   * never saves the words of a note that looks like a secret, so they are
+   * gone once it restarted.
+   */
+  canUndo: boolean
+  from: CrewNoteFrom
+  id: string
+  kind: CrewRememberedKind
+  memberId: string
+  /**
+   * Higher for each later change of any entry. Of two with one `id` the
+   * higher one counts.
+   */
+  rev: number
+  /** The note looks like a password or a key. */
+  secret: boolean
+  /**
+   * The words of the note, or those it had when it was removed. Absent when
+   * they look like a secret.
+   */
+  text?: string
+  /** Somebody took the change back. */
+  undone: boolean
+}
+
+/** What happened to a note. */
+export type CrewRememberedKind = 'added' | 'changed' | 'removed'
+
+export const CrewRememberedKindValues = ['added', 'changed', 'removed'] as const
+
+/**
+ * Payload of `crew_remembered_set`: take a change back, or put it in place
+ * again.
+ */
+export type CrewRememberedSetPayload = {
+  /** The `id` of a [`CrewRemembered`]. */
+  changeId: string
+  undone: boolean
+}
+
+/**
+ * A chat of a member who was let go: an entry of `retainedChats` in the Crew
+ * view. The personal one is listed as a quick chat; the others are in no
+ * chat list.
+ */
+export type CrewRetainedChat = {
+  /** The member's `avatar` when it was let go. */
+  avatar?: string
+  chatId: string
+  /** The parked folder's name, `null` when the member had none. */
+  home: string | null
+  /** When the member was let go (epoch ms). Absent when nothing tells it. */
+  leftAt?: number
+  memberId: string
+  /**
+   * The member's name when it was let go. Absent for a member an older
+   * host let go; the chat's own title says it then.
+   */
+  name?: string
+  /** Older hosts send none: then it is the personal chat. */
+  place?: CrewPlace
+}
+
+/**
  * `delete_session` request payload. The reply is `true` when the record was
  * deleted and `false` when it was already absent.
  */
@@ -735,6 +872,35 @@ export type PromptCapabilities = {
   [key: string]: unknown
 }
 
+/**
+ * What the host told the agent of a crew member, with a turn in the member's
+ * own chat, of what it did in its other chats.
+ */
+export type PromptKnows = {
+  /**
+   * Where the finished work was done, the newest first. Empty when the text
+   * only says what goes on now.
+   */
+  places: Array<PromptKnowsPlace>
+  /** What the agent read, word for word. */
+  text: string
+}
+
+/** The finished work of one place that a member was told of. */
+export type PromptKnowsPlace = {
+  /** How many pieces of work, also those the text only counts. */
+  count: number
+  /** Only on work in a group. */
+  groupId?: string
+  /**
+   * The name of the group, or else of the teammate who asked. Absent when
+   * no teammate did.
+   */
+  name?: string
+  /** When the first of them was done (epoch ms). */
+  since: number
+}
+
 /** What a turn the host sent to a crew member's chat is for. */
 export type PromptOrigin = {
   /**
@@ -1178,6 +1344,11 @@ export type UpdateProjectPayload = {
 export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
+  /**
+   * Only on a turn in a crew member's own chat that told the member of its
+   * work in its other chats.
+   */
+  knows?: PromptKnows
   /**
    * Only on a turn the host sent for a routine, an idea, a group or a
    * hand-off; never on one a person sent from the chat. Records of older
@@ -1881,7 +2052,10 @@ export type WsRequestType =
   | 'crew_group_delete'
   | 'crew_group_messages'
   | 'crew_turn_steps'
+  | 'crew_group_file'
   | 'crew_group_send'
+  | 'crew_group_mark_read'
+  | 'crew_message_take_back'
   | 'crew_turn_stop'
   | 'crew_turn_retry'
   | 'crew_turn_continue'
@@ -1891,6 +2065,7 @@ export type WsRequestType =
   | 'crew_member_memory'
   | 'crew_member_memory_add'
   | 'crew_member_memory_remove'
+  | 'crew_remembered_set'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -2085,7 +2260,10 @@ export const WsRequestTypeValues = [
   'crew_group_delete',
   'crew_group_messages',
   'crew_turn_steps',
+  'crew_group_file',
   'crew_group_send',
+  'crew_group_mark_read',
+  'crew_message_take_back',
   'crew_turn_stop',
   'crew_turn_retry',
   'crew_turn_continue',
@@ -2095,6 +2273,7 @@ export const WsRequestTypeValues = [
   'crew_member_memory',
   'crew_member_memory_add',
   'crew_member_memory_remove',
+  'crew_remembered_set',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',

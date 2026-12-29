@@ -23,6 +23,8 @@ mod document_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
+mod press_tests;
+#[cfg(test)]
 mod frontmatter_tests;
 #[cfg(test)]
 mod keymap_tests;
@@ -54,12 +56,15 @@ pub use view::{LINE, PreviewHost, surface_key, view, view_with};
 pub(crate) use unavailable::unavailable;
 
 /// The find widget over the editor's top right (`FindPanel` in `codemirror-find.tsx`).
+#[derive(Default)]
 pub struct FindBar {
     pub query: TextEdit,
     pub replace: TextEdit,
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    /// [`Query::words`] of the file.
+    words: &'static str,
     /// The replace row shows (Ctrl+H).
     pub replacing: bool,
     /// The query the selection last followed (find as you type).
@@ -69,19 +74,6 @@ pub struct FindBar {
 }
 
 impl FindBar {
-    fn new(seed: String, replacing: bool) -> Self {
-        Self {
-            query: TextEdit::new(seed),
-            replace: TextEdit::new(""),
-            case_sensitive: false,
-            whole_word: false,
-            regex: false,
-            replacing,
-            followed: Query::default(),
-            matches: RefCell::new(None),
-        }
-    }
-
     #[must_use]
     pub fn query(&self) -> Query {
         Query {
@@ -89,6 +81,7 @@ impl FindBar {
             case_sensitive: self.case_sensitive,
             whole_word: self.whole_word,
             regex: self.regex,
+            words: self.words,
         }
     }
 
@@ -119,6 +112,8 @@ type BlockCache = RefCell<Option<(Version, Vec<model::editor::markdown::Block>)>
 pub struct Pane {
     pub highlights: RefCell<Highlights>,
     pub find: Option<FindBar>,
+    /// The bar that was closed last: find opens with its query again.
+    closed_find: Option<FindBar>,
     /// The go-to-line field, while it shows.
     pub goto: Option<TextEdit>,
     /// The input method's composition at the caret.
@@ -155,6 +150,8 @@ pub struct Pane {
     pub fold_gen: u64,
     /// Fold ranges for the buffer version they were read at.
     fold_cache: RefCell<Option<(Version, Vec<troupe_editor::fold::Span>)>>,
+    /// How the file is read for them.
+    lex: troupe_editor::fold::Lex,
     /// The toolbar's word count and read time, for the buffer version counted.
     stats: RefCell<Option<(Version, model::editor::stats::Stats)>>,
 }
@@ -164,6 +161,7 @@ impl Pane {
         Self {
             highlights: RefCell::new(Highlights::for_path(path)),
             find: None,
+            closed_find: None,
             goto: None,
             preedit: None,
             columns: 0,
@@ -182,6 +180,7 @@ impl Pane {
             closed: BTreeSet::new(),
             fold_gen: 0,
             fold_cache: RefCell::new(None),
+            lex: troupe_editor::fold::Lex::for_path(path),
             stats: RefCell::new(None),
         }
     }
@@ -237,7 +236,7 @@ impl Pane {
     }
 
     fn fold_lex(&self) -> troupe_editor::fold::Lex {
-        troupe_editor::fold::Lex::for_language(self.highlights.borrow().language())
+        self.lex
     }
 
     /// `doc`'s Markdown blocks, split again only when the text changed.
@@ -531,7 +530,13 @@ impl Editors {
         let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
         let text_edit = !matches!(
             command,
-            Command::Move { .. } | Command::Select(_) | Command::SelectAll | Command::SelectLine | Command::MatchBracket(_)
+            Command::Move { .. }
+                | Command::Select(_)
+                | Command::Press { .. }
+                | Command::Drag(_)
+                | Command::SelectAll
+                | Command::SelectLine
+                | Command::MatchBracket(_)
         );
         let now = self.now / 1000.0;
         let (changed, fold_touch) = {
@@ -545,6 +550,7 @@ impl Editors {
             // History stores the whole rope, not the edited line. The changed
             // line is where the before and after text first differ.
             let before = has_folds.then(|| doc.editor.rope().clone());
+            doc.editor.set_language(troupe_editor::highlight::language_for_path(path));
             let changed = doc.editor.apply(command, now);
             let fold_touch = if changed && let Some(before) = before {
                 let after = doc.editor.rope();
@@ -587,6 +593,7 @@ impl Editors {
     /// A press at char offset `at`; with `extend`, the selection grows to it.
     pub fn press(&mut self, path: &str, at: usize, extend: bool) {
         self.focused = Some(path.to_owned());
+        let at = self.docs.docs.get(path).map_or(at, |doc| doc.editor.whole_character(at));
         let anchor = match self.docs.docs.get(path) {
             Some(doc) if extend => doc.editor.selection().anchor,
             _ => at,
@@ -604,26 +611,28 @@ impl Editors {
                 let range = doc.editor.selection().range();
                 doc.editor.rope().slice(range).to_string()
             })
-            .filter(|s| !s.contains('\n'))
+            // `defaultQuery`: a long selection is no query, and a line break is written as one types it.
+            .filter(|s| s.encode_utf16().count() <= 100)
+            .map(|s| s.replace('\n', "\\n"))
             .unwrap_or_default();
         let Some(pane) = self.panes.get_mut(path) else {
             return;
         };
         pane.goto = None;
-        match pane.find.as_mut() {
-            Some(bar) => {
-                bar.replacing |= replacing;
-                if !seed.is_empty() {
-                    bar.query.replace_text(seed);
-                }
-            }
-            None => pane.find = Some(FindBar::new(seed, replacing)),
+        let mut bar = pane.find.take().or_else(|| pane.closed_find.take()).unwrap_or_default();
+        bar.words = troupe_editor::word_characters(troupe_editor::highlight::language_for_path(path));
+        bar.replacing |= replacing;
+        if !seed.is_empty() {
+            bar.query.replace_text(seed);
         }
+        // Opening it moves no selection.
+        bar.followed = bar.query();
+        pane.find = Some(bar);
     }
 
     pub fn close_find(&mut self, path: &str) {
         if let Some(pane) = self.panes.get_mut(path) {
-            pane.find = None;
+            pane.closed_find = pane.find.take().or(pane.closed_find.take());
             pane.goto = None;
         }
     }
@@ -634,10 +643,7 @@ impl Editors {
             return;
         };
         let Some(bar) = &pane.find else { return };
-        let matches = bar.matches(doc);
-        let sel = doc.editor.selection().range();
-        let from = if forward { sel.end.max(sel.start + usize::from(!sel.is_empty())) } else { sel.start };
-        if let Some(next) = find::next_match(&matches.ranges, from, !forward) {
+        if let Some(next) = find::next_match(&doc.editor, &bar.query(), !forward) {
             self.apply(path, Command::Select(Selection { anchor: next.start, head: next.end }));
         }
     }
@@ -715,11 +721,8 @@ impl Editors {
                 continue;
             }
             bar.followed = query.clone();
-            if !query.is_valid() {
-                continue;
-            }
             let from = doc.editor.selection().range().start;
-            if let Some(m) = find::next_match(&bar.matches(doc).ranges, from, false) {
+            if let Some(m) = find::match_from(doc.editor.rope(), &query, from) {
                 moves.push((path.clone(), m));
             }
         }
@@ -731,7 +734,7 @@ impl Editors {
     /// Ctrl+G.
     pub fn open_goto(&mut self, path: &str) {
         if let Some(pane) = self.panes.get_mut(path) {
-            pane.find = None;
+            pane.closed_find = pane.find.take().or(pane.closed_find.take());
             pane.goto.get_or_insert_with(|| TextEdit::new(""));
         }
     }

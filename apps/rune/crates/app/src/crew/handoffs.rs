@@ -4,12 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use model::crew::CrewPage;
+use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_groups::{CrewGroupView, asks_first};
 use model::crew_handoffs::{self, HandOffs, LISTED};
-use model::crew_requests::unknown_command;
-use model::crew_room_words::{self as words, AskedBy};
-use model::crew_rooms::{Cause, Turn};
+use model::crew_requests::{Heard, unknown_command};
+use model::crew_room_words::{self as words, AskedBy, Waiter, WaitingWords};
+use model::crew_rooms::{Cause, Turn, WaitsFor};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 
@@ -60,6 +60,8 @@ struct List {
     sent: u32,
     /// Something changed that the host's number does not count.
     stale: bool,
+    /// It was read over a link that dropped since, and the host's number may have moved.
+    old: bool,
     tries: u8,
     again_at: f64,
 }
@@ -77,6 +79,8 @@ pub(crate) struct HandOffsUi {
     lists: BTreeMap<Of, List>,
     /// The host's number of changes. None until it says one.
     rev: Option<i64>,
+    /// Whether the host has said that number, or that it has none.
+    heard: Heard,
     unsupported: bool,
     reads: u32,
     /// Which reads of the two lists a member's own chat has.
@@ -97,6 +101,43 @@ impl HandOffsUi {
             list.read_at = None;
             list.tries = 0;
         }
+    }
+
+    /// The link came back. The host's next frame says whether the lists still hold.
+    pub(super) fn link_back(&mut self) {
+        self.heard.link_back();
+        for list in self.lists.values_mut() {
+            list.old = true;
+        }
+    }
+
+    /// What a scene's host has said of the hand-offs.
+    pub(super) fn hear(&mut self, heard: Heard) {
+        self.heard = heard;
+    }
+
+    /// The host refused to say how many changes there were. `unknown` when it does not know of any.
+    pub(super) fn refused(&mut self, unknown: bool) {
+        if unknown {
+            self.heard = Heard::HasNone;
+        } else {
+            self.heard.refuse();
+        }
+    }
+
+    /// Whether `of` is the whole truth: read over the link that is live, or known to be empty.
+    pub(super) fn known(&self, of: &Of) -> bool {
+        self.heard.known() && self.read(of, |list| !list.old)
+    }
+
+    /// Whether `of` can be counted: read, over a link that dropped since too, or known to be empty.
+    pub(super) fn counted(&self, of: &Of) -> bool {
+        self.heard >= Heard::Old && self.read(of, |_| true)
+    }
+
+    fn read(&self, of: &Of, holds: impl Fn(&List) -> bool) -> bool {
+        let read = || self.lists.get(of).is_some_and(|list| list.read_at.is_some() && holds(list));
+        self.rev.is_none() || self.unsupported || read() && !self.failed(of)
     }
 
     pub fn rows(&self, of: &Of) -> &[Turn] {
@@ -153,6 +194,7 @@ impl HandOffsUi {
     fn take(&mut self, of: Of, rows: Vec<Turn>, whole: bool, rev: i64) {
         let list = self.lists.entry(of).or_default();
         (list.rows, list.whole, list.read_at, list.read, list.tries) = (rows, whole, Some(rev), list.sent, 0);
+        list.old = false;
         for row in &list.rows {
             let last = self.listed.entry(row.id.clone()).or_default();
             *last = list.read.max(*last);
@@ -186,14 +228,25 @@ impl State {
             let whole = ui.loaded(&Of::Everyone).is_none() || ui.complete();
             return std::iter::once(Of::Everyone).chain((!whole).then(|| Of::Member(id.to_owned()))).collect();
         }
-        let shown = self.in_crew() && matches!(self.crew.crew_page, CrewPage::Today | CrewPage::Activity);
-        if shown { vec![Of::Everyone] } else { Vec::new() }
+        let shown = self.in_crew() && matches!(self.crew.crew_page, CrewPage::Today | CrewPage::Activity)
+            || self.code_home_on()
+            || self.code_activity_on()
+            || self.counts_apart();
+        // Code says on a group's row that something in it waits. Only this list knows the group of a
+        // request from a conversation that is not open, unless the chat it is from says it.
+        let asked = || {
+            self.crew.mode == WorkspaceMode::Code
+                && !self.crew.groups.is_empty()
+                && self.crew_ui.approvals.pending().any(|r| r.turn_id.as_deref().is_some_and(|id| id.starts_with("crew-")) && !self.crew.only_to_read(&r.session_id))
+        };
+        if shown || asked() { vec![Of::Everyone] } else { Vec::new() }
     }
 
     /// The host said how many changes there were, and which groups it has. The hand-offs of a
     /// deleted one are gone, and its number tells only when the newest was among them.
     pub(super) fn hand_offs_changed(&mut self, frame: &Value) {
         let ui = &mut self.crew_ui.hand_offs;
+        ui.heard = Heard::Answer;
         let rev = crew_handoffs::rev(frame);
         if rev != ui.rev {
             ui.rev = rev;
@@ -210,6 +263,9 @@ impl State {
             }
         }
         ui.groups = groups;
+        for list in ui.lists.values_mut().filter(|list| list.read_at == rev && !list.stale) {
+            list.old = false;
+        }
     }
 
     /// Read what is on screen and changed. True when a member's chat has something new to show.
@@ -289,6 +345,17 @@ impl State {
 
     pub(super) fn group_named(&self, id: &str) -> Option<&CrewGroupView> {
         self.crew.groups.iter().find(|group| group.id == id)
+    }
+
+    /// Why a turn has not started, with what is known of its member.
+    pub(super) fn waiting_words(&self, turn: &Turn) -> WaitingWords {
+        let group = |id: &str| self.group_named(id).map(|group| group.name.as_str());
+        let paused = self.crew.members.iter().any(|member| member.id == turn.member_id && member.paused);
+        let needs_you = match &turn.waits_for {
+            Some(WaitsFor::Place(Some(place))) => self.crew.chats_at(&turn.member_id, place).any(|chat| self.chat_needs_you(chat, false)),
+            _ => false,
+        };
+        words::waiting_words(turn, group, Waiter { paused, needs_you })
     }
 
     /// Why a turn did not finish, with the settings that can be the reason.

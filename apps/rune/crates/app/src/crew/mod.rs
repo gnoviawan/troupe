@@ -4,74 +4,178 @@
 
 mod about;
 mod activity;
+mod activity_rows;
+mod activity_state;
+pub(crate) mod address;
+mod address_scenes;
+pub use address_scenes::{
+    chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
+    people_menu_scene, routine_chat_closed_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
+};
+mod apart;
+pub(crate) use apart::dock as apart_dock;
+mod apart_bar;
+pub(crate) use apart_bar::top as apart_top;
+mod apart_row;
+mod apart_scenes;
+pub use apart_scenes::{
+    apart_asks_scene, apart_code_scene, apart_earlier_scene, apart_ideas_scene, apart_left_scene, apart_open_code_scene, apart_open_scene,
+    apart_scene, apart_waiting_scene,
+};
 pub(crate) mod apps;
+mod app_sheet;
+pub(crate) use app_sheet::layer as apps_layer;
+pub(crate) mod app_shelf;
 pub(crate) mod apps_install;
 mod apps_scenes;
 pub use apps_scenes::{
-    all_scene as apps_all_scene, connect_scene as apps_connect_scene, empty_scene as apps_empty_scene,
-    failed_scene as apps_failed_scene, installed_scene as apps_scene, searching_scene as apps_searching_scene,
-    sheet_scene as apps_sheet_scene, sign_in_scene as apps_sign_in_scene, who_scene as apps_who_scene,
+    all_light_scene as apps_all_light_scene, all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
+    empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
+    hidden_scene as apps_hidden_scene, installed_scene as apps_scene, nothing_scene as apps_nothing_scene,
+    searching_scene as apps_searching_scene, sheet_refused_scene as apps_sheet_refused_scene, sheet_scene as apps_sheet_scene,
+    remove_scene as apps_remove_scene, sign_in_scene as apps_sign_in_scene, sign_out_scene as apps_sign_out_scene,
+    who_free_scene as apps_who_free_scene, who_nobody_scene as apps_who_nobody_scene, who_scene as apps_who_scene,
 };
+#[cfg(test)]
+pub(crate) use apps_scenes::checks_gmail;
 mod apps_view;
-pub(crate) use apps_view::layer as apps_layer;
 pub(crate) mod app_source;
+mod app_source_calls;
 mod app_source_view;
+mod app_source_words;
 pub(crate) mod approvals;
 mod approval_card;
+pub(crate) use approval_card::{after_prompt as after_approval_prompt, dock_card as approval_dock_card};
+mod approval_contents;
+mod ask_scenes;
+pub use ask_scenes::{code_own_answers_scene, lost_scene as approval_lost_scene, own_answers_scene, work_question_scene};
+pub(crate) mod approval_guard;
+mod approval_kept;
+mod approval_lost;
+mod approval_more_scenes;
+pub use approval_more_scenes::{
+    command_group_scene, command_today_scene as approval_command_today_scene, comment_scene as approval_comment_scene,
+    gone_scene as approval_gone_scene, long_scene as approval_long_scene, many_light_scene as approval_many_light_scene,
+    question_explained_scene, question_light_scene, two_scene as approval_two_scene,
+};
 mod approval_scenes;
-pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as approval_edit_scene, payment_scene as approval_payment_scene, shape_scene as approval_shape_scene, today_waiting_scene};
+pub use approval_scenes::{
+    chat_scene as approval_chat_scene, command_scene as approval_command_scene, edit_scene as approval_edit_scene,
+    many_scene as approval_many_scene, payment_scene as approval_payment_scene, question_scene, sent_scene as approval_sent_scene,
+    shape_scene as approval_shape_scene, today_waiting_scene, unseen_scene as approval_unseen_scene,
+};
+mod about_folder;
+mod about_saved;
+mod about_scenes;
+pub use about_scenes::{
+    abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
+    brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
+    brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
+    job_saved_scene as about_job_saved_scene,
+    memory_detailed_scene as about_memory_detailed_scene, memory_empty_scene as about_memory_empty_scene,
+    memory_light_scene as about_memory_light_scene,
+    memory_scene as about_memory_scene, older_scene as about_older_scene, runs_scene as routines_runs_scene,
+};
 pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+mod approval_talk;
+pub(crate) use approval_talk::{Ask, PROMPT};
+mod box_scenes;
+pub use box_scenes::{
+    group_draft_scene, group_files_back_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
+    group_take_back_scene, group_words_back_scene, member_queued_scene, stopped_details_scene, stopped_failed_scene,
+    stopped_model_gone_scene, stopped_scene, stopped_signed_out_scene,
+};
+mod card_places;
+pub(crate) use card_places::{scrolls as scrolls_cards, stands_alone as stands_as_card};
+mod chat_wait;
+pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;
 pub(crate) use code_chat::{member_card, member_face, member_speaker};
+pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
+pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
 mod code_hire_page;
 pub(crate) mod code_home;
-pub use code_home::{code_layer, code_page, code_page_phone, code_page_title};
+pub use code_home::code_layer;
+mod code_tab_scenes;
+pub use code_tab_scenes::{
+    apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_folded_scene, code_initiative_scene,
+    code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
+};
+pub(crate) mod code_tabs;
+mod code_home_parts;
 mod code_home_view;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod code_scenes;
 pub use code_scenes::{
-    code_first_chat_scene, code_groups_scene, code_hire_profile_scene, code_home_empty_scene, code_home_scene,
-    code_menu_scene,
+    code_chat_group_scene, code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
+    code_home_empty_scene, code_home_light_scene, code_home_scene, code_menu_scene, code_new_group_scene,
 };
+mod doing;
 pub(crate) mod done_alone;
 mod done_alone_view;
 mod editor;
 mod face_picker;
+pub(crate) mod failures;
 mod form_rows;
 pub(crate) mod first_run;
+mod first_run_ai;
 mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
-    suggested_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_why_scene, first_apps_empty_scene, apps_step_scene, hiring_scene,
+    meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
+mod group_drafts;
 mod group_faces;
+mod group_file_scenes;
+pub use group_file_scenes::{group_files_box_many_scene, group_files_box_scene, group_files_missing_scene, group_files_scene, group_files_sending_scene};
+mod group_file_view;
+mod group_files;
+mod group_history;
 mod group_new;
+mod group_outbox;
 mod group_page;
 mod group_parts;
+mod group_picture_scenes;
+pub use group_picture_scenes::{
+    chat_pictures_scene, group_picture_scene, group_picture_words_light_scene, group_picture_words_scene,
+    group_pictures_coming_light_scene, group_pictures_coming_scene, group_pictures_missing_light_scene,
+    group_pictures_missing_scene, group_pictures_mixed_light_scene, group_pictures_mixed_scene, group_pictures_scene,
+    group_pictures_shapes_scene,
+};
 mod group_plan;
 mod group_rail;
+mod group_read;
+mod group_runs;
+pub(crate) use group_runs::folds as group_folds;
 mod group_scenes;
 pub use group_scenes::{
-    group_about_asks_scene, group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
+    group_about_asks_scene, group_about_phone_scene, group_about_scene, group_archive_undo_scene, group_archived_scene,
+    group_changed_scene, group_delete_working_scene, group_empty_rail_scene, group_lead_removed_scene, group_menu_scene,
+    group_new_at_once_scene, group_new_early_scene, group_new_many_scene, group_new_phone_scene, group_new_scene,
+    group_panel_closed_scene, group_paused_scene, group_throw_away_scene,
 };
 mod group_settings;
 mod group_side;
+pub(crate) mod group_tab;
 mod group_transcript;
 mod group_turn;
+mod group_undo;
 pub(crate) mod groups;
 pub(crate) mod handoffs;
 mod hire;
+mod hire_ai;
 mod hire_form;
+mod hire_kept;
 pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{
@@ -83,20 +187,34 @@ mod initiative_page;
 mod initiative_scenes;
 pub use initiative_scenes::{
     failing_scene as initiative_failing_scene, hours_scene as initiative_hours_scene, limit_scene as initiative_limit_scene,
+    light_scene as initiative_light_scene, limits_scene as initiative_limits_scene,
     look_scene as initiative_look_scene, muted_scene as initiative_muted_scene, quiet_scene as initiative_quiet_scene,
-    settings_scene as initiative_settings_scene, suggest_scene as initiative_scene, unknown_scene as initiative_unknown_scene,
+    settings_scene as initiative_settings_scene, suggest_scene as initiative_scene, unasked_scene as initiative_unasked_scene,
+    unknown_scene as initiative_unknown_scene,
 };
 pub(crate) mod initiative_settings;
 pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_first_day_scene,
-    today_ideas_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_scene, today_first_day_scene,
+    today_hello_scene, today_ideas_scene,
 };
+mod keep_draft;
+mod knows;
+mod knows_scenes;
+pub use knows_scenes::{
+    chat_knows_detailed_scene, chat_knows_many_scene, chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
+};
+#[cfg(test)]
+pub(crate) use knows_scenes::knew;
+pub(crate) mod live_words;
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
+pub(crate) use member_view::avatar;
 pub(crate) mod members;
+mod memory_undo;
+mod message_box;
 mod notices;
 mod offer_scenes;
 pub use offer_scenes::{
@@ -105,14 +223,36 @@ pub use offer_scenes::{
 };
 pub(crate) mod offers;
 mod own_rules;
+mod page;
 pub(crate) mod page_swap;
+pub(crate) mod palette_rows;
+mod phone_lists;
+pub(crate) mod pause;
+mod paused_strip;
+mod places;
+mod question;
 mod rail;
+mod rail_marks;
+mod rail_scenes;
+pub use rail_scenes::{
+    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_light_scene, rail_scene,
+};
+mod refusals;
+mod remembered;
+mod remembered_scenes;
+pub use remembered_scenes::{
+    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_scene, memory_alike_scene, memory_from_scene,
+    work_remembered_scene,
+};
+#[cfg(test)]
+pub(crate) use remembered_scenes::{change as remembered_change, group_silent_scene};
 mod room_scenes;
 pub use room_scenes::{
-    activity_hand_offs_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene, chat_hand_offs_scene,
-    group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
+    activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
+    chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
-    group_waiting_scene,
+    group_waiting_answer_scene, group_waiting_apps_scene, group_waiting_scene, group_window_buttons_scene, group_writing_held_scene,
+    group_writing_scene, group_writing_two_scene, today_runs_failed_scene,
 };
 pub(crate) mod rooms;
 mod routine_app;
@@ -131,35 +271,68 @@ mod routine_panel;
 mod routine_parts;
 mod routine_scenes;
 pub use routine_scenes::{
-    about_phone_scene, dialog_changed_scene, dialog_custom_scene, dialog_late_scene,
-    dialog_new_scene, dialog_off_scene, dialog_proposal_scene, marker_detailed_scene, marker_simple_scene,
-    once_failed_scene, panel_scene, panel_sign_in_scene, routines_empty_scene, routines_failing_scene,
-    routines_paused_scene,
+    about_phone_scene, dialog_changed_scene, dialog_custom_scene, dialog_late_date_scene, dialog_late_scene,
+    dialog_new_scene, dialog_off_scene, dialog_proposal_scene, dialog_rename_scene, dialog_throw_away_scene,
+    dialog_throw_changes_scene,
+    marker_detailed_scene, marker_simple_scene, once_failed_scene, panel_late_date_scene, panel_scene, panel_sign_in_scene, routine_delete_scene,
+    routines_empty_scene, routines_failing_scene, routines_light_scene, routines_paused_scene,
     routines_proposal_scene, routines_scene, routines_unsupported_scene, today_all_scene,
     today_columns_scene,
 };
 pub(crate) mod routines;
 mod schedule;
+mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
-    activity_failed_scene, activity_needs_you_scene, activity_scene, schedule_all_scene, schedule_empty_scene,
-    schedule_scene,
+    activity_failed_scene, activity_light_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
+    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_light_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{
-    about_scene, approval_settings_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
-    faces_idle_scene, faces_working_scene, first_scene, hire_scene, let_go_scene, members_scene,
-    pause_scene, paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
+    about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_free_scene, approval_settings_scene,
+    approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
+    code_expanded_scene, detailed_scene, faces_done_scene,
+    edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
+    hire_instead_scene, hire_reconnected_scene, hire_refused_scene, hire_light_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
+    let_go_scene, member_window_buttons_scene, members_scene,
+    pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
 };
+mod rule_sheet;
 mod settings_rail;
 mod shell;
+mod suggested;
+mod suggested_scenes;
+pub use suggested_scenes::{
+    chat_routine_offer_scene, chat_routine_on_scene, code_chat_routine_scene, group_routine_scene, today_routine_offer_scene,
+};
+#[cfg(test)]
+pub(crate) use suggested_scenes::{promo as suggested_promo, turned_on as suggested_turned_on};
+mod take_back;
+mod talk;
+mod talk_scenes;
+pub use talk_scenes::{
+    arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
+    group_long_words_scene, group_new_line_scene, group_unread_long_scene, group_unread_scene,
+};
+mod talk_seen;
 mod today;
 mod today_ideas;
 mod today_offers;
 mod today_routines;
+mod today_rows;
+mod today_scenes;
+pub use today_scenes::{
+    today_busy_light_scene, today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
+    today_routines_failed_scene, today_routines_loading_scene, today_waiting_day_scene,
+};
 mod transcript;
 mod transcript_hand_offs;
+mod turn_asks;
+mod waiting_row;
+mod work_scenes;
+pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
+mod work_view;
 pub(crate) use transcript::{hired_words, view as member_transcript};
 mod zero;
 
@@ -170,7 +343,8 @@ use crate::State;
 use crate::sync::Pending;
 
 pub use rail::code_rail_header;
-pub use shell::{desktop_frame, phone_code_switch_row, phone_frame};
+pub(crate) use shell::desktop_frame;
+pub use shell::{phone_code_switch_row, phone_frame};
 
 /// Every surface that picks something to check in an app. An answer goes to the one that waits.
 const SOURCE_HOSTS: [app_source::Host; 2] = [routine_event::HOST, look_dialog::HOST];
@@ -185,6 +359,10 @@ impl State {
         self.crew.mode == WorkspaceMode::Crew && self.route == crate::Route::Workspace
     }
 
+    /// Whose chat `session` is, while Crew's reading view draws it: their own, their work for a
+    /// group or for teammates, their ideas, or a routine's. None in Code, which has a transcript of
+    /// its own. Whether it is the chat they have with the person is `crew_home_member`, and whether
+    /// the person can write in it `only_to_read`.
     pub(crate) fn crew_member_for_chat(
         &self,
         session: &str,
@@ -192,13 +370,15 @@ impl State {
         if !self.in_crew() {
             return None;
         }
-        let CrewPage::Member { id } = &self.crew.crew_page else {
-            return None;
-        };
-        if member_view::shown_chat(self, id) != Some(session) {
-            return None;
+        match &self.crew.crew_page {
+            CrewPage::Member { id } => {
+                member_view::shown_chat(self, id).filter(|chat| *chat == session)?;
+                self.crew.members.iter().find(|m| &m.id == id)
+            }
+            CrewPage::Chat { session_id } if session_id == session => self.crew_chat_member(session),
+            CrewPage::Group { .. } if self.work_on_screen() == Some(session) => self.crew_chat_member(session),
+            _ => None,
         }
-        self.crew.members.iter().find(|m| &m.id == id)
     }
 
     /// Switch to Code or Crew and restore that workspace's last place.
@@ -209,10 +389,14 @@ impl State {
         }
         self.crew_ui.code_open = None;
         self.crew_ui.from_code = None;
-        self.close_code_page();
+        if mode == WorkspaceMode::Crew {
+            routine_panel::close(self);
+            routine_dialog::put_aside(self);
+        }
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
         self.crew.switch(mode, code_tab);
+        self.sort_hires();
         if mode == WorkspaceMode::Code {
             self.restore_code_tab();
         }
@@ -220,27 +404,40 @@ impl State {
         self.close(SWITCH_MENU);
         self.close_drawer_raw();
         self.persist_crew();
+        if let Some(chat) = self.crew_chat_session().filter(|chat| !self.session.chat.acp.messages.contains_key(chat)) {
+            // The host stopped it while Code showed, and its messages went.
+            self.open_stopped_chat(&chat);
+        }
         if mode == WorkspaceMode::Crew && self.crew.loaded {
             if let CrewPage::Member { id } = self.crew.crew_page.clone() {
+                // The hire that was over their page is over it again.
+                let hire = self.crew_ui.editor.take_if(|e| e.id.is_none());
                 self.show_crew_member(&id);
+                if hire.is_some() {
+                    self.crew_ui.editor = hire;
+                }
             }
             self.leave_gone_group();
         }
     }
 
-    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes,
-    /// unless it is saving, so a refusal still lands in the form with its retry.
+    /// The user opens a Crew page: Today, a chat, Settings.
     pub fn open_crew_page(&mut self, page: CrewPage) {
-        if self
-            .crew_ui
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.id.is_none() && !e.saving)
-        {
-            log::info!("[crew] left the hire page");
+        self.leave_hire_page();
+        self.show_crew_page(page);
+    }
+
+    /// Something else was opened in Crew: an open hire page closes, and one that is filled in waits
+    /// for "Hire someone". One that is saving stays, so a refusal still lands in the form with its
+    /// retry.
+    fn leave_hire_page(&mut self) {
+        if !self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && !e.saving) {
+            return;
+        }
+        log::info!("[crew] left the hire page");
+        if !self.keep_crew_hire() {
             editor::close_editor(self);
         }
-        self.show_crew_page(page);
     }
 
     /// Put a Crew page on screen without closing what the user has open.
@@ -270,19 +467,38 @@ impl State {
             self.close_crew_about();
         }
         self.show_done_page(false);
+        self.crew_ui.phone_list = None;
         self.close_group_about();
         self.close_drawer_raw();
         self.persist_crew();
     }
 
-    /// Open a chat inside the Crew shell, without adding a Code workspace tab.
+    /// Open a chat inside the Crew shell, without adding a Code workspace tab. A teammate's own
+    /// chat is their page, and one they have for a group is the group's. Any other, as a routine
+    /// has for each run, is a page of its own.
     pub fn open_crew_chat(&mut self, session_id: &str) {
+        let owner = self.crew_home_member(session_id).map(|m| m.id.clone());
+        if let Some(owner) = owner {
+            self.open_crew_member(&owner);
+            return;
+        }
+        let group = self.crew.crew_chat(session_id).and_then(|chat| chat.group);
+        if let Some(id) = group.filter(|id| self.group_named(id).is_some()).map(str::to_owned) {
+            self.open_crew_page(CrewPage::Group { id });
+            return;
+        }
         self.chat_open_asked(session_id);
         // A stopped chat reopens from its history, as a press on its row in Code does.
         self.open_stopped_chat(session_id);
         self.open_crew_page(CrewPage::Chat {
             session_id: session_id.to_owned(),
         });
+    }
+
+    /// Shows every step a teammate took in a chat, or the short of it.
+    pub(crate) fn show_every_step(&mut self, on: bool) {
+        self.crew.detailed = on;
+        self.persist_crew();
     }
 
     /// The Crew chat this window is drawing, for restore and `each_open_chat`.
@@ -340,6 +556,7 @@ impl State {
         &mut self,
         result: Result<Option<Value>, troupe_protocol::ws::WsError>,
     ) {
+        let opened_in_code = self.crew_address.opened_in_code();
         match result {
             Ok(reply) => {
                 if let Some(value) = reply
@@ -355,6 +572,12 @@ impl State {
                                 record.crew_page
                             );
                             self.crew.hydrate(record);
+                            // Crew keeps its page for later: the address asked for Code.
+                            if opened_in_code {
+                                self.crew.mode = WorkspaceMode::Code;
+                            }
+                            // The user did not open this page now, so Back must not lead before it.
+                            self.crew_address.settle = true;
                         }
                         Err(e) => log::warn!("[crew] unreadable workspace place: {e}"),
                     }
@@ -378,7 +601,10 @@ pub fn shell_scene(s: &mut State) {
     s.layout.record.rail_expanded = true;
     s.crew.members.clear();
     s.crew.groups.clear();
-    s.crew.open_page(CrewPage::Today);
+    s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
+    s.rail.live.heard = model::crew_requests::Heard::Answer;
+    s.crew_ui.hand_offs.hear(model::crew_requests::Heard::Answer);
+    s.crew.enter(CrewPage::Today);
 }
 
 /// `--scene crew-shell-phone`: the same Today, for a narrow window.

@@ -222,6 +222,23 @@ impl AntigravityAgentService {
         store.set_chat_account(project_id, chat_id, account_id, expected)
     }
 
+    /// Run the new chat `chat_id` on the Account that was chosen for the chat
+    /// `other`. When none was, both follow the default one.
+    pub fn share_chat_account(&self, other: &str, chat_id: &str) {
+        let Some(store) = &self.profile_store else {
+            return;
+        };
+        let shared = store.snapshot().and_then(|snapshot| {
+            let Some(account) = snapshot.chat_profiles.get(other) else {
+                return Ok(false);
+            };
+            store.set_chat_account("", chat_id, Some(account), None)
+        });
+        if let Err(error) = shared {
+            log::warn!("[antigravity-accounts] a new chat keeps the default profile: {error}");
+        }
+    }
+
     /// Drop the Account choice of a deleted chat. A host without Accounts
     /// has none.
     pub fn forget_chat_account(&self, chat_id: &str) {

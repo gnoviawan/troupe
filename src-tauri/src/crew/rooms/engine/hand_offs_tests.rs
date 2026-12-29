@@ -9,8 +9,12 @@ use crate::crew::rooms::store::Ask;
 
 #[path = "asking_tests.rs"]
 mod asking_tests;
+#[path = "group_chats_tests.rs"]
+mod group_chats_tests;
 #[path = "moves_tests.rs"]
 mod moves_tests;
+#[path = "places_tests.rs"]
+mod places_tests;
 
 const TITLE: &str = "Check the stock";
 
@@ -35,7 +39,7 @@ impl Host {
     fn hand_off(&self, from: &str, to: &str) -> HandedOff {
         let message = format!("Please, {to}");
         self.engine
-            .hand_off(&chat_of(from), to, TITLE, &message)
+            .hand_off(&self.works_in(from), to, TITLE, &message)
             .unwrap()
     }
 
@@ -48,7 +52,7 @@ impl Host {
 
     fn hand_off_error(&self, from: &str, to: &str, title: &str, message: &str) -> &'static str {
         self.engine
-            .hand_off(&chat_of(from), to, title, message)
+            .hand_off(&self.works_in(from), to, title, message)
             .unwrap_err()
             .code()
     }
@@ -73,13 +77,18 @@ impl Host {
         }
     }
 
-    /// Waits until the member's chat runs `turn`.
+    /// Whether the member runs `turn` in the chat it has for it.
+    fn is_running(&self, turn: &Turn) -> bool {
+        let chat = match &turn.group_id {
+            Some(group) => chat_in(group, &turn.member_id),
+            None if turn.cause == Cause::Handoff => teammates_chat_of(&turn.member_id),
+            None => chat_of(&turn.member_id),
+        };
+        self.engine.sink.running_turn(&chat) == Some(chat_turn_id(&turn.id))
+    }
+
     async fn runs(&self, turn: &Turn) {
-        let (chat, id) = (chat_of(&turn.member_id), Some(chat_turn_id(&turn.id)));
-        self.wait("the chat's turn", || {
-            self.engine.sink.running_turn(&chat) == id
-        })
-        .await;
+        self.wait("the chat's turn", || self.is_running(turn)).await;
     }
 
     async fn first(&self, cause: Cause) -> Turn {
@@ -144,11 +153,23 @@ async fn an_asker_gets_all_answers_in_one_new_turn() {
     assert_eq!(replies.member_id, "ana");
     assert_eq!(replies.from_turn_id.as_ref(), Some(&asker.id));
     assert_eq!(host.turn(&replies.id).hop, 1);
+    let request =
+        "This chat has nothing yet of the work you go on with. What you were asked first \
+                   follows this block.\nThe user does not see this block.\n</troupe-hand-offs>\n\
+                   Group · Launch\n\nIs all in stock?\n";
+    let (in_a_new_chat, _) = host.engine.texts(&replies, "new-chat").unwrap();
+    assert!(in_a_new_chat.contains(request), "{in_a_new_chat}");
+    assert_eq!(in_a_new_chat.matches("Is all in stock?").count(), 1);
+    let (here, _) = host.engine.texts(&replies, &group_chat_of("ana")).unwrap();
+    assert!(!here.contains("Is all in stock?"));
     let asked = "From Member ana · Launch\n\nCheck the stock\n\nPlease, ben";
     assert_eq!(times(&ben, asked), 1);
     let told = "Replies · Launch\n\n- Member ben: Check the stock\n\
                 - Member cleo: Check the stock\n- Member dan: Check the stock";
     assert_eq!(times(&ana, told), 1);
+    let read = "The user has read these answers in the group.";
+    assert_eq!(times(&ana, read), 1);
+    assert_eq!(times(&ana, "Do not repeat"), 2, "in every turn there");
     let failed = "Member dan did not finish: the work ended with an error.";
     assert_eq!(times(&ana, failed), 1);
 }
@@ -165,9 +186,9 @@ async fn history(dir: &std::path::Path, members: &[&str]) -> Arc<SessionPersiste
     let persistence = SessionPersistence::open(dir.join("sessions"))
         .await
         .unwrap();
-    for member in members {
+    for chat in members.iter().flat_map(|member| chats_of(member)) {
         let chat = SessionRegistration {
-            session_id: chat_of(member),
+            session_id: chat,
             cwd: dir.to_path_buf(),
             ..Default::default()
         };
@@ -248,33 +269,35 @@ async fn a_chain_with_a_member_that_is_gone_still_ends() {
 }
 
 #[tokio::test]
-async fn two_members_that_ask_each_other_end_at_the_cap_and_go_on_once() {
-    let host = host(&["ana", "ben"], Some("ana"));
+async fn members_that_ask_in_a_circle_end_at_the_cap_and_go_on_once() {
+    let host = host(&["ana", "ben", "cleo"], Some("ana"));
     let (turns, mut ana_ends) = holds(4);
     let ana = host.agent("ana", turns);
-    let (turns, mut ben_ends) = holds(2);
+    let (turns, mut ben_ends) = holds(1);
     host.agent("ben", turns);
+    let (turns, mut cleo_ends) = holds(1);
+    host.agent("cleo", turns);
 
     let start = host.send("Who starts?", &[]).remove(0);
     host.runs(&start).await;
     let one = host.asked("ana", "ben");
     host.runs(&one).await;
-    let two = host.asked("ben", "ana");
-    release(&mut ana_ends);
+    let two = host.asked("ben", "cleo");
     host.runs(&two).await;
-    let three = host.asked("ana", "ben");
-    release(&mut ben_ends);
+    let three = host.asked("cleo", "ana");
+    release(&mut ana_ends);
     host.runs(&three).await;
     assert_eq!((one.hop, two.hop, three.hop), (1, 2, 3));
-    let refused = host.hand_off("ben", "ana");
+    let refused = host.hand_off("ana", "ben");
     assert_eq!(refused.refused, Some(Refused::HopCap));
     assert_eq!(refused.left, 0);
     let row = refused.turn.unwrap();
     assert_eq!(row.state, TurnState::Refused);
     assert_eq!(row.reason.as_deref(), Some("hop_cap"));
-    assert!(host.because(Cause::Cap).is_empty(), "both still work");
+    assert!(host.because(Cause::Cap).is_empty(), "they still work");
     release(&mut ana_ends);
     release(&mut ben_ends);
+    release(&mut cleo_ends);
 
     let cap = host.first(Cause::Cap).await;
     host.runs(&cap).await;
@@ -311,6 +334,128 @@ async fn two_members_that_ask_each_other_end_at_the_cap_and_go_on_once() {
     assert_eq!(times(&ana, "Replies · Launch\n\n- Member ben: "), 1);
 }
 
+/// Ben works for ana, who gets his answer by itself.
+#[tokio::test]
+async fn work_does_not_go_back_to_who_waits_for_it() {
+    let host = host(&["ana", "ben", "cleo"], Some("ana"));
+    let (turns, mut ana_ends) = holds(1);
+    let ana = host.agent("ana", turns);
+    let (turns, mut ben_ends) = holds(2);
+    let ben = host.agent("ben", turns);
+    host.agent("cleo", vec![]);
+    let asker = host.send("Is all in stock?", &[]).remove(0);
+    host.runs(&asker).await;
+    let to_ben = host.asked("ana", "ben");
+    release(&mut ana_ends);
+    host.runs(&to_ben).await;
+
+    let goes_back = |left| {
+        let refused = host.hand_off("ben", "ana");
+        assert_eq!(refused.refused, Some(Refused::WaitsForYou));
+        assert_eq!(refused.turn, None);
+        assert_eq!(refused.left, left);
+    };
+    goes_back(TURN_HAND_OFFS);
+    host.asked("ben", "cleo");
+    release(&mut ben_ends);
+    let sums_up = host.first(Cause::Replies).await;
+    host.runs(&sums_up).await;
+    goes_back(TURN_HAND_OFFS);
+    release(&mut ben_ends);
+    host.wait("the answer for ana", || {
+        host.because(Cause::Replies).len() == 2
+    })
+    .await;
+    host.quiet().await;
+
+    assert_eq!(host.because(Cause::Handoff).len(), 2, "no row of a refusal");
+    assert!(host.because(Cause::Cap).is_empty());
+    // This is how a member that may be asked is named, unlike the lead.
+    assert_eq!(times(&ben, "in this turn: Member cleo (id cleo)."), 2);
+    assert_eq!(
+        times(&ana, "Member ben (id ben), Member cleo (id cleo)."),
+        2
+    );
+}
+
+/// What the member is told is true: it is not when its asker gets no reply.
+#[tokio::test]
+async fn a_limit_or_an_asker_that_left_is_told_before_who_waits() {
+    let host = host(&["ana", "ben", "cleo"], Some("ana"));
+    let set_group = |members: &[&str], lead: &str| {
+        let mut small = group(members, Some(lead));
+        small.hop_cap = 1;
+        host.crew.upsert_group(small).unwrap();
+    };
+    set_group(&["ana", "ben", "cleo"], "ana");
+    let (turns, _ana_ends) = holds(1);
+    host.agent("ana", turns);
+    let (turns, _ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let to_ben = host.asked("ana", "ben");
+    host.runs(&to_ben).await;
+    let goes_back = || host.hand_off("ben", "ana").refused;
+    assert_eq!(goes_back(), Some(Refused::WaitsForYou), "it is no hop more");
+
+    set_group(&["ben", "cleo"], "ben");
+    assert_eq!(goes_back(), Some(Refused::NotInGroup));
+    set_group(&["ana", "ben", "cleo"], "ana");
+    assert_eq!(goes_back(), Some(Refused::WaitsForYou));
+    let limit = host.hand_off("ben", "cleo");
+    assert_eq!(limit.refused, Some(Refused::HopCap));
+    assert_eq!(goes_back(), Some(Refused::HopCap), "the user is told");
+    host.engine.stop_request(&asker.request_id).unwrap();
+    host.quiet().await;
+}
+
+/// The first try may have ended before the agent kept anything of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_try_is_whole_for_the_agent_and_short_in_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = history(dir.path(), &["ana"]).await;
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    let host = start(dir, crew, Some(Arc::clone(&history)));
+    let ana = host.agent("ana", vec![FakeTurn::Fail("no".to_string())]);
+    let turn = host.send("Is all in stock?", &[]).remove(0);
+    assert_eq!(host.ended(&turn.id).await.state, TurnState::Failed);
+    let again = host.engine.retry(&turn.id, None).unwrap();
+    assert_eq!(host.ended(&again.id).await.state, TurnState::Done);
+
+    assert_eq!(times(&ana, "Is all in stock?"), 2);
+    assert_eq!(times(&ana, "You are trying this again."), 1);
+    history.flush_all().await.unwrap();
+    let records = history.replay_after_async(group_chat_of("ana"), 0).await;
+    let shown: Vec<String> = records
+        .unwrap()
+        .iter()
+        .filter(|record| record.type_ == "user_prompt")
+        .map(|record| {
+            record.payload["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .into()
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "Group · Launch\n\nIs all in stock?",
+            "Group · Launch\n\nTried again"
+        ]
+    );
+
+    // A new chat has nothing of the first try. Opening it may have put it in
+    // the place of the old one just now, so only the chat itself counts.
+    let (content, record) = host.engine.texts(&again, "new-chat").unwrap();
+    assert_eq!(record, "Group · Launch\n\nIs all in stock?");
+    assert!(content.ends_with(&record));
+    assert!(!content.contains("You are trying this again."));
+    let (_, record) = host.engine.texts(&again, &group_chat_of("ana")).unwrap();
+    assert_eq!(record, "Group · Launch\n\nTried again");
+}
+
 /// Every member hands off to everyone else in every turn it gets.
 #[tokio::test]
 async fn members_that_never_stop_asking_are_stopped() {
@@ -329,8 +474,7 @@ async fn members_that_never_stop_asking_are_stopped() {
     while !host.is_quiet() {
         assert!(began.elapsed() < ROUND, "it never ends");
         for turn in host.engine.store.open_turns(Scope::All).unwrap() {
-            let runs = host.engine.sink.running_turn(&chat_of(&turn.member_id));
-            if runs != Some(chat_turn_id(&turn.id)) || !handled.insert(turn.id.clone()) {
+            if !host.is_running(&turn) || !handled.insert(turn.id.clone()) {
                 continue;
             }
             for other in members.iter().filter(|other| **other != turn.member_id) {
@@ -391,6 +535,9 @@ async fn outside_a_group_a_member_asks_its_teammates_only() {
         ),
         1
     );
+    assert_eq!(times(&ana, "The user has not read these answers"), 1);
+    assert_eq!(times(&ana, "Do not repeat"), 1);
+    assert_eq!(times(&ana, "has read these answers"), 0);
     let again = host.engine.retry(&parent.id, None).unwrap_err();
     assert_eq!(again.code(), "CREW_TURN_STATE");
     let shown = host.engine.store.hand_offs(None, None, 10).unwrap();
@@ -464,10 +611,7 @@ async fn stopping_the_asker_stops_what_it_asked_for() {
     host.agent("ana", turns);
     let (turns, _ben_ends) = holds(3);
     host.agent("ben", turns);
-    let free = || {
-        let sink = &host.engine.sink;
-        !sink.is_busy(&chat_of("ana")) && !sink.is_busy(&chat_of("ben"))
-    };
+    let free = || host.is_free("ana") && host.is_free("ben");
 
     // In the group.
     let asker = host.send("Go", &[]).remove(0);
@@ -539,7 +683,7 @@ async fn answers_that_were_in_when_the_host_stopped_come_once() {
     let entries = store.post(GROUP, "Go", &[], vec![ana], None, now());
     let asker = entries.unwrap()[1].id().to_string();
     store.claim(&asker, now()).unwrap().unwrap();
-    let asker = store.accepted(&asker, "ana-chat").unwrap().unwrap();
+    let asker = store.accepted(&asker, "ana-launch").unwrap().unwrap();
     let ask = Ask {
         target: ben,
         title: TITLE,
@@ -579,7 +723,7 @@ async fn logs_say_nothing_about_what_is_handed_off() {
     let asker = host.send("Go", &[]).remove(0);
     host.runs(&asker).await;
     let hand_off = |to: &str| {
-        let chat = chat_of("ana");
+        let chat = host.works_in("ana");
         host.engine.hand_off(&chat, to, "Zebra-71", "Quokka-72")
     };
     let asked = hand_off("ben").unwrap().turn.unwrap();
@@ -597,8 +741,9 @@ async fn logs_say_nothing_about_what_is_handed_off() {
 
 #[tokio::test]
 async fn a_stop_after_the_limit_brings_no_limit_turn() {
-    let host = host(&["ana", "ben"], Some("ana"));
-    let mut small = group(&["ana", "ben"], Some("ana"));
+    let members = ["ana", "ben", "cleo"];
+    let host = host(&members, Some("ana"));
+    let mut small = group(&members, Some("ana"));
     small.hop_cap = 1;
     host.crew.upsert_group(small).unwrap();
     let (turns, _ana_ends) = holds(1);
@@ -609,7 +754,7 @@ async fn a_stop_after_the_limit_brings_no_limit_turn() {
     host.runs(&asker).await;
     let asked = host.asked("ana", "ben");
     host.runs(&asked).await;
-    let refused = host.hand_off("ben", "ana");
+    let refused = host.hand_off("ben", "cleo");
     assert_eq!(refused.refused, Some(Refused::HopCap));
 
     assert_eq!(host.engine.stop_turn(&asker.id).unwrap(), 2);
@@ -632,9 +777,8 @@ async fn a_stop_that_cannot_be_saved_still_cancels_the_chats() {
 
     let disk = fill_disk(host.dir.path());
     assert!(host.engine.stop_turn(&asker.id).is_err());
-    host.wait("both chats", || {
-        let sink = &host.engine.sink;
-        !sink.is_busy(&chat_of("ana")) && !sink.is_busy(&chat_of("ben"))
+    host.wait("both members", || {
+        host.is_free("ana") && host.is_free("ben")
     })
     .await;
     assert_eq!(host.turn(&asked.id).state, TurnState::Running);
@@ -709,7 +853,7 @@ async fn a_hand_off_put_back_after_the_limit_leaves_the_limit_turn() {
     let tried = Tried {
         turn: asked.id.clone(),
         chat: None,
-        outcome: Outcome::Wait(Waiting::Busy),
+        outcome: Outcome::Wait(Waiting::Busy.into()),
         at: now(),
     };
     let saved = host.engine.save(&tried);

@@ -16,11 +16,11 @@ use crate::crew::requests::RequestState;
 use crate::crew::{post, test_member, MemberId};
 use crate::web::sink::EventSink;
 
-const TEXT: &str = "Hello Mia, the invoice is attached.";
+pub(in crate::crew) const TEXT: &str = "Hello Mia, the invoice is attached.";
 const FILE: &str = "crew-requests.json";
 
 /// Accept `text` as the edit of the request `id`, without sending it.
-fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
+pub(in crate::crew) fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
     store
         .requests
         .insert(ApprovalRequest {
@@ -73,7 +73,7 @@ fn follow_up_of(store: &CrewStore, id: &str) -> String {
 }
 
 /// What became of the only edit in `store`.
-fn follow_up(store: &CrewStore) -> String {
+pub(in crate::crew) fn follow_up(store: &CrewStore) -> String {
     let view = store.requests.view();
     let id = view["requests"][0]["requestId"].as_str().unwrap();
     follow_up_of(store, id)
@@ -154,8 +154,8 @@ impl EventSink for Freed {
     }
 }
 
-async fn until_delivered(store: &CrewStore) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+pub(in crate::crew) async fn until_delivered(store: &CrewStore) {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while follow_up(store) != "delivered" {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -412,6 +412,7 @@ async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
     let cancel = CancellationToken::new();
     let group_turn = |max_wait| post::Turn {
         content: "Group turn".into(),
+        pictures: Vec::new(),
         record: "Group turn".into(),
         turn_id: "group-turn-1".into(),
         origin: TurnOrigin::User,

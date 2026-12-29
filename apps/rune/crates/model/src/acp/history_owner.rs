@@ -30,10 +30,12 @@ impl State {
             open.report_seq = self.book.report_seq;
         }
         let meta = &open.payload["metadata"];
-        if !open.options.force_new_agent
+        // An idle chat of Code asks nobody: opening it again puts it back on its own model.
+        let asks = !open.options.force_new_agent
+            && (open.turn_live || open.owner_refused || meta["crew"] == json!(true))
             && text(meta, "agentConfigId").is_some()
-            && text(meta, "cwd").is_some_and(|cwd| !cwd.trim().is_empty())
-        {
+            && text(meta, "cwd").is_some_and(|cwd| !cwd.trim().is_empty());
+        if asks || open.options.attach_only {
             fx.push(Effect::ListHostAgents { open: id });
         } else {
             self.finish_history_owner_lookup(id, false, false, fx);
@@ -94,11 +96,6 @@ impl State {
         let Some(owner) = owner else {
             return self.finish_history_owner_lookup(id, true, false, fx);
         };
-        // Only Crew's idle chats stay on the agent the host runs them on. Any other one is opened
-        // again, which puts it back on its own model.
-        if !open.turn_live && meta["crew"] != json!(true) {
-            return self.finish_history_owner_lookup(id, true, false, fx);
-        }
         let agent_id = owner["id"].as_str().expect("filtered owner id").to_owned();
         self.agents.entry(agent_id.clone()).or_insert_with(|| json!({
             "id": agent_id, "capabilities": owner.get("capabilities").cloned().unwrap_or(Value::Null)
@@ -181,13 +178,15 @@ impl State {
             return;
         };
         let meta = &open.payload["metadata"];
-        let agent_id = if adopted {
+        // After a refusal it is the agent this open started, which a chat holds and no start reuses.
+        let agent_id = if adopted || open.owner_refused {
             open.live_agent.clone()
         } else {
             js::string_of(meta.get("agentId"))
         };
         let owner_connected = adopted
             || (!open.options.force_new_agent
+                && !open.owner_refused
                 && (!trusted || self.book.desktop)
                 && open.turn_live
                 && !open.disconnected.contains(&agent_id)
@@ -208,12 +207,17 @@ impl State {
             open.owner_connected = owner_connected;
             open.live_agent = agent_id;
         }
+        // A message that waits for the chat needs an agent after all.
+        let queue = self.prompt_queues.get(&open.session_id);
+        if open.options.attach_only && !owner_connected && queue.is_none_or(Vec::is_empty) {
+            return self.finish_open(id, None, fx);
+        }
         match (
             owner_connected,
             text(meta, "agentConfigId"),
             text(meta, "cwd"),
         ) {
-            (false, Some(config_id), Some(cwd)) => {
+            (false, Some(config_id), Some(cwd)) if !open.owner_refused => {
                 let options = EnsureOptions {
                     silent: true,
                     surface_definite: true,

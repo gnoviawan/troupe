@@ -46,6 +46,7 @@ mod junction;
 // Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
 mod legacy_uninstall;
 mod logging;
+mod machine_memory;
 // Renames a macOS bundle still installed as "Termul Manager.app" to
 // "Troupe.app" at start; pure decisions tested on every CI platform.
 mod macos_bundle_name;

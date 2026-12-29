@@ -196,6 +196,9 @@ pub struct CrewIdea {
     pub edited: bool,
     #[serde(default)]
     pub chat_id: Option<String>,
+    /// The member began it unasked, in a chat of its own.
+    #[serde(default)]
+    pub by_member: bool,
 }
 
 /// The app in a look's label: the host writes "Mail · list_messages".
@@ -230,11 +233,21 @@ impl CrewIdea {
         format!("{MARKER}{}", self.title)
     }
 
-    /// What starting it sends, when the title does not already say it.
+    /// What its row says: what starting it sends, under the title when that says something else.
+    /// The words that go out are always there.
     #[must_use]
-    pub fn more_than_title(&self) -> Option<&str> {
-        (self.text.trim() != self.title.trim()).then_some(self.text.as_str())
+    pub fn lines(&self) -> (&str, Option<&str>) {
+        if says(&self.text, &self.title) { (&self.text, None) } else { (&self.title, Some(&self.text)) }
     }
+}
+
+/// Whether `text` has all of `title` in it, whatever the case and the marks between the words.
+fn says(text: &str, title: &str) -> bool {
+    let words = |of: &str| -> Vec<String> {
+        of.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    };
+    let (text, title) = (words(text), words(title));
+    title.is_empty() || text.windows(title.len()).any(|part| part == title)
 }
 
 /// What a member's line in "Looking around" says.
@@ -243,8 +256,8 @@ pub struct Looked {
     pub words: String,
     /// When that was, to show beside it.
     pub at: Option<i64>,
-    /// Nothing looks right now, and the words say why.
-    pub held: bool,
+    /// The plan's limit stopped the looks. The user can move that limit.
+    pub stopped: bool,
 }
 
 impl MemberInitiative {
@@ -254,38 +267,41 @@ impl MemberInitiative {
         self.holding.filter(|held| held.until.is_none_or(|until| until > now))
     }
 
-    /// The line for a member named `name`, or None for one who does not look around. `waiting`
-    /// is how many of their ideas nobody has answered; `slot` writes a moment ahead.
+    /// The line for a member named `name`: what they looked at, or what the user can do about
+    /// it. None for one who has not looked, and for a pause that is nobody's news.
     #[must_use]
-    pub fn looked(&self, name: &str, waiting: usize, now: i64, slot: impl Fn(i64) -> String) -> Option<Looked> {
+    pub fn looked(&self, name: &str, now: i64) -> Option<Looked> {
         if self.level == Level::Quiet {
             return None;
         }
         if let Some(held) = self.held(now) {
-            let words = format!("{name} · {}", self.held_words(held, waiting, slot));
-            return Some(Looked { words, at: None, held: true });
+            let plan = match self.stop_at_percent {
+                0 => "almost used up".to_owned(),
+                percent => format!("past {percent}%"),
+            };
+            let words = format!("{name} stopped looking: your AI plan is {plan}");
+            return (held.reason == HoldReason::PlanLimit).then_some(Looked { words, at: None, stopped: true });
         }
         if let Some(look) = self.looks.iter().find(|look| look.enabled && look.failing) {
             let words = format!("{name} couldn't check {}", look.app().unwrap_or("an app"));
             // The only time the host has is of the last check that worked.
-            return Some(Looked { words, at: None, held: false });
+            return Some(Looked { words, at: None, stopped: false });
         }
-        let last = self.looks.iter().filter(|look| look.enabled).max_by_key(|look| look.last_checked_at);
-        let Some((look, at)) = last.and_then(|look| Some((look, look.last_checked_at?))) else {
-            return Some(Looked { words: format!("{name} hasn't looked yet"), at: None, held: false });
-        };
-        let mut words = format!("{name} checked {}", look.app().unwrap_or("an app"));
+        let last = self.looks.iter().filter(|look| look.enabled).max_by_key(|look| look.last_checked_at)?;
+        let at = last.last_checked_at?;
+        let mut words = format!("{name} checked {}", last.app().unwrap_or("an app"));
         // A look that thought about what the check found began with it, give or take the host's
         // own work between the two. Checks are 15 minutes apart at least. The host lists a look
         // once it ended, so without one the member may still be thinking.
-        let thought = self.last_looks.iter().find(|run| run.look_id == look.id && run.at + SAME_CHECK_MS >= at);
+        let thought = self.last_looks.iter().find(|run| run.look_id == last.id && run.at + SAME_CHECK_MS >= at);
         if thought.is_some_and(|run| run.outcome == LookOutcome::NoIdeas) {
             words.push_str(" · Nothing new");
         }
-        Some(Looked { words, at: Some(at), held: false })
+        Some(Looked { words, at: Some(at), stopped: false })
     }
 
-    /// Why nothing looks. `waiting` and `slot` are as in [`Self::looked`].
+    /// Why nothing looks. `waiting` is how many of their ideas nobody has answered; `slot` writes
+    /// a moment ahead.
     #[must_use]
     pub fn held_words(&self, held: Holding, waiting: usize, slot: impl Fn(i64) -> String) -> String {
         match held.reason {
@@ -308,8 +324,8 @@ impl MemberInitiative {
                 n => format!("Waiting for you to answer {n} ideas"),
             },
             HoldReason::PlanLimit => match self.stop_at_percent {
-                0 => "Plan is almost used up".to_owned(),
-                percent => format!("Plan is above {percent}%"),
+                0 => "Not looking now: your AI plan is almost used up".to_owned(),
+                percent => format!("Not looking now: your AI plan is past {percent}%"),
             },
             HoldReason::Unknown => "Not looking around now".to_owned(),
         }

@@ -3,8 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use troupe_protocol::ws::CrewPlace;
+
+use crate::crew_group_files::GroupFile;
+use crate::crew_live::Live;
+use crate::crew_requests::ApprovalRequest;
 
 /// The watch scope with every group's activity.
 pub const GROUPS_SCOPE: &str = "groups";
@@ -49,6 +55,21 @@ pub struct Message {
     pub text: String,
     #[serde(default)]
     pub mentions: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<GroupFile>,
+    /// Nothing was written. The host has words of its own there, for clients that show no files.
+    #[serde(default)]
+    only_files: bool,
+}
+
+impl Message {
+    fn read(value: &Value) -> Option<Self> {
+        let mut message = Self::deserialize(value).ok()?;
+        if message.only_files && !message.files.is_empty() {
+            message.text.clear();
+        }
+        Some(message)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -92,6 +113,17 @@ pub enum Waiting {
     Paused,
     #[serde(other)]
     Other,
+}
+
+/// What a busy turn waits for. An older host says only when it is the computer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitsFor {
+    /// As many teammates work as the computer takes at once.
+    Host,
+    /// Its member, who works there. None when the host does not say where, or names a kind of place
+    /// this client does not know.
+    Place(#[serde(deserialize_with = "soft")] Option<CrewPlace>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -177,6 +209,16 @@ pub struct Turn {
     pub state: TurnState,
     #[serde(default)]
     pub waiting: Option<Waiting>,
+    /// None also for what a newer host may say.
+    #[serde(default, deserialize_with = "soft")]
+    pub waits_for: Option<WaitsFor>,
+    /// How many are at work, when it waits for a free place. None on an older host.
+    #[serde(default, deserialize_with = "soft")]
+    pub working: Option<u32>,
+    /// It waits because the member's connectors changed and something, such as a command, still runs
+    /// in that place with one they had before.
+    #[serde(default)]
+    pub apps_wait: bool,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default, deserialize_with = "soft")]
@@ -185,6 +227,10 @@ pub struct Turn {
     pub can_continue: bool,
     #[serde(default)]
     pub retry_of: Option<String>,
+    /// Set when the member went on by themselves after a turn that had ended: a sub-agent reported,
+    /// or the user edited a draft. It names that turn, or is empty when the host lost it.
+    #[serde(default)]
+    pub follows: Option<String>,
     #[serde(default)]
     pub chat_id: Option<String>,
     /// This turn's id in the member's chat, once it started.
@@ -196,10 +242,21 @@ pub struct Turn {
     pub started_at: Option<i64>,
     #[serde(default)]
     pub finished_at: Option<i64>,
+    /// The member's other places it looked in, without those this app does not know.
+    #[serde(default, deserialize_with = "known_places")]
+    pub looked_in: Vec<CrewPlace>,
+    /// From where on there is something of it to read (`crew_group_unread`).
+    #[serde(default)]
+    pub said_rev: Option<i64>,
 }
 
-/// A question in a shape this app does not know is no question: the turn still shows.
-fn soft<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Question>, D::Error> {
+fn known_places<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<CrewPlace>, D::Error> {
+    let Value::Array(places) = Value::deserialize(from)? else { return Ok(Vec::new()) };
+    Ok(places.into_iter().filter_map(|place| serde_json::from_value(place).ok()).collect())
+}
+
+/// What this app cannot read is not there: the turn still shows.
+fn soft<'de, T: DeserializeOwned, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(from)?).ok())
 }
 
@@ -216,10 +273,19 @@ impl Turn {
         self.text.as_deref().filter(|text| !text.trim().is_empty())
     }
 
-    /// The host takes `crew_turn_retry` for it.
+    /// The host takes `crew_turn_retry` for it. Nobody asked for what a member did by themselves.
     #[must_use]
     pub fn can_retry(&self) -> bool {
-        matches!(self.state, TurnState::Failed | TurnState::Stopped)
+        matches!(self.state, TurnState::Failed | TurnState::Stopped) && self.follows.is_none()
+    }
+
+    /// Whether this is where a request shows: the entry the host names, else the turn that asked.
+    #[must_use]
+    pub fn asked_for(&self, r: &ApprovalRequest) -> bool {
+        match &r.entry_id {
+            Some(entry) => *entry == self.id,
+            None => r.turn_id.is_some() && r.turn_id == self.chat_turn_id,
+        }
     }
 
     /// How long it ran, once it ended.
@@ -233,7 +299,7 @@ impl Turn {
     fn at(&self) -> i64 {
         match (self.started_at.or(self.finished_at), self.state) {
             (Some(at), _) => at,
-            (None, TurnState::Queued) => i64::MAX,
+            (None, TurnState::Queued | TurnState::Running) => i64::MAX,
             (None, _) => self.created_at,
         }
     }
@@ -288,7 +354,7 @@ impl Entry {
     #[must_use]
     pub fn parse(value: &Value) -> Option<Self> {
         match value.get("kind")?.as_str()? {
-            "message" => Message::deserialize(value).ok().map(Entry::Message),
+            "message" => Message::read(value).map(Entry::Message),
             "turn" => Turn::deserialize(value).ok().map(|turn| Entry::Turn(Box::new(turn))),
             _ => None,
         }
@@ -366,6 +432,14 @@ pub struct Room {
     pub has_more: bool,
     /// A page arrived.
     pub loaded: bool,
+    /// The host can take a message back that nobody has read.
+    pub can_take_back: bool,
+    /// The host takes files for this group.
+    pub takes_files: bool,
+    /// Entries of messages that were taken back. A late reply does not bring them back.
+    gone: BTreeSet<String>,
+    /// What the turns that run have said so far.
+    live: Live,
 }
 
 fn entries_of(value: &Value) -> Vec<Entry> {
@@ -383,27 +457,48 @@ fn more(value: &Value) -> bool {
 
 impl Room {
     /// The newest page, on every subscribe. Older pages stay when the new one joins them and
-    /// nothing in them can have changed since.
-    pub fn newest(&mut self, value: &Value) {
+    /// nothing in them can have changed since. Answers the messages that were taken back while
+    /// nobody told: the page would have them.
+    pub fn newest(&mut self, value: &Value) -> Vec<Message> {
         let page = entries_of(value);
         let first = first_seq(&page);
+        let is_whole = !more(value);
+        let listed = |entry: &Entry| page.iter().any(|new| new.id() == entry.id());
+        let due = |entry: &&Entry| is_whole || first.is_some_and(|first| entry.seq() >= first);
+        let missing = self.entries.values().filter(due).filter(|entry| !listed(entry));
+        let missing: Vec<String> = missing.map(|entry| entry.id().to_owned()).collect();
+        let gone = self.take_out(&missing);
+        self.can_take_back = value.get("canTakeBack").and_then(Value::as_bool) == Some(true);
+        self.takes_files = value.get("takesFiles").and_then(Value::as_bool) == Some(true);
         if let Some(first) = first {
-            let joins = !more(value) || self.entries.values().any(|entry| entry.seq() >= first);
+            let joins = self.entries.values().any(|entry| entry.seq() >= first);
             let settled = |entry: &Entry| match entry {
                 Entry::Turn(turn) => !turn.open(),
                 Entry::Message(_) => true,
             };
             let older = self.entries.values().filter(|entry| entry.seq() < first);
             let (kept, settled) = older.fold((0, true), |(n, all), entry| (n + 1, all && settled(entry)));
-            if kept == 0 || !joins || !settled {
+            if is_whole || kept == 0 || !joins || !settled {
                 self.start_over(value);
             }
         } else {
             self.start_over(value);
         }
         self.loaded = true;
+        self.live.newest(value);
         self.join(first);
         self.merge(page);
+        gone
+    }
+
+    /// Take entries out. Answers the messages among them.
+    fn take_out(&mut self, ids: &[String]) -> Vec<Message> {
+        let out = ids.iter().filter_map(|id| self.entries.remove(id));
+        out.filter_map(|entry| match entry {
+            Entry::Message(message) => Some(message),
+            Entry::Turn(_) => None,
+        })
+        .collect()
     }
 
     fn start_over(&mut self, value: &Value) {
@@ -417,9 +512,29 @@ impl Room {
         self.first = self.first.into_iter().chain(first).min();
     }
 
-    /// Entries that are new or changed.
-    pub fn changed(&mut self, value: &Value) {
+    /// Entries that are new or changed, and those that are gone for good. Answers the messages
+    /// that were taken back.
+    pub fn changed(&mut self, value: &Value) -> Vec<Message> {
+        let removed = value.get("removed").and_then(Value::as_array).into_iter().flatten();
+        let removed: Vec<String> = removed.filter_map(Value::as_str).map(str::to_owned).collect();
+        let gone = self.forget(removed);
+        self.live.changed(value);
         self.merge(entries_of(value));
+        gone
+    }
+
+    fn forget(&mut self, ids: Vec<String>) -> Vec<Message> {
+        let gone = self.take_out(&ids);
+        self.gone.extend(ids);
+        gone
+    }
+
+    /// The host took the message `id` back, and with it the turns that waited on it. None when
+    /// that was known already.
+    pub fn taken_back(&mut self, id: &str) -> Option<Message> {
+        let turns = self.turns().filter(|turn| turn.request_id == id).map(|turn| turn.id.clone());
+        let ids = turns.chain([id.to_owned()]).collect();
+        self.forget(ids).pop()
     }
 
     /// The page before what is here.
@@ -445,12 +560,49 @@ impl Room {
 
     /// The host may answer a command after a newer copy of its entries came over the watch.
     fn merge(&mut self, entries: Vec<Entry>) {
-        for entry in entries {
+        for entry in entries.into_iter().filter(|entry| !self.gone.contains(entry.id())) {
             let newer = self.entries.get(entry.id()).is_none_or(|known| known.rev() < entry.rev());
             if newer {
                 self.entries.insert(entry.id().to_owned(), entry);
             }
         }
+        let (entries, gone) = (&self.entries, &self.gone);
+        self.live.keep(|id| match entries.get(id) {
+            Some(Entry::Turn(turn)) => turn.state == TurnState::Running,
+            Some(Entry::Message(_)) => false,
+            None => !gone.contains(id),
+        });
+    }
+
+    /// The words of an answer that is not finished, as far as they came.
+    #[must_use]
+    pub fn writing(&self, turn: &Turn) -> Option<&str> {
+        let runs = turn.state == TurnState::Running && turn.said().is_none();
+        self.live.of(&turn.id).filter(|_| runs)
+    }
+
+    /// Whether words of an answer that is not finished came, also while [`Self::writing`] does not
+    /// have them.
+    #[must_use]
+    pub fn words_came(&self, turn: &Turn) -> bool {
+        turn.state == TurnState::Running && turn.said().is_none() && self.live.came(&turn.id)
+    }
+
+    /// Whether more words of it came than [`Self::writing`] says.
+    #[must_use]
+    pub fn holds_words(&self, turn: &Turn) -> bool {
+        self.words_came(turn) && self.live.holds(&turn.id)
+    }
+
+    /// Keep what [`Self::writing`] says as it is, until this is called with false. True when it says
+    /// something else than before.
+    pub fn keep_words(&mut self, still: bool) -> bool {
+        self.live.stand_still(still)
+    }
+
+    #[must_use]
+    pub fn keeps_words(&self) -> bool {
+        self.live.stands_still()
     }
 
     #[must_use]
@@ -470,6 +622,26 @@ impl Room {
             Entry::Turn(turn) => Some(turn),
             Entry::Message(_) => None,
         }
+    }
+
+    #[must_use]
+    pub fn message(&self, id: &str) -> Option<&Message> {
+        match self.entries.get(id)? {
+            Entry::Message(message) => Some(message),
+            Entry::Turn(_) => None,
+        }
+    }
+
+    /// What people wrote, oldest first.
+    #[must_use]
+    pub fn messages(&self) -> Vec<&Message> {
+        let written = self.entries.values().filter_map(|entry| match entry {
+            Entry::Message(message) => Some(message),
+            Entry::Turn(_) => None,
+        });
+        let mut messages: Vec<&Message> = written.collect();
+        messages.sort_by_key(|message| (message.at, message.seq));
+        messages
     }
 
     pub fn turns(&self) -> impl Iterator<Item = &Turn> {
@@ -561,6 +733,15 @@ impl Room {
         self.turns().filter(|t| t.open() && !t.request_id.is_empty()).max_by_key(|t| t.seq).map(|t| t.request_id.as_str())
     }
 
+    /// The message behind the newest request while every turn of it still waits, so nobody has
+    /// read it yet.
+    #[must_use]
+    pub fn unread_request(&self) -> Option<&Message> {
+        let request = self.running_request()?;
+        let waits = self.turns().filter(|t| t.request_id == request).all(|t| t.state == TurnState::Queued);
+        self.message(request).filter(|_| waits)
+    }
+
     /// Lay the conversation out: messages by when they were written, turns by when they started.
     /// `opened` has the cap turns whose chain is open. `shows` says that a turn has
     /// something of the user's in it, a request or a question, so it always shows.
@@ -613,7 +794,7 @@ impl Room {
         if turn.state == TurnState::Refused {
             return false;
         }
-        if turn.said().is_some() || reading.plan(&turn.id).next().is_some() {
+        if turn.said().is_some() || self.live.spoke(&turn.id) || reading.plan(&turn.id).next().is_some() {
             return true;
         }
         if retried {
@@ -630,13 +811,16 @@ impl Room {
     }
 }
 
-/// How busy one group is (the `groups` scope).
+/// How busy one group is, and when somebody last wrote in it (the `groups` scope).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     pub group_id: String,
     #[serde(default)]
     pub running: u32,
+    /// Epoch milliseconds. 0 when nobody wrote yet.
+    #[serde(default)]
+    pub last_at: i64,
 }
 
 /// The groups in a `groups` frame. It replaces the one before.

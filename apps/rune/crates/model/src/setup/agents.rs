@@ -122,14 +122,64 @@ pub fn word(status: Status) -> Word {
     }
 }
 
-/// The word on Crew's row. The whole crew runs on this pick, so an agent whose login the host
-/// cannot read is not called ready there.
+/// The AIs Crew offers to somebody who has none yet, in order.
+pub const SUGGESTED: [&str; 3] = ["claude-acp", "codex-acp", "gemini"];
+
+/// The word on Crew's row: "Ready", "Needs sign-in" or "Not set up". An AI whose sign-in the
+/// host cannot read has none, and its line says so ([`crew_detail`]).
 #[must_use]
-pub fn crew_word(status: Status, sign_in: Option<SignIn>) -> Word {
-    if status == Status::Ready && sign_in != Some(SignIn::Ready) {
-        return Word::new("Can't check sign-in", Tone::Muted);
+pub fn crew_word(status: Status, sign_in: Option<SignIn>) -> Option<Word> {
+    match status {
+        Status::Ready if sign_in != Some(SignIn::Ready) => None,
+        Status::Ready | Status::CheckingSignIn | Status::NeedsSignIn => Some(word(status)),
+        _ => Some(Word::new("Not set up", Tone::Muted)),
     }
-    word(status)
+}
+
+/// The line under the name on Crew's row: who is signed in, or which plan it uses.
+#[must_use]
+pub fn crew_detail(id: &str, status: Status, sign_in: Option<SignIn>, account: Option<&str>) -> Option<String> {
+    if status == Status::Ready {
+        if sign_in != Some(SignIn::Ready) {
+            return Some("Troupe can't see if you're signed in".to_owned());
+        }
+        // The host's own first account has no name that says whose it is.
+        if let Some(name) = account.filter(|name| !name.is_empty() && *name != "Default") {
+            return Some(name.to_owned());
+        }
+    }
+    let plan = match id {
+        "claude-acp" => "Uses your Claude plan",
+        "codex-acp" => "Uses your ChatGPT plan",
+        "gemini" => "Uses your Google account",
+        _ => return None,
+    };
+    Some(plan.to_owned())
+}
+
+/// What "Why?" opens on a row that Troupe cannot set up by itself.
+#[must_use]
+pub fn crew_why(name: &str, status: Status) -> Option<String> {
+    match status {
+        Status::NeedsRuntime(runtime) => {
+            Some(format!("{name} needs {}, which is free. Install it on your computer, then restart Troupe.", runtime.name()))
+        }
+        Status::ManualInstall => Some(format!("Troupe can't install {name} for you. Install it on your computer, then press Check again.")),
+        Status::Unavailable => Some(format!("{name} isn't made for this kind of computer.")),
+        _ => None,
+    }
+}
+
+/// What Crew calls an AI: the name its user knows, not the program that runs it.
+#[must_use]
+pub fn crew_name(id: &str, name: &str) -> String {
+    let name = match id.rsplit(':').next() {
+        Some("claude-acp") => "Claude",
+        Some("codex-acp") => "ChatGPT",
+        Some("gemini") => "Gemini",
+        _ => name,
+    };
+    name.to_owned()
 }
 
 /// `ManagedNpmInstallPolicy`: the host installs Claude from a pinned npm package.
@@ -223,17 +273,21 @@ pub fn serves(entry: &SupportedEntry, config_id: &str) -> bool {
     entry.config_id == config_id || entry.config.as_ref().is_some_and(|c| c.id == config_id)
 }
 
+/// Ready on a config the user owns: saved, installed by the host or their own.
+#[must_use]
+pub fn owned(entry: &SupportedEntry, saved: &[String]) -> bool {
+    entry.status == AgentStatus::Ready
+        && (is_custom(entry) || entry.installed_version.is_some() || entry.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
+}
+
 /// `featuredAgents`: the preferred agents in their order, then any other agent ready on a
 /// config the user owns (saved, host installed or custom); the rest sit behind "Show all".
 /// Returns indexes into `entries`.
 #[must_use]
 pub fn featured(entries: &[SupportedEntry], saved: &[String]) -> (Vec<usize>, Vec<usize>) {
-    let owned = |e: &SupportedEntry| {
-        e.status == AgentStatus::Ready && (is_custom(e) || e.installed_version.is_some() || e.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
-    };
     let mut first: Vec<usize> = PREFERRED.iter().flat_map(|id| entries.iter().enumerate().filter(move |(_, e)| e.id == *id).map(|(i, _)| i)).collect();
     let preferred = first.clone();
-    first.extend(entries.iter().enumerate().filter(|(i, e)| !preferred.contains(i) && owned(e)).map(|(i, _)| i));
+    first.extend(entries.iter().enumerate().filter(|(i, e)| !preferred.contains(i) && owned(e, saved)).map(|(i, _)| i));
     let rest = (0..entries.len()).filter(|i| !first.contains(i)).collect();
     (first, rest)
 }
@@ -251,30 +305,47 @@ pub fn chosen<'a>(ready: &[&'a SupportedEntry], picked: Option<&str>) -> Option<
     picked.and_then(|id| ready.iter().find(|e| serves(e, id)).copied()).or_else(|| default_pick(ready))
 }
 
-/// The agent the crew starts on: the user's pick, else one that is `signed_in` for sure, else
-/// any `ready` one.
+/// Crew's list, as indexes into the entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CrewList {
+    /// The user has these: the ones signed in for sure come first.
+    pub yours: Vec<usize>,
+    /// The rest of [`SUGGESTED`].
+    pub suggested: Vec<usize>,
+    /// Everything else, behind "Other AI". What Troupe can set up comes first.
+    pub other: Vec<usize>,
+}
+
+/// `yours` says which entries the user has, `signed_in` which of those are signed in for sure.
 #[must_use]
-pub fn crew_chosen<'a>(ready: &[&'a SupportedEntry], signed_in: &[&'a SupportedEntry], picked: Option<&str>) -> Option<&'a SupportedEntry> {
-    picked
-        .and_then(|id| ready.iter().find(|e| serves(e, id)).copied())
-        .or_else(|| default_pick(signed_in))
-        .or_else(|| default_pick(ready))
+pub fn crew_list(entries: &[SupportedEntry], yours: impl Fn(&SupportedEntry) -> bool, signed_in: impl Fn(&SupportedEntry) -> bool) -> CrewList {
+    let place = |e: &SupportedEntry| SUGGESTED.iter().position(|id| e.id == *id).unwrap_or(SUGGESTED.len());
+    let mut list = CrewList::default();
+    for (i, e) in entries.iter().enumerate() {
+        if yours(e) {
+            list.yours.push(i);
+        } else if place(e) < SUGGESTED.len() {
+            list.suggested.push(i);
+        } else {
+            list.other.push(i);
+        }
+    }
+    list.yours.sort_by_key(|&i| (!signed_in(&entries[i]), place(&entries[i])));
+    list.suggested.sort_by_key(|&i| place(&entries[i]));
+    list.other.sort_by_key(|&i| entries[i].status != AgentStatus::Ready && !entries[i].installable);
+    list
+}
+
+/// The AI the crew starts on: the user's pick while it is ready, else the first of their own.
+#[must_use]
+pub fn crew_chosen<'a>(ready: &[&'a SupportedEntry], yours: Option<&'a SupportedEntry>, picked: Option<&str>) -> Option<&'a SupportedEntry> {
+    picked.and_then(|id| ready.iter().find(|e| serves(e, id)).copied()).or(yours)
 }
 
 /// The group's title.
 #[must_use]
 pub fn heading(loading: bool, ready: usize) -> String {
     if loading { "Looking for agents…".to_owned() } else { format!("Found {ready} ready on this computer") }
-}
-
-/// Crew's title: `signed_in` of the `usable` agents are ready for sure.
-#[must_use]
-pub fn crew_heading(loading: bool, signed_in: usize, usable: usize) -> String {
-    match usable {
-        1 if !loading && signed_in == 0 => "1 agent can run on this computer".to_owned(),
-        2.. if !loading && signed_in == 0 => format!("{usable} agents can run on this computer"),
-        _ => heading(loading, signed_in),
-    }
 }
 
 /// The footnote's toggle, shown only when some agents sit behind it.

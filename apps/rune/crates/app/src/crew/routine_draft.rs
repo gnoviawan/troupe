@@ -2,15 +2,17 @@
 //! text fields it reads from, and the payload it saves. A routine an app starts has its own side
 //! in `routine_event`.
 
+use model::crew_room_words::name_list;
 use model::crew_routine_when::{self as when, Repeat, When};
 use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed, clip_bytes, name_from};
 use rune::TextEdit;
 use serde_json::{Value, json};
 
 use super::app_source::{Issue, Part};
+use super::local_time;
 use super::routine_event::{Event, Missing};
 use super::routines::Then;
-use crate::chat_strips::user_timezone;
+use crate::chat_strips::{device_timezone, user_timezone};
 
 /// Where an error is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,11 +73,16 @@ impl Field {
     }
 }
 
+/// Where a person finds a part that somebody else changed too, in the words on the form.
+pub(super) const UNDER_WHEN: &str = "under “When”";
 /// What the dialog says when the host's routine changed under it.
 pub(super) const CHANGED: &str = "This routine just changed. This is the newest version. Check it, then try again.";
 
 /// What it says when the proposal it was moving to another member was approved meanwhile.
 const STAYS: &str = "This routine was just approved, so it stays with its teammate. Check it, then try again.";
+
+/// What it says when the link took the answer to a save with it: the host may have it.
+pub(super) const MAY_BE_SAVED: &str = "The connection dropped. This routine may be saved already.";
 
 /// Said by the buttons for what is wrong further up.
 const ABOVE: &str = "Check the part marked above, then try again.";
@@ -121,6 +128,17 @@ fn with_moment(mut when: When, since: i64) -> When {
     when
 }
 
+/// Whether the host has everything of `sent`. It adds what this client left out.
+fn within(sent: &Value, stored: &Value) -> bool {
+    match sent {
+        Value::Null => true,
+        Value::Object(fields) => {
+            fields.iter().all(|(name, field)| within(field, stored.get(name).unwrap_or(&Value::Null)))
+        }
+        _ => sent == stored,
+    }
+}
+
 pub(crate) struct Draft {
     pub member: String,
     /// The member the host has the routine under.
@@ -139,6 +157,8 @@ pub(crate) struct Draft {
     pub name: TextEdit,
     /// The name is a person's or the host's. Until then it follows the message.
     pub named: bool,
+    /// The title is a field, to change the name in.
+    pub naming: bool,
     /// The sentence this device sent the member and got this routine for, to quote.
     pub sentence: Option<String>,
     /// Something new in an app starts it, not a clock. Both sides keep what was typed.
@@ -152,11 +172,14 @@ pub(crate) struct Draft {
     pub every: TextEdit,
     pub message: TextEdit,
     pub missed: Missed,
-    /// The When row is unfolded into the picker.
+    /// The When row is unfolded into the picker: from the start for a new one, whose first
+    /// question it is.
     pub when_open: bool,
+    /// What a save that waits for a look into the app is for.
+    pub waits: Option<Then>,
     /// It ran once from here.
     pub tried: bool,
-    /// It was left for an app's page and opened again.
+    /// It was left with its page, or for an app's, and opened again.
     resumed: bool,
     /// Something was stored from here, so closing takes nothing back.
     pub stored: bool,
@@ -164,6 +187,8 @@ pub(crate) struct Draft {
     /// this dialog.
     pub saving: Option<Then>,
     pub sent: u64,
+    /// The link took the answer to its last save with it.
+    pub unanswered: bool,
     pub error: Option<(Field, String)>,
     /// What the host has at `revision`, to tell an edit from a look.
     opened: Option<Stored>,
@@ -188,6 +213,7 @@ impl Draft {
             enabled: false,
             name: TextEdit::default(),
             named: false,
+            naming: false,
             sentence: None,
             from_app: false,
             event: Event::new(member),
@@ -198,12 +224,14 @@ impl Draft {
             every: TextEdit::default(),
             message: TextEdit::default(),
             missed: Missed::default(),
-            when_open: false,
+            when_open: true,
+            waits: None,
             tried: false,
             resumed: false,
             stored: false,
             saving: None,
             sent: 0,
+            unanswered: false,
             error: None,
             opened: None,
             upcoming: None,
@@ -219,6 +247,7 @@ impl Draft {
         draft.routine = Some(routine.id.clone());
         draft.turns_on = false;
         draft.fresh = false;
+        draft.when_open = false;
         draft.listed = true;
         draft.sentence = sentence;
         draft.load(routine);
@@ -284,6 +313,7 @@ impl Draft {
     /// Start at a time, or when an app has something new.
     pub fn set_from_app(&mut self, on: bool) {
         self.from_app = on;
+        self.waits = None;
         self.error = None;
         if on {
             self.event.picker.want();
@@ -298,17 +328,28 @@ impl Draft {
         }
     }
 
+    /// A save waits for what the app answers. Nothing here changes until then.
+    pub fn looking(&self) -> bool {
+        self.waits.is_some() && self.event.picker.saves
+    }
+
     /// Open again where it was left, with the member's apps read anew.
     pub fn resume(&mut self) {
         self.when_open = true;
+        self.waits = None;
         self.resumed = true;
-        self.error = None;
+        self.error = self.unanswered.then(|| (Field::Form, MAY_BE_SAVED.to_owned()));
         self.event.picker.resume();
     }
 
     /// It holds changes from before it was left, which a save now would send along.
     pub fn brings_back(&self) -> bool {
-        self.resumed && !self.untouched() && !self.blank()
+        self.resumed && self.filled()
+    }
+
+    /// Something here is not on the host: closing it would lose what a person put in.
+    pub fn filled(&self) -> bool {
+        !self.untouched() && !self.blank()
     }
 
     /// A new routine nobody has put anything in yet.
@@ -332,9 +373,25 @@ impl Draft {
         self.tried = false;
     }
 
+    /// Its member is not on the crew any more. What it holds waits as a new routine of nobody.
+    /// Answers who it was for.
+    pub(super) fn leave_member(&mut self) -> String {
+        self.start_over();
+        self.unanswered = false;
+        self.home.clear();
+        std::mem::take(&mut self.member)
+    }
+
+    /// Go on with what waited for nobody.
+    pub(super) fn take_member(&mut self, member: &str) {
+        member.clone_into(&mut self.home);
+        self.set_member(member);
+    }
+
     /// Say what is wrong where it is.
     pub fn refuse(&mut self, field: Field, why: String) {
-        self.when_open |= matches!(field, Field::Source(_)) || (field == Field::When && self.from_app);
+        self.when_open |= matches!(field, Field::Source(_));
+        self.naming |= field == Field::Name;
         self.error = Some(match field {
             Field::Source(part) => {
                 self.event.picker.want();
@@ -369,6 +426,7 @@ impl Draft {
     }
 
     fn merge(&mut self, routine: &CrewRoutine) {
+        self.waits = None;
         let Some(old) = self.opened.take() else { return self.load(routine) };
         let new = Stored::of(routine, self.since);
         self.slots(routine, old.starts == new.starts);
@@ -377,43 +435,42 @@ impl Draft {
         let starts = self.starts().ok();
         let started = starts.as_ref() != Some(&old.starts);
         let restarted = new.starts != old.starts && starts.as_ref() != Some(&new.starts);
-        let mut start = vec![if self.from_app == matches!(new.starts, Starts::App(_)) { "time" } else { "what starts it" }];
+        let mut start = vec![UNDER_WHEN];
         if started && let Starts::App(when) = &new.starts {
             let both = self.event.rebase(when, &routine.when_label, &user_timezone());
             if self.from_app {
                 start = both;
             }
         }
-        // Whether a part typed here stays, noting it when the host's changed as well.
-        let mut keeps = |names: &[&'static str], typed: bool, changed: bool| {
+        // Whether a part typed here stays, noting where it is when the host's changed as well.
+        let mut keeps = |places: &[&'static str], typed: bool, changed: bool| {
             kept |= typed;
             if typed && changed {
-                clashes.extend(names);
+                clashes.extend(places);
             }
             typed
         };
-        if !keeps(&["name"], self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
+        if !keeps(&["in the name"], self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
             self.name.replace_text(&new.name);
         }
         if !keeps(start.as_slice(), started, restarted) {
             self.show_starts(&new.starts, routine);
         }
         let typed = self.message.text != old.message;
-        if !keeps(&["message"], typed, new.message != old.message && new.message != self.message.text) {
+        if !keeps(&["under “What”"], typed, new.message != old.message && new.message != self.message.text) {
             self.message.replace_text(&new.message);
         }
         let typed = self.missed != old.missed;
-        if !keeps(&["asleep setting"], typed, new.missed != old.missed && new.missed != self.missed) {
+        if !keeps(&["under “If your computer is asleep”"], typed, new.missed != old.missed && new.missed != self.missed) {
             self.missed = new.missed;
         }
         self.revision = routine.revision;
         self.opened = Some(new);
         self.tried = false;
         let words = if !clashes.is_empty() {
-            format!(
-                "This routine just changed, also in what you changed here: {}. Yours is still here. Check it, then try again.",
-                clashes.join(", ")
-            )
+            let then = if self.turns_on { "turn it on" } else { "save" };
+            let places = name_list(&clashes);
+            format!("Somebody changed this routine too. What you changed {places} is still here. Check it, then {then}.")
         } else if kept {
             "This routine just changed. The newest version is here with your edit in it. Check it, then try again."
                 .to_owned()
@@ -428,17 +485,42 @@ impl Draft {
         self.error = Some((Field::Form, "This routine just changed. Getting the newest version…".to_owned()));
     }
 
+    /// The request `tag` answers is this dialog's own.
+    pub(super) fn waits_for(&self, tag: u64) -> bool {
+        self.saving.is_some() && self.sent == tag
+    }
+
+    /// Whether `routine` is what a new form sent before the link dropped: the same teammate, name,
+    /// words and start. Words changed here since then make it another routine, which waits.
+    pub(super) fn landed_as(&self, routine: &CrewRoutine) -> bool {
+        if !self.unanswered || self.routine.is_some() || self.saving.is_some() {
+            return false;
+        }
+        let Ok(sent) = self.payload(Then::Try, &user_timezone(), i64::MIN) else { return false };
+        sent["memberId"] == routine.member_id
+            && sent["name"] == routine.name
+            && sent["message"] == routine.message
+            && within(&sent["when"], &routine.when)
+    }
+
     /// The routine this dialog saved to try it out: what it holds is now what the host has.
     pub fn saved(&mut self, routine: &CrewRoutine) {
         self.routine = Some(routine.id.clone());
         self.home = routine.member_id.clone();
         self.member = routine.member_id.clone();
         self.saving = None;
+        self.unanswered = false;
+        self.naming = false;
         self.error = None;
         self.resumed = false;
         self.stored = true;
         self.listed = false;
         self.load(routine);
+    }
+
+    /// A teammate's suggestion that nobody answered yet, so there is something to say no to.
+    pub fn waits_for_an_answer(&self) -> bool {
+        self.proposed && self.routine.is_some()
     }
 
     /// The host no longer lists the routine a frame listed before.
@@ -456,6 +538,11 @@ impl Draft {
         self.enabled = false;
         self.turns_on = true;
         self.fresh = true;
+        self.when_open = true;
+        self.waits = None;
+        if self.from_app {
+            self.event.picker.want();
+        }
         self.tried = false;
         self.stored = false;
         self.sentence = None;
@@ -511,6 +598,12 @@ impl Draft {
         self.routine.is_none() || self.proposed
     }
 
+    /// Whose proposal it is, while nobody has turned it on. Picking another member here does not
+    /// change that until it is saved.
+    pub fn proposal_of(&self) -> Option<&str> {
+        (self.routine.is_some() && self.proposed).then_some(self.home.as_str())
+    }
+
     /// The proposal that a save for another member takes the place of. The host never moves a
     /// routine between members, so that save makes a new one.
     pub fn replaces(&self) -> Option<&String> {
@@ -527,7 +620,7 @@ impl Draft {
             && self.starts().is_ok_and(|starts| starts == stored.starts)
     }
 
-    /// The slots ahead of the schedule on screen, or None where only the host could count them.
+    /// The slots ahead of the schedule on screen, or None where nobody here can count them.
     pub fn next(&self, now: i64) -> Option<Vec<i64>> {
         // What an app brings has no next time to show.
         if self.from_app {
@@ -537,8 +630,13 @@ impl Draft {
         match picked.repeat {
             Repeat::Once => None,
             Repeat::Every => Some(picked.next_every(self.since, now, 2)),
+            _ if self.opened.as_ref().is_none_or(|stored| stored.starts != Starts::Clock(picked.clone())) => {
+                // The host has not seen this one: its days are counted here, on this device's clock.
+                let device = device_timezone()?;
+                let ahead = picked.other_zone(&device).is_none().then(|| local_time::slots(&picked, now, 2))?;
+                (!ahead.is_empty()).then_some(ahead)
+            }
             _ => {
-                self.opened.as_ref().filter(|stored| stored.starts == Starts::Clock(picked.clone()))?;
                 let listed = self.upcoming.as_ref()?;
                 let shown = if picked.repeat == Repeat::Custom { 3 } else { 2 };
                 let ahead: Vec<i64> = listed.iter().copied().filter(|at| *at > now).take(shown).collect();
@@ -587,12 +685,7 @@ impl Draft {
         // The host takes a moment that has passed for a routine that stays off.
         let runs = enabled.unwrap_or(self.enabled && !self.proposed);
         let now = if runs { now } else { i64::MIN };
-        let when = match self.starts()? {
-            Starts::Clock(picked) => {
-                picked.compile(zone, now, self.since).map_err(|error| (Field::When, error.to_owned()))?
-            }
-            Starts::App(when) => when,
-        };
+        // What only a person can say comes first: a look into an app may have to follow.
         let message = self.message.text.trim();
         if message.is_empty() {
             return Err((Field::What, "Say what to do.".to_owned()));
@@ -601,6 +694,12 @@ impl Draft {
         if name.is_empty() {
             return Err((Field::Name, "Give it a name.".to_owned()));
         }
+        let when = match self.starts()? {
+            Starts::Clock(picked) => {
+                picked.compile(zone, now, self.since).map_err(|error| (Field::When, error.to_owned()))?
+            }
+            Starts::App(when) => when,
+        };
         let mut out = json!({
             "memberId": self.member,
             "name": name,

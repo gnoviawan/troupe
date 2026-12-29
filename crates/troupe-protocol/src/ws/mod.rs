@@ -3,16 +3,22 @@
 //! camelCase.
 
 mod agents;
+mod crew;
 mod frames;
+mod knows;
 mod names;
 mod payloads;
+mod remembered;
 mod ssh;
 mod watch;
 
 pub use agents::*;
+pub use crew::*;
 pub use frames::*;
+pub use knows::*;
 pub use names::*;
 pub use payloads::*;
+pub use remembered::*;
 pub use ssh::*;
 pub use watch::*;
 

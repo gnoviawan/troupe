@@ -7,6 +7,7 @@ use theme::icons as i;
 
 use std::rc::Rc;
 
+use super::attachments::Stands;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, tool_call, turn};
 use crate::markdown::{self, classify};
@@ -22,6 +23,7 @@ fn scan_message<S>(ctx: &Ctx<S>, message: &model::acp::types::ChatMessage) {
 pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let messages = ctx.messages(s);
     let last = n + 1 == ctx.rows.len();
+    let mut left = noted(ctx, s, n);
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
             // A host wake is a timeline event, not the user's bubble (`ChatMessage`).
@@ -49,24 +51,35 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
             let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || {
+            let draw = |left: Option<El>| {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
                 let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry)
-            })
+                reply(ctx, s, m, &words, &copy, left, streaming, tail, last, retry)
+            };
+            // What the answer left behind stands close under its words, over its actions. It has
+            // presses and states of its own, which the kept row knows nothing of.
+            match left.take_if(|_| tail) {
+                Some(left) => draw(Some(left)),
+                None => cached_row(ctx, &r.key, inputs, || draw(None)),
+            }
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
+        RowKind::Fold { index, active } => messages
+            .get(*index)
+            .zip(ctx.hooks.folds.as_ref())
+            .map(|(m, folds)| (folds.line)(s, ctx.t, &m.id, *active, ctx.phone)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
     let speaker = ctx.hooks.speaker.as_ref().filter(|_| answers_first(&ctx.rows, n, || (ctx.lenses.acp)(s).history_complete(&ctx.session)));
-    let speaker = speaker.map(|speaker| speaker(s, ctx.t, began_at(ctx, s, &r.kind), ctx.phone));
+    let speaker = speaker.map(|speaker| speaker(s, ctx.t, answered(ctx, s, n), began_at(ctx, s, &r.kind), ctx.phone));
     let mut out = col()
         .w_full()
         .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
-        .child(body.unwrap_or_else(el));
+        .child(body.unwrap_or_else(el))
+        .children(left.map(|left| left.pt(4.0).pb(16.0)));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
     // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
     if let Some(&color) = ctx.marks.get(&r.key) {
@@ -87,6 +100,31 @@ fn answers_first(rows: &[Row], n: usize, complete: impl FnOnce() -> bool) -> boo
     let talk = |r: &&Row| matches!(r.kind, RowKind::User(_) | RowKind::Activity(_) | RowKind::Reply { .. });
     rows.get(n).is_some_and(|r| talk(&r) && !matches!(r.kind, RowKind::User(_)))
         && rows[..n].iter().rev().find(talk).map_or_else(complete, |r| matches!(r.kind, RowKind::User(_)))
+}
+
+/// What the answer that ends with row `n` left behind. Input the agent took into its turn does not
+/// end the answer.
+fn noted<S>(ctx: &Ctx<S>, s: &S, n: usize) -> Option<El> {
+    let draw = ctx.hooks.noted.as_ref()?;
+    let messages = ctx.messages(s);
+    let asks = |r: &Row| match r.kind {
+        RowKind::User(index) => messages.get(index).filter(|m| !is_steered(m)),
+        _ => None,
+    };
+    let answers = |r: &Row| matches!(r.kind, RowKind::Activity(_) | RowKind::Reply { .. });
+    let more = ctx.rows[n + 1..].iter().find(|r| answers(r) || asks(r).is_some());
+    if !answers(&ctx.rows[n]) || more.is_some_and(answers) {
+        return None;
+    }
+    let asked = ctx.rows[..n].iter().rev().find_map(asks)?;
+    draw(s, ctx.t, &asked.id, ctx.phone).map(|line| col().key(format!("noted-{}", ctx.rows[n].key)).w_full().child(line))
+}
+
+/// The id of the message on the user's side that row `n` answers.
+fn answered<'a, S>(ctx: &Ctx<S>, s: &'a S, n: usize) -> Option<&'a str> {
+    let mut before = ctx.rows.get(..n)?.iter().rev();
+    let index = before.find_map(|r| if let RowKind::User(index) = r.kind { Some(index) } else { None })?;
+    ctx.messages(s).get(index).map(|m| m.id.as_str())
 }
 
 /// The host time of a row's first message or tool call.
@@ -271,11 +309,10 @@ fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> 
 }
 
 /// A message's attachments (`MediaBlocks`) keyed under its id, or None without any.
-fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
+fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value], stands: Stands) -> Option<El> {
     let items = model::chat_media::attachments(blocks);
-    let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
-    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
-    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open, clips)
+    let from = super::picture::Pictures::of(&ctx.hooks, ctx.phone);
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, from, stands)
 }
 
 /// The label over a steered user bubble (`ChatMessage`'s "Steered").
@@ -318,9 +355,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
             text(STEERED_LABEL).key(format!("steered-{id}")).font(TEXT_XS).color(ctx.t.colors.muted_foreground).px(4.0),
         );
     }
-    if let Some(media) = media(ctx, id, blocks) {
-        content = content.child(media.items_end());
-    }
+    content = content.children(media(ctx, id, blocks, Stands::Own));
     if !words.is_empty() {
         content = content.child(bubble);
     }
@@ -334,15 +369,16 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
 
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
-/// at rest only on the last row.
+/// at rest only on the last row. `left` is what the answer left behind.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, left: Option<El>, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
-    if let Some(media) = media(ctx, id, &m.blocks) {
+    if let Some(media) = media(ctx, id, &m.blocks, Stands::Reply) {
         content = content.child(media);
     }
+    content = content.children(left.map(|left| left.pt(4.0)));
     // Only a settled turn tail has actions, on the phone too (`hasActions`).
     let sheet = tail
         .then(|| MessageSheet {
@@ -371,6 +407,12 @@ pub(super) fn line_size(phone: bool) -> (f32, rune::TextStyle, rune::TextStyle) 
     if phone { (crate::pointer::TOUCH_TARGET, TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (28.0, TEXT_XS, TEXT_XS_MEDIUM) }
 }
 
+/// The work row of a turn that a crew member finished: "What Leo did · 2 steps · 12s".
+fn did(name: &str, steps: usize, took: Option<String>) -> String {
+    let steps = (steps > 0).then(|| format!("{steps} step{}", if steps == 1 { "" } else { "s" }));
+    std::iter::once(format!("What {name} did")).chain(steps).chain(took).collect::<Vec<_>>().join(" · ")
+}
+
 /// `TurnActivity`: the chevron and "Worked for 12s" (or "Working…", or the live compaction or
 /// retry line), and when open, the turn's steps: thought groups and tool call cards, narration
 /// as prose. The reader can fold it while it runs; a press glides it open or shut.
@@ -385,10 +427,14 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .then(|| (ctx.lenses.acp)(s).sessions.get(&ctx.session).and_then(|session| session.opencode_notice.as_ref()))
         .flatten()
         .and_then(|notice| notice.status_line(super::subagents::now_ms()));
-    let label = match status_line {
-        Some(line) => line,
-        None if a.active => "Working…".to_owned(),
-        None => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
+    let tools = ctx.tools(s);
+    let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
+    let label = match (status_line, ctx.hooks.worker.as_deref()) {
+        (Some(line), _) => line,
+        (None, Some(name)) if a.active => format!("{name} is working"),
+        (None, Some(name)) => did(name, calls.len(), a.duration_ms.map(duration)),
+        (None, None) if a.active => "Working…".to_owned(),
+        (None, None) => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
     };
     let ink = if a.attention && !a.active { c.destructive } else { c.muted_foreground };
     let (height, font, strong) = line_size(ctx.phone);
@@ -402,8 +448,6 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .items_center()
         .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
         .child(super::thought::thinking_status(t, &label, a.active, strong, ink));
-    let tools = ctx.tools(s);
-    let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     if let Some((_, added, removed)) = tool_call::summarize(&calls, 0, tool_call::is_running).filter(|(_, a, r)| a + r > 0) {
         header = header.child(super::diff::stat(t, added, removed, false, font));
     }
@@ -675,7 +719,7 @@ pub(super) fn enter_ids_of(rows: &[Row], messages: &[model::acp::types::ChatMess
     let mut out = Vec::new();
     for row in rows {
         match &row.kind {
-            RowKind::User(i) | RowKind::Reply { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
+            RowKind::User(i) | RowKind::Reply { index: i, .. } | RowKind::Fold { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
             RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| item_id(messages, tools, item))),
             RowKind::Switch(_) | RowKind::Worktree => {}
         }
@@ -724,7 +768,6 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
             (lenses.open_file)(s, &session, workspace.as_deref(), line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
-        open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };
     let now = super::subagents::now_ms();
     let status = tool.get("status").and_then(serde_json::Value::as_str);
@@ -736,17 +779,15 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
     let background = commands.iter().find(|c| c.tool_call_id == id);
     let mcp_server = super::tool_names::external_mcp_server(tool);
     let mcp_image = mcp_server.as_deref().and_then(|name| (ctx.hooks.mcp_icon)(name));
-    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
     let shown = tool_call::Shown {
         open: reader.is_tool_open(&key),
         expanded: &expanded,
         duration_ms,
         background,
         now,
-        images: Some(&ctx.hooks.images),
+        pictures: super::picture::Pictures::of(&ctx.hooks, ctx.phone),
         mcp_server,
         mcp_image,
-        clips,
         ring: reader.ring_of(&key, now),
     };
     tool_call::card(ctx.t, &key, tool, shown, actions)

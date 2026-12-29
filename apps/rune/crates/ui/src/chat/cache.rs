@@ -22,9 +22,17 @@ struct Source {
     messages: u64,
     tools: u64,
     switches: u64,
-    active: bool,
-    worktree: bool,
-    simple: bool,
+    form: Form,
+}
+
+/// What a session's row list is besides its lists: whether its turn runs, whether it has the
+/// worktree card, whether it is Simple's, and the digest of the runs it folds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Form {
+    pub active: bool,
+    pub worktree: bool,
+    pub simple: bool,
+    pub folds: u64,
 }
 
 /// A session's rows, the timeline ids its enter tracking reads, and the version the virtual
@@ -46,14 +54,12 @@ thread_local! {
     static STAMPS: RefCell<HashMap<String, Stamps>> = RefCell::new(HashMap::new());
 }
 
-/// The rows of `session` in `state`, from the last commit while the transcript maps, the turn
-/// and the worktree card are as they were; else `rows` and `enter` derive them again.
+/// The rows of `session` in `state`, from the last commit while the transcript maps and the
+/// `form` are as they were; else `rows` and `enter` derive them again.
 pub(super) fn listed(
     state: &acp::State,
     session: &str,
-    active: bool,
-    worktree: bool,
-    simple: bool,
+    form: Form,
     rows: impl FnOnce() -> Vec<Row>,
     enter: impl FnOnce(&[Row]) -> Vec<String>,
 ) -> Listed {
@@ -61,9 +67,7 @@ pub(super) fn listed(
         messages: state.messages.rev(),
         tools: state.tool_calls.rev(),
         switches: state.agent_switches.rev(),
-        active,
-        worktree,
-        simple,
+        form,
     };
     let held = LISTS.with_borrow(|lists| lists.get(session).filter(|(from, _)| *from == source).map(|(_, listed)| listed.clone()));
     held.unwrap_or_else(|| {

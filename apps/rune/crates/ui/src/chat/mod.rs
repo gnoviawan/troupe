@@ -17,6 +17,7 @@ pub mod approvals;
 pub mod attachments;
 pub mod audio;
 pub mod page;
+pub mod picture;
 pub mod playable;
 pub mod prompt_card;
 pub mod question;
@@ -28,6 +29,7 @@ pub mod consent;
 pub mod crew_post;
 pub mod diff;
 pub mod enter;
+pub mod folds;
 pub mod latest;
 pub mod elicitation;
 pub mod elicitation_questions;
@@ -35,7 +37,7 @@ pub mod lifecycle;
 pub mod lightbox;
 pub mod notice;
 pub mod plan;
-mod older_status;
+pub mod older_status;
 mod past_agents;
 mod reveal;
 mod rows;
@@ -141,6 +143,11 @@ pub const OLDER_PAGE: usize = 50;
 /// The scroll viewport's key; a chat's is `chat-scroll-{session}`.
 pub fn scroll_key(session_id: &str) -> String {
     format!("chat-scroll-{session_id}")
+}
+
+/// The column of all rows of a transcript, in its scroller.
+pub fn rows_key(session_id: &str) -> String {
+    format!("chat-rows-{session_id}")
 }
 
 /// A detail line the tray shows, and the newest one it is holding back.
@@ -910,12 +917,11 @@ pub fn transcript_mode_on<S: 'static>(
     let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
     let active = turn_active(acp_state, session_id);
     let worktree = !simple && (lenses.worktree_card)(state, t, session_id).is_some();
+    let runs = hooks.folds.as_ref().map_or(&[][..], |folds| folds.runs.as_slice());
     let listed = cache::listed(
         acp_state,
         session_id,
-        active,
-        worktree,
-        simple,
+        cache::Form { active, worktree, simple, folds: crate::markdown::probe::hash_of(&runs) },
         || {
             let mut rows = if simple { simple::rows(messages) } else { rows(messages, tools, switches, active) };
             if worktree {
@@ -923,7 +929,7 @@ pub fn transcript_mode_on<S: 'static>(
                 let at = rows.iter().position(|r| matches!(r.kind, RowKind::User(_))).map_or(0, |n| n + 1);
                 rows.insert(at, Row { key: format!("worktree:{session_id}"), kind: RowKind::Worktree });
             }
-            rows
+            folds::fold(rows, messages, runs)
         },
         |rows| rows::enter_ids_of(rows, messages, tools),
     );
@@ -944,7 +950,7 @@ pub fn transcript_mode_on<S: 'static>(
     let sources = std::rc::Rc::new(message_sources(messages));
     let selecting = session_id.to_owned();
     let list = col()
-        .key(format!("chat-rows-{session_id}"))
+        .key(rows_key(session_id))
         // The messages' text is one selection, as a web page's paragraphs are.
         .selection_group(true)
         .on_selection_change(move |s: &mut S, change: &rune::SelectionChange, tx: &mut rune::Tx| {

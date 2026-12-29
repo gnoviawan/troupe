@@ -4,6 +4,8 @@
 
 use super::store_tests::member;
 use super::*;
+use crate::crew::model::MAX_RETAINED_CHATS;
+use crate::crew::RetainedChat;
 
 fn id(raw: &str) -> MemberId {
     MemberId::parse(raw).unwrap()
@@ -67,7 +69,7 @@ fn the_oldest_let_go_chat_is_forgotten_past_the_cap() {
         .map(|n| RetainedChat {
             chat_id: format!("chat-old-{n}"),
             member_id: format!("old-{n}"),
-            home: None,
+            ..RetainedChat::default()
         })
         .collect();
     std::fs::write(

@@ -48,6 +48,14 @@ pub fn hire_no_agent_scene(s: &mut State) {
 
 /// `--scene crew-first-chat`: Sari was hired five minutes ago and waits on her one question.
 pub fn first_chat_scene(s: &mut State) {
+    first_chat(s);
+    let hired = now_ms() - 5.0 * MINUTE;
+    let wrote = json!({"sessionId": "crew-sari", "title": "Sari", "kind": "crew", "createdAt": hired, "lastActivityAt": hired + 4_000.0});
+    s.session.chats.list_mut().push(serde_json::from_value(wrote).expect("scene chat"));
+}
+
+/// Sari's first chat before the list of chats has heard of it.
+pub(super) fn first_chat(s: &mut State) {
     super::shell_scene(s);
     s.layout.record.rail_width = 248.0;
     let hired = now_ms() - 5.0 * MINUTE;
@@ -59,7 +67,7 @@ pub fn first_chat_scene(s: &mut State) {
              "brain": {"agentId": "assistant"}, "createdAt": hired as u64}
         ]}))
         .expect("scene crew");
-    s.crew.open_page(CrewPage::Member { id: "sari".into() });
+    s.crew.enter(CrewPage::Member { id: "sari".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "sari".into(), chat_id: "crew-sari".into() };
     let chat = &mut s.session.chat;
     chat.loaded.insert("crew-sari".into());
@@ -104,6 +112,42 @@ pub fn today_ideas_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-today-hello`: ten people hired in one go, a long name and a long job among them.
+pub fn today_hello_scene(s: &mut State) {
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    let hired = (now_ms() - 30.0 * MINUTE) as u64;
+    let people = [
+        ("nina", "Nina", "Chief of staff"),
+        ("leo", "Leo", "Inbox"),
+        ("maha", "Maharani Kusumawardhani", "Bookings, reminders and the calendar of both shops"),
+        ("raka", "Raka", "Instagram"),
+        ("bima", "Bima", "Bookkeeping"),
+        ("mia", "Mia", "Customer chat"),
+        ("sari", "Sari", "Writer"),
+        ("dodi", "Dodi", "Orders"),
+        ("tara", "Tara", "Designer"),
+        ("edo", "Edo", "Researcher"),
+    ];
+    let members: Vec<Value> = people
+        .iter()
+        .enumerate()
+        .map(|(n, (id, name, job))| {
+            let face = format!("face2:{}.{}.0.1.{}", n % 5, n % 3, n % 5);
+            json!({"id": id, "name": name, "avatar": face, "title": job, "createdAt": hired})
+        })
+        .collect();
+    s.crew.apply_watch(json!({ "members": members })).expect("scene crew");
+    super::today_scenes::an_empty_day(s);
+}
+
+/// `--scene crew-today-ask`: who gets the words, picked under the field.
+pub fn today_ask_scene(s: &mut State) {
+    today_hello_scene(s);
+    s.crew_ui.intro.ask = rune::TextEdit::new("Ask the couriers why the Bandung orders are late");
+    s.overlays.open(super::intro::ASK_MENU);
+}
+
 /// `--scene crew-today-first-day`: everyone is new, one already asks something.
 pub fn today_first_day_scene(s: &mut State) {
     super::shell_scene(s);
@@ -117,6 +161,7 @@ pub fn today_first_day_scene(s: &mut State) {
             {"id": "bima", "name": "Bima", "avatar": "face2:3.2.1.0.2", "title": "Bookkeeping", "createdAt": hired}
         ]}))
         .expect("scene crew");
+    super::today_scenes::an_empty_day(s);
     s.rail
         .live
         .activity

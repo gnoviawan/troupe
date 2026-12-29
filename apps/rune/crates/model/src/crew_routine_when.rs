@@ -298,6 +298,47 @@ impl When {
         })
     }
 
+    /// The dates a month can be too short for, as a sentence. A cron has no run in a month without
+    /// its date. None for a schedule that runs in every month it names.
+    #[must_use]
+    pub fn skipped(&self) -> Option<String> {
+        let (dates, months): (BTreeSet<u8>, BTreeSet<u8>) = match self.repeat {
+            Repeat::Month => (self.dates.clone(), (1..=12).collect()),
+            Repeat::Custom => self.custom_dates()?,
+            _ => return None,
+        };
+        let short = |date: u8| months.iter().any(|month| date > days_in(*month));
+        let late: Vec<String> = dates.iter().filter(|date| short(**date)).map(|date| ordinal(*date)).collect();
+        Some(match late.as_slice() {
+            [] => return None,
+            [one] if dates.len() == 1 => format!("Skipped in months without a {one}."),
+            [one] => format!("The {one} is skipped in months without it."),
+            _ => format!("The {} are skipped in months without them.", and_list(&late)?),
+        })
+    }
+
+    /// The dates and months of a cron outside the picker that names dates.
+    fn custom_dates(&self) -> Option<(BTreeSet<u8>, BTreeSet<u8>)> {
+        let Schedule::Cron { expr, .. } = serde_json::from_value(self.kept.clone()?).ok()? else { return None };
+        let fields: Vec<&str> = expr.split_whitespace().collect();
+        let [_, _, dom, month, "*"] = fields.as_slice() else { return None };
+        let months = if *month == "*" { (1..=12).collect() } else { spans(month, 1, 12)? };
+        Some((spans(dom, 1, 31)?, months))
+    }
+
+    /// Whether a clock schedule has a run on this day: `weekday` with Sunday 0, `date` 1 to 31.
+    /// None for a schedule that is not one time on some days.
+    #[must_use]
+    pub fn runs_on(&self, weekday: u8, date: u8) -> Option<bool> {
+        Some(match self.repeat {
+            Repeat::Day => true,
+            Repeat::Weekdays => (1..=5).contains(&weekday),
+            Repeat::Week => self.days.contains(&weekday),
+            Repeat::Month => self.dates.contains(&date),
+            Repeat::Every | Repeat::Once | Repeat::Custom => return None,
+        })
+    }
+
     /// How often, in a word or two, for a row that already shows the time. None for a schedule
     /// only the host can describe.
     #[must_use]
@@ -498,6 +539,15 @@ fn and_list(parts: &[String]) -> Option<String> {
     } else {
         format!("{} and {last}", rest.join(", "))
     })
+}
+
+/// The days of a month in most years: 29 February is not in them.
+fn days_in(month: u8) -> u8 {
+    match month {
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 fn ordinal(n: u8) -> String {

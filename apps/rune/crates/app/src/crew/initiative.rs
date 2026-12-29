@@ -342,7 +342,7 @@ fn words(error: &WsError, name: &str) -> String {
         "STOPPED" | "TURN_STOPPED_BEFORE_SENT" => format!("This start was stopped before {name} got it"),
         // The host says this for a stopped start too, so it does not blame the chat.
         "CREW_CHAT_FAILED" => format!("{name} didn't get this idea. You can start it again"),
-        "CREW_ROUTINES_UNAVAILABLE" => "Ideas aren't running on this computer right now.".to_owned(),
+        "CREW_ROUTINES_UNAVAILABLE" => "Ideas aren't running on your computer right now.".to_owned(),
         "forbidden" => CANNOT_ANSWER.to_owned(),
         code if error.message.is_empty() => code.to_owned(),
         // `CREW_CANNOT_ASK_FIRST` too: the host's message says what helps.
@@ -366,7 +366,7 @@ impl State {
     /// whose Initiative tab is whole in its first frame because the view is there before it.
     fn initiative_wanted(&self) -> bool {
         let settings = self.in_crew() && self.crew.crew_page == CrewPage::Settings;
-        self.on_today() || settings || (self.in_crew() && self.about_member_id().is_some())
+        self.on_today() || settings || self.about_member_id().is_some()
     }
 
     /// The pages that show it read the crew's initiative while they are on screen. Never at boot.
@@ -377,7 +377,9 @@ impl State {
         self.done_alone_tick();
         if !wanted {
             self.crew_ui.initiative.settings.leave();
-            return changed;
+            if !self.counts_own_ideas() {
+                return changed;
+            }
         }
         let wall = now_ms() as i64;
         let ui = &mut self.crew_ui.initiative;
@@ -725,17 +727,20 @@ impl State {
 
     /// Go to the chat a started idea runs in.
     pub(crate) fn open_idea_chat(&mut self, id: &str) {
-        let member = self.crew_ui.initiative.list.idea(id).map(|idea| idea.member_id.clone());
-        if let Some(member) = member {
-            self.open_crew_member(&member);
+        let idea = self.crew_ui.initiative.list.idea(id).map(|idea| (idea.member_id.clone(), idea.chat_id.clone()));
+        let Some((member, chat)) = idea else { return };
+        // The member had begun it before the person did.
+        if let Some(chat) = chat.filter(|chat| self.apart(chat).is_some()) {
+            self.open_chat_in_place(&chat);
+            return;
         }
+        self.open_member_here(&member);
     }
 
     /// Where a member's looks are set.
     pub(crate) fn open_member_initiative(&mut self, member: &str) {
         self.crew_ui.initiative.menu = None;
-        self.open_crew_member(member);
-        self.open_crew_about(member);
+        self.open_about_here(member);
         self.select_about_tab(AboutTab::Initiative);
     }
 }

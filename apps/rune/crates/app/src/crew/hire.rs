@@ -1,13 +1,20 @@
 //! Hiring stays in the main pane: job cards on the left, the member's setup on the right,
-//! each under its own title bar ("Hire someone" | the job).
+//! each under its own title bar ("Hire someone" | the job). A phone shows the same two as steps:
+//! a job is picked, then the form comes, with its buttons always on screen.
 use super::code_hire::Start;
+use super::members::Editor;
+use super::page::Page;
 use crate::State;
+use model::crew_face::{Face, FaceState};
 use model::settings::mcp::{self as rules, Tone};
 use rune::{El, col, el, row, text};
 use serde_json::Value;
 use theme::Tokens;
+use theme::icons as i;
 use ui::ThinBar as _;
-use ui::settings::{StatusTone, card, letter_tile, status_word};
+use ui::crew_face::Motion;
+use ui::mobile;
+use ui::settings::{StatusTone, card, status_word};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
@@ -16,10 +23,21 @@ const SETUP: f32 = 400.0;
 const PAD: f32 = 48.0;
 const GAP: f32 = 8.0;
 const COLUMNS: usize = 3;
-/// Side of a job card's face where the cards are a list.
-const LIST_FACE: f32 = 64.0;
-/// Past this the faces stop growing with the window.
-const MAX_GRID: f32 = 760.0;
+/// Side of a face over its job, and beside it where the cards are a list.
+const FACE: f32 = 112.0;
+const LIST_FACE: f32 = 56.0;
+/// Three cards side by side. More room than this leaves them as they are.
+const MAX_GRID: f32 = 600.0;
+/// How far the jobs' scroll bar stays from the line it would lie on.
+const BAR_INSET: f32 = 6.0;
+
+/// The card that is no job of ours.
+pub(super) const CUSTOM: &str = "Custom";
+
+/// A job card's title.
+pub(super) fn job_name(title: &str) -> &str {
+    if title == CUSTOM { "Someone else" } else { title }
+}
 
 /// What a job card says under its title. Picking the card fills in the full role.
 fn job_line(title: &str) -> &'static str {
@@ -34,106 +52,112 @@ fn job_line(title: &str) -> &'static str {
     }
 }
 
-pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// What the form is about: the picked job or profile.
+fn picked(e: &Editor) -> &str {
+    e.job.map(job_name).or(e.profile.as_ref().map(|p| p.id.as_str())).unwrap_or("New teammate")
+}
+
+pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> Page {
     let e = s.crew_ui.editor.as_ref().expect("hire page");
-    let room = (s.crew_ui.pane_width.get() - SETUP - 2.0 * PAD).min(MAX_GRID);
-    let cell = (room - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
-    // Too narrow for three faces side by side, the jobs are a list as on a phone.
-    let list = phone || cell < 96.0;
-    let mut cards = col().w_full().gap(GAP);
-    if list {
-        for job in model::crew::JOBS {
-            cards = cards.child(job_card(s, t, e, job, None, phone));
-        }
-    } else {
-        cards = cards.max_w(MAX_GRID);
-        for (n, line) in model::crew::JOBS.chunks(COLUMNS).enumerate() {
-            let mut jobs = row().key(format!("crew-jobs-{n}")).w_full().gap(GAP).items_stretch();
-            for job in line {
-                jobs = jobs.child(job_card(s, t, e, *job, Some(cell), phone).grow(1.0).flex_basis(0.0).min_w(0.0));
-            }
-            for _ in line.len()..COLUMNS {
-                jobs = jobs.child(el().grow(1.0).flex_basis(0.0));
-            }
-            cards = cards.child(jobs);
-        }
+    let page = Page::new("crew-hire-dialog");
+    if phone && e.on_form {
+        let form = col().w_full().px(16.0).py(20.0).child(super::editor::form(s, t, true));
+        return page.bar(phone_bar(t, e)).child(scroller("crew-hire-form", form).thin_bar(t)).child(super::editor::foot(s, t, true));
     }
-    let jobs = col()
-        .w_full()
-        .gap(22.0)
-        .px(if phone { 16.0 } else { PAD })
-        .py(if phone { 24.0 } else { 36.0 })
-        .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(
-                    text("Who do you need?")
-                        .font(sans(22.0, 500.0, 28.0))
-                        .color(t.colors.foreground)
-                        .role("heading"),
-                )
-                .child(
-                    text("Pick a job. You can change anything after.")
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                        .color(t.colors.muted_foreground)
-                        .wrap(),
-                ),
-        )
-        .child(super::code_hire::start_switch(s, t, phone))
-        .child(if e.start == Start::Profile { super::code_hire::profile_list(s, t, phone) } else { cards });
-    let (body, footer) = super::editor::form(s, t, phone);
+    if phone {
+        return page.bar(phone_bar(t, e)).child(scroller("crew-hire-jobs", jobs(s, t, e, true)).thin_bar(t));
+    }
+    let setup = col().key("crew-hire-setup").w(SETUP).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border);
+    let form = col().w_full().px(24.0).py(20.0).child(super::editor::form(s, t, false));
     let details = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(24.0)
-        .py(20.0)
-        .gap(16.0)
-        .child(body)
-        .child(footer);
-    let job = e.job.or(e.profile.as_ref().map(|p| p.id.as_str())).unwrap_or("New teammate");
-    if phone {
-        return col()
-            .key("crew-hire-dialog")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(
-                col()
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(jobs)
-                    .child(bar(t, job, "crew-hire-job-bar"))
-                    .child(details.grow(0.0))
-                    .thin_bar(t),
-            );
-    }
-    row()
-        .key("crew-hire-dialog")
+        .child(scroller("crew-hire-form", form).thin_bar(t))
+        .child(super::editor::foot(s, t, false));
+    page.bar(bar(t, "Hire someone", "crew-hire-bar"))
+        .child(scroller("crew-hire-jobs", jobs(s, t, e, false)).thin_bar_inset(t, BAR_INSET))
+        .side(setup, bar(t, picked(e), "crew-hire-job-bar"), details)
+}
+
+/// The one scroller of a column: what is in it keeps its own height.
+fn scroller(key: &'static str, body: El) -> El {
+    col().key(key).w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body)
+}
+
+/// The jobs to pick from, or the profiles of Code to copy one from.
+fn jobs(s: &State, t: &'static Tokens, e: &Editor, phone: bool) -> El {
+    let copying = e.start == Start::Profile;
+    let (title, about) = if copying {
+        ("Who do you want to copy?", "They get the same work and think with the same AI.")
+    } else {
+        ("Who do you need?", "Pick a job. You can change anything after.")
+    };
+    let heading = col()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+        .gap(4.0)
+        .child(text(title).font(sans(22.0, 500.0, 28.0)).color(t.colors.foreground).role("heading").wrap())
         .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .child(bar(t, "Hire someone", "crew-hire-bar"))
-                .child(jobs.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)),
-        )
-        .child(
-            col()
-                .w(SETUP)
-                .h_full()
-                .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
-                .child(bar(t, job, "crew-hire-job-bar"))
-                .child(details),
-        )
+            text(about)
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                .color(t.colors.muted_foreground)
+                .wrap(),
+        );
+    let list = if copying { super::code_hire::profile_list(s, t, phone) } else { cards(s, t, e, phone) };
+    col()
+        .w_full()
+        .gap(if phone { 12.0 } else { 20.0 })
+        .px(if phone { 16.0 } else { PAD })
+        .py(if phone { 16.0 } else { 36.0 })
+        .child(heading)
+        .child(list)
+        .children(other_way(s, t, e, phone))
+}
+
+/// From the jobs to the profiles, when Code has any, and back.
+fn other_way(s: &State, t: &'static Tokens, e: &Editor, phone: bool) -> Option<El> {
+    let (words, key, start) = if e.start == Start::Profile {
+        ("Pick a job instead", "crew-start-job", Start::Job)
+    } else if s.crew_ui.profiles.list().is_empty() {
+        return None;
+    } else if e.in_code {
+        ("Copy a sub-agent profile", "crew-start-profile", Start::Profile)
+    } else {
+        ("Copy one from Code", "crew-start-profile", Start::Profile)
+    };
+    let link = Button::new(words)
+        .variant(ButtonVariant::Link)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
+        .disabled(e.saving)
+        .build(t)
+        .key(key)
+        .px(0.0)
+        .on_press(move |s: &mut State| s.hire_start(start));
+    Some(row().w_full().child(link))
+}
+
+fn cards(s: &State, t: &'static Tokens, e: &Editor, phone: bool) -> El {
+    let room = (s.crew_ui.pane_width.get() - SETUP - 2.0 * PAD).min(MAX_GRID);
+    let cell = (room - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+    // Too narrow for three faces side by side, the jobs are a list as on a phone.
+    let list = phone || cell < FACE + 2.0 * GAP;
+    let taken = s.faces_in_use();
+    let job = |job: (&'static str, Face, &str)| job_card(s, t, e, job.0, job.1.free(&taken), list, phone);
+    if list {
+        return col().w_full().children(model::crew::JOBS.map(job));
+    }
+    let mut cards = col().w_full().max_w(MAX_GRID).gap(GAP);
+    for (n, line) in model::crew::JOBS.chunks(COLUMNS).enumerate() {
+        let mut jobs = row().key(format!("crew-jobs-{n}")).w_full().gap(GAP).items_stretch();
+        for one in line {
+            jobs = jobs.child(job(*one).grow(1.0).flex_basis(0.0).min_w(0.0));
+        }
+        for _ in line.len()..COLUMNS {
+            jobs = jobs.child(el().grow(1.0).flex_basis(0.0));
+        }
+        cards = cards.child(jobs);
+    }
+    cards
 }
 
 fn bar(t: &Tokens, title: &str, key: &str) -> El {
@@ -149,56 +173,66 @@ fn bar(t: &Tokens, title: &str, key: &str) -> El {
                 .font(sans(12.0, 500.0, 16.0))
                 .color(t.colors.foreground)
                 .single_line()
-                .truncate(),
+                .truncate()
+                .min_w(0.0),
         )
         .child(el().grow(1.0).h_full().window_drag())
 }
 
-/// One job. `cell` is its width in the grid; without one the card is a row of a list.
+/// The phone's header: ✕ over the jobs, an arrow back to them over the form.
+fn phone_bar(t: &'static Tokens, e: &Editor) -> El {
+    if e.on_form {
+        let back = mobile::icon_button(t, &i::CHEVRON_LEFT, "Back to the jobs")
+            .key("crew-phone-hire-back")
+            .on_press(|s: &mut State| s.hire_back());
+        return super::shell::phone_bar(t, picked(e), Some(back), true);
+    }
+    let close = mobile::icon_button(t, &i::X, "Close")
+        .key("crew-phone-hire-close")
+        .on_press(|s: &mut State| s.leave_hire());
+    super::shell::phone_bar(t, "Hire someone", Some(close), false)
+}
+
+/// One job: its face over its name in the grid, beside it in a list.
 fn job_card(
     s: &State,
     t: &'static Tokens,
-    e: &super::members::Editor,
-    (title, face, _): (&'static str, model::crew_face::Face, &'static str),
-    cell: Option<f32>,
+    e: &Editor,
+    title: &'static str,
+    face: Face,
+    list: bool,
     phone: bool,
 ) -> El {
     let picked = e.job == Some(title);
     let ink = t.colors.foreground;
-    let side = cell.map_or(LIST_FACE, |cell| (cell - 2.0 * GAP).floor());
-    let art = s.crew_faces.view(face, model::crew_face::FaceState::Idle, side, ui::crew_face::Motion::Still);
+    let art = s.crew_faces.view(face, FaceState::Idle, if list { LIST_FACE } else { FACE }, Motion::Still);
     let words = col()
         .min_w(0.0)
-        .gap(if cell.is_some() { 6.0 } else { 2.0 })
-        .px(4.0)
-        .child(
-            text(title)
-                .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
-                .color(ink),
-        )
+        .gap(2.0)
+        .child(text(job_name(title)).font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(ink))
         .child(
             text(job_line(title))
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                 .color(t.colors.muted_foreground)
                 .wrap(),
         );
-    let card = if cell.is_some() {
-        col().gap(GAP).pb(12.0).child(art).child(words.w_full())
+    let card = if list {
+        row().w_full().gap(12.0).items_center().child(art).child(words.grow(1.0))
     } else {
-        row().w_full().gap(12.0).pb(GAP).items_center().child(art).child(words.grow(1.0))
+        col().gap(GAP).child(row().w_full().child(art)).child(words.w_full().px(4.0))
     };
-    card.px(GAP)
-        .pt(GAP)
+    let card = card
+        .padding(GAP)
         .radius(12.0)
-        .border(1.0, ink.alpha(if picked { 0.12 } else { 0.0 }))
-        .fill(ink.alpha(if picked { 0.03 } else { 0.0 }))
         .hover(t.colors.row_hover)
+        .focus_ring(2.0, -2.0, t.colors.focus_ring)
         .key(format!("crew-job-{title}"))
         .role("button")
-        .label(title)
+        .label(job_name(title))
         .checked(picked)
         .focusable(!e.saving)
-        .on_press(move |s: &mut State| s.crew_job(title))
+        .on_press(move |s: &mut State| s.crew_job(title));
+    if picked { card.fill(ink.alpha(0.10)) } else { card }
 }
 
 /// A row of a card in the hire form.
@@ -300,18 +334,18 @@ fn app_row(
             Tone::Muted => StatusTone::Muted,
         };
         Some(if phone {
-            text(status.label)
+            text(super::apps_view::said(&status))
                 .key("status")
                 .role("status")
                 .font(sans(15.0, 400.0, 20.0))
                 .color(t.colors.muted_foreground)
         } else {
-            status_word(t, "status", tone, status.label, status.pending)
+            status_word(t, "status", tone, super::apps_view::said(&status), status.pending)
         })
     };
     let toggle = id.clone();
     line(&format!("crew-hire-app-{id}"))
-        .child(letter_tile(t, &name, if phone { 24.0 } else { 18.0 }))
+        .child(super::apps_view::tile(s, t, &name, Some(&id), if phone { 24.0 } else { 18.0 }))
         .child(
             text(name.clone())
                 .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
@@ -333,6 +367,26 @@ fn app_row(
 }
 
 impl State {
+    /// The phone's way back from the form to the jobs. What was typed stays.
+    fn hire_back(&mut self) {
+        match &mut self.crew_ui.editor {
+            Some(e) if !e.saving => e.on_form = false,
+            _ => self.leave_hire(),
+        }
+    }
+
+    /// Close the hire, whatever is in it. One on its way to the host keeps its form until the
+    /// answer: Crew stays on it, and Code goes back to what was under it.
+    pub(super) fn close_hire(&mut self) {
+        let Some(e) = &self.crew_ui.editor else { return };
+        if e.in_code {
+            self.leave_code_tab(model::workspace::CrewTab::Hire.tab_id());
+        } else if !e.saving {
+            self.crew_address.up = true;
+            super::editor::close_editor(self);
+        }
+    }
+
     fn toggle_hire_app(&mut self, id: &str) {
         let Some(e) = self.crew_ui.editor.as_mut().filter(|e| e.id.is_none() && !e.saving) else {
             return;
@@ -349,24 +403,21 @@ impl State {
             return;
         };
         let taken = self.faces_in_use();
-        let agent = super::members::default_agent(&self.session.composer.agents).to_owned();
+        let agent = self.new_hire_agent_id();
         if let Some(e) = &mut self.crew_ui.editor {
             if e.saving || e.id.is_some() {
                 return;
             }
-            let blank = title == "Custom";
+            let blank = title == CUSTOM;
             e.leave_profile(&agent);
             e.start = if blank { Start::Blank } else { Start::Job };
             e.job = Some(title);
-            e.title = rune::TextEdit::new(if blank { "" } else { title });
-            e.fill_role(role);
+            e.fill_title(if blank { "" } else { title });
+            e.fill_role(if blank { "" } else { role });
             if !e.face_picked {
                 e.face = face.free(&taken);
             }
-            // In Code the role opens as it reads, unless it is there to be written.
-            if e.in_code {
-                e.preview = !blank;
-            }
+            e.on_form = true;
         }
         log::info!("[crew] selected hire job");
     }

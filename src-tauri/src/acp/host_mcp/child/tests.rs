@@ -678,7 +678,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 32] = [
+const HOST_TOOLS: [&str; 33] = [
     "ask_user",
     "mcp_install",
     "message_parent",
@@ -693,6 +693,7 @@ const HOST_TOOLS: [&str; 32] = [
     "browser",
     "comu_guide",
     "crew_hand_off",
+    "crew_look_back",
     "crew_routine_propose",
     "get_canvas_style",
     "list_started_chats",
@@ -810,6 +811,13 @@ async fn tools_list_carries_figcraft_tools_by_name_with_the_canvas_tag() {
             let mut input_schema = definition["inputSchema"].clone();
             if let Some(properties) = input_schema["properties"].as_object_mut() {
                 properties.remove("document");
+                if definition["name"] == "export" {
+                    for option in ["framesPdf", "page"] {
+                        let served = &tool["inputSchema"]["properties"][option];
+                        assert!(served.is_object(), "export takes {option}");
+                        properties.insert(option.to_string(), served.clone());
+                    }
+                }
             }
             assert_eq!(
                 tool["inputSchema"], input_schema,

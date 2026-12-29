@@ -3,38 +3,19 @@ use crate::{
     State,
     sync::{CLOSED, Pending},
 };
-use model::crew::{CrewPage, MemberChat, member_slug, suggested_id};
-use model::crew_requests::APPROVE_NOT_ALLOWED;
+use model::crew::{CrewPage, MemberChat};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 pub use super::hire_form::Editor;
+use super::hire_form::{MAX_NAME, NO_NAME, namesake};
+use super::refusals::lasting;
 
-pub(super) const NEW_ROLE: &str = "You are a helpful teammate.\n\nResponsibilities:\n- Help with the work described in your title.\n- Ask before saving learned memory or taking external actions.";
 pub(super) const UNFINISHED: &str = "The change may not have finished";
 pub(super) const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
 pub(crate) const PAUSE_REFUSED: &str = "Could not pause the crew";
 pub(crate) const RESUME_REFUSED: &str = "Could not resume the crew";
-pub(crate) const ROLE_TOO_LONG: &str =
-    "Role is too long to edit here. The host only sent the start of ROLE.md.";
-
-/// The agent the hire form tags Recommended: the installed Claude agent.
-pub(crate) fn recommended_agent(agents: &[crate::composer::AgentConfig]) -> Option<&str> {
-    agents
-        .iter()
-        .find(|a| {
-            a.id.to_lowercase().contains("claude") || a.name.to_lowercase().contains("claude")
-        })
-        .map(|a| a.id.as_str())
-}
-
-/// A new hire starts on the recommended agent, else the first installed one.
-pub(super) fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
-    recommended_agent(agents)
-        .or_else(|| agents.first().map(|a| a.id.as_str()))
-        .unwrap_or_default()
-}
 
 #[derive(Default)]
 pub(crate) struct Feeds {
@@ -43,6 +24,7 @@ pub(crate) struct Feeds {
     pub filter: model::crew_activity::Filter,
     /// Activity keeps one member's rows.
     pub member: Option<String>,
+    pub activity: super::activity_state::Ui,
 }
 
 #[derive(Default)]
@@ -54,16 +36,26 @@ pub struct Ui {
     pub(crate) tab_seen: Option<(String, super::about_state::AboutTab)>,
     pub role: super::about_state::RoleEdit,
     pub memory: super::about_state::MemoryUi,
+    /// The notes that were removed a moment ago.
+    pub(crate) memory_undo: super::memory_undo::MemoryUndo,
+    /// What the members wrote into their notes.
+    pub(crate) remembered: super::remembered::RememberedUi,
+    /// The member change the host took a moment ago, while About says so.
+    pub(crate) saved: Option<super::about_saved::Saved>,
+    /// What is in the folder of the member whose About page is open.
+    pub(crate) folder: super::about_folder::Folder,
     /// Whether Abilities has asked for the MCP registry on this link.
     pub abilities_requested: bool,
     pub pause_all: bool,
+    /// Until when the pause dialog would pause the crew.
+    pub(crate) pause_for: super::pause::PauseFor,
     /// Settings → Approvals.
     pub approval_settings: super::approval_settings::Ui,
-    /// The hire form's "More options" disclosure (Title and model).
-    pub more_open: bool,
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
+    /// The filled form that asks whether to throw it away.
+    pub(crate) throw_away: Option<&'static super::keep_draft::Form>,
     pub(crate) routines: super::routines::RoutinesUi,
     /// Takes a key press that lands after an app source picker closed.
     pub(crate) source_scratch: rune::TextEdit,
@@ -75,6 +67,10 @@ pub struct Ui {
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
+    /// Whether the talks of teammates on screen have the row for their other work.
+    pub(crate) apart_rows: std::collections::BTreeMap<String, bool>,
+    /// How far the talks on screen were read.
+    pub(crate) talk: super::talk_seen::TalkUi,
     /// What the members handed to each other.
     pub(crate) hand_offs: super::handoffs::HandOffsUi,
     /// What Schedule and Activity show of the week.
@@ -84,13 +80,19 @@ pub struct Ui {
     pub mutation_pending: bool,
     /// How wide the desktop main pane is this frame, for a page that splits only with room.
     pub(crate) pane_width: std::cell::Cell<f32>,
+    /// What the window's own buttons leave of that width for the pane's top bar.
+    pub(crate) bar_width: std::cell::Cell<f32>,
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
     /// The Crew page that was opened from Code, while it is on screen.
     pub(crate) from_code: Option<super::code_rail::FromCode>,
-    /// The Crew page over Code's panes. In memory only: no record knows it.
-    pub(crate) code_page: Option<super::code_home::CodePage>,
+    /// What Code remembers of the Crew tabs opened in it.
+    pub(crate) code_tabs: super::code_tabs::CodeTabs,
+    /// The chat the page on screen waits for.
+    pub(crate) wait: super::chat_wait::Wait,
+    /// The page of a phone that is the rail on a computer.
+    pub(crate) phone_list: Option<super::address::PhoneList>,
     /// The sub-agent profiles a hire can copy.
     pub(crate) profiles: super::code_hire::Profiles,
     /// Taps on the hire preview; each new one plays the loved reaction.
@@ -119,6 +121,8 @@ pub(crate) enum Call {
     MemoryRead(String, u64),
     MemoryAdd(String, u64),
     MemoryRemove(String, u64),
+    /// A change of the notes that is taken back or put in place again, by its id.
+    Remembered(String),
     /// The sub-agent profiles, for a hire that copies one.
     Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
@@ -153,28 +157,6 @@ impl State {
         changed
     }
 
-    /// The host has the new member: open their first chat, which starts with one hello. A user
-    /// who has left Code's form meanwhile stays where they are and is told.
-    fn hire_landed(&mut self, id: &str) {
-        let left = self.left_code_hire();
-        let in_code = self.crew.mode == model::crew::WorkspaceMode::Code
-            && self.crew_ui.editor.as_ref().is_some_and(|e| e.in_code);
-        super::editor::close_editor(self);
-        if left {
-            let name = self.crew.members.iter().find(|m| m.id == id).map_or(id, |m| m.name.as_str());
-            let words = format!("{name} joined your crew");
-            self.toasts.push(self.now, ui::overlay::ToastKind::Success, words, None);
-            return;
-        }
-        if in_code {
-            self.close_code_page();
-            self.show_code_crew_member(id);
-        } else {
-            self.show_crew_member(id);
-        }
-        self.greet_new_hire(id);
-    }
-
     pub(crate) fn crew_watched(&mut self, value: Value) {
         let before = self.crew.members.clone();
         self.crew_rules_learned(&value);
@@ -185,7 +167,7 @@ impl State {
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
             self.crew
-                .watch_failed("The host sent a crew this app cannot read.");
+                .watch_failed(model::crew::UNAVAILABLE);
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
         }
@@ -196,6 +178,7 @@ impl State {
         if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
             self.hire_landed(&id);
         }
+        self.drop_landed_hire();
         self.drop_gone_roles();
         self.note_landed_roles();
         if let Some(id) = self.about_member_id() {
@@ -229,12 +212,9 @@ impl State {
 
     pub(crate) fn crew_watch_failed(&mut self, error: &WsError) {
         log::warn!("[crew] crew watch refused: {}", error.code);
-        let reason = if error.message.is_empty() {
-            &error.code
-        } else {
-            &error.message
-        };
-        self.crew.watch_failed(reason);
+        // A Troupe from before Crew does not know this watch.
+        let outdated = error.code == "unsupported";
+        self.crew.watch_failed(if outdated { model::crew::OUTDATED } else { model::crew::UNAVAILABLE });
     }
 
     pub fn open_crew_member(&mut self, id: &str) {
@@ -271,15 +251,6 @@ impl State {
         );
     }
 
-    pub(crate) fn crew_agents_loaded(&mut self) {
-        let preferred = default_agent(&self.session.composer.agents).to_owned();
-        if let Some(e) = &mut self.crew_ui.editor {
-            if e.agent.is_empty() && !e.saving && e.id.is_none() {
-                e.agent = preferred;
-            }
-        }
-    }
-
     /// The faces on the crew.
     pub(super) fn member_faces(&self) -> Vec<model::crew_face::Face> {
         let avatar = |m: &model::crew::CrewMemberView| {
@@ -295,12 +266,34 @@ impl State {
         faces
     }
 
+    /// Hire someone, or change the name and face of a teammate. A hire that was filled in goes on.
     pub fn edit_crew_member(&mut self, id: Option<&str>) {
+        if id.is_none() && self.go_on_with_hire() {
+            return;
+        }
+        self.open_editor(id, false);
+    }
+
+    /// Change what a teammate thinks with.
+    pub fn edit_crew_brain(&mut self, id: &str) {
+        self.open_editor(Some(id), true);
+    }
+
+    fn open_editor(&mut self, id: Option<&str>, brain: bool) {
         if self.crew.read_only || !self.crew.loaded || self.crew_ui.mutation_pending {
             return;
         }
         self.read_agents();
+        if id.is_some() {
+            self.put_hire_aside();
+            self.keep_crew_hire();
+        }
         super::editor::close_editor(self);
+        if id.is_some() {
+            // Closing brings a hire back, and the edit would take its place.
+            self.put_hire_aside();
+            self.keep_crew_hire();
+        }
         let member = id.and_then(|id| self.crew.members.iter().find(|m| m.id == id));
         let agent = member
             .and_then(|m| m.rest.get("brain"))
@@ -308,20 +301,14 @@ impl State {
             .unwrap_or_default()
             .to_owned();
         let agent = if agent.is_empty() {
-            default_agent(&self.session.composer.agents).to_owned()
+            self.new_hire_agent_id()
         } else {
             agent
-        };
-        // A hire starts from the template; an edit only ever shows the host's text.
-        let role = match id {
-            Some(id) => self.crew.roles.get(id).cloned().unwrap_or_default(),
-            None => NEW_ROLE.to_owned(),
         };
         let model = member
             .and_then(|m| m.rest.get("brain"))
             .and_then(|b| b["model"].as_str())
             .unwrap_or_default();
-        self.crew_ui.more_open = false;
         // A new hire starts as a random face; an edit starts from the teammate's own.
         let face = match member {
             Some(m) => model::crew_face::Face::of_member(
@@ -335,15 +322,19 @@ impl State {
             id: id.map(str::to_owned),
             name: TextEdit::new(member.map_or("", |m| m.name.as_str())),
             title: TextEdit::new(member.map_or("", |m| m.job.as_str())),
-            model: TextEdit::new(model),
-            role: TextEdit::new(&role),
-            role_opened: role,
-            role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
+            title_opened: String::new(),
+            model: model.to_owned(),
+            brain,
+            role: TextEdit::new(""),
+            role_opened: String::new(),
             agent,
+            agent_picked: false,
             face,
             face_picked: false,
             face_opened: face,
             job: None,
+            instead: None,
+            on_form: false,
             start: super::code_hire::Start::Job,
             profile: None,
             preview: false,
@@ -375,12 +366,9 @@ impl State {
             return;
         }
         e.clip_role();
-        // An edit sends `role` only when the user changed it, so a title-only edit never
-        // overwrites a newer ROLE.md. A sheet that opened on a truncated role is locked, so
-        // the host's partial text is never sent back as if it were the whole file. When the
-        // file becomes truncated after the sheet opened, the editor still holds the whole role
-        // the user is editing; at or under the byte cap it can save.
-        let role_changed = !e.role_locked && e.role.text != e.role_opened;
+        if !retry {
+            e.suggestion = None;
+        }
         if e.id
             .as_ref()
             .is_some_and(|id| !self.crew.members.iter().any(|m| &m.id == id))
@@ -388,30 +376,32 @@ impl State {
             e.error = Some("This teammate is no longer on the crew.".into());
             return;
         }
-        if e.name.text.trim().is_empty()
-            || e.name.text.trim().chars().count() > 80
-            || e.title.text.chars().count() > 80
-            || e.agent.is_empty()
-        {
-            e.error = Some(
-                "Enter a name and choose an agent. Names and titles can be at most 80 characters."
-                    .into(),
-            );
+        let name = e.name.text.trim().to_owned();
+        let taken_name = (!e.brain).then(|| namesake(&self.crew.members, e.id.as_deref(), &name)).flatten();
+        let wrong = if name.is_empty() {
+            Some(format!("{NO_NAME}."))
+        } else if let Some(words) = taken_name {
+            Some(words)
+        } else if name.chars().count().max(e.title.text.trim().chars().count()) > MAX_NAME {
+            Some(format!("A name and a job can have at most {MAX_NAME} letters."))
+        } else if e.agent.is_empty() && (e.brain || e.id.is_none()) {
+            Some(format!("Pick an AI for {name} first."))
+        } else if e.id.is_none() && e.start == super::code_hire::Start::Profile && e.profile.is_none() {
+            Some("Pick one to copy, or pick a job.".to_owned())
+        } else {
+            None
+        };
+        if wrong.is_some() {
+            e.error = wrong;
             return;
         }
-        if e.id.is_none() && e.start == super::code_hire::Start::Profile && e.profile.is_none() {
-            e.error = Some("Pick a sub-agent profile, or start from a job.".into());
-            return;
-        }
-        let id =
-            e.id.clone()
-                .or_else(|| if retry { e.suggestion.clone() } else { None })
-                .unwrap_or_else(|| member_slug(&e.name.text));
         // Never let a new hire silently overwrite an existing member.
-        if e.id.is_none() && self.crew.members.iter().any(|m| m.id == id) {
-            e.error = Some("That member id already exists. Choose a different name.".into());
-            return;
-        }
+        let on_crew = |id: &str| self.crew.members.iter().any(|m| m.id == id);
+        let id = e
+            .id
+            .clone()
+            .or_else(|| e.suggestion.clone().filter(|id| !on_crew(id)))
+            .unwrap_or_else(|| model::crew_first_run::free_id(&name, on_crew));
         let mut member =
             e.id.as_ref()
                 .and_then(|id| self.crew.members.iter().find(|m| &m.id == id))
@@ -427,18 +417,19 @@ impl State {
         if e.id.is_none() {
             member["mcpServers"] = json!(e.apps);
         }
-        member["name"] = json!(e.name.text.trim());
-        member["title"] = json!(e.title.text.trim());
-        if member["brain"]["agentId"].as_str() != Some(e.agent.as_str()) {
-            member["brain"]["mode"] = Value::Null;
-            member["brain"]["configOptions"] = json!({});
+        // An edit writes only what it shows, over the member as the host has them now.
+        if !e.brain {
+            member["name"] = json!(name);
+            member["title"] = json!(e.title.text.trim());
         }
-        member["brain"]["agentId"] = json!(e.agent);
-        member["brain"]["model"] = if e.model.text.trim().is_empty() {
-            Value::Null
-        } else {
-            json!(e.model.text.trim())
-        };
+        if e.brain || e.id.is_none() {
+            if member["brain"]["agentId"].as_str() != Some(e.agent.as_str()) {
+                member["brain"]["mode"] = Value::Null;
+                member["brain"]["configOptions"] = json!({});
+            }
+            member["brain"]["agentId"] = json!(e.agent);
+            member["brain"]["model"] = if e.model.is_empty() { Value::Null } else { json!(e.model) };
+        }
         if e.id.is_none() {
             if let Some(profile) = &e.profile {
                 profile.fill(&mut member);
@@ -455,21 +446,26 @@ impl State {
                 member["canAsk"] = json!(e.can_ask);
             }
             e.sent = Some(id.clone());
+            if let Some(instead) = &mut e.instead {
+                instead.name = e.name.text.trim().to_owned();
+            }
         }
         let mut payload = json!({ "member": member });
-        if e.id.is_none() || role_changed {
-            payload["role"] = json!(e.role.text);
+        if e.id.is_none() {
+            // With no word on the work, their job is all there is to go on.
+            let role = e.role.text.trim();
+            payload["role"] = if role.is_empty() {
+                json!(model::crew_first_run::custom_role(&e.title.text))
+            } else {
+                json!(e.role.text)
+            };
         }
         e.saving = true;
         e.error = None;
         self.crew_ui.mutation_pending = true;
         log::info!(
             "[crew] saving member{}",
-            if payload.get("role").is_some() {
-                " and role"
-            } else {
-                ""
-            }
+            if payload.get("role").is_some() { " and role" } else { "" }
         );
         self.call(
             WsRequestType::CrewMemberUpsert,
@@ -485,7 +481,7 @@ impl State {
         self.crew_ui.mutation_pending = true;
         self.crew_ui.pause_all = false;
         log::info!("[crew] changing whole crew pause");
-        let until = paused.then(|| crate::ids::now_ms() as u64 + 86_400_000);
+        let until = paused.then(|| self.crew_ui.pause_for.until(crate::ids::now_ms() as i64));
         self.call(
             WsRequestType::CrewSetPaused,
             json!({ "pausedUntil": until }),
@@ -531,6 +527,9 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        if result.is_ok() {
+            self.note_about_saved(&call);
+        }
         match &call {
             Call::Routine(act, tag) => {
                 self.crew_routine_reply(act.clone(), *tag, result);
@@ -561,15 +560,24 @@ impl State {
                 return;
             }
             Call::MemoryRead(id, call) => {
+                self.settle_lost_notes(id, &result);
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
                 return;
             }
             Call::MemoryAdd(id, call) => {
+                if self.memory_note_returned(*call, &result) {
+                    return;
+                }
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, *call, result);
                 return;
             }
             Call::MemoryRemove(id, call) => {
+                self.memory_note_left(*call, &result);
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
+                return;
+            }
+            Call::Remembered(id) => {
+                self.crew_remembered_reply(id, result);
                 return;
             }
             Call::Approval(approval) => {
@@ -683,9 +691,16 @@ impl State {
         }
         self.crew_ui.mutation_pending = false;
         // Only a form save reports into the form; everything else is a toast. A hire whose page
-        // was left while it saved has no form on screen to report into: it closes.
+        // was closed while it saved has no form to report into, and one behind another tab says it
+        // in both places.
         let mut form = matches!(call, Call::Save { editor: true, .. });
-        if form && result.is_err() && self.left_code_hire() {
+        if form && result.as_ref().is_err_and(|e| self.hire_under_offered_id(e)) {
+            return;
+        }
+        let mut hired = None;
+        let behind = form && result.is_err() && self.left_code_hire();
+        if behind && !self.hire_tab_open() {
+            hired = self.crew_ui.editor.as_ref().map(|e| e.name.text.trim().to_owned());
             super::editor::close_editor(self);
             form = false;
         }
@@ -709,7 +724,10 @@ impl State {
                                 CrewPage::Member { id: open } if open == &id
                             );
                         super::editor::close_editor(self);
-                        self.show_crew_member(&id);
+                        // Code's About is a tab, and it is still there.
+                        if self.in_crew() {
+                            self.show_crew_member(&id);
+                        }
                         if was_about
                             && matches!(&self.crew.crew_page, CrewPage::Member { id: open } if open == &id)
                         {
@@ -718,7 +736,10 @@ impl State {
                     }
                     Call::LetGo(_) => {
                         self.crew.member_chat = MemberChat::Idle;
-                        self.open_crew_page(CrewPage::Today);
+                        // In Code their tabs close, and the user stays where they are.
+                        if self.crew.mode == model::crew::WorkspaceMode::Crew {
+                            self.open_crew_page(CrewPage::Today);
+                        }
                     }
                     _ => {}
                 }
@@ -739,25 +760,47 @@ impl State {
                 }
             }
             Err(e) => {
-                log::warn!("[crew] member change refused: {}", e.code);
-                if let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) {
-                    editor.saving = false;
-                    editor.sent = None;
-                    editor.suggestion = (e.code == "VALIDATION_ERROR")
-                        .then(|| suggested_id(&e.message))
-                        .flatten();
-                    let refused = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.hire_refused()).flatten();
-                    editor.error = Some(refused.map_or_else(|| format!("{}: {}", e.code, e.message), str::to_owned));
-                } else {
-                    let title = match call {
-                        Call::Pause(true) => PAUSE_REFUSED,
-                        Call::Pause(false) => RESUME_REFUSED,
-                        _ => "Could not update the member",
-                    };
-                    self.toast_error(title, &e.message);
+                log::warn!("[crew] member change refused: {}: {}", e.code, e.message);
+                let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) else {
+                    self.crew_change_refused(&call, hired, &e);
+                    self.flush_queued_about_role();
+                    return;
+                };
+                editor.saving = false;
+                editor.sent = None;
+                let name = editor.name.text.trim().to_owned();
+                editor.error = Some(editor.refusal(&e));
+                if behind {
+                    let next = lasting(&e, "hire", &name).unwrap_or_else(|| "Open Hire someone to try again.".to_owned());
+                    self.toast_error(&format!("{name} couldn't be hired"), &next);
                 }
             }
         }
         self.flush_queued_about_role();
+    }
+
+    /// A change that no form is open for was refused: a toast names who it was about. `hired` is
+    /// the name on a hire whose page was left.
+    fn crew_change_refused(&mut self, call: &Call, hired: Option<String>, refused: &WsError) {
+        let name = |id: &str| {
+            let member = self.crew.members.iter().find(|m| m.id == id);
+            member.map_or_else(|| "Your teammate".to_owned(), |m| m.name.clone())
+        };
+        let next = match (call, &hired) {
+            (Call::Save { .. }, Some(name)) => lasting(refused, "hire", name),
+            (Call::Save { id, .. }, None) => lasting(refused, "change", &name(id)),
+            _ => None,
+        };
+        let title = match call {
+            Call::Pause(true) => PAUSE_REFUSED.to_owned(),
+            Call::Pause(false) => RESUME_REFUSED.to_owned(),
+            Call::Save { id, .. } => match hired {
+                Some(name) => format!("{name} couldn't be hired"),
+                None => format!("{} wasn't changed", name(id)),
+            },
+            Call::LetGo(id) => format!("{} wasn't let go", name(id)),
+            _ => "That didn't work".to_owned(),
+        };
+        self.toast_error(&title, next.as_deref().unwrap_or("Try again."));
     }
 }

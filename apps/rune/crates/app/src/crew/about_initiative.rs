@@ -1,28 +1,30 @@
-//! The Initiative tab (mockup 74): how much the member does alone, what they look at, when, the
-//! limits, the kinds they won't suggest and how the last looks ended.
+//! The Initiative tab (mockup 74): how much a member does alone. One who looks around has the rest
+//! too: what is looked at, when, the limits, the kinds that are never suggested and how the last
+//! looks ended.
 
 use model::crew::CrewMemberView;
 use model::crew_app_source::{AppSource, plain, readable};
+use model::crew_asks::acts_unasked;
 use model::crew_initiative::{CrewLook, HoldReason, Level, LookOutcome, LookRun, MemberInitiative, Status};
 use model::crew_initiative_settings::{
     DAYS, Field, LOOK_EVERY, MAX_LOOKS, MAX_LOOKS_PER_DAY, MIN_LOOKS_PER_DAY, PERCENTS, Setting,
 };
 use model::crew_routine_event::every_words;
-use model::selector as sel;
 use rune::{El, TextEdit, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h, pressed_toggle};
 use ui::overlay::{FieldMenu, Menu, MenuItem};
 use ui::paint::shadows;
-use ui::settings::{Stepper, card, empty_state, stepper};
+use ui::settings::{Stepper, card, stepper};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
-use super::{brain_agent, section, section_meta};
+use super::rows::{blank, button, detail, leads, older, part, says, shell, title};
 use crate::State;
 use crate::crew::about_state::AboutTab;
-use crate::crew::form_rows::{FADE, choices, error, line, note, picker, pressed, under, value};
+use crate::crew::approval_settings::ALWAYS_ASKS;
+use crate::crew::form_rows::{FADE, choices, error, line, picker, pressed, under, value};
 use crate::crew::initiative_settings::{FROM, HoursEdit, Spot, TO, edit_from, edit_to};
 use crate::crew::local_time;
 use crate::crew::routine_parts::{device_zone, held, time};
@@ -31,9 +33,9 @@ const EVERY: &str = "crew-initiative-every";
 const STOP: &str = "crew-initiative-stop";
 const MODEL: &str = "crew-initiative-model";
 const LOOK_MENU: &str = "crew-look-menu";
-const DEFAULT_MODEL: &str = "Same as the agent's default";
 
-pub(in crate::crew) const UNSUPPORTED: &str = "Initiative needs a newer Troupe server";
+/// What always asks, in the few words this page has room for.
+const ASKS_FIRST: &str = "Paying, deleting and writing to many people always asks you first.";
 
 /// What a level's card says under its name.
 fn level_words(level: Level) -> &'static str {
@@ -69,52 +71,48 @@ struct Draw<'a> {
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let x = match (&s.crew_ui.initiative.list.status, s.member_initiative(&m.id)) {
         (Status::Ready, Some(x)) => x,
-        (status, _) => return vec![alone(t, m, vec![not_ready(t, status, phone)])],
+        (status, _) => return vec![alone(s, t, m, phone, vec![not_ready(t, status, phone)])],
     };
     let d = Draw { s, t, m, x: &x, locked: s.ideas_locked(), phone };
-    let mut out = vec![alone(t, m, d.level()), d.looks(layer)];
-    out.extend(crate::crew::own_rules::section(s, t, m, phone));
-    out.extend([d.when(layer), d.limits(layer)]);
-    out.extend(d.muted());
-    out.extend(d.last_looks());
+    let quiet = x.level == Level::Quiet;
+    let mut out = vec![alone(s, t, m, phone, d.level())];
+    // One who looks at nothing has nothing to set.
+    if !quiet {
+        out.push(d.looks(layer));
+    }
+    out.extend(crate::crew::own_rules::section(s, t, m, quiet, phone));
+    if !quiet {
+        out.extend([d.when(layer), d.limits(layer)]);
+        out.extend(d.muted());
+        out.extend(d.last_looks());
+    }
     out
 }
 
-fn alone(t: &Tokens, m: &CrewMemberView, content: Vec<El>) -> El {
+fn alone(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool, content: Vec<El>) -> El {
     let name = &m.name;
-    let asks = format!(
-        "Paying, deleting, messaging more than 10 people at once and using apps {name} wasn't given always ask."
-    );
-    section(t, "crew-initiative", &format!("How much {name} does alone"), &asks, content)
+    // The short words would be untrue of an AI that is known not to ask.
+    let asks = if acts_unasked(s.crew.asks.as_ref(), m) { ALWAYS_ASKS } else { ASKS_FIRST };
+    part(t, phone, "crew-initiative", &format!("How much {name} does alone"), "", asks, content)
 }
 
 /// What stands in for the settings until the host has sent them.
 pub(in crate::crew) fn not_ready(t: &'static Tokens, status: &Status, phone: bool) -> El {
-    let again = Button::new("Try again")
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key("crew-initiative-retry")
-        .min_h(if phone { 44.0 } else { 32.0 })
-        .on_press(|s: &mut State| s.retry_initiative());
+    let again = |label| button(t, "crew-initiative-retry", label, phone, false, State::retry_initiative);
     match status {
-        Status::Unsupported => empty_state(
-            t,
-            "crew-initiative-unsupported",
-            "Compass",
-            UNSUPPORTED,
-            "Update the server this client connects to, then try again.",
-            Some(again),
-        ),
-        Status::Error(why) => {
-            empty_state(t, "crew-initiative-error", "AlertTriangle", "Could not read who looks around", why, Some(again))
+        Status::Unsupported => {
+            let it = "let teammates look around for you";
+            older(t, "crew-initiative-unsupported", &i::COMPASS, it, phone, again("Check again"))
         }
-        Status::Loading | Status::Ready => card(t, "crew-initiative-loading", vec![quiet(t, "Loading…", phone)]),
+        Status::Error(_) => {
+            let title = "Could not read who looks around";
+            let why = "Your computer did not answer.";
+            blank(t, "crew-initiative-error", &i::ALERT_TRIANGLE, title, why, phone, Some(again("Try again")))
+        }
+        Status::Loading | Status::Ready => {
+            card(t, "crew-initiative-loading", vec![says(t, "loading", "Loading…", phone)])
+        }
     }
-}
-
-fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
-    row().w_full().min_h(52.0).px(14.0).py(8.0).items_center().child(note(t, words, phone))
 }
 
 impl Draw<'_> {
@@ -136,15 +134,17 @@ impl Draw<'_> {
         value(self.t, words, self.phone).shrink_by(0.0)
     }
 
-    fn button(&self, key: String, label: &str, press: impl Fn(&mut State) + Clone + 'static) -> El {
-        let out = Button::new(label)
-            .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::Xs)
-            .disabled(self.locked)
-            .build(self.t)
-            .key(key)
-            .min_h(if self.phone { 44.0 } else { 28.0 });
-        pressed(out, self.locked, press)
+    fn button(&self, key: String, label: &str, press: impl Fn(&mut State) + 'static) -> El {
+        button(self.t, key, label, self.phone, self.locked, press)
+    }
+
+    fn part(&self, key: &str, title: &str, meta: &str, note: &str, content: Vec<El>) -> El {
+        part(self.t, self.phone, key, title, meta, note, content)
+    }
+
+    /// The way to give the member an app, where nothing can be looked at without one.
+    fn to_abilities(&self) -> El {
+        self.button("crew-look-abilities".to_owned(), "Open Abilities", |s| s.select_about_tab(AboutTab::Abilities))
     }
 
     fn level(&self) -> Vec<El> {
@@ -159,35 +159,47 @@ impl Draw<'_> {
             .children(cards);
         let mut out: Vec<El> = self.paused().into_iter().collect();
         out.push(group);
+        let says = self.holding().or_else(|| self.in_a_sentence());
         if let Some(why) = self.s.crew_ui.initiative.settings.error(&self.m.id, &Spot::Field(Field::Level)) {
-            out.push(error(self.t, why, self.phone).key("crew-initiative-level-error"));
+            let why = error(self.t, why, self.phone).key("crew-initiative-level-error").shrink().min_w(0.0);
+            let no_app = self.x.level == Level::Quiet && !self.s.member_has_apps(&self.m.id);
+            let line = row().w_full().gap(12.0).items_center().child(why).children(no_app.then(|| self.to_abilities()));
+            out.push(line);
         }
-        out.extend(self.holding());
+        out.extend(says);
         out
+    }
+
+    /// What Quiet comes to. For one who looks around the page says when, further down.
+    fn in_a_sentence(&self) -> Option<El> {
+        let name = &self.m.name;
+        let words = format!("{name} does only what you ask and {name}'s routines.");
+        (self.x.level == Level::Quiet).then(|| detail(self.t, &words, self.phone).key("crew-initiative-sentence"))
     }
 
     fn level_card(&self, level: Level) -> El {
         let c = &self.t.colors;
         let on = self.x.level == level;
         let (name, says) = (level.label(), level_words(level));
-        let (big, small) = if self.phone { (15.0, 13.0) } else { (14.0, 12.0) };
         let out = col()
             .key(format!("crew-initiative-level-{}", name.to_lowercase().replace(' ', "-")))
             .role("radio")
             .label(if says.is_empty() { name.to_owned() } else { format!("{name}. {says}") })
             .checked(on)
-            .min_h(if self.phone { 64.0 } else { 80.0 })
+            .min_h(64.0)
             .px(14.0)
-            .py(12.0)
+            .py(10.0)
             .gap(2.0)
+            .justify_center()
             .radius(10.0)
             .fill(c.card)
             .focus_ring(2.0, 2.0, c.focus_ring)
-            .child(text(name).font(sans(big, 500.0, 20.0)).color(c.foreground))
-            .child(text(says).font(sans(small, 400.0, if self.phone { 18.0 } else { 16.0 })).color(c.muted_foreground).wrap());
+            .child(text(name).font(sans(if self.phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground))
+            .child(detail(self.t, says, self.phone));
         let out = if self.phone { out.w_full() } else { out.w(0.0).grow(1.0).min_w(0.0) };
-        // A border takes no room, so picking a card moves nothing.
-        let out = if on { out.border(1.5, c.foreground) } else { shadows(out, &self.t.shadows.shadow_control) };
+        // The ring is drawn inside the card, so picking one moves nothing.
+        let out = shadows(out, &self.t.shadows.shadow_control);
+        let out = if on { out.border(1.5, c.foreground) } else { out };
         if self.locked || level == Level::Unknown {
             return out.disabled(true).opacity(0.6);
         }
@@ -196,27 +208,38 @@ impl Draw<'_> {
         out.focusable(true).on_press(move |s: &mut State| s.choose_level(&id, level))
     }
 
+    fn is_paused(&self) -> bool {
+        self.m.paused || held(self.s, &self.m.id, crate::ids::now_ms() as i64)
+    }
+
     /// Why nothing is looked at while the member or the crew is paused. The settings still work.
     fn paused(&self) -> Option<El> {
         let name = &self.m.name;
-        let words = if self.m.paused {
-            format!("{name} is paused, and doesn't look around until you resume them.")
-        } else if held(self.s, &self.m.id, crate::ids::now_ms() as i64) {
-            "Your crew is paused. Nobody looks around until you resume it.".to_owned()
-        } else {
+        if self.x.level == Level::Quiet || !self.is_paused() {
             return None;
+        }
+        let words = if self.m.paused {
+            format!("{name} is paused, and looks at nothing until {name} is working again.")
+        } else {
+            "Your crew is paused. Nobody looks around until you resume it.".to_owned()
         };
         let out = text(words).font(sans(if self.phone { 15.0 } else { 12.0 }, 400.0, 18.0)).color(self.t.colors.warning);
         Some(out.key("crew-initiative-paused").role("status").wrap())
     }
 
-    /// Why they don't look now, for another reason than a pause.
+    /// Why nothing is looked at now, for another reason than a pause.
     fn holding(&self) -> Option<El> {
         let now = crate::ids::now_ms() as i64;
         let held = self.x.held(now).filter(|held| self.x.level != Level::Quiet && held.reason != HoldReason::Paused)?;
         let waiting = self.s.crew_ui.initiative.list.waiting(&self.m.id);
         let words = self.x.held_words(held, waiting, |at| local_time::soon(at, now));
-        Some(note(self.t, &words, self.phone).key("crew-initiative-holding").role("status"))
+        let why = detail(self.t, &words, self.phone).key("crew-initiative-holding").role("status");
+        if held.reason != HoldReason::AgentNotSupported {
+            return Some(why);
+        }
+        // Time does not end this one, another AI does.
+        let brain = self.button("crew-initiative-brain".to_owned(), "Pick another AI", |s| s.select_about_tab(AboutTab::Brain));
+        Some(row().w_full().gap(12.0).items_center().child(why.shrink().min_w(0.0)).child(brain))
     }
 
     fn looks(&self, layer: &mut Vec<El>) -> El {
@@ -224,17 +247,15 @@ impl Draw<'_> {
         let looks = &self.x.looks;
         let mut rows: Vec<El> = looks.iter().map(|look| self.look(look)).collect();
         if !self.s.member_has_apps(&self.m.id) && looks.is_empty() {
-            let abilities = self.button("crew-look-abilities".to_owned(), "Open Abilities", |s| s.select_about_tab(AboutTab::Abilities));
-            rows.push(self.line(&format!("Give {name} an app first")).key("crew-look-no-apps").child(abilities));
+            rows.push(self.line(&format!("Give {name} an app first")).key("crew-look-no-apps").child(self.to_abilities()));
         } else if looks.len() < MAX_LOOKS {
             rows.push(self.add());
         } else {
-            rows.push(quiet(self.t, &format!("{MAX_LOOKS} is the most. Remove one to add another."), self.phone).key("crew-look-full"));
+            rows.push(says(self.t, "crew-look-full", &format!("{MAX_LOOKS} is the most. Remove one to add another."), self.phone));
         }
         self.look_menu(layer);
         let count = if looks.is_empty() { String::new() } else { looks.len().to_string() };
-        section_meta(
-            self.t,
+        self.part(
             "crew-initiative-looks",
             &format!("What {name} looks at"),
             &count,
@@ -263,16 +284,16 @@ impl Draw<'_> {
         } else if let Some(at) = look.last_checked_at.filter(|_| look.enabled) {
             parts.push(format!("checked {}", local_time::ended(at, crate::ids::now_ms() as i64)));
         }
-        let (big, small) = if self.phone { (15.0, 13.0) } else { (12.0, 12.0) };
+        let size = if self.phone { 15.0 } else { 12.0 };
         let words = col()
             .key("words")
             .grow(1.0)
             .min_w(0.0)
-            .child(text(app.clone()).font(sans(big, 500.0, 16.0)).color(c.foreground).single_line().truncate_fade_width(FADE))
+            .child(text(app.clone()).font(sans(size, 500.0, if self.phone { 20.0 } else { 16.0 })).color(c.foreground).single_line().truncate_fade_width(FADE))
             .child(
                 text(parts.join(" · "))
                     .key(format!("crew-look-line-{id}"))
-                    .font(sans(small, 400.0, if self.phone { 18.0 } else { 16.0 }))
+                    .font(sans(size, 400.0, if self.phone { 20.0 } else { 16.0 }))
                     .color(if failing { c.destructive } else { c.muted_foreground })
                     .wrap()
                     .max_lines(2),
@@ -302,25 +323,12 @@ impl Draw<'_> {
     }
 
     fn add(&self) -> El {
-        let c = &self.t.colors;
         let words = "Add something to look at";
-        let out = row()
-            .key("crew-look-add")
-            .role("button")
-            .label(words)
-            .w_full()
-            .min_h(if self.phone { 52.0 } else { 46.0 })
-            .px(14.0)
-            .py(8.0)
-            .gap(12.0)
-            .items_center()
-            .focusable(!self.locked)
-            .focus_ring(2.0, -2.0, c.focus_ring)
-            .child(icon(&i::PLUS, 16.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(words).font(sans(if self.phone { 15.0 } else { 12.0 }, 400.0, 16.0)).color(c.foreground).grow(1.0));
-        let out = if self.locked { out.disabled(true).opacity(0.6) } else { out.hover(c.row_hover) };
+        let out = shell("crew-look-add", self.phone)
+            .child(icon(&i::PLUS, 16.0).color(self.t.colors.muted_foreground).a11y_hidden())
+            .child(title(self.t, words, self.phone).grow(1.0).min_w(0.0));
         let id = self.m.id.clone();
-        pressed(out, self.locked, move |s| s.open_look_dialog(&id, None, false))
+        leads(self.t, out, words, self.locked, move |s| s.open_look_dialog(&id, None, false))
     }
 
     fn look_menu(&self, layer: &mut Vec<El>) {
@@ -347,7 +355,7 @@ impl Draw<'_> {
         let hours = picker(
             self.t,
             "crew-initiative-hours",
-            "While open",
+            "Days and hours",
             &self.x.hours.words(),
             edit.is_some(),
             false,
@@ -355,10 +363,11 @@ impl Draw<'_> {
             move |s| s.toggle_hours(&id),
         );
         let mut first = if self.phone {
-            let hours = self.line("While open").child(hours);
-            col().w_full().child(self.line("Every").child(every)).children(self.field_fault(Field::Every)).child(hours)
+            // Beside a longer title the days and hours would be cut.
+            let hours = self.line("On").child(hours);
+            col().w_full().child(self.line("Looks every").child(every)).children(self.field_fault(Field::Every)).child(hours)
         } else {
-            let both = self.line("Every").child(every).child(self.quiet_words("while open")).child(hours);
+            let both = self.line("Looks every").child(every).child(self.quiet_words("on")).child(hours);
             col().w_full().child(both).children(self.field_fault(Field::Every))
         };
         first = first.key("crew-initiative-when-row").children(edit.map(|edit| self.hours(edit)));
@@ -366,19 +375,12 @@ impl Draw<'_> {
         let says = |spot| settings.error(&self.m.id, &spot);
         let times = self.fault(&Spot::Times).filter(|_| says(Spot::Times) != says(Spot::Field(Field::Hours)));
         first = first.children(times).children(self.field_fault(Field::Hours));
-        let size = if self.phone { 15.0 } else { 12.0 };
-        let changed = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .child(text("Only when something changed").font(sans(size, 500.0, 16.0)).color(self.t.colors.foreground))
-            .child(note(self.t, "Nothing new uses no plan.", self.phone));
-        let changed = row().key("crew-initiative-changed").w_full().min_h(46.0).px(14.0).py(8.0).items_center().child(changed);
-        section(
-            self.t,
+        self.part(
             "crew-initiative-when",
             &format!("When {} looks around", self.m.name),
             "",
-            vec![card(self.t, "crew-initiative-when-card", vec![first, changed])],
+            "Only when something changed. When nothing did, it uses none of your AI plan.",
+            vec![card(self.t, "crew-initiative-when-card", vec![first])],
         )
     }
 
@@ -457,7 +459,7 @@ impl Draw<'_> {
             .child(field(FROM, "From", &edit.from, edit_from))
             .child(self.quiet_words("to"))
             .child(field(TO, "To", &edit.to, edit_to))
-            .children(away.map(|zone| note(t, &format!("in {zone}"), self.phone).key("crew-initiative-zone")));
+            .children(away.map(|zone| detail(t, &format!("in {zone}"), self.phone).key("crew-initiative-zone")));
         let mut out = col()
             .key("crew-initiative-hours-open")
             .w_full()
@@ -476,7 +478,55 @@ impl Draw<'_> {
         out
     }
 
+    /// Where looking around stops. Folded into one row that says it, since few change it.
     fn limits(&self, layer: &mut Vec<El>) -> El {
+        let settings = &self.s.crew_ui.initiative.settings;
+        // A change that did not hold is said at its field, so that has to be in view.
+        let wrong = [Field::StopAt, Field::LooksPerDay, Field::Model]
+            .into_iter()
+            .any(|field| settings.error(&self.m.id, &Spot::Field(field)).is_some());
+        let open = settings.limits || wrong;
+        let mut rows = vec![self.limits_fold(open)];
+        if open {
+            rows.extend(self.limit_rows(layer));
+        }
+        self.part(
+            "crew-initiative-limits",
+            "Limits",
+            "",
+            "Looking around stops here, so the rest of the crew keeps going.",
+            vec![card(self.t, "crew-initiative-limits-card", rows)],
+        )
+    }
+
+    fn limits_fold(&self, open: bool) -> El {
+        let c = &self.t.colors;
+        let looks = match self.x.max_looks_per_day {
+            1 => "1 look a day".to_owned(),
+            n => format!("{n} looks a day"),
+        };
+        let words = if self.x.plan_unknown {
+            format!("At most {looks}")
+        } else {
+            format!("At most {looks}, and none once your AI plan is past {}%", self.x.stop_at_percent)
+        };
+        let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
+        shell("crew-initiative-limits-fold", self.phone)
+            // As `line` has it, whose rows it stands over.
+            .px(14.0)
+            .role("button")
+            .label(format!("Limits: {words}"))
+            .expanded(open)
+            .focusable(true)
+            .focus_ring(2.0, -2.0, c.focus_ring)
+            .hover(c.row_hover)
+            .press(c.row_hover)
+            .child(detail(self.t, &words, self.phone).grow(1.0).min_w(0.0))
+            .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
+            .on_press(move |s: &mut State| s.crew_ui.initiative.settings.limits = !open)
+    }
+
+    fn limit_rows(&self, layer: &mut Vec<El>) -> Vec<El> {
         let now = self.x.stop_at_percent;
         let mut offered = PERCENTS.to_vec();
         if !offered.contains(&now) {
@@ -487,21 +537,16 @@ impl Draw<'_> {
         let title = "Stop looking around when a plan is above";
         let stop = self.pick(STOP, "crew-initiative-stop-pick", title, offered, &now, Setting::StopAt, layer);
         let unknown = self.x.plan_unknown.then(|| {
-            let words = "Troupe can't read this plan's use, so only the daily limit counts.";
-            under(note(self.t, words, self.phone).key("crew-initiative-plan-unknown"))
+            let words = "Troupe can't see how much of this plan is used, so only the daily limit counts.";
+            under(detail(self.t, words, self.phone).key("crew-initiative-plan-unknown"))
         });
         let plan = col().w_full().child(self.line(title).child(stop)).children(unknown).children(self.field_fault(Field::StopAt));
         let looks = self.line("At most").child(self.looks_a_day()).child(self.quiet_words("looks a day"));
         let looks = col().w_full().child(looks).children(self.field_fault(Field::LooksPerDay));
-        let model = self.pick(MODEL, "crew-initiative-model-pick", "Look with", self.models(), &self.x.model, Setting::Model, layer);
-        let model = col().w_full().child(self.line("Look with").child(model)).children(self.field_fault(Field::Model));
-        section(
-            self.t,
-            "crew-initiative-limits",
-            "Limits",
-            "Looking around stops here, so the rest of the crew keeps going.",
-            vec![card(self.t, "crew-initiative-limits-card", vec![plan, looks, model])],
-        )
+        let offered = super::brain::models(self.s, self.m, super::brain::USUAL.to_owned(), self.x.model.as_deref());
+        let model = self.pick(MODEL, "crew-initiative-model-pick", "Looks with", offered, &self.x.model, Setting::Model, layer);
+        let model = col().w_full().child(self.line("Looks with").child(model)).children(self.field_fault(Field::Model));
+        vec![plan, looks, model]
     }
 
     fn looks_a_day(&self) -> El {
@@ -525,22 +570,6 @@ impl Draw<'_> {
         })
     }
 
-    /// The agent's own default, then the models it is known to offer.
-    fn models(&self) -> Vec<(Option<String>, String)> {
-        let s = self.s;
-        let agent = brain_agent(self.m);
-        let known = sel::known_catalog(&s.session.chat.acp, &s.session.composer.selector.catalogs, "", agent);
-        let mut out = vec![(None, DEFAULT_MODEL.to_owned())];
-        for model in known.into_iter().flat_map(|catalog| catalog.options) {
-            let name = if model.name.trim().is_empty() { model.value.clone() } else { model.name };
-            out.push((Some(model.value), name));
-        }
-        if !out.iter().any(|(value, _)| *value == self.x.model) {
-            out.extend(self.x.model.clone().map(|model| (Some(model.clone()), model)));
-        }
-        out
-    }
-
     fn muted(&self) -> Option<El> {
         let topics = &self.x.muted_topics;
         if topics.is_empty() {
@@ -555,10 +584,10 @@ impl Draw<'_> {
             let line = self.line(topic).child(allow);
             col().key(format!("crew-initiative-muted-{n}")).w_full().child(line).children(self.fault(&Spot::Topic(topic.clone())))
         });
-        Some(section(
-            self.t,
+        Some(self.part(
             "crew-initiative-muted",
             &format!("Kinds {} won't suggest", self.m.name),
+            "",
             "",
             vec![card(self.t, "crew-initiative-muted-card", rows.collect())],
         ))
@@ -570,8 +599,8 @@ impl Draw<'_> {
             return None;
         }
         let rows = looks.iter().map(|run| self.last_look(run));
-        let list = col().key("crew-initiative-last-list").w_full().children(rows);
-        Some(section(self.t, "crew-initiative-last", "Last looks", "", vec![list]))
+        let list = card(self.t, "crew-initiative-last-list", rows.collect());
+        Some(self.part("crew-initiative-last", "Last looks", "", "", vec![list]))
     }
 
     fn last_look(&self, run: &LookRun) -> El {
@@ -587,13 +616,15 @@ impl Draw<'_> {
         row()
             .key(format!("crew-initiative-last-{}", run.run_id))
             .w_full()
-            .min_h(if self.phone { 44.0 } else { 36.0 })
+            .min_h(if self.phone { 52.0 } else { 44.0 })
+            .px(14.0)
+            .py(4.0)
             .gap(10.0)
             .items_center()
             .child(icon(glyph, 14.0).color(ink).a11y_hidden())
             .child(
                 text(words)
-                    .font(sans(if self.phone { 15.0 } else { 12.0 }, 400.0, 16.0))
+                    .font(sans(if self.phone { 15.0 } else { 12.0 }, 400.0, if self.phone { 20.0 } else { 16.0 }))
                     .color(c.secondary_foreground)
                     .wrap()
                     .grow(1.0)

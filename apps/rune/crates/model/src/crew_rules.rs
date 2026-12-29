@@ -81,6 +81,19 @@ pub fn meta(since: Option<&str>, uses: Option<u64>, last: Option<&str>, device: 
         .join(" · ")
 }
 
+/// What a rule covers and then its [`meta`], on one line: "Covers every command · since 12 Dec".
+#[must_use]
+pub fn line(covers: Option<String>, meta: String) -> String {
+    match covers {
+        Some(covers) if meta.is_empty() => covers,
+        Some(covers) => match meta.strip_prefix("Since ") {
+            Some(rest) => format!("{covers} · since {rest}"),
+            None => format!("{covers} · {meta}"),
+        },
+        None => meta,
+    }
+}
+
 /// The icon (a `components/icons` export) of an always-asks category.
 #[must_use]
 pub fn always_icon(id: &str) -> &'static str {

@@ -193,14 +193,16 @@ with no open issues. It shows up for review in the Automations tab, where the us
 run policy and approves it. This does not approve, enable or run it; you cannot. Refused with \
 the open `issues` while any remain.";
 
-pub const ROUTINE_PROPOSE_DESCRIPTION: &str = "Works only in the chat of a Troupe Crew member. \
-Propose one routine of yours: at each time in `when`, Troupe sends you `message` in this chat. \
+pub const ROUTINE_PROPOSE_DESCRIPTION: &str = "Works only in a chat of a Troupe Crew member. \
+Propose one routine of yours: at each time in `when`, Troupe sends you `message` in your own chat \
+with the user, and you answer there, also when you propose it from a group. \
 Use it when the user wants you to do something on a schedule, or when something new shows up in \
 one of your apps, such as a customer's email. For an app, first call the tool yourself to see \
 what its result looks like, then name the list and the item's id in `when` (kind app_items). \
 Each run then gives you `message` and the new items. The user turns it on; it does not run until \
-then. Returns JSON {routineId, revision, whenLabel, nextRuns}: tell the user what you \
-set up and that it waits for them. In any other chat it is refused with not_a_member_chat.";
+then. Returns JSON {routineId, revision, whenLabel, nextRuns}. It waits for the \
+user right under this answer. Say in your own words what you would do and when, and that it waits \
+there for their yes. Do not list buttons, steps or ids. In any other chat it is refused with not_a_member_chat.";
 
 /// What `automation_propose` tells the agent once the user has been asked.
 #[must_use]

@@ -34,6 +34,8 @@ mod links_tests;
 #[cfg(test)]
 mod links_props_tests;
 #[cfg(test)]
+mod path_links_props_tests;
+#[cfg(test)]
 mod mermaid_tests;
 #[cfg(test)]
 mod rendered_tests;
@@ -178,6 +180,13 @@ pub struct Hooks<S> {
     pub hired: Option<Rc<dyn Fn(f64) -> String>>,
     /// Who answers in the chat, over the first row of each answer. A member's chat sets it.
     pub speaker: Option<Speaker<S>>,
+    /// What stands under each answer once its turn left something. A member's chat sets it.
+    pub noted: Option<Noted<S>>,
+    /// Whose chat this is, when a crew member has it: a turn's work row says their name.
+    pub worker: Option<String>,
+    /// What of the chat stands somewhere else as well, one line for each run. A member's chat sets
+    /// it.
+    pub folds: Option<crate::chat::folds::Folds<S>>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
     /// Cards drawn from `openui` fences. Chat transcripts set it while the setting is on.
@@ -201,14 +210,20 @@ pub struct Hooks<S> {
     pub formulas: bool,
 }
 
-/// Draws who answers: from the host time the answer began, when it is known, and whether this is
-/// the phone shell.
-pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<f64>, bool) -> El>;
+/// Draws who answers: from the id of the message it answers and the host time the answer began,
+/// when they are known, and whether this is the phone shell.
+pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<&str>, Option<f64>, bool) -> El>;
+
+/// Draws what an answer left behind, from the id of the message it answers and whether this is the
+/// phone shell. None when there is nothing.
+pub type Noted<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool) -> Option<El>>;
 
 /// How a chat reply's images resolve and open.
 pub struct ChatMedia<S> {
     /// Opens the image viewer (`ImageLightbox`).
     pub open: crate::chat::attachments::OnImageOpen<S>,
+    /// What a press on a message's picture that could not be read does.
+    pub again: Option<crate::chat::picture::Again<S>>,
     /// The chat's folder: a relative image path reads from it.
     pub cwd: Option<String>,
     /// A subagent's own checkout, while its panel shows: its file links resolve there
@@ -227,6 +242,7 @@ impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
         ChatMedia {
             open: self.open.clone(),
+            again: self.again.clone(),
             cwd: self.cwd.clone(),
             workspace: self.workspace.clone(),
             clips: self.clips.clone(),
@@ -255,6 +271,9 @@ impl<S> Clone for Hooks<S> {
             chips: self.chips.clone(),
             hired: self.hired.clone(),
             speaker: self.speaker.clone(),
+            noted: self.noted.clone(),
+            worker: self.worker.clone(),
+            folds: self.folds.clone(),
             diagrams: self.diagrams.clone(),
             cards: self.cards.clone(),
             mcp_icon: self.mcp_icon.clone(),
@@ -286,6 +305,9 @@ impl<S> Default for Hooks<S> {
             chips: None,
             hired: None,
             speaker: None,
+            noted: None,
+            worker: None,
+            folds: None,
             diagrams: None,
             cards: None,
             mcp_icon: Rc::new(|_| None),
@@ -480,7 +502,9 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     }
     if let Some(mentions) = hooks.mentions.clone() {
         let pill = mentions.pill;
-        md = md.link_pill(move |url| pill(url)).link_pill_key(mentions.key);
+        // A talk of the crew. A long word or link breaks at the edge of its column, and code and
+        // tables keep their lines and scroll sideways.
+        md = md.link_pill(move |url| pill(url)).link_pill_key(mentions.key).wrap_anywhere(true).scroll_wide(true);
     }
     md
 }

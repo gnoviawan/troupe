@@ -185,6 +185,28 @@ impl RoomStore {
         Ok(Limits::read(&self.db.lock(), turn, hop_cap)?.left(turn))
     }
 
+    /// The id of the member that waits for what `turn` answers: who handed over
+    /// the work it is on. `None` when no member does, or was told already, and
+    /// when the request reached its limit: the user is told then.
+    pub fn waits_for(&self, turn: &Turn) -> Result<Option<String>> {
+        let asker = self
+            .db
+            .lock()
+            .query_row(
+                "WITH RECURSIVE up(id) AS (
+                     SELECT ?1
+                     UNION SELECT entry.from_turn_id FROM entry JOIN up ON entry.id = up.id
+                         WHERE entry.cause = 'replies')
+                 SELECT from_member_id FROM entry WHERE id IN (SELECT id FROM up)
+                 AND cause = 'handoff' AND reported_to IS NULL
+                 AND request_id NOT IN (SELECT id FROM request WHERE capped IS NOT NULL)",
+                params![turn.id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(asker.flatten())
+    }
+
     /// The row of the turn `chat_turn` that someone else than the engine
     /// started in the member chat `chat`, when it handed work off.
     pub fn own_turn(&self, chat: &str, chat_turn: &str) -> Result<Option<Turn>> {
@@ -455,7 +477,7 @@ impl RoomStore {
             changed.extend(change_turn(
                 &tx,
                 &id,
-                "can_continue = 0, waiting = NULL,
+                "can_continue = 0, waiting = NULL, waits_for = NULL,
                  finished_at = CASE state WHEN 'queued' THEN ?3 ELSE finished_at END,
                  state = CASE state WHEN 'queued' THEN 'stopped' ELSE state END",
                 "can_continue",
@@ -559,15 +581,15 @@ impl RoomStore {
 
 /// `turn` was claimed: what it tells about is decided, and with it its hop.
 /// A replies turn that has nothing to tell is stopped.
-pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn) -> Result<()> {
+pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<()> {
     let taken = take(tx, turn)?;
     if turn.cause != Cause::Replies {
         return Ok(());
     }
     if taken == 0 {
         tx.execute(
-            "UPDATE entry SET state = 'stopped', finished_at = started_at WHERE id = ?1",
-            params![turn.id],
+            "UPDATE entry SET state = 'stopped', finished_at = ?2 WHERE id = ?1",
+            params![turn.id, now],
         )?;
         return Ok(());
     }
@@ -679,7 +701,7 @@ pub(super) fn give_back(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<(
     }
     if matches!(turn.cause, Cause::Handoff | Cause::Replies) && is_capped(tx, &turn.request_id)? {
         tx.execute(
-            "UPDATE entry SET state = 'stopped', waiting = NULL, finished_at = ?2 WHERE id = ?1",
+            "UPDATE entry SET state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?2 WHERE id = ?1",
             params![turn.id, now],
         )?;
     }
@@ -704,7 +726,7 @@ fn cap(tx: &Transaction<'_>, request: &str, limit: Refused, now: i64) -> Result<
         dropped.extend(change_turn(
             tx,
             &id,
-            "state = 'stopped', waiting = NULL, finished_at = ?3",
+            "state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?3",
             "state = 'queued'",
             &[&now],
         )?);

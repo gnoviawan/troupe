@@ -1,45 +1,55 @@
-//! About this group (mockup 21): its members, how it works, what everyone in it knows, and the
+//! About this group (mockup 21): who is in it, how it works, what everyone in it knows, and the
 //! ways to put it away. A page inside the group's own, so a saved place still opens the group.
 
 use model::crew::CrewMemberView;
-use model::crew_groups::{Change, CrewGroupView, DEFAULT_HOPS, MAX_BRIEF_BYTES, MAX_HOPS, MAX_MEMBERS, MAX_NAME_CHARS, MIN_HOPS};
+use model::crew_groups::{Change, CrewGroupView, MAX_BRIEF_BYTES, MAX_MEMBERS, MAX_NAME_CHARS, MIN_HOPS};
+use model::crew_room_words::name_list;
+use model::crew_rooms::TurnState;
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
 use ui::base::panel_styles::panel_field_state;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, FieldMenu, Menu, MenuItem};
-use ui::settings::{self, Stepper, card};
+use ui::settings::{self, card};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 
-use super::about::{COLUMN, PAD, column_width, section, section_meta};
-use super::group_parts::{ACTS, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, asks_notes, before_acting, setting};
-use super::groups::{ADD, ANSWERS, name_ok};
+use super::form_rows::pressed;
+use super::about::{COLUMN, PAD, column_width, in_place, section, section_meta};
+use super::group_parts::{
+    ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, TOLD, TOLD_NOTE, asks_notes,
+    at_once, before_acting, fold, hop_labels, setting, under_words,
+};
+use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
+use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
 const ROW_MENU: &str = "crew-group-member-menu";
-const HOPS: &str = "Hand-offs before asking you";
-/// The brief's counter shows once the text is this near the cap.
-const NEAR_CAP: usize = MAX_BRIEF_BYTES - 512;
+const ADD_ROW: &str = "crew-group-add-someone";
+/// The brief says how much room is left once a tenth of it is.
+const NEAR_CAP: usize = MAX_BRIEF_BYTES / 10 * 9;
+/// What "Ask me first" can and cannot do, for whoever wants to know.
+const WHY: &str = "Troupe asks each teammate's AI to check with you first. Some AIs can't do that, or only for some of what they do, and \
+                   then Troupe can't hold them back. A helper that a teammate starts may not ask at all.";
 
 /// Words and their line height on a desktop window and on a phone.
 fn font(phone: bool, weight: f32) -> rune::TextStyle {
     if phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) }
 }
 
-pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer: &mut Vec<El>) -> El {
+pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer: &mut Vec<El>) -> Page {
     let c = &t.colors;
     let locked = s.groups_locked();
     let off = locked.is_some() || s.group_deleting(&group.id);
     let width = if phone { 390.0 } else { column_width(s.crew_ui.pane_width.get()) };
-    let sections = settings::page(width, || {
+    let sections = settings::crew_page(width, || {
         vec![
             members(s, t, group, off, phone, layer),
             how_it_works(s, t, group, off, phone, layer),
             brief(s, t, group, off, phone),
-            put_away(s, t, group, off),
+            put_away(s, t, group, off, phone),
         ]
     });
     // The banner already says why a read-only record cannot change.
@@ -55,28 +65,22 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
         .gap(24.0)
         .children(note)
         .children(sections);
-    col()
-        .key("crew-group-about-page")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(top(s, t, group, off, phone))
-        .children(phone.then(|| super::member_view::banner(s, t, true)))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(content)
-                .thin_bar(t),
-        )
+    let content = if phone { content } else { in_place(s, content) };
+    Page::new("crew-group-about-page").bar(top(s, t, group, off, phone)).child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(content)
+            .thin_bar(t),
+    )
 }
 
 fn edit_name(s: &mut State) -> &mut TextEdit {
     let ui = &mut s.crew_ui.groups;
     match &mut ui.name {
-        Some(name) => name,
+        Some(name) => &mut name.edit,
         None => &mut ui.scratch,
     }
 }
@@ -100,11 +104,14 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
                 .min_w(side)
                 .min_h(side)
                 .key("crew-group-about-back")
-                .on_press(|s: &mut State| s.close_group_about()),
+                .on_press(|s: &mut State| s.leave_group_about()),
         );
-    if let Some(edit) = &s.crew_ui.groups.name {
+    if let Some(name) = &s.crew_ui.groups.name {
+        let edit = &name.edit;
+        // The words stay in the field until the host has them.
+        let saving = s.crew_ui.groups.saving_name(&group.id);
         let (enter, save) = (group.id.clone(), group.id.clone());
-        let field = panel_field_state(t, edit, "Name", phone, off)
+        let field = panel_field_state(t, edit, "Name", phone, off || saving)
             .key("crew-group-rename-field")
             .label("Group name")
             .max_len(MAX_NAME_CHARS)
@@ -125,9 +132,9 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
         return bar
             .child(field)
             .child(
-                Button::new("Save")
-                    .size(ButtonSize::Xs)
-                    .disabled(off || !name_ok(&edit.text))
+                Button::new(if saving { "Saving…" } else { "Save" })
+                    .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+                    .disabled(off || saving || !name_ok(&edit.text))
                     .build(t)
                     .key("crew-group-rename-save")
                     .min_h(side)
@@ -136,14 +143,14 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
             .child(
                 Button::new("Cancel")
                     .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
+                    .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                     .build(t)
                     .key("crew-group-rename-cancel")
                     .min_h(side)
                     .on_press(|s: &mut State| s.crew_ui.groups.name = None),
             );
     }
-    let name = group.name.clone();
+    let id = group.id.clone();
     let title = text(format!("About {}", group.name))
         .font(if phone { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) })
         .color(c.foreground)
@@ -161,72 +168,81 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
             .min_w(side)
             .min_h(side)
             .key("crew-group-rename")
-            .on_press(move |s: &mut State| {
-                let mut edit = TextEdit::new(&name);
-                edit.focused = true;
-                s.crew_ui.groups.name = Some(edit);
-            }),
+            .on_press(move |s: &mut State| s.rename_group(&id)),
     );
-    bar.child(el().grow(1.0).h_full().window_drag())
+    let rest = el().grow(1.0).h_full();
+    // In Code this row is not the window's top.
+    bar.child(if s.in_crew() { rest.window_drag() } else { rest })
 }
 
 fn members(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let inside = |m: &&CrewMemberView| group.members.contains(&m.id);
     let find = |id: &String| s.crew.members.iter().find(|m| m.id == *id);
     let mut rows: Vec<El> = group.members.iter().filter_map(find).map(|m| member_row(s, t, group, m, phone)).collect();
-    let others: Vec<&CrewMemberView> = s.crew.members.iter().filter(|m| !inside(m)).collect();
-    let why = if others.is_empty() {
-        Some("Everyone on your crew is in this group.")
-    } else {
-        (group.members.len() >= MAX_MEMBERS).then_some("A group can have 32 members.")
-    };
-    let add = row()
-        .key("crew-group-add-someone")
-        .role("button")
-        .label("Add someone")
-        .w_full()
-        .min_h(52.0)
-        .px(14.0)
-        .gap(12.0)
-        .items_center()
-        .child(icon(&i::PLUS, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text("Add someone").font(font(phone, 400.0)).color(c.secondary_foreground));
-    rows.push(if off || why.is_some() {
-        let add = add.disabled(true).opacity(0.5);
-        if let Some(why) = why { add.help(why) } else { add }
-    } else {
-        add.focusable(true)
-            .focus_ring(2.0, -2.0, c.focus_ring)
-            .hover(c.row_hover)
-            .on_press(|s: &mut State| s.overlays.open(ADD))
-    });
-    if s.overlays.is_open(ADD) && !off {
-        let mut menu =
-            Menu::new(ADD).name("Add someone").open(true).touch(phone).max_height(360.0).on_close(|s: &mut State| s.close(ADD));
-        for m in others {
-            let (group, member) = (group.id.clone(), m.id.clone());
-            let face = super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still);
-            menu = menu.item(MenuItem::new(m.name.clone()).leading(face).on_select(move |s: &mut State| {
-                s.close(ADD);
-                s.change_group(&group, Change::Add(member.clone()));
-            }));
-        }
-        menu.overlay(t, layer, "crew-group-add-someone");
+    // Nothing to press where nobody can be added: the note says why.
+    if can_add(s, group) {
+        let add = row()
+            .key(ADD_ROW)
+            .role("button")
+            .label("Add someone")
+            .w_full()
+            .min_h(52.0)
+            .px(14.0)
+            .gap(12.0)
+            .items_center()
+            .child(icon(&i::PLUS, 14.0).color(c.muted_foreground).a11y_hidden())
+            .child(text("Add someone").font(font(phone, 400.0)).color(c.secondary_foreground));
+        rows.push(if off {
+            add.disabled(true).opacity(0.5)
+        } else {
+            add_menu(s, t, group, phone, ADD_ROW, layer);
+            add.focusable(true)
+                .focus_ring(2.0, -2.0, c.focus_ring)
+                .hover(c.row_hover)
+                .on_press(|s: &mut State| s.overlays.open(ADD))
+        });
     }
     row_menu(s, t, group, off, phone, layer);
-    let note = match group.lead_name(&s.crew.members) {
+    let mut note = match group.lead_name(&s.crew.members) {
         Some(lead) => format!("{lead} leads. Anyone can ask anyone in here."),
         None => "Anyone can ask anyone in here.".to_owned(),
     };
+    if s.crew.members.iter().all(|m| group.members.contains(&m.id)) {
+        note.push_str(" Your whole crew is in it.");
+    } else if group.members.len() >= MAX_MEMBERS {
+        note = format!("{note} {FULL}");
+    }
     section_meta(
         t,
         "crew-group-members",
-        "Members",
+        "Who's in it",
         &group.members.len().to_string(),
         &note,
         vec![card(t, "crew-group-members-card", rows)],
     )
+}
+
+/// Whether there is a teammate to add, and room for them.
+pub(super) fn can_add(s: &State, group: &CrewGroupView) -> bool {
+    group.members.len() < MAX_MEMBERS && s.crew.members.iter().any(|m| !group.members.contains(&m.id))
+}
+
+/// Everyone who is not in the group, under the button keyed `anchor`.
+pub(super) fn add_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, anchor: &str, layer: &mut Vec<El>) {
+    if !s.overlays.is_open(ADD) {
+        return;
+    }
+    let mut menu =
+        Menu::new(ADD).name("Add someone").open(true).touch(phone).max_height(360.0).on_close(|s: &mut State| s.close(ADD));
+    for m in s.crew.members.iter().filter(|m| !group.members.contains(&m.id)) {
+        let (group, member) = (group.id.clone(), m.id.clone());
+        let face = super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still);
+        menu = menu.item(MenuItem::new(m.name.clone()).leading(face).on_select(move |s: &mut State| {
+            s.close(ADD);
+            s.change_group(&group, Change::Add(member.clone()));
+        }));
+    }
+    menu.overlay(t, layer, anchor);
 }
 
 fn member_row(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberView, phone: bool) -> El {
@@ -258,7 +274,7 @@ fn member_row(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemb
         .py(8.0)
         .gap(12.0)
         .items_center()
-        .child(super::member_view::avatar(s, m, 28.0, ui::crew_face::Motion::Still))
+        .child(super::member_view::avatar_on_page(s, m, 28.0, ui::crew_face::Motion::Still))
         .child(words)
         .children(leads)
         .child(
@@ -280,10 +296,10 @@ fn row_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, pho
     let last = group.members.len() < 2;
     let remove = MenuItem::new("Remove from group").destructive().disabled(off || last).on_select(move |s: &mut State| {
         s.crew_ui.groups.menu = None;
-        s.change_group(&left, Change::Remove(leaver.clone()));
+        s.remove_from_group(&left, &leaver);
     });
     Menu::new(ROW_MENU)
-        .name("Member")
+        .name("Teammate")
         .open(true)
         .touch(phone)
         .on_close(|s: &mut State| s.crew_ui.groups.menu = None)
@@ -293,9 +309,9 @@ fn row_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, pho
                 s.change_group(&led, Change::Lead(Some(lead.clone())));
             },
         ))
-        .item(MenuItem::new("Open chat").on_select(move |s: &mut State| s.open_crew_member(&chat)))
+        .item(MenuItem::new("Open chat").on_select(move |s: &mut State| s.open_member_here(&chat)))
         .separator()
-        .item(if last { remove.help("A group keeps at least one member.") } else { remove })
+        .item(if last { remove.help("A group keeps at least one teammate.") } else { remove })
         .overlay(t, layer, &format!("crew-group-more-{id}"));
 }
 
@@ -325,57 +341,99 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
         layer,
         move |s, n| s.change_group(&id, Change::Lead(ids[n].clone())),
     );
-    let hops = group.hop_cap;
-    let stepper = Stepper {
-        key: "crew-group-hops",
-        label: HOPS,
-        value: hops.to_string(),
-        decrement: "Fewer hand-offs",
-        increment: "More hand-offs",
-        at_min: off || hops <= MIN_HOPS,
-        at_max: off || hops >= MAX_HOPS,
-        at_reset: true,
-        reset: None,
-    };
-    let stepper = settings::stepper(t, stepper, |key, step| {
-        let next = if key.ends_with("-inc") { hops + 1 } else { hops - 1 };
-        let id = group.id.clone();
-        step.on_press(move |s: &mut State| s.change_group(&id, Change::Hops(next)))
+    let labels = hop_labels();
+    let options: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let picked = usize::from(group.hop_cap.saturating_sub(MIN_HOPS));
+    let times = options.get(picked).copied().unwrap_or_default();
+    let hops = picker(t, "crew-group-hops-pick", ASK_AFTER, times, s.overlays.is_open(HOPS), off, phone, |s| s.overlays.open(HOPS));
+    let id = group.id.clone();
+    choices(s, t, HOPS, "crew-group-hops-pick", ASK_AFTER, &options, Some(picked), layer, move |s, n| {
+        s.change_group(&id, Change::Hops(MIN_HOPS + n as u8));
     });
     let mut rows = vec![
-        setting(t, "crew-group-answers-row", WHO_ANSWERS, ANSWERS_NOTE, answers, false, phone),
-        setting(t, "crew-group-hops-row", HOPS, &format!("The default is {DEFAULT_HOPS}"), stepper, false, phone),
+        setting(t, "crew-group-answers-row", WHO_ANSWERS, ANSWERS_NOTE, under_words(answers, phone), true, phone),
+        setting(t, "crew-group-hops-row", ASK_AFTER, HOPS_NOTE, under_words(hops, phone), true, phone),
     ];
-    let mut notes = Vec::new();
+    let mut under = Vec::new();
     if s.group_approvals_offered() {
         let id = group.id.clone();
         let acts = before_acting(t, "crew-group-acts", group.just_do_it(), off, phone, move |s, on| {
             s.change_group(&id, Change::JustDoIt(on));
         });
-        rows.push(setting(t, "crew-group-acts-row", ACTS, "A member's own Ask me first setting still counts", acts, true, phone));
-        notes = asks_notes(s, group);
+        rows.push(setting(t, "crew-group-acts-row", ACTS, ACTS_NOTE, acts, true, phone));
+        rows.extend(group.just_do_it().then(|| at_once(t, "crew-group-acts-warning", phone)));
+        let notes = asks_notes(s, group);
+        let warned = !notes.is_empty();
+        // On an older Troupe the one line says it all.
+        let why = !group.just_do_it() && s.crew.asks.as_ref().is_some_and(|asks| asks.holds_groups());
+        under.extend(notes.into_iter().map(|note| asks_line(s, t, note, phone, layer)));
+        if why {
+            let open = s.crew_ui.groups.why;
+            let label = if warned { "Why?" } else { "Does it always ask?" };
+            under.push(
+                fold(t, "crew-group-asks-why", label, open, phone).on_press(|s: &mut State| s.crew_ui.groups.why = !s.crew_ui.groups.why),
+            );
+            under.extend(open.then(|| {
+                text(WHY).key("crew-group-asks-because").font(font(phone, 400.0)).color(c.muted_foreground).wrap()
+            }));
+        }
+    }
+    if let Some(on) = group.told_elsewhere() {
+        let id = group.id.clone();
+        let size = if phone { SwitchSize::Default } else { SwitchSize::Sm };
+        let told = Switch::new(on).size(size).label(TOLD).disabled(off).build(t).key("crew-group-told").shrink_by(0.0);
+        let told = pressed(told, off, move |s| s.change_group(&id, Change::ToldElsewhere(!on)));
+        rows.push(setting(t, "crew-group-told-row", TOLD, TOLD_NOTE, told, false, phone));
     }
     let mut body = vec![card(t, "crew-group-rules-card", rows)];
-    body.extend(notes.into_iter().map(|note| {
-        text(note.words)
-            .key(note.key)
-            .font(font(phone, 400.0))
-            .color(c.muted_foreground)
-            .wrap()
-    }));
+    if !under.is_empty() {
+        body.push(col().key("crew-group-asks").w_full().gap(4.0).items_start().children(under));
+    }
     section(t, "crew-group-rules", "How it works", "", body)
+}
+
+/// One line for whom "Ask me first" does not hold, and the way to what the user can do about it.
+fn asks_line(s: &State, t: &'static Tokens, note: Note, phone: bool, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    let (key, menu) = (note.key(), note.pick_ai());
+    let words = text(note.words).font(font(phone, 400.0)).color(c.muted_foreground).wrap().min_w(0.0);
+    let line = if phone { col().items_start() } else { row().min_h(28.0).gap(8.0).items_center() };
+    let line = line.key(key).w_full();
+    let Some(menu) = menu else { return line.child(words.w_full()) };
+    let anchor = format!("{key}-pick");
+    if s.overlays.is_open(menu) {
+        let close = move |s: &mut State| s.close(menu);
+        let mut names = Menu::new(menu).name("Pick another AI for").open(true).touch(phone).max_height(360.0).on_close(close);
+        for (id, name) in &note.who {
+            let id = id.clone();
+            names = names.item(MenuItem::new(name.clone()).on_select(move |s: &mut State| s.pick_another_ai(&id)));
+        }
+        names.overlay(t, layer, &anchor);
+    }
+    let one = <[_; 1]>::try_from(note.who).ok().map(|[(id, _)]| id);
+    let pick = Button::new("Pick another AI")
+        .variant(ButtonVariant::Ghost)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .build(t)
+        .shrink_by(0.0)
+        .key(anchor)
+        .on_press(move |s: &mut State| match &one {
+            Some(id) => s.pick_another_ai(id),
+            None => s.overlays.open(menu),
+        });
+    if phone { line.child(words.w_full()).child(pick.ml(-16.0)) } else { line.child(words.shrink()).child(pick) }
 }
 
 fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool) -> El {
     let c = &t.colors;
     let note = match group.members.len() {
-        1 => "Each member keeps their own memory too.".to_owned(),
-        n => format!("Shared by all {n}. Each member keeps their own memory too."),
+        1 => "What a teammate remembers alone is kept apart.".to_owned(),
+        n => format!("Shared by all {n}. What a teammate remembers alone is kept apart."),
     };
     let mut body = Vec::new();
     if let Some(brief) = s.crew_ui.groups.brief(&group.id) {
         let saving = s.crew_ui.groups.saving_brief(&group.id);
-        let (typed, sent) = (group.id.clone(), group.id.clone());
+        let (edited, typed, sent) = (group.id.clone(), group.id.clone(), group.id.clone());
         body.push(
             Textarea::new(&brief.edit)
                 .label("What everyone here knows")
@@ -387,7 +445,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
                 .key("crew-group-brief")
                 .w_full()
                 .max_len(MAX_BRIEF_BYTES)
-                .on_edit_menu(|s: &mut State| s.group_brief_edit())
+                .on_edit_menu(move |s: &mut State| s.group_brief_edit(&edited))
                 .on_input_change(move |s: &mut State, _| s.clip_group_brief(&typed))
                 .on_input_key(move |s: &mut State, key, _| {
                     let send = key.key == Key::Enter && (key.mods.ctrl || key.mods.cmd);
@@ -409,13 +467,17 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
                     .wrap(),
             );
         }
-        let bytes = brief.edit.text.len();
-        if bytes >= NEAR_CAP {
+        let used = brief.edit.text.len();
+        if used >= NEAR_CAP {
+            let words = match MAX_BRIEF_BYTES.saturating_sub(used) {
+                0 => "That's all that fits here.".to_owned(),
+                left => format!("About {left} characters left"),
+            };
             body.push(
-                text(format!("{bytes} of {MAX_BRIEF_BYTES} bytes"))
+                text(words)
                     .key("crew-group-brief-count")
                     .font(font(phone, 400.0))
-                    .color(if bytes >= MAX_BRIEF_BYTES { c.warning } else { c.muted_foreground }),
+                    .color(if used >= MAX_BRIEF_BYTES { c.warning } else { c.muted_foreground }),
             );
         }
         if brief.dirty() {
@@ -430,7 +492,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
                     .child(
                         Button::new(if elsewhere { "Use theirs" } else { "Cancel" })
                             .variant(ButtonVariant::Secondary)
-                            .size(ButtonSize::Xs)
+                            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                             .disabled(saving)
                             .build(t)
                             .key("crew-group-brief-cancel")
@@ -439,7 +501,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
                     )
                     .child(
                         Button::new(if saving { "Saving…" } else { "Save" })
-                            .size(ButtonSize::Xs)
+                            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                             .disabled(off || saving)
                             .build(t)
                             .key("crew-group-brief-save")
@@ -453,8 +515,9 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
 }
 
 /// Archive and Delete, under the right-hand column.
-fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool) -> El {
-    let button = |label: &str| Button::new(label).variant(ButtonVariant::Ghost).disabled(off);
+fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool) -> El {
+    let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
+    let button = |label: &str| Button::new(label).variant(ButtonVariant::Ghost).size(size).disabled(off);
     // A ghost button's words line up with the cards above it, not its unseen edge.
     let mut actions = row().key("body").grow(1.0).ml(-16.0).gap(8.0).flex_wrap();
     if s.group_approvals_offered() {
@@ -483,19 +546,37 @@ fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool) -> 
     actions
 }
 
+/// "Mia is" or "Mia and Raka are", for whoever works in the group now. The rail counts them before
+/// the conversation is read.
+fn working_now(s: &State, group: &str) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    let turns = s.crew_ui.rooms.group(group).into_iter().flat_map(|room| room.room.turns());
+    for turn in turns.filter(|turn| turn.state == TurnState::Running) {
+        if !names.contains(&turn.member_name.as_str()) {
+            names.push(&turn.member_name);
+        }
+    }
+    match names.len() {
+        0 => (s.crew_ui.rooms.running(group) > 0).then(|| "Somebody is".to_owned()),
+        1 => Some(format!("{} is", names[0])),
+        2 | 3 => Some(format!("{} are", name_list(&names))),
+        n => Some(format!("{n} teammates are")),
+    }
+}
+
 /// The question Delete asks.
 pub(super) fn delete_dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(group) = s.crew_ui.groups.delete.as_ref().and_then(|id| s.shown_group(id)) else { return };
-    ConfirmDialog::new(
-        "crew-group-delete",
-        format!("Delete {}?", group.name),
-        "Its conversation is deleted. Members keep what they did in their own chats.",
-    )
-    .variant(ConfirmVariant::Danger)
-    .confirm_label("Delete group")
-    .phone(phone)
-    .open(true)
-    .on_cancel(|s: &mut State| s.crew_ui.groups.delete = None)
-    .on_confirm(|s: &mut State| s.delete_group())
-    .build(t, layer);
+    let now = working_now(s, &group.id).map_or_else(String::new, |who| format!("{who} working in it now. "));
+    let words = format!(
+        "{now}Work under way here stops. The conversation and what each teammate did for it are deleted. Their own chats stay."
+    );
+    ConfirmDialog::new("crew-group-delete", format!("Delete {}?", group.name), words)
+        .variant(ConfirmVariant::Danger)
+        .confirm_label("Delete group")
+        .phone(phone)
+        .open(true)
+        .on_cancel(|s: &mut State| s.crew_ui.groups.delete = None)
+        .on_confirm(|s: &mut State| s.delete_group())
+        .build(t, layer);
 }

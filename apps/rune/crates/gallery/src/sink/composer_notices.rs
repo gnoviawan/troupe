@@ -57,11 +57,12 @@ pub fn notice(t: &'static Tokens, name: &str, phone: bool) -> Option<El> {
                 message: if data.is_some() { "Internal error" } else { "The agent closed the connection." }.into(),
                 code,
                 data,
+                raw: None,
                 details_open: open,
                 retry: Some("Retry"),
                 phone,
             },
-            Actions { details: Box::new(|_: &mut State| {}), retry: Box::new(|_: &mut State| {}), dismiss: Box::new(|_: &mut State| {}) },
+            Actions { details: Box::new(|_: &mut State| {}), retry: Box::new(|_: &mut State| {}), dismiss: Box::new(|_: &mut State| {}), fix: None },
         )
     };
     let details = serde_json::json!({ "details": "overloaded_error" });
@@ -117,8 +118,8 @@ fn limit(t: &Tokens, name: &str, phone: bool) -> Option<LimitDock> {
 /// One of [`STRIPS`].
 pub fn strip(t: &'static Tokens, name: &str) -> El {
     match name {
-        "reconcile" => reconcile_notice(t, "r".into(), false, true, false, |_: &mut State| {}),
-        "waiting" => reconcile_notice(t, "r".into(), false, false, false, |_: &mut State| {}),
+        "reconcile" => reconcile_notice(t, "r".into(), false, true, None, false, |_: &mut State| {}),
+        "waiting" => reconcile_notice(t, "r".into(), false, false, None, false, |_: &mut State| {}),
         "browser" => session_strip(t, Strip::Browser, "s", false, false, false, |_: &mut State, _| {}),
         "computer" => session_strip(t, Strip::Comu, "s", false, false, false, |_: &mut State, _| {}),
         "reconnecting" => transport_pill(t, "p".into(), false, false),

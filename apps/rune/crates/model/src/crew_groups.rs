@@ -22,6 +22,7 @@ pub const NEW_GROUP_MEMBERS: usize = 2;
 
 const JUST_DO_IT: &str = "allowAll";
 const ASK_FIRST: &str = "ask";
+const KEEPS_TO_ITSELF: &str = "keepsToItself";
 
 /// Whether an `approvals` of a member or a group is "Ask me first". None when it says neither.
 #[must_use]
@@ -108,9 +109,14 @@ pub enum Change {
     Hops(u8),
     JustDoIt(bool),
     Archived(bool),
+    /// Whether the members may bring up in their own chats what they did here.
+    ToldElsewhere(bool),
     Brief(String),
     Add(String),
     Remove(String),
+    /// Take a [`Change::Remove`] back: the teammate stands where they stood, `at`, and leads
+    /// again if they did and nobody else does by now.
+    PutBack { id: String, at: usize, led: bool },
 }
 
 impl CrewGroupView {
@@ -142,6 +148,13 @@ impl CrewGroupView {
         self.approvals.as_deref() == Some(JUST_DO_IT)
     }
 
+    /// Whether the members may bring up in their own chats what they did here. None from a host
+    /// that does not know the setting.
+    #[must_use]
+    pub fn told_elsewhere(&self) -> Option<bool> {
+        self.rest.get(KEEPS_TO_ITSELF).and_then(Value::as_bool).map(|keeps| !keeps)
+    }
+
     /// Make one edit. What the host would refuse changes nothing: a lead from outside the
     /// group, a group with nobody in it, more members than fit. A lead who leaves leads no more.
     pub fn apply(&mut self, change: &Change) {
@@ -168,6 +181,9 @@ impl CrewGroupView {
                 self.archived = *on;
                 self.rest.remove("archived");
             }
+            Change::ToldElsewhere(on) => {
+                self.rest.insert(KEEPS_TO_ITSELF.to_owned(), Value::Bool(!on));
+            }
             Change::Brief(brief) => {
                 self.brief.clone_from(brief);
                 self.rest.remove("brief");
@@ -176,6 +192,16 @@ impl CrewGroupView {
                 if !self.members.contains(id) && self.members.len() < MAX_MEMBERS {
                     self.members.push(id.clone());
                     self.rest.remove("members");
+                }
+            }
+            Change::PutBack { id, at, led } => {
+                if !self.members.contains(id) && self.members.len() < MAX_MEMBERS {
+                    self.members.insert((*at).min(self.members.len()), id.clone());
+                    self.rest.remove("members");
+                    if *led && self.lead.is_none() {
+                        self.lead = Some(id.clone());
+                        self.rest.remove("lead");
+                    }
                 }
             }
             Change::Remove(id) => {
@@ -196,12 +222,12 @@ impl CrewGroupView {
         lead.into_iter().chain(self.members.iter().map(String::as_str).filter(move |id| Some(*id) != lead))
     }
 
-    /// "4 members · Nina leads".
+    /// "4 teammates · Nina leads".
     #[must_use]
     pub fn summary(&self, members: &[CrewMemberView]) -> String {
         let count = match self.members.len() {
-            1 => "1 member".to_owned(),
-            n => format!("{n} members"),
+            1 => "1 teammate".to_owned(),
+            n => format!("{n} teammates"),
         };
         match self.lead_name(members) {
             Some(lead) => format!("{count} · {lead} leads"),
@@ -244,13 +270,6 @@ pub fn group_id(name: &str, groups: &[CrewGroupView]) -> String {
         })
         .find(|id| !taken(id))
         .expect("a free number")
-}
-
-/// Whether the member's agent never asks, whatever Troupe is set to. False when the crew does
-/// not say so.
-#[must_use]
-pub fn never_asks(member: &CrewMemberView) -> bool {
-    crate::crew_asks::member_asks(member) == crate::crew_asks::Asks::Never
 }
 
 /// What letting a member go does to each group they are in.

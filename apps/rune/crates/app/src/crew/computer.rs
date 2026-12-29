@@ -46,6 +46,9 @@ impl State {
                 Some("You opened another computer first. Check them when you come back to this one."),
             );
         }
+        self.forget_group_undos();
+        self.forget_memory_undos();
+        self.forget_group_not_sent(|_| true);
         self.crew.host = None;
         self.crew_ui = Ui { intro: IntroUi::keep_words(&mut self.crew_ui.intro), ..Ui::default() };
         let run = &mut self.first_run.crew;
@@ -63,10 +66,11 @@ impl State {
             || ui.role.unsaved()
             || !ui.memory.add.text.trim().is_empty()
             || ui.editor.is_some()
-            || ui.routines.dialog.is_some()
-            || !ui.routines.ask.text.trim().is_empty()
+            || ui.code_tabs.hire_waits()
+            || ui.routines.unsaved()
             || ui.groups.unsaved()
             || ui.rooms.unsaved()
+            || self.group_files_wait()
             || !ui.approval.editing.is_empty()
             || run.people.iter().any(|p| p.on && p.hire != Hire::Hired)
     }

@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use super::*;
-use crate::acp::work_turn::WorkTurn;
 use crate::crew::rooms::model::{chat_turn_id, Entry, Target};
 use crate::crew::rooms::store::{RoomStore, DB_FILE_NAME};
 use crate::crew::rooms::{test_install, wakes_for, RoomsEngine, RoomsSink};
@@ -16,6 +15,9 @@ use crate::web::prompt_turn::{
     RunningPrompt, TurnOrigin,
 };
 use crate::web::WsRelaySink;
+
+#[path = "crew_outside_loop_tests.rs"]
+mod crew_outside_loop_tests;
 
 const GROUP: &str = "loop-rooms";
 const MEMBER: &str = "loop-rooms-member";
@@ -215,30 +217,8 @@ impl Room {
         self.next(&agent).await
     }
 
-    /// A sub-agent the member's chat starts now, on a connection of its own.
     async fn helper(&self, name: &str) -> (AgentId, SessionId) {
-        let (acp, chat) = (&self.member.acp, &self.member.chat.0);
-        let agent = spawn(acp, self.member.dir.path()).await;
-        let home = self.member.dir.path().join(name);
-        std::fs::create_dir(&home).expect("home");
-        let origin = ChildOrigin {
-            root_session_id: chat.clone(),
-            parent_session_id: chat.clone(),
-            parent_dispatch_id: None,
-            dispatch_id: format!("termul-subagent:{name}"),
-            depth: 1,
-            auto_approve: true,
-            work: WorkTurn::of_chat(chat),
-        };
-        let context = SessionCreationContext {
-            ephemeral: true,
-            child_origin: Some(origin),
-            ..SessionCreationContext::default()
-        };
-        let home = home.to_string_lossy().into_owned();
-        let created = acp.new_session_with_context(&agent, home, vec![], context);
-        let session = created.await.expect("helper session").session_id;
-        (agent, session)
+        self.member.helper(name).await
     }
 
     async fn helper_acts(&mut self, helper: &(AgentId, SessionId)) -> Request {
@@ -274,6 +254,20 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     assert_eq!(room.acts(lost, host).await, asks(lost));
     let (_, asked) = room.uses("command", "subagent-wake-lost-2", host).await;
     assert!(asked, "a rule for commands does not count");
+    // It leaves a server running. That asks from turn to turn, and the rule
+    // helps.
+    let (_, asked) = room.uses("serves", "subagent-wake-lost-3", host).await;
+    assert!(asked, "the work itself is lost");
+    let ruled = room.uses("command", "own-served-1", user).await;
+    assert_eq!(ruled, acts_alone("own-served-1"));
+    let beside = room.acts("own-served-2", user).await;
+    assert_eq!(beside, asks("own-served-2"));
+    let ends = room.uses("served", "own-served-3", user).await;
+    assert_eq!(ends, asks("own-served-3"));
+    let after = room.acts("own-served-4", user).await;
+    assert_eq!(after, asks("own-served-4"));
+    let later = room.acts("own-served-5", user).await;
+    assert_eq!(later, acts_alone("own-served-5"));
 
     let group = room.group_turn();
     assert_eq!(room.acts(&group, host).await, asks(&group));
@@ -336,9 +330,45 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     let wake = room.acts("subagent-wake-4", host).await;
     assert_eq!(wake, asks(&group));
 
+    // The agent's own sub-agent of the user's turn goes on in the group's. The
+    // chat may have written to it before the host hears of that, so it asks
+    // while that turn runs, and stays the user's.
+    let native = room.uses("native", "own-3", user).await;
+    assert_eq!(native, acts_alone("own-3"));
+    let of_group = room.group_turn();
+    assert_eq!(room.uses("native", &of_group, host).await, asks("own-3"));
+    let native = room.uses("native", "own-4", user).await;
+    assert_eq!(native, acts_alone("own-3"));
+    let of_group = room.group_turn();
+    let told = room.uses("native-told", &of_group, host).await;
+    assert_eq!(told, asks(&of_group));
+    let native = room.uses("native", "own-5", user).await;
+    assert_eq!(native, asks(&of_group));
+    // It ends while the user talks to the member, which may go on with what it
+    // did for the group.
+    let ended = room.uses("native-ends", "own-6", user).await;
+    assert_eq!(ended, asks("own-6"));
+    let theirs = "idea-loop-3-self";
+    assert_eq!(room.uses("native", theirs, host).await, asks(theirs));
+    // The same for an idea, also when the agent goes on after the turn and in
+    // the next one. Then it is over.
+    let running = room.begin("native-late", "own-7", user).await;
+    room.end(running).await;
+    room.go();
+    let agent = room.member.agent.clone();
+    assert_eq!(room.next(&agent).await, asks("own-7"));
+    assert_eq!(room.acts("own-8", user).await, asks("own-8"));
+    assert_eq!(room.acts("own-9", user).await, acts_alone("own-9"));
+    // Who never had such work done hears no question.
+    let brief = room.uses("brief", "own-10", user).await;
+    assert_eq!(brief, acts_alone("own-10"));
+    assert_eq!(room.acts("own-11", user).await, acts_alone("own-11"));
+
     room.set_approvals(SubagentApprovals::AllowAll);
     let open = room.group_turn();
     assert_eq!(room.acts(&open, host).await, acts_alone(&open));
+
+    crew_outside_loop_tests::first_tool_calls_outside_a_group(&mut room).await;
 
     // The user lets the member go while both sub-agents still work.
     room.set_approvals(SubagentApprovals::Ask);
@@ -346,19 +376,8 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
         .let_go(MEMBER)
         .expect("let go");
     assert_eq!(room.helper_acts(&helper).await, asks(&group));
-    let asked = room.member.asked.0.lock().len();
-    let acp = room.member.acp.clone();
-    let started = acp.start_prompt(
-        &own_helper.0,
-        own_helper.1.clone(),
-        said("edit"),
-        None,
-        None,
-    );
-    let started = started.await.expect("helper turn");
-    let ended = tokio::time::timeout(Duration::from_secs(30), acp.wait_prompt(started)).await;
-    assert_eq!(ended.expect("not asked"), Ok(StopReason::EndTurn));
-    assert_eq!(room.member.asked.0.lock().len(), asked);
+    // Nobody's policy is left for it, so its own profile does not count either.
+    assert_eq!(room.helper_acts(&own_helper).await, asks("own-1"));
 
     for agent in [
         &room.member.agent,

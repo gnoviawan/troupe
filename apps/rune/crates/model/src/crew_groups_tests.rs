@@ -141,6 +141,22 @@ fn a_member_is_added_once() {
 }
 
 #[test]
+fn a_member_who_comes_back_stands_and_leads_as_before() {
+    let back = |id: &str, at, led| Change::PutBack { id: id.into(), at, led };
+    let mut g = shop();
+    g.apply(&Change::Remove("nina".into()));
+    assert_eq!(g.lead, None);
+    g.apply(&back("nina", 0, true));
+    assert_eq!(g, shop());
+    g.apply(&back("nina", 2, false));
+    assert_eq!(g, shop(), "nothing to bring back");
+    g.apply(&Change::Remove("nina".into()));
+    g.apply(&Change::Lead(Some("mia".into())));
+    g.apply(&back("nina", 9, true));
+    assert_eq!((g.members.last().map(String::as_str), g.lead.as_deref()), (Some("nina"), Some("mia")), "Mia leads by now");
+}
+
+#[test]
 fn archived_groups_are_kept_apart() {
     let mut old = shop();
     old.id = "month-end".into();
@@ -163,16 +179,10 @@ fn the_lead_comes_first_and_is_named() {
     let mut g = shop();
     g.apply(&Change::Lead(Some("mia".into())));
     assert_eq!(g.lead_first().collect::<Vec<_>>(), ["mia", "nina", "raka"]);
-    assert_eq!(g.summary(&crew()), "3 members · Mia leads");
+    assert_eq!(g.summary(&crew()), "3 teammates · Mia leads");
     g.apply(&Change::Lead(None));
     assert_eq!(g.lead_first().collect::<Vec<_>>(), ["nina", "raka", "mia"]);
-    assert_eq!(g.summary(&crew()), "3 members");
-}
-
-#[test]
-fn only_a_known_bypass_mode_reads_as_never_asking() {
-    let never: Vec<bool> = crew().iter().map(never_asks).collect();
-    assert_eq!(never, [true, false, false]);
+    assert_eq!(g.summary(&crew()), "3 teammates");
 }
 
 #[test]
@@ -194,4 +204,14 @@ fn letting_a_member_go_names_the_groups_they_leave() {
         ]
     );
     assert!(leaving_words(&groups, &crew(), "leo", "Leo").is_empty());
+}
+
+#[test]
+fn a_group_is_told_of_elsewhere_until_it_keeps_to_itself() {
+    assert_eq!(shop().told_elsewhere(), None, "the host does not know the setting");
+    let mut told = group(json!({"id": "g", "keepsToItself": false}));
+    assert_eq!(told.told_elsewhere(), Some(true));
+    told.apply(&Change::ToldElsewhere(false));
+    assert_eq!(told.told_elsewhere(), Some(false));
+    assert_eq!(serde_json::to_value(&told).expect("json")["keepsToItself"], true);
 }

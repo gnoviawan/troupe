@@ -858,6 +858,25 @@ fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
     assert_eq!(retry.delay.as_secs(), 5);
 }
 
+/// Until it goes out, the chat's agent is not closed to make room.
+#[test]
+fn a_wake_is_owed_soon_only_while_the_host_tries_it() {
+    let wake = WakeRegistry::new();
+    assert!(!wake.wakes_soon(CHAT));
+    assert!(wake.enqueue(CHAT, settled_notice()));
+    assert!(!wake.wakes_soon(CHAT), "it waits for the chat's next turn");
+
+    assert!(wake.begin_delivery(CHAT));
+    assert!(wake.wakes_soon(CHAT));
+    wake.abort_starting(CHAT);
+    assert!(!wake.wakes_soon(CHAT));
+
+    let retry = wake.arm_retry(CHAT).expect("the chat was busy");
+    assert!(wake.wakes_soon(CHAT));
+    assert!(wake.disarm_retry(CHAT, retry.id));
+    assert!(!wake.wakes_soon(CHAT));
+}
+
 /// The timer of a refusal still runs when a later try of the wake is stopped.
 #[test]
 fn a_stop_ends_the_retry_that_is_pending() {

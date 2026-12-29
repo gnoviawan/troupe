@@ -269,16 +269,21 @@ fn a_routine_that_was_turned_on_stays_with_its_member() {
 
 #[test]
 fn every_page_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 9] = [
-        (crew::schedule_scene, "crew-schedule-run-r1"),
+    let scenes: [(fn(&mut State), &str); 14] = [
+        (crew::schedule_scene, "crew-schedule-daily-sweep"),
+        (crew::schedule_scene, "crew-schedule-daily-prices"),
         (crew::schedule_scene, "crew-schedule-all-day-emails"),
         (crew::schedule_scene, "crew-schedule-proposal-friday"),
         (crew::schedule_scene, "crew-schedule-switch-chase"),
         (crew::schedule_all_scene, "crew-routine-sweep"),
         (crew::schedule_empty_scene, "crew-schedule-empty"),
+        (crew::schedule_failed_scene, "crew-schedule-do-r1"),
         (crew::activity_scene, "crew-activity-open-ask-raka"),
         (crew::activity_needs_you_scene, "crew-activity-ask-raka"),
-        (crew::activity_failed_scene, "crew-activity-open-r3"),
+        (crew::activity_failed_scene, "crew-activity-do-r3"),
+        (crew::activity_times_scene, "crew-activity-open-e3"),
+        (crew::activity_search_scene, "crew-activity-open-r3"),
+        (crew::activity_no_match_scene, "crew-activity-show-all"),
     ];
     for size in [DESKTOP, PHONE] {
         for (scene, key) in scenes {
@@ -289,8 +294,36 @@ fn every_page_draws_on_a_desktop_and_a_phone() {
     }
 }
 
+/// Under the time it made its row uneven with the ones around it.
 #[test]
-fn a_phone_page_sits_between_the_shells_header_and_its_tab_bar() {
+fn on_a_phone_the_button_of_a_failed_run_stands_under_the_words() {
+    let mut s = State::default();
+    crew::schedule_failed_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let drawn = rt.elements();
+    let name = drawn.iter().find(|e| !e.exiting && e.text.as_deref() == Some("Morning inbox sweep")).expect("its name").rect;
+    let fix = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-schedule-do-r1")).expect("its button").rect;
+    assert!((fix[0] - name[0]).abs() < 0.5, "{fix:?} starts where {name:?} does");
+    assert!(fix[1] >= name[1] + name[3] + 16.0 && fix[3] >= 44.0, "{fix:?} is under both lines of {name:?}");
+}
+
+/// The same for a routine that waits for a yes: its "Check it" stood at the right.
+#[test]
+fn on_a_phone_the_button_of_a_proposal_stands_under_the_words() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let rect = |key: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let (row, look) = (rect("crew-schedule-proposal-friday"), rect("crew-schedule-look-friday"));
+    assert!(look[0] - row[0] < 60.0 && look[1] - row[1] >= 44.0, "{look:?} in {row:?}");
+    assert!(look[1] + look[3] <= row[1] + row[3] + 0.5, "{look:?} in {row:?}");
+}
+
+#[test]
+fn a_phone_page_sits_under_the_shells_header_and_the_banner() {
     let scenes: [(fn(&mut State), &str); 2] = [
         (crew::schedule_scene, "crew-schedule-scroll"),
         (crew::activity_scene, "crew-activity-scroll"),
@@ -308,9 +341,24 @@ fn a_phone_page_sits_between_the_shells_header_and_its_tab_bar() {
                 .unwrap_or_else(|| panic!("{key} is on screen with {page}"))
                 .rect[1]
         };
-        let order = ["crew-phone-header", "crew-record-banner", page, "crew-phone-tabs"].map(top);
+        let order = ["crew-phone-header", "crew-record-banner", page].map(top);
         assert!(order.is_sorted_by(|a, b| a < b), "{page}: {order:?}");
+        let tab = page.starts_with("crew-schedule");
+        assert_eq!(present(&rt, "crew-phone-tabs"), tab, "{page}");
+        assert_eq!(present(&rt, "crew-phone-back"), !tab, "{page}");
     }
+}
+
+#[test]
+fn a_day_reads_on_one_line_with_its_first_row() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let all = runtime_with(s, DESKTOP).elements();
+    let day = all.iter().find(|e| e.key.as_deref() == Some("crew-schedule-day-today")).expect("today");
+    let middle = |e: &rune::ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+    let within = |role: &str| all.iter().filter(|e| e.path.starts_with(&day.path) && e.role == role).map(middle).min_by(f32::total_cmp);
+    let (name, row) = (within("heading").expect("its name"), within("button").expect("its first row"));
+    assert!((name - row).abs() < 0.5, "{name} beside {row}");
 }
 
 #[test]
@@ -319,18 +367,114 @@ fn the_week_says_how_each_row_stands() {
     crew::schedule_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
     for words in [
-        "6 routines · 1 paused · 1 failed yesterday",
+        "7 routines · 1 paused · 1 failed yesterday",
+        "Every day",
+        "Done today",
+        "Stopped by you",
+        "3 times today",
+        "Raka, every 30 minutes",
         "Today",
-        "Done",
-        "You stopped it",
         "6 times so far",
-        "Tomorrow",
-        "Daily",
         "Once",
         "Weekly",
         "1st, 15th",
     ] {
         assert!(says(&rt, words), "{words}");
+    }
+    let sweeps = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Morning inbox sweep")).count();
+    assert_eq!(sweeps, 1, "a daily routine is one row and not one a day");
+    let drawn = rt.elements();
+    let often = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-schedule-daily-prices")).expect("Raka's look");
+    let at = drawn.iter().filter(|e| e.path.starts_with(&often.path)).find_map(|e| e.text.clone());
+    assert_eq!(at.as_deref(), Some("All day"), "the next of its many times would stand out of order");
+}
+
+/// The form makes no such time, but the schedule can hold one.
+#[test]
+fn a_few_set_times_a_day_show_the_next_one() {
+    let (now, hour) = (crate::ids::now_ms() as i64, 3_600_000);
+    let mut few = routine("a");
+    few["when"]["expr"] = json!("0 8,12,16 * * *");
+    few["upcoming"] = json!([now + hour, now + 5 * hour, now + 9 * hour]);
+    let mut s = schedule(&[few]);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": []}));
+    let rt = runtime_with(s, DESKTOP);
+    let row = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-schedule-daily-a"));
+    let label = row.and_then(|e| e.label).expect("a row with a name");
+    assert!(label.starts_with("Every day, next at ") && !says(&rt, "All day"), "{label}");
+}
+
+#[test]
+fn a_failed_daily_routine_says_so_and_can_be_put_right() {
+    let mut s = State::default();
+    crew::schedule_failed_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Failed today") && says(&rt, "4 times today, 1 failed"));
+    let ends = |key: &str| {
+        let drawn = rt.elements();
+        let row = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+        let inside = drawn.iter().filter(|e| e.path.starts_with(&row.path) && e.text.is_some());
+        inside.map(|e| e.rect[0] + e.rect[2]).fold(0.0, f32::max)
+    };
+    let (failed, often) = (ends("crew-schedule-daily-sweep"), ends("crew-schedule-daily-prices"));
+    assert!((failed - often).abs() < 0.5, "the state of a row with a button ends at {failed}, the others at {often}");
+    tap(&mut rt, "crew-schedule-do-r1");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "leo".into() });
+    assert_eq!(rt.state.crew_ui.about_tab, crate::crew::about_state::AboutTab::Abilities);
+}
+
+#[test]
+fn a_phones_row_says_when_under_its_name() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    // A device whose zone is unknown adds the routine's own behind the time.
+    let begins = |words: &str| {
+        rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(words)))
+    };
+    for words in ["Leo, every day at 08:00", "Raka, once at 10:00", "Bima, Mondays at 08:00", "Raka, every 30 minutes"] {
+        assert!(begins(words), "{words}");
+    }
+    assert!(!says(&rt, "Weekly"), "a later day has nothing at the right");
+}
+
+#[test]
+fn an_empty_schedule_offers_sentences_that_fill_the_box() {
+    let mut s = State::default();
+    crew::schedule_empty_scene(&mut s);
+    let mut rt = runtime_with(s, PHONE);
+    assert!(says(&rt, "Your crew can work on a clock.") && !present(&rt, "crew-schedule-view/0"));
+    tap(&mut rt, "crew-schedule-example-1");
+    assert_eq!(rt.state.crew_ui.routines.ask.text, "Every Monday at 09:00, list the invoices that are late");
+}
+
+#[test]
+fn the_foot_of_the_box_picks_who_sets_it_up() {
+    let mut s = State::default();
+    crew::schedule_empty_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Leo sets it up and shows it to you first"));
+    tap_settled(&mut rt, "crew-schedule-ask-member");
+    tap_settled(&mut rt, "crew-schedule-whom-item1");
+    assert!(says(&rt, "Raka sets it up and shows it to you first"));
+}
+
+/// "Use a form" fell to a line of its own at the left, which made the foot look broken.
+#[test]
+fn the_foot_of_a_phones_box_is_one_line() {
+    for width in [390.0, 320.0] {
+        let mut s = State::default();
+        crew::schedule_scene(&mut s);
+        let rt = runtime_with(s, (width, 844.0));
+        let rect = |key: &str| {
+            let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+            found.unwrap_or_else(|| panic!("no {key} at {width}")).rect
+        };
+        let (whom, form, foot) = (rect("crew-schedule-ask-member"), rect("crew-routine-new"), rect("crew-routine-ask-box"));
+        assert!((whom[1] - form[1]).abs() < 0.5 && whom[3] >= 44.0 && form[3] >= 44.0, "{whom:?} beside {form:?} at {width}");
+        assert!(whom[0] + whom[2] <= form[0], "{whom:?} beside {form:?} at {width}");
+        assert!((foot[0] + foot[2] - 8.0 - form[0] - form[2]).abs() < 1.5, "{form:?} at the right of {foot:?} at {width}");
+        assert!(says(&rt, "Leo sets it up"), "at {width}");
     }
 }
 
@@ -342,7 +486,7 @@ fn a_segment_shows_its_rows_and_a_member_theirs() {
     assert!(tab_reads(&rt, "Needs you 1") && tab_reads(&rt, "Failed 2"));
     tap(&mut rt, "crew-activity-filter/2");
     assert!(present(&rt, "crew-activity-auto-leo") && !present(&rt, "crew-activity-ask-raka"));
-    assert!(says(&rt, "Under your rule Replies to customers"));
+    assert!(says(&rt, "Under your rule “Replies to customers”"));
     tap(&mut rt, "crew-activity-filter/3");
     tap_settled(&mut rt, "crew-activity-member");
     tap_settled(&mut rt, "crew-activity-whose-item1");
@@ -360,7 +504,7 @@ fn look_opens_the_chat_and_fix_opens_the_apps() {
     let mut s = State::default();
     crew::activity_failed_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
-    tap(&mut rt, "crew-activity-open-r3");
+    tap(&mut rt, "crew-activity-do-r3");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "leo".into() });
     assert_eq!(rt.state.crew_ui.about_tab, crate::crew::about_state::AboutTab::Abilities);
 }
@@ -376,7 +520,7 @@ fn older(page: CrewPage) -> State {
 #[test]
 fn a_host_without_routines_says_so_and_keeps_what_it_has() {
     let rt = runtime_with(older(CrewPage::Schedule), DESKTOP);
-    assert!(says(&rt, "Schedule needs a newer Troupe server"));
+    assert!(says(&rt, "Your computer has an older Troupe.") && says(&rt, "Check again"));
     assert!(!present(&rt, "crew-routine-ask") && !present(&rt, "crew-schedule-view/0"));
 
     let mut s = older(CrewPage::Activity);
@@ -483,5 +627,5 @@ fn a_row_names_only_a_rule_that_was_there_first() {
     crew::activity_scene(&mut s);
     s.crew_ui.approvals.saved_rules[0].created_at = Some(u64::MAX);
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Without asking") && !says(&rt, "Under your rule Replies to customers"));
+    assert!(says(&rt, "Without asking") && !says(&rt, "Under your rule “Replies to customers”"));
 }

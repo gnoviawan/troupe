@@ -1,13 +1,14 @@
-//! `Crew` frames, answered by the host's group conversations for the member
-//! whose home chat is calling. Logs hold ids and codes, never what is handed
-//! off.
+//! `Crew` and `CrewLookBack` frames, answered by the host's group conversations
+//! for the member whose chat is calling. Logs hold ids and codes, never what is
+//! handed off, looked for or found.
 
 use serde_json::{json, Value};
 
-use crate::acp::host_mcp::crew_tools::HandOffInput;
+use super::HostPlanServer;
+use crate::acp::host_mcp::crew_tools::{HandOffInput, LookBackInput};
 use crate::acp::host_mcp::FrameReply;
 use crate::crew::rooms::model::{HandedOff, RoomError};
-use crate::crew::rooms::HandOffError;
+use crate::crew::rooms::{HandOffError, LookBack, LookBackError};
 
 /// What the asker is told when its hand-off is queued.
 const NOTE: &str =
@@ -22,7 +23,7 @@ pub(super) async fn hand_off(session_id: &str, input: Option<HandOffInput>) -> F
     // SQLite may wait for the disk, and this thread serves every chat.
     let answered = tokio::task::spawn_blocking(move || {
         let is_member =
-            crate::crew::installed().is_some_and(|crew| crew.member_of_chat(&chat).is_some());
+            crate::crew::installed().is_some_and(|crew| crew.member_working_in(&chat).is_some());
         if !is_member {
             return Err(HandOffError::NotAMemberChat);
         }
@@ -48,6 +49,56 @@ pub(super) async fn hand_off(session_id: &str, input: Option<HandOffInput>) -> F
             refusal("internal", "the hand-off stopped")
         }
     }
+}
+
+impl HostPlanServer {
+    /// `crew_look_back` from the chat `session_id`.
+    pub(super) async fn look_back(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        input: Option<LookBackInput>,
+    ) -> FrameReply {
+        let input = input.unwrap_or_default();
+        // An agent may call with the tools of an earlier chat of its own. With
+        // more than one at work nobody can say which of them asks, and the
+        // answer of one is not for the others.
+        let at_work = self.active_turns.routable(agent_id);
+        let is_only_one = at_work.len() == 1 && at_work.contains(session_id);
+        let ask = LookBack {
+            place: input.place,
+            query: input.query,
+            turn: input.turn,
+            before: input.before,
+        };
+        let found = if is_only_one {
+            look_back(session_id, ask).await
+        } else {
+            Err(LookBackError::NoTurn)
+        };
+        match found {
+            Ok(text) => FrameReply::ok_with(Value::String(text)),
+            Err(error) => {
+                let session = crate::logging::redact_session_id(session_id);
+                let code = error.code();
+                log::warn!("[host-mcp] crew_look_back refused for session {session}: {code}");
+                if let LookBackError::Room(RoomError::Store(cause)) = &error {
+                    log::warn!("[host-mcp] the crew's store failed: {cause}");
+                }
+                refusal(code, &error.to_string())
+            }
+        }
+    }
+}
+
+async fn look_back(chat: &str, ask: LookBack) -> Result<String, LookBackError> {
+    let is_member =
+        crate::crew::installed().is_some_and(|crew| crew.member_working_in(chat).is_some());
+    if !is_member {
+        return Err(LookBackError::NotAMemberChat);
+    }
+    let rooms = crate::crew::rooms::installed().ok_or(RoomError::Unavailable)?;
+    rooms.look_back(chat, ask).await
 }
 
 fn reply(handed: &HandedOff) -> FrameReply {

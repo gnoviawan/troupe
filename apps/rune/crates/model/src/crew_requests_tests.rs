@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::crew_request_words::Missing;
 
 fn entry(id: &str, state: &str, created: u64) -> Value {
     json!({
@@ -23,7 +24,7 @@ fn ledger(list: Vec<Value>) -> Value {
 }
 
 #[test]
-fn pending_comes_first_newest_first_then_resolved_by_resolve_time() {
+fn pending_comes_first_oldest_first_then_resolved_by_resolve_time() {
     let mut a = Approvals::default();
     let mut old_answered = entry("r1", "answered", 1);
     old_answered["resolvedAt"] = json!(50);
@@ -31,13 +32,13 @@ fn pending_comes_first_newest_first_then_resolved_by_resolve_time() {
     new_answered["resolvedAt"] = json!(90);
     a.apply(&ledger(vec![
         old_answered,
-        entry("p-old", "pending", 10),
+        entry("a-new", "pending", 20),
         new_answered,
-        entry("p-new", "pending", 20),
+        entry("p-old", "pending", 10),
     ]))
     .unwrap();
     let ids: Vec<&str> = a.requests.iter().map(|r| r.request_id.as_str()).collect();
-    assert_eq!(ids, ["p-new", "p-old", "r2", "r1"]);
+    assert_eq!(ids, ["p-old", "a-new", "r2", "r1"]);
     assert_eq!(a.pending_count(), 2);
 }
 
@@ -50,9 +51,11 @@ fn watch_updates_replace_the_ledger_and_collapse_what_resolved_here() {
     answered["answer"] = json!({"optionId":"once","at":5,"deviceName":"Dina's phone","edited":false});
     let resolved = a.apply(&ledger(vec![answered.clone(), entry("p2", "expired", 2), entry("p3", "pending", 3)])).unwrap();
     assert_eq!(a.pending().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["p3"]);
-    // Answered collapses to a line; expired drops out.
-    assert_eq!(resolved, [Resolved { id: "p1".into(), was_pending: true, auto: false }]);
-    assert_eq!(a.result_line(a.get("p1").unwrap()), "Sent · from Dina's phone");
+    // Both collapse to a line that says what became of them.
+    let gone = |id: &str| Resolved { id: id.into(), was_pending: true, auto: false };
+    assert_eq!(resolved, [gone("p1"), gone("p2")]);
+    assert_eq!(a.get("p2").unwrap().outcome("Leo", None), "No longer waiting");
+    assert_eq!(a.get("p1").unwrap().outcome("Leo", None), "Allowed to send · from Dina's phone");
     // The same ledger again resolves nothing new.
     assert!(a.apply(&ledger(vec![answered, entry("p3", "pending", 3)])).unwrap().is_empty());
     // A rule that allowed something never waited here, and still says so.
@@ -171,17 +174,17 @@ fn the_hosts_always_asks_answer_wins_over_the_guess() {
 }
 
 #[test]
-fn a_draft_fills_the_preview_and_seeds_edit() {
+fn a_draft_is_the_text_and_seeds_edit() {
     let mut v = entry("p", "pending", 1);
     v["draft"] = json!("Halo Pak Budi,\n\nMaaf.\n");
     let r: ApprovalRequest = serde_json::from_value(v.clone()).unwrap();
-    assert_eq!(r.preview_line(), Some(Preview::Text("Halo Pak Budi,\n\nMaaf.".into())));
+    assert_eq!(r.words("Leo", None).text.as_deref(), Some("Halo Pak Budi,\n\nMaaf."));
     assert_eq!(r.edit_seed(), "Halo Pak Budi,\n\nMaaf.\n", "the exact text, last line break too");
 
-    // No draft: the size summary, and Edit opens empty.
+    // No draft: the card says that it can't show it, and Edit opens empty.
     v["draft"] = Value::Null;
     let r: ApprovalRequest = serde_json::from_value(v).unwrap();
-    assert!(matches!(r.preview_line(), Some(Preview::Shape(_))));
+    assert_eq!((r.words("Leo", None).text, r.words("Leo", None).missing), (None, Missing::All));
     assert_eq!(r.edit_seed(), "");
 }
 
@@ -207,8 +210,8 @@ fn a_cut_or_broken_shape_never_shows_its_json() {
         let mut v = entry("p", "pending", 1);
         v["preview"] = json!(raw);
         let r: ApprovalRequest = serde_json::from_value(v).unwrap();
-        let Some(Preview::Shape(words)) = r.preview_line() else { panic!("a shape: {raw}") };
-        assert!(words.starts_with("Contents not shown") && !words.contains(['{', '[', '"']), "{words}");
+        let words = r.words("Leo", None);
+        assert_eq!((words.text, words.missing), (None, Missing::All), "{raw}");
         assert_eq!(r.edit_seed(), "");
     }
 }
@@ -221,7 +224,7 @@ fn an_undelivered_edit_is_a_failure_not_an_edit() {
     a.apply(&ledger(vec![v])).unwrap();
     assert_eq!(
         a.failure(a.get("e").unwrap(), "Mia").as_deref(),
-        Some("Not sent: Mia isn't running. Your version wasn't delivered")
+        Some("Not sent, and Mia didn't get your version. Write to Mia in the chat")
     );
 }
 
@@ -230,16 +233,18 @@ fn result_lines_name_the_outcome_and_device() {
     let mut a = Approvals::default();
     let mut edited = entry("e", "answered", 1);
     edited["answer"] = json!({"optionId":"no","at":2,"edited":true,"followUp":"queued"});
+    let mut delivered = entry("d", "answered", 1);
+    delivered["answer"] = json!({"optionId":"no","at":2,"edited":true,"followUp":"delivered"});
     let mut rejected = entry("x", "answered", 1);
     rejected["answer"] = json!({"optionId":"no","at":2,"edited":false});
     let mut auto = entry("auto", "auto_allowed", 1);
     auto["answer"] = Value::Null;
-    a.apply(&ledger(vec![edited, rejected, auto])).unwrap();
-    assert_eq!(a.result_line(a.get("e").unwrap()), "Edit queued");
-    assert_eq!(a.result_line(a.get("x").unwrap()), "Didn't send");
-    assert_eq!(a.result_line(a.get("auto").unwrap()), "Allowed without asking");
-    a.note_rules(&json!({"rules":[{"id":"r","memberId":"leo","label":"Gmail replies","match":{"mcpServer":"gmail"},"enabled":true}]}));
-    assert_eq!(a.result_line(a.get("auto").unwrap()), "Allowed by rule Gmail replies");
+    a.apply(&ledger(vec![edited, delivered, rejected, auto])).unwrap();
+    let line = |id: &str| a.get(id).unwrap().outcome("Leo", None);
+    assert_eq!(line("e"), "Not sent. Your version goes to Leo next");
+    assert_eq!(line("d"), "Not sent. Your version went to Leo");
+    assert_eq!(line("x"), "Not sent");
+    assert_eq!(line("auto"), "Allowed without asking");
 }
 
 #[test]
@@ -272,7 +277,6 @@ fn the_rule_the_host_names_wins_over_one_that_only_matches() {
     assert_eq!(behind("auto").as_deref(), Some("second"));
     assert_eq!(behind("gone"), None, "another rule did not let it through");
     assert_eq!(behind("old").as_deref(), Some("first"), "an older host names none");
-    assert_eq!(a.result_line(a.get("auto").unwrap()), "Allowed by rule second");
 }
 
 #[test]
@@ -284,19 +288,14 @@ fn unknown_command_is_recognised_in_code_or_message() {
 }
 
 #[test]
-fn preview_shapes_read_as_counts_and_only_a_draft_seeds_edit() {
-    let r: ApprovalRequest = serde_json::from_value(entry("p", "pending", 1)).unwrap();
-    assert_eq!(r.preview_line(), Some(Preview::Shape("Contents not shown · 1 detail, 120 bytes of text".into())));
-    assert_eq!(r.edit_seed(), "", "a shape is not draft text");
+fn a_preview_of_an_older_host_is_text_that_may_be_cut() {
     let mut v = entry("p", "pending", 1);
     v["preview"] = json!("Halo Pak Budi, maaf atas keterlambatannya.");
     let r: ApprovalRequest = serde_json::from_value(v).unwrap();
-    assert_eq!(r.edit_seed(), "", "a preview may be cut, so it never becomes the text to send");
-    assert_eq!(r.preview_line(), Some(Preview::Text("Halo Pak Budi, maaf atas keterlambatannya.".into())));
-    let mut v = entry("p", "pending", 1);
-    v["preview"] = json!(r#"[{"fieldBytes":2,"value":"[text: 120 bytes]"},{"…":"1 more field"}]"#);
-    let r: ApprovalRequest = serde_json::from_value(v).unwrap();
-    assert_eq!(r.preview_line(), Some(Preview::Shape("Contents not shown · 1 detail, 120 bytes of text or more".into())));
+    assert_eq!(r.edit_seed(), "", "so it never becomes the text to send");
+    let words = r.words("Leo", None);
+    assert_eq!(words.text.as_deref(), Some("Halo Pak Budi, maaf atas keterlambatannya."));
+    assert_eq!(words.missing, Missing::Maybe);
 }
 
 #[test]

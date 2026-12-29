@@ -36,7 +36,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 pub struct Bridge {
     config: ChildConfig,
-    /// The agent tool this bridge serves, named in the gateway's logs.
+    /// The agent tool this bridge serves. The gateway names it in its logs and
+    /// decides by it whether an export may write a file.
     tool: Option<String>,
 }
 

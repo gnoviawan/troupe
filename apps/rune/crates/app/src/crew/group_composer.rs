@@ -1,31 +1,40 @@
-//! A group's composer: words and member names, no files, no agent and no modes. Names are pills
-//! picked from the @ menu; who answers without one is under the field.
+//! A group's message box: words, member names and files (`group_files`), and no `/`. Names are
+//! pills picked from the @ menu. The line under the words follows the draft and says who gets it.
 
 use std::collections::BTreeMap;
 
 use model::crew::CrewMemberView;
+use model::crew_box_words as words;
+use model::crew_group_files::MAX_FILES;
 use model::crew_groups::CrewGroupView;
-use model::crew_room_words as words;
-use model::crew_rooms::{self, MAX_MENTIONS};
+use model::crew_places::Seat;
+use model::crew_rooms::{self, MAX_MENTIONS, TurnState};
 use rune::{El, Key, KeyEvent, Mods, col, el, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
 use ui::base::bubble::BUBBLE_TEXT;
+use ui::composer::attach::is_image_mime;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
-use ui::composer::view::{STOP, card_surface, phone_newline};
+use ui::composer::talk::{MessageBox, Strip, message_box};
+use ui::composer::view::{history_hint, phone_newline};
+use ui::composer::guess_mime_type;
 use ui::overlay::FieldMenu;
 use ui::overlay::menu::{MENU_HIGHLIGHT, PANEL_PAD, PANEL_ROW_PX, PANEL_ROW_RADIUS, panel_label};
-use ui::paint::pad;
 use ui::pointer::TOUCH_TARGET;
-use ui::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS, sans};
+use ui::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::group_transcript::{column, portrait};
+use super::group_file_view;
+use super::group_transcript::portrait;
 use super::rooms::GroupRoom;
+use super::take_back::{self, LastMessage};
+use super::talk::COLUMN;
 use crate::State;
+use crate::composer::Host;
 
-const FIELD: &str = "crew-group-field";
+/// How many chats besides their own a teammate works in at once (`who_first` on the host).
+const MOST_AT_ONCE: usize = 2;
 
 /// The @ menu at the caret.
 struct Menu<'a> {
@@ -62,6 +71,10 @@ impl State {
         let room = self.crew_ui.rooms.group_mut(id);
         room.highlight = 0;
         room.error = None;
+        room.note = None;
+        room.end_stale_browse();
+        // The saved draft is not here yet: it does not come back over this one.
+        room.saved.touched |= room.saved.reading || room.saved.unread;
         let at = trigger(&room.draft).map(|t| t.range.start);
         room.dismissed = room.dismissed.filter(|dismissed| at == Some(*dismissed));
     }
@@ -76,6 +89,11 @@ impl State {
             edit.insert(" ");
         });
         self.group_draft_changed(group);
+    }
+
+    pub(super) fn group_menu_open(&self, id: &str) -> bool {
+        let shown = self.shown_group(id).zip(self.crew_ui.rooms.group(id));
+        shown.is_some_and(|(group, room)| menu(self, &group, room).is_some())
     }
 
     /// The @ menu's keys, before the field's own: move, pick, close.
@@ -100,69 +118,122 @@ impl State {
     }
 }
 
+/// Whether these words are the name or the path of one picture and nothing else.
+fn is_picture_name(words: &str) -> bool {
+    let words = words.trim();
+    let name = words.rsplit(['/', '\\']).next().unwrap_or(words);
+    !words.contains('\n') && is_image_mime(guess_mime_type(name))
+}
+
 /// Send, and show the end of the conversation, where the message lands.
 fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
-    if s.send_group_message(id) {
+    if !s.group_send_was_stop(id) && s.send_group_message(id) {
         tx.scroll_to_bottom(ui::chat::scroll_key(&crew_rooms::scope(id)));
     }
 }
 
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
-    let c = &t.colors;
     let (message, mentions) = s.group_message(group);
     let blocked = s.group_send_blocked(group, &message, &mentions);
-    let field = field(s, t, group, room, phone);
-    let end = buttons(s, t, group, room, blocked.as_deref(), phone);
-    // The host's refusal, else what keeps a written message from going. The foot already says who
-    // may answer.
-    let over = blocked.filter(|why| !why.is_empty() && (mentions.len() > MAX_MENTIONS || message.len() > crew_rooms::MAX_TEXT_BYTES));
-    let error = room.error.clone().or(over).map(|why| {
-        text(why)
-            .key("crew-group-send-error")
-            .role("alert")
-            .font(sans(if phone { 14.0 } else { 12.0 }, 400.0, 18.0))
-            .color(c.destructive)
-            .wrap()
-    });
-    let card = if phone {
-        col().gap(4.0).pl(16.0).pr(6.0).py(6.0).children(error).child(
-            row().w_full().gap(8.0).items_end().child(field.grow(1.0).min_w(0.0).my(6.0)).child(end),
-        )
-    } else {
-        col()
-            .child(pad(col().w_full().child(field), [14.0, 16.0, 4.0, 16.0]))
-            .children(error.map(|error| pad(row().w_full(), [4.0, 16.0, 4.0, 16.0]).child(error.grow(1.0).min_w(0.0))))
-            .child(pad(row().w_full(), [4.0, 8.0, 8.0, 8.0]).child(end))
-    };
-    let busy = s.running_group_request(&group.id).is_some();
-    let card = card_surface(t, FIELD.to_owned(), busy, card.key("crew-group-composer-card").w_full());
-    let lead = s.group_lead(group);
-    let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
-    // A phone has no line to spare for what goes without saying.
-    let foot = (!phone || lead.is_none() || paused).then(|| {
-        row()
-            .key("crew-group-foot")
-            .w_full()
-            .min_h(if phone { 36.0 } else { 32.0 })
-            .px(if phone { 2.0 } else { 6.0 })
-            .gap(6.0)
-            .items_center()
-            .children(lead.filter(|_| !paused).map(|m| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)))
-            .child(
-                text(words::foot(lead.map(|m| m.name.as_str()), paused))
-                    .font(if phone { TEXT_TOUCH } else { TEXT_XS })
-                    .color(c.muted_foreground)
-                    .wrap()
-                    .min_w(0.0),
-            )
-    });
-    let stack = col().key("crew-group-composer").w_full().gap(if phone { 4.0 } else { 6.0 }).child(card).children(foot);
+    let host = Host::Group(group.id.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
+    let nothing = room.draft.text.trim().is_empty() && s.group_attachments(&group.id).is_empty();
+    let (files, layer) = group_file_view::staged(s, t, room, &host, phone);
+    let boxed = message_box(
+        t,
+        MessageBox {
+            key: "crew-group-composer".to_owned(),
+            field_key: s.group_field(&group.id),
+            phone,
+            one_row: phone && room.draft.text.is_empty() && !room.has_offer() && files.is_none(),
+            busy: room.last_message() == Some(LastMessage::Stop),
+            files,
+            above: above(t, group, room, phone),
+            field: field(s, t, group, room, phone),
+            start: Some(add(t, group, phone)),
+            end: buttons(s, t, group, room, blocked.as_deref(), nothing, phone),
+            strip: strip(s, group, room, &message, &mentions, blocked),
+        },
+    );
+    let boxed = group_file_view::drop_target(s, t, room, &host, boxed, layer);
     col()
         .w_full()
         .items_center()
-        .px(if phone { 12.0 } else { 24.0 })
+        .px(if phone { 16.0 } else { 24.0 })
         .pb(if phone { 12.0 } else { 18.0 })
-        .child(col().w_full().max_w(column(s)).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(stack))
+        .child(col().w_full().max_w(COLUMN).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(boxed))
+}
+
+/// Which earlier message shows, or else the words that are offered.
+fn above(t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
+    let earlier = room.history_position().map(|at| history_hint(t, "crew-group", at));
+    earlier.or_else(|| room.has_offer().then(|| take_back::offered(t, &group.id, room, phone)))
+}
+
+/// Who gets the draft as it is now, or what keeps it from going.
+fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, mentions: &[String], blocked: Option<String>) -> Strip {
+    let line = |words: String, failed: bool| Strip { key: "crew-group-foot".to_owned(), faces: Vec::new(), words, failed };
+    if let Some(why) = &room.error {
+        return line(why.clone(), true);
+    }
+    if let Some(files) = room.sending_files() {
+        return line(files, false);
+    }
+    let is_refused = blocked.as_deref() == Some(words::ONLY_WORDS);
+    let too_many = s.group_files_for_next(&group.id) > MAX_FILES;
+    let over = is_refused || too_many || mentions.len() > MAX_MENTIONS || message.len() > crew_rooms::MAX_TEXT_BYTES;
+    if let Some(why) = blocked.filter(|_| over) {
+        return line(why, true);
+    }
+    if let Some(note) = room.note {
+        return line(note.to_owned(), false);
+    }
+    if let Some(LastMessage::StopAndEdit(stays)) = room.last_message() {
+        return line(stays, false);
+    }
+    let named: Vec<&CrewMemberView> = mentions.iter().filter_map(|id| s.crew.members.iter().find(|m| m.id == *id)).collect();
+    let lead = s.group_lead(group);
+    let who: Vec<&CrewMemberView> = if named.is_empty() { lead.into_iter().collect() } else { named.clone() };
+    let works = |m: &CrewMemberView| {
+        room.room.turns().any(|turn| turn.state == TurnState::Running && turn.member_id == m.id) || takes_no_more(s, m)
+    };
+    let names = |of: &[&CrewMemberView]| of.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    let busy: Vec<&CrewMemberView> = who.iter().copied().filter(|m| works(m)).collect();
+    let (named, busy) = (names(&named), names(&busy));
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    let busy: Vec<&str> = busy.iter().map(String::as_str).collect();
+    let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
+    Strip {
+        faces: who.iter().take(3).map(|m| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)).collect(),
+        ..line(words::group(&named, lead.map(|m| m.name.as_str()), &busy, paused), false)
+    }
+}
+
+/// Whether the host lets `m` start nothing more in a group now. Their own chat holds that up only
+/// for who does one thing at a time, and so does a chat that waits for the user. On an older host
+/// that is everybody.
+fn takes_no_more(s: &State, m: &CrewMemberView) -> bool {
+    let one = m.one_at_a_time() != Some(false);
+    let works = |seat: &Seat<'_>| {
+        s.chat_turn_busy(seat.chat) && (one || !(seat.is_personal() || s.chat_needs_you(seat.chat, false)))
+    };
+    let its = s.crew.seats().filter(|seat| seat.member.is_some_and(|member| member.id == m.id));
+    its.filter(works).count() >= if one { 1 } else { MOST_AT_ONCE }
+}
+
+/// "+", as in a teammate's box.
+fn add(t: &'static Tokens, group: &CrewGroupView, phone: bool) -> El {
+    let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
+    let id = group.id.clone();
+    Button::icon_only(&i::PLUS, "Add files or photos", ButtonSize::IconSm)
+        .variant(ButtonVariant::Ghost)
+        .side(side)
+        .reach(reach)
+        .glyph(if phone { 20.0 } else { 18.0 })
+        .rest_ink(t.colors.muted_foreground)
+        .build(t)
+        .key("crew-group-add")
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.add_group_files(&id, phone, tx))
 }
 
 fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
@@ -172,25 +243,41 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
     let style = ui::mention_pill(t);
     let placeholder =
         if phone { format!("Message {}", group.name) } else { format!("Message {} · @ to ask someone", group.name) };
-    let (changed, keys, submit) = (group.id.clone(), group.id.clone(), group.id.clone());
+    let id = || group.id.clone();
+    let (edited, changed, keys, submit, pasted) = (id(), id(), id(), id(), id());
     let input = text_input(&room.draft, if phone { TEXT_BASE } else { BUBBLE_TEXT })
-        .key(FIELD)
+        .key(s.group_field(&group.id))
         .label(format!("Message {}", group.name))
         .placeholder(placeholder, c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .pill_style(move |_| style)
         .pill_image(move |id| faces.get(id).cloned())
-        .on_edit_menu(State::group_draft)
+        .on_edit_menu(move |s: &mut State| s.group_draft(&edited))
         .on_input_change(move |s: &mut State, _: &mut rune::Tx| s.group_draft_changed(&changed))
-        .on_input_key(move |s: &mut State, key: &KeyEvent, _: &mut rune::Tx| {
+        .on_input_paste(move |s: &mut State, content: &rune::ClipboardContent, _: &mut rune::Tx| {
+            // A copied table brings a picture of itself along: its words are what is wanted. A copied
+            // picture can bring its file name along, which is not.
+            let words = content.text();
+            let is_picture = content.image().is_some() && (words.trim().is_empty() || is_picture_name(words));
+            let only_file = !content.files().is_empty() || is_picture;
+            if only_file {
+                s.composer_paste(&Host::Group(pasted.clone()), content);
+            }
+            only_file
+        })
+        .on_input_key(move |s: &mut State, key: &KeyEvent, tx: &mut rune::Tx| {
+            // A phone's keyboard has no arrows.
+            if !phone && s.group_history_key(&keys, key, tx) {
+                return true;
+            }
             if s.group_menu_key(&keys, key) {
                 return true;
             }
             if phone && phone_newline(key) {
                 // A soft keyboard has no Shift+Return, so only Send sends.
                 let shifted = KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..key.mods } };
-                s.group_draft().key_in(&shifted, None);
+                s.group_draft(&keys).key_in(&shifted, None);
                 s.group_draft_changed(&keys);
                 return true;
             }
@@ -199,26 +286,34 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
         .on_submit(move |s: &mut State, tx: &mut rune::Tx| send(s, &submit, tx));
     // An empty field keeps its hint on one line.
     let input = if room.draft.text.is_empty() { input.nowrap() } else { input };
-    rune::auto_grow(input, 1, 8).min_h(24.0).max_h(if phone { 120.0 } else { 22.75 * 6.0 })
+    let input = rune::auto_grow(input, 1, 8).min_h(24.0).max_h(if phone { 120.0 } else { 22.75 * 6.0 });
+    // A press anywhere around the words types.
+    let focus = s.group_field(&group.id);
+    row()
+        .key("crew-group-words")
+        .w_full()
+        .cursor(rune::Cursor::Text)
+        .child(col().grow(1.0).min_w(0.0).child(input))
+        .on_press(move |_: &mut State, tx: &mut rune::Tx| tx.focus(focus.clone(), false))
 }
 
-/// Stop while the last message is worked on, and Send. With nothing written, Stop is alone.
-fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, blocked: Option<&str>, phone: bool) -> El {
+/// What can be done with the last message while it waits or is worked on, and Send. With nothing
+/// written, the first is alone. While files go out there is only Stop, for those.
+fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, blocked: Option<&str>, nothing: bool, phone: bool) -> El {
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
-    let running = s.running_group_request(&group.id);
-    let nothing = room.draft.text.trim().is_empty();
-    let stop = running.as_ref().map(|request| {
+    if room.can_stop_sending() {
         let id = group.id.clone();
-        Button::icon_only(&STOP, "Stop what they are doing", ButtonSize::IconSm)
-            .variant(if nothing { ButtonVariant::Composer } else { ButtonVariant::Secondary })
-            .disabled(s.stopping_group_request(request))
+        let stop = Button::icon_only(&ui::composer::view::STOP, model::crew_group_files::STOP, ButtonSize::IconSm)
+            .variant(ButtonVariant::Composer)
             .side(side)
             .reach(reach)
             .glyph(12.0)
             .build(t)
-            .key("crew-group-stop-all")
-            .on_press(move |s: &mut State| s.stop_group_request(&id))
-    });
+            .key("crew-group-stop-files")
+            .on_press(move |s: &mut State| s.stop_group_files(&id));
+        return row().key("crew-group-buttons").gap(8.0).items_center().child(stop);
+    }
+    let stop = room.last_message().map(|does| take_back::button(s, t, &group.id, does, nothing, phone));
     let send_it = (stop.is_none() || !nothing).then(|| {
         let id = group.id.clone();
         let button = Button::icon_only(&i::ARROW_UP, "Send message", ButtonSize::IconSm)
@@ -235,8 +330,7 @@ fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoo
             None => button,
         }
     });
-    let row = row().key("crew-group-buttons").gap(8.0).items_center().justify_end().children(stop).children(send_it);
-    if phone { row } else { row.w_full() }
+    row().key("crew-group-buttons").gap(8.0).items_center().children(stop).children(send_it)
 }
 
 /// The group's members with their jobs, then the rest of the crew, who a mention does not reach.
@@ -272,14 +366,14 @@ fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &Gro
         );
     }
     for (n, m) in menu.inside.iter().enumerate() {
-        let (group, member) = (group.id.clone(), m.id.clone());
+        let (field, group, member) = (s.group_field(&group.id), group.id.clone(), m.id.clone());
         let row = line(m, m.job.clone())
             .label(m.name.clone())
             .a11y_selected(n == at)
             .hover(c.foreground.alpha(MENU_HIGHLIGHT))
             .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 s.pick_group_mention(&group, &member);
-                tx.focus(FIELD, false);
+                tx.focus(field.clone(), false);
             });
         list = list.child(if n == at { row.fill(c.foreground.alpha(MENU_HIGHLIGHT)) } else { row });
     }

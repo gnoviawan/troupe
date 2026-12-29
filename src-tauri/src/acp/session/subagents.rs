@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::acp::work_turn::WorkTurn;
-use crate::crew::rooms::helper_works;
+use crate::acp::work_turn::{WorkTurn, Works};
+use crate::crew::rooms::{at_work_in, helper_works, reported_in, reports_to};
 
 /// Children kept per connection. A long chat can spawn many subagents; past
 /// this bound the oldest ended routes go first.
@@ -32,11 +32,30 @@ pub(crate) struct ChildRoute {
     /// It was done when it was last observed. So when it runs again, it got
     /// more to do. Otherwise the host cannot tell whether it did.
     pub done: bool,
-    /// The chat turn the child works for. A child of another child shares it
-    /// with that one.
-    pub work: WorkTurn,
+    /// The chat turns the child works for. A child of another child shares the
+    /// first one with that one.
+    pub work: Works,
     /// It runs inside the chat's own agent and uses the chat's MCP servers.
     pub in_chat: bool,
+    pub handed: Handed,
+}
+
+/// Who gave a child that was done the work it runs again for. Its agent tells
+/// that apart from its state, and either may come first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Handed {
+    /// Nothing is open.
+    #[default]
+    Settled,
+    /// The child does not run yet. What its sender works for.
+    Early(Works),
+    /// The child runs, and its agent has not named the sender.
+    Unnamed {
+        /// What the child worked for until then.
+        before: Works,
+        /// What else it heard of since.
+        heard: Vec<Works>,
+    },
 }
 
 #[derive(Default)]
@@ -50,12 +69,19 @@ pub(super) struct SubagentRoutes {
     evicted: Option<String>,
     /// What the running children in the chat's own agent work for, for
     /// [`helper_works`].
-    at_work: HashMap<String, Arc<WorkTurn>>,
+    at_work: HashMap<String, Vec<Arc<WorkTurn>>>,
 }
 
 /// The dispatch tool call id for a child session.
 pub(crate) fn dispatch_id_for(child_session_id: &str) -> String {
     format!("termul-subagent:{child_session_id}")
+}
+
+/// The sub-agent of `route` told its chat something, which may go on with it.
+fn tell_chat(route: &ChildRoute) {
+    for turn in route.work.all().filter_map(WorkTurn::get) {
+        reports_to(&route.root_session_id, &turn);
+    }
 }
 
 impl SubagentRoutes {
@@ -82,8 +108,9 @@ impl SubagentRoutes {
             parent_dispatch_id: origin.parent_dispatch_id.clone(),
             ended: false,
             done: false,
-            work: origin.work.clone(),
+            work: origin.work.clone().into(),
             in_chat: false,
+            handed: Handed::Settled,
         };
         self.evict_if_full();
         self.children.insert(child.to_string(), route.clone());
@@ -116,7 +143,7 @@ impl SubagentRoutes {
                 parent_route.work.clone(),
                 parent_route.in_chat,
             ),
-            None => (parent.to_string(), None, WorkTurn::of_chat(parent), true),
+            None => (parent.to_string(), None, Works::of_chat(parent), true),
         };
         let route = ChildRoute {
             root_session_id,
@@ -127,6 +154,7 @@ impl SubagentRoutes {
             done: false,
             work,
             in_chat,
+            handed: Handed::Settled,
         };
         self.evict_if_full();
         self.note_at_work(child, &route);
@@ -139,7 +167,12 @@ impl SubagentRoutes {
     /// reaches the right chat. Returns the route when the child was known and
     /// running; a repeated end report changes nothing.
     pub(super) fn mark_ended(&mut self, child: &str) -> Option<ChildRoute> {
-        self.children.get_mut(child)?.done = true;
+        let route = self.children.get_mut(child)?;
+        let was_lost = route.ended && !route.done;
+        route.done = true;
+        if was_lost {
+            self.tell_end(child);
+        }
         self.mark_lost(child)
     }
 
@@ -148,15 +181,35 @@ impl SubagentRoutes {
     pub(super) fn mark_lost(&mut self, child: &str) -> Option<ChildRoute> {
         let route = self.children.get_mut(child).filter(|route| !route.ended)?;
         route.ended = true;
+        let route = route.clone();
         self.at_work.remove(child);
-        Some(route.clone())
+        self.tell_end(child);
+        Some(route)
+    }
+
+    /// The agent tells whoever started `child` that it is done, or may do so
+    /// when the host lost sight of it.
+    fn tell_end(&mut self, child: &str) {
+        let Some(route) = self.children.get(child).filter(|route| route.in_chat) else {
+            return;
+        };
+        let parent = route.parent_session_id.clone();
+        let runs = self.children.get(&parent).is_some_and(|to| !to.ended);
+        if runs {
+            self.hears_from(&parent, child, false);
+        } else {
+            tell_chat(route);
+        }
     }
 
     fn note_at_work(&mut self, child: &str, route: &ChildRoute) {
         if route.in_chat {
-            let work = Arc::new(route.work.clone());
-            helper_works(&route.root_session_id, &work);
-            self.at_work.insert(child.to_string(), work);
+            let works = route.work.all().map(|work| Arc::new(work.clone()));
+            let works: Vec<_> = works.collect();
+            for work in &works {
+                helper_works(&route.root_session_id, work);
+            }
+            self.at_work.insert(child.to_string(), works);
         }
     }
 
@@ -164,24 +217,132 @@ impl SubagentRoutes {
     /// child). Returns the route when the child was known and had ended.
     pub(super) fn mark_running(&mut self, child: &str) -> Option<ChildRoute> {
         let route = self.children.get(child).filter(|route| route.ended)?;
-        let work = self.work_again(route);
+        let (work, handed) = match &route.handed {
+            Handed::Early(given) => (route.work.then(given), Handed::Settled),
+            _ if route.done && route.in_chat => {
+                let before = route.work.clone();
+                let heard = Vec::new();
+                (self.work_again(route), Handed::Unnamed { before, heard })
+            }
+            _ => (self.work_again(route), Handed::Settled),
+        };
         let route = self.children.get_mut(child)?;
         route.ended = false;
         route.done = false;
         route.work = work;
+        route.handed = handed;
         let route = route.clone();
         self.note_at_work(child, &route);
         Some(route)
     }
 
-    /// What the child of `route` works for once it runs again.
+    /// `sender`, the chat or another sub-agent inside its agent, wrote to the
+    /// session `to`. Answers whether the host knows that one.
+    ///
+    /// A sub-agent that still runs may do the work of both. When it was done
+    /// and `gives` says that it runs again for this message, the host knows
+    /// whose work it does and guesses no longer. The chat may go on with what a
+    /// sub-agent tells it. The work of `sender` stays as it is.
+    pub(super) fn hears_from(&mut self, to: &str, sender: &str, gives: bool) -> bool {
+        let from = self.children.get(sender).filter(|from| from.in_chat);
+        if let Some(from) = from.filter(|from| from.root_session_id == to) {
+            tell_chat(from);
+            return true;
+        }
+        let Some(route) = self.children.get(to).filter(|route| route.in_chat) else {
+            return false;
+        };
+        let root = &route.root_session_id;
+        let (given, reports) = if sender == root {
+            (Works::of_chat(root), false)
+        } else {
+            let Some(from) = from.filter(|from| from.root_session_id == *root) else {
+                return true;
+            };
+            (from.work.clone(), from.parent_session_id == to)
+        };
+        // One that reports to the sub-agent that started it gives it no work.
+        let gives = gives && !reports;
+        let mut work = route.work.clone();
+        let mut handed = route.handed.clone();
+        match &mut handed {
+            Handed::Unnamed { before, heard } if gives && !route.ended => {
+                work = before.then(&given);
+                for other in heard.iter() {
+                    work.add_all(other);
+                }
+                handed = Handed::Settled;
+            }
+            Handed::Early(other) if gives => other.add_all(&given),
+            _ if gives && route.ended && route.done => handed = Handed::Early(given),
+            Handed::Unnamed { heard, .. } => {
+                work.add_all(&given);
+                heard.push(given);
+            }
+            _ => work.add_all(&given),
+        }
+        let is_new = work != route.work;
+        let Some(route) = self.children.get_mut(to) else {
+            return true;
+        };
+        route.work = work;
+        route.handed = handed;
+        if is_new && !route.ended {
+            let route = route.clone();
+            self.note_at_work(to, &route);
+        }
+        true
+    }
+
+    /// `sender` wrote to somebody inside the chat's agent, and the host cannot
+    /// tell to whom: it may be the chat or any sub-agent that is not known to
+    /// be done.
+    pub(super) fn one_hears_from(&mut self, sender: &str) {
+        let root = self.root_of(sender).to_string();
+        let others = self.children.iter().filter(|(child, route)| {
+            !route.done && route.root_session_id == root && *child != sender
+        });
+        let mut others: Vec<String> = others.map(|(child, _)| child.clone()).collect();
+        others.push(root);
+        for other in others {
+            self.hears_from(&other, sender, false);
+        }
+    }
+
+    /// The turns beside its own that a request of `session` may be for.
+    /// Whoever works in the same agent may have given a native sub-agent more
+    /// to do, and its request can come before the message that says so.
+    /// `goes_on` says that the chat works outside a turn. The chat itself may
+    /// go on with what a sub-agent reported to it. A sub-agent on an agent of
+    /// its own has nobody beside it.
+    pub(super) fn works_beside(
+        &self,
+        session: &str,
+        goes_on: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let Some(route) = self.children.get(session) else {
+            return reported_in(session);
+        };
+        if !route.in_chat {
+            return Vec::new();
+        }
+        let root = &route.root_session_id;
+        let mut turns = at_work_in(root);
+        turns.extend(route.work.all().filter_map(WorkTurn::get));
+        if goes_on(root) {
+            turns.extend(WorkTurn::of_chat(root).get());
+        }
+        turns
+    }
+
+    /// What the child of `route` works for once it runs again and the host has
+    /// not heard who gave it the work.
     ///
     /// Inside the chat's own agent the chat can give work to every sub-agent,
-    /// also to one that another sub-agent started, and the host does not see
-    /// who did. Then the stricter work counts: a question too many is better
-    /// than one too few. A sub-agent of a `subagent_start` run is out of the
-    /// chat's reach.
-    fn work_again(&self, route: &ChildRoute) -> WorkTurn {
+    /// also to one that another sub-agent started. Then the stricter work
+    /// counts: a question too many is better than one too few. A sub-agent of a
+    /// `subagent_start` run is out of the chat's reach.
+    fn work_again(&self, route: &ChildRoute) -> Works {
         let own = &route.work;
         let is_nested = route.parent_session_id != route.root_session_id;
         let parent = self.children.get(&route.parent_session_id);
@@ -190,14 +351,17 @@ impl SubagentRoutes {
             let given = parent.filter(|_| route.done);
             return given.map_or_else(|| own.clone(), |given| own.then(given));
         }
-        let chat = WorkTurn::of_chat(&route.root_session_id);
+        let chat = Works::of_chat(&route.root_session_id);
         if !route.done {
             // It may still do what it did, or have got more unseen.
-            let seen = parent.map_or(own, |parent| own.stricter(parent));
-            return seen.stricter(&chat).clone();
+            let mut seen = own.clone();
+            for other in parent.into_iter().chain([&chat]) {
+                seen.add_all(other);
+            }
+            return seen;
         }
         if is_nested {
-            own.then(parent.unwrap_or(own).or_of(&chat))
+            own.then(&parent.unwrap_or(own).or_of(&chat))
         } else {
             own.then(&chat)
         }
@@ -359,6 +523,31 @@ impl super::DriverState {
         self.subagents.mark_running(child)
     }
 
+    /// The chat or the native subagent session `sender` wrote to `to` (see
+    /// [`SubagentRoutes::hears_from`]).
+    pub(crate) fn subagent_message(&mut self, to: &str, sender: &str, gives: bool) -> bool {
+        self.subagents.hears_from(to, sender, gives)
+    }
+
+    /// The same for one that the host cannot tell for whom it was.
+    pub(crate) fn subagent_message_to_someone(&mut self, sender: &str) {
+        self.subagents.one_hears_from(sender);
+    }
+
+    /// See [`SubagentRoutes::works_beside`]. The chat, and a sub-agent it may
+    /// have told, can also go on with what a background command brings.
+    pub(crate) fn works_beside(&self, session_id: &str) -> Vec<String> {
+        let mut turns = self
+            .subagents
+            .works_beside(session_id, |chat| self.unprompted.is_working(chat));
+        let route = self.subagents.route(session_id);
+        if route.is_none_or(|route| route.in_chat) {
+            let chat = self.subagents.root_of(session_id);
+            turns.extend(self.background_commands.works_of(chat));
+        }
+        turns
+    }
+
     /// The subagent records of every chat on this connection.
     pub(crate) fn subagent_records(&mut self) -> &mut crate::acp::subagents::SubagentRecords {
         &mut self.subagent_records
@@ -371,7 +560,7 @@ impl super::DriverState {
 
     /// The chat turn the subagent `session_id` works for, `None` for a chat.
     pub(crate) fn subagent_work(&self, session_id: &str) -> Option<String> {
-        self.subagents.route(session_id)?.work.get()
+        self.subagents.route(session_id)?.work.first().get()
     }
 
     /// The chat session that owns `session_id`: the root of a native

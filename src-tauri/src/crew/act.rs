@@ -5,10 +5,11 @@
 //! the approvals that nobody asked for the work. Logs carry ids and reasons,
 //! never what an idea says.
 
-use super::initiative::{hire, home_chat, send_idea, IdeaHost};
+use super::initiative::{hire, send_idea, IdeaHost};
 use super::model::CrewState;
+use super::place::Place;
 use super::post::{is_paused, StartError};
-use super::rooms;
+use super::rooms::{self, Taken};
 use crate::automation::engine::LookRule;
 use crate::automation::initiative::{Hire, Idea, KeptIdea, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, RunningPrompt, TurnOrigin};
@@ -36,7 +37,8 @@ pub(super) fn rules(crew: &CrewState, whose: &Hire) -> Vec<LookRule> {
 }
 
 /// Has `whose` start the first of `ideas` that its rules cover. An idea the
-/// chat cannot take now stays a suggestion: nothing tries it again. Answers
+/// chat cannot take now stays a suggestion: nothing tries it again. So does one
+/// that would take the last place from what a person asks for. Answers
 /// once the member's agent has the turn.
 pub(super) async fn start_one(host: IdeaHost, whose: Hire, ideas: Vec<KeptIdea>) {
     let crew = host.crew.state();
@@ -52,24 +54,34 @@ pub(super) async fn start_one(host: IdeaHost, whose: Hire, ideas: Vec<KeptIdea>)
         return;
     };
     let id = &idea.id;
-    let moves = home_chat(&crew, &whose).is_some_and(|chat| host.acp.is_host_moving(&chat));
+    let member = crew.member(whose.member.as_str());
+    let chat = member.and_then(|member| crew.chat_in(member, &Place::Initiative));
+    let moves = chat.is_some_and(|chat| host.acp.is_host_moving(chat));
     if moves || is_paused(&crew, whose.member.as_str()) {
         log::info!("[crew-act] idea {id} stays a suggestion: the member is held");
         return;
     }
+    // Before the claim: an idea that finds no place stays what it was.
+    let Ok(taken) = rooms::place_for(&whose.member, &Place::Initiative) else {
+        log::info!("[crew-act] idea {id} stays a suggestion: others are at work");
+        return;
+    };
     match host.service.claim_act(id) {
-        Ok(Some(claimed)) => begin(host, claimed).await,
+        Ok(Some(claimed)) => begin(host, claimed, taken).await,
         Ok(None) => log::info!("[crew-act] idea {id} stays a suggestion: not allowed now"),
         Err(error) => log::warn!("[crew-act] idea {id} not claimed: {error:?}"),
     }
 }
 
-/// Goes on when the caller stops waiting.
-async fn begin(host: IdeaHost, idea: Idea) {
+/// Goes on when the caller stops waiting. Holds the place `taken` until the
+/// member's chat has the turn.
+async fn begin(host: IdeaHost, idea: Idea, taken: Option<Taken>) {
     let (service, id) = (host.service.clone(), idea.id.clone());
     let started = tokio::spawn(async move {
         let (whose, turn) = (idea.hire.clone(), idea.turn_id());
-        match send_idea(&host, idea, TurnOrigin::Host).await {
+        let sent = send_idea(&host, idea, TurnOrigin::Host).await;
+        drop(taken);
+        match sent {
             Ok((chat, Some(running))) => {
                 tokio::spawn(follow(host, whose, chat, turn, running));
             }
@@ -79,7 +91,7 @@ async fn begin(host: IdeaHost, idea: Idea) {
             Err(error) => {
                 let why = match error {
                     StartError::Unavailable(reason) => reason,
-                    StartError::Busy => "busy",
+                    StartError::Busy | StartError::KeepsApp | StartError::NoRoom => "busy",
                     StartError::Paused => "paused",
                     StartError::CannotAsk(_) => "cannot_ask_first",
                     StartError::MemberGone | StartError::Cancelled => "gone",
@@ -100,7 +112,7 @@ async fn begin(host: IdeaHost, idea: Idea) {
 /// stopped it or refused what it asked. The host may cut the turn off and go
 /// on with it on another account; that is no end.
 async fn follow(host: IdeaHost, whose: Hire, chat: String, turn: String, running: RunningPrompt) {
-    let stopped = rooms::was_stopped(&chat, &turn);
+    let stopped = rooms::own_work_in(&chat, &turn);
     if complete_prompt_turn(&host.acp, running).await.is_err() {
         log::warn!("[crew-act] a turn of {} failed", whose.member);
     }

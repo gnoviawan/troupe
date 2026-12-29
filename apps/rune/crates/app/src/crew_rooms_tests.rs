@@ -18,7 +18,7 @@ const PHONE: (f32, f32) = (390.0, 844.0);
 const SEND: &str = "crew_group_send";
 const STEPS: &str = "crew_turn_steps";
 
-fn scene(scene: fn(&mut State)) -> State {
+pub(crate) fn scene(scene: fn(&mut State)) -> State {
     let mut s = State::default();
     scene(&mut s);
     s.session.sync.sent.clear();
@@ -42,12 +42,12 @@ fn crew_frame(s: &State) -> Output {
     Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state }
 }
 
-fn room_delta(entries: &Value) -> Output {
+pub(crate) fn room_delta(entries: &Value) -> Output {
     let delta = json!({"groupId": "shop-team", "entries": entries});
     Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta }
 }
 
-fn turn(id: &str, rev: i64, fields: &Value) -> Value {
+pub(crate) fn turn(id: &str, rev: i64, fields: &Value) -> Value {
     let mut turn = json!({
         "kind": "turn", "id": id, "seq": rev, "rev": rev, "requestId": "m1", "memberId": "raka", "memberName": "Raka",
         "cause": "message", "state": "running", "chatId": "crew-raka", "chatTurnId": format!("crew-{id}"),
@@ -59,7 +59,7 @@ fn turn(id: &str, rev: i64, fields: &Value) -> Value {
     turn
 }
 
-fn draft(s: &State) -> &str {
+pub(crate) fn draft(s: &State) -> &str {
     &s.crew_ui.rooms.group("shop-team").expect("the group's room").draft.text
 }
 
@@ -71,21 +71,43 @@ fn count(rt: &Runtime<State>, key: &str) -> usize {
     rt.elements().iter().filter(|e| e.key.as_deref() == Some(key) && !e.exiting).count()
 }
 
-fn says(rt: &Runtime<State>, words: &str) -> bool {
+pub(crate) fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
 }
 
-fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no element keyed {key}")).rect
 }
 
-fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+pub(crate) fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
     rt.update_if(|s, _| {
         change(s);
         true
     });
     rt.settle_all();
     rt.frame(0.1);
+}
+
+/// Time for what moves to land. `settle_all` would also take a talk that is read further up back to
+/// its end.
+pub(crate) fn rest(rt: &mut Runtime<State>) {
+    for _ in 0..30 {
+        rt.frame(0.1);
+    }
+}
+
+/// [`update`] for a talk that is read further up, or that has to follow its end by itself.
+pub(crate) fn update_in_place(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update_if(|s, _| {
+        change(s);
+        true
+    });
+    rest(rt);
+}
+
+/// Whether the talk of the group is at its end.
+pub(crate) fn at_end(rt: &Runtime<State>) -> bool {
+    rt.scroll_at_bottom(&ui::chat::scroll_key(&model::crew_rooms::scope("shop-team"))).expect("a talk that scrolls")
 }
 
 fn press(rt: &mut Runtime<State>, key: Key) {
@@ -160,7 +182,7 @@ fn an_older_host_says_what_is_missing_and_keeps_the_crew() {
     s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "group:shop-team".into(), state });
     assert_eq!(s.crew.members.len(), members);
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Group chats need a newer Troupe server") && !present(&rt, "crew-group-composer"));
+    assert!(says(&rt, "Your computer has an older Troupe. Update it to use groups.") && !present(&rt, "crew-group-composer"));
 
     let mut s = scene(crew::group_empty_scene);
     let error = WsError { code: "unsupported".into(), message: "unknown watch scope".into(), details: None };
@@ -207,13 +229,20 @@ fn a_message_stays_in_the_field_until_the_host_takes_it() {
     assert!(sent[0].2.is_some() && sent[0].2 == sent[1].2, "it may have landed: the same command");
     answer(&mut s, SEND, Err(("CREW_WRITE_FAILED", "The disk is full")));
     assert_eq!(draft(&s), "  hello ");
-    assert_eq!(s.crew_ui.rooms.group("shop-team").and_then(|r| r.error.as_deref()), Some("The disk is full"));
+    let error = |s: &State| s.crew_ui.rooms.group("shop-team").and_then(|r| r.error.clone());
+    assert_eq!(error(&s).as_deref(), Some("Your computer couldn't save it. Its disk may be full."));
 
     assert!(s.send_group_message("shop-team"));
     assert_ne!(calls(&s, SEND)[1].2, calls(&s, SEND)[2].2, "an answered command is over");
     let message = json!({"kind": "message", "id": "m1", "seq": 1, "rev": 1, "at": 1, "text": "hello", "mentions": []});
     answer(&mut s, SEND, Ok(json!({"entries": [message]})));
     assert_eq!(draft(&s), "");
+
+    // The host's own sentence is for the log.
+    write(&mut s, "again");
+    assert!(s.send_group_message("shop-team"));
+    answer(&mut s, SEND, Err(("SOMETHING_NEW", "seq 41 < 42 in rooms.log")));
+    assert_eq!(error(&s).as_deref(), Some("Your message was not sent. Try again."));
     assert!(!s.crew_ui.rooms.group("shop-team").expect("the room").room.is_empty());
 }
 
@@ -224,7 +253,30 @@ fn words_typed_while_a_message_goes_out_stay() {
     s.send_group_message("shop-team");
     write(&mut s, " two");
     answer(&mut s, SEND, Ok(json!({"entries": []})));
-    assert_eq!(draft(&s), "one two");
+    assert_eq!(draft(&s), "two", "what was sent is in the group");
+
+    // It was written over, so nobody can say which part of it was sent.
+    s.send_group_message("shop-team");
+    s.crew_ui.rooms.group_mut("shop-team").draft = rune::TextEdit::new("Not two but three").rich();
+    answer(&mut s, SEND, Ok(json!({"entries": []})));
+    assert_eq!(draft(&s), "Not two but three");
+}
+
+#[test]
+fn a_name_typed_while_a_message_goes_out_stays_a_name() {
+    let mut s = scene(crew::group_empty_scene);
+    write(&mut s, "Good morning");
+    s.send_group_message("shop-team");
+    write(&mut s, "\n@bim");
+    s.pick_group_mention("shop-team", "bima");
+    write(&mut s, "can you count?");
+    s.crew_ui.rooms.group_mut("shop-team").draft.set_caret("Good morning\nBima can".len());
+    answer(&mut s, SEND, Ok(json!({"entries": []})));
+    assert_eq!(draft(&s), "Bima can you count?");
+    let group = s.shown_group("shop-team").expect("the group");
+    assert_eq!(s.group_message(&group).1, ["bima"]);
+    let edit = &s.crew_ui.rooms.group("shop-team").expect("the room").draft;
+    assert_eq!((edit.anchor, edit.focus), ("Bima can".len(), "Bima can".len()));
 }
 
 #[test]
@@ -271,7 +323,7 @@ fn a_group_nobody_leads_needs_a_mention() {
     assert!(!s.send_group_message("shop-team"));
     assert!(calls(&s, SEND).is_empty());
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "@mention who should answer"));
+    assert!(says(&rt, "Nobody gets this yet. Write @ and a name."));
     let send = rt.elements().iter().find(|e| e.key.as_deref() == Some("crew-group-send")).map(|e| e.disabled);
     assert_eq!(send, Some(true));
 
@@ -311,7 +363,7 @@ fn stop_ends_the_whole_request_and_a_turn_stops_alone() {
 #[test]
 fn a_failed_turn_says_why_and_is_tried_again_once() {
     let mut rt = runtime_with(scene(crew::group_failed_scene), DESKTOP);
-    assert!(says(&rt, "Troupe stopped while Raka was working. Check Raka's chat before you try again."));
+    assert!(says(&rt, "Troupe stopped while Raka was working. Check Raka's work before you try again."));
     tap(&mut rt, "crew-group-retry-t-raka");
     assert_eq!(calls(&rt.state, "crew_turn_retry")[0].1, json!({"turnId": "t-raka"}));
     let again = turn("t-new", 9, &json!({"retryOf": "t-raka"}));
@@ -443,7 +495,7 @@ fn a_hand_off_is_not_done_while_work_below_it_goes_on() {
     done["state"] = json!("done");
     let replies = json!({"cause": "replies", "fromTurnId": "t-bima", "memberId": "bima", "memberName": "Bima"});
     update(&mut rt, |s| s.apply(room_delta(&json!([done, turn("t-replies", 22, &replies)]))));
-    assert!(label(&rt).ends_with(", Writing"), "Bima reads the answer: {}", label(&rt));
+    assert!(label(&rt).ends_with(", Working"), "Bima reads the answer: {}", label(&rt));
     let mut ended = turn("t-replies", 23, &replies);
     ended["state"] = json!("done");
     update(&mut rt, |s| s.apply(room_delta(&json!([ended]))));
@@ -474,9 +526,7 @@ fn older_page(rt: &mut Runtime<State>, value: Value) {
         answer(s, "crew_group_messages", Ok(value));
         s.crew_rooms_keep(tx);
     });
-    rt.settle_all();
-    rt.frame(0.1);
-    rt.frame(0.1);
+    rest(rt);
 }
 
 #[test]
@@ -489,10 +539,8 @@ fn an_older_page_goes_in_above_and_what_is_read_stays_put() {
     let mut first = 201;
     for reads in 1..=2 {
         scroll_to_older(&mut rt, reads);
-        rt.settle_all();
-        for _ in 0..30 {
-            rt.frame(0.1);
-        }
+        rest(&mut rt);
+        assert!(!at_end(&rt), "it is read further up");
         let read = format!("crew-group-message-m-{first}");
         let before = rect(&rt, &read)[1];
         older_page(&mut rt, page(first - 50, first - 1));
@@ -513,17 +561,15 @@ fn a_row_that_grows_above_does_not_move_what_is_read() {
         rt.wheel(800.0, 400.0, 120.0);
         rt.frame(0.016);
     }
-    rt.settle_all();
-    for _ in 0..30 {
-        rt.frame(0.1);
-    }
+    rest(&mut rt);
+    assert!(!at_end(&rt), "it is read further up");
     let top = rect(&rt, "crew-group-transcript")[1];
     let seen = (201..=250).map(|n| format!("crew-group-message-m-{n}")).find(|key| rect(&rt, key)[1] > top).expect("a message in view");
     let before = rect(&rt, &seen)[1];
     let mut long = page(201, 201)["entries"][0].clone();
     long["rev"] = json!(900);
     long["text"] = json!("One more line.\n".repeat(12));
-    update(&mut rt, |s| s.apply(room_delta(&json!([long]))));
+    update_in_place(&mut rt, |s| s.apply(room_delta(&json!([long]))));
     let after = rect(&rt, &seen)[1];
     assert!((after - before).abs() <= 1.0, "{before} then {after}");
 }
@@ -636,8 +682,6 @@ fn the_side_panel_needs_a_wide_window() {
     let rt = runtime_with(scene(crew::group_chat_scene), DESKTOP);
     assert!(present(&rt, "crew-group-side") && present(&rt, "crew-group-side-member-raka"));
     assert_eq!(count(&rt, "crew-group-about"), 1);
-    let rt = runtime_with(scene(crew::group_detailed_scene), DESKTOP);
-    assert!(!present(&rt, "crew-group-side"), "Detailed takes the whole page");
     let rt = runtime_with(scene(crew::group_chat_scene), (1000.0, 800.0));
     assert!(!present(&rt, "crew-group-side"));
     assert_eq!(count(&rt, "crew-group-about"), 1, "the header has the way to the settings");
@@ -665,6 +709,51 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
 }
 
 #[test]
+fn each_waiting_row_says_what_it_waits_for() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::group_waiting_scene), size);
+        for why in ["Waiting, Raka is working in Launch.", "Waiting, Mia is working in another chat.", "Waiting, 6 jobs run already. Starts when one is done."] {
+            assert!(says(&rt, why), "{why} at {size:?}");
+        }
+        update(&mut rt, |s| {
+            let raka = s.crew.members.iter_mut().find(|m| m.id == "raka").expect("Raka");
+            raka.paused = true;
+            let paused = json!({"state": "queued", "waiting": "paused", "startedAt": null});
+            s.apply(room_delta(&json!([turn("t-raka", 90, &paused)])));
+        });
+        assert!(says(&rt, "Waiting, Raka is paused."), "{size:?}");
+        let rt = runtime_with(scene(crew::group_waiting_apps_scene), size);
+        assert!(says(&rt, "Raka still runs something here, so the change to Raka's apps waits."), "{size:?}");
+    }
+}
+
+#[test]
+fn a_waiting_row_leads_to_the_group_its_teammate_is_busy_in() {
+    const WAY: &str = "crew-group-waits-in-t-raka";
+    let at = |rt: &Runtime<State>| rt.state.crew.crew_page.clone();
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::group_waiting_answer_scene), size);
+        for why in ["Waiting, Raka needs your answer in Launch first.", "Waiting, Mia needs your answer in the chat with you first."] {
+            assert!(says(&rt, why), "{why} at {size:?}");
+        }
+        assert!(!present(&rt, "crew-group-waits-in-t-bima"), "no chat to go to");
+        if size == PHONE {
+            assert!(rect(&rt, WAY)[3] >= 44.0, "a finger's size: {:?}", rect(&rt, WAY));
+        }
+        // They have the answer, and still work there.
+        update(&mut rt, |s| s.rail.live.activity.sessions.clear());
+        assert!(says(&rt, "Waiting, Raka is working in Launch."), "{size:?}");
+        tap_settled(&mut rt, WAY);
+        assert_eq!(at(&rt), CrewPage::Group { id: "launch".into() }, "{size:?}");
+
+        // The chat with the person is as near as a group.
+        let mut rt = runtime_with(scene(crew::group_waiting_answer_scene), size);
+        tap_settled(&mut rt, "crew-group-waits-in-t-mia");
+        assert_eq!(at(&rt), CrewPage::Member { id: "mia".into() }, "{size:?}");
+    }
+}
+
+#[test]
 fn a_group_turn_in_the_members_own_chat_is_a_marker() {
     let mut s = scene(crew::simple_scene);
     let post = json!({
@@ -677,7 +766,7 @@ fn a_group_turn_in_the_members_own_chat_is_a_marker() {
     assert!(present(&rt, "crew-group-marker-turn:crew-post"));
     assert!(present(&rt, "crew-message-turn:crew-post") && says(&rt, "Count the beans."), "a person's words stay a message");
     update(&mut rt, |s| s.crew.detailed = true);
-    assert!(says(&rt, "Group · Shop team · ") && present(&rt, "crew-message-turn:crew-post"));
+    assert!(says(&rt, "Group · Shop team") && present(&rt, "crew-message-turn:crew-post"));
 }
 
 #[test]
@@ -694,12 +783,12 @@ fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
     messages.insert(0, post("turn:crew-replies", "Replies · Shop team\n\n- Bima: Check the stock"));
     messages.insert(0, post("turn:crew-asked", "From Nina · Shop team\n\nStock\n\nCount the beans."));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-hand-off-marker-turn:crew-asked") && says(&rt, "From Nina · Shop team · "));
-    assert!(present(&rt, "crew-hand-off-marker-turn:crew-replies") && says(&rt, "Mia got 1 reply · Shop team · "));
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-asked") && says(&rt, "From Nina · Shop team"));
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-replies") && says(&rt, "Mia got 1 reply · Shop team"));
     assert!(!says(&rt, "Count the beans.") && !says(&rt, "Check the stock"));
     assert!(present(&rt, "crew-message-mine") && says(&rt, "She says thanks."), "a person's own words stay theirs");
     update(&mut rt, |s| s.crew.detailed = true);
-    assert!(says(&rt, "Count the beans.") && says(&rt, "- Bima: Check the stock"));
+    assert!(says(&rt, "Count the beans.") && says(&rt, "Bima: Check the stock"));
 }
 
 #[test]
@@ -720,8 +809,8 @@ fn what_the_host_says_about_a_limit_or_sub_agents_is_a_marker() {
     let posts: Vec<model::acp::types::ChatMessage> = serde_json::from_value(posts).expect("messages");
     s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").splice(0..0, posts);
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home · "));
-    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 sub-agent updates · "));
+    assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home"));
+    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 sub-agent updates"));
     assert!(!says(&rt, "reached its weekly limit") && !says(&rt, "reported back") && !says(&rt, "Count the stock"));
     update(&mut rt, |s| s.crew.detailed = true);
     assert!(says(&rt, "reached its weekly limit"));
@@ -740,5 +829,5 @@ fn a_long_job_does_not_shrink_the_face_before_it() {
     let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
     let face = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("face") && !e.exiting && inside(e.rect));
     let face = face.expect("Raka's face").rect;
-    assert!((face[2] - 20.0).abs() < 0.5 && (face[3] - 20.0).abs() < 0.5, "{face:?}");
+    assert!((face[2] - 24.0).abs() < 0.5 && (face[3] - 24.0).abs() < 0.5, "{face:?}");
 }

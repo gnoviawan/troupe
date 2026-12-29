@@ -102,7 +102,7 @@ fn a_try_of_a_version_that_changed_shows_the_new_one_and_runs_nothing() {
 
 #[test]
 fn a_host_that_cannot_check_the_version_runs_nothing_and_is_not_asked_without_it() {
-    let words = "Running a routine needs a newer Troupe server";
+    let words = "Your computer has an older Troupe. Update it to run a routine from here.";
     let mut s = with(&[routine("a")]);
     s.run_routine("a");
     answer(&mut s, "crew_routine_run_now", Err(("VALIDATION_ERROR", UNKNOWN_FIELD)));
@@ -158,6 +158,93 @@ fn a_run_says_how_many_items_were_new() {
     crew::panel_sign_in_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
     assert!(reads(&rt, "Sorted one invoice · 1 new item"));
+}
+
+/// A tool's name says nothing to most people: a row leaves it out.
+#[test]
+fn a_real_label_reads_as_where_something_new_shows_up() {
+    let tells = |rt: &Runtime<State>, words: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)));
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::routines_scene(&mut s);
+        let rt = runtime_with(s, size);
+        assert!(tells(&rt, "New in Gmail, checked every 10 minutes, 08:00 to 20:00"), "{size:?}");
+        assert!(!tells(&rt, "Search mail"), "{size:?}");
+    }
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    assert!(tells(&rt, "Leo, new in Gmail, checked every 10 minutes"));
+    for detailed in [false, true] {
+        let mut s = State::default();
+        crew::panel_sign_in_scene(&mut s);
+        s.crew.detailed = detailed;
+        let rt = runtime_with(s, DESKTOP);
+        assert!(tells(&rt, "Mia · New in Gmail, checked every 10 minutes"));
+        assert_eq!(tells(&rt, " · Uses Search mail · 6 times today"), detailed, "its panel has it in Detailed");
+    }
+}
+
+#[test]
+fn the_panel_has_one_edit() {
+    let edits = |reason: &str| {
+        let mut s = broken(6, true, reason);
+        s.crew_ui.routines.panel = Some("a".into());
+        let rt = runtime_with(s, DESKTOP);
+        (present(&rt, "crew-routine-panel-edit"), present(&rt, "crew-routine-panel-failing-fix"))
+    };
+    assert_eq!(edits("app_items_invalid: Mail"), (false, true), "the one beside what is wrong");
+    assert_eq!(edits("app_sign_in_needed: Mail"), (true, true), "Fix is about the app");
+    assert_eq!(edits("app_unavailable: Mail"), (true, false));
+}
+
+#[test]
+fn the_panel_gives_one_reason_once() {
+    let shown = |last: &str| {
+        let mut s = broken(6, true, "app_items_invalid: Mail");
+        s.crew_ui.routines.panel = Some("a".into());
+        s.crew_ui.routines.fill(RunsOf::Routine("a".into()), &json!({ "runs": [failed("r", last)] }));
+        let rt = runtime_with(s, DESKTOP);
+        assert!(present(&rt, "crew-routine-panel-word-r"), "the run stays, with when it was");
+        rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-routine-panel")).filter_map(|e| e.text).collect::<Vec<_>>()
+    };
+    let same = shown("app_items_invalid: Mail");
+    assert_eq!(same.iter().filter(|t| t.contains("Couldn't read what's new in Mail")).count(), 1, "{same:?}");
+    assert!(same.iter().any(|t| t == "Failed"));
+}
+
+/// Mia's panel over one run of each kind.
+fn panel(size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::default();
+    crew::panel_scene(&mut s);
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(0.016);
+    rt
+}
+
+#[test]
+fn a_run_reads_in_a_line_and_opens_the_chat() {
+    let mut rt = panel(DESKTOP);
+    let rect = |rt: &Runtime<State>, key: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect);
+    let done = rect(&rt, "crew-routine-panel-run-p1").expect("the run");
+    assert!(done[3] < 30.0, "one line: {done:?}");
+    assert!(reads(&rt, "Stopped by you") && !reads(&rt, "You stopped it"), "said once");
+    tap(&mut rt, "crew-routine-panel-run-p1");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() });
+    assert!(rt.state.crew_ui.routines.panel.is_none() && !rt.state.crew_ui.about);
+}
+
+#[test]
+fn on_a_phone_a_running_run_has_two_buttons_of_half_the_width() {
+    let rt = panel(PHONE);
+    let rect = |key: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).expect(key).rect;
+    let (open, stop) = (rect("crew-routine-panel-open"), rect("crew-routine-panel-stop"));
+    let line = rect("crew-routine-panel-word-p0");
+    assert!((open[2] - stop[2]).abs() < 0.5 && open[2] > 150.0, "{open:?} {stop:?}");
+    assert_eq!((open[3], stop[3], open[1]), (44.0, 44.0, stop[1]));
+    assert!((stop[0] - open[0] - open[2] - 8.0).abs() < 0.5);
+    assert!(line[1] + line[3] <= open[1], "the words are over them");
 }
 
 #[test]
@@ -337,8 +424,9 @@ fn add_an_app_from_code_opens_the_apps_page_and_starts_nobody() {
     s.open_crew_apps(Some("mia"));
     assert!(s.crew_apps_open(), "the page is in the Crew workspace");
     assert_eq!((s.crew_apps.tab, s.crew_apps.member.as_deref()), (Tab::All, Some("mia")));
+    assert!(s.page_from_code().is_some());
     s.leave_crew_settings();
-    assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Today));
+    assert_eq!(s.crew.mode, WorkspaceMode::Code, "back where it was opened");
     assert_eq!(chats_opened(&s), opened, "the member who was last on screen stays closed");
 }
 
@@ -368,7 +456,8 @@ fn fix_opens_abilities_for_an_app_this_device_does_not_know() {
     let mut s = broken(6, true, "app_sign_in_needed: Mail");
     registry(&mut s, json!([]));
     let mut rt = runtime_with(s, DESKTOP);
-    tap(&mut rt, "crew-routine-run-open-r");
+    assert!(!present(&rt, "crew-routine-run-r"), "the row says it, and has the button");
+    tap(&mut rt, "crew-routine-failing-a-fix");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() });
     assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Abilities);
 }

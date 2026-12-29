@@ -445,6 +445,11 @@ impl ThreadControl {
             }
             let acp = this.acp()?;
             let chat = this.known_thread(&acp, &thread_id)?;
+            if crate::crew::is_place_chat(&chat.0) {
+                return Err(ThreadControlError::Failed(
+                    crate::crew::ONLY_THE_HOST_WRITES.to_string(),
+                ));
+            }
             // A chat still answering says so first, rather than the cap.
             let live = live_owner(&acp, &chat).await;
             if let Some(agent) = &live {
@@ -466,9 +471,9 @@ impl ThreadControl {
             } else {
                 None
             };
-            let agent = owner_for_send(&acp, &chat)
-                .await
-                .map_err(|reason| ThreadControlError::ReopenFailed(thread_id.clone(), reason))?;
+            let agent = owner_for_send(&acp, &chat).await.map_err(|reason| {
+                ThreadControlError::ReopenFailed(thread_id.clone(), reason.to_string())
+            })?;
             if counted {
                 // It counts while it runs; a stopped chat left the count.
                 this.started.lock().insert(chat.clone());
@@ -852,6 +857,7 @@ fn turn_refusal(chat: &SessionId, error: PromptTurnError) -> ThreadControlError 
         PromptTurnError::NotOwned => ThreadControlError::Stopped(chat.0.clone()),
         PromptTurnError::Failed(reason) => ThreadControlError::Failed(reason),
         PromptTurnError::Paused(paused) => ThreadControlError::Paused(paused),
+        PromptTurnError::Ended(ended) => ThreadControlError::Failed(ended.to_string()),
         PromptTurnError::CannotAsk(refusal) => ThreadControlError::Failed(refusal.to_string()),
         error @ PromptTurnError::Stopped => ThreadControlError::Failed(error.into_message()),
         PromptTurnError::Busy { .. } => ThreadControlError::Busy(chat.0.clone()),

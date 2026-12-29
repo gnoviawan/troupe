@@ -87,6 +87,8 @@ pub enum Request {
     /// close them all. Nothing closes when one save fails. The token ties this request to one
     /// pending dialog, so a late completion from another project cannot close its tabs.
     SaveAndCloseBulk { token: u64, tabs: Vec<Tab> },
+    /// The tab in [`Workspace::asks`] was about to close: ask about what is typed in it.
+    AskToClose { tab: String },
 }
 
 /// A shell the "New terminal with" submenu offers (`ShellInfo`).
@@ -247,6 +249,9 @@ pub struct Workspace {
     pub confirm_terminal_close: bool,
     /// The terminal tab whose close waits for "Close Terminal" (`closeConfirmTerminal`).
     pub confirm_terminal: Option<String>,
+    /// The tab that holds words nobody has saved, which the app keeps in step. Closing it asks the
+    /// app, and closing others leaves it open.
+    pub asks: Option<String>,
     pub requests: Vec<Request>,
     /// Files closed since the app last took them. Their unsaved text was discarded (Discard,
     /// Don't Save) or already written, so a save that project still holds for one must not
@@ -285,6 +290,8 @@ fn opens(event: &Event) -> bool {
             | Event::AddCommitDiffTab(..)
             | Event::AddCanvasTab(..)
             | Event::AddAutomationsTab(..)
+            | Event::AddCrewGroupTab(..)
+            | Event::AddCrewPageTab(..)
     )
 }
 
@@ -309,6 +316,7 @@ impl Workspace {
             closing: Vec::new(),
             confirm_terminal_close: true,
             confirm_terminal: None,
+            asks: None,
             requests: Vec::new(),
             closed_files: Vec::new(),
             parked_changed: Vec::new(),
@@ -461,6 +469,10 @@ impl Workspace {
         let Some(tab) = self.tab_in(pane, tab_id) else {
             return;
         };
+        if self.asks.as_deref() == Some(tab_id) {
+            self.requests.push(Request::AskToClose { tab: tab_id.to_owned() });
+            return;
+        }
         if matches!(tab, Tab::Terminal { .. }) && self.confirm_terminal_close {
             self.confirm_terminal = Some(tab_id.to_owned());
             return;

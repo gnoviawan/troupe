@@ -106,12 +106,16 @@ pub struct Capped<'a> {
 }
 
 impl Capped<'_> {
-    /// "Nina stopped a hand-off loop in Shop team after 3".
+    /// "Nina stopped the back and forth in Shop team after 3 jobs".
     #[must_use]
     pub fn title(&self) -> String {
         let place = self.group.map(|group| format!(" in {group}")).unwrap_or_default();
-        let after = self.after.map(|after| format!(" after {after}")).unwrap_or_default();
-        format!("{} stopped a hand-off loop{place}{after}", self.turn.member_name)
+        let after = match self.after {
+            None => String::new(),
+            Some(1) => " after 1 job".to_owned(),
+            Some(after) => format!(" after {after} jobs"),
+        };
+        format!("{} stopped the back and forth{place}{after}", self.turn.member_name)
     }
 }
 
@@ -121,11 +125,11 @@ pub fn placed(group: Option<&str>, about: &str) -> String {
     group.map_or_else(|| about.to_owned(), |group| format!("{group} · {about}"))
 }
 
-/// What a hand-off that failed reads as: "Weekend promo didn't finish".
+/// What a hand-off that failed reads as: "“Weekend promo” didn't finish".
 #[must_use]
 pub fn failed_words(turn: &Turn) -> String {
     let end = if turn.started_at.is_some() { "finish" } else { "start" };
-    format!("{} didn't {end}", words::title(turn))
+    format!("“{}” didn't {end}", words::title(turn))
 }
 
 /// The listed hand-offs, as Activity shows them.

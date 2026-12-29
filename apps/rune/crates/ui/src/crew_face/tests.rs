@@ -122,6 +122,27 @@ fn the_layers_split_the_eyes_from_the_body() {
     );
 }
 
+#[test]
+fn the_edge_is_the_head_and_the_ears_with_a_line_of_one_point() {
+    let face = Face::new(0, 0, 2, 0, 4);
+    let edge = svg(face, FaceState::Idle, Size::Mini, Layer::Edge(16));
+    let whole = svg(face, FaceState::Idle, Size::Mini, Layer::Whole);
+    let shapes = |of: &str| of.split("<path d=\"").skip(1).filter_map(|p| p.split('"').next().map(str::to_owned)).collect::<Vec<_>>();
+    assert!(edge.contains(r#"stroke-width="16""#));
+    assert!(shapes(&edge).iter().all(|d| whole.contains(d.as_str())), "it follows the drawing");
+    assert!(!edge.contains("#fffbf0"), "none of the light parts");
+    let view_box = |of: &str| of.split("viewBox=").nth(1).and_then(|v| v.split(" role").next()).map(str::to_owned);
+    assert_eq!(view_box(&edge), view_box(&whole), "it lies exactly under the face");
+
+    let faces = faces();
+    let _ = faces.view(face, FaceState::Idle, 28.0, Motion::Still);
+    assert_eq!(faces.built(), 1);
+    let _ = faces.view_edged(face, FaceState::Idle, 28.0, Motion::Still);
+    assert_eq!(faces.built(), 2, "the same face, and its line");
+    let key = |k: &super::Key| k.layer == Layer::Edge(16);
+    assert!(faces.images.borrow().keys().any(key), "1 pt outside a face of 28 pt");
+}
+
 fn faces() -> Faces {
     Faces::new(Arc::new(|| {}))
 }
@@ -188,6 +209,16 @@ fn moving(state: FaceState, side: f32, motion: Motion, reduced: bool, face: Face
 }
 
 #[test]
+fn a_face_is_awake_on_its_first_frames() {
+    for seed in 0..400 {
+        let blink = super::motion::blink(Face::from_seed(seed).phase());
+        for at in [0.0, 0.016, 0.1] {
+            assert_eq!(blink.sample(at), 0.0, "seed {seed} at {at}s");
+        }
+    }
+}
+
+#[test]
 fn faces_move_by_state_and_size() {
     let sweet = Face::new(0, 0, 0, 0, 1);
     let happy = Face::new(0, 0, 2, 0, 1);
@@ -219,6 +250,7 @@ fn faces_move_by_state_and_size() {
     );
     for st in [Idle, Working, Done] {
         assert_eq!(moving(st, 96.0, Motion::Still, false, sweet), 0);
+        assert_eq!(moving(st, 96.0, Motion::Asleep, false, sweet), 0, "a sleeper holds still");
         assert_eq!(
             moving(st, 96.0, Motion::Ambient, true, sweet),
             0,

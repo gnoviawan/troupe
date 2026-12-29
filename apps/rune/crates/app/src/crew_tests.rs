@@ -54,28 +54,17 @@ fn switching_workspace_keeps_each_place() {
 }
 
 #[test]
-fn today_rows_follow_activity_flags() {
-    let s = seeded(json!({
+fn a_projects_chats_are_not_on_today() {
+    let mut s = seeded(json!({
         "chat-needs": { "busy": true, "needsYou": true, "unread": false, "turnEnd": null, "projectId": "p-a" },
         "chat-work": { "busy": true, "needsYou": false, "unread": false, "turnEnd": null, "projectId": "p-a" }
     }));
-    let board = model::crew::today_board(&s.rail.live.activity, |id| id.to_owned());
-    assert_eq!(
-        board
-            .needs_you
-            .iter()
-            .map(|r| r.session_id.as_str())
-            .collect::<Vec<_>>(),
-        ["chat-needs"]
-    );
-    assert_eq!(
-        board
-            .working
-            .iter()
-            .map(|r| r.session_id.as_str())
-            .collect::<Vec<_>>(),
-        ["chat-work"]
-    );
+    s.crew.apply_watch(json!({"members": [{"id": "mia", "name": "Mia"}]})).expect("a crew");
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    for key in ["crew-nav-Today-count", "crew-waiting", "crew-today-working-now"] {
+        assert!(!present(&rt, key), "{key}");
+    }
 }
 
 #[test]
@@ -102,16 +91,15 @@ fn a_crew_chat_is_an_open_chat_without_a_code_tab() {
 }
 
 #[test]
-fn crew_today_draws_the_zero_member_call_to_action() {
+fn an_empty_crew_is_said_once_the_host_has_answered() {
     let mut s = seeded(json!({}));
     s.switch_workspace(model::crew::WorkspaceMode::Crew);
-    let rt = runtime_with(s, (1280.0, 800.0));
-    assert!(rt.state.in_crew());
+    let mut rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crew-today"), "Today is the Crew main pane");
-    assert!(
-        present(&rt, "crew-hire-first"),
-        "the hire call to action is on screen"
-    );
+    assert!(!present(&rt, "crew-today-zero"), "nobody knows yet who works here");
+    rt.update(|s, _| s.crew.apply_watch(json!({"members": []})).expect("a crew"));
+    rt.frame(0.1);
+    assert!(present(&rt, "crew-zero-send"), "the way to hire is on screen");
 }
 
 #[test]
@@ -156,6 +144,7 @@ fn crew_state_and_delta_replace_the_authoritative_view() {
 #[test]
 fn member_open_chat_reply_resolves_only_the_selected_members_home() {
     let mut s = connected();
+    s.crew.enter(model::crew::CrewPage::Today);
     s.open_crew_member("mia");
     let call = s.session.sync.last_call();
     assert!(matches!(
@@ -193,28 +182,42 @@ fn member_and_hire_scenes_render_on_desktop_and_phone() {
     }
 }
 
+fn refuse_hire(s: &mut State, message: &str) {
+    let call = s.session.sync.last_call();
+    let error = troupe_protocol::ws::WsError { code: "VALIDATION_ERROR".into(), message: message.into(), details: None };
+    s.apply(Output::Reply { call, result: Err(error) });
+}
+
 #[test]
-fn hire_surfaces_host_suggested_id_and_only_uses_it_on_explicit_retry() {
+fn a_name_somebody_had_before_is_hired_under_the_id_the_host_offers() {
     let mut s = State::default();
     crate::crew::hire_scene(&mut s);
     s.save_crew_member(false);
-    let call = s.session.sync.last_call();
-    s.apply(Output::Reply {
-        call,
-        result: Err(troupe_protocol::ws::WsError {
-            code: "VALIDATION_ERROR".into(),
-            message: "nina was let go; hire as nina-2".into(),
-            details: None,
-        }),
-    });
-    let editor = s.crew_ui.editor.as_ref().unwrap();
-    assert_eq!(editor.suggestion.as_deref(), Some("nina-2"));
-    assert!(!editor.saving);
-    assert_eq!(s.session.sync.last_call(), call, "retry is never automatic");
-    s.save_crew_member(true);
-    assert!(
-        matches!(s.session.sync.pending.get(&s.session.sync.last_call()), Some(crate::sync::Pending::Crew(crate::crew::members::Call::Save { id, editor:true })) if id == "nina-2")
-    );
+    let first = last_upsert(&s);
+    refuse_hire(&mut s, "sari was let go and its chat or folder still uses that id; hire as sari-2");
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert!(e.saving && e.error.is_none(), "it goes out again and nothing is said");
+    let again = last_upsert(&s);
+    assert_eq!(again["member"]["id"], "sari-2");
+    assert_eq!((&again["member"]["name"], &again["role"]), (&first["member"]["name"], &first["role"]));
+
+    // Only once: a host that refuses its own offer is told to the user, in words.
+    let sent = s.session.sync.last_call();
+    refuse_hire(&mut s, "sari-2 was let go; hire as sari-3");
+    assert_eq!(s.session.sync.last_call(), sent);
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert!(!e.saving);
+    assert_eq!(e.error.as_deref(), Some("Sari couldn't be hired. Try again."));
+}
+
+#[test]
+fn a_name_that_makes_the_id_of_another_gets_an_id_of_its_own() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.crew_ui.editor.as_mut().expect("the form").name = rune::TextEdit::new("Mia!");
+    s.save_crew_member(false);
+    let member = &last_upsert(&s)["member"];
+    assert_eq!((&member["id"], &member["name"]), (&json!("mia-2"), &json!("Mia!")));
 }
 
 #[test]
@@ -290,23 +293,6 @@ fn reselecting_a_member_while_opening_navigates_without_a_duplicate_request() {
 }
 
 #[test]
-fn a_role_edit_saves_after_the_host_role_becomes_truncated_mid_edit() {
-    let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    s.edit_crew_member(Some("mia"));
-    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new("Help everyone.");
-    s.crew.truncated_roles.push("mia".into());
-    let before = s.session.sync.last_call();
-    s.save_crew_member(false);
-    assert!(
-        s.session.sync.last_call() > before,
-        "the complete role in the editor is not blocked by the file's later truncation"
-    );
-    assert_eq!(last_upsert(&s)["role"], json!("Help everyone."));
-    assert_eq!(s.crew_ui.editor.as_ref().unwrap().error, None);
-}
-
-#[test]
 fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
     for crew_first in [true, false] {
         let mut s = connected();
@@ -317,7 +303,9 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             last_code_tab: None,
             detailed: false,
             code_rail_collapsed: false,
+            group_panel_closed: false,
             last_member: None,
+            group_tabs: Default::default(),
         };
         let place = Output::WatchState {
             watch: WsWatchName::Store,
@@ -468,16 +456,18 @@ fn hiring_prefers_claude_over_the_first_config() {
             name: "Claude".into(),
             raw: json!({"id":"claude","command":"claude"}),
         });
+    s.crew_ui.editor = None;
     s.edit_crew_member(None);
     assert_eq!(s.crew_ui.editor.as_ref().unwrap().agent, "claude");
 }
 
 #[test]
-fn member_composer_keeps_folder_and_hides_code_context() {
+fn a_members_composer_says_who_it_goes_to_and_hides_what_is_codes() {
     let mut s = State::default();
     crate::crew::simple_scene(&mut s);
     let rt = runtime_with(s, (1440.0, 900.0));
-    assert!(present(&rt, "crew-member-folder"));
+    assert!(present(&rt, "crew-member-goes-to"));
+    assert!(!present(&rt, "crew-member-folder"));
     assert!(!present(&rt, "composer-chat-crew-mia-connectors"));
     let words: Vec<_> = rt
         .elements()
@@ -504,26 +494,6 @@ fn a_busy_empty_member_chat_shows_the_working_row_not_the_start_prompt() {
             .filter_map(|e| e.text.as_deref())
             .any(|text| text.contains("Message Mia to get started")),
         "the empty prompt never sits beside the working row"
-    );
-}
-
-#[test]
-fn stopped_member_uses_friendly_copy() {
-    let mut s = State::default();
-    crate::crew::stopped_scene(&mut s);
-    let rt = runtime_with(s, (1440.0, 900.0));
-    assert!(present(&rt, "chat-stopped-crew-mia"));
-    assert!(
-        rt.elements()
-            .iter()
-            .filter_map(|e| e.text.as_deref())
-            .any(|text| text.contains("Your conversation is safe"))
-    );
-    assert!(
-        !rt.elements()
-            .iter()
-            .filter_map(|e| e.text.as_deref())
-            .any(|text| text.contains("AcpTransportError"))
     );
 }
 
@@ -588,6 +558,7 @@ fn shuffle_and_a_new_hire_pick_fresh_faces() {
     assert_ne!(after.tone, before.tone);
     let hires: std::collections::HashSet<_> = (0..12)
         .map(|_| {
+            s.crew_ui.editor = None;
             s.edit_crew_member(None);
             s.crew_ui.editor.as_ref().unwrap().face
         })

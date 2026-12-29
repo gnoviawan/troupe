@@ -23,7 +23,9 @@
 //! ([`turn_asks_for`]). Then only a mode that asks about everything counts,
 //! and the member's own mode comes back at its next own turn. When the agent
 //! does not take that mode back, the chat stays in the stricter one and the
-//! view says so ([`NotSet`]).
+//! view says so ([`NotSet`]). Outside a group the same holds for what a teammate
+//! that asks first handed over, however many hands it went through, and for
+//! everything in the chat a member has for its own ideas.
 //!
 //! Claude also runs what the user allowed in its own settings files without a
 //! request, in every mode. So the session of a chat that must ask is held to
@@ -52,6 +54,7 @@ use serde_json::json;
 pub use super::cannot_ask::{CannotAsk, CannotAskWhy};
 use super::chat_modes::{decide, ChatModes, Modes, Needs};
 use super::model::{CrewGroup, CrewMember, CrewState, MemberBrain};
+use super::place::Place;
 use super::rooms::{open_work_asks_for, turn_asks_for, AsksFor};
 use super::session_asking::option_after_switch;
 use super::store::CrewStore;
@@ -160,22 +163,26 @@ pub struct NotSet {
 
 /// What a member's chat did at its last turn of one kind.
 struct Seen {
-    chat: String,
     chosen: Option<String>,
     asks: Option<Asks>,
 }
 
-/// What the host learned about its members' chats since it started.
+/// The same for the two kinds of turns a chat may have.
+#[derive(Default)]
+struct SeenTurns {
+    own: Option<Seen>,
+    /// Of a group that asks.
+    for_group: Option<Seen>,
+}
+
+/// What the host learned about its members' chats since it started, by chat
+/// id: a member has more than one, and what one did says nothing about another.
 #[derive(Default)]
 pub(super) struct Asking {
-    seen: Mutex<HashMap<String, Seen>>,
-    /// The same for the turns of groups that ask.
-    seen_in_groups: Mutex<HashMap<String, Seen>>,
-    /// By member id, with the chat.
-    not_set: Mutex<HashMap<String, (String, NotSet)>>,
-    /// The chat by member id, while it stays without the user's hooks on "Just
-    /// do it".
-    hooks_still_off: Mutex<HashMap<String, String>>,
+    seen: Mutex<HashMap<String, SeenTurns>>,
+    not_set: Mutex<HashMap<String, NotSet>>,
+    /// Those that stay without the user's hooks on "Just do it".
+    hooks_still_off: Mutex<HashSet<String>>,
     /// The chats a turn of an asking group is about to start in.
     starting: Mutex<HashSet<String>>,
     /// The modes of a chat, for a host that keeps no history.
@@ -185,8 +192,11 @@ pub(super) struct Asking {
 
 impl Asking {
     pub(super) fn open(data_dir: &Path, state: &CrewState) -> Self {
-        let members = state.members.iter();
-        let chats: HashSet<&str> = members.filter_map(|m| m.chat_id.as_deref()).collect();
+        let personal = state.members.iter().filter_map(|m| m.chat_id.as_ref());
+        let placed = state.place_chats.iter().map(|chat| &chat.chat_id);
+        let kept = state.retained_chats.iter().map(|chat| &chat.chat_id);
+        let chats = personal.chain(placed).chain(kept);
+        let chats: HashSet<&str> = chats.map(String::as_str).collect();
         Self {
             modes: ChatModes::open(data_dir, &chats),
             ..Self::default()
@@ -199,7 +209,8 @@ impl Asking {
             if member.approvals != SubagentApprovals::Ask {
                 return None;
             }
-            let asks = asks_of(member, seen.get(&member.id), may_ask)?;
+            let turns = member.chat_id.as_ref().and_then(|chat| seen.get(chat));
+            let asks = asks_of(member, turns.and_then(|turns| turns.own.as_ref()), may_ask)?;
             Some((member.id.clone(), asks))
         });
         let unset = MemberBrain::default();
@@ -213,79 +224,96 @@ impl Asking {
         let own = own.filter(|member| member.approvals != SubagentApprovals::Ask);
         let off = self.hooks_still_off.lock();
         let without_hooks = own.clone().filter(|member| {
-            let chat = off.get(&member.id);
-            chat.is_some() && chat == member.chat_id.as_ref()
+            let chat = member.chat_id.as_ref();
+            chat.is_some_and(|chat| off.contains(chat))
         });
         let hooks_still_off = without_hooks.map(|member| member.id.clone()).collect();
         let not_set = own.filter_map(|member| {
-            let (_, not_set) = not_set
-                .get(&member.id)
-                .filter(|(chat, _)| Some(chat) == member.chat_id.as_ref())?;
+            let not_set = not_set.get(member.chat_id.as_ref()?)?;
             Some((member.id.clone(), not_set.clone()))
         });
         AsksView {
             members: members.collect(),
             agents: agents.collect(),
-            groups: self.groups(state),
+            groups: groups_ask(&seen, state),
             own_mode_not_set: not_set.collect(),
             hooks_still_off,
         }
     }
 
-    fn groups(&self, state: &CrewState) -> BTreeMap<String, BTreeMap<String, Asks>> {
-        let seen = self.seen_in_groups.lock();
-        let asking = state.groups.iter();
-        let asking = asking.filter(|group| group.approvals != SubagentApprovals::AllowAll);
-        let in_group = |group: &CrewGroup| -> BTreeMap<String, Asks> {
-            let members = group.members.iter().filter_map(|id| state.member(id));
-            let asks = members.filter_map(|member| {
-                let mut asks = asks_of(member, seen.get(&member.id), asks_first)?;
-                // A group counts on what its members get done, so here the word
-                // of the agent is enough to warn that this one only answers.
-                let rating = rating(registry_id(&member.brain.agent_id), &asks.mode);
-                asks.read_only = rating.is_some_and(|rating| rating.read_only);
-                Some((member.id.clone(), asks))
-            });
-            asks.collect()
-        };
-        asking
-            .map(|group| (group.id.clone(), in_group(group)))
-            .collect()
-    }
-
-    fn note(&self, member: &str, for_group: bool, seen: Seen) {
-        let kind = if for_group {
-            &self.seen_in_groups
+    fn note(&self, chat: &str, for_group: bool, seen: Seen) {
+        let mut all = self.seen.lock();
+        let turns = all.entry(chat.to_string()).or_default();
+        if for_group {
+            turns.for_group = Some(seen);
         } else {
-            &self.seen
-        };
-        kind.lock().insert(member.to_string(), seen);
+            turns.own = Some(seen);
+        }
     }
 
     /// Answers whether that is news.
-    fn note_not_set(&self, member: &str, chat: &str, not_set: Option<NotSet>) -> bool {
+    fn note_not_set(&self, chat: &str, not_set: Option<NotSet>) -> bool {
         let mut all = self.not_set.lock();
         let Some(not_set) = not_set else {
-            return all.remove(member).is_some();
+            return all.remove(chat).is_some();
         };
-        let new = (chat.to_string(), not_set);
-        all.insert(member.to_string(), new.clone()) != Some(new)
+        all.insert(chat.to_string(), not_set.clone()) != Some(not_set)
     }
 
     /// Answers whether that is news.
-    fn note_hooks(&self, member: &str, chat: &str, still_off: bool) -> bool {
+    fn note_hooks(&self, chat: &str, still_off: bool) -> bool {
         let mut all = self.hooks_still_off.lock();
         if still_off {
-            all.insert(member.to_string(), chat.to_string()).as_deref() != Some(chat)
+            all.insert(chat.to_string())
         } else {
-            all.remove(member).is_some()
+            all.remove(chat)
         }
+    }
+
+    /// `chat` was deleted.
+    pub(super) fn forget(&self, chat: &str) {
+        self.seen.lock().remove(chat);
+        self.not_set.lock().remove(chat);
+        self.hooks_still_off.lock().remove(chat);
+        self.opened.lock().remove(chat);
     }
 }
 
-/// How much `member` asks: as its last turn showed, or as its record says
-/// before there was one. `counts` tells for an agent and a mode chosen for the
-/// member whether that mode is used.
+/// How much the members of each group that asks do so there.
+fn groups_ask(
+    seen: &HashMap<String, SeenTurns>,
+    state: &CrewState,
+) -> BTreeMap<String, BTreeMap<String, Asks>> {
+    let asking = state.groups.iter();
+    let asking = asking.filter(|group| group.approvals != SubagentApprovals::AllowAll);
+    let in_group = |group: &CrewGroup| -> BTreeMap<String, Asks> {
+        let place = Place::Group {
+            id: group.id.clone(),
+        };
+        let members = group.members.iter().filter_map(|id| state.member(id));
+        let asks = members.filter_map(|member| {
+            // Until it has a chat for the group, it works in its own.
+            let chat = state.chat_in(member, &place);
+            let turns = chat.or(member.chat_id.as_deref());
+            let turns = turns.and_then(|chat| seen.get(chat));
+            let seen = turns.and_then(|turns| turns.for_group.as_ref());
+            let mut asks = asks_of(member, seen, asks_first)?;
+            // A group counts on what its members get done, so here the word
+            // of the agent is enough to warn that this one only answers.
+            let rating = rating(registry_id(&member.brain.agent_id), &asks.mode);
+            asks.read_only = rating.is_some_and(|rating| rating.read_only);
+            Some((member.id.clone(), asks))
+        });
+        asks.collect()
+    };
+    asking
+        .map(|group| (group.id.clone(), in_group(group)))
+        .collect()
+}
+
+/// How much `member` asks: as the last turn of its chat showed, or as its
+/// record says before there was one. `counts` tells for an agent and a mode
+/// chosen for the member whether that mode is used.
 fn asks_of(
     member: &CrewMember,
     seen: Option<&Seen>,
@@ -293,9 +321,7 @@ fn asks_of(
 ) -> Option<Asks> {
     let brain = &member.brain;
     let chosen = chosen_mode(brain, None);
-    let current =
-        seen.filter(|seen| Some(&seen.chat) == member.chat_id.as_ref() && seen.chosen == chosen);
-    if let Some(seen) = current {
+    if let Some(seen) = seen.filter(|seen| seen.chosen == chosen) {
         return seen.asks.clone();
     }
     let agent = registry_id(&brain.agent_id);
@@ -545,7 +571,7 @@ impl CrewStore {
                         mode: not.stays_in.or_else(|| modes.current.first().cloned()),
                         wanted: mode.clone(),
                     };
-                    self.show_not_set(member, chat, Some(not_set));
+                    self.show_not_set(chat, Some(not_set));
                     return Ok(());
                 }
             };
@@ -578,7 +604,7 @@ impl CrewStore {
             }));
         }
         if !must_ask {
-            self.show_not_set(member, chat, None);
+            self.show_not_set(chat, None);
             return Ok(());
         }
         let asks = set.and_then(|mode| Asks::of(&modes.agent, &mode, &member.brain));
@@ -589,14 +615,13 @@ impl CrewStore {
             );
         }
         let seen = Seen {
-            chat: chat.0.clone(),
             chosen: chosen_mode(&member.brain, None),
             asks,
         };
         let for_group = needs == Needs::AskingGroup;
-        self.asking.note(&member.id, for_group, seen);
+        self.asking.note(&chat.0, for_group, seen);
         if !for_group {
-            self.asking.note_not_set(&member.id, &chat.0, None);
+            self.asking.note_not_set(&chat.0, None);
         }
         self.announce_asks();
         Ok(())
@@ -628,13 +653,13 @@ impl CrewStore {
                 true
             }
         };
-        if self.asking.note_hooks(&member.id, &chat.0, still_off) {
+        if self.asking.note_hooks(&chat.0, still_off) {
             self.announce_asks();
         }
     }
 
-    fn show_not_set(&self, member: &CrewMember, chat: &SessionId, not_set: Option<NotSet>) {
-        if self.asking.note_not_set(&member.id, &chat.0, not_set) {
+    fn show_not_set(&self, chat: &SessionId, not_set: Option<NotSet>) {
+        if self.asking.note_not_set(&chat.0, not_set) {
             self.announce_asks();
         }
     }
@@ -647,7 +672,7 @@ impl CrewStore {
         };
         if let Some(wanted) = memory.owed(chosen_mode(&member.brain, None).as_deref()) {
             let mode = memory.set;
-            self.show_not_set(member, chat, Some(NotSet { mode, wanted }));
+            self.show_not_set(chat, Some(NotSet { mode, wanted }));
         }
     }
 
@@ -698,21 +723,23 @@ impl CrewStore {
     }
 
     /// How far an agent may act unasked in `chat` because of what is set for
-    /// its member, or for the group it works for now; `None` when `chat` is not
-    /// the home chat of a member, or nothing has it ask first.
+    /// its member, or for the group it works for now; `None` when `chat` is no
+    /// member's chat, or nothing has it ask first. Work that asks goes on
+    /// asking after its member was let go.
     #[must_use]
     pub fn asking_chat_reach(&self, chat: &str) -> Option<u8> {
-        let member = self.chat_member(chat)?;
+        self.member_of_chat(chat)?;
         let is_starting = self.asking.starting.lock().contains(chat);
-        if is_starting || open_work_asks_for(chat).is_some() {
+        // The next turn of a chat for teammates may be from any of them.
+        let may_ask = self.asks_without_a_turn(chat) && anyone_asks(&self.state());
+        if is_starting
+            || may_ask
+            || self.asks_for_its_place(chat)
+            || open_work_asks_for(chat).is_some()
+        {
             return Some(ASKS);
         }
-        own_reach(&member)
-    }
-
-    fn chat_member(&self, chat: &str) -> Option<CrewMember> {
-        let id = self.member_of_chat(chat)?;
-        self.state().member(id.as_str()).cloned()
+        own_reach(&self.member_working_in(chat)?)
     }
 }
 
@@ -727,23 +754,52 @@ fn own_reach(member: &CrewMember) -> Option<u8> {
     Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
 }
 
-/// What a chat of `member` is opened to ask about. A turn that needs more, such
-/// as one of a group that asks, has the session reopened first: that costs a
-/// moment, while a chat that starts stricter loses the user's hooks in turns
-/// that need not ask.
-pub(super) fn opening_ask_rules(member: &CrewMember) -> AskRules {
+/// What a chat of `member` for `place` is opened to ask about. A group that has
+/// its members ask is known by then, so its chat asks from its first turn on
+/// and is not reopened for it. So does a chat for the member's own ideas, and
+/// one for teammates while anyone on the crew asks first: an agent cannot
+/// always open a chat again that has nothing in it, so its first turn could
+/// not get the rules it needs.
+pub(super) fn opening_ask_rules(crew: &CrewState, member: &CrewMember, place: &Place) -> AskRules {
+    let asks = match place {
+        Place::Personal => false,
+        Place::Group { id } => crew
+            .group(id)
+            .is_some_and(|group| group.approvals != SubagentApprovals::AllowAll),
+        Place::Teammates => anyone_asks(crew),
+        Place::Initiative => true,
+    };
+    if asks {
+        return AskRules::for_reach(ASKS);
+    }
+    own_ask_rules(member)
+}
+
+/// Whether a teammate could hand over work that asks first.
+fn anyone_asks(crew: &CrewState) -> bool {
+    let mut members = crew.members.iter();
+    members.any(|member| member.approvals != SubagentApprovals::AllowAll)
+}
+
+/// What the member's own setting needs. A turn that needs more has the session
+/// reopened first: that costs a moment, while a chat that starts stricter loses
+/// the user's hooks in turns that need not ask.
+fn own_ask_rules(member: &CrewMember) -> AskRules {
     own_reach(member).map_or(AskRules::NoTimers, AskRules::for_reach)
 }
 
-/// What `chat` is reopened to ask about; `None` when it is no member's.
+/// What `chat` is reopened to ask about; `None` when it is no member's, or its
+/// member was let go.
 pub(crate) fn ask_rules_of(chat: &str) -> AskRules {
-    let member = super::installed().and_then(|store| Some((store.chat_member(chat)?, store)));
-    member.map_or(AskRules::None, |(member, store)| {
-        match store.asking_chat_reach(chat) {
-            Some(reach) => AskRules::for_reach(reach),
-            None => opening_ask_rules(&member),
-        }
-    })
+    let Some(store) = super::installed() else {
+        return AskRules::None;
+    };
+    match store.asking_chat_reach(chat) {
+        Some(reach) => AskRules::for_reach(reach),
+        None => store
+            .member_working_in(chat)
+            .map_or(AskRules::None, |member| own_ask_rules(&member)),
+    }
 }
 
 fn no_ask_rules(no: NoAskRules, chat: &SessionId) -> CannotAskWhy {
@@ -786,8 +842,8 @@ fn agent_kind(acp: &AcpManager, agent: &AgentId, member: &CrewMember) -> String 
 
 /// Call right before the agent gets the turn `turn`, with the turn claimed, so
 /// no other turn runs in the chat. A turn that is for a group that asks, goes
-/// on with one, or runs beside a helper of one needs an asking mode whatever
-/// the member is set to, and leaves the member's own mode to come back at the
+/// on with one, runs beside a helper of one, or runs in the chat for one needs
+/// an asking mode, and so does what a teammate that asks handed over, whatever the member is set to, and leaves the member's own mode to come back at the
 /// next turn that is not. Keep what it answers until the turn runs. A chat that
 /// is no member's costs one index lookup.
 pub async fn before_turn(
@@ -800,10 +856,16 @@ pub async fn before_turn(
     let Some(store) = super::installed() else {
         return Ok(None);
     };
-    let Some(member) = store.chat_member(&chat.0) else {
+    let Some(member) = store.member_working_in(&chat.0) else {
         return Ok(None);
     };
-    let asks_for = turn_asks_for(&chat.0, turn, origin);
+    let asks_for = match store.place_asks_for(&chat.0) {
+        // Nothing a turn is for makes this one less strict.
+        Some(AsksFor::Alone) => Some(AsksFor::Alone),
+        for_place => turn_asks_for(&chat.0, turn, origin).or(for_place),
+    };
+    let is_unknown = turn.is_none() && store.asks_without_a_turn(&chat.0);
+    let asks_for = asks_for.or_else(|| is_unknown.then_some(AsksFor::Unknown));
     let starts = asks_for
         .is_some()
         .then(|| AskingTurn::begin(&store, &chat.0));

@@ -7,23 +7,26 @@ use rune::{El, col, el, icon, row, text};
 use serde_json::json;
 use theme::icons as i;
 use ui::ButtonVariant;
-use ui::base::diff_stat_counts::tabular;
 
 use super::group_transcript::Page;
 use super::rooms::Act;
-use super::routine_parts::FADE;
+use super::talk::{self, Went};
 use crate::State;
 
 /// A row per hand-off, or None for a turn that asked nobody.
-pub(super) fn card(p: &Page, turn: &Turn) -> Option<El> {
-    plan(p, &format!("crew-group-plan-{}", turn.id), &turn.member_name, p.reading.plan(&turn.id))
+pub(super) fn card(p: &Page, turn: &Turn, foot: &mut Option<El>) -> Option<El> {
+    plan(p, &format!("crew-group-plan-{}", turn.id), &turn.member_name, p.reading.plan(&turn.id), foot)
 }
 
-/// The card with what `who` handed to others.
-pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item = &'a Turn>) -> Option<El> {
+/// The card with what `who` handed to others. A card takes the `foot`.
+pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item = &'a Turn>, foot: &mut Option<El>) -> Option<El> {
     let c = &p.t.colors;
-    let mut rows = rows.peekable();
-    rows.peek()?;
+    let rows: Vec<&Turn> = rows.collect();
+    // The words stand under each other, in a column no wider than the widest of them.
+    let column = rows.iter().map(|asked| word_width(p, asked)).fold(0.0, f32::max);
+    if rows.is_empty() {
+        return None;
+    }
     let mut out = col()
         .key(key.to_owned())
         .role("list")
@@ -32,18 +35,19 @@ pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item 
         .radius(10.0)
         .fill(c.card)
         .border(1.0, c.border);
-    for (n, asked) in rows.enumerate() {
-        let line = plan_row(p, asked);
+    for (n, asked) in rows.into_iter().enumerate() {
+        let line = plan_row(p, asked, column);
         out = out.child(if n == 0 { line } else { line.border_sides([1.0, 0.0, 0.0, 0.0], c.border) });
     }
-    Some(out)
+    Some(out.children(foot.take().map(|foot| foot.px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border))))
 }
 
-fn plan_row(p: &Page, asked: &Turn) -> El {
+fn plan_row(p: &Page, asked: &Turn, column: f32) -> El {
     let c = &p.t.colors;
     let open = p.room.open_rows.contains(&asked.id);
     let title = words::title(asked);
-    let (state, _) = progress(p, asked);
+    let state = progress(p, asked).words;
+    let column = row().shrink_by(0.0).w(column).child(word(p, asked));
     let line = opens(p, asked, open)
         .label(format!("{}: {title}, {state}", asked.member_name))
         .w_full()
@@ -54,9 +58,9 @@ fn plan_row(p: &Page, asked: &Turn) -> El {
         .items_center()
         .radius(9.0)
         .focus_ring(2.0, -2.0, c.focus_ring)
-        .child(p.face(&asked.member_id, &asked.member_name, 20.0).key("face"))
-        .child(text(title).font(p.body(400.0)).color(c.foreground).single_line().truncate_fade_width(FADE).shrink().min_w(0.0))
-        .child(row().pl(12.0).child(word(p, asked)));
+        .child(p.face(&asked.member_id, &asked.member_name, if p.phone { 24.0 } else { 20.0 }).key("face"))
+        .child(text(title).font(p.body(400.0)).color(c.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
+        .child(column);
     col().key(format!("crew-group-asked-{}", asked.id)).role("listitem").w_full().child(line).children(open.then(|| opened(p, asked)))
 }
 
@@ -81,19 +85,29 @@ enum Mark {
     None,
 }
 
+/// How a hand-off goes.
+struct Progress {
+    /// All there is to say: "Raka is working".
+    words: String,
+    /// The one word for the column.
+    word: &'static str,
+    mark: Mark,
+}
+
 /// How a hand-off goes. One whose own turn is done still goes on while somebody it asked works.
-fn progress(p: &Page, asked: &Turn) -> (String, Mark) {
+fn progress(p: &Page, asked: &Turn) -> Progress {
+    const NEEDS: &str = "Needs you";
     if p.s.turn_needs(asked) {
-        return (words::state_word(asked, true).to_owned(), Mark::Needs);
+        return Progress { words: words::state_word(asked, true).to_owned(), word: NEEDS, mark: Mark::Needs };
     }
     if asked.state == TurnState::Done {
         let below = p.room.room.open_below(&asked.id);
         if let Some(turn) = below.iter().find(|turn| p.s.turn_needs(turn)) {
-            return (words::below_words(asked, turn, true), Mark::Needs);
+            return Progress { words: words::below_words(asked, turn, true), word: NEEDS, mark: Mark::Needs };
         }
         if let Some(turn) = below.first() {
             let mark = if turn.state == TurnState::Running { Mark::Busy } else { Mark::None };
-            return (words::below_words(asked, turn, false), mark);
+            return Progress { words: words::below_words(asked, turn, false), word: words::state_word(turn, false), mark };
         }
     }
     let mark = match asked.state {
@@ -101,38 +115,50 @@ fn progress(p: &Page, asked: &Turn) -> (String, Mark) {
         TurnState::Running => Mark::Busy,
         _ => Mark::None,
     };
-    (words::state_word(asked, false).to_owned(), mark)
+    let word = words::state_word(asked, false);
+    Progress { words: word.to_owned(), word, mark }
 }
 
-/// The word that ends a plan row: a dot when done, amber when it needs the person, a spinner
+/// The side of the dot before a word, and the space at both sides of the amber word.
+const DOT: f32 = 6.0;
+
+/// How wide [`word`] is.
+fn word_width(p: &Page, asked: &Turn) -> f32 {
+    let Progress { word, mark, .. } = progress(p, asked);
+    let (weight, beside) = match mark {
+        Mark::Needs => (500.0, 3.0 * DOT + 4.0),
+        Mark::Done => (400.0, DOT + 6.0),
+        Mark::Busy => (400.0, talk::SPINNER + 6.0),
+        Mark::None => (400.0, 0.0),
+    };
+    rune::text::advance(word, p.small(weight)).ceil() + beside
+}
+
+/// The word at the right of a row: a dot when done, amber when it needs the person, a spinner
 /// while it runs.
 fn word(p: &Page, asked: &Turn) -> El {
     let c = &p.t.colors;
-    let (state, mark) = progress(p, asked);
-    let label = |ink: rune::Color, weight: f32| text(state.clone()).font(p.small(weight)).color(ink).single_line();
+    let Progress { word, mark, .. } = progress(p, asked);
+    let label = |ink: rune::Color, weight: f32| text(word).font(p.small(weight)).color(ink).single_line();
     if mark == Mark::Needs {
         return row()
             .key("word")
             .h(if p.phone { 24.0 } else { 18.0 })
-            .px(if p.phone { 8.0 } else { 6.0 })
+            .px(DOT)
             .gap(4.0)
             .items_center()
             .radius(6.0)
             .fill(c.warning.alpha(0.10))
-            .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
+            .child(el().size(DOT, DOT).radius(3.0).fill(c.warning))
             .child(label(c.warning, 500.0));
     }
     let mark = match mark {
-        Mark::Done => Some(el().size(6.0, 6.0).radius(3.0).fill(c.success)),
-        Mark::Busy => Some(spinner(p)),
+        Mark::Done => Some(el().size(DOT, DOT).radius(3.0).fill(c.success)),
+        Mark::Busy => Some(talk::spinner(p.look())),
         Mark::Needs | Mark::None => None,
     };
     let ink = if asked.state == TurnState::Failed { c.destructive } else { c.muted_foreground };
     row().key("word").gap(6.0).items_center().children(mark).child(label(ink, 400.0))
-}
-
-fn spinner(p: &Page) -> El {
-    ui::Spinner::new().size(12.0).decorative().build(p.t.colors.muted_foreground, false)
 }
 
 /// Who asked and when, the words, the steps, and what can be done about it.
@@ -145,7 +171,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
             .key("ask")
             .font(p.body(400.0))
             .color(c.foreground)
-            .wrap()
+            .wrap_anywhere()
             .w_full()
             .px(12.0)
             .py(10.0)
@@ -160,14 +186,20 @@ fn opened(p: &Page, asked: &Turn) -> El {
             .child(text("Steps").font(p.small(400.0)).color(c.muted_foreground).pb(4.0))
             .children(steps.iter().map(|step| step_row(p, step)).collect::<Vec<_>>())
     });
+    let state = progress(p, asked);
     let why = match asked.state {
         TurnState::Failed => Some(p.s.failure_words(asked)),
-        TurnState::Queued => Some(words::waiting_words(asked)),
+        TurnState::Running if state.mark != Mark::Needs => Some(format!("{} is {}…", asked.member_name, super::group_turn::now(p, asked).what)),
+        // Done, and somebody they asked is not.
+        TurnState::Done if state.mark != Mark::Done => Some(format!("{}.", state.words)),
         _ => None,
     };
-    let why = why.map(|why| text(why).key("why").font(p.body(400.0)).color(c.muted_foreground).wrap());
+    let why = why.map(|why| text(why).key("why").font(p.body(400.0)).color(c.muted_foreground).wrap_anywhere());
+    let why = why.or_else(|| (asked.state == TurnState::Queued).then(|| row().key("why").w_full().child(super::waiting_row::line(p, asked))));
     let stop = (asked.open() && !p.locked)
         .then(|| super::group_turn::act(p, asked, Act::Stop, "Stop".to_owned(), ButtonVariant::Secondary));
+    let first = stop.or_else(|| super::group_turn::again(p, asked));
+    let open = p.open_chat(asked).map(|open| if first.is_none() { talk::flush(open, p.phone) } else { open });
     col()
         .key(format!("crew-group-opened-{}", asked.id))
         .w_full()
@@ -186,9 +218,8 @@ fn opened(p: &Page, asked: &Turn) -> El {
                 .gap(8.0)
                 .items_center()
                 .flex_wrap()
-                .children(stop)
-                .children(super::group_turn::again(p, asked))
-                .children(p.open_chat(asked)),
+                .children(first)
+                .children(open),
         )
 }
 
@@ -211,49 +242,61 @@ pub(super) fn asked_rows<'a>(p: &Page, asked: impl Iterator<Item = &'a Turn>) ->
         let open = p.room.open_rows.contains(&asked.id);
         let face = p.face(&asked.member_id, &asked.member_name, 16.0);
         let title = words::title(asked);
-        let said = if p.own {
-            format!("Asked {} · {title}", asked.member_name)
-        } else {
-            format!("Handed to {} · \"{title}\"", asked.member_name)
-        };
-        rows.push(opens(p, asked, open).label(said.clone()).w_full().radius(6.0).child(work_row(p, "line", face, said, Some(meta(p, asked)))));
+        let to = if p.own { format!("Asked {}", asked.member_name) } else { format!("Handed to {}", asked.member_name) };
+        let label = format!("{to}: {title}, {}", progress(p, asked).words);
+        // The job has a line of its own: beside the name a phone cut it at its first letter.
+        let job = text(format!("“{title}”"))
+            .font(p.small(400.0))
+            .color(p.t.colors.muted_foreground)
+            .wrap_anywhere()
+            .max_lines(2)
+            .pl(24.0)
+            .pb(4.0);
+        let line = col().w_full().child(work_row(p, "line", face, to, Some(outcome(p, asked)))).child(job);
+        rows.push(opens(p, asked, open).label(label).w_full().radius(6.0).focus_ring(2.0, 0.0, p.t.colors.focus_ring).child(line));
         rows.extend(open.then(|| opened(p, asked)));
     }
     rows
 }
 
-/// "hand-off 1 of 3 · 41s", or how it goes while it has no end yet. In the asker's own chat the
-/// answer counts, not the time it took.
-fn meta(p: &Page, asked: &Turn) -> El {
-    let (_, mark) = progress(p, asked);
-    if matches!(mark, Mark::Needs | Mark::Busy) || !p.room.room.open_below(&asked.id).is_empty() {
-        return word(p, asked);
+/// How long a job took once it is done, or how it goes. In the asker's own chat the answer counts,
+/// not the time it took.
+fn outcome(p: &Page, asked: &Turn) -> El {
+    let took = asked.took_ms().filter(|_| asked.state == TurnState::Done && progress(p, asked).mark == Mark::Done);
+    match took {
+        Some(_) if p.own => quiet(p, "Answered".to_owned()),
+        Some(ms) => text(words::duration(ms)).font(p.look().time()).color(p.t.colors.muted_foreground).single_line(),
+        None => word(p, asked),
     }
-    let ended = match asked.state {
-        TurnState::Done if p.own => Some("answered".to_owned()),
-        TurnState::Done => asked.took_ms().map(words::duration),
-        _ => Some(words::state_word(asked, false).to_lowercase()),
-    };
-    quiet(p, words::hop_words(asked).into_iter().chain(ended).collect::<Vec<_>>().join(" · "))
 }
 
 fn quiet(p: &Page, words: String) -> El {
-    text(words).font(tabular(p.small(400.0))).color(p.t.colors.muted_foreground).single_line()
+    text(words).font(p.small(400.0)).color(p.t.colors.muted_foreground).single_line()
+}
+
+/// What a step that runs does, in plain words.
+pub(super) fn step_words(step: &Step) -> String {
+    let tool = json!({"kind": step.kind, "title": step.title, "status": "in_progress"});
+    tool.as_object().map(super::doing::call_words).unwrap_or_default()
 }
 
 fn step_row(p: &Page, step: &Step) -> El {
     let tool = json!({"kind": step.kind, "title": step.title});
-    let glyph = tool.as_object().map_or(&i::WRENCH, ui::chat::tool_call::glyph);
-    let mark = icon(glyph, 14.0).color(p.t.colors.muted_foreground);
-    let title = if step.title.trim().is_empty() { "Tool call".to_owned() } else { step.title.clone() };
-    let end = if step.open() {
-        Some(row().gap(6.0).items_center().child(spinner(p)).child(quiet(p, "running".to_owned())))
+    let known = tool.as_object();
+    let went = if step.open() {
+        Went::Working
     } else if step.status == "failed" {
-        Some(quiet(p, "failed".to_owned()))
+        Went::Failed
     } else {
-        step.took_ms().map(|ms| quiet(p, words::duration(ms)))
+        Went::Done(step.took_ms())
     };
-    work_row(p, &step.id, mark, title, end)
+    let row = talk::Step {
+        key: format!("work-{}", step.id),
+        glyph: known.map_or(&i::WRENCH, ui::chat::tool_call::glyph),
+        title: known.map(super::doing::step_title).unwrap_or_default(),
+        went,
+    };
+    talk::step_row(p.look(), row)
 }
 
 fn work_row(p: &Page, key: &str, mark: El, words: String, end: Option<El>) -> El {
@@ -264,14 +307,6 @@ fn work_row(p: &Page, key: &str, mark: El, words: String, end: Option<El>) -> El
         .gap(8.0)
         .items_center()
         .child(row().w(16.0).justify_center().child(mark).a11y_hidden())
-        .child(
-            text(words)
-                .font(p.small(400.0))
-                .color(p.t.colors.secondary_foreground)
-                .single_line()
-                .truncate_fade_width(FADE)
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(text(words).font(p.small(400.0)).color(p.t.colors.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
         .children(end)
 }

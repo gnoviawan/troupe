@@ -246,7 +246,10 @@ fn every_ws_event_round_trips() {
         let label = format!("ws-event {name}");
         round_trip::<WsServerFrame>(&label, frame);
         let event: WsEvent = round_trip(&label, frame);
-        assert_eq!(event.kind.as_str(), name);
+        // `user_prompt.knows` is one more `user_prompt`.
+        let kind = event.kind.as_str();
+        let variant = name.strip_prefix(kind).expect("named after its type");
+        assert!(variant.is_empty() || variant.starts_with('.'), "{label}");
         if event.kind == WsEventType::UserPrompt {
             round_trip::<UserPromptEvent>(&label, &event.payload);
         }
@@ -560,4 +563,61 @@ fn authenticate_reply_debug_redacts_credential() {
 fn p1b_push_contract_fixtures() {
     every_ws_request_round_trips();
     every_ws_reply_round_trips();
+}
+
+/// The chats of the members on the crew and of the ones who were let go.
+#[test]
+fn the_crew_view_names_every_chat_with_its_place() {
+    let frames = fixtures("ws-reply.json");
+    let view = &frames["crew_list.chats"]["payload"];
+    let list = |value: &Value| value.as_array().expect("a list").clone();
+    let mut places = Vec::new();
+    for member in list(&view["members"]) {
+        for chat in list(&member["chats"]) {
+            places.push(round_trip::<CrewMemberChat>("a member's chat", &chat).place);
+        }
+    }
+    assert_eq!(
+        places,
+        [
+            CrewPlace::Personal,
+            CrewPlace::Group {
+                id: "front-desk".into()
+            },
+            CrewPlace::Teammates,
+            CrewPlace::Initiative,
+            CrewPlace::Group {
+                id: "night-desk".into()
+            },
+        ]
+    );
+    for chat in list(&view["retainedChats"]) {
+        round_trip::<CrewRetainedChat>("a retained chat", &chat);
+    }
+}
+
+#[test]
+fn the_changes_of_notes_keep_every_field() {
+    let watch = fixtures("ws-watch.json");
+    let state = &watch["crew.remembered.state"]["state"]["changes"];
+    let delta = &watch["crew.remembered.delta"]["delta"]["changes"];
+    let mut changes = Vec::new();
+    for of in [state, delta] {
+        for change in of.as_array().expect("a list") {
+            changes.push(round_trip::<CrewRemembered>("a change of a note", change));
+        }
+    }
+    assert_eq!(changes[0].from.by, CrewNoteBy::Unclear);
+    assert_eq!(changes[0].text, None);
+    assert!(changes[2].undone && changes[2].rev > changes[1].rev);
+    let set = &fixtures("ws-request.json")["crew_remembered_set"]["payload"];
+    round_trip::<CrewRememberedSetPayload>("take a change back", set);
+}
+
+/// What a host from before the places wrote still reads.
+#[test]
+fn a_retained_chat_without_a_place_still_parses() {
+    let old = serde_json::json!({ "chatId": "s-1", "memberId": "ana", "home": null });
+    let chat: CrewRetainedChat = round_trip("an old retained chat", &old);
+    assert_eq!((chat.place, chat.name, chat.left_at), (None, None, None));
 }

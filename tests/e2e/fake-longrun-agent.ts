@@ -135,8 +135,29 @@
  * `HANDOFF_RESULT=<tool result JSON>` into an `agent_message_chunk`, and ends
  * the turn. Several markers in one prompt are called in order. `<message>`
  * may carry markers of its own, also another HANDOFF: the member that gets it
- * runs them. Text inside `<troupe-…>…</troupe-…>` blocks is skipped, because
- * a turn with the answers of other members quotes what they wrote.
+ * runs them.
+ *
+ * `[NEXT:<markers>]`: HANDOFF markers that run in the session's next prompt,
+ * whatever that one says. So a member can hand off once more in the turn in
+ * which it reads the answers.
+ *
+ * `[ELSEWHERE]`: answers with the lines the host told a crew member of what it
+ * did in its other chats (`<troupe-elsewhere>`), or `Nothing elsewhere.`, and
+ * ends the turn at once.
+ *
+ * `[LOOK_BACK:<where>]` (only in a crew member's chat): calls the host's
+ * `crew_look_back` with `{where}` and answers `Looked back: <n> found.`, not
+ * with the words, which other members' prompts would quote.
+ *
+ * `[SUGGEST:<name>]` (only in a crew member's chat): calls the host's
+ * `crew_routine_propose` with a routine of that name, Fridays at 17:00, says
+ * that it waits under the answer, and ends the turn.
+ *
+ * `[REMEMBER:<words>]`: appends `<words>` as a note to `MEMORY.md` in the
+ * session's folder, as a crew member's own tools would, and ends the turn.
+ *
+ * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
+ * those, and they quote what others wrote, with the markers of earlier prompts.
  */
 
 import { spawn } from 'node:child_process'
@@ -205,7 +226,24 @@ interface InFlight {
   scripted?: boolean
 }
 
+/** What the host adds for the agent only. */
+const HOST_BLOCK = /<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi
+/** What a crew member did in its other chats. */
+const ELSEWHERE_BLOCK = /<troupe-elsewhere>([\s\S]*?)<\/troupe-elsewhere>/g
+
+/** The prompt without what the host added. */
 function promptText(prompt: JsonValue | undefined): string {
+  return wholePromptText(prompt).replace(HOST_BLOCK, '')
+}
+
+/** The lines of the block about other chats, as the host wrote them. */
+function toldOfElsewhere(prompt: JsonValue | undefined): string {
+  const blocks = [...wholePromptText(prompt).matchAll(ELSEWHERE_BLOCK)]
+  const lines = blocks.flatMap((block) => block[1].split('\n'))
+  return lines.filter((line) => line.startsWith('- ')).join('\n')
+}
+
+function wholePromptText(prompt: JsonValue | undefined): string {
   if (!Array.isArray(prompt)) return ''
   return prompt
     .map((block) =>
@@ -976,9 +1014,89 @@ function parseSpawn(text: string): SpawnMarker | null {
   return found && { agentId: found.name, task: found.body, parentText: found.rest }
 }
 
-/** Every `[HANDOFF:<memberId>:<message>]` outside the host's hidden blocks. */
-function parseHandOffs(prompt: string): HandOffMarker[] {
-  let text = prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+const LOOK_BACK_MARKER = /\[LOOK_BACK:([^\]]+)\]/
+
+/** Calls the host's tool `name`, answers what `say` makes of its result, and ends the turn. */
+async function runTool(
+  id: number | string,
+  sessionId: string,
+  name: string,
+  args: Record<string, JsonValue>,
+  say: (result: JsonValue) => string
+): Promise<void> {
+  inFlightBySession.set(sessionId, {
+    id,
+    sessionId,
+    startedAt: Date.now(),
+    chunks: 0,
+    scripted: true
+  })
+  const server = troupeMcpBySession.get(sessionId)
+  const result = server ? await callTroupeMcp(server, name, args) : null
+  // Cancelled meanwhile: the cancel already answered the prompt.
+  if (inFlightBySession.get(sessionId)?.id !== id) return
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: say(result) } }
+  })
+  inFlightBySession.delete(sessionId)
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** Looks back at `where`, says how much was found, and ends the turn. */
+function runLookBack(id: number | string, sessionId: string, where: string): Promise<void> {
+  return runTool(id, sessionId, 'crew_look_back', { where }, (result) => {
+    const found = JSON.stringify(result).split('\\n- ').length - 1
+    return `Looked back: ${found} found.`
+  })
+}
+
+const SUGGEST_MARKER = /\[SUGGEST:([^\]]+)\]/
+
+/** Suggests a routine called `name`, which waits for the user's yes. */
+function runSuggest(id: number | string, sessionId: string, name: string): Promise<void> {
+  const when = { kind: 'cron', expr: '0 17 * * 5', timezone: 'UTC' }
+  const routine = { name, message: '[DURATION:1] Write it.', when }
+  return runTool(id, sessionId, 'crew_routine_propose', routine, (result) =>
+    JSON.stringify(result).includes('routineId')
+      ? 'I can do this every Friday. It waits for your yes under this answer.'
+      : `SUGGEST_FAILED=${JSON.stringify(result)}`
+  )
+}
+
+const REMEMBER_MARKER = /\[REMEMBER:([^\]]+)\]/
+
+/** Writes a note without a word to the host about it, which has to find it. */
+function replyRemember(id: number | string | undefined, sessionId: string, words: string): void {
+  appendFileSync(join(cwdBySession.get(sessionId) ?? '', 'MEMORY.md'), `- ${words}\n`)
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'I will keep that in mind.' }
+    }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+const NEXT_HEAD = /\[(NEXT):/
+/** The markers a session keeps for its next prompt. */
+const nextMarkersBySession = new Map<string, string>()
+
+/**
+ * Every `[HANDOFF:<memberId>:<message>]` in `text`, or that the prompt before
+ * it kept for this one.
+ */
+function takeHandOffs(sessionId: string, text: string): HandOffMarker[] {
+  const kept = nextMarkersBySession.get(sessionId) ?? ''
+  nextMarkersBySession.delete(sessionId)
+  const next = parseBalanced(text, NEXT_HEAD)
+  if (next) nextMarkersBySession.set(sessionId, next.body)
+  return parseHandOffs(kept + (next?.rest ?? text))
+}
+
+function parseHandOffs(marked: string): HandOffMarker[] {
+  let text = marked
   const markers: HandOffMarker[] = []
   for (;;) {
     const found = parseBalanced(text, HANDOFF_HEAD)
@@ -1392,9 +1510,33 @@ function handle(msg: JsonRpcMessage): void {
         return
       }
       // First: a nested message may carry any other marker.
-      const handOffs = parseHandOffs(promptText(p.prompt))
+      const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
         void runHandOffs(id, sessionId, handOffs)
+        return
+      }
+      const lookBack = LOOK_BACK_MARKER.exec(promptText(p.prompt))
+      if (lookBack && id !== undefined) {
+        void runLookBack(id, sessionId, lookBack[1])
+        return
+      }
+      const suggest = SUGGEST_MARKER.exec(promptText(p.prompt))
+      if (suggest && id !== undefined) {
+        void runSuggest(id, sessionId, suggest[1])
+        return
+      }
+      const remember = REMEMBER_MARKER.exec(promptText(p.prompt))
+      if (remember && cwdBySession.has(sessionId)) {
+        replyRemember(id, sessionId, remember[1])
+        return
+      }
+      if (promptText(p.prompt).includes('[ELSEWHERE]')) {
+        const text = toldOfElsewhere(p.prompt) || 'Nothing elsewhere.'
+        notify('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+        })
+        respond(id, { stopReason: 'end_turn' })
         return
       }
       if (/\[RICH\]/.test(promptText(p.prompt))) {

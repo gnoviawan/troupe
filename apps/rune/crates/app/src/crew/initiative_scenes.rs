@@ -2,6 +2,7 @@
 //! its own answer: nothing is read from a host.
 
 use model::crew::CrewPage;
+use model::crew_asks::AsksView;
 use serde_json::{Value, json};
 
 use super::about_state::AboutTab;
@@ -49,10 +50,11 @@ fn leo(s: &mut State, extra: &Value) {
     super::apps_scene(s);
     s.crew_apps.page = SettingsPage::Approvals;
     s.crew.roles.insert("leo".into(), "keeps the shop inbox clean, answers customers, chases late payments".into());
-    s.crew.open_page(CrewPage::Member { id: "leo".into() });
+    s.crew.enter(CrewPage::Member { id: "leo".into() });
     s.open_crew_about("leo");
     s.select_about_tab(AboutTab::Initiative);
     s.crew_initiative_watched(&json!({ "members": [settings("leo", extra)], "ideas": [] }));
+    s.crew_rules_learned(&json!({ "rules": [] }));
 }
 
 fn two_looks() -> Value {
@@ -78,10 +80,28 @@ pub fn suggest_scene(s: &mut State) {
     leo(s, &json!({"looks": two_looks(), "lastLooks": last}));
 }
 
+/// `--scene crew-initiative-light`: the same in the light theme.
+pub fn light_scene(s: &mut State) {
+    suggest_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-initiative-unasked`: the computer says that Leo's AI does some things unasked.
+pub fn unasked_scene(s: &mut State) {
+    suggest_scene(s);
+    s.crew.asks = AsksView::read(Some(&json!({"members": {"leo": {"level": "some", "mode": "auto"}}, "agents": {}})));
+}
+
 /// `--scene crew-initiative-hours`: the days and times, unfolded.
 pub fn hours_scene(s: &mut State) {
     suggest_scene(s);
     s.toggle_hours("leo");
+}
+
+/// `--scene crew-initiative-limits`: where looking around stops, unfolded.
+pub fn limits_scene(s: &mut State) {
+    suggest_scene(s);
+    s.crew_ui.initiative.settings.limits = true;
 }
 
 /// `--scene crew-initiative-limit`: the plan is above the limit.
@@ -92,6 +112,7 @@ pub fn limit_scene(s: &mut State) {
 /// `--scene crew-initiative-plan-unknown`: the host can't read the plan.
 pub fn unknown_scene(s: &mut State) {
     leo(s, &json!({"looks": two_looks(), "planUnknown": true}));
+    s.crew_ui.initiative.settings.limits = true;
 }
 
 /// `--scene crew-initiative-failing`: an app that doesn't answer, and three failed looks.

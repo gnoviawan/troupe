@@ -200,11 +200,19 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_pages_tests;
+#[cfg(test)]
 mod crew_role_saves_tests;
 #[cfg(test)]
 mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
+#[cfg(test)]
+mod crew_approval_guard_tests;
+#[cfg(test)]
+mod crew_approval_words_tests;
+#[cfg(test)]
+mod crew_today_tests;
 #[cfg(test)]
 mod crew_approvals_tests;
 #[cfg(test)]
@@ -216,6 +224,10 @@ mod crew_code_rail_tests;
 #[cfg(test)]
 mod crew_code_home_tests;
 #[cfg(test)]
+mod crew_code_stay_tests;
+#[cfg(test)]
+mod crew_code_tabs_tests;
+#[cfg(test)]
 mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
@@ -226,9 +238,17 @@ mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
 #[cfg(test)]
+mod crew_group_page_tests;
+#[cfg(test)]
+mod crew_group_tab_tests;
+#[cfg(test)]
+mod crew_group_undo_tests;
+#[cfg(test)]
 mod crew_handoffs_tests;
 #[cfg(test)]
 mod crew_rooms_tests;
+#[cfg(test)]
+mod crew_live_tests;
 #[cfg(test)]
 mod crew_routine_events_tests;
 #[cfg(test)]
@@ -236,19 +256,37 @@ mod crew_initiative_tests;
 #[cfg(test)]
 mod crew_member_initiative_tests;
 #[cfg(test)]
+mod crew_knows_tests;
+#[cfg(test)]
+mod crew_remembered_tests;
+#[cfg(test)]
+mod crew_suggested_tests;
+#[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
 mod crew_offers_tests;
 #[cfg(test)]
 mod crew_idea_places_tests;
 #[cfg(test)]
+mod crew_routine_keep_tests;
+#[cfg(test)]
+mod crew_hire_keep_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
 #[cfg(test)]
+mod crew_activity_tests;
+#[cfg(test)]
 mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;
+#[cfg(test)]
+mod crew_rail_tests;
+#[cfg(test)]
+mod crew_group_read_tests;
+#[cfg(test)]
+mod crew_talk_tests;
 #[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
@@ -379,6 +417,7 @@ mod host;
 mod host_motion;
 mod host_fetch;
 mod host_plaintext;
+mod host_route;
 mod host_session_backstop;
 mod host_session_wait;
 mod host_socket_http;
@@ -680,6 +719,9 @@ mod updater_view;
 mod view;
 mod viewer_host;
 pub mod whats_new;
+#[cfg(all(test, not(target_os = "macos")))]
+mod window_buttons_tests;
+mod window_caption;
 mod worktree_launch;
 #[cfg(test)]
 mod worktree_launch_tests;
@@ -740,6 +782,9 @@ impl Route {
             path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
+            // So does a page of Crew, in either workspace, and a group; `chat_route` opens it.
+            _ if model::crew_route::Place::of(&cleaned).is_some() => Route::Workspace,
+            _ if model::code_route::CrewAt::of(&cleaned).is_some() => Route::Workspace,
             path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
@@ -783,6 +828,8 @@ pub struct State {
     pub layout: shell_layout::State,
     pub overlays: Overlays,
     pub route: Route,
+    /// A snapshot scene shows the window's own buttons over the view (`window_caption`).
+    pub(crate) draws_caption: bool,
     /// The colour theme family (`settings/app` `colorTheme`) and its appearance.
     pub theme: &'static str,
     pub dark: bool,
@@ -802,6 +849,8 @@ pub struct State {
     pub(crate) crew_ui: crew::members::Ui,
     /// Crew Settings → Apps. Not in `crew_ui`, which a new link rebuilds.
     pub(crate) crew_apps: crew::apps::Ui,
+    /// Where the browser is on its way through Crew's pages.
+    pub(crate) crew_address: crew::address::Address,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -973,6 +1022,7 @@ impl Default for State {
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
             route: launch.route,
+            draws_caption: false,
             theme: theme::DEFAULT_FAMILY,
             dark: true,
             preview: None,
@@ -985,6 +1035,7 @@ impl Default for State {
             crew: model::crew::State::default(),
             crew_ui: crew::members::Ui::default(),
             crew_apps: crew::apps::Ui::default(),
+            crew_address: crew::address::Address::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),
@@ -1080,7 +1131,6 @@ impl State {
         self.projects_step(projects::Event::SelectProject(id.to_owned()));
         // A project leaves the quick chat view (`leaveQuickChatView`).
         self.leave_quick_view("select-project");
-        self.close_code_page();
         // A member's chat still on its way must not land as a tab of this project.
         self.crew_ui.code_open = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
@@ -1193,8 +1243,12 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     // First run's `#setup=remote-access` landing opens "Set up remote access" once live.
     let cleaned_hash = state.remote_access_setup_boot(&cleaned_hash);
     if let Some(launch) = LAUNCH.get() {
+        let load = chat_route::load_type();
+        if let Some(load) = &load {
+            state.crew_address.reopened(load, chat_route::entry_state().as_deref());
+        }
         state.chat_route_start(&cleaned_hash);
-        if let Some(load) = chat_route::load_type() {
+        if let Some(load) = load {
             state.chat_route_linked(&load);
         }
         state.push_start(&launch.search);
@@ -1231,20 +1285,14 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
 pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id: Option<&str>, terminals: bool) {
     setup_host_caches(state, &wake);
     state.remember_launch_config(&config);
-    if terminals {
-        state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-    }
     let race = state.route_race_config_for(host_id, &config);
-    #[cfg(test)]
-    {
-        state.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-    }
-    state.connect(Host::connect_with_race(config, wake, race));
+    state.connect_links(config, wake, race, terminals);
 }
 
 fn setup_host_caches(state: &mut State, wake: &Waker) {
     state.waker = Some(wake.clone());
-    state.session.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
+    // Only a scene brings pictures of its own, drawn from a state that was filled before this.
+    state.session.chat.images.get_or_insert_with(|| chat_images::ChatImages::new(wake.clone()));
     state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
     state.crew_faces = ui::crew_face::Faces::new(wake.clone());
@@ -1336,6 +1384,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.selector_setup_tick();
     changed |= state.selector_search_tick();
     changed |= state.drain_attachments();
+    if let Some((row, tile)) = state.take_added_tile() {
+        tx.scroll_into_view_in(row, tile);
+    }
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
@@ -1373,6 +1424,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
+    let next_group_draft = state.group_drafts_tick();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
@@ -1448,19 +1500,31 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_wait_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
+    state.crew_suggested_tick();
     changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
+    state.crew_apart_tick(tx);
     changed |= state.crew_rooms_tick();
+    let (files_changed, next_file_line) = state.crew_outbox_tick(now);
+    changed |= files_changed;
+    state.crew_remembered_tick();
+    let (talk_changed, next_talk) = state.crew_talk_tick(now);
+    changed |= talk_changed;
+    let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
+    changed |= read_changed;
     state.crew_rooms_keep(tx);
+    changed |= state.crew_activity_poll(tx);
     changed |= state.crew_intro_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
     changed |= state.crew_apps_tick();
     let waits = [
         next_saved_draft,
+        next_group_draft,
         next_card,
         next_terminal_layout,
         next_live,
@@ -1468,6 +1532,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_peek,
         next_hold,
         next_read,
+        next_talk,
+        next_file_line,
+        next_group_read,
         next_html_preview,
         next_worktrees,
         next_prefs,
@@ -1573,18 +1640,59 @@ fn window_spec() -> AppSpec<State> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        scenes: &[
+        // Only the tools draw these, and a browser has none of them.
+        scenes: if cfg!(target_arch = "wasm32") { &[] } else { &[
             ("rail-archived", rail_archive::archived_scene),
             ("rail-empty", rail_archive::empty_scene),
             ("crew-today-first", crew::first_scene),
             ("crew-stopped", crew::stopped_scene),
+            ("crew-stopped-failed", crew::stopped_failed_scene),
+            ("crew-stopped-details", crew::stopped_details_scene),
+            ("crew-stopped-signed-out", crew::stopped_signed_out_scene),
+            ("crew-stopped-model-gone", crew::stopped_model_gone_scene),
+            ("crew-member-queued", crew::member_queued_scene),
             ("crew-settings-approvals", crew::approval_settings_scene),
+            ("crew-settings-approvals-empty", crew::approval_settings_empty_scene),
+            ("crew-settings-approvals-free", crew::approval_settings_free_scene),
+            ("crew-settings-approvals-sometimes", crew::approval_settings_sometimes_scene),
+            ("crew-settings-approvals-waiting", crew::approval_settings_waiting_scene),
+            ("crew-settings-approvals-rule", crew::approval_rule_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
             ("crew-about", crew::about_scene),
+            ("crew-about-abilities", crew::about_abilities_scene),
+            ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
+            ("crew-about-brain", crew::about_brain_scene),
+            ("crew-about-brain-none", crew::about_brain_none_scene),
+            ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
+            ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
+            ("crew-about-job-full", crew::about_job_full_scene),
+            ("crew-about-job-saved", crew::about_job_saved_scene),
+            ("crew-about-memory", crew::about_memory_scene),
+            ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
+            ("crew-about-memory-empty", crew::about_memory_empty_scene),
+            ("crew-about-memory-light", crew::about_memory_light_scene),
+            ("crew-about-older", crew::about_older_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
+            ("crew-rail", crew::rail_scene),
+            ("crew-rail-light", crew::rail_light_scene),
+            ("crew-rail-folded", crew::rail_folded_scene),
+            ("crew-rail-phone", crew::rail_phone_scene),
+            ("crew-people-menu", crew::people_menu_scene),
+            ("crew-people-empty", crew::people_empty_scene),
+            ("crew-settings-list", crew::settings_list_scene),
+            ("crew-member-menu", crew::steps_menu_scene),
+            ("crew-from-code", crew::from_code_scene),
+            ("crew-chat-paused", crew::chat_paused_scene),
+            ("crew-chat-routine", crew::routine_chat_scene),
+            ("crew-chat-routine-closed", crew::routine_chat_closed_scene),
+            ("crew-chat-opening", crew::chat_opening_scene),
+            ("crew-chat-hired", crew::new_hire_opening_scene),
+            ("crew-chat-failed", crew::chat_failed_scene),
+            ("code-crew-rail", crew::code_rail_scene),
+            ("code-crew-rail-folded", crew::code_rail_folded_scene),
             ("crew-shell", crew::shell_scene),
             ("crew-shell-phone", crew::shell_phone_scene),
             ("crew-members", crew::members_scene),
@@ -1593,11 +1701,24 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-menu", crew::code_menu_scene),
             ("code-crew-home-empty", crew::code_home_empty_scene),
             ("code-crew-home", crew::code_home_scene),
+            ("code-crew-home-light", crew::code_home_light_scene),
             ("code-crew-hire-profile", crew::code_hire_profile_scene),
+            ("code-crew-chat-group", crew::code_chat_group_scene),
             ("code-crew-first-chat", crew::code_first_chat_scene),
             ("crew-member-simple", crew::simple_scene),
             ("crew-member-detailed", crew::detailed_scene),
+            ("crew-member-window-buttons", crew::member_window_buttons_scene),
             ("crew-hire", crew::hire_scene),
+            ("crew-hire-light", crew::hire_light_scene),
+            ("crew-hire-form", crew::hire_form_scene),
+            ("crew-hire-jobs", crew::hire_jobs_scene),
+            ("crew-hire-reconnected", crew::hire_reconnected_scene),
+            ("crew-hire-refused", crew::hire_refused_scene),
+            ("crew-hire-signed-out", crew::hire_signed_out_scene),
+            ("crew-hire-throw-away", crew::hire_throw_away_scene),
+            ("crew-hire-instead", crew::hire_instead_scene),
+            ("crew-edit-brain", crew::edit_brain_scene),
+            ("crew-edit-name", crew::edit_name_scene),
             ("crew-hire-apps", crew::hire_apps_scene),
             ("crew-hire-no-apps", crew::hire_no_apps_scene),
             ("crew-hire-no-agent", crew::hire_no_agent_scene),
@@ -1614,7 +1735,15 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routines-unsupported", crew::routines_unsupported_scene),
             ("crew-routines-paused", crew::routines_paused_scene),
             ("crew-routines-failing", crew::routines_failing_scene),
+            ("crew-routines-light", crew::routines_light_scene),
+            ("crew-routines-runs", crew::routines_runs_scene),
             ("crew-routine-new", crew::dialog_new_scene),
+            ("crew-routine-31st", crew::dialog_late_date_scene),
+            ("crew-routine-31st-saved", crew::panel_late_date_scene),
+            ("crew-routine-throw-away", crew::dialog_throw_away_scene),
+            ("crew-routine-throw-changes", crew::dialog_throw_changes_scene),
+            ("crew-routine-rename", crew::dialog_rename_scene),
+            ("crew-routine-delete", crew::routine_delete_scene),
             ("crew-routine-proposal", crew::dialog_proposal_scene),
             ("crew-routine-late", crew::dialog_late_scene),
             ("crew-routine-custom", crew::dialog_custom_scene),
@@ -1630,8 +1759,20 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-found", crew::event_found_scene),
             ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
+            ("crew-today-ask", crew::today_ask_scene),
+            ("crew-today-busy", crew::today_busy_scene),
+            ("crew-today-busy-light", crew::today_busy_light_scene),
+            ("crew-today-checking", crew::today_checking_scene),
+            ("crew-today-hello", crew::today_hello_scene),
+            ("crew-today-link-back", crew::today_link_back_scene),
+            ("crew-today-menu", crew::today_menu_scene),
+            ("crew-today-paused", crew::today_paused_scene),
+            ("crew-today-quiet", crew::today_quiet_scene),
             ("crew-today-routines", crew::today_columns_scene),
             ("crew-today-routines-all", crew::today_all_scene),
+            ("crew-today-routines-failed", crew::today_routines_failed_scene),
+            ("crew-today-routines-loading", crew::today_routines_loading_scene),
+            ("crew-today-runs-failed", crew::today_runs_failed_scene),
             ("crew-routine-marker-simple", crew::marker_simple_scene),
             ("crew-routine-marker-detailed", crew::marker_detailed_scene),
             ("crew-ideas", crew::ideas_scene),
@@ -1651,8 +1792,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-initiative-own", crew::own_rules_scene),
             ("crew-initiative", crew::initiative_scene),
             ("crew-initiative-quiet", crew::initiative_quiet_scene),
+            ("crew-initiative-unasked", crew::initiative_unasked_scene),
             ("crew-initiative-hours", crew::initiative_hours_scene),
+            ("crew-initiative-light", crew::initiative_light_scene),
             ("crew-initiative-limit", crew::initiative_limit_scene),
+            ("crew-initiative-limits", crew::initiative_limits_scene),
             ("crew-initiative-plan-unknown", crew::initiative_unknown_scene),
             ("crew-initiative-failing", crew::initiative_failing_scene),
             ("crew-initiative-muted", crew::initiative_muted_scene),
@@ -1661,28 +1805,61 @@ fn window_spec() -> AppSpec<State> {
             ("crew-schedule", crew::schedule_scene),
             ("crew-schedule-all", crew::schedule_all_scene),
             ("crew-schedule-empty", crew::schedule_empty_scene),
+            ("crew-schedule-failed", crew::schedule_failed_scene),
+            ("crew-schedule-light", crew::schedule_light_scene),
             ("crew-activity", crew::activity_scene),
             ("crew-activity-needs-you", crew::activity_needs_you_scene),
             ("crew-activity-failed", crew::activity_failed_scene),
-            ("crew-today-waiting", crew::today_waiting_scene),
+            ("crew-activity-light", crew::activity_light_scene),
+            ("crew-activity-no-match", crew::activity_no_match_scene),
+            ("crew-activity-search", crew::activity_search_scene),
+            ("crew-activity-times", crew::activity_times_scene),
+            ("crew-activity-unread", crew::activity_unread_scene),
+            ("crew-activity-requests-refused", crew::activity_requests_refused_scene),
+            ("crew-today-waiting", crew::today_waiting_day_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
+            ("crew-approval-command", crew::approval_command_scene),
+            ("crew-approval-many", crew::approval_many_scene),
+            ("crew-approval-unseen", crew::approval_unseen_scene),
+            ("crew-approval-command-today", crew::approval_command_today_scene),
+            ("crew-approval-comment", crew::approval_comment_scene),
+            ("crew-approval-long", crew::approval_long_scene),
+            ("crew-approval-gone", crew::approval_gone_scene),
+            ("crew-approval-lost", crew::approval_lost_scene),
+            ("crew-approval-many-light", crew::approval_many_light_scene),
+            ("crew-approval-two", crew::approval_two_scene),
+            ("crew-approval-own-answers", crew::own_answers_scene),
+            ("code-crew-approval-own-answers", crew::code_own_answers_scene),
+            ("crew-work-question", crew::work_question_scene),
+            ("crew-group-command", crew::command_group_scene),
+            ("crew-question", crew::question_scene),
+            ("crew-question-explained", crew::question_explained_scene),
+            ("crew-question-light", crew::question_light_scene),
             ("crew-approval-edit", crew::approval_edit_scene),
+            ("crew-approval-sent", crew::approval_sent_scene),
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),
             ("crew-welcome", crew::welcome_scene),
             ("crew-welcome-code", crew::welcome_code_scene),
             ("crew-welcome-off", crew::welcome_off_scene),
+            ("crew-unavailable", crew::unavailable_scene),
             ("crew-first-ai", crew::ai_ready_scene),
             ("crew-first-ai-failed", crew::ai_failed_scene),
             ("crew-first-ai-installing", crew::ai_installing_scene),
+            ("crew-first-ai-other", crew::ai_other_scene),
+            ("crew-first-ai-why", crew::ai_why_scene),
             ("crew-first-meet", crew::meet_scene),
             ("crew-first-suggested", crew::suggested_scene),
+            ("crew-first-suggested-light", crew::suggested_light_scene),
             ("crew-first-hiring", crew::hiring_scene),
+            ("crew-first-refused", crew::refused_scene),
+            ("crew-first-refused-all", crew::refused_all_scene),
             ("crew-first-apps", crew::apps_step_scene),
             ("crew-first-apps-empty", crew::first_apps_empty_scene),
             ("crew-zero", crew::zero_scene),
             ("crew-apps", crew::apps_scene),
             ("crew-apps-all", crew::apps_all_scene),
+            ("crew-apps-all-light", crew::apps_all_light_scene),
             ("crew-apps-searching", crew::apps_searching_scene),
             ("crew-apps-empty", crew::apps_empty_scene),
             ("crew-apps-failed", crew::apps_failed_scene),
@@ -1690,29 +1867,136 @@ fn window_spec() -> AppSpec<State> {
             ("crew-apps-connect", crew::apps_connect_scene),
             ("crew-apps-who", crew::apps_who_scene),
             ("crew-apps-sign-in", crew::apps_sign_in_scene),
+            ("crew-apps-found", crew::apps_found_scene),
+            ("crew-apps-hidden", crew::apps_hidden_scene),
+            ("crew-apps-nothing", crew::apps_nothing_scene),
+            ("crew-apps-connect-details", crew::apps_connect_details_scene),
+            ("crew-apps-who-nobody", crew::apps_who_nobody_scene),
+            ("crew-apps-sheet-refused", crew::apps_sheet_refused_scene),
+            ("crew-apps-remove", crew::apps_remove_scene),
+            ("crew-apps-sign-out", crew::apps_sign_out_scene),
+            ("crew-apps-who-free", crew::apps_who_free_scene),
             ("crew-group-new", crew::group_new_scene),
             ("crew-group-new-phone", crew::group_new_phone_scene),
+            ("crew-group-new-early", crew::group_new_early_scene),
+            ("crew-group-new-many", crew::group_new_many_scene),
+            ("crew-group-panel-closed", crew::group_panel_closed_scene),
+            ("crew-group-paused", crew::group_paused_scene),
+            ("crew-group-menu", crew::group_menu_scene),
             ("crew-group-about", crew::group_about_scene),
             ("crew-group-about-phone", crew::group_about_phone_scene),
             ("crew-group-about-asks", crew::group_about_asks_scene),
             ("crew-group-empty-rail", crew::group_empty_rail_scene),
+            ("crew-group-archive-undo", crew::group_archive_undo_scene),
+            ("crew-group-archived", crew::group_archived_scene),
+            ("crew-group-changed", crew::group_changed_scene),
+            ("crew-group-delete-working", crew::group_delete_working_scene),
+            ("crew-group-lead-removed", crew::group_lead_removed_scene),
+            ("crew-group-new-at-once", crew::group_new_at_once_scene),
+            ("crew-group-throw-away", crew::group_throw_away_scene),
             ("crew-group", crew::group_chat_scene),
             ("crew-group-phone", crew::group_chat_phone_scene),
+            ("crew-group-window-buttons", crew::group_window_buttons_scene),
             ("crew-group-detailed", crew::group_detailed_scene),
             ("crew-group-mention", crew::group_mention_scene),
+            ("crew-group-draft", crew::group_draft_scene),
+            ("crew-group-nobody", crew::group_nobody_scene),
+            ("crew-group-only-words", crew::group_only_words_scene),
+            ("crew-group-send-failed", crew::group_send_failed_scene),
+            ("crew-group-files", crew::group_files_scene),
+            ("crew-group-files-box", crew::group_files_box_scene),
+            ("crew-group-files-box-many", crew::group_files_box_many_scene),
+            ("crew-group-files-missing", crew::group_files_missing_scene),
+            ("crew-group-files-sending", crew::group_files_sending_scene),
+            ("crew-group-picture", crew::group_picture_scene),
+            ("crew-group-picture-words", crew::group_picture_words_scene),
+            ("crew-group-picture-words-light", crew::group_picture_words_light_scene),
+            ("crew-group-pictures", crew::group_pictures_scene),
+            ("crew-group-pictures-coming", crew::group_pictures_coming_scene),
+            ("crew-group-pictures-coming-light", crew::group_pictures_coming_light_scene),
+            ("crew-group-pictures-missing", crew::group_pictures_missing_scene),
+            ("crew-group-pictures-missing-light", crew::group_pictures_missing_light_scene),
+            ("crew-group-pictures-mixed", crew::group_pictures_mixed_scene),
+            ("crew-group-pictures-mixed-light", crew::group_pictures_mixed_light_scene),
+            ("crew-group-pictures-shapes", crew::group_pictures_shapes_scene),
+            ("crew-chat-pictures", crew::chat_pictures_scene),
+            ("crew-group-take-back", crew::group_take_back_scene),
+            ("crew-group-read-already", crew::group_read_already_scene),
+            ("crew-group-words-back", crew::group_words_back_scene),
+            ("crew-group-files-back", crew::group_files_back_scene),
             ("crew-group-limit", crew::group_limit_scene),
             ("crew-group-limit-phone", crew::group_limit_phone_scene),
             ("crew-group-approval", crew::group_approval_scene),
             ("crew-group-waiting", crew::group_waiting_scene),
+            ("crew-group-waiting-answer", crew::group_waiting_answer_scene),
+            ("crew-group-waiting-apps", crew::group_waiting_apps_scene),
+            ("crew-group-unread", crew::group_new_line_scene),
+            ("crew-group-unread-long", crew::group_unread_long_scene),
+            ("crew-group-writing", crew::group_writing_scene),
+            ("crew-group-writing-held", crew::group_writing_held_scene),
+            ("crew-group-writing-two", crew::group_writing_two_scene),
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),
+            ("crew-group-stray", crew::group_stray_scene),
+            ("crew-apart", crew::apart_scene),
+            ("crew-apart-waiting", crew::apart_waiting_scene),
+            ("crew-apart-open", crew::apart_open_scene),
+            ("crew-apart-asks", crew::apart_asks_scene),
+            ("crew-apart-earlier", crew::apart_earlier_scene),
+            ("crew-apart-left", crew::apart_left_scene),
+            ("crew-apart-ideas", crew::apart_ideas_scene),
+            ("code-crew-apart", crew::apart_code_scene),
+            ("code-crew-apart-open", crew::apart_open_code_scene),
+            ("crew-work", crew::work_scene),
+            ("crew-work-waiting", crew::work_waiting_scene),
+            ("crew-work-asked", crew::work_asked_scene),
+            ("code-crew-work", crew::code_work_scene),
+            ("crew-member-doing", crew::member_doing_scene),
+            ("crew-member-days", crew::member_days_scene),
+            ("crew-member-arrived", crew::member_arrived_scene),
+            ("crew-group-long-words", crew::group_long_words_scene),
+            ("crew-group-left", crew::group_left_scene),
+            ("crew-chat-group-gone", crew::chat_group_gone_scene),
+            ("crew-chat-knows", crew::chat_knows_scene),
+            ("crew-chat-knows-text", crew::chat_knows_text_scene),
+            ("crew-chat-knows-many", crew::chat_knows_many_scene),
+            ("crew-chat-knows-detailed", crew::chat_knows_detailed_scene),
+            ("code-crew-chat-knows", crew::code_chat_knows_scene),
+            ("crew-chat-remembered", crew::chat_remembered_scene),
+            ("crew-chat-remembered-undone", crew::chat_remembered_undone_scene),
+            ("code-crew-chat-remembered", crew::code_chat_remembered_scene),
+            ("crew-group-remembered", crew::group_remembered_scene),
+            ("crew-work-remembered", crew::work_remembered_scene),
+            ("crew-chat-routine-offer", crew::chat_routine_offer_scene),
+            ("crew-chat-routine-on", crew::chat_routine_on_scene),
+            ("code-crew-chat-routine", crew::code_chat_routine_scene),
+            ("crew-group-routine", crew::group_routine_scene),
+            ("crew-today-routine-offer", crew::today_routine_offer_scene),
+            ("crew-about-memory-from", crew::memory_from_scene),
+            ("crew-about-memory-alike", crew::memory_alike_scene),
+            ("crew-group-kept", crew::group_kept_scene),
+            ("crew-group-looked", crew::group_looked_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
             ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),
             ("crew-chat-handoff-detailed", crew::chat_hand_offs_detailed_scene),
             ("crew-activity-handoffs", crew::activity_hand_offs_scene),
             ("code-crew-groups", crew::code_groups_scene),
-        ],
+            ("code-crew-group", crew::code_group_scene),
+            ("code-crew-group-settings", crew::code_group_settings_scene),
+            ("code-crew-new-group", crew::code_new_group_scene),
+            ("code-crew-about", crew::code_about_scene),
+            ("code-crew-about-initiative", crew::code_initiative_scene),
+            ("code-crew-routine", crew::code_routine_scene),
+            ("crew-apps-from-code", crew::apps_from_code_scene),
+            ("code-crew-activity", crew::code_activity_scene),
+            ("code-crew-approval", crew::code_approval_scene),
+            ("code-crew-folded", crew::code_folded_scene),
+            ("code-crew-palette", crew::code_palette_scene),
+            ("code-crew-settings", crew::code_settings_scene),
+            ("code-crew-working", crew::code_working_scene),
+            ("code-crew-unasked", crew::code_unasked_scene),
+        ] },
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)
     }
@@ -1725,6 +2009,8 @@ pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
         // closed window (React's `ErrorBoundary`).
         .recover_panics_with(crash_screen::view)
         .on_panic(crash_screen::caught)
+        // Only a picture taken with `--settle` asks.
+        .settle_ready(std::time::Duration::from_secs(5), |s: &State| s.crew_faces.settled())
         .font_smoothing(FontSmoothing::HintedGpu)
         .on_ime(editor_host::on_ime)
         .on_focus(notify::on_focus)

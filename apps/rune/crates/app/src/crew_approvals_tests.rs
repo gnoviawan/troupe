@@ -1,4 +1,4 @@
-//! Crew approvals (U9): the `requests` watch drives Today's "Waiting on you" group and the
+//! Crew approvals (U9): the `requests` watch drives Today's "Needs you" group and the
 //! member chat's card; answers go through `respond_permission`, a rule or an edit; an older
 //! host hides what it does not know.
 
@@ -82,13 +82,13 @@ fn a_link_watches_the_ledger_and_asks_what_the_host_supports_once_it_answers() {
 }
 
 #[test]
-fn today_lists_pending_newest_first_and_drops_what_resolves_live() {
+fn today_lists_pending_oldest_first_and_drops_what_resolves_live() {
     let mut s = State::default();
     crate::crew::today_waiting_scene(&mut s);
     let frame = ledger(&s);
     let mut rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-waiting"));
-    // The newest (Leo, 8 min ago) is open; the others are rows with Look.
+    // The oldest (Leo, 30 min ago) is open; the others are rows with Look.
     assert!(present(&rt, "crew-approval-perm-leo"));
     assert!(present(&rt, "crew-approval-row-perm-raka"));
     assert!(present(&rt, "crew-approval-row-perm-bima"));
@@ -118,8 +118,14 @@ fn today_lists_pending_newest_first_and_drops_what_resolves_live() {
     assert!(!present(&rt, "crew-approval-perm-bima"), "nothing opens by itself in the resolved card's place");
     assert!(present(&rt, "crew-approval-row-perm-bima"), "the one left stays a row");
     assert!(present(&rt, "crew-approval-result-perm-leo"));
-    assert_eq!(rt.state.crew_ui.approvals.result_line(rt.state.crew_ui.approvals.get("perm-leo").unwrap()), "Sent · from Dina's phone");
-    assert!(!present(&rt, "crew-approval-result-perm-raka"), "an expired request drops out");
+    assert_eq!(
+        label(&rt, "crew-approval-result-perm-leo"),
+        "Allowed to send · from Dina's phone: Leo: Send the reply to Pak Budi from Toko Rasa"
+    );
+    assert_eq!(
+        label(&rt, "crew-approval-result-perm-raka"),
+        "No longer waiting: Raka: Post the weekend promo on Instagram"
+    );
 
     tap(&mut rt, "crew-approval-look-perm-bima");
     assert!(present(&rt, "crew-approval-perm-bima"), "Look opens it");
@@ -386,6 +392,7 @@ fn an_edit_whose_follow_up_was_not_delivered_says_so() {
             result: err(model::crew_requests::FOLLOW_UP_NOT_DELIVERED, "the chat's agent is not running"),
         };
         s.session.chat.acp.pending_permissions.remove("perm-mia");
+        s.rail.live.activity.replace(json!({"sessions": {}})).expect("nobody waits");
         if ledger_first {
             s.apply(frame);
             s.apply(reply);
@@ -397,7 +404,7 @@ fn an_edit_whose_follow_up_was_not_delivered_says_so() {
 
         let mut rt = runtime_with(s, DESKTOP);
         assert!(!present(&rt, "crew-approval-perm-mia"), "the request is resolved: no card");
-        assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia isn't running. Your version wasn't delivered"));
+        assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent, and Mia didn't get your version. Write to Mia in the chat"));
         // Today keeps the failure past the usual few seconds, until it is dismissed.
         rt.update(|s, tx| {
             s.open_crew_page(model::crew::CrewPage::Today);
@@ -406,7 +413,7 @@ fn an_edit_whose_follow_up_was_not_delivered_says_so() {
         rt.settle_all();
         rt.frame(0.05);
         assert!(present(&rt, "crew-waiting"), "Today is on screen");
-        assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
+        assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent, and Mia"));
         tap(&mut rt, "crew-approval-dismiss-perm-mia");
         rt.settle_all();
         rt.frame(0.05);
@@ -422,10 +429,10 @@ fn a_queued_edit_that_fails_later_turns_into_a_failure() {
     let (queued, failed) = (edited(&s, "queued"), edited(&s, "not_delivered"));
     s.apply(requests_frame(queued));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Edit queued"));
+    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent. Your version goes to Mia next"));
     rt.update(|s, _| s.apply(requests_frame(failed)));
     rt.frame(0.05);
-    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
+    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent, and Mia"));
 }
 
 #[test]
@@ -442,7 +449,7 @@ fn an_edit_queued_before_a_reload_still_reports_its_failure() {
     assert!(!present(&rt, "crew-approval-result-perm-mia"), "old news shows no line");
     rt.update(|s, _| s.apply(requests_frame(failed)));
     rt.frame(0.05);
-    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
+    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent, and Mia"));
 }
 
 #[test]
@@ -456,11 +463,11 @@ fn a_blank_or_oversized_edit_is_not_sent() {
     type_edit(&mut s, &long);
     s.crew_approval_edit_submit("perm-mia");
     assert!(raw_calls(&s, "crew_request_edit").is_empty());
-    assert!(s.crew_ui.approvals.errors["perm-mia"].contains("2 bytes"));
+    assert_eq!(s.crew_ui.approvals.errors["perm-mia"], "1 character too long. Shorten it first.");
     assert_eq!(s.crew_ui.approval.edits["perm-mia"].text, long, "nothing is cut");
     let rt = runtime_with(s, DESKTOP);
     let hint = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-approval-edit-hint")).and_then(|e| e.text);
-    assert_eq!(hint.as_deref(), Some("Too long: 8194 / 8192 bytes"));
+    assert_eq!(hint.as_deref(), Some("1 character too long"));
 }
 
 #[test]
@@ -492,7 +499,7 @@ fn the_last_answer_shows_its_result_for_a_few_seconds() {
     leo["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
     s.apply(requests_frame(json!([leo])));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(label(&rt, "crew-approval-result-perm-leo").starts_with("Sent"));
+    assert!(label(&rt, "crew-approval-result-perm-leo").starts_with("Allowed to send"));
     rt.update(|s, tx| {
         s.crew_approvals_tick(crate::crew::approvals::RESULT_SECS - 0.5, tx);
     });
@@ -595,12 +602,13 @@ fn a_request_without_once_options_keeps_the_chats_own_prompt() {
 }
 
 #[test]
-fn a_shape_only_request_shows_its_summary_and_an_empty_edit() {
+fn a_request_without_its_words_says_so_and_has_an_empty_edit() {
     let mut s = State::default();
     crate::crew::approval_shape_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
-    let words = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-approval-preview-perm-mia")).and_then(|e| e.text);
-    assert!(words.expect("a preview").starts_with("Contents not shown"));
+    assert!(!present(&rt, "crew-approval-preview-perm-mia"));
+    let words = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-approval-missing-perm-mia")).and_then(|e| e.text);
+    assert_eq!(words.as_deref(), Some("Troupe can't show what's in it. If you aren't sure, press \"Don't send\" and ask Mia."));
     tap(&mut rt, "crew-approval-edit-perm-mia");
     assert_eq!(rt.state.crew_ui.approval.edits["perm-mia"].text, "");
 }
@@ -637,11 +645,19 @@ fn phone_cards_stack_and_keep_every_control() {
     for key in ["crew-approval-send-perm-leo", "crew-approval-edit-perm-leo", "crew-approval-reject-perm-leo"] {
         assert!(present(&rt, key), "missing {key}");
     }
+    // The ones that are folded look like something to press.
+    let drawn = rt.elements();
+    for key in ["crew-approval-row-perm-raka", "crew-approval-row-perm-bima"] {
+        let row = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect(key);
+        let words = drawn.iter().find(|e| e.path.starts_with(&row.path) && e.text.as_deref().is_some_and(|w| w.contains(" wants to "))).expect(key);
+        let room = row.rect[0] + row.rect[2] - words.rect[0] - words.rect[2];
+        assert!((27.0..=29.0).contains(&room), "a chevron stands at the end of {key}: {room}");
+    }
     let mut s = State::default();
-    crate::crew::approval_chat_scene(&mut s);
+    crate::crew::approval_long_scene(&mut s);
     let mut rt = runtime_with(s, PHONE);
     assert!(present(&rt, "crew-approval-rule-switch-perm-mia"));
-    // A long draft folds to three lines with a way to read the rest.
+    // A long draft folds, with a way to read the rest.
     tap(&mut rt, "crew-approval-more-perm-mia");
     assert!(rt.state.crew_ui.approval.preview_open.contains("perm-mia"));
 }

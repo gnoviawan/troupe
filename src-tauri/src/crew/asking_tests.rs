@@ -12,7 +12,7 @@ use super::super::chat_modes::ChatMode;
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
-use crate::acp::limit_runtime::{relaunch, send_notice, Relaunch};
+use crate::acp::limit_runtime::{relaunch, send_notice, NotTaken, Relaunch};
 use crate::crew::requests::{ApprovalRequest, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
@@ -637,6 +637,67 @@ fn the_view_says_how_much_each_member_asks_in_an_asking_group() {
     );
 }
 
+/// A member has a chat of its own and one for its group. What the host saw in
+/// one of them says nothing about the other.
+#[test]
+fn what_a_member_does_for_a_group_does_not_change_what_its_own_chat_says() {
+    let mut ana = test_member("ana");
+    ana.created_at = 7;
+    ana.chat_id = Some("own".into());
+    let shop: CrewGroup =
+        serde_json::from_value(json!({ "id": "shop", "name": "Shop", "members": ["ana"] }))
+            .unwrap();
+    let mut state = CrewState {
+        members: vec![ana],
+        groups: vec![shop],
+        ..CrewState::default()
+    };
+    let asking = Asking::default();
+    let saw = |chat: &str, for_group: bool, mode: &str| {
+        let asks = asks(AskLevel::Some, mode);
+        let seen = Seen { chosen: None, asks };
+        asking.note(chat, for_group, seen);
+    };
+    let modes = |state: &CrewState| {
+        let view = asking.view(state);
+        let own = view.members["ana"].mode.clone();
+        (own, view.groups["shop"]["ana"].mode.clone())
+    };
+    saw("own", false, "own-turn");
+    saw("own", true, "group-turn");
+    let seen = |own: &str, group: &str| (own.to_string(), group.to_string());
+    assert_eq!(modes(&state), seen("own-turn", "group-turn"));
+
+    state.place_chats.push(crate::crew::place::PlaceChat {
+        chat_id: "for-shop".into(),
+        member_id: "ana".into(),
+        hire: 7,
+        place: Place::Group { id: "shop".into() },
+        opened_at: 1,
+        ended_at: None,
+        gone: false,
+    });
+    saw("for-shop", true, "shop-turn");
+    assert_eq!(modes(&state), seen("own-turn", "shop-turn"));
+    asking.forget("for-shop");
+    assert_ne!(modes(&state).1, "group-turn", "that was another chat");
+
+    state.members[0].approvals = SubagentApprovals::AllowAll;
+    let not_set = |mode: &str| NotSet {
+        mode: None,
+        wanted: mode.to_string(),
+    };
+    asking.note_not_set("for-shop", Some(not_set("plan")));
+    asking.note_hooks("for-shop", true);
+    let view = asking.view(&state);
+    assert!(view.own_mode_not_set.is_empty() && view.hooks_still_off.is_empty());
+    asking.note_not_set("own", Some(not_set("edit")));
+    asking.note_hooks("own", true);
+    let view = asking.view(&state);
+    assert_eq!(view.own_mode_not_set["ana"], not_set("edit"));
+    assert_eq!(view.hooks_still_off, ["ana"]);
+}
+
 /// No mode of OpenCode asks about commands, so the member does not run, also
 /// when one is chosen: a hire may have copied it from a sub-agent profile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1165,10 +1226,10 @@ fn follow_up(store: &CrewStore, id: &str) -> serde_json::Value {
     request["answer"]["followUp"].clone()
 }
 
-/// Nobody waits for the answer of a turn the host starts, so the chat says why
-/// it did not run. A client that sent the turn itself gets it as the reply.
+/// A client that sent the turn itself gets the refusal as the reply, and so does
+/// what sends the turn after an account limit: that tells the clients itself.
 #[tokio::test]
-async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
+async fn a_refusal_that_someone_waits_for_is_not_said_in_the_chat_too() {
     let (_store, chat) = member_in("asking-told", &["yolo"]);
     let (acp, relay, notices) = host_that_notices();
     let agent = AgentId("asking-told-agent".into());
@@ -1177,13 +1238,33 @@ async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
     let own = ask_for_mode(&agent, &chat, "own", TurnOrigin::User);
     let refused = run_prompt_turn(&acp, &relay, own).await;
     assert!(matches!(refused, Err(PromptTurnError::CannotAsk(_))));
-    assert!(notices.0.lock().is_empty());
 
     // This host does not know the work that the chat goes on with.
-    send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit").await;
+    let taken = send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit", None).await;
+    let Err(NotTaken::Refused(why)) = taken else {
+        panic!("the turn was not refused: {taken:?}");
+    };
     let words = "Troupe cannot tell which work this goes on with, so Member asking-told has to";
-    notices.are_one(&chat, words);
+    assert!(why.starts_with(words), "{why}");
+    assert!(notices.0.lock().is_empty());
     assert!(prompts.lock().is_empty());
+}
+
+/// Tried again, it would only be refused again, and a person can end this.
+#[tokio::test]
+async fn work_after_a_limit_does_not_wait_for_a_member_that_is_paused() {
+    let id = "asking-paused";
+    let (store, chat) = member_in(id, &["default"]);
+    let mut member = store.state().member(id).cloned().unwrap();
+    member.paused = true;
+    store.upsert_member(member, None).unwrap();
+    let (acp, relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-paused-agent".into());
+    acp.install_scripted_agent(agent.clone(), &chat.0, vec![]);
+    let taken = send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit", None).await;
+    let words = "Member asking-paused is paused. Resume Member asking-paused, then send a \
+                 message to continue.";
+    assert_eq!(taken, Err(NotTaken::Refused(words.to_string())));
 }
 
 /// An edited draft waits for a busy chat, but not for a member that cannot

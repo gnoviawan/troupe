@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::chat_activity::ChatActivity;
-use crate::crew::{CrewMemberView, State};
+use crate::crew::{CrewMemberView, State, needs_you_title};
 
 /// How long after the hire a member still counts as new.
 pub const NEW_FOR_MS: u64 = 24 * 60 * 60 * 1000;
@@ -79,19 +79,57 @@ pub fn is_idea(words: &str) -> bool {
     JOB_IDEAS.iter().any(|(_, idea)| idea.words == words)
 }
 
-/// Every member is new, so Today reads as the crew's first day.
+/// The largest words on Today. `hour` is the local one, 0 to 23.
 #[must_use]
-pub fn first_day(crew: &State, activity: &ChatActivity, now_ms: u64) -> bool {
-    !crew.members.is_empty() && crew.members.iter().all(|m| is_new(m, activity, now_ms))
+pub fn headline(things: usize, first_day: bool, hour: u8) -> String {
+    match hour {
+        _ if things > 0 => needs_you_title(things),
+        _ if first_day => "Your crew is settling in".to_owned(),
+        5..12 => "Good morning".to_owned(),
+        12..18 => "Good afternoon".to_owned(),
+        _ => "Good evening".to_owned(),
+    }
+}
+
+/// What the line under it says after the date.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub working: usize,
+    pub done: usize,
+    pub ideas: usize,
+}
+
+impl Counts {
+    /// `things` is None while nobody has said yet who needs the user.
+    #[must_use]
+    pub fn words(self, things: Option<usize>, first_day: bool) -> Vec<String> {
+        let mut out: Vec<String> = first_day.then(|| "first day".to_owned()).into_iter().collect();
+        if self.working > 0 {
+            out.push(format!("{} working", self.working));
+        }
+        if self.done > 0 {
+            out.push(format!("{} done today", self.done));
+        }
+        if self.ideas > 0 {
+            out.push(if self.ideas == 1 { "1 idea".to_owned() } else { format!("{} ideas", self.ideas) });
+        }
+        if out.is_empty() && things == Some(0) {
+            out.push("nobody needs you".to_owned());
+        }
+        out
+    }
+}
+
+/// Who passes work on to whoever fits.
+#[must_use]
+pub fn chief(crew: &State) -> Option<&CrewMemberView> {
+    crew.members.iter().find(|m| m.job.to_lowercase().contains("chief of staff"))
 }
 
 /// Who gets what is typed on Today: the chief of staff, else the member last used here.
 #[must_use]
 pub fn today_target(crew: &State) -> Option<&CrewMemberView> {
-    crew.members
-        .iter()
-        .find(|m| m.job.to_lowercase().contains("chief of staff"))
-        .or_else(|| crew.ask_target())
+    chief(crew).or_else(|| crew.ask_target())
 }
 
 /// Something to ask for on the first day, with the icon that goes beside it.
@@ -119,8 +157,14 @@ const JOB_IDEAS: [(&[&str], Idea); 9] = [
 pub fn ideas(crew: &State) -> Vec<(Idea, &CrewMemberView)> {
     let target = today_target(crew);
     let rest = crew.members.iter().filter(|m| target.is_none_or(|t| t.id != m.id));
+    ideas_of(target.into_iter().chain(rest))
+}
+
+/// Up to [`IDEAS`] ideas from the jobs of these members, in their order.
+#[must_use]
+pub fn ideas_of<'a>(members: impl IntoIterator<Item = &'a CrewMemberView>) -> Vec<(Idea, &'a CrewMemberView)> {
     let mut out: Vec<(Idea, &CrewMemberView)> = Vec::new();
-    for member in target.into_iter().chain(rest) {
+    for member in members {
         let job = member.job.to_lowercase();
         let idea = JOB_IDEAS.iter().find(|(words, _)| words.iter().any(|w| job.contains(w)));
         if let Some((_, idea)) = idea

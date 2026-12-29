@@ -1,7 +1,7 @@
 //! Deterministic member and hire scenes for the snapshot runner.
 use crate::State;
 use model::crew::{CrewPage, MemberChat};
-use model::crew_face::{Face, FaceState};
+use model::crew_face::FaceState;
 use serde_json::json;
 
 pub fn members_scene(s: &mut State) {
@@ -40,7 +40,7 @@ pub fn simple_scene(s: &mut State) {
         })
         .collect(),
     );
-    s.crew.open_page(CrewPage::Member { id: "mia".into() });
+    s.crew.enter(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open {
         member_id: "mia".into(),
         chat_id: "crew-mia".into(),
@@ -59,6 +59,14 @@ pub fn detailed_scene(s: &mut State) {
     simple_scene(s);
     s.crew.detailed = true;
 }
+
+/// `--scene crew-member-window-buttons`: the same chat with the window's own buttons over its bar,
+/// as Windows draws them.
+pub fn member_window_buttons_scene(s: &mut State) {
+    simple_scene(s);
+    s.draws_caption = true;
+}
+
 pub fn phone_scene(s: &mut State) {
     simple_scene(s);
 }
@@ -76,8 +84,101 @@ pub fn hire_scene(s: &mut State) {
     s.crew_job("Writer");
     if let Some(e) = &mut s.crew_ui.editor {
         e.name = rune::TextEdit::new("Sari");
-        e.face = Face::new(0, 0, 1, 0, 1);
     }
+}
+
+/// `--scene crew-hire-light`: the same in light mode.
+pub fn hire_light_scene(s: &mut State) {
+    hire_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-hire-jobs`: nobody is picked yet, and Code has profiles to copy.
+pub fn hire_jobs_scene(s: &mut State) {
+    members_scene(s);
+    super::code_scenes::profiles(s);
+    s.edit_crew_member(None);
+}
+
+/// `--scene crew-hire-form`: a job of the user's own, still to be written.
+pub fn hire_form_scene(s: &mut State) {
+    hire_jobs_scene(s);
+    s.crew_job("Custom");
+}
+
+/// `--scene crew-hire-refused`: the host would not take Sari.
+pub fn hire_refused_scene(s: &mut State) {
+    hire_scene(s);
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.error = Some("Sari couldn't be hired. Try again.".into());
+    }
+}
+
+/// `--scene crew-hire-throw-away`: Escape on a form with Sari in it.
+pub fn hire_throw_away_scene(s: &mut State) {
+    hire_scene(s);
+    s.leave_hire();
+}
+
+/// `--scene crew-hire-instead`: Orders was pressed on the empty Today while Sari's form was kept.
+pub fn hire_instead_scene(s: &mut State) {
+    hire_scene(s);
+    s.crew.members.clear();
+    s.open_crew_page(CrewPage::Today);
+    s.hire_for("Orders");
+}
+
+/// The one AI is Claude, and nobody is signed in to it.
+pub(super) fn claude_signed_out(s: &mut State) {
+    s.session.composer.agents = vec![crate::composer::AgentConfig {
+        id: "acp-registry:claude-acp".into(),
+        name: "Claude Agent".into(),
+        raw: json!({"id":"acp-registry:claude-acp","name":"Claude Agent"}),
+    }];
+    s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot =
+        Some(json!({"defaultAccountId":"a1","accounts":[{"id":"a1","name":"Default","signedIn":false}]}));
+}
+
+/// `--scene crew-hire-signed-out`: the AI Sari would think with needs a sign-in.
+pub fn hire_signed_out_scene(s: &mut State) {
+    hire_scene(s);
+    claude_signed_out(s);
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.agent = "acp-registry:claude-acp".into();
+    }
+}
+
+/// `--scene crew-hire-reconnected`: Hire was pressed, "Reconnect" came between, and what was typed
+/// is still there.
+pub fn hire_reconnected_scene(s: &mut State) {
+    hire_scene(s);
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.saving = true;
+        e.link_lost();
+    }
+}
+
+/// `--scene crew-edit-name`: Mia's name and face.
+pub fn edit_name_scene(s: &mut State) {
+    about_scene(s);
+    s.edit_crew_member(Some("mia"));
+}
+
+/// `--scene crew-edit-brain`: what Mia thinks with, on an AI with two models.
+pub fn edit_brain_scene(s: &mut State) {
+    about_scene(s);
+    s.session.composer.agents = vec![crate::composer::AgentConfig {
+        id: "assistant".into(),
+        name: "Assistant".into(),
+        raw: json!({"id":"assistant","name":"Assistant"}),
+    }];
+    let models = json!([{"modelId": "large", "name": "Large"}, {"modelId": "small", "name": "Small"}]);
+    s.session
+        .chat
+        .acp
+        .agent_options_cache
+        .insert("assistant".into(), json!({"models": {"availableModels": models, "currentModelId": "large"}}));
+    s.edit_crew_brain("mia");
 }
 
 /// Six teammates, one of each character, all acting out `state` in the rail and on Today.
@@ -136,25 +237,13 @@ pub fn faces_done_scene(s: &mut State) {
     faces_scene(s, FaceState::Done);
 }
 
-pub fn stopped_scene(s: &mut State) {
-    simple_scene(s);
-    let mut session = serde_json::from_value::<model::acp::types::Session>(json!({"id":"crew-mia","agentId":"assistant","status":"closed","title":null,"activeTurn":false,"openTurnId":null})).expect("scene session");
-    session.status = model::acp::types::SessionStatus::Closed;
-    session.last_error = Some(Some(
-        "Resume failed: AcpTransportError: Resource not found".into(),
-    ));
-    s.session
-        .chat
-        .acp
-        .sessions
-        .insert("crew-mia".into(), session);
-}
 pub fn pause_scene(s: &mut State) {
     members_scene(s);
     s.crew_ui.pause_all = true;
 }
 pub fn paused_scene(s: &mut State) {
     members_scene(s);
+    super::routine_scenes::mias_day(s);
     s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 86_400_000);
 }
 pub fn about_scene(s: &mut State) {
@@ -183,10 +272,14 @@ pub fn switch_scene(s: &mut State) {
 pub fn first_scene(s: &mut State) {
     members_scene(s);
     s.rail.live.activity.sessions.clear();
+    super::routine_scenes::mias_day(s);
 }
 
 /// Code with the shared member rows above Projects.
 pub fn code_expanded_scene(s: &mut State) {
+    if s.session.projects.store.projects.is_empty() {
+        super::code_scenes::with_project(s);
+    }
     members_scene(s);
     s.crew.mode = model::crew::WorkspaceMode::Code;
     s.crew.code_rail_collapsed = false;
@@ -246,5 +339,50 @@ pub fn approval_settings_scene(s: &mut State) {
     // The scene is its own answer: nothing is read from a host.
     ui.asked = true;
     ui.devices_asked = true;
-    s.crew.open_page(CrewPage::Settings);
+    s.crew.enter(CrewPage::Settings);
+}
+
+/// Nobody acts without asking, and the page is open in one of the devices of the list.
+pub fn approval_settings_empty_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    let devices = &mut s.device_trust.list.devices;
+    devices[1].name = "Rune on Linux".into();
+    devices[1].platform = "Linux".into();
+    s.device_trust.list.current_device_id = Some("kasir".into());
+}
+
+/// Leo is on "Without asking" and so is a group, and there is no rule.
+pub fn approval_settings_free_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    for m in s.crew.members.iter_mut().filter(|m| m.id == "leo") {
+        m.rest.insert("approvals".into(), json!("allowAll"));
+    }
+    let members = vec!["mia".to_owned(), "raka".to_owned()];
+    let mut group = model::crew_groups::CrewGroupView::new("shop".into(), "Shop team".into(), members);
+    group.approvals = Some("allowAll".into());
+    s.crew.groups = vec![group];
+}
+
+/// Nobody is on "Without asking", and Leo's AI does some things unasked by the host's own word.
+pub fn approval_settings_sometimes_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    let asks = json!({"members": {"leo": {"level": "some", "mode": "acceptEdits"}}, "agents": {}});
+    s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
+}
+
+/// The rules are here before the crew is.
+pub fn approval_settings_waiting_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    s.crew.members.clear();
+    s.crew.loaded = false;
+}
+
+/// The sheet of one rule.
+pub fn approval_rule_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.sheet = Some("r-mia".into());
 }

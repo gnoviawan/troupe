@@ -1,5 +1,5 @@
 //! The sentence box: a person says when and what, and a member sets the routine up. The member's
-//! Routines tab has one, and so does Schedule, where a picker says who gets the sentence.
+//! Routines tab has one, and so does Schedule, where the foot picks who gets the sentence.
 
 use model::crew::CrewMemberView;
 use model::crew_routines::{MAX_ASK_BYTES, clip_bytes};
@@ -10,11 +10,13 @@ use theme::icons as i;
 use troupe_protocol::ws::WsError;
 use ui::overlay::FieldMenu;
 use ui::paint::shadows;
+use ui::pointer::TOUCH_TARGET;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use super::routine_commands::words;
-use super::routines::Act;
+use super::routines::{Act, RoutinesUi};
+use super::schedule::small;
 use crate::State;
 use crate::ids::now_ms;
 
@@ -26,16 +28,60 @@ pub(crate) enum AskNote {
     Failed(String),
 }
 
+/// Whose sentence box it is. Each keeps its own words while another one is on screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AskOf {
+    /// Schedule's, whose foot picks a member.
+    #[default]
+    Schedule,
+    /// The one on this member's Routines tab.
+    Member(String),
+}
+
+/// A sentence on its way to its member: the request, and the words it was sent with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Asking {
+    tag: u64,
+    sentence: String,
+}
+
+/// A box that is not on screen, with its words.
+pub(crate) struct KeptAsk {
+    member: Option<String>,
+    text: TextEdit,
+    note: Option<AskNote>,
+    asking: Option<Asking>,
+}
+
+impl RoutinesUi {
+    /// Put the box of `of` on screen and keep the words of the one that was.
+    fn hold_ask(&mut self, of: AskOf) {
+        if self.ask_of == of {
+            return;
+        }
+        let was = std::mem::replace(&mut self.ask_of, of);
+        let left = KeptAsk {
+            member: self.ask_member.take(),
+            text: std::mem::take(&mut self.ask),
+            // Its answer comes while another box is on screen, so this one is not held up by it.
+            note: self.ask_note.take().filter(|note| *note != AskNote::Sending),
+            asking: self.asking.take(),
+        };
+        if !left.text.text.trim().is_empty() {
+            self.asks.insert(was, left);
+        }
+        if let Some(kept) = self.asks.remove(&self.ask_of) {
+            (self.ask_member, self.ask, self.ask_note, self.asking) = (kept.member, kept.text, kept.note, kept.asking);
+        }
+    }
+}
+
 impl State {
-    /// The sentence box belongs to one member: another member starts with an empty one.
+    /// The sentence box of a member's Routines tab, with what was typed there before.
     pub(crate) fn hold_ask_for(&mut self, member: &str) {
         let ui = &mut self.crew_ui.routines;
-        if ui.ask_member.as_deref() != Some(member) {
-            ui.ask_member = Some(member.to_owned());
-            ui.ask = TextEdit::default();
-            ui.ask_note = None;
-            ui.asking = None;
-        }
+        ui.hold_ask(AskOf::Member(member.to_owned()));
+        ui.ask_member = Some(member.to_owned());
     }
 
     pub(crate) fn ask_for_routine(&mut self, member: &str) {
@@ -49,10 +95,10 @@ impl State {
         self.crew_ui.routines.ask_note = Some(AskNote::Sending);
         let sent = self.routine_command(
             "crew_routine_ask",
-            json!({"memberId": member, "text": text}),
+            json!({"memberId": member, "text": &text}),
             Act::Ask(member.to_owned()),
         );
-        self.crew_ui.routines.asking = Some(sent);
+        self.crew_ui.routines.asking = Some(Asking { tag: sent, sentence: text });
     }
 
     /// Who the box on Schedule sends to: the one picked there, else the member last used on
@@ -62,11 +108,15 @@ impl State {
         held.and_then(|id| self.crew.members.iter().find(|m| m.id == *id)).or_else(|| self.crew.ask_target())
     }
 
-    /// Schedule came on screen: its box starts on the member last used, without words that were
-    /// typed for another.
+    /// Schedule came on screen: its box has the words that were typed there, for the member picked
+    /// there. An empty one starts on the member last used.
     pub(crate) fn enter_schedule(&mut self) {
-        if let Some(id) = self.crew.ask_target().map(|m| m.id.clone()) {
-            self.hold_ask_for(&id);
+        let last = self.crew.ask_target().map(|m| m.id.clone());
+        let ui = &mut self.crew_ui.routines;
+        ui.hold_ask(AskOf::Schedule);
+        if ui.ask.text.trim().is_empty() && ui.ask_member != last {
+            ui.ask_member = last;
+            ui.ask_note = None;
         }
     }
 
@@ -89,40 +139,42 @@ impl State {
             Err(e) => AskNote::Failed(words(e)),
         };
         let ui = &mut self.crew_ui.routines;
-        if ui.asking != Some(tag) {
-            return;
+        let on_screen = (&mut ui.ask, &mut ui.ask_note, &mut ui.asking);
+        let kept = ui.asks.values_mut().map(|kept| (&mut kept.text, &mut kept.note, &mut kept.asking));
+        let sent_from = std::iter::once(on_screen)
+            .chain(kept)
+            .find(|(_, _, asking)| matches!(asking, Some(asking) if asking.tag == tag));
+        let Some((text, said, asking)) = sent_from else { return };
+        let Some(Asking { sentence, .. }) = asking.take() else { return };
+        // Words typed since are for another routine, and this answer is not about them.
+        if text.text.trim() == sentence {
+            if result.is_ok() {
+                text.clear();
+            }
+            *said = Some(note);
         }
-        ui.asking = None;
         if result.is_ok() {
-            let sentence = ui.ask.text.trim().to_owned();
-            ui.ask.clear();
             ui.asked.insert(member.to_owned(), (sentence, now_ms()));
         }
-        ui.ask_note = Some(note);
+        ui.asks.retain(|_, kept| !kept.text.text.trim().is_empty());
     }
 }
 
+/// The words of the foot while there is nothing to say about a sentence that was sent.
+pub(super) fn first_words(m: &CrewMemberView) -> String {
+    format!("{} sets it up and shows it to you first", m.name)
+}
+
 /// The sentence box: a raised one-line field over a foot that says what happens to it. `whom`
-/// is the picker in front of the field on a page that is not about one member.
+/// begins the foot on a page that is not about one member: it says who sets the routine up, and
+/// picks another. While that is all the foot has to say, it stays on one line.
 pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, whom: Option<El>) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.routines;
     let sending = ui.ask_note == Some(AskNote::Sending);
     let locked = s.routines_locked() || sending;
-    let size = if phone { 15.0 } else { 14.0 };
-    let (hint, rest) = if whom.is_some() {
-        (
-            format!("Every Friday at 17:00, {} sends me the week's sales", m.name),
-            format!("Say who, when and what. {} sets it up and shows you first.", m.name),
-        )
-    } else {
-        (
-            "Every Friday at 17:00, send me a summary of the week".to_owned(),
-            format!("Say when and what. {} sets it up and shows it to you first.", m.name),
-        )
-    };
-    // The design draws the face of whoever sets it up beside the words.
-    let face = whom.is_some().then(|| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still));
+    // The one line of a phone's field has no room for more.
+    let hint = if phone { "Every Friday, send me the sales" } else { "Every Friday at 17:00, send me a summary of the week" };
     let (submit, send, new) = (m.id.clone(), m.id.clone(), m.id.clone());
     let field = Input::new(&ui.ask)
         .label(format!("Tell {} what to do and when", m.name))
@@ -159,11 +211,12 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
             .items_center()
             .radius(20.0)
             .fill(c.popover)
-            .children(whom)
             .child(field)
             .child(
                 Button::icon_only(&i::ARROW_UP, format!("Send to {}", m.name), ButtonSize::IconSm)
                     .variant(ButtonVariant::Composer)
+                    .side(if phone { 36.0 } else { 32.0 })
+                    .reach(if phone { TOUCH_TARGET } else { 32.0 })
                     .disabled(locked || ui.ask.text.trim().is_empty())
                     .build(t)
                     .key("crew-routine-ask-send")
@@ -171,24 +224,33 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
             ),
         &t.shadows.shadow_control,
     );
-    let (foot, ink) = match &ui.ask_note {
-        None => (rest, c.muted_foreground),
-        Some(AskNote::Sending) => (format!("Sending to {}…", m.name), c.muted_foreground),
+    let note = match &ui.ask_note {
+        // On a phone there is room for one line beside the button, as on Schedule.
+        None if phone => whom.is_none().then(|| (format!("{} sets it up", m.name), c.muted_foreground)),
+        None => whom.is_none().then(|| (format!("{}.", first_words(m)), c.muted_foreground)),
+        Some(AskNote::Sending) => Some((format!("Sending to {}…", m.name), c.muted_foreground)),
         Some(AskNote::Sent) => {
-            (format!("Sent to {}. You'll check it here before it's on.", m.name), c.muted_foreground)
+            Some((format!("Sent to {}. You'll check it here before it's on.", m.name), c.muted_foreground))
         }
-        Some(AskNote::Failed(why)) => (why.clone(), c.destructive),
+        Some(AskNote::Failed(why)) => Some((why.clone(), c.destructive)),
     };
+    let note = note.map(|(words, ink)| {
+        text(words)
+            .key("crew-routine-ask-note")
+            .role("status")
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+            .color(ink)
+            .wrap()
+            .grow(1.0)
+            .min_w(if phone { 140.0 } else { 180.0 })
+    });
+    let alone = note.is_none();
     // The member may answer with a question instead of a routine: that is in the chat.
     let chat = (ui.ask_note == Some(AskNote::Sent)).then(|| {
         let member = m.id.clone();
-        Button::new("Open chat")
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .build(t)
+        small(t, "Open chat", ButtonVariant::Ghost, phone)
             .key("crew-routine-ask-open")
-            .min_h(if phone { 44.0 } else { 28.0 })
-            .on_press(move |s: &mut State| s.open_crew_member(&member))
+            .on_press(move |s: &mut State| s.open_member_here(&member))
     });
     let foot = row()
         .w_full()
@@ -196,28 +258,19 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
         .pl(16.0)
         .pr(8.0)
         .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .children(face)
-        .child(
-            text(foot)
-                .key("crew-routine-ask-note")
-                .role("status")
-                .font(sans(size - 2.0, 400.0, 18.0))
-                .color(ink)
-                .wrap()
-                .grow(1.0)
-                .min_w(180.0),
-        )
+        .items_center();
+    let foot = if alone { foot.justify_between() } else { foot.flex_wrap() };
+    let foot = foot
+        .children(whom)
+        .children(note)
         .children(chat)
         .child(
-            Button::new("Set it up yourself")
+            Button::new("Use a form")
                 .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                 .disabled(s.routines_locked())
                 .build(t)
                 .key("crew-routine-new")
-                .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| s.new_routine(&new)),
         );
     col()

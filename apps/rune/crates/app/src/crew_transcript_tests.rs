@@ -1,10 +1,13 @@
 //! The Crew transcript while a reply streams: nothing below the words covers them, on any frame
 //! of the motion a new line sets off.
+use client::ws::Output;
 use rune::{Cx, El, Env, Runtime, col, text};
 use serde_json::json;
+use troupe_protocol::ws::WsError;
 
 use crate::crew_approvals_tests::{ledger, requests_frame};
-use crate::tests::{present, runtime_with};
+use crate::sync::Pending;
+use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
 const SIZES: [(f32, f32); 3] = [(1440.0, 900.0), (820.0, 900.0), (390.0, 844.0)];
@@ -127,20 +130,185 @@ fn a_streaming_reply_is_never_covered_by_an_approvals_result() {
     stream_above(answered_scene, "crew-approval-result-perm-mia");
 }
 
+/// The request is on screen once, whole, and under the words of `above`.
+fn one_card(rt: &Runtime<State>, id: &str, above: &str, when: &str) {
+    let names = [format!("crew-approval-{id}"), format!("crew-approval-result-{id}")];
+    let elements = rt.elements();
+    let cards: Vec<_> = elements.iter().filter(|e| e.key.as_ref().is_some_and(|key| names.contains(key))).collect();
+    assert_eq!(cards.len(), 1, "one card or its line, with those that leave: {when}");
+    let card = cards[0];
+    assert_eq!(card.opacity, 1.0, "it does not fade: {when}");
+    let end = drawn(rt, above).0;
+    assert!(card.rect[1] >= end - 0.5, "at {} it covers words that end at {end}: {when}", card.rect[1]);
+    let working = elements.iter().find(|e| e.key.as_deref() == Some("crew-working-crew-mia") && !e.exiting);
+    if let Some(working) = working {
+        let bottom = card.rect[1] + card.rect[3];
+        assert!(working.rect[1] >= bottom - 0.5, "the row under it covers it: {when}");
+    }
+}
+
+/// Makes a change and looks at the first frames it sets off and at the last one.
+fn watched(rt: &mut Runtime<State>, id: &str, above: &str, what: &str, change: impl FnOnce(&mut State)) {
+    rt.update(|s, _| change(s));
+    rt.frame(0.0);
+    one_card(rt, id, above, &format!("as {what}"));
+    for n in 0..20 {
+        rt.frame(FRAME);
+        one_card(rt, id, above, &format!("{what}, frame {n}"));
+    }
+    rt.settle_all();
+    rt.frame(FRAME);
+    one_card(rt, id, above, &format!("after {what}"));
+}
+
+fn step(s: &mut State, id: &str, at: f64) {
+    let step = json!({"toolCallId": id, "title": "Send the reply", "status": "completed", "timestamp": at});
+    let tools = s.session.chat.acp.tool_calls.get_mut("crew-mia").expect("the tools");
+    tools.push(serde_json::from_value(step).expect("a tool"));
+}
+
+/// The card was drawn under the message, then under the steps, then as a row: each time the one
+/// before was still leaving, and the reader saw two.
+#[test]
+fn a_request_is_drawn_once_from_the_question_to_the_next_words() {
+    for size in SIZES {
+        let mut s = State::default();
+        crew::approval_chat_scene(&mut s);
+        let working = {
+            let mut s = State::default();
+            crew::working_scene(&mut s);
+            s.session.chat.acp.sessions.remove("crew-mia").expect("a session at work")
+        };
+        s.session.chat.acp.sessions.insert("crew-mia".into(), working);
+        reply(&mut s, 40, false);
+        let asked = s.session.chat.acp.pending_permissions.remove("perm-mia").expect("the request");
+        let pending = ledger(&s);
+        s.crew_ui.approvals.requests.clear();
+        let mut answered = pending.clone();
+        answered[0]["state"] = json!("answered");
+        answered[0]["answer"] = json!({"optionId": "allow", "at": 6, "edited": false});
+
+        let mut rt = runtime_with(s, size);
+        rt.settle_all();
+        rt.frame(FRAME);
+        assert!(!present(&rt, "crew-approval-perm-mia"));
+        watched(&mut rt, "perm-mia", "md-a2", "the request arrives", |s| {
+            s.session.chat.acp.pending_permissions.insert("perm-mia".into(), asked);
+            s.apply(requests_frame(pending));
+        });
+        assert!(present(&rt, "crew-approval-place-perm-mia"), "it is a row of its own");
+        watched(&mut rt, "perm-mia", "crew-steps-crew-mia-send", "a step comes before it", |s| step(s, "send", 5.0));
+        watched(&mut rt, "perm-mia", "crew-steps-crew-mia-send", "it is answered", |s| {
+            s.session.chat.acp.pending_permissions.remove("perm-mia");
+            s.apply(requests_frame(answered));
+        });
+        assert!(present(&rt, "crew-approval-result-perm-mia"));
+        watched(&mut rt, "perm-mia", "crew-steps-crew-mia-send", "the member goes on", |s| {
+            let said = json!({"id": "a3", "role": "agent", "blocks": [{"type": "text", "text": words(30)}], "streaming": true, "timestamp": 7.0});
+            let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat");
+            messages.push(serde_json::from_value(said).expect("a message"));
+        });
+        assert!(top(&rt, "crew-message-a3") > top(&rt, "crew-approval-result-perm-mia"));
+    }
+}
+
+/// Mia's request while her turn runs, with her words over it.
+fn asking(size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::default();
+    crew::approval_chat_scene(&mut s);
+    let mut at_work = State::default();
+    crew::working_scene(&mut at_work);
+    let session = at_work.session.chat.acp.sessions.remove("crew-mia").expect("a session at work");
+    s.session.chat.acp.sessions.insert("crew-mia".into(), session);
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(FRAME);
+    rt
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+/// The chat drops its prompt with the press, and the list that says "answered" comes later.
+#[test]
+fn a_request_stays_where_it_is_until_the_host_says_that_it_was_answered() {
+    for size in SIZES {
+        for press in ["send", "reject"] {
+            let mut rt = asking(size);
+            let mut answered = ledger(&rt.state);
+            let place = top(&rt, "crew-approval-place-perm-mia");
+            tap(&mut rt, &format!("crew-approval-{press}-perm-mia"));
+            assert!(rt.state.session.chat.acp.pending_permissions.is_empty(), "the answer left through the chat");
+            for n in 0..30 {
+                let when = format!("{press}, frame {n} at {size:?}");
+                one_card(&rt, "perm-mia", "md-a2", &when);
+                assert!((top(&rt, "crew-approval-place-perm-mia") - place).abs() < 0.5, "it moved: {when}");
+                assert!(says(&rt, "budi@tokorasa.example"), "who gets it is still there: {when}");
+                assert!(!present(&rt, "crew-working-crew-mia"), "nothing comes under it: {when}");
+                rt.frame(FRAME);
+            }
+            tap(&mut rt, &format!("crew-approval-{press}-perm-mia"));
+            assert_eq!(rt.state.session.sync.pending.values().filter(|p| matches!(p, Pending::Answer(_))).count(), 1, "one answer");
+
+            answered[0]["state"] = json!("answered");
+            let option = if press == "send" { "allow" } else { "reject" };
+            answered[0]["answer"] = json!({"optionId": option, "at": 6, "edited": false});
+            watched(&mut rt, "perm-mia", "md-a2", "the list comes", |s| s.apply(requests_frame(answered)));
+            assert!(present(&rt, "crew-approval-place-perm-mia") && present(&rt, "crew-approval-result-perm-mia"));
+            assert!(rt.state.crew_ui.approval.sent.is_empty(), "nothing of it is kept");
+        }
+    }
+}
+
+#[test]
+fn what_a_member_does_after_the_answer_goes_under_it() {
+    for size in SIZES {
+        let mut rt = asking(size);
+        tap(&mut rt, "crew-approval-send-perm-mia");
+        watched(&mut rt, "perm-mia", "md-a2", "a step before the list", |s| step(s, "after", 50.0));
+        assert!(top(&rt, "crew-steps-crew-mia-after") > top(&rt, "crew-approval-perm-mia"), "{size:?}");
+        assert!(present(&rt, "crew-working-crew-mia"), "the work goes on: {size:?}");
+    }
+}
+
+#[test]
+fn a_refused_answer_leaves_the_same_card_to_press_again() {
+    let mut rt = asking(SIZES[0]);
+    let answers = |s: &State| -> Vec<u64> {
+        s.session.sync.pending.iter().filter(|(_, p)| matches!(p, Pending::Answer(_))).map(|(call, _)| *call).collect()
+    };
+    tap(&mut rt, "crew-approval-send-perm-mia");
+    let call = answers(&rt.state)[0];
+    let error = WsError { code: "INTERNAL".into(), message: "the store is busy".into(), details: None };
+    watched(&mut rt, "perm-mia", "md-a2", "the answer is refused", |s| s.apply(Output::Reply { call, result: Err(error) }));
+    assert!(rt.state.crew_ui.approval.sent.is_empty());
+    assert!(present(&rt, "crew-approval-perm-mia"));
+    tap(&mut rt, "crew-approval-send-perm-mia");
+    assert_eq!(answers(&rt.state).len(), 1, "the second press is an answer too");
+}
+
+#[test]
+fn a_request_in_a_group_is_drawn_once_too() {
+    for size in SIZES {
+        let mut s = State::default();
+        crew::group_approval_scene(&mut s);
+        let pending = ledger(&s);
+        let turn = s.crew_ui.approvals.requests[0].turn_id.clone();
+        s.crew_ui.approvals.requests.clear();
+        let mut rt = runtime_with(s, size);
+        rt.settle_all();
+        rt.frame(FRAME);
+        let mut pending = pending;
+        pending[0]["turnId"] = json!(turn);
+        watched(&mut rt, "perm-raka", "md-t-nina", "the request arrives", |s| s.apply(requests_frame(pending)));
+    }
+}
+
 /// The reply is followed by one tool call.
 fn steps_scene(s: &mut State) {
     crew::simple_scene(s);
-    let step = serde_json::from_value(
-        json!({"toolCallId": "send", "title": "Send the reply", "status": "completed", "timestamp": 5.0}),
-    );
-    let tools = s
-        .session
-        .chat
-        .acp
-        .tool_calls
-        .get_mut("crew-mia")
-        .expect("the tools");
-    tools.push(step.expect("a tool"));
+    step(s, "send", 5.0);
 }
 
 #[test]

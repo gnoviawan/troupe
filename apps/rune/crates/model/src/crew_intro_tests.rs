@@ -70,20 +70,6 @@ fn a_new_hire_stays_unspoken_until_something_starts() {
 }
 
 #[test]
-fn it_is_the_first_day_only_while_everyone_is_new() {
-    let quiet = ChatActivity::default();
-    let both = |leo: u64| {
-        crew(json!([
-            {"id": "sari", "name": "Sari", "createdAt": NOW - HOUR},
-            {"id": "leo", "name": "Leo", "createdAt": leo}
-        ]))
-    };
-    assert!(first_day(&both(NOW - 2 * HOUR), &quiet, NOW));
-    assert!(!first_day(&both(NOW - 48 * HOUR), &quiet, NOW));
-    assert!(!first_day(&State::default(), &quiet, NOW));
-}
-
-#[test]
 fn today_asks_the_chief_of_staff_before_the_member_last_used() {
     let mut team = crew(json!([
         {"id": "leo", "name": "Leo", "title": "Inbox"},
@@ -123,4 +109,25 @@ fn ideas_come_from_the_jobs_once_each_with_the_targets_first() {
     assert_eq!(offered(&team)[0], ("Compare three suppliers", "F".to_owned()));
     team.members.retain(|m| m.id == "d");
     assert!(ideas(&team).is_empty());
+}
+
+#[test]
+fn todays_headline_names_what_waits_then_the_first_day_then_the_time_of_day() {
+    assert_eq!(headline(3, true, 9), "3 things need you");
+    assert_eq!(headline(0, true, 9), "Your crew is settling in");
+    let greetings = [(4, "Good evening"), (5, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (18, "Good evening")];
+    for (hour, words) in greetings {
+        assert_eq!(headline(0, false, hour), words, "{hour}");
+    }
+}
+
+#[test]
+fn the_line_under_the_headline_counts_only_what_there_is() {
+    let counts = Counts { working: 2, done: 12, ideas: 1 };
+    assert_eq!(counts.words(Some(0), false), ["2 working", "12 done today", "1 idea"]);
+    assert_eq!(Counts::default().words(Some(0), false), ["nobody needs you"]);
+    assert_eq!(Counts::default().words(Some(0), true), ["first day"]);
+    assert!(Counts::default().words(Some(1), false).is_empty(), "the headline says who does");
+    assert!(Counts::default().words(None, false).is_empty(), "nobody has said yet");
+    assert_eq!(counts.words(None, false).len(), 3, "what is known is said");
 }

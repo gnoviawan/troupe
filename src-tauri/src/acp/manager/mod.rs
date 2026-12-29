@@ -75,21 +75,25 @@ mod activity;
 pub(crate) use activity::{ParentActivity, ParentActivitySource};
 mod close;
 mod discard_empty;
+mod end_chat;
 mod exit;
 pub(crate) use gates::{
-    gate_mcp_servers, is_claude_agent_acp, ApiKey, AuthCredential, ConfigOptionValue,
-    GatewayAuthInput, SubagentSessions,
+    gate_mcp_servers, is_claude_agent_acp, is_reopen_unsupported, is_unanswered, ApiKey, AuthCredential,
+    ConfigOptionValue, GatewayAuthInput, SubagentSessions,
 };
 mod handover;
 mod history;
 mod import_session_history;
 mod late_record;
 mod launch;
+mod member_apps;
 pub use ask_rules::{AskRules, BackgroundWork};
 pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
+pub(crate) use member_apps::AppsNow;
 mod import_steps;
+mod native_subagent_messages;
 mod native_subagents;
 mod option_restore;
 mod npx_missing_bin;
@@ -147,9 +151,13 @@ mod agent_tools_loop_tests;
 #[cfg(test)]
 mod background_commands_tests;
 #[cfg(test)]
+mod command_work_tests;
+#[cfg(test)]
 mod legacy_model_switch_tests;
 #[cfg(test)]
 mod native_subagents_loop_tests;
+#[cfg(test)]
+mod native_subagent_message_tests;
 #[cfg(test)]
 mod native_subagent_work_tests;
 #[cfg(test)]
@@ -798,6 +806,8 @@ pub struct AcpManager {
     /// The mode and options of the chats that were reopened to ask about
     /// something else (`ask_rules`), until they are set again.
     lost_in_reopen: Mutex<HashMap<SessionId, ask_rules::Lost>>,
+    /// The apps the live chats of crew members were opened with (`member_apps`).
+    opened_apps: Mutex<HashMap<(AgentId, SessionId), member_apps::OpenedApps>>,
     claude_limit: std::sync::OnceLock<crate::acp::claude_limit::ClaudeLimitHandle>,
     codex_limit: std::sync::OnceLock<crate::acp::codex_limit::CodexLimitHandle>,
     antigravity_limit: std::sync::OnceLock<crate::acp::antigravity_limit::AntigravityLimitHandle>,
@@ -861,6 +871,7 @@ impl AcpManager {
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
             lost_in_reopen: Mutex::default(),
+            opened_apps: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -931,6 +942,7 @@ impl AcpManager {
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
             lost_in_reopen: Mutex::default(),
+            opened_apps: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -1819,6 +1831,19 @@ impl AcpManager {
             .ok_or_else(|| format!("unknown agent: {agent_id}"))
     }
 
+    /// Whether the agent says it takes pictures in a prompt.
+    pub(crate) fn takes_pictures(&self, agent_id: &AgentId) -> bool {
+        self.capabilities(agent_id)
+            .is_ok_and(|caps| caps.prompt_capabilities.image)
+    }
+
+    /// Whether the agent says it can open a chat again that it had before.
+    pub(crate) fn can_reopen_chats(&self, agent_id: &AgentId) -> bool {
+        self.capabilities(agent_id).is_ok_and(|caps| {
+            gate_resume_session(&caps).is_ok() || gate_load_session(&caps).is_ok()
+        })
+    }
+
     /// Resolve the stable agent namespace (config id or safe fallback) for a
     /// live agent. Returns `Ok(Some(namespace))` when the agent has a stable
     /// namespace, `Ok(None)` when it has none, or `Err` when the agent is
@@ -2066,10 +2091,16 @@ impl AcpManager {
         // switch, reopen on send) passes the saved list itself, else the
         // recipe's list or a fallback, and only a client's list replaces the
         // saved one.
-        let client_list = mcp_servers.is_some() && moving.is_none();
-        let mcp_servers = match mcp_servers {
-            Some(list) => Some(list),
-            None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
+        // The chat of a crew member has the apps of the member, whatever list a
+        // client still knows.
+        let apps = self.member_apps(&session_key);
+        let client_list = mcp_servers.is_some() && moving.is_none() && apps.is_none();
+        let mcp_servers = match (&apps, mcp_servers) {
+            (Some(apps), _) => {
+                Some(self.servers_of_apps(&session_key, apps, Some(agent_id)).await)
+            }
+            (None, Some(list)) => Some(list),
+            (None, None) => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
         };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
         let ask_rules = crate::crew::asking::ask_rules_of(&session_key);
@@ -2081,6 +2112,7 @@ impl AcpManager {
             .await?;
         let saved = self.saved_options(&session_key).await;
         let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let opening = self.begin_opening(agent_id, &session_id, apps);
         let mut outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
             session_id: session_id.clone(),
             cwd,
@@ -2094,6 +2126,9 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
+        self.end_opening(agent_id, &session_id, opening, &outcome);
+        // An agent may build a session that it loads anew from its history.
+        crate::crew::told::forget(&session_key);
         if let Ok(reopen) = &mut outcome {
             if let Some(restoring) = restoring {
                 restoring.opened();
@@ -2258,10 +2293,16 @@ impl AcpManager {
         // switch, reopen on send) passes the saved list itself, else the
         // recipe's list or a fallback, and only a client's list replaces the
         // saved one.
-        let client_list = mcp_servers.is_some() && moving.is_none();
-        let mcp_servers = match mcp_servers {
-            Some(list) => Some(list),
-            None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
+        // The chat of a crew member has the apps of the member, whatever list a
+        // client still knows.
+        let apps = self.member_apps(&session_key);
+        let client_list = mcp_servers.is_some() && moving.is_none() && apps.is_none();
+        let mcp_servers = match (&apps, mcp_servers) {
+            (Some(apps), _) => {
+                Some(self.servers_of_apps(&session_key, apps, Some(agent_id)).await)
+            }
+            (None, Some(list)) => Some(list),
+            (None, None) => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
         };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
         let ask_rules = crate::crew::asking::ask_rules_of(&session_key);
@@ -2273,6 +2314,7 @@ impl AcpManager {
             .await?;
         let saved = self.saved_options(&session_key).await;
         let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let opening = self.begin_opening(agent_id, &session_id, apps);
         let mut outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
             session_id: session_id.clone(),
             cwd,
@@ -2284,6 +2326,7 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
+        self.end_opening(agent_id, &session_id, opening, &outcome);
         if let Ok(reopen) = &mut outcome {
             if let Some(restoring) = restoring {
                 restoring.opened();
@@ -3131,7 +3174,8 @@ impl AcpManager {
         }
         if let Some(agent_id) = recorded_agent_id.filter(|id| !id.is_empty()) {
             let recorded = AgentId(agent_id.to_string());
-            if !stop.contains(&recorded) {
+            // It may run other chats by now, and this one is not on it.
+            if !stop.contains(&recorded) && !self.holds_another_chat(&recorded, session_id).await {
                 stop.push(recorded);
             }
         }
@@ -3146,7 +3190,8 @@ impl AcpManager {
     }
 
     /// Stop an agent for the idle reaper: same teardown as [`Self::kill`], but
-    /// announced with reason `reaped`.
+    /// announced with reason `reaped`. Refused while a turn is being made ready
+    /// for the agent.
     pub async fn reap_agent(&self, agent_id: &AgentId) -> Result<(), String> {
         self.stop_agent(agent_id, ExitIntent::Reaped).await
     }
@@ -3155,32 +3200,52 @@ impl AcpManager {
     /// `Drop`). The driver still winds down and kills the agent process; only
     /// the wait for its thread is skipped. Idempotent.
     pub(crate) fn kill_detached(&self, agent_id: &AgentId) {
-        drop(self.detach_agent(agent_id, ExitIntent::Killed));
+        if let Ok(entry) = self.take_entry(agent_id, ExitIntent::Killed) {
+            drop(self.wind_down(agent_id, ExitIntent::Killed, entry));
+        }
     }
 
     async fn stop_agent(&self, agent_id: &AgentId, intent: ExitIntent) -> Result<(), String> {
-        if let Some(handle) = self.detach_agent(agent_id, intent) {
+        let entry = self.take_entry(agent_id, intent)?;
+        if let Some(handle) = self.wind_down(agent_id, intent, entry) {
             // Bounded join: a wedged agent must never make `kill` hang.
             join_thread_bounded(handle).await;
         }
         Ok(())
     }
 
-    /// Deregister the agent and ask its driver to shut down. Returns the
-    /// driver thread to join, or `None` when the agent is already gone.
-    fn detach_agent(&self, agent_id: &AgentId, intent: ExitIntent) -> Option<JoinHandle<()>> {
+    /// Deregister the agent. `None` when it is already gone.
+    fn take_entry(
+        &self,
+        agent_id: &AgentId,
+        intent: ExitIntent,
+    ) -> Result<Option<AgentEntry>, String> {
+        let mut agents = self.agents.lock();
+        // Under the lock: a turn is noted before it looks the agent up, so it
+        // is either seen here or finds the agent gone.
+        if intent == ExitIntent::Reaped && self.starting_turns.on(agent_id) > 0 {
+            return Err("a turn is being made ready for it".to_string());
+        }
         // The exit intent is recorded under the same `agents` lock the
         // driver's self-reap removes its entry under, so a teardown that races
         // this stop either removed the entry first (nothing to stop) or reads
         // the intent already set and announces `killed`/`reaped`.
-        let entry = {
-            let mut agents = self.agents.lock();
-            let entry = agents.remove(agent_id);
-            if let Some(entry) = &entry {
-                entry.exit.set(intent);
-            }
-            entry
-        };
+        let entry = agents.remove(agent_id);
+        if let Some(entry) = &entry {
+            entry.exit.set(intent);
+        }
+        Ok(entry)
+    }
+
+    /// Ask the driver of an agent that [`Self::take_entry`] deregistered to
+    /// shut down. Returns the driver thread to join, or `None` when the agent
+    /// was already gone.
+    fn wind_down(
+        &self,
+        agent_id: &AgentId,
+        intent: ExitIntent,
+        entry: Option<AgentEntry>,
+    ) -> Option<JoinHandle<()>> {
         // Orchestrated runs whose parent agent is this one stop with it in
         // the driver teardown (`settle_orphaned_runs`), which every exit runs.
         //
@@ -3548,6 +3613,15 @@ impl AcpManager {
             },
         );
         record
+    }
+
+    /// Fixture: `agent_id` says that it can resume a session.
+    #[cfg(test)]
+    pub(crate) fn let_test_agent_resume(&self, agent_id: &AgentId) {
+        let mut agents = self.agents.lock();
+        if let Some(entry) = agents.get_mut(agent_id) {
+            entry.capabilities.session_capabilities.resume = Some(Default::default());
+        }
     }
 
     /// CAP-11 (VG2): install a test agent whose capabilities pass

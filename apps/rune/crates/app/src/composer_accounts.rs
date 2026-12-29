@@ -157,7 +157,7 @@ impl State {
     fn chip_scope(&self, host: &Host) -> Option<(Provider, String, Option<String>)> {
         let (config, session) = match host {
             Host::Chat(id) => (self.chat_config_id(id)?, Some(id.clone())),
-            Host::Launcher(_) => (self.shown_agent_id(host)?, None),
+            Host::Launcher(_) | Host::Group(_) => (self.shown_agent_id(host)?, None),
         };
         let provider = chip::provider_for_config(&config)?;
         let project = self.project_of(host).filter(|p| !p.is_empty())?;
@@ -626,7 +626,7 @@ impl State {
         let mut hosts: Vec<Host> = self.session.chat.acp.book.open_chat_tabs.iter().map(|id| Host::Chat(id.clone())).collect();
         hosts.extend(self.session.workspace.project().map(|p| Host::Launcher(p.to_owned())));
         hosts.extend(self.session.composer.drafts.keys().cloned());
-        if self.crew_ui.about
+        if self.about_member_id().is_some()
             && self.crew_ui.about_tab == crate::crew::about_state::AboutTab::Brain
             && let model::crew::MemberChat::Open { chat_id, .. } = &self.crew.member_chat
         {

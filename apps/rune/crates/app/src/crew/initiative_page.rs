@@ -4,7 +4,7 @@
 use model::crew::CrewMemberView;
 use model::crew_initiative::{Level, MemberInitiative, Status};
 use model::crew_initiative_settings::Field;
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::ThinBar as _;
 use ui::settings::card;
@@ -15,17 +15,21 @@ use super::approval_settings_view::section;
 use super::form_rows::{FADE, choices, error, note, picker, under, value};
 use super::initiative_settings::Spot;
 use super::local_time;
+use super::page::Page;
 use crate::State;
 
 /// Overlay key of the level menu, for the member in `leveling`.
 const LEVEL: &str = "crew-initiative-level";
+const WHAT: &str = "How much your crew does before you ask.";
 const WEEK: i64 = 7 * 24 * 3_600_000;
 
-pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let mut page = col().w_full().max_w(900.0);
-    if !phone {
+    if phone {
+        page = page.child(note(t, WHAT, true).mt(16.0));
+    } else {
         let title = text("Initiative").font(sans(22.0, 500.0, 28.0).tracking(-0.2)).color(t.colors.foreground);
-        page = page.child(title.role("heading").pb(12.0));
+        page = page.child(col().gap(4.0).pb(16.0).child(title.role("heading")).child(note(t, WHAT, false)));
     }
     let list = &s.crew_ui.initiative.list;
     let mut rows = Vec::new();
@@ -36,7 +40,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     }
     let body = match &list.status {
         Status::Ready if s.crew.loaded && rows.is_empty() => {
-            let words = row().w_full().px(14.0).py(12.0).child(note(t, "Nobody is on your crew yet.", phone));
+            let words = row().w_full().px(14.0).py(12.0).child(note(t, "Nobody works here yet. Hire someone first.", phone));
             card(t, "crew-initiative-nobody", vec![words])
         }
         Status::Ready if s.crew.loaded => card(t, "crew-initiative-members", rows),
@@ -49,14 +53,13 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .w_full()
         .min_h(0.0)
         .px(if phone { 16.0 } else { 56.0 })
+        .pt(if phone { 0.0 } else { 24.0 })
         .pb(40.0)
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .thin_bar(t);
-    let pane = col().key("crew-initiative-page").grow(1.0).w_full().min_h(0.0);
-    // The space above the title moves the window, as the other pages' top bars do.
-    let pane = if phone { pane } else { pane.child(el().w_full().h(40.0).window_drag()) };
-    pane.child(scroller)
+    let page = Page::new("crew-initiative-page").child(scroller);
+    if phone { page } else { page.bar(super::settings_rail::top_bar(t)) }
 }
 
 fn member_row(
@@ -105,6 +108,7 @@ fn member_row(
     col()
         .key(format!("crew-initiative-row-{}", m.id))
         .w_full()
-        .child(line.child(level.shrink_by(0.0)))
+        // As wide for every level, so the boxes of the list stand under each other.
+        .child(line.child(level.shrink_by(0.0).min_w(if phone { 104.0 } else { 96.0 }).justify_between()))
         .children(why.map(|why| under(error(t, why, phone).key("crew-initiative-level-error"))))
 }

@@ -69,7 +69,7 @@ pub fn parent_turn(rows: &[Row], messages: &[ChatMessage], at: usize) -> ParentT
             }
             RowKind::User(i) if messages.get(*i).is_some_and(is_steered) => {}
             // A switch or worktree row flushes the turn like a user message.
-            RowKind::User(_) | RowKind::Switch(_) | RowKind::Worktree => return ParentTurn::Superseded,
+            RowKind::User(_) | RowKind::Fold { .. } | RowKind::Switch(_) | RowKind::Worktree => return ParentTurn::Superseded,
             RowKind::Reply { .. } => {}
         }
     }
@@ -104,6 +104,9 @@ pub enum RowKind {
     /// A visible agent reply; `tail` ends the turn and carries its copy action. `turn` lists
     /// the turn's agent messages (only on the tail), whose text its Copy joins (`turnText`).
     Reply { index: usize, tail: bool, turn: Vec<usize> },
+    /// A run of messages that stands somewhere else as well, by the index of its first message
+    /// ([`super::folds`]). `active` while the turn that goes on is a part of it.
+    Fold { index: usize, active: bool },
     /// An agent switch marker, by its index in the session's switches: a row of its own
     /// between turns.
     Switch(usize),

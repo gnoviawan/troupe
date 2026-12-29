@@ -120,7 +120,7 @@ fn a_routed_quick_chat_opens_in_the_quick_view_without_a_workspace() {
 }
 
 #[test]
-fn a_routed_crew_chat_opens_like_a_quick_chat() {
+fn a_routed_crew_chat_that_is_no_teammates_opens_like_a_quick_chat() {
     let mut rt = shell();
     set(&mut rt, |s| {
         s.session.chats.is_loaded = false;
@@ -129,6 +129,8 @@ fn a_routed_crew_chat_opens_like_a_quick_chat() {
     });
     let row = json!([{ "sessionId": "ada", "kind": "crew", "title": "Ada", "createdAt": 1, "lastActivityAt": 1 }]);
     set(&mut rt, |s| s.chats_listed(Ok(Some(row.clone()))));
+    assert_eq!(rt.state.new_chat.quick, None, "whose chat it is comes with the crew");
+    set(&mut rt, |s| s.crew.loaded = true);
     assert_eq!(rt.state.new_chat.quick, Some(QuickView::Chat("ada".into())));
 }
 

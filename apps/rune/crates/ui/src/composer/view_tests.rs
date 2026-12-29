@@ -167,6 +167,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         }),
         usage: (s.used > 0.0).then_some(UsageView { used: s.used, size: 100.0, baseline: 0.0, open: false, compact: None, cost: None }),
         cta: None,
+        talk: None,
     };
     rune::col().child(rune::col().w(s.width.unwrap_or(if s.narrow { 368.0 } else { 768.0 })).child(composer(theme::tokens("termul", true), spec, &hooks())))
 }
@@ -286,6 +287,26 @@ fn a_file_tile_shows_its_size_and_goes_when_removed() {
     assert_eq!(rt.state.removed, vec![1]);
 }
 
+/// Six files with long names were six rows on a phone, and the talk was gone behind them.
+#[test]
+fn many_files_are_one_row_on_a_phone_and_lines_on_a_desktop() {
+    let file = |n: usize| Attachment::FileEmbed {
+        id: format!("f{n}"),
+        name: format!("wholesale-orders-of-september-{n}.csv"),
+        mime_type: "text/csv".into(),
+        text: String::new(),
+        size: 14 * 1024,
+    };
+    let files = || (0..6).map(file).collect::<Vec<_>>();
+    let phone = draw(App { attachments: files(), place: Place::Phone, narrow: true, ..App::default() });
+    let [_, top, _, height] = rect(&phone, "c-attachment-0");
+    assert_eq!(rect(&phone, "c-attachment-5")[1], top, "one row");
+    assert!(rect(&phone, "c-attachment-5")[2] > 150.0, "as wide as its name");
+    assert!(rect(&phone, "c-attachments")[3] < height + 12.0);
+    let desktop = draw(App { attachments: files(), ..App::default() });
+    assert!(rect(&desktop, "c-attachment-5")[1] > rect(&desktop, "c-attachment-0")[1]);
+}
+
 #[test]
 fn a_notice_docks_at_the_top_of_the_card() {
     let rt = draw(App { prompt: true, ..App::default() });
@@ -376,14 +397,16 @@ fn apart(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[test]
-fn a_finger_opens_a_staged_picture_and_removes_it_with_separate_targets() {
+fn a_finger_opens_a_staged_picture_and_removes_it_at_its_corner() {
     let image = |id: &str, name: &str| Attachment::Image { id: id.into(), name: name.into(), mime_type: "image/png".into(), base64: String::new() };
     let app = App { attachments: vec![image("a", "one.png"), image("b", "two.png")], place: Place::Phone, ..App::default() };
     let at = touch_rects(app, &["one.png", "Remove one.png", "two.png", "Remove two.png"]);
     assert!(at.iter().all(|r| r[2] >= 44.0 && r[3] >= 44.0), "{at:?}");
-    for (n, a) in at.iter().enumerate() {
-        assert!(at[n + 1..].iter().all(|b| apart(*a, *b)), "{at:?}");
+    for (picture, remove) in [(at[0], at[1]), (at[2], at[3])] {
+        assert!(remove[0] + remove[2] > picture[0] + picture[2] - 1.0 && remove[1] < picture[1], "the cross lies on the corner: {at:?}");
+        assert!(remove[0] >= picture[0] + picture[2] / 2.0 && remove[1] + remove[3] <= picture[1] + picture[3] / 2.0, "it leaves the rest of the picture free: {at:?}");
     }
+    assert!(apart(at[1], at[2]), "{at:?}");
 }
 
 #[test]

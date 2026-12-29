@@ -8,7 +8,7 @@ use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
-use super::{CrewError, CrewMember, CrewStore};
+use super::{CrewError, CrewMember, CrewState, CrewStore};
 use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -51,6 +51,12 @@ pub struct ApprovalRule {
     /// hand. It never covers what [`ApprovalRequest::beyond_offer`] marks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offered: bool,
+    /// Saved, switched off, for an answer that has not counted yet
+    /// ([`CrewStore::save_rule_off`]). One left like this by a host that
+    /// stopped goes at the next start: nobody made it, and it would keep the
+    /// host from offering a rule for that tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unanswered: bool,
 }
 
 impl ApprovalRule {
@@ -295,8 +301,8 @@ fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
 }
 
-/// `git push origin main` → `git push …`; arguments, flags and leading
-/// `NAME=value` assignments are dropped.
+/// `git push origin main` → `git push …`; arguments, flags, leading
+/// `NAME=value` assignments and the program's folder are dropped.
 fn command_words(command: &str) -> String {
     let command = command.trim_matches('`').trim();
     let mut cut = command.split_whitespace().next().is_some_and(is_assignment);
@@ -309,8 +315,9 @@ fn command_words(command: &str) -> String {
                 && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         };
         if !keep { cut = true; break; }
-        let word = if kept.is_empty() { word.rsplit('/').next().unwrap_or(word) } else { word };
-        kept.push(word);
+        let name = if kept.is_empty() { word.rsplit('/').next().unwrap_or(word) } else { word };
+        cut |= name.len() < word.len();
+        kept.push(name);
     }
     if kept.is_empty() { return "Run a command".into(); }
     let mut text = kept.join(" ");
@@ -439,11 +446,61 @@ pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules:
         && member.mcp_servers.iter().any(|app| stored.is_none_or(|stored| !stored.mcp_servers.contains(app)))
 }
 
+/// Where in `crew` the rule for `request` is. A new one is switched off.
+fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device: Option<String>, offered: bool) -> Result<usize, CrewError> {
+    let member = request.member_id.as_ref().filter(|id| crew.member(id).is_some())
+        .cloned().ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
+    if request.tool_name.is_none() && request.mcp_server.is_none() {
+        return Err(CrewError::Invalid("request has no recognizable tool or MCP server".into()));
+    }
+    let label = label.trim();
+    if label.is_empty() || label.len() > 512 { return Err(CrewError::Invalid("label must contain 1 to 512 bytes".into())); }
+    let matcher = RuleMatch::of(request);
+    if let Some(at) = crew.rules.iter().position(|r| r.member_id == member && r.matcher == matcher) {
+        return Ok(at);
+    }
+    if crew.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
+    crew.rules.push(ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: false, offered, unanswered: false });
+    Ok(crew.rules.len() - 1)
+}
+
+/// The answer that lets `request` of `member` through and the rule it is by,
+/// `None` for the member's own setting. Nothing when the user is to be asked.
+pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Option<(String, Option<String>)> {
+    // One yes to a tool that does what its arguments say, tells nothing about
+    // the next call.
+    request.beyond_offer = context.names_action || !context.is_harmless(request);
+    request.always_asks = fired_guard(member, request, context, registry).map(str::to_string);
+    if request.always_asks.is_some() || (context.began_alone && !context.is_harmless(request)) { return None; }
+    let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
+    // `other` says nothing about what the tool does: only a rule made for that
+    // exact kind, or AllowAll, covers it.
+    let other = request.kind.as_deref() == Some("other");
+    let rule = rules.iter()
+        .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
+        .map(|r| r.id.clone());
+    if rule.is_none() && !allow_all { return None; }
+    // Some agents offer no "once": then nothing is decided here.
+    Some((request.option("allow_once")?, rule))
+}
+
 impl CrewStore {
-    /// The member the first of `chats` that is a member's chat belongs to.
+    /// The member on the crew the first of `chats` that is a member's chat
+    /// belongs to. When that member left, nobody's policy counts: see
+    /// [`Self::member_left`].
     #[must_use]
     pub fn member_for_chats(&self, chats: &[String]) -> Option<super::MemberId> {
-        chats.iter().find_map(|chat| self.member_of_chat(chat))
+        let chat = chats.iter().find(|chat| self.member_of_chat(chat).is_some())?;
+        super::MemberId::parse(&self.member_working_in(chat)?.id).ok()
+    }
+
+    /// Whether the first of `chats` that is a member's chat belongs to one who
+    /// was let go. Then every call asks: another member may have the id by
+    /// now, and what an agent's own profile allows was for the member's work.
+    #[must_use]
+    pub fn member_left(&self, chats: &[String]) -> bool {
+        let chat = chats.iter().find(|chat| self.member_of_chat(chat).is_some());
+        chat.is_some_and(|chat| self.member_working_in(chat).is_none())
     }
 
     pub fn change_rule(&self, id: &str, enabled: Option<bool>) -> Result<(), CrewError> {
@@ -451,7 +508,7 @@ impl CrewStore {
         let mut next = self.prepare()?;
         let rule = next.rules.iter_mut().find(|r| r.id == id)
             .ok_or_else(|| CrewError::Invalid("unknown ruleId".into()))?;
-        if let Some(enabled) = enabled { rule.enabled = enabled; }
+        if let Some(enabled) = enabled { (rule.enabled, rule.unanswered) = (enabled, false); }
         let deleted = enabled.is_none().then(|| rule.clone());
         if deleted.is_some() { next.rules.retain(|r| r.id != id); }
         self.finish(next)?;
@@ -466,28 +523,41 @@ impl CrewStore {
         self.save_rule(request, label.unwrap_or(&request.title), device, false)
     }
 
+    /// Saves the rule of an answer that is still to be given, switched off: a
+    /// rule that cannot be saved answers nothing, and one whose answer does not
+    /// count lets nothing through. [`Self::rule_from_request`] turns it on. One
+    /// that is there already stays as it is. Answers the id of a new one.
+    pub fn save_rule_off(&self, request: &ApprovalRequest, label: Option<&str>, device: Option<String>) -> Result<Option<String>, CrewError> {
+        let _writer = self.writer.lock();
+        let mut next = self.prepare()?;
+        let known = next.rules.len();
+        let at = rule_for(&mut next, request, label.unwrap_or(&request.title), device, false)?;
+        if at < known { return Ok(None); }
+        next.rules[at].unanswered = true;
+        let id = next.rules[at].id.clone();
+        self.finish(next)?;
+        Ok(Some(id))
+    }
+
+    /// The answer of [`Self::save_rule_off`] did not count, so its new rule goes,
+    /// unless somebody turned it on since.
+    pub fn drop_rule_left_off(&self, id: &str) -> Result<(), CrewError> {
+        let _writer = self.writer.lock();
+        let mut next = self.prepare()?;
+        next.rules.retain(|r| r.id != id || r.enabled);
+        self.finish(next)?;
+        Ok(())
+    }
+
     /// Makes the rule from `request`, or turns it on. Call with the writer
     /// lock held.
     pub(super) fn save_rule(&self, request: &ApprovalRequest, label: &str, device: Option<String>, offered: bool) -> Result<ApprovalRule, CrewError> {
         let mut next = self.prepare()?;
-        let member = request.member_id.as_ref().filter(|id| next.member(id).is_some())
-            .cloned().ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
-        if request.tool_name.is_none() && request.mcp_server.is_none() {
-            return Err(CrewError::Invalid("request has no recognizable tool or MCP server".into()));
-        }
-        let label = label.trim();
-        if label.is_empty() || label.len() > 512 { return Err(CrewError::Invalid("label must contain 1 to 512 bytes".into())); }
-        let matcher = RuleMatch::of(request);
-        let rule = if let Some(rule) = next.rules.iter_mut().find(|r| r.member_id == member && r.matcher == matcher) {
-            rule.enabled = true;
-            rule.offered &= offered;
-            rule.clone()
-        } else {
-            if next.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
-            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true, offered };
-            next.rules.push(rule.clone());
-            rule
-        };
+        let at = rule_for(&mut next, request, label, device, offered)?;
+        let rule = &mut next.rules[at];
+        (rule.enabled, rule.unanswered) = (true, false);
+        rule.offered &= offered;
+        let rule = rule.clone();
         self.finish(next)?;
         log::info!("[crew-approvals] rule enabled from request");
         Ok(rule)
@@ -506,23 +576,9 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        // One yes to a tool that does what its arguments say, tells nothing
-        // about the next call.
-        request.beyond_offer = context.names_action || !context.is_harmless(request);
-        // Before `writable`, so a read-only crew still names the guard.
-        request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
-        if request.always_asks.is_some() || (context.began_alone && !context.is_harmless(request)) { return Ok(None); }
+        let Some((option, rule)) = allowed_by(&self.state().rules, &member, request, context, registry, asks_first) else { return Ok(None); };
+        // After the guards, so a read-only crew still names the one that fired.
         self.writable()?;
-        let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
-        // `other` says nothing about what the tool does: only a rule made for
-        // that exact kind, or AllowAll, covers it.
-        let other = request.kind.as_deref() == Some("other");
-        let rule = self.state().rules.iter()
-            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
-            .map(|r| r.id.clone());
-        if rule.is_none() && !allow_all { return Ok(None); }
-        // Some agents offer no "once": then nothing is decided here.
-        let Some(option) = request.option("allow_once") else { return Ok(None); };
         request.rule_id.clone_from(&rule);
         request.state = RequestState::AutoAllowed;
         request.resolved_at = Some(now_ms());
