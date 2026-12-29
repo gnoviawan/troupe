@@ -392,7 +392,7 @@ pub(in crate::crew) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, 
 
 fn list(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
     let Some(Listed { held, files, .. }) = s.crew_ui.made.handing.list.as_ref().filter(|_| s.overlays.is_open(LIST)) else { return };
-    let look = Look { t, phone: phone.is_some() };
+    let look = Look::new(t, phone.is_some());
     let quiet = |words: String| text(words).role("status").font(look.small(400.0)).color(t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     // As high as what comes, so that it does not grow under the pointer.
     let rows = held.file.count.unwrap_or(1).clamp(1, ROOM) as f32;

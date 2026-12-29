@@ -42,7 +42,7 @@ pub fn view(
     session: &str,
     phone: bool,
 ) -> El {
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
     let read = s.only_reads(session);
     let all = read || s.crew.detailed;
@@ -223,7 +223,7 @@ pub fn view(
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
             let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
-            let written = talk::written(look, COLUMN, via, media, copy, body);
+            let written = talk::written(look, via, media, copy, body);
             content = content.child(talk::held(look, written.key(key), own, false)).children(knows);
             continue;
         }
@@ -556,7 +556,7 @@ fn instructions(s: &State, look: Look, post: &Post<'_>, id: &str, body: &str) ->
 
 /// The words under a work row that stands for a post. They begin where those of an answer do.
 pub(super) fn post_body(t: &'static Tokens, key: String, words: &str, phone: bool) -> El {
-    text(words.to_owned()).key(key).font(Look { t, phone }.body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
+    text(words.to_owned()).key(key).font(Look::new(t, phone).body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
 }
 
 /// What the member does now, under the last message. `group` is where, when that is not this chat's

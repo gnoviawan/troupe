@@ -181,7 +181,7 @@ pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker
         let (face, name) = m.map(|m| teller(s, t, m, &session, 20.0)).unzip();
         let messages = s.session.chat.acp.messages.get(&session);
         let asked = messages.zip(asked).and_then(|(messages, asked)| messages.iter().rfind(|message| message.id == asked));
-        let knows = m.zip(asked).and_then(|(m, asked)| super::knows::line(s, Look { t, phone }, m, asked));
+        let knows = m.zip(asked).and_then(|(m, asked)| super::knows::line(s, Look::new(t, phone), m, asked));
         let line = row()
             .gap(8.0)
             .items_center()

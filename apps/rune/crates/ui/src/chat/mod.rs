@@ -41,8 +41,9 @@ pub mod older_status;
 mod past_agents;
 mod reveal;
 mod rows;
+pub mod sizes;
 pub mod user_chips;
-mod via;
+pub mod via;
 pub mod selection;
 pub mod subagent_detail;
 pub mod subagent_panel;
@@ -1049,7 +1050,7 @@ pub fn transcript_mode_on<S: 'static>(
                 .w_full()
                 .h_full()
                 .min_h(0.0)
-                .px(20.0)
+                .px(sizes::SIDE)
                 .scroll(ScrollSpec { stick_bottom: true })
                 .on_at_bottom_if(move |s: &mut S, at_end| {
                     let changed = (lenses.reader_mut)(s).set_at_end(&session, at_end);

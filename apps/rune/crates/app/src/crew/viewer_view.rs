@@ -43,7 +43,7 @@ struct Frame<'a> {
 pub(crate) fn layer(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), layer: &mut Vec<El>) {
     let Some(open) = s.crew_ui.viewer.open().filter(|_| s.overlays.is_open(VIEWER)) else { return };
     let c = &t.colors;
-    let frame = Frame { s, t, open, look: Look { t, phone } };
+    let frame = Frame { s, t, open, look: Look::new(t, phone) };
     let content = col().h_full().child(frame.header()).child(frame.body()).children(frame.note());
     let panel = el().key("crew-viewer").role("dialog").label(open.file.name.clone()).fill(c.background);
     if phone {
@@ -67,7 +67,7 @@ pub(crate) fn picture_coming(s: &State, t: &'static Tokens, phone: bool, layer: 
     let Some([w, h]) = rune::memo::layout_size("overlay-root").filter(|_| !is_here) else { return };
     // Small and in the middle, so that a press beside it still reaches the picture viewer.
     let (width, height) = ((w - 32.0).min(280.0), 64.0);
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     layer.push(
         col()
             .key("crew-viewer-picture-coming")
@@ -87,7 +87,7 @@ pub(crate) fn picture_coming(s: &State, t: &'static Tokens, phone: bool, layer: 
 /// strip above the picture, so nothing moves.
 pub(crate) fn picture_note(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     s.crew_ui.viewer.picture()?;
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     let (words, new) = match s.crew_ui.viewer.picture_since {
         Since::Same => return None,
         Since::Changed => (say::PICTURE_CHANGED, Some(show_new(look).on_press(State::show_new_picture))),

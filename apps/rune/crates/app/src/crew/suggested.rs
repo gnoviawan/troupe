@@ -299,7 +299,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
     let member = |routine: &CrewRoutine| s.crew.members.iter().find(|m| m.id == routine.member_id);
     let rows = ui.suggested.today.rows(&ui.list, |routine| routine.proposed);
     let rows: Vec<El> =
-        rows.iter().filter_map(|row| Some(today_row(s, Look { t, phone }, row, member(row.latest())?))).collect();
+        rows.iter().filter_map(|row| Some(today_row(s, Look::new(t, phone), row, member(row.latest())?))).collect();
     if rows.is_empty() {
         return None;
     }

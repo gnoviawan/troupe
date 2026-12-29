@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use super::attachments::Stands;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
-use super::{Ctx, MessageSheet, message_key, tool_call, turn};
+use super::{Ctx, MessageSheet, message_key, sizes, tool_call, turn};
 use crate::markdown::{self, classify};
 use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
@@ -83,7 +83,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let speaker = speaker.map(|speaker| speaker(s, ctx.t, answered(ctx, s, n), began_at(ctx, s, &r.kind), ctx.phone));
     let mut out = col()
         .w_full()
-        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
+        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(sizes::ROW).child(speaker)))
         .child(body.unwrap_or_else(el))
         .children(left.map(|left| left.pt(4.0).pb(16.0)));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
@@ -356,7 +356,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
             on_link(s, classify(url), tx);
         }
     });
-    let mut content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0);
+    let mut content = col().key(message_key(id)).w_frac(sizes::WIDEST).items_end().gap(sizes::OVER_ACTIONS);
     if steered {
         // Sent into the running turn (`user_steer`), not as a new turn.
         content = content.child(
@@ -372,7 +372,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
         Some(via) => super::via::beside(ctx.t, ctx.phone, bar, via),
         None => bar,
     });
-    let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
+    let mut out = col().w_full().py(sizes::ROW).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
     }
@@ -385,7 +385,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
 fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, [left, taught]: [Option<El>; 2], streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
-    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
+    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(sizes::OVER_ACTIONS).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks, Stands::Reply) {
         content = content.child(media);
     }
@@ -406,7 +406,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         let second = if retry { Second::Retry } else { Second::None };
         content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()).children(taught));
     }
-    let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
+    let mut out = col().w_full().py(sizes::ROW).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {
         out = out.child(hint);
     }

@@ -339,7 +339,7 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
         let (spot, folds) = (Spot::chat(s, &session), !s.crew.only_to_read(&session));
-        under(s, Look { t, phone }, &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
+        under(s, Look::new(t, phone), &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
     }))
 }
 
