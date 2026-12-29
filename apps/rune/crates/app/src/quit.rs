@@ -128,7 +128,8 @@ impl State {
             )
         };
         let own = |s: &State| {
-            s.session.sync.pending.values().filter(saves).count() + s.session.editors.docs.docs.values().filter(|doc| doc.saving.is_some()).count()
+            // Also of a file whose tab closed since.
+            s.session.sync.pending.values().filter(saves).count() + s.session.editor_host.writing.values().sum::<usize>()
         };
         own(self) + self.fleet.parked.values().map(|parked| own(parked)).sum::<usize>()
     }

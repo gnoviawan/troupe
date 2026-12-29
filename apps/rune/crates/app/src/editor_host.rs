@@ -438,7 +438,18 @@ impl State {
                 reading.push(doc.path.clone());
             }
         }
-        let renames: Vec<_> = self.session.editor_host.renames.iter().filter(|hold| hold.sent).map(|hold| (hold.from.clone(), hold.to.clone())).collect();
+        let mut renames = Vec::new();
+        for hold in self.session.editor_host.renames.iter_mut().filter(|hold| hold.sent) {
+            // The rename may have gone through. An Overwrite would then bring the old file back;
+            // a plain save is refused there, and the user is asked again.
+            for held in hold.held.values_mut() {
+                held.overwrite = false;
+            }
+            for doc in self.session.editors.docs.docs.values_mut().filter(|doc| crate::explorer_host::under(&doc.path, &hold.from).is_some()) {
+                doc.check_again();
+            }
+            renames.push((hold.from.clone(), hold.to.clone()));
+        }
         if saving.len() + reading.len() + renames.len() > 0 {
             log::warn!("[editor] a new link: {} saves, {} reads and {} renames had no answer yet", saving.len(), reading.len(), renames.len());
         }

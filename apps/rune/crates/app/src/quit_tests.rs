@@ -250,3 +250,24 @@ fn cancel_works_while_the_files_are_being_written() {
     written(&mut rt, Ok(Value::Null));
     assert!(!leaving(&rt) && !ended(&mut rt), "the save lands and the app stays");
 }
+
+#[test]
+fn the_save_of_a_file_whose_tab_just_closed_is_waited_for() {
+    let mut rt = with_a_dirty_file();
+    rt.update_if(|s, _| {
+        s.session.editors.save(FILE);
+        s.run_editor_effects();
+        s.session.editors.close(FILE);
+        true
+    });
+    assert_eq!(quit(&mut rt), QuitStep::Leaving);
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert!(!ended(&mut rt));
+    rt.update_if(|s, _| {
+        s.editor_fetched(Fetch::FileWrite { path: FILE.into(), content: "xa".into() }, Ok(Value::Null));
+        true
+    });
+    polled(&mut rt);
+    assert!(ended(&mut rt));
+}

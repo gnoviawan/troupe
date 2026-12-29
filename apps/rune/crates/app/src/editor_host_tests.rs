@@ -228,6 +228,11 @@ fn a_rename_waits_for_the_write_of_a_file_that_closed_meanwhile() {
     assert!(sent(&s));
 }
 
+/// The renames on hold that went out.
+fn sent_renames(s: &State) -> Vec<(&str, &str)> {
+    s.session.editor_host.renames.iter().filter(|hold| hold.sent).map(|hold| (hold.from.as_str(), hold.to.as_str())).collect()
+}
+
 /// `SRC_A` with a save on the wire and a rename of its folder that waits for it.
 fn saving_with_a_rename_on_hold() -> State {
     let mut s = State::default();
@@ -253,7 +258,7 @@ fn a_save_whose_link_was_replaced_is_read_back_and_can_be_saved_again() {
     let doc = &s.session.editors.docs.docs[SRC_A];
     assert_eq!((doc.saving.is_some(), doc.is_dirty(), doc.editor.text()), (false, true, text));
     s.run_editor_effects();
-    assert!(s.session.editor_host.renames.iter().all(|hold| hold.sent), "the rename goes on");
+    assert_eq!(sent_renames(&s), [("/p/src", "/p/lib")], "the rename goes on");
 }
 
 #[test]
@@ -262,7 +267,23 @@ fn a_replaced_link_frees_a_rename_that_waits_for_a_closed_file() {
     activate_project(&mut s, "project-b", "/q", vec![json!({ "type": "editor", "filePath": "/q/b.md" })], vec![file("/q/b.md", false)], "edit-/q/b.md");
     s.sync_editors();
     s.connect(crate::host::Host::quiet());
-    assert!(s.session.editor_host.renames.iter().all(|hold| hold.sent));
+    assert_eq!(sent_renames(&s), [("/p/src", "/p/lib")]);
+}
+
+#[test]
+fn an_overwrite_held_by_a_rename_that_may_have_landed_checks_the_disk_first() {
+    let mut s = saving_with_a_rename_on_hold();
+    let content = s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content }, Ok(Value::Null));
+    assert_eq!(sent_renames(&s).len(), 1);
+    dirty_editor(&mut s, SRC_A);
+    s.session.editors.step(model::editor::Event::Overwrite { path: SRC_A.into() });
+    s.run_editor_effects();
+    let before = s.session.editor_host.writes.len();
+    s.connect(crate::host::Host::quiet());
+    let writes = &s.session.editor_host.writes[before..];
+    assert_eq!(writes.len(), 1);
+    assert!(writes[0].2.is_some(), "it is refused if the file has moved");
 }
 
 #[test]
