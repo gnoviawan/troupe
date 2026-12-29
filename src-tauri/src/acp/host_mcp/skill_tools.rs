@@ -16,11 +16,11 @@ without the skill and say so.";
 pub const SAVE_DESCRIPTION: &str = "Write down how the user wants a kind of work done, as a \
 skill you follow next time, or change one of yours. Use it when the user tells you how from now \
 on or corrects you, or to suggest a way of working you have now used more than once. Put the \
-user's own words of this message in because; without them the user is asked first. Being asked to do \
-the work is no reason to write down how. Write what holds every time, in the user's language: no \
-names of one customer, no dates, no passwords. To change a skill, read it first and send all of \
-its steps again. At most one call per message. \
-Lines marked [user] stay as they are. A refused call says why; do not repeat it.";
+user's own words of this message in because; without them the user is asked first. Being asked \
+to do the work is no reason to write down how. Write what holds every time, in the user's \
+language: no names of one customer, no dates, no passwords. To change a skill, read it first and \
+send all of its steps again. At most one call per message. Lines marked [user] stay as they \
+are. A refused call says why; do not repeat it.";
 
 /// What the agent reads when `crew_skill_save` outlives its wait.
 pub const SAVE_LATE: &str = "The Troupe host did not answer in time. The skill may have been \

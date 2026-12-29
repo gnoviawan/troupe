@@ -142,3 +142,32 @@ fn skills_are_for_the_member_that_answers_and_for_nobody_else() {
     harness.server().begin_turn(agent, "mcp-skills-of-group");
     refused(0);
 }
+
+#[test]
+fn what_the_user_types_into_a_question_counts_and_what_the_user_picks_does_not() {
+    const CHAT: &str = "mcp-skills-ask-chat";
+    let crew = a_member("mcp-skills-ask", CHAT);
+    let (harness, configs) = Harness::new(&[(CHAT, None)]);
+    let _answer = crew.answers(CHAT, Some("turn-1"), None, Some("Make the invoices"));
+    let proves_after = |answer: &str| {
+        let question = json!({
+            "question": "Where?", "options": [{ "label": "Put the total on top" }],
+        });
+        let asks = call(configs[0].clone(), "ask_user", question);
+        let answers = async {
+            loop {
+                if let Some(id) = harness.server().open_ask_ids().pop() {
+                    let answer = Some(vec![answer.to_string()]);
+                    return harness.server().answer_ask(&id, answer);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        let both = async { tokio::join!(asks, answers) };
+        let (asked, is_answered) = harness.runtime.block_on(both);
+        assert!(asked.is_ok() && is_answered);
+        crew.said_in(CHAT).unwrap().proves("put the total on top")
+    };
+    assert!(!proves_after("Put the total on top"), "the member wrote it");
+    assert!(proves_after("Always put the total on top"));
+}

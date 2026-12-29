@@ -13,7 +13,7 @@ use agent_client_protocol::schema::v1::ContentBlock;
 use parking_lot::Mutex;
 
 use super::sentence::sentence_with;
-use super::words::{says_something, typed, CUT};
+use super::words::{own_words, says_something, typed, CUT};
 use super::CrewStore;
 
 /// The messages of one turn.
@@ -303,11 +303,20 @@ impl CrewStore {
 
     /// The user wrote more while the member answers in `chat`.
     pub(crate) fn user_adds(&self, chat: &str, content: &[ContentBlock]) {
-        let more = typed(content);
+        self.add_words(chat, &typed(content));
+    }
+
+    /// The user typed `text` into a question of the member that answers in
+    /// `chat`. What the user only picks there are the words of the member.
+    pub(crate) fn user_answers(&self, chat: &str, text: &str) {
+        self.add_words(chat, &own_words(text));
+    }
+
+    fn add_words(&self, chat: &str, words: &str) {
         let mut chats = self.skills.answers.chats.lock();
         let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
-        if let Some(answer) = answer.filter(|_| says_something(&more)) {
-            answer.said.add(&more);
+        if let Some(answer) = answer.filter(|_| says_something(words)) {
+            answer.said.add(words);
             answer.has_saved = false;
         }
     }
