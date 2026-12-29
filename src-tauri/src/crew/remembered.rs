@@ -66,6 +66,9 @@ pub(super) use row::WAY_BACK_MS;
 /// The watch scope, next to `""` and `"requests"`.
 pub const REMEMBERED_SCOPE: &str = "remembered";
 const FILE_NAME: &str = "crew-remembered.json";
+/// A Troupe that raises it has to read the files of the versions before it. One
+/// it cannot read counts as lost, and then every note is kept to the groups of
+/// [`super::private::can_be_of`].
 const VERSION: u32 = 1;
 
 /// The changes one member keeps, the newest ones.
