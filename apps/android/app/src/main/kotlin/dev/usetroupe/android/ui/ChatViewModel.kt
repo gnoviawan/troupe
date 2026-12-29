@@ -440,7 +440,7 @@ class ChatViewModel(
     private var openJob: Job? = null
     private val followed = HashSet<String>()
 
-    /** [lastPlace] has a chat this app opened since its start. */
+    /** A chat was opened since the app started, so [lastPlace] has it, or will. */
     private var placeKept = false
 
     /** The message on its way in each chat, at most one: it outlives a visit to another chat. */
@@ -967,12 +967,12 @@ class ChatViewModel(
             return
         }
         if (!continuing || modelSource.value == null) opening.value = ChatMapping.Opening.Loading
+        placeKept = true
         openJob = viewModelScope.launch {
             val ws = sessions.workspace.filterNotNull().first()
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             launch { holdDraft(DraftKey.Chat(ws.hostId, id), earlierNames(ws, id)) }
             // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
-            placeKept = true
             launch { keepPlace { it.copy(hostId = ws.hostId, chatId = id) } }
             try {
                 val model = ws.openTranscript(SessionId(id), hostAway = sessions.links.value[ws.hostId] !is LinkState.Connected)
@@ -997,9 +997,9 @@ class ChatViewModel(
         viewModelScope.launch { keepPlace { it.copy(chatId = null) } }
     }
 
-    private suspend fun keepPlace(change: (LastPlace) -> LastPlace) {
+    private suspend fun keepPlace(edit: (LastPlace) -> LastPlace) {
         try {
-            lastPlace.save(change(lastPlace.load()))
+            lastPlace.change(edit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

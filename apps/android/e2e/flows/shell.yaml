@@ -254,10 +254,13 @@ appId: ${APP_ID}
 # (the restored flow covers a chat that was on screen).
 - launchApp:
     appId: ${APP_ID}
-    stopApp: false
+    stopApp: true
 - extendedWaitUntil:
     visible: "Search chats|Chat menu"
     timeout: 30000
+# Home is there for a moment before a chat comes back.
+- waitForAnimationToEnd:
+    timeout: 3000
 - assertVisible: "Search chats"
 - assertNotVisible: "Chat menu"
 - takeScreenshot: back-relaunch
