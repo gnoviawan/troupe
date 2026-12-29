@@ -246347,10 +246347,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -246373,6 +246369,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -246846,10 +246846,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -246872,6 +246868,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -248101,10 +248101,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -248127,6 +248123,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -249248,10 +249248,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -249274,6 +249270,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -249693,10 +249693,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -249719,6 +249715,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -250060,10 +250060,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -250086,6 +250082,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -250464,10 +250464,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -250490,6 +250486,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -250905,10 +250905,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -250931,6 +250927,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -251248,10 +251248,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -251561,10 +251557,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "log",
       "level": "error",
       "source": "acp.switchAgent.failure",
@@ -251860,10 +251852,6 @@
       "level": "info",
       "source": "acp.switchAgent.start",
       "message": "Switching session s1 from config claude to config codex"
-     },
-     {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "spawnAgent",
@@ -252187,10 +252175,6 @@
       "level": "info",
       "source": "acp.switchAgent.start",
       "message": "Switching session s1 from config claude to config codex"
-     },
-     {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "spawnAgent",
@@ -252541,10 +252525,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "log",
       "level": "info",
       "source": "acp-store.ensureLiveAgent",
@@ -252888,10 +252868,6 @@
       "level": "info",
       "source": "acp.switchAgent.start",
       "message": "Switching session s1 from config claude to config codex"
-     },
-     {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "newSession",
@@ -253394,10 +253370,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "newSession",
       "agentId": "agent-2",
       "cwd": "/work",
@@ -253729,10 +253701,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -253755,6 +253723,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -254222,10 +254194,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -254248,6 +254216,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -254922,10 +254894,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -254948,6 +254916,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -255609,10 +255581,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -255635,6 +255603,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -256097,10 +256069,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -256123,6 +256091,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -256591,10 +256563,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -256617,6 +256585,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -257883,10 +257855,6 @@
       "message": "Switching session s1 from config claude to config claude"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "newSession",
       "agentId": "agent-1",
       "cwd": "/work",
@@ -257899,6 +257867,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -258608,10 +258580,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -259051,6 +259019,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -259543,10 +259515,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -259595,6 +259563,10 @@
      {
       "kind": "readComposerOptions",
       "configId": "codex"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "setConfigOption",
@@ -260177,10 +260149,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -260203,6 +260171,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -260665,10 +260637,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -260691,6 +260659,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -261162,10 +261134,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -261188,6 +261156,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -261820,10 +261792,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -261846,6 +261814,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",
@@ -262815,10 +262787,6 @@
       "message": "Switching session s1 from config claude to config codex"
      },
      {
-      "kind": "deletePersisted",
-      "key": "chat-draft/p1/s1"
-     },
-     {
       "kind": "spawnAgent",
       "config": {
        "configId": "codex",
@@ -262841,6 +262809,10 @@
      {
       "kind": "persistSession",
       "sessionId": "s2"
+     },
+     {
+      "kind": "deletePersisted",
+      "key": "chat-draft/p1/s1"
      },
      {
       "kind": "recordAgentSwitch",

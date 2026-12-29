@@ -1734,6 +1734,15 @@ impl State {
         self.persist_workspace();
     }
 
+    /// Writes the workspace record now, also when only a browser page moved (the app is quitting).
+    pub(crate) fn flush_workspace_record(&mut self) {
+        self.persist_workspace();
+        if let Some((_, at)) = &mut self.session.sync.pages_due {
+            *at = f64::NEG_INFINITY;
+            self.persist_workspace();
+        }
+    }
+
     pub(crate) fn persist_workspace(&mut self) {
         let logs = std::mem::take(&mut self.session.workspace.logs);
         self.run(logs);

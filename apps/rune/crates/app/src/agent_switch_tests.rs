@@ -229,6 +229,8 @@ fn the_next_send_runs_the_switch_and_the_tab_follows_the_new_session() {
     let id = switches[0]["id"].as_str().expect("marker id").to_owned();
     rt.frame(0.3);
     assert!(crate::tests::present(&rt, &format!("{id}-toggle")), "the transcript draws the separator {id}");
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
+    assert!(rt.state.session.composer.switch_sends.is_empty() && typed(&rt).is_empty(), "nothing comes back");
 }
 
 fn payload(id: &str, config: &str, switches: Value) -> Value {
@@ -456,4 +458,131 @@ fn the_slash_menu_offers_the_commands_of_the_agent_the_message_goes_to() {
     assert!(has(&names, "memory") && !has(&names, "compact"), "{names:?}");
     act(&mut rt, SwitchAct::Cancel);
     assert!(has(&slash_names(&mut rt), "compact"), "back on Claude");
+}
+
+fn send(rt: &mut Runtime<State>, text: &str) {
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).edit.insert(text);
+        s.composer_send(&host());
+        true
+    });
+    rt.frame(0.1);
+}
+
+fn typed(rt: &Runtime<State>) -> String {
+    rt.state.draft(&host()).map(|draft| draft.edit.text.clone()).unwrap_or_default()
+}
+
+/// Refuses every call of `kind` that is out.
+fn refuse(rt: &mut Runtime<State>, kind: WsRequestType) {
+    let (call, _) = calls(&rt.state, kind).pop().unwrap_or_else(|| panic!("no {kind:?} sent"));
+    rt.update_if(|s, _| {
+        let error = WsError { code: "failed".into(), message: "no".into(), details: None };
+        s.apply(Output::Reply { call, result: Err(error) });
+        true
+    });
+    rt.frame(0.2);
+}
+
+#[test]
+fn a_message_for_a_switch_that_is_refused_stays_in_the_composer() {
+    let mut rt = armed_to_gemini();
+    // Another device was faster.
+    let theirs = json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "theirs", "content": [{ "type": "text", "text": "hi" }] });
+    event(&mut rt, json!({ "_onUserPrompt": [theirs, null] }));
+    send(&mut rt, "carry on");
+    assert_eq!(typed(&rt), "carry on");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty());
+}
+
+/// Gemini armed with no warm session to take over: the switch has to make its own. The composer
+/// holds "carry on" and a file, and sends them.
+fn sending_into_a_switch() -> (Runtime<State>, ui::composer::Attachment) {
+    let mut rt = armed_to_gemini();
+    if !calls(&rt.state, WsRequestType::CreateSession).is_empty() {
+        refuse(&mut rt, WsRequestType::CreateSession);
+    }
+    let file = ui::composer::Attachment::FileRef {
+        id: "one.txt".into(),
+        name: "one.txt".into(),
+        mime_type: "text/plain".into(),
+        path: "/work/one.txt".into(),
+        preview_url: None,
+        app_owned_temp: true,
+    };
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).attachments.push(file.clone());
+        true
+    });
+    send(&mut rt, "carry on");
+    (rt, file)
+}
+
+/// Clicks the field and types, as the user would.
+fn type_a_letter(rt: &mut Runtime<State>) {
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    rt.update_if(|_, _| true);
+    rt.frame(rt.state.now + 0.3);
+    crate::tests::tap(rt, "composer-chat-chat-1-field");
+    rt.key(rune::KeyEvent { key: rune::Key::Text("x".into()), mods: rune::Mods::default() });
+    rt.frame(rt.state.now + 0.6);
+}
+
+#[test]
+fn a_message_for_a_switch_stays_in_the_composer_until_the_switch_fails_and_after() {
+    let (mut rt, file) = sending_into_a_switch();
+    let holds = |rt: &Runtime<State>, what: &str| {
+        let draft = rt.state.draft(&host()).expect("a draft");
+        assert_eq!((draft.edit.text.as_str(), &draft.attachments), ("carry on", &vec![file.clone()]), "{what}");
+    };
+    holds(&rt, "while the new agent starts");
+    let temps = |rt: &Runtime<State>| rt.state.session.composer.attach.session_temps.get(CHAT).map_or(0, |paths| paths.len());
+    assert_eq!(temps(&rt), 1, "a chat deleted meanwhile takes its files along");
+    // Whatever writes into a composer leaves this one alone.
+    let queued = json!({ "id": "q-1", "blocks": [{ "type": "text", "text": "later" }] });
+    rt.update_if(|s, _| {
+        s.session.chat.acp.prompt_queues.insert(CHAT.into(), vec![queued.as_object().expect("a prompt").clone().into()]);
+        let earlier = json!({ "id": "m-1", "role": "user", "blocks": [{ "type": "text", "text": "an earlier one" }], "streaming": false, "timestamp": 1.0 });
+        s.session.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(earlier).expect("a message")]);
+        true
+    });
+    rt.frame(0.3);
+    type_a_letter(&mut rt);
+    rt.update_if(|s, tx| {
+        s.composer_queue(&host(), ui::composer::queue::QueueAct::Edit("q-1".into()), tx);
+        s.composer_history_key(&host(), &rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() }, tx);
+        true
+    });
+    holds(&rt, "after keys, a recalled prompt and Edit on a queued one");
+    assert_eq!(rt.state.session.chat.acp.prompt_queues[CHAT].len(), 1, "the queued prompt is still queued");
+    rt.update_if(|s, _| {
+        s.session.chat.acp.prompt_queues.clear();
+        true
+    });
+    refuse(&mut rt, WsRequestType::CreateSession);
+    // The switch is not over: the agent that was started for it is stopped first.
+    send(&mut rt, "");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "the old agent does not get it meanwhile");
+    answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+    holds(&rt, "after the switch failed");
+    type_a_letter(&mut rt);
+    assert_ne!(typed(&rt), "carry on", "it can be edited again");
+    rt.state.draft_mut(&host()).edit = rune::TextEdit::new("carry on");
+    assert_eq!(temps(&rt), 0, "the file is the draft's again");
+    assert!(!rt.state.composer_locked(&host()));
+    send(&mut rt, "");
+    let sent = calls(&rt.state, WsRequestType::SendPrompt);
+    assert_eq!(sent.len(), 1, "it can be sent again, to the agent the chat still has");
+    assert_eq!(typed(&rt), "");
+}
+
+#[test]
+fn a_message_whose_switch_worked_leaves_the_old_chats_composer() {
+    let (mut rt, _) = sending_into_a_switch();
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
+    answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
+    let draft = rt.state.draft(&host()).expect("a draft");
+    assert!(draft.edit.text.is_empty() && draft.attachments.is_empty());
+    assert!(!rt.state.composer_locked(&host()));
 }

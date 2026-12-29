@@ -114,6 +114,22 @@ impl State {
         (self.shown_terminals(), self.layout_active_terminal(), removed)
     }
 
+    /// Saves the visible project's layout now rather than after its pause (the app is quitting).
+    pub(crate) fn flush_terminal_layout(&mut self) {
+        // Sees what changed since the last frame.
+        self.terminal_layout_tick();
+        let Some(project) = self.session.workspace.project().map(str::to_owned) else { return };
+        if let Some(sync) = self.session.terms.layout_sync.get_mut(&project) {
+            if let Some((_, since)) = &mut sync.seen {
+                *since = f64::NEG_INFINITY;
+            }
+            if let Some((at, _)) = &mut sync.retry {
+                *at = f64::NEG_INFINITY;
+            }
+        }
+        self.terminal_layout_tick();
+    }
+
     /// Each frame: starts saving the visible project's layout once a change has settled for
     /// [`DEBOUNCE_SECS`], or a failed save's pause is over. Nothing is saved before the layout
     /// was read. Returns when it wants to run next.
