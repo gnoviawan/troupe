@@ -748,6 +748,11 @@ impl State {
             }
             return fx.push(Effect::rejected("session is closed"));
         }
+        if self.book.awaiting_launch.contains(session_id) {
+            // The launch's first prompt goes before it, and then it is next.
+            self.move_queued_prompt(session_id, queue_id, 0.0, fx);
+            return;
+        }
         let busy = session.turn_busy();
         let agent_id = session.agent_id.clone();
         let steers = busy && self.session_can_steer(session_id);

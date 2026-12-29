@@ -333,6 +333,29 @@ fn a_switch_waits_for_a_launchs_first_prompt() {
 }
 
 #[test]
+fn send_now_in_a_launch_waits_for_the_first_prompt_and_is_next_after_it() {
+    let mut world = World::new(false);
+    world.apply(Event::HoldForLaunch("s1".into()));
+    for text in ["one", "two"] {
+        world.apply(Event::SendPrompt("s1".into(), text.into()));
+    }
+    let id = world.state.prompt_queues["s1"][1]["id"].clone();
+    world.apply(Event::SendQueuedPromptNow("s1".into(), id));
+    assert!(world.prompts.is_empty(), "nothing overtakes the first prompt");
+    let first = vec![json!({ "type": "text", "text": "first" })];
+    world.apply(Event::SendPromptBlocks("s1".into(), first, Some(SendOptions { leads_queue: true, ..Default::default() })));
+    let mut order = Vec::new();
+    while let Some((turn, blocks)) = world.prompts.pop_front() {
+        order.push(blocks[0]["text"].as_str().expect("text").to_owned());
+        world.start(&turn, &blocks);
+        world.settle("promptSettled", ("turnId", &turn), json!({ "answered": { "receipt": "accepted" } }));
+        world.finish();
+        world.close();
+    }
+    assert_eq!(order, ["first", "two", "one"]);
+}
+
+#[test]
 fn a_launchs_first_prompt_goes_past_an_armed_switch_and_frees_the_queue() {
     let mut world = armed_in_a_launch();
     let first = vec![json!({ "type": "text", "text": "first" })];
