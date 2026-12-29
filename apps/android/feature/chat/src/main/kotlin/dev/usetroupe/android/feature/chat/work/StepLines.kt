@@ -242,5 +242,6 @@ fun askToFixText(line: FailedLine): String = buildString {
     append("\n\nPlease fix it.")
 }
 
-/** The strip's words for a failed step: "bun run lint failed". */
-fun failedStripText(line: CallLine): String = "${line.sentence.target.ifEmpty { line.sentence.text }} failed"
+/** The strip's words for a failed step: "bun run lint failed". It never holds a whole script ([failedCommandText]). */
+fun failedStripText(line: CallLine): String =
+    if (line.call.kind?.value == "execute") failedCommandText(line.sentence.target) else "${line.sentence.target.ifEmpty { line.sentence.text }} failed"

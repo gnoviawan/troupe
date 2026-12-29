@@ -525,7 +525,7 @@ object WorkFakes {
     val thoughtsSettled = thoughtsStreaming.map { it.copy(streaming = false) }
 
     /** Two subagents launched together, for the transcript's subagent group. */
-    val reviewers: List<WorkToolCall> = listOf("Review the store" to "Read chat.ts · 3 tools", "Review the host" to "Read client.rs · 2 tools")
+    val reviewers: List<WorkToolCall> = listOf("Review the store" to "3 tools · Read chat.ts", "Review the host" to "2 tools · Read client.rs")
         .mapIndexed { i, (title, detail) ->
             WorkToolCall(
                 toolCallId = "s-review-$i",

@@ -47,6 +47,7 @@ import dev.usetroupe.android.feature.chat.work.activityParentTurn
 import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.chat.work.buildTimeline
 import dev.usetroupe.android.feature.chat.work.commandOutput
+import dev.usetroupe.android.feature.chat.work.commandWord
 import dev.usetroupe.android.feature.chat.work.consolidateThoughtGroups
 import dev.usetroupe.android.feature.chat.work.describeToolCall
 import dev.usetroupe.android.feature.chat.work.failedStripText
@@ -326,8 +327,8 @@ object WorkMapping {
 
     /**
      * The host's record (`_meta["termul/subagent"]`) as the rows read it, with the detail line
-     * `subagentDetail` derives (`subagent-strip.ts:335-364`): while running, the newest child call
-     * or the newest line of text; once settled, the error or the first line of the result.
+     * `subagentDetail` derives (`subagent-strip.ts:335-364`): while running, how many tools it used and
+     * the newest child call or the newest line of text; once settled, the error or the first line of the result.
      */
     private fun subagentInfo(record: JsonObject, call: WorkToolCall, text: String?, children: List<WorkToolCall>): SubagentInfo {
         val activity = when (record.string("activity")) {
@@ -350,10 +351,10 @@ object WorkMapping {
         val result = readableOutput(call.rawOutput).ifBlank { null } ?: text
         val detail = when (activity) {
             SubagentActivity.Running, SubagentActivity.RequiresAction -> {
-                val latest = children.lastOrNull()
-                val progress = latest?.let { describeToolCall(it).let { s -> "${s.verb} ${s.primary}".trim() } } ?: lastLine(text)
+                val progress = children.lastOrNull()?.let(::subagentStep) ?: lastLine(text)
                 val tools = children.size.takeIf { it > 0 }?.let { if (it == 1) "1 tool" else "$it tools" }
-                listOfNotNull(progress?.ifEmpty { null }, tools).joinToString(" · ").ifEmpty { null }
+                // The count stands still while the step behind it changes.
+                listOfNotNull(tools, progress?.ifEmpty { null }).joinToString(" · ").ifEmpty { null }
             }
             else -> if (failed) firstLine(end?.string("error")) ?: firstLine(result) else firstLine(result)
         }
@@ -371,6 +372,13 @@ object WorkMapping {
             detail = detail,
             detailFailed = failed,
         )
+    }
+
+    /** A subagent's step in a few words: its file or search, never a command or a thought in full. A failed one is not "Built". */
+    private fun subagentStep(call: WorkToolCall): String = when (call.kind?.value) {
+        "execute" -> commandWord(describeToolCall(call).primary, running = call.status != ToolCallStatus.Completed)
+        "think" -> stripWord(call)
+        else -> describeToolCall(call).let { "${it.verb} ${it.primary}".trim() }
     }
 
     /** A plan or todo write (`isPlanToolCall`): the plan bar shows it instead of a card. */
@@ -506,7 +514,7 @@ object WorkMapping {
         logos: Map<String, AgentLogoSpec> = emptyMap(),
     ): List<SubagentRowState> {
         val active = activeTurn(model)
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
+        val lastUserSeq = lastUserSeq(model)
         return calls.mapNotNull { call ->
             if (call.subagent == null || call.parentToolCallId != null) return@mapNotNull null
             val parent = parentTurn(call, active, lastUserSeq)
@@ -519,9 +527,12 @@ object WorkMapping {
 
     /** The status [subagents] gives [call]'s subagent: the subagent screen reads the same one. */
     fun subagentStatusIn(model: TranscriptModel, call: WorkToolCall, agentLive: Boolean): SubagentStatus {
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
-        return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq), agentLive)
+        return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq(model)), agentLive)
     }
+
+    /** The prompt of the newest turn; a message steered into a turn starts none. */
+    private fun lastUserSeq(model: TranscriptModel): Long? =
+        model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
 
     private fun parentTurn(call: WorkToolCall, active: Boolean, lastUserSeq: Long?): ParentTurn = when {
         lastUserSeq != null && (call.seq ?: 0L) < lastUserSeq -> ParentTurn.Superseded
@@ -733,6 +744,7 @@ object WorkMapping {
             status = status,
             working = workingLine(model, status, plan, subagents),
             subagents = subagents,
+            turnSeq = lastUserSeq(model),
             subagentLogos = logos,
             background = background?.commands.orEmpty().map { command ->
                 val call = calls[command.toolCallId]
@@ -811,19 +823,6 @@ object WorkMapping {
         "fetch" -> "Fetching"
         "think" -> "Thinking"
         else -> WORKING
-    }
-
-    private val COMMAND_WORDS = listOf(
-        Regex("""^git\b""") to "Running git",
-        Regex("""\b(test|tests|jest|vitest|pytest|spec)\b""") to "Running tests",
-        Regex("""\b(lint|biome|eslint|clippy|ktlint|detekt)\b""") to "Running lint",
-        Regex("""\b(build|compile|assemble\w*|tsc)\b""") to "Building",
-        Regex("""\b(install|add)\b""") to "Installing",
-    )
-
-    internal fun commandWord(command: String): String {
-        val head = command.trim().lowercase().take(120)
-        return COMMAND_WORDS.firstOrNull { (re, _) -> re.containsMatchIn(head) }?.second ?: "Running command"
     }
 
     // ---- json ----------------------------------------------------------------------------------

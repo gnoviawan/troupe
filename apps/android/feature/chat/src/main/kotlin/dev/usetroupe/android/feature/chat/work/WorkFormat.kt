@@ -63,8 +63,8 @@ fun formatTokens(tokens: Double): String {
 /** `1 file` / `3 files` (`plural`, `ChatStatusChips.tsx:68-70`, `ChangesPanel.tsx:36-38`). */
 fun plural(count: Int, noun: String): String = "$count $noun${if (count == 1) "" else "s"}"
 
-/** Subagent counts by status (`SubagentCounts`). */
-data class SubagentCounts(val running: Int = 0, val done: Int = 0, val failed: Int = 0, val stopped: Int = 0) {
+/** Subagent counts by status (`SubagentCounts`); [waiting] of the running ones need an answer. */
+data class SubagentCounts(val running: Int = 0, val done: Int = 0, val failed: Int = 0, val stopped: Int = 0, val waiting: Int = 0) {
     val total: Int get() = running + done + failed + stopped
 
     operator fun get(status: SubagentStatus): Int = when (status) {
@@ -75,11 +75,12 @@ data class SubagentCounts(val running: Int = 0, val done: Int = 0, val failed: I
     }
 }
 
-fun countSubagents(statuses: List<SubagentStatus>): SubagentCounts = SubagentCounts(
+fun countSubagents(statuses: List<SubagentStatus>, waiting: Int = 0): SubagentCounts = SubagentCounts(
     running = statuses.count { it == SubagentStatus.Running },
     done = statuses.count { it == SubagentStatus.Done },
     failed = statuses.count { it == SubagentStatus.Failed },
     stopped = statuses.count { it == SubagentStatus.Stopped },
+    waiting = waiting,
 )
 
 /** Count order and words (`COUNT_ORDER`, `COUNT_WORD`, `SubagentRow.tsx:194-201`). */
@@ -92,9 +93,22 @@ fun subagentCountWord(status: SubagentStatus): String = when (status) {
     SubagentStatus.Stopped -> "stopped"
 }
 
+/** One count of a group: "2 working", or "1 needs you" for those that wait for an answer. */
+internal data class SubagentCount(val words: String, val status: SubagentStatus, val waiting: Boolean = false)
+
+/** The non-zero counts, those that need an answer first and out of the working ones. */
+internal fun subagentCountParts(counts: SubagentCounts): List<SubagentCount> {
+    val waiting = counts.waiting
+    val asks = SubagentCount(if (waiting == 1) "1 needs you" else "$waiting need you", SubagentStatus.Running, waiting = true)
+    val others = SUBAGENT_COUNT_ORDER.mapNotNull { status ->
+        val count = counts[status] - if (status == SubagentStatus.Running) waiting else 0
+        if (count > 0) SubagentCount("$count ${subagentCountWord(status)}", status) else null
+    }
+    return if (waiting > 0) listOf(asks) + others else others
+}
+
 /** "1 working, 2 done": the non-zero counts (`subagentCountSummary`, `SubagentRow.tsx:204-208`). */
-fun subagentCountSummary(counts: SubagentCounts): String =
-    SUBAGENT_COUNT_ORDER.filter { counts[it] > 0 }.joinToString(", ") { "${counts[it]} ${subagentCountWord(it)}" }
+fun subagentCountSummary(counts: SubagentCounts): String = subagentCountParts(counts).joinToString(", ") { it.words }
 
 /** The status word (`SUBAGENT_STATUS_WORD`); a running subagent waiting on the user says "Needs input". */
 fun subagentStatusWord(status: SubagentStatus, waiting: Boolean = false): String = when {

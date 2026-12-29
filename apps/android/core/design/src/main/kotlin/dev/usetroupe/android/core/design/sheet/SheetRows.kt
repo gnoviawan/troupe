@@ -66,6 +66,7 @@ import dev.usetroupe.android.core.design.sizeOf
  * @param selected leave it out on a row that opens or does something: a screen reader says "Not selected"
  *   for `false`, which belongs in a list where one is picked
  * @param subtitle the second line; an `AnnotatedString` colours its parts ("3 need you, 2 working")
+ * @param subtitleLines the most lines [subtitle] takes, for words that come from outside: a page behind the row has them in full
  * @param leading an avatar, a logo or a `RowTile` in place of [icon]
  * @param value 14sp muted at the end; under the words when the text is large
  * @param danger the row deletes: words and icon in `destructive`
@@ -79,6 +80,7 @@ fun SheetRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: CharSequence? = null,
+    subtitleLines: Int = Int.MAX_VALUE,
     icon: ImageVector? = null,
     leading: (@Composable () -> Unit)? = null,
     value: CharSequence? = null,
@@ -116,6 +118,7 @@ fun SheetRow(
         touch = touch,
         filled = selected == true,
         subtitle = if (enabled || reason == null) subtitle else reason,
+        subtitleLines = if (enabled || reason == null) subtitleLines else Int.MAX_VALUE,
         icon = icon,
         leading = leading,
         value = value,
@@ -178,6 +181,7 @@ private fun RowBody(
     touch: Modifier,
     filled: Boolean = false,
     subtitle: CharSequence? = null,
+    subtitleLines: Int = Int.MAX_VALUE,
     icon: ImageVector? = null,
     leading: (@Composable () -> Unit)? = null,
     value: CharSequence? = null,
@@ -233,7 +237,7 @@ private fun RowBody(
             }
             Column(Modifier.weight(1f)) {
                 NameLine(title, nameStyle, ink)
-                if (subtitle != null) Text(subtitle.annotated(), style = second, color = colors.mutedForeground)
+                if (subtitle != null) Text(subtitle.annotated(), style = second, color = colors.mutedForeground, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
                 if (valueUnder && value != null) Text(value.annotated(), style = second, color = colors.mutedForeground)
                 if (actionUnder && action != null) Box(Modifier.padding(top = 8.dp)) { action() }
             }

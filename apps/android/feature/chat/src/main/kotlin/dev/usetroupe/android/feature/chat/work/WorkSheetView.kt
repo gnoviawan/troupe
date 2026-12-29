@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +51,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.largeText
 import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHeight
 import dev.usetroupe.android.core.design.sheet.SheetHost
@@ -300,20 +302,29 @@ private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit, o
         return
     }
     val ids = rows.map { it.toolCallId }
-    rows.sortedBy { it.status != SubagentStatus.Running }.forEach { row ->
-        SheetRow(
-            title = row.title,
-            subtitle = row.words(),
-            leading = {
-                val bot = @Composable { Icon(TroupeIcons.Bot, contentDescription = null, tint = TroupeTheme.colors.secondaryForeground, modifier = Modifier.size(20.dp)) }
-                row.agentLogo?.let { AgentLogo(spec = it, size = 20.dp, placeholder = bot) } ?: bot()
-            },
-            chevron = true,
-            onLongClick = if (row.canStop && !row.stopping) ({ onStop(row) }) else null,
-            onLongClickLabel = "Stop",
-            onClick = { onEvent(WorkEvent.OpenSubagent(row.toolCallId, ids)) },
-        )
+    var pages by rememberSubagentPages(state.turnSeq) { SubagentPages.of(rows, SUBAGENTS_PER_PAGE) }
+    val shown = pages.shown(rows)
+    // Large letters leave no room for what it does behind the state and the time.
+    val lines = if (largeText()) 2 else 1
+    shown.forEach { row ->
+        key(row.toolCallId) {
+            SheetRow(
+                title = row.title,
+                subtitle = row.words(),
+                subtitleLines = lines,
+                leading = {
+                    val bot = @Composable { Icon(TroupeIcons.Bot, contentDescription = null, tint = TroupeTheme.colors.secondaryForeground, modifier = Modifier.size(20.dp)) }
+                    row.agentLogo?.let { AgentLogo(spec = it, size = 20.dp, placeholder = bot) } ?: bot()
+                },
+                chevron = true,
+                onLongClick = if (row.canStop && !row.stopping) ({ onStop(row) }) else null,
+                onLongClickLabel = "Stop",
+                onClick = { onEvent(WorkEvent.OpenSubagent(row.toolCallId, ids)) },
+            )
+        }
     }
+    val hidden = rows.size - shown.size
+    if (hidden > 0) SheetRow(title = moreSubagents(hidden), icon = TroupeIcons.ChevronDown) { pages = pages.more() }
     subagentWaitingLabel(state.waitingBackground)?.let { RowNote(it) }
     if (rows.any { it.canStop && !it.stopping }) RowNote("Hold a running one to stop it.")
 }

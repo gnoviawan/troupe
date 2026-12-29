@@ -386,8 +386,20 @@ class WorkMappingTest {
         assertTrue(calls.getValue("todo-1").planTool)
         assertEquals(WorkFixtures.DISPATCH, calls.getValue("start-1").startedDispatchId)
         assertEquals(LineStat(3, 1), calls.getValue("old-edit").diffStat)
-        // While running, the detail line is the newest child call and the tool count.
-        assertEquals("Read tokens.css · 1 tool", calls.getValue(WorkFixtures.DISPATCH).subagent?.detail)
+        // While running, the detail line is the tool count and the newest child call.
+        assertEquals("1 tool · Read tokens.css", calls.getValue(WorkFixtures.DISPATCH).subagent?.detail)
+        val script = child.copy(
+            key = "tool:child-2",
+            seq = 7,
+            toolCallId = "child-2",
+            title = "cd /srv/shop && date -u; time bun test src/upload | tail -20",
+            kind = ToolKind.Execute,
+            locations = emptyList(),
+        )
+        fun detailWith(step: TranscriptItem.ToolCall) =
+            WorkMapping.project(model.copy(items = model.items + step)).calls.first { it.toolCallId == WorkFixtures.DISPATCH }.subagent?.detail
+        assertEquals("a command is said in a word", "2 tools · Running tests", detailWith(script.copy(status = ToolCallStatus.InProgress)))
+        assertEquals("2 tools · Ran tests", detailWith(script))
 
         // A restored summary still counts as a changed file, resolved against the chat's folder.
         val files = WorkMapping.changedFiles(projection.calls, WorkFixtures.CWD)
@@ -446,16 +458,6 @@ class WorkMappingTest {
         assertEquals(listOf("new.ts", "gone.ts", "edit.ts"), rows.map { it.path })
         assertEquals(listOf(ChangedFileStatus.Added, ChangedFileStatus.Deleted, ChangedFileStatus.Modified), rows.map { it.status })
         assertEquals("a path the stat does not list counts 0", listOf(4, 0, 1), rows.map { it.added })
-    }
-
-    @Test
-    fun theStripNamesWhatACommandDoesInAWord() {
-        assertEquals("Running git", WorkMapping.commandWord("git add src/settings"))
-        assertEquals("Running tests", WorkMapping.commandWord("bun test login"))
-        assertEquals("Running lint", WorkMapping.commandWord("bun run lint"))
-        assertEquals("Building", WorkMapping.commandWord("./gradlew assembleDebug"))
-        assertEquals("Installing", WorkMapping.commandWord("bun install"))
-        assertEquals("Running command", WorkMapping.commandWord("ls -la"))
     }
 
     @Test

@@ -72,12 +72,13 @@ appId: ${APP_ID}
     notVisible: "Read the whole plan"
     timeout: 20000
 
-# After the turn: no step any more, and the line is still the way into the sheet.
-- extendedWaitUntil:
-    visible: "(?s).*Both reviewers finished.*"
-    timeout: 240000
+# After the turn: no step any more, and the line is still the way into the sheet. The step goes first: another
+# flow may have left the same last words in this chat.
 - extendedWaitUntil:
     notVisible: "Step 4 of 5.*"
+    timeout: 240000
+- extendedWaitUntil:
+    visible: "(?s).*Both reviewers finished.*"
     timeout: 20000
 - extendedWaitUntil:
     visible: "(Subagents working, 2 subagents, )?3 files changed"

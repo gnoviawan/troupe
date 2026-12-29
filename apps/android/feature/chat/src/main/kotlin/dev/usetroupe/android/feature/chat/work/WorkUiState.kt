@@ -25,6 +25,8 @@ data class ChatWorkUiState(
     val working: WorkingLine? = null,
     /** The current turn's subagents, in launch order (`useCurrentTurnSubagents`). */
     val subagents: List<SubagentRowState> = emptyList(),
+    /** The prompt that started the turn: another one starts another list of [subagents]. */
+    val turnSeq: Long? = null,
     /** Each subagent's agent logo by dispatch tool call id; a missing one draws the generic Bot. */
     val subagentLogos: Map<String, AgentLogoSpec> = emptyMap(),
     /** Background subagents the agent waits on (`useBackgroundWait`). */
@@ -201,7 +203,8 @@ fun subagentRowState(call: WorkToolCall, status: SubagentStatus, nowMs: Long, ag
         title = record?.title ?: call.title ?: "Subagent",
         status = status,
         waiting = isSubagentWaiting(call, status),
-        detail = listOfNotNull(record?.agentName, record?.detail).joinToString(" · ").ifEmpty { null },
+        // The row wears the agent's logo, so what it does comes before the agent's name.
+        detail = listOfNotNull(record?.detail, record?.agentName).joinToString(" · ").ifEmpty { null },
         detailFailed = record?.detailFailed == true || status == SubagentStatus.Failed,
         elapsedMs = subagentDurationMs(call, status, nowMs),
         canStop = status == SubagentStatus.Running && record?.canStop == true,
