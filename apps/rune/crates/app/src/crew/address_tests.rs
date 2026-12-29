@@ -220,6 +220,7 @@ fn the_apps_for_a_teammate_lead_back_to_their_abilities() {
     let ways: [(&str, Way); 3] = [
         ("the arrow", |rt| tap(rt, "crew-phone-back")),
         ("Escape", |rt| {
+            rt.on_key = Some(crate::keys::on_key);
             rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
         }),
         ("the phone's own", |rt| set(rt, |s| moved(s, "#/crew/m/mia/about"))),
