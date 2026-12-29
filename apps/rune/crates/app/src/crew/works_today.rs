@@ -148,14 +148,13 @@ impl State {
         run.filter_map(|turn| turn.chat_id.as_deref()).chain([work.chat_id.as_str()]).collect()
     }
 
-    /// Open the chat with the card of a job, at the answer it stands under.
+    /// Open the talk with the card of a job, at that card.
     pub(super) fn open_job(&mut self, id: &str) {
-        let Some(work) = self.crew_ui.works.list.get(id) else { return };
-        // A group finds its turns by their own ids, and a teammate's chat by the chat's.
-        let of_group = work.turn_id.strip_prefix("crew-").filter(|_| work.group_id.is_some());
-        let (chat, turn) = (work.chat_id.clone(), of_group.unwrap_or(&work.turn_id).to_owned());
+        let Some(chat) = self.crew_ui.works.list.get(id).map(|work| work.chat_id.clone()) else { return };
         if self.open_chat_in_place(&chat) {
-            self.jump_to_turn(Some(turn));
+            // A row that was pressed before may still be on its way.
+            self.jump_to_turn(None);
+            self.crew_ui.works.row.go(id.to_owned());
         }
     }
 

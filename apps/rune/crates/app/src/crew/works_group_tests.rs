@@ -1,13 +1,17 @@
 //! A job that others work for too: what was handed on stands once, in the card, and only where the
 //! job belongs. And the button that leads back to a card that is scrolled away.
 
-use rune::Runtime;
+use model::acp::types::ChatMessage;
+use model::crew::CrewPage;
+use model::workspace::CrewTab;
+use rune::{App, AppSpec, Env, Runtime};
 use serde_json::{Value, json};
 
 use crate::crew::room_scenes::{asked, turn};
 use crate::crew::works_group_scenes::{of_group, rounds};
-use crate::crew::works_scenes::at_work;
+use crate::crew::works_scenes::{CHAT, at_work};
 use crate::crew_groups_tests::{live, says, tells, update};
+use crate::crew_routines_tests::answer;
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
@@ -48,6 +52,30 @@ fn polls(rt: &mut Runtime<State>) {
         });
         rt.frame(0.1);
     }
+}
+
+/// The app as its window runs it, with its own poll.
+fn as_app(s: State, size: (f32, f32)) -> Runtime<State> {
+    let mut slot = Some(s);
+    let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", size, State::default, crate::view) };
+    App::new(spec).init(move || slot.take().expect("one state")).headless_runtime(size, Env::new(true, 1.0))
+}
+
+fn runs(rt: &mut Runtime<State>) {
+    for _ in 0..12 {
+        rt.frame(0.05);
+    }
+}
+
+fn scene(scene: fn(&mut State)) -> State {
+    let mut s = State::default();
+    scene(&mut s);
+    s
+}
+
+/// Whether the title of the card is in view.
+fn card_shows(rt: &Runtime<State>, size: (f32, f32)) -> bool {
+    rects(rt, CARD).first().is_some_and(|card| card[1] >= 0.0 && card[1] < size.1 - 100.0)
 }
 
 fn tells_of(s: &mut State, works: &[Value]) {
@@ -183,6 +211,21 @@ fn a_job_of_a_group_is_told_of_nowhere_else() {
 const AWAY: [fn(&mut State); 4] =
     [crew::until_away_scene, crew::group_until_away_scene, crew::code_until_away_scene, crew::group_until_away_code_scene];
 
+/// The pictures of the scenes are taken while the clock stands still.
+#[test]
+fn the_button_is_there_from_the_first_drawing_on() {
+    for size in [DESKTOP, PHONE] {
+        for away in AWAY {
+            let mut rt = as_app(scene(away), size);
+            for _ in 0..3 {
+                rt.frame(0.0);
+            }
+            assert!(!card_shows(&rt, size), "scrolled away at {size:?}");
+            assert!(present(&rt, BUTTON), "at {size:?}");
+        }
+    }
+}
+
 #[test]
 fn a_card_out_of_view_has_a_button_that_leads_back_to_it() {
     for size in [DESKTOP, PHONE] {
@@ -293,4 +336,96 @@ fn the_button_reads_back_to_the_card_or_says_that_it_could_not() {
     press(&mut rt, BUTTON);
     polls(&mut rt);
     assert!(tells(&rt, "Could not go there"));
+}
+
+/// An answer of more than a screen, so the card under it does not show with its beginning.
+fn long() -> String {
+    (0..120).map(|n| format!("Supplier {n} has not answered yet.")).collect::<Vec<_>>().join("\n\n")
+}
+
+/// Bima's chat with that answer, seen from another page.
+fn long_chat(s: &mut State) {
+    crew::until_away_scene(s);
+    let said = s.session.chat.acp.messages.get_mut(CHAT).expect("his chat");
+    let first = said.iter_mut().find(|m| m.id == "a1").expect("the answer");
+    let row = json!({"id": "a1", "role": "agent", "blocks": [{"type": "text", "text": long()}], "streaming": false, "timestamp": first.timestamp});
+    *first = serde_json::from_value::<ChatMessage>(row).expect("a message");
+}
+
+#[test]
+fn a_press_on_the_job_elsewhere_leads_to_its_card_and_not_to_the_answer() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = scene(long_chat);
+        s.crew.enter(CrewPage::Today);
+        let mut rt = as_app(s, size);
+        runs(&mut rt);
+        update(&mut rt, |s| s.open_job("beans"));
+        runs(&mut rt);
+        assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "bima".into() });
+        assert!(card_shows(&rt, size), "in Crew at {size:?}");
+    }
+}
+
+#[test]
+fn a_press_in_code_leads_to_the_card_too() {
+    let mut talk = rounds();
+    talk[1] = turn(2, "t-bima", "Bima", &json!({"text": long()}));
+    talk.extend((7..12).map(|seq| turn(seq, &format!("t-{seq}"), "Nina", &json!({"text": long()}))));
+    for size in [DESKTOP, PHONE] {
+        let mut s = scene(crew::group_until_away_code_scene);
+        room(&mut s, &talk, false);
+        s.open_code_page(CrewTab::Activity);
+        let mut rt = as_app(s, size);
+        runs(&mut rt);
+        assert!(!present(&rt, CARD));
+        update(&mut rt, |s| s.open_job("beans"));
+        runs(&mut rt);
+        assert!(card_shows(&rt, size), "in the group's tab at {size:?}");
+
+        // A teammate's chat opens when the computer answered.
+        let mut s = live(crew::code_until_away_scene);
+        s.open_code_page(CrewTab::Activity);
+        let mut rt = as_app(s, size);
+        runs(&mut rt);
+        update(&mut rt, |s| s.open_job("beans"));
+        runs(&mut rt);
+        assert!(!present(&rt, CARD));
+        update(&mut rt, |s| answer(s, "crew_member_open_chat", Ok(json!({"memberId": "bima", "chatId": CHAT}))));
+        runs(&mut rt);
+        assert!(card_shows(&rt, size), "in his chat at {size:?}");
+    }
+}
+
+/// Who went elsewhere, or waited for long, is not moved when they read the chat later.
+#[test]
+fn the_way_to_a_card_ends() {
+    let mut s = scene(crew::until_away_scene);
+    s.crew.enter(CrewPage::Today);
+    let mut rt = as_app(s, DESKTOP);
+    runs(&mut rt);
+    rt.update(|s, _| {
+        s.open_job("beans");
+        s.open_crew_page(CrewPage::Activity);
+    });
+    runs(&mut rt);
+    update(&mut rt, |s| s.open_member_here("bima"));
+    runs(&mut rt);
+    assert!(present(&rt, BUTTON) && !card_shows(&rt, DESKTOP), "they went elsewhere");
+
+    let mut s = scene(crew::until_away_scene);
+    let said = s.session.chat.acp.messages.remove(CHAT).expect("his chat");
+    s.session.chat.loaded.remove(CHAT);
+    s.crew.enter(CrewPage::Today);
+    let mut rt = as_app(s, DESKTOP);
+    runs(&mut rt);
+    update(&mut rt, |s| s.open_job("beans"));
+    runs(&mut rt);
+    rt.frame(11.0);
+    assert!(!tells(&rt, "Could not go there"), "the page says itself that it waits");
+    update(&mut rt, |s| {
+        s.session.chat.acp.messages.insert(CHAT.into(), said);
+        s.session.chat.loaded.insert(CHAT.into());
+    });
+    runs(&mut rt);
+    assert!(present(&rt, BUTTON) && !card_shows(&rt, DESKTOP), "it came too late");
 }

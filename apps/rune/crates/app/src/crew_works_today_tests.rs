@@ -147,8 +147,8 @@ fn a_job_that_stands_still_is_one_row_that_leads_to_its_card() {
     tap(&mut rt, "crew-today-answer-job-beans");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "bima".into() });
     // The test runtime has no poll of its own.
-    for _ in 0..3 {
-        rt.update_if(|s, tx| s.crew_activity_poll(tx));
+    for _ in 0..6 {
+        rt.update_if(|s, tx| s.crew_work_way_tick(tx));
         rt.frame(0.016);
     }
     let card = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-work-beans")).expect("the card").rect;
