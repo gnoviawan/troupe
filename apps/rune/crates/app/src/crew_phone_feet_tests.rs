@@ -242,7 +242,7 @@ fn try_again_stands_at_the_edge_after_short_words_too() {
 #[test]
 fn the_box_of_a_group_is_as_high_with_take_it_back_as_with_send() {
     for size in PHONES {
-        for (open, words) in [(crew::group_draft_scene as Scene, None), (crew::group_take_back_scene, Some("crew-group-stop-all")), (crew::group_read_already_scene, Some("crew-group-stop-all"))] {
+        for (open, words) in [(crew::group_draft_scene as Scene, None), (crew::group_waiting_scene, Some("crew-group-stop-all")), (crew::group_take_back_scene, Some("crew-group-stop-all")), (crew::group_read_already_scene, Some("crew-group-stop-all"))] {
             let rt = settled(open, size);
             let row = rect(&rt, "crew-group-buttons");
             assert!((row[3] - 36.0).abs() < 0.5, "{size:?}: {row:?} with {words:?}");
