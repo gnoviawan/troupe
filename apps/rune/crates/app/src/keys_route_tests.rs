@@ -190,3 +190,37 @@ fn a_thread_windows_keys_leave_the_hidden_workspace_alone() {
     assert_eq!(s.browser.session.tabs[&tab].zoom_factor, 1.0, "the hidden page keeps its zoom");
     assert_eq!(s.zoom, before.zoom_in(), "the chat zooms");
 }
+
+/// A link in a chat or a search result opens a file at its line, far below what fits.
+#[test]
+fn a_file_opened_at_a_line_shows_that_line() {
+    let path = "/w/alpha/long.rs";
+    let mut rt = crate::tests::runtime_with(shown(), (1280.0, 800.0));
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    let settle = |rt: &mut rune::Runtime<State>| {
+        for _ in 0..20 {
+            crate::tests::polled(rt);
+        }
+    };
+    let stands_at = |rt: &rune::Runtime<State>, line: usize| {
+        let found = rt.elements();
+        let rect = |key: String| found.iter().find(|e| !e.exiting && e.key.as_deref() == Some(&key)).unwrap_or_else(|| panic!("{key}")).rect;
+        let view = rect(format!("editor-viewport-{path}"));
+        (rect(format!("editor-line-{path}-{line}"))[1] - view[1] - view[3] / 2.0).abs()
+    };
+    rt.update_if(|s, _| {
+        s.open_file_at(path, 701);
+        true
+    });
+    settle(&mut rt);
+    let read = model::editor::Read { content: "let x = 1;\n".repeat(900), modified_at: 1.0, content_hash: None };
+    rt.state.session.editors.step(model::editor::Event::Loaded { path: path.into(), result: Ok(read) });
+    settle(&mut rt);
+    assert!(stands_at(&rt, 700) < 40.0);
+    rt.update_if(|s, _| {
+        s.open_file_at(path, 301);
+        true
+    });
+    settle(&mut rt);
+    assert!(stands_at(&rt, 300) < 40.0, "also when it is open already");
+}
