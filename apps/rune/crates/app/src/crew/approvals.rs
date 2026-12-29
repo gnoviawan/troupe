@@ -69,6 +69,8 @@ pub struct CardUi {
     pub check_command: Option<(String, String)>,
     /// How wide the lines about what looks wrong are, by the list their card stands in.
     pub checks_width: BTreeMap<String, f32>,
+    /// How wide the words of a draft are that has an earlier one, by its request, as drawn last.
+    pub text_width: BTreeMap<String, f32>,
     /// The files that go along, on the cards.
     pub pictures: super::approval_picture::PicturesUi,
     /// Requests that resolved while this client watched, newest last.
@@ -202,6 +204,7 @@ impl State {
                 ui.edits.retain(|id, _| waits(id));
                 ui.preview_open.retain(waits);
                 ui.checks_open.retain(waits);
+                ui.text_width.retain(|id, _| waits(id));
                 if ui.expanded.as_ref().is_some_and(|id| !waits(id)) {
                     ui.expanded = None;
                 }

@@ -213,3 +213,25 @@ fn a_check_reads_as_a_no_and_says_who_looks() {
     // An older computer offers nothing.
     assert!(a.get("offered").unwrap().can_check && !a.get("old").unwrap().can_check);
 }
+
+#[test]
+fn what_is_new_in_a_draft_follows_the_list() {
+    let draft = |before: Option<&str>, draft: &str, state: &str| {
+        let mut r = entry("p1", state, 1);
+        r["draft"] = json!(draft);
+        r["before"] = json!(before);
+        r
+    };
+    let mut a = Approvals::default();
+    let mut told = |r: Value| {
+        a.apply(&ledger(vec![r])).unwrap();
+        a.changed("p1").map(Changed::says)
+    };
+    let friday = "We send it on Friday morning.";
+    assert_eq!(told(draft(None, friday, "pending")), None, "nothing is known of an earlier one");
+    let line = Some("Changed since you looked: 1 word.".to_owned());
+    assert_eq!(told(draft(Some("We send it on Monday morning."), friday, "pending")), line);
+    assert_eq!(told(draft(Some("We send it on Monday morning."), friday, "pending")), line, "the list came again");
+    assert_eq!(told(draft(Some(friday), friday, "pending")).as_deref(), Some("The same words as before."));
+    assert_eq!(told(draft(Some("We send it on Monday morning."), friday, "answered")), None, "nobody has to read it now");
+}

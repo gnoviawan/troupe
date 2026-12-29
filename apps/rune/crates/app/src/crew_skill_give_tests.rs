@@ -218,7 +218,7 @@ fn one_who_was_let_go_has_no_tick_and_the_page_says_so() {
 
 #[test]
 fn a_skill_for_one_group_is_not_given_and_the_sheet_says_why() {
-    let mut rt = drawn(crew::skill_give_only_in_group_scene, DESKTOP);
+    let rt = drawn(crew::skill_give_only_in_group_scene, DESKTOP);
     assert!(says(&rt, "Bima uses this only for Board team.") && says(&rt, "Press “Use everywhere” first"));
     assert!(disabled(&rt, ITEM));
 
