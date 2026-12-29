@@ -370,6 +370,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_idea_start: ['command', 'payload'],
   crew_idea_answer: ['idempotent', null],
   crew_topic_unmute: ['idempotent', null],
+  crew_addresses: ['read', null],
+  crew_address_forget: ['command', 'payload'],
   crew_rule_offers: ['read', null],
   crew_rule_offer_answer: ['command', 'payload'],
   crew_done_alone: ['read', null],

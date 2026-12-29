@@ -607,6 +607,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_requests` | read | `{requests}`: pending first, then the last 50 resolved; see Crew approvals below. |
 | `crew_rules` | read | `{rules}`: host-owned member approval rules. |
 | `crew_always_asks` | read | Fixed `[{id, label}]` categories; see Crew approvals below. |
+| `crew_addresses` | read | `{query?, after?}` → `{addresses, total, next?}`: the addresses Troupe knows, the newest first, 100 at a time; see [The addresses Troupe knows](#the-addresses-troupe-knows). |
+| `crew_address_forget` | command | Write access and `command_id`; `{address, undone?}` returns `{total}`. Takes an address out of what Troupe knows, or with `undone: true` puts it back as it was. The command ledger keeps a digest of the address and never the address. |
 | `crew_request_edit` | command, receipt-only | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before anything is rejected or saved). Returns `{requests}`; the prompt waits when the chat's agent is not running. The reply can hold drafts, so a resend answers a receipt only; the crew watch has the list. |
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. Turning a rule on also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved); turning it off does not. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
@@ -2914,7 +2916,7 @@ Claude gets no [ask rules](#claudes-own-settings) here and needs none. A headles
 
 These host commands use the existing `/ws` request/reply envelopes on both
 carriers. They are shared by desktop, shared-live, standalone and Rune clients.
-Read commands require View access. All four mutations require Write access and
+Read commands require View access. All five mutations require Write access and
 a valid envelope `command_id` (the client API calls it `commandId`); replay uses the command ledger.
 
 | Request | Payload | Reply payload |
@@ -2926,6 +2928,8 @@ a valid envelope `command_id` (the client API calls it `commandId`); replay uses
 | `crew_rule_delete` | `{ruleId}` | `{rules: ApprovalRule[]}` |
 | `crew_rule_from_request` | `{requestId, label?}` | `{rule: ApprovalRule}` |
 | `crew_always_asks` | `{}` | `[{id, label}]` |
+| `crew_addresses` | `{query?, after?}` | `{addresses: KnownAddress[], total, next?}` |
+| `crew_address_forget` | `{address, undone?}` | `{total}` |
 
 `watch {watch:"crew", scope:"requests"}` sends the same `{requests}` as its
 initial state and each replacement delta, with the existing watch revisions.
@@ -3274,6 +3278,38 @@ The public-posting category is role guidance; its general semantics cannot be
 recognized reliably by the host. `crew_always_asks` exposes the seven fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
+
+#### The addresses Troupe knows
+
+A new address is one of the things that get a request `findings`. An address is known
+after the user wrote it, or after they allowed something to it. `crew_addresses` lists
+those of which the host has the text. It does not have it of a phone number or an
+account the user only typed, which can be a code, nor of anything that looks like a
+secret, so these are neither listed nor counted.
+
+`KnownAddress` has `address`, `how: "wrote" | "went"` (the user wrote it, or something
+was sent to it), `lastAt` (epoch ms), `onlyIn` with the ids of the groups it is from
+when it is from nowhere else and each of them keeps to itself, and `stays: true` on a
+site at which a mail address is known as well. `onlyIn` and `stays` are left out when
+they say nothing. `query` finds a part of an address in any case, and the digits of a
+phone number however it is written. `total` counts all listed addresses, whatever the
+query. `next` is there when more follow; it goes back as `after` with the same query,
+and means nothing else. An address that is used between two pages moves to the top, so a
+page never has one twice, but a client can have it from an earlier page.
+
+`crew_address_forget` takes one `address`, as the list has it, out of all the host
+knows, and saves that before it answers. One that is not known is no error. A site stays
+known while a mail address there is, so its row says `stays` before and the mail address
+has to go too. What is taken out while the host still reads the old chats for the first
+time is not learned from them again; for that the file `crew-addresses.json` keeps
+hashes until that reading is done. `undone: true` puts the address back with its `how`
+and its time. The host keeps what was taken out in memory only, for 10 minutes and at
+most 20 of them, and drops it when a group is made or deleted; after that the answer is
+`not_found`. Sent twice, either way does nothing more.
+
+Neither request, nor an address, nor a query is in a log or in an error text. The
+command ledger is in memory; it has a digest of `address` and `undone`, and the answer
+`{total}`.
 
 ---
 

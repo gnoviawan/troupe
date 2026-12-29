@@ -587,6 +587,9 @@ impl State {
         memory.stale = kept;
         // The answers that the old link owes come as `closed` after this.
         let memory_undo = if kept { std::mem::take(&mut self.crew_ui.memory_undo) } else { Default::default() };
+        // What is typed in its search stays, and so does what it offers to put back.
+        let mut known = if kept { std::mem::take(&mut self.crew_ui.known) } else { Default::default() };
+        known.relink();
         let mut routines = if kept {
             std::mem::take(&mut self.crew_ui.routines)
         } else {
@@ -638,6 +641,7 @@ impl State {
             role,
             memory,
             memory_undo,
+            known,
             remembered,
             skills,
             skill_work,

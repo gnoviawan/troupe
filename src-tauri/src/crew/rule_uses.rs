@@ -28,6 +28,7 @@ pub fn save_regularly(store: &Arc<CrewStore>, handle: &Handle) {
             tokio::time::sleep(SAVE_EVERY).await;
             let Some(store) = store.upgrade() else { return };
             let now = now_ms();
+            store.known.drop_gone(now);
             if !store.unsaved_uses.load(Ordering::Acquire)
                 && !store.remembered.has_past(now)
                 && !store.skills.has_past(now)

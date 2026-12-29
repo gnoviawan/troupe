@@ -389,6 +389,8 @@ impl State {
             self.close_app_sheet();
         } else if crew && self.crew_ui.approval_settings.sheet.is_some() {
             self.crew_ui.approval_settings.sheet = None;
+        } else if crew && self.crew_ui.known.open {
+            self.crew_ui.known.close();
         } else {
             return false;
         }

@@ -10,6 +10,8 @@
 //! - a request is let through: [`Known::went`];
 //! - a tool answers: [`Known::hears`], see [`super::heard`].
 //!
+//! A person takes one out in the settings, and can put it back: [`list`].
+//!
 //! A phone number or an account that the user typed can be a code, so it is in
 //! the file as a hash until something went there. A line that holds a secret
 //! gives no numbers at all.
@@ -29,7 +31,7 @@ use parking_lot::Mutex;
 
 use super::alike::{self, Sites};
 use super::heard::{Calls, Gave};
-use super::words::{addresses_in, heard_in};
+use super::words::heard_in;
 use super::{Address, AddressKind, Almost, Amount, Heard, Likeness, Source, Talk};
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
@@ -38,9 +40,11 @@ use crate::crew::secrets::contains_secret;
 use crate::crew::store::now_ms;
 use crate::web::sink::AcpEvent;
 
+mod list;
 mod record;
 mod table;
 mod talk;
+use list::Gone;
 use record::{Entry, How, Saved, Text, Yes};
 pub(super) use table::Keys;
 use table::{Row, Table};
@@ -87,6 +91,11 @@ struct Held {
     parties: Table<u64>,
     yeses: Vec<Yes>,
     talks_read: bool,
+    /// Taken out of the list before all saved talks were read, which would
+    /// teach them again.
+    kept_out: Table<()>,
+    /// Taken out a moment ago, so they can go back. In memory only.
+    gone: Vec<Gone>,
     /// Every chat of the record.
     chats: HashMap<String, Chat>,
     /// Every group of it.
@@ -141,19 +150,16 @@ impl Words {
             let has_secret = contains_secret(line);
             let (found, amounts) = heard_in(line);
             for address in found {
-                let is_number = matches!(address.kind, AddressKind::Phone | AddressKind::Account);
-                if is_number && has_secret {
+                if has_secret && is_number(&address) {
                     continue;
                 }
                 if address.kind == AddressKind::Mail {
                     words.named.push(address.clone());
                 }
-                let is_short = is_number && address.key.len() < FEWEST_DIGITS;
-                let stays_here = is_short || contains_secret(&address.shown);
                 words.addresses.push(New {
                     keys: Keys::of(&address),
+                    stays_here: stays_here(&address),
                     address,
-                    stays_here,
                 });
             }
             if !has_secret {
@@ -162,6 +168,16 @@ impl Words {
         }
         words
     }
+}
+
+fn is_number(address: &Address) -> bool {
+    matches!(address.kind, AddressKind::Phone | AddressKind::Account)
+}
+
+/// See [`Entry::stays_here`], for an address that nothing went to yet.
+fn stays_here(address: &Address) -> bool {
+    let is_short = is_number(address) && address.key.len() < FEWEST_DIGITS;
+    is_short || contains_secret(&address.shown)
 }
 
 fn day(at: u64) -> u64 {
@@ -186,6 +202,8 @@ impl Known {
             parties: Table::default(),
             yeses: saved.yeses,
             talks_read: saved.talks_read,
+            kept_out: Table::default(),
+            gone: Vec::new(),
             chats: HashMap::new(),
             groups: HashSet::new(),
             who_tells: groups.clone(),
@@ -196,6 +214,9 @@ impl Known {
         }
         for row in saved.parties {
             held.parties.put(row);
+        }
+        for row in saved.kept_out {
+            held.kept_out.put(row);
         }
         held.follow_chats(crew);
         for chat in held.chats.values_mut() {
@@ -223,6 +244,8 @@ impl Known {
         if held.groups == now {
             return;
         }
+        // What was taken out may be of a group that is gone now.
+        held.gone.clear();
         let before = std::mem::replace(&mut held.groups, now);
         let new: HashSet<String> = held.groups.difference(&before).cloned().collect();
         if held.forget_groups(&new, is_whole) {
@@ -258,13 +281,17 @@ impl Known {
     /// The user wrote `words` elsewhere: a role, a routine, a line of a skill.
     /// `group` when it is for one alone.
     pub(in crate::crew) fn wrote(&self, group: Option<&str>, words: &str) {
-        self.wrote_before(group, words, now_ms());
+        let words = Words::of(words).addresses;
+        self.learn(&mut self.held.lock(), words, group, now_ms());
     }
 
-    /// The same for what the user wrote at `at`.
+    /// The same for what the first reading finds, written at `at`. It teaches
+    /// nothing that a person took out of the list since it began.
     pub(super) fn wrote_before(&self, group: Option<&str>, words: &str, at: u64) {
-        let words = Words::of(words).addresses;
-        self.learn(&mut self.held.lock(), words, group, at);
+        let mut words = Words::of(words).addresses;
+        let mut held = self.held.lock();
+        words.retain(|new| held.kept_out.get(&new.keys).is_none());
+        self.learn(&mut held, words, group, at);
     }
 
     fn learn(&self, held: &mut Held, new: Vec<New>, group: Option<&str>, at: u64) {
@@ -412,39 +439,15 @@ impl Known {
         self.unsaved.store(true, Ordering::Release);
     }
 
-    /// Troupe is not to know `shown` any more, as a person sees it in the list
-    /// or as they type it. Answers whether it did. A site stays known while a
-    /// mail address there is.
-    // Its caller is the list in the settings, which is still to come.
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub(super) fn forget(&self, shown: &str) -> bool {
-        let mut held = self.held.lock();
-        let mut found = false;
-        for address in addresses_in(shown) {
-            let keys = Keys::of(&address);
-            while held.take(&keys).is_some() {
-                found = true;
-            }
-            while held.parties.take(&keys).is_some() {
-                found = true;
-            }
-        }
-        // One with a disguised host is shown otherwise than it is found.
-        for number in held.shown_as(shown) {
-            found |= held.take_number(number).is_some();
-        }
-        if found {
-            self.unsaved.store(true, Ordering::Release);
-        }
-        found
-    }
-
     pub(super) fn are_talks_read(&self) -> bool {
         self.held.lock().talks_read
     }
 
     pub(super) fn talks_are_read(&self) {
-        self.held.lock().talks_read = true;
+        let mut held = self.held.lock();
+        held.talks_read = true;
+        held.kept_out = Table::default();
+        drop(held);
         self.unsaved.store(true, Ordering::Release);
     }
 
@@ -495,15 +498,6 @@ impl Held {
         Some(row)
     }
 
-    fn shown_as(&self, shown: &str) -> Vec<u64> {
-        let is_it = |row: &&Row<Entry>| {
-            let text = row.value.text.as_ref();
-            text.is_some_and(|text| text.shown == shown)
-        };
-        let its = self.known.rows().filter(is_it);
-        its.map(|row| row.keys.number).collect()
-    }
-
     fn leaves(&mut self, row: &Row<Entry>) {
         let Some(address) = row.value.address() else {
             return;
@@ -531,7 +525,7 @@ impl Held {
             keys,
             stays_here,
         } = new;
-        let is_number = matches!(address.kind, AddressKind::Phone | AddressKind::Account);
+        let is_number = is_number(&address);
         let text = Text {
             key: address.key,
             shown: address.shown,
@@ -663,6 +657,7 @@ impl Held {
     fn drop_old(&mut self, now: u64) {
         self.drop_old_known(now);
         self.drop_old_parties(now);
+        self.drop_gone(now);
         let since = now.saturating_sub(KEEP_MS);
         self.yeses.retain(|yes| yes.at >= since);
         if self.yeses.len() > MAX_YESES {
@@ -705,6 +700,7 @@ impl Held {
             known: known.cloned().collect(),
             parties: self.parties.rows().cloned().collect(),
             yeses: self.yeses.clone(),
+            kept_out: self.kept_out.rows().cloned().collect(),
             ..Saved::default()
         }
     }

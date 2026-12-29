@@ -181,6 +181,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "crew_rule_set_enabled",
             "crew_rule_delete",
             "crew_rule_from_request",
+            "crew_address_forget",
             "crew_rule_offer_answer",
             "crew_skill_write",
             "crew_skill_give",
