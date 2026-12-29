@@ -87,8 +87,12 @@ fn a_job_that_cannot_be_read_takes_nothing_with_it() {
         .unwrap();
     drop(store);
 
-    let works = open(&dir).works().unwrap();
+    let store = open(&dir);
+    let works = store.works().unwrap();
     assert_eq!(works.len(), 1);
+    let left_out = unread(&store.db.lock()).unwrap();
+    assert_eq!(left_out.len(), 1, "the log names it");
+    assert_ne!(left_out[0], works[0].id);
     assert_eq!(works[0].last_look, LastLook::No);
 }
 
