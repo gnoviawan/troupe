@@ -85,6 +85,10 @@ fn reply(s: &mut State, title: &str, draft: Option<&str>, always: Option<&str>, 
 pub fn chat_scene(s: &mut State) {
     let raw = json!({"to": "budi@tokorasa.example", "subject": "Pesanan 1204 sudah dikirim ulang", "body": DRAFT});
     reply(s, "Send the reply to Pak Budi", Some(DRAFT), None, Some(raw));
+    let mut at_work = State::default();
+    super::working_scene(&mut at_work);
+    let session = at_work.session.chat.acp.sessions.remove("crew-mia").expect("a session at work");
+    s.session.chat.acp.sessions.insert("crew-mia".into(), session);
 }
 
 /// `--scene crew-approval-sent`: the moment after Allow, before the host's list says so: the same
