@@ -31,7 +31,7 @@ use serde_json::Value;
 
 use super::memory::note;
 use super::model::MemberId;
-use super::skills::NONE_ANY_MORE;
+use super::skills::told_again;
 use super::store::CrewStore;
 use super::turns::{role_envelope, AdmittedTurn};
 use crate::acp::antigravity_agent::AntigravityLaunchAuth;
@@ -229,8 +229,10 @@ impl Briefing {
         if self.skills.as_deref().map(hash) == told {
             return None;
         }
-        let now = self.skills.as_deref().unwrap_or(NONE_ANY_MORE);
-        Some(now.to_string())
+        if told.is_some() {
+            return Some(told_again(self.skills.as_deref()));
+        }
+        self.skills.clone()
     }
 
     fn place_since(&self, told: Option<&Mark>) -> Option<String> {

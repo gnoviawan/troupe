@@ -52,7 +52,7 @@ use file::OnDisk;
 pub use own::Learned;
 pub(crate) use proof::Answering;
 pub use proof::Said;
-pub(super) use tell::NONE_ANY_MORE;
+pub(super) use tell::told_again;
 pub use words::{own_words, typed};
 
 /// The watch scope, next to `""` and `"remembered"`.
