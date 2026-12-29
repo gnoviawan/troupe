@@ -15,10 +15,15 @@ type Scene = fn(&mut State);
 const DESKTOP: (f32, f32) = (1440.0, 1600.0);
 const PHONE: (f32, f32) = (390.0, 1600.0);
 
-const PAGES: [(Scene, &str); 17] = [
+const PAGES: [(Scene, &str); 22] = [
     (crew::about_scene, "job"),
     (crew::about_job_full_scene, "a full job"),
     (crew::about_job_shared_scene, "a shared folder"),
+    (crew::where_scenes::folders_scene, "folders"),
+    (crew::where_scenes::folders_adding_scene, "a folder on its way"),
+    (crew::where_scenes::folders_refused_scene, "a refused folder"),
+    (crew::where_scenes::folders_full_scene, "five folders"),
+    (crew::where_scenes::folders_cannot_scene, "folders from another device"),
     (crew::about_brain_scene, "brain"),
     (crew::about_brain_none_scene, "no AI"),
     (crew::about_brain_other_ai_scene, "another AI"),
@@ -401,7 +406,8 @@ fn letting_go_stands_on_the_ground_of_crews_other_dialogs_with_their_red() {
             let rt = show(scene, size);
             let fill = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect("it is drawn").fill;
             let c = &rt.state.tokens().colors;
-            assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (c.destructive, c.popover), "{size:?}");
+            let red = if high == 44.0 { c.destructive } else { c.destructive_fill };
+            assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (red, c.popover), "{size:?}");
             assert_eq!(rect(&rt, "crew-let-go-confirm")[3], high, "{size:?}");
         }
     }

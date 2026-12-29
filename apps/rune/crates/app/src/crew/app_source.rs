@@ -17,8 +17,8 @@ use super::app_source_words::plain_name;
 use crate::State;
 use crate::sync::CLOSED;
 
-/// Shown on a host that cannot list what its members' apps offer.
-pub(super) const UNSUPPORTED: &str = "Your computer has an older Troupe. Update it to use apps here.";
+/// Under the app of a host that cannot list what its members' apps offer. The line over it names the computer.
+const UPDATE_FIRST: &str = "Update Troupe first, then pick an app.";
 const DROPPED: &str = "The connection dropped before the app answered. Try again.";
 /// Said on a device that may not start an app to look into it.
 pub(super) const WATCHES: &str = "This device can only watch, so it can't look into apps.";
@@ -532,7 +532,7 @@ impl Picker {
     /// The app, the tool and its details, ready to ask with.
     pub(super) fn asked(&self) -> Result<AppSource, Fault> {
         if self.app.is_none() {
-            let why = if self.checks == Checks::Unsupported { UNSUPPORTED.to_owned() } else { "Pick an app.".to_owned() };
+            let why = if self.checks == Checks::Unsupported { UPDATE_FIRST.to_owned() } else { "Pick an app.".to_owned() };
             return Err((Part::App, why));
         }
         let source = self.current().ok_or_else(|| (Part::Tool, "Pick what to check.".to_owned()))?;

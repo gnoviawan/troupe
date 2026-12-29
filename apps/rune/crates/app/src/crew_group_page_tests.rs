@@ -143,6 +143,24 @@ fn a_paused_crew_is_one_line_over_a_conversation() {
     }
 }
 
+/// The way back and the menu stay where they are from a teammate's chat to a group and to a page.
+#[test]
+fn a_phones_arrow_and_menu_stand_in_one_place() {
+    let group = runtime_with(live(crew::group_chat_scene), PHONE);
+    let mia = runtime_with(live(crew::simple_scene), PHONE);
+    let mut s = live(crew::simple_scene);
+    s.open_crew_page(CrewPage::Activity);
+    let page = runtime_with(s, PHONE);
+    let across = |rt: &Runtime<State>, key: &str| {
+        let [x, _, w, _] = shown(rt, key).rect;
+        (x, w)
+    };
+    let back = across(&group, "crew-group-back");
+    assert_eq!(back, across(&mia, "crew-member-back"));
+    assert_eq!(back, across(&page, "crew-phone-back"));
+    assert_eq!(across(&group, "crew-group-more"), across(&mia, "crew-member-more"));
+}
+
 #[test]
 fn a_phone_reads_every_step_from_the_menu() {
     let mut rt = runtime_with(live(crew::group_chat_scene), PHONE);
@@ -168,6 +186,37 @@ fn an_older_computer_is_named_and_asked_again() {
     ));
     tap(&mut rt, "crew-group-check-again");
     assert!(!rt.state.crew_ui.rooms.unsupported);
+}
+
+/// Each page said it in other words, and only one of them how to get a newer one.
+#[test]
+fn every_page_that_an_older_computer_lacks_names_it_and_says_how_to_update() {
+    fn no_schedule(s: &mut State) {
+        crew::routines_unsupported_scene(s);
+        s.open_crew_page(CrewPage::Schedule);
+    }
+    let pages: [(fn(&mut State), &str, &str, Option<&str>); 6] = [
+        (crew::unavailable_scene, "Studio PC has an older Troupe. Update it to use Crew.", "", None),
+        (crew::group_unsupported_scene, "Studio PC has an older Troupe. Update it to use groups.", "", Some("crew-group-check-again")),
+        (crew::about_older_scene, "Studio PC has an older Troupe", "Update it to see what Mia remembers.", Some("crew-memory-retry")),
+        (crew::routines_unsupported_scene, "Studio PC has an older Troupe", "Update it to give Mia routines.", Some("crew-routines-retry")),
+        (crew::about_skills_older_scene, "Studio PC has an older Troupe", "", Some("crew-about-skills-retry")),
+        (no_schedule, "Studio PC has an older Troupe", "Update it to give your crew work on a clock.", Some("crew-routines-retry")),
+    ];
+    for (page, title, more, again) in pages {
+        for size in [DESKTOP, PHONE, (320.0, 640.0)] {
+            let mut s = live(page);
+            let mut host = crate::push_tests::saved_host("studio", "https://studio.example");
+            host.display_name = "Studio PC".into();
+            s.session.remote_host = Some(host);
+            let rt = runtime_with(s, size);
+            assert!(says(&rt, title) && (more.is_empty() || says(&rt, more)), "{title} {more} {size:?}");
+            for key in ["crew-how-to-update"].into_iter().chain(again) {
+                let at = shown(&rt, key).rect;
+                assert!(at[0] >= 0.0 && at[0] + at[2] <= size.0, "{key} is whole at {size:?}: {at:?}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -41,8 +41,9 @@ pub mod older_status;
 mod past_agents;
 mod reveal;
 mod rows;
+pub mod sizes;
 pub mod user_chips;
-mod via;
+pub mod via;
 pub mod watched;
 pub mod selection;
 pub mod subagent_detail;
@@ -1027,14 +1028,6 @@ pub fn transcript_mode_on<S: 'static>(
             }
             changed
         });
-    let fade = |top: bool| {
-        let e = el()
-            .w_full()
-            .h(LIST_PADDING_Y)
-            .linear_gradient(if top { 180.0 } else { 0.0 }, [(0.0, t.colors.terminal_bg), (1.0, t.colors.terminal_bg.alpha(0.0))])
-            .a11y_hidden();
-        if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
-    };
     let session = session_id.to_owned();
     let measured = session.clone();
     let watch = ctx.hooks.watched.clone();
@@ -1051,7 +1044,7 @@ pub fn transcript_mode_on<S: 'static>(
                 .w_full()
                 .h_full()
                 .min_h(0.0)
-                .px(20.0)
+                .px(sizes::SIDE)
                 .scroll(ScrollSpec { stick_bottom: true })
                 .on_at_bottom_if(move |s: &mut S, at_end| {
                     let changed = (lenses.reader_mut)(s).set_at_end(&session, at_end);
@@ -1074,8 +1067,7 @@ pub fn transcript_mode_on<S: 'static>(
                 .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
                 .thin_bar(t),
         )
-        .child(fade(true))
-        .child(fade(false));
+        .children(edges(t));
     let frame = match watch {
         Some(watch) => (watch.list)(frame),
         None => frame,
@@ -1086,6 +1078,20 @@ pub fn transcript_mode_on<S: 'static>(
         Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
         None => frame,
     }
+}
+
+/// What a transcript in Code has over its upper and its lower edge, so that rows fade there.
+pub fn edges(t: &Tokens) -> [El; 2] {
+    let ground = t.colors.terminal_bg;
+    [true, false].map(|top| {
+        let e = el()
+            .key(if top { "chat-fade-top" } else { "chat-fade-bottom" })
+            .w_full()
+            .h(LIST_PADDING_Y)
+            .linear_gradient(if top { std::f32::consts::PI } else { 0.0 }, [(0.0, ground), (1.0, ground.alpha(0.0))])
+            .a11y_hidden();
+        if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
+    })
 }
 
 /// Whether a chat too short to scroll pages older messages in by itself: its history is cut, and

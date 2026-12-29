@@ -5,6 +5,7 @@
 //! each message were in view, at once or one after the other. An open window alone says nothing,
 //! though it marks the talk as read (`rail_read`, `group_read`).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -13,7 +14,7 @@ use model::crew_posts::written_as;
 use model::crew_requests::APPROVE_NOT_ALLOWED;
 use model::crew_rooms;
 use model::crew_talks::{Talk, UnseenTalk};
-use rune::{El, Tx};
+use rune::{Cx, El, Tx};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::chat::watched::Watched;
@@ -21,8 +22,8 @@ use ui::chat::watched::Watched;
 use super::about::member_chat_id;
 use super::members::Call;
 use super::rooms::RoomCall;
-use crate::State;
 use crate::sync::Pending;
+use crate::{Route, State};
 
 /// The wait before each time a look that did not get through goes again, in seconds.
 const AGAIN: [f64; 3] = [1.0, 5.0, 15.0];
@@ -33,10 +34,12 @@ const LOOKED: f64 = 0.25;
 const GONE: f64 = 10.0;
 /// The answers to a device that may not say it. It gets the same one each time.
 const REFUSED: [&str; 4] = [APPROVE_NOT_ALLOWED, "forbidden", "REMOTE_POLICY_VIEW_ONLY", "REMOTE_POLICY_OFF"];
-/// So much of a message is its beginning: a line of it.
-const LINE: f32 = 20.0;
+/// So much of a message has its beginning: the room over its words, a line of them, and what fades at
+/// the edge of the talk.
+const LINE: f32 = 66.0;
 /// And so much its end. Under its last line stand where it came from and what can be done with it.
-const END: f32 = 64.0;
+/// A talk that is lower than this shows too little to read in.
+const END: f32 = 114.0;
 /// How far a line can stand out of the talk and still be in view.
 const SLACK: f32 = 2.0;
 /// How long a talk is waited for that opens to show them, in seconds.
@@ -86,18 +89,21 @@ impl Sight {
     }
 }
 
+/// The parts of a message that have to be in view: its beginning, that of its words, which can have
+/// pictures and files over them, and its end.
+const PARTS: usize = 3;
+
 /// What a person saw of a message.
 #[derive(Clone, Copy, Debug, Default)]
 struct Read {
-    /// Its beginning and its end.
-    edges: [Sight; 2],
+    parts: [Sight; PARTS],
     /// Since when it is known not to be there.
     gone: Option<f64>,
 }
 
 impl Read {
     fn is_done(&self) -> bool {
-        self.edges == [Sight::Seen; 2]
+        self.parts == [Sight::Seen; PARTS]
     }
 }
 
@@ -118,28 +124,46 @@ impl Unseen {
 
 /// Where a message is.
 enum At {
-    /// Whether its beginning is in view, and its end.
-    Here([bool; 2]),
+    /// Whether its parts are in view.
+    Here([bool; PARTS]),
     /// The talk is here whole and has no such message.
     Nowhere,
     /// Not in view, and nobody knows more: it can be on an older page.
     Away,
 }
 
+/// Where a message stands in the window, and its words in it.
+#[derive(Default)]
+struct Place {
+    row: Option<[f32; 4]>,
+    words: Option<[f32; 4]>,
+}
+
 /// Where the talks and those messages stand in the window.
 #[derive(Default)]
 struct Places {
     talks: BTreeMap<String, [f32; 4]>,
-    messages: BTreeMap<(String, String), [f32; 4]>,
+    messages: BTreeMap<(String, String), Place>,
+    /// From where to where the last view was in sight.
+    sight: Cell<[f32; 2]>,
 }
 
 impl Places {
-    /// Whether the beginning of a message is in view, and its end.
-    fn edges(&self, talk: &str, id: &str) -> [bool; 2] {
-        let rect = self.messages.get(&(talk.to_owned(), id.to_owned()));
-        let Some(([_, top, _, height], [_, y, _, high])) = self.talks.get(talk).zip(rect) else { return [false; 2] };
-        let end = high.min(END);
-        [(*y, high.min(LINE)), (y + high - end, end)].map(|(at, high)| at >= top - SLACK && at + high <= top + height + SLACK)
+    /// Whether the parts of a message are in view: in its talk, and where that is in sight.
+    fn in_view(&self, talk: &str, id: &str) -> [bool; PARTS] {
+        let at = self.messages.get(&(talk.to_owned(), id.to_owned()));
+        let row = at.and_then(|at| Some((at.row?, at.words)));
+        let Some((&[_, top, _, height], ([_, y, _, high], words))) = self.talks.get(talk).zip(row) else { return [false; PARTS] };
+        let [from, to] = self.sight.get();
+        let (top, bottom) = (top.max(from), (top + height).min(to));
+        let height = bottom - top;
+        if height < END {
+            return [false; PARTS];
+        }
+        let words = words.map_or(y, |[_, words, ..]| words);
+        let end = high.min(END).min(height - TOP);
+        [(y, high.min(LINE)), (words, (y + high - words).min(LINE)), (y + high - end, end)]
+            .map(|(at, high)| at >= top - SLACK && at + high <= bottom + SLACK)
     }
 }
 
@@ -156,6 +180,8 @@ struct Goes {
 #[derive(Default)]
 pub(crate) struct Looks {
     talks: BTreeMap<Talk, Unseen>,
+    /// The computer has said which talks have such words. An answer without the list says nothing.
+    is_told: bool,
     places: Places,
     goes: Option<Goes>,
 }
@@ -163,8 +189,9 @@ pub(crate) struct Looks {
 impl Looks {
     /// A `groups` frame. More words in a talk take a person anew, and what they saw stays seen.
     pub fn told(&mut self, value: &Value) {
-        let rows = value.get("unseen").and_then(Value::as_array).into_iter().flatten();
-        let rows = rows.filter_map(|row| serde_json::from_value::<UnseenTalk>(row.clone()).ok());
+        let rows = value.get("unseen").and_then(Value::as_array);
+        self.is_told |= rows.is_some();
+        let rows = rows.into_iter().flatten().filter_map(|row| serde_json::from_value::<UnseenTalk>(row.clone()).ok());
         let mut before = std::mem::take(&mut self.talks);
         self.talks = rows
             .map(|UnseenTalk { talk, rev, messages }| {
@@ -211,8 +238,18 @@ impl Looks {
         self.talks.values().any(Unseen::waits)
     }
 
+    /// Whether the computer still waits for a look at some talk.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.talks.is_empty()
+    }
+
+    /// Whether the computer still waits for a look at `talk`. It does until it says otherwise.
+    pub(super) fn is_unseen(&self, talk: &Talk) -> bool {
+        !self.is_told || self.talks.contains_key(talk)
+    }
+
     /// The first message of `talk` that nobody saw in this window.
-    pub(super) fn first(&self, talk: &Talk) -> Option<&str> {
+    fn first(&self, talk: &Talk) -> Option<&str> {
         let mut messages = self.talks.get(talk)?.messages.iter();
         messages.find(|(_, read)| !read.is_done()).map(|(id, _)| id.as_str())
     }
@@ -244,29 +281,73 @@ pub(super) fn message(s: &State, row: El, talk: &str, id: &str) -> El {
     if !s.crew_ui.rooms.looks.has(&id) {
         return row;
     }
-    let at = (talk.to_owned(), id);
-    let gone = at.clone();
-    row.on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| {
-        let places = &mut s.crew_ui.rooms.looks.places;
-        let before = places.edges(&at.0, &at.1);
-        places.messages.insert(at.clone(), rect);
-        if places.edges(&at.0, &at.1) == before {
-            tx.live_only();
-        }
-    })
-    .on_unmount(move |s: &mut State, tx: &mut Tx| {
+    let gone = (talk.to_owned(), id);
+    tells(row, gone.clone(), |place, rect| place.row = Some(rect)).on_unmount(move |s: &mut State, tx: &mut Tx| {
         s.crew_ui.rooms.looks.places.messages.remove(&gone);
         tx.live_only();
     })
 }
 
+/// `drawn` is what that message says, without its pictures and files.
+pub(super) fn words(s: &State, drawn: El, talk: &str, id: &str) -> El {
+    let id = written_as(id);
+    if !s.crew_ui.rooms.looks.has(&id) {
+        return drawn;
+    }
+    tells(drawn, (talk.to_owned(), id), |place, rect| place.words = Some(rect))
+}
+
+/// `el` tells its place, as `note` keeps it, in the message `at`.
+fn tells(el: El, at: (String, String), note: fn(&mut Place, [f32; 4])) -> El {
+    el.on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| {
+        let places = &mut s.crew_ui.rooms.looks.places;
+        let before = places.in_view(&at.0, &at.1);
+        note(places.messages.entry(at.clone()).or_default(), rect);
+        if places.in_view(&at.0, &at.1) == before {
+            tx.live_only();
+        }
+    })
+}
+
 /// The same in Code's own transcript of the chat `chat`.
 pub(crate) fn in_code(chat: &str) -> Watched<State> {
-    let (list, row) = (chat.to_owned(), chat.to_owned());
+    let [list, row, said] = [chat, chat, chat].map(str::to_owned);
     Watched {
         list: Rc::new(move |el: El| stands(el, &list)),
+        is_watched: Rc::new(|s: &State, id: &str| s.crew_ui.rooms.looks.has(&written_as(id))),
         row: Rc::new(move |s: &State, el: El, id: &str| message(s, el, &row, id)),
+        words: Rc::new(move |s: &State, el: El, id: &str| words(s, el, &said, id)),
     }
+}
+
+/// Notes what of this view is in sight for sure. The keyboard of a phone covers the lower part of the
+/// window, and a browser moves the page up, by that much at most, so that the field in use is seen.
+/// It does not say how far.
+pub(crate) fn notes_sight(s: &State, cx: &Cx<State>) {
+    let [_, y, _, height] = cx.visible_viewport();
+    let sight = [cx.window_height() - height, y + height];
+    let looks = &s.crew_ui.rooms.looks;
+    if looks.places.sight.replace(sight) != sight
+        && !looks.is_empty()
+        && let Some(wake) = &s.waker
+    {
+        // The last poll was before this view.
+        wake();
+    }
+}
+
+/// Whether two fingers made the page larger than the window. A browser tells that only to those who
+/// ask, so [`notes_sight`] does not know it.
+#[cfg(target_arch = "wasm32")]
+fn is_zoomed() -> bool {
+    let get = |of: &wasm_bindgen::JsValue, name: &str| js_sys::Reflect::get(of, &wasm_bindgen::JsValue::from_str(name)).ok();
+    let scale = get(&js_sys::global(), "visualViewport").and_then(|view| get(&view, "scale"));
+    scale.and_then(|scale| scale.as_f64()).is_some_and(|scale| scale > 1.01)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_zoomed() -> bool {
+    false
 }
 
 impl State {
@@ -277,7 +358,7 @@ impl State {
     }
 
     /// Whether `talk` is on screen, with what was said in it.
-    pub(super) fn talk_on_screen(&self, talk: &Talk) -> bool {
+    fn talk_on_screen(&self, talk: &Talk) -> bool {
         match talk {
             Talk::Group(id) => self.group_talk_on_screen(id),
             Talk::Member(_) => self.chat_of_talk(talk).is_some_and(|chat| self.session.chat.loaded.contains(&chat) && self.viewing().contains(&chat)),
@@ -285,7 +366,7 @@ impl State {
     }
 
     /// Whether `talk` can be opened: its teammate or group is there.
-    pub(super) fn talk_opens(&self, talk: &Talk) -> bool {
+    fn talk_opens(&self, talk: &Talk) -> bool {
         match talk {
             Talk::Group(id) => self.group_named(id).is_some(),
             Talk::Member(id) => self.crew.members.iter().any(|m| m.id == *id),
@@ -307,9 +388,19 @@ impl State {
         }
     }
 
-    /// Whether `talk` is in front of who is here, with nothing over it.
+    /// Whether `talk` is in front of who is here, with nothing over it. A chat's own window does not
+    /// note what is over it.
     fn talk_in_front(&self, talk: &Talk) -> bool {
-        self.window_watched() && !self.session.strips.overlay_drawn.get() && self.talk_on_screen(talk)
+        let is_covered = self.session.strips.overlay_drawn.get() || matches!(self.route, Route::ThreadWindow(_));
+        self.window_watched() && !is_covered && !is_zoomed() && self.talk_on_screen(talk)
+    }
+
+    /// Whether **Read it** leads to something: one of the messages was not in view, and a look at it
+    /// counts in this window.
+    pub(super) fn has_unseen_to_read(&self, talk: &Talk) -> bool {
+        let looks = &self.crew_ui.rooms.looks;
+        let is_left = looks.is_unseen(talk) && (!self.talk_on_screen(talk) || looks.first(talk).is_some());
+        is_left && self.talk_opens(talk) && !matches!(self.route, Route::ThreadWindow(_))
     }
 
     /// The id that the message has in `talk`, when it is here.
@@ -341,7 +432,7 @@ impl State {
         if self.in_talk(talk, id).is_none() {
             return if self.talk_is_whole(talk) { At::Nowhere } else { At::Away };
         }
-        self.name_of_talk(talk).map_or(At::Away, |name| At::Here(self.crew_ui.rooms.looks.places.edges(&name, id)))
+        self.name_of_talk(talk).map_or(At::Away, |name| At::Here(self.crew_ui.rooms.looks.places.in_view(&name, id)))
     }
 
     /// Takes the person to the first message that nobody saw, in its talk.
@@ -413,7 +504,7 @@ impl State {
     /// Follows what was written in Telegram: takes the person to it, and tells the host which talks
     /// they looked at. The time is when to look again.
     pub(crate) fn crew_unseen_tick(&mut self, now: f64, tx: &mut Tx) -> (bool, Option<f64>) {
-        if self.crew_ui.rooms.looks.talks.is_empty() || self.session.status != client::link::Status::Live {
+        if self.crew_ui.rooms.looks.is_empty() || self.session.status != client::link::Status::Live {
             return (false, None);
         }
         let mut changed = self.goes_to_unseen(now, tx);
@@ -436,7 +527,7 @@ impl State {
                     *since = None;
                     for (_, read) in &mut unseen.messages {
                         read.gone = None;
-                        read.edges.iter_mut().for_each(|edge| _ = edge.looks(false, now));
+                        read.parts.iter_mut().for_each(|part| _ = part.looks(false, now));
                     }
                     continue;
                 }
@@ -464,22 +555,22 @@ impl State {
     fn looks_at(&self, talk: &Talk, messages: &mut [(String, Read)], now: f64) -> (Option<f64>, bool) {
         let (mut wake, mut changed) = (None, false);
         for (id, read) in messages.iter_mut().filter(|(_, read)| !read.is_done()) {
-            let edges = match self.place_of_message(talk, id) {
+            let parts = match self.place_of_message(talk, id) {
                 At::Nowhere => {
                     let gone = *read.gone.get_or_insert(now) + GONE;
                     if now >= gone {
-                        read.edges = [Sight::Seen; 2];
+                        read.parts = [Sight::Seen; PARTS];
                     } else {
                         wake = earlier(wake, Some(gone));
                     }
                     changed |= read.is_done();
                     continue;
                 }
-                At::Here(edges) => edges,
-                At::Away => [false; 2],
+                At::Here(parts) => parts,
+                At::Away => [false; PARTS],
             };
             read.gone = None;
-            for (sight, in_view) in read.edges.iter_mut().zip(edges) {
+            for (sight, in_view) in read.parts.iter_mut().zip(parts) {
                 wake = earlier(wake, sight.looks(in_view, now));
             }
             changed |= read.is_done();

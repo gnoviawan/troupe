@@ -13,6 +13,7 @@ use std::time::UNIX_EPOCH;
 use troupe_protocol::ws::CrewWorkFound;
 
 use super::opened::addresses;
+use crate::acp::quick_chat::home_dir;
 
 /// Some disks keep the time of a file only in steps of two seconds.
 const CLOCK_STEP_MS: u64 = 2_000;
@@ -66,29 +67,8 @@ impl<F: Fn(&str) -> bool> Look<'_, F> {
             };
         }
         let name = file_in(proof);
-        self.in_home(name)
+        in_home(self.home, self.home_is_also, name)
             .map_or(Judged::Unchecked, |path| self.judge_file(name, &path))
-    }
-
-    /// The path below the home folder that `name` means; `None` when it leads
-    /// anywhere else.
-    fn in_home(&self, name: &str) -> Option<PathBuf> {
-        let path = Path::new(name);
-        let homes = || std::iter::once(self.home).chain(self.home_is_also.iter().map(|p| &**p));
-        let below = if path.is_absolute() || name.starts_with('~') {
-            homes().find_map(|home| path.strip_prefix(home).ok())?
-        } else {
-            path
-        };
-        let mut found = PathBuf::new();
-        for part in below.components() {
-            match part {
-                Component::Normal(part) => found.push(part),
-                Component::CurDir => {}
-                _ => return None,
-            }
-        }
-        (!found.as_os_str().is_empty()).then_some(found)
     }
 
     fn judge_file(&self, name: &str, path: &Path) -> Judged {
@@ -131,8 +111,42 @@ impl<F: Fn(&str) -> bool> Look<'_, F> {
     }
 }
 
+/// The path below the folder `home`, which `also` has under its other names, that
+/// `name` means; `None` when it leads anywhere else.
+pub(in crate::crew) fn in_home(home: &Path, also: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let path = Path::new(name);
+    let mut homes = std::iter::once(home).chain(also.iter().map(|p| &**p));
+    let below = if path.is_absolute() || name.starts_with('~') {
+        homes.find_map(|home| path.strip_prefix(home).ok())?
+    } else {
+        path
+    };
+    let mut found = PathBuf::new();
+    for part in below.components() {
+        match part {
+            Component::Normal(part) => found.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!found.as_os_str().is_empty()).then_some(found)
+}
+
+/// The other ways a member writes `home`: with a link in the path, and from the
+/// user's folder.
+pub(in crate::crew) fn also_named(home: &Path, named: &Path) -> Vec<PathBuf> {
+    let users = home_dir();
+    let from_users = [home, named].into_iter().filter_map(|home| {
+        let below = home.strip_prefix(users.as_deref()?).ok()?;
+        Some(Path::new("~").join(below))
+    });
+    std::iter::once(named.to_path_buf())
+        .chain(from_users)
+        .collect()
+}
+
 /// The file `proof` names, without the marks that a text has around one.
-fn file_in(proof: &str) -> &str {
+pub(in crate::crew) fn file_in(proof: &str) -> &str {
     let mut name = proof.trim();
     if let Some((_, target)) = name
         .strip_suffix(')')

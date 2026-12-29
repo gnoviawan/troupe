@@ -6,6 +6,14 @@ use ui::viewers::Effect;
 
 use crate::State;
 
+pub(crate) fn note(level: Level, message: &str) {
+    match level {
+        Level::Error => log::error!("[viewer] {message}"),
+        Level::Warn => log::warn!("[viewer] {message}"),
+        Level::Info => log::info!("[viewer] {message}"),
+    }
+}
+
 impl State {
     pub(crate) fn run_viewer_effects(&mut self) {
         for effect in std::mem::take(&mut self.session.viewers.effects) {
@@ -14,11 +22,7 @@ impl State {
                     Some(host) => host.fetch_bytes(path),
                     None => self.session.viewers.loaded(&path, Err(("NO_SERVER".into(), "No server".into()))),
                 },
-                Effect::Log { level, message } => match level {
-                    Level::Error => log::error!("[viewer] {message}"),
-                    Level::Warn => log::warn!("[viewer] {message}"),
-                    Level::Info => log::info!("[viewer] {message}"),
-                },
+                Effect::Log { level, message } => note(level, &message),
             }
         }
     }
@@ -34,11 +38,13 @@ impl State {
                 client::http::HttpError::Network(m) => ("NETWORK_ERROR".to_owned(), m),
                 client::http::HttpError::InProgress => ("COMMAND_IN_PROGRESS".to_owned(), String::new()),
             });
+            let Some(result) = self.viewer_read(&path, result) else { continue };
             // A read the Markdown preview asked for is its own; a media tab on the same
             // file still gets the bytes while it waits for them.
             // A chat picture's read is the chat's; then the preview's; a media tab on the
             // same file still gets the bytes while it waits for them.
-            let chat = self.group_file_read(&path, &result) || self.chat_image_read(&path, &result);
+            let crew = self.request_page_read(&path, &result) || self.crew_made_read(&path, &result) || self.group_file_read(&path, &result);
+            let chat = crew || self.chat_image_read(&path, &result);
             if !(chat || self.editor_image_read(&path, &result)) || self.session.viewers.is_loading(&path) {
                 self.session.viewers.loaded(&path, result);
             }

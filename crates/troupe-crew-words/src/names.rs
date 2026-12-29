@@ -1,5 +1,7 @@
 //! What a title asks for and what a tool is called, in plain words.
 
+use serde_json::{Map, Value};
+
 /// Words a request's title starts with when it says what the member would do.
 const VERBS: [&str; 32] = [
     "add", "answer", "archive", "book", "call", "change", "create", "delete", "draft", "edit", "fetch", "forward",
@@ -45,12 +47,33 @@ pub fn plain_tool(tool: &str) -> String {
     humanize(tool.rsplit("__").next().unwrap_or(tool))
 }
 
+/// What the tool is called with, from the input `raw` of its call. Codex has it one level down,
+/// beside the names of the app and of the tool. None when it is not there, as when it was too big for
+/// the chat's copy.
+pub fn arguments<'a>(tool: Option<&str>, raw: &'a Map<String, Value>) -> Option<&'a Map<String, Value>> {
+    // The host has these names the way Claude spells them.
+    let spelled = |key: &str| {
+        let name = raw.get(key)?.as_str()?.chars();
+        Some(name.map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect::<String>())
+    };
+    let named = spelled("server").zip(spelled("tool")).map(|(app, tool)| format!("mcp__{app}__{tool}"));
+    // Any other tool may have arguments of these names itself, and then they are shown.
+    if named.is_some() && named.as_deref() == tool { raw.get("arguments")?.as_object() } else { Some(raw) }
+}
+
 pub fn runs_commands(tool: &str) -> bool {
     matches!(tool.to_lowercase().as_str(), "bash" | "shell" | "terminal" | "powershell" | "exec" | "exec_command")
 }
 
-/// "Changing files" for the agent's own `Edit`; every other label as it is.
+/// The label of a rule as a person reads it: "Changing files" for the agent's own `Edit`, "Send reply"
+/// for "Gmail: send_reply". A rule made with the switch on a card is called what that request was
+/// called, and for some AIs that is only the tool's name. Every other label stays as it is.
 #[must_use]
 pub fn plain_label(label: &str) -> String {
-    file_work(label).map_or_else(|| label.to_owned(), humanize)
+    if let Some(work) = file_work(label) {
+        return humanize(work);
+    }
+    let tool = label.split_once(": ").map_or(label, |(_, tool)| tool);
+    let is_name = tool.contains('_') && !tool.contains(char::is_whitespace);
+    if is_name { plain_tool(tool) } else { label.to_owned() }
 }

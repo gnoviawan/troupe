@@ -221,14 +221,14 @@ fn strip(look: Look, label: String, buttons: Vec<El>, edge: f32) -> Option<El> {
 
 /// Under the bar of a teammate's own chat, in Crew.
 pub(super) fn under_bar(s: &State, t: &'static Tokens, member: &CrewMemberView, phone: bool) -> Option<El> {
-    view(s, Look { t, phone }, member, bar_edge(phone)).map(|row| over_talk(t, row))
+    view(s, Look::new(t, phone), member, bar_edge(phone)).map(|row| over_talk(t, row))
 }
 
 /// Under the bar of a group's page, in Crew and in Code.
 pub(super) fn over_group(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool) -> Option<El> {
     // A teammate's chat says so itself. The talk under the row scrolls by the height this gives it.
     s.session.chat.motion.observe_phone(phone);
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     let jobs = works_group::buttons(s, look, &crew_rooms::scope(&group.id), false);
     strip(look, format!("Work in {}", group.name), jobs, bar_edge(phone)).map(|row| over_talk(t, row))
 }
@@ -243,7 +243,7 @@ fn over_talk(t: &'static Tokens, row: El) -> El {
 
 /// Under the card of a teammate's own chat, in Code.
 pub(super) fn under_card(s: &State, t: &'static Tokens, member: &CrewMemberView, phone: bool) -> Option<El> {
-    let row = view(s, Look { t, phone }, member, 0.0)?;
+    let row = view(s, Look::new(t, phone), member, 0.0)?;
     Some(col().key("code-crew-apart").w_full().max_w(ui::chat::COLUMN_MAX_W).pt(OVER).child(row))
 }
 

@@ -139,7 +139,8 @@ impl OneLine {
             (listed, words)
         } else {
             let listed: Vec<String> = places.iter().map(|at| since(s, member, at)).collect();
-            let words = format!("{COUNTED} {}", listed.join(" · "));
+            // Beside each other they would break anywhere, and a line begin with what parts them.
+            let words = format!("{COUNTED} {}", listed.join("\n"));
             (listed, words)
         };
         let mut from = if simple { begins(places).len() } else { COUNTED.len() };
@@ -161,7 +162,7 @@ fn folded(look: Look, member: &CrewMemberView, key: &str, line: &OneLine, open: 
     let spans: Vec<Span> = line.places.iter().map(|at| Span::new(at.start, at.end).color(c.foreground)).collect();
     let sign = |glyph, side| row().shrink_by(0.0).h(20.0).items_center().child(icon(glyph, side).color(c.muted_foreground).a11y_hidden());
     let press = key.to_owned();
-    let label = if line.places.is_empty() { words.clone() } else { format!("{words}. Show what {} was told", member.name) };
+    let label = if line.places.is_empty() { words.clone() } else { format!("{}. Show what {} was told", words.replace('\n', ", "), member.name) };
     pressable(look, row().key(format!("{key}-open")).w_full().min_h(side(look)).py(2.0).items_center())
         .label(label)
         .expanded(open)

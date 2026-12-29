@@ -7,7 +7,7 @@ use std::ops::Range;
 use model::crew_finding_words::{COMMAND_MAY_SEND, EDIT_KEEPS_WHO, may_send};
 use model::crew_request_words::Words;
 use model::crew_requests::{ApprovalRequest, Finding};
-use model::crew_talks::asks_because_unseen;
+use model::crew_talks::{asked_because_unseen, asks_because_unseen};
 use rune::{Direction, El, TextStyle, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -15,13 +15,14 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::approval_guard::Aim;
+use super::approval_picture as picture;
 use crate::State;
 
 /// The mark, and the space after it. What stands under a sentence starts where its words do.
 const MARK: f32 = 14.0;
 const GAP: f32 = 8.0;
 
-const fn words_font(phone: bool) -> TextStyle {
+pub(super) const fn words_font(phone: bool) -> TextStyle {
     if phone { sans(15.0, 400.0, 22.0) } else { sans(14.0, 400.0, 20.0) }
 }
 
@@ -143,16 +144,15 @@ pub(super) fn command_note(t: &Tokens, r: &ApprovalRequest, words: &Words, phone
     sends.then(|| note().key(format!("crew-approval-may-send-{}", r.request_id)))
 }
 
-/// Why this asks, when that is only because the person has not seen what was written in Telegram.
-/// The way there, unless all of it was in front of them in this very talk.
+/// Why this asks, or asked, when that is only because the person had not seen what was written in
+/// Telegram. The way there, unless all of it was in front of them in this very talk.
 pub(super) fn unseen_note(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
     let talk = r.unseen.clone().filter(|_| r.is_pending())?;
     let id = &r.request_id;
-    let says = asks_because_unseen(&s.crew_approval_name(r));
+    let says = if s.crew_ui.rooms.looks.is_unseen(&talk) { asks_because_unseen } else { asked_because_unseen };
+    let says = says(&s.crew_approval_name(r));
     let says = over_buttons(says, phone).color(t.colors.muted_foreground).wrap().key(format!("crew-approval-unread-{id}"));
-    let is_left = !s.talk_on_screen(&talk) || s.crew_ui.rooms.looks.first(&talk).is_some();
-    let opens = is_left && s.talk_opens(&talk);
-    let read = opens.then(|| {
+    let read = s.has_unseen_to_read(&talk).then(|| {
         let read = Button::new("Read it").variant(ButtonVariant::Outline).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs });
         let read = read.build(t).key(format!("crew-approval-read-{id}"));
         row().child(read.on_press(move |s: &mut State| s.read_unseen(&talk)))
@@ -161,12 +161,17 @@ pub(super) fn unseen_note(s: &State, t: &'static Tokens, r: &ApprovalRequest, ph
 }
 
 /// The same lines over the chat's own prompt for request `id`, which draws the answers this card
-/// can't.
+/// can't, and over them the files that go along.
 pub(crate) fn over_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool) -> Option<El> {
     let r = s.crew_ui.approvals.get(id)?;
-    let aim = Aim::at(s, super::approval_talk::PROMPT, id);
+    let list = super::approval_talk::PROMPT;
+    let aim = Aim::at(s, list, id);
+    let parts: Vec<El> = picture::beside(s, t, r, None, phone, list)
+        .into_iter()
+        .chain(view(s, t, r, phone, &aim))
+        .chain(picture::lines(s, t, r, phone, list))
+        .chain(unseen_note(s, t, r, phone))
+        .collect();
     // The lines tell how wide they are, so the space around them is not theirs.
-    let lines = [view(s, t, r, phone, &aim), unseen_note(s, t, r, phone)];
-    let lines: Vec<El> = lines.into_iter().flatten().collect();
-    (!lines.is_empty()).then(|| col().w_full().px(16.0).py(10.0).gap(8.0).children(lines))
+    (!parts.is_empty()).then(|| col().w_full().px(16.0).py(10.0).gap(12.0).children(parts))
 }

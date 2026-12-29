@@ -590,6 +590,8 @@ impl State {
         // What is typed in its search stays, and so does what it offers to put back.
         let mut known = if kept { std::mem::take(&mut self.crew_ui.known) } else { Default::default() };
         known.relink();
+        // So do the folders that are on their way, and those of a hire that wait for a link.
+        let folders = if kept { std::mem::take(&mut self.crew_ui.folders) } else { Default::default() };
         // The key that is typed stays in its field.
         let mut phone = if kept { std::mem::take(&mut self.crew_ui.phone) } else { Default::default() };
         phone.relink();
@@ -612,6 +614,8 @@ impl State {
         hand_offs.relink();
         let mut remembered = if kept { std::mem::take(&mut self.crew_ui.remembered) } else { Default::default() };
         remembered.relink();
+        let mut made = if kept { std::mem::take(&mut self.crew_ui.made) } else { Default::default() };
+        made.relink();
         let mut skills = if kept { std::mem::take(&mut self.crew_ui.skills) } else { Default::default() };
         skills.relink();
         let mut skill_work = if kept { std::mem::take(&mut self.crew_ui.skill_work) } else { Default::default() };
@@ -620,6 +624,8 @@ impl State {
         works.relink();
         let mut other_ai = if kept { std::mem::take(&mut self.crew_ui.other_ai) } else { Default::default() };
         other_ai.relink();
+        let mut viewer = if kept { std::mem::take(&mut self.crew_ui.viewer) } else { Default::default() };
+        viewer.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -647,12 +653,15 @@ impl State {
             memory,
             memory_undo,
             known,
+            folders,
             phone,
             remembered,
+            made,
             skills,
             skill_work,
             works,
             other_ai,
+            viewer,
             routines,
             initiative,
             offers,
@@ -1132,6 +1141,8 @@ impl State {
                 }
                 crate::host::Fetch::FileLink(request) => self.file_link_answered(request, result),
                 crate::host::Fetch::CrewFolder(path) => self.crew_folder_read(&path, result),
+                crate::host::Fetch::CrewMade(id) => self.crew_made_listed(&id, result),
+                crate::host::Fetch::CrewViewer(ticket, ask) => self.viewer_answered(ticket, ask, result),
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
@@ -1206,6 +1217,12 @@ impl State {
             }
             Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_remembered::SCOPE => {
                 self.crew_remembered_watched(&delta, true);
+            }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_made::SCOPE => {
+                self.crew_made_watched(&state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_made::SCOPE => {
+                self.crew_made_watched(&delta, true);
             }
             Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_works::SCOPE => {
                 self.crew_works_watched(&state, false);
@@ -1331,7 +1348,8 @@ impl State {
                         model::crew_skills::SCOPE => self.crew_skills_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // An older host has none of this, and nothing is shown.
-                        model::crew_remembered::SCOPE => {}
+                        model::crew_remembered::SCOPE => self.crew_ui.remembered.heard = true,
+                        model::crew_made::SCOPE => {}
                         model::crew_works::SCOPE => self.crew_works_refused(&error),
                         model::crew_messenger::SCOPE => self.crew_phone_refused(&error),
                         // Only the crew's own watch says that there is no crew.

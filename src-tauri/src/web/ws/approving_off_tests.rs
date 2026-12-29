@@ -121,6 +121,11 @@ async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
     assert!(refused(send(&phone.env, "crew_member_upsert", "gate-hire", upsert(&hired)).await));
     assert!(store.state().member("gate-hired").is_none());
 
+    // Its agent opens the folder of a project the member works in.
+    let mut with_project = member.clone();
+    with_project.works_in = vec!["shop".into()];
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-project", upsert(&with_project)).await));
+
     member.name = "Renamed".into();
     assert_eq!(send(&phone.env, "crew_member_upsert", "gate-name", upsert(&member)).await, None);
     assert_eq!(store.state().member("gate-member").unwrap().name, "Renamed");
@@ -544,6 +549,29 @@ async fn a_member_can_be_let_act_less_but_not_more() {
     assert_eq!(send(env, kind, "gate-quiet", quiet).await, None);
     let moved = set(4, json!({ "hours": zone("Pacific/Kiritimati") }));
     assert_eq!(send(env, kind, "gate-zone-quiet", moved).await, None);
+}
+
+/// The agent reads in such a folder without asking from then on.
+#[tokio::test]
+async fn a_folder_can_be_taken_from_a_member_but_not_given_or_put_back() {
+    let phone = phone();
+    let env = &phone.env;
+    let store = crate::crew::installed_for_test();
+    let id = "gate-folders";
+    store.upsert_member(crate::crew::test_member(id), None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    let add = json!({ "memberId": id, "path": path });
+    assert!(refused(send(env, "crew_folder_add", "folder-1", add.clone()).await));
+    let count = || store.state().member(id).unwrap().folders.len();
+    assert_eq!(count(), 0);
+
+    let added = store.add_folder(serde_json::from_value(add).unwrap()).await.unwrap();
+    let remove = |undone: bool| json!({ "memberId": id, "folderId": added.folder_id, "undone": undone });
+    assert_eq!(send(env, "crew_folder_remove", "folder-2", remove(false)).await, None);
+    assert_eq!(count(), 0);
+    assert!(refused(send(env, "crew_folder_remove", "folder-3", remove(true)).await));
+    assert_eq!(count(), 0);
 }
 
 /// Who connects a phone gives somebody a way to write. Ending that, or making

@@ -167,7 +167,8 @@ pub fn drop_overlay(t: &Tokens, key: &str, radius: f32) -> El {
         .gap(8.0)
         .radius(radius)
         .border(2.0, c.primary.alpha(0.6))
-        .fill(c.background.alpha(0.8))
+        // The draft under it must not shine through these words.
+        .fill(c.background.alpha(0.95))
         .child(icon(&i::PAPERCLIP, 16.0).color(c.primary))
         .child(text("Drop files to attach").font(TEXT_SM_MEDIUM).color(c.foreground))
 }

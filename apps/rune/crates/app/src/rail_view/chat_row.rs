@@ -249,7 +249,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover_group()
-        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, ui::shell::Cutout { rest: surface(shown), hovered: Some(surface(true)) }, 12.0, false))
+        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, ui::shell::Cutout { rest: surface(shown), hovered: Some(surface(true)) }, 14.0, false))
         .child(
             // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
             // ending in "…", so two similar titles stay readable.

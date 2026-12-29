@@ -154,7 +154,7 @@ impl<'a> Card<'a> {
             .w_full()
             .px(SIDE)
             .pt(if phone { 12.0 } else { 10.0 })
-            .pb(if phone { 8.0 } else { 4.0 })
+            .pb(if phone { 8.0 } else { 10.0 })
             .child(row().w_full().gap(GAP).items_start().child(self.mark()).child(title.grow(1.0).min_w(0.0)))
             .child(
                 row()
@@ -289,15 +289,21 @@ impl<'a> Card<'a> {
         self.reach(button.label(format!("{words}: {}", part.text)))
     }
 
-    /// None in a chat's own window, which shows no files, and before anybody knows the folder.
+    /// In Crew the file opens over the talk, as every file there does, and in Code as a tab. None in a
+    /// chat's own window, which shows no files, and before anybody knows the folder.
     fn open_file(&self, file: &str, part: &CrewWorkPart) -> Option<El> {
         if matches!(self.s.route, Route::ThreadWindow(_)) {
             return None;
         }
         let home = super::about::member_home_path(self.s, self.member?)?;
-        let path = super::about::member_file_path(&home, file);
-        let words = if self.s.in_crew() { "Open in Code" } else { "Open file" };
-        Some(self.way(words, part).on_press(move |s: &mut State| super::about::open_path_in_code(s, &path)))
+        let file = works::file_in(file, &home).to_owned();
+        if self.s.in_crew() {
+            let chat = self.work.chat_id.clone();
+            let open = move |s: &mut State| s.view_linked_file(Some(chat.as_str()), &file, (Some(home.as_str()), None));
+            return Some(self.way("Open", part).on_press(open));
+        }
+        let path = super::about::member_file_path(&home, &file);
+        Some(self.way("Open file", part).on_press(move |s: &mut State| super::about::open_path_in_code(s, &path)))
     }
 
     /// The button for one press. While its answer is on the way it is as wide as it was, with a

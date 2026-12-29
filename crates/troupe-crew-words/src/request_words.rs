@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::finding_words::goes_along;
-use crate::names::{act, file_work, humanize, plain_label, plain_tool, runs_commands};
+use crate::names::{act, arguments, file_work, humanize, plain_label, plain_tool, runs_commands};
 use crate::requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState};
 
 /// What the buttons say, and what they allow.
@@ -123,6 +123,13 @@ const MORE: [&str; 20] = [
     "and", "archive", "command", "delete", "destroy", "draft", "drafts", "get", "input", "key",
     "keys", "list", "or", "query", "read", "remove", "request", "schedule", "signal", "webhook",
 ];
+
+/// Whether a tool of this name sends or posts what it is given, so that the card says of its files
+/// that they go along.
+#[must_use]
+pub fn sends_or_posts(tool: &str) -> bool {
+    matches!(verb_of(tool), Verb::Send | Verb::Post)
+}
 
 fn verb_of(tool: &str) -> Verb {
     let parts = parts(tool);
@@ -458,34 +465,6 @@ impl ApprovalRequest {
         })
     }
 
-    /// What the tool is called with. Codex has it one level down, beside the names of the app and of
-    /// the tool. None when it is not there, as when it was too big for the chat's copy.
-    fn arguments<'a>(&self, raw: &'a Map<String, Value>) -> Option<&'a Map<String, Value>> {
-        // The host has these names the way Claude spells them.
-        let spelled = |key: &str| {
-            let name = raw.get(key)?.as_str()?.chars();
-            Some(
-                name.map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect::<String>(),
-            )
-        };
-        let named = spelled("server")
-            .zip(spelled("tool"))
-            .map(|(app, tool)| format!("mcp__{app}__{tool}"));
-        // Any other tool may have arguments of these names itself, and then they are shown.
-        if named.is_some() && named == self.tool_name {
-            raw.get("arguments")?.as_object()
-        } else {
-            Some(raw)
-        }
-    }
-
     /// The words of the card. `call` is the member's chat's own copy of the tool call, which has
     /// everything; without it the card says what it can't show.
     #[must_use]
@@ -493,7 +472,7 @@ impl ApprovalRequest {
         let raw = call
             .and_then(|c| c.get("rawInput"))
             .and_then(Value::as_object)
-            .and_then(|raw| self.arguments(raw));
+            .and_then(|raw| arguments(self.tool_name.as_deref(), raw));
         let shape = Shape::read(&self.preview);
         let live = call
             .and_then(|c| c.get("title"))
@@ -583,6 +562,11 @@ impl ApprovalRequest {
             }
         } else if !self.is_command() {
             words.missing = self.unseen(shape.as_ref(), &mut words.text);
+            if let Some(files) = self.files_fact() {
+                words.facts.push(files);
+                words.hides = true;
+                words.missing = self.beside_files(words.missing, shape.as_ref());
+            }
         }
         words
     }
@@ -604,6 +588,17 @@ impl ApprovalRequest {
             // it hides, so only a host that counts those is believed.
             (Some(shape), _) if shape.hidden == Some(0) && shape.fields == 0 => Missing::Nothing,
             _ => Missing::All,
+        }
+    }
+
+    /// What is `missing` besides the files, which the card has. The ledger counts the fields of the
+    /// call and does not say which of them the files came in, so a number would count too many.
+    fn beside_files(&self, missing: Missing, shape: Option<&Shape>) -> Missing {
+        let has_more = |fields: usize| if fields > self.files.len() { Missing::Rest } else { Missing::Maybe };
+        match missing {
+            Missing::More(others) => has_more(others),
+            Missing::All if self.framed().any(|file| !file.is_out_of_sight()) => shape.map_or(Missing::Rest, |shape| has_more(shape.all())),
+            missing => missing,
         }
     }
 

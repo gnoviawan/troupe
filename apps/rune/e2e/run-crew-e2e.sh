@@ -5,10 +5,12 @@
 # drives a teammate that goes on until it is done and learns skills. A fourth
 # pair drives one that sends mails and money, where a wrong address is seen
 # before it goes out. A fifth pair, with a stand-in for the messenger, drives a
-# person who writes with the crew from the phone. A failure in any fails the
-# script. The caller normally runs this under xvfb-run. Usage:
+# person who writes with the crew from the phone. A sixth drives a teammate that
+# makes files. A failure in any fails the script. The caller normally runs this
+# under xvfb-run. Usage:
 #   apps/rune/e2e/run-crew-e2e.sh <troupe-server-bin> <troupe-rune-bin> <out-dir>
-# E2E_JOURNEY=crew, first-run, until-done, check or phone drives only that one.
+# E2E_JOURNEY=crew, first-run, until-done, check, phone or made drives only that one,
+# and E2E_JOURNEY=until-done,check those two.
 set -uo pipefail
 
 SERVER_BIN=${1:?troupe-server binary path required}
@@ -17,13 +19,15 @@ OUT=$(realpath -m "${3:?artifact output directory required}")
 REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PORT=${E2E_PORT:-8288}
 JOURNEY=${E2E_JOURNEY:-all}
-case "$JOURNEY" in
-  all | crew | first-run | until-done | check | phone) ;;
-  *)
-    echo "unknown E2E_JOURNEY: $JOURNEY" >&2
-    exit 2
-    ;;
-esac
+for name in ${JOURNEY//,/ }; do
+  case "$name" in
+    all | crew | first-run | until-done | check | phone | made) ;;
+    *)
+      echo "unknown E2E_JOURNEY: $name" >&2
+      exit 2
+      ;;
+  esac
+done
 TOKEN=rune-crew-e2e-token
 
 mkdir -p "$OUT"
@@ -41,6 +45,8 @@ fi
 fixture_pid=
 app_pid=
 messenger_pid=
+bus_pid=
+portal_pid=
 app_env=()
 status=1
 
@@ -67,13 +73,17 @@ stop_all() {
   fixture_pid=
   stop "$messenger_pid"
   messenger_pid=
+  stop "$portal_pid"
+  portal_pid=
+  stop "$bus_pid"
+  bus_pid=
 }
 
 keep_logs() {
   mkdir -p "$OUT/app-logs"
   if [[ -d "$OUT/app-data/logs" ]]; then cp -a "$OUT/app-data/logs/." "$OUT/app-logs/" 2>/dev/null || true; fi
   local name
-  for name in first-run until-done check phone; do
+  for name in first-run until-done check phone made; do
     if [[ -d "$OUT/$name/app-data/logs" ]]; then
       mkdir -p "$OUT/app-logs/$name"
       cp -a "$OUT/$name/app-data/logs/." "$OUT/app-logs/$name/" 2>/dev/null || true
@@ -224,11 +234,77 @@ drive_phone() {
     node "$REPO_ROOT/apps/rune/e2e/drive-crew-phone.mjs" "$dir/driver.sock" "$OUT"
 }
 
+# The session bus of the journey made, with nobody on it but the stand-in for the
+# window that asks where to keep a file. Its address stays in bus_address.
+start_portal() {
+  local dir=$1 portal_log=$2
+  printf '%s\n' '<busconfig>' '<type>session</type>' "<listen>unix:path=$dir/bus</listen>" \
+    '<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy>' \
+    '</busconfig>' >"$dir/bus.conf"
+  bus_address="unix:path=$dir/bus"
+  dbus-daemon --config-file="$dir/bus.conf" --nofork --nopidfile >"$portal_log" 2>&1 &
+  bus_pid=$!
+  for _ in $(seq 1 40); do
+    [[ -S "$dir/bus" ]] && break
+    sleep 0.25
+  done
+  DBUS_SESSION_BUS_ADDRESS="$bus_address" /usr/bin/python3 "$REPO_ROOT/apps/rune/e2e/fake-portal.py" \
+    "$dir/saved" "$dir/portal-ready" >>"$portal_log" 2>&1 &
+  portal_pid=$!
+  for _ in $(seq 1 60); do
+    [[ -f "$dir/portal-ready" ]] && return 0
+    sleep 0.25
+  done
+  echo "the stand-in for the save window did not become ready" >&2
+  cat "$portal_log" >&2 || true
+  return 1
+}
+
+# names_to <port>: every question for a name below made.internal goes there, so that it can be counted.
+# Only on GitHub's runner, whose own settings this changes.
+names_to() {
+  [[ "${GITHUB_ACTIONS:-}" == true ]] || return 0
+  sudo mkdir -p /etc/systemd/resolved.conf.d &&
+    printf '[Resolve]\nDNS=127.0.0.1:%s\nDomains=~made.internal\n' "$1" |
+    sudo tee /etc/systemd/resolved.conf.d/crew-made.conf >/dev/null &&
+    sudo systemctl restart systemd-resolved || echo "names below made.internal are not counted"
+}
+
+# A teammate that makes files. What leaves the app is caught here: a post by the
+# app Posts, a copy by a stand-in for the window that asks where to keep it, and an
+# address by a stand-in for xdg-open. The drive opens that in the real browsers.
+drive_made() {
+  local dir="$OUT/made" port=$((PORT + 5)) counter_port=$((PORT + 105)) bus_address=
+  rm -rf "$OUT/made" "$OUT/made-summary.md"
+  mkdir -p "$dir/sent" "$dir/saved" "$dir/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$1" >>"%s"\n' "$dir/opened" >"$dir/bin/xdg-open"
+  chmod +x "$dir/bin/xdg-open"
+  start_portal "$dir" "$OUT/made-portal.log" || return 1
+  export E2E_SECOND_AGENT=1 E2E_PAGES="$dir/pages"
+  names_to "$((counter_port + 6))"
+  # Browsers may not call their own computer as 127.0.0.1.
+  E2E_CALLED="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$' || echo 127.0.0.1)"
+  export E2E_CALLED
+  start_fixture "$dir/server" "$port" "$OUT/made-fixture.log" 0 || return 1
+  E2E_PORT="$port" bun "$REPO_ROOT/apps/rune/e2e/posts-app.ts" install "$dir/sent" || return 1
+  local path=$PATH
+  export PATH="$dir/bin:$PATH" DBUS_SESSION_BUS_ADDRESS="$bus_address"
+  start_app "$dir/app-data" "$port" "$dir/driver.sock" "$OUT/made-app-stdout.log"
+  # The drive's last step restarts the app, and the drive ends that one itself.
+  env "${app_env[@]}" E2E_APP_BIN="$APP_BIN" E2E_APP_PID="$app_pid" E2E_MADE="$dir" \
+    E2E_SERVER_DIR="$dir/server" E2E_COUNTER_PORT="$counter_port" \
+    node "$REPO_ROOT/apps/rune/e2e/drive-crew-made.mjs" "$dir/driver.sock" "$OUT"
+  local drove=$?
+  export PATH="$path"
+  unset DBUS_SESSION_BUS_ADDRESS
+  return "$drove"
+}
+
 # journey <name> <function>: drives it on a clean start, unless another one was asked for.
 failed=0
 journey() {
   local name=$1 drive=$2
-  if [[ "$JOURNEY" != all && "$JOURNEY" != "$name" ]]; then return 0; fi
+  if [[ "$JOURNEY" != all && ",$JOURNEY," != *",$name,"* ]]; then return 0; fi
   "$drive"
   local drove=$?
   stop_all
@@ -241,4 +317,5 @@ journey first-run drive_first_run
 journey until-done drive_until_done
 journey check drive_check
 journey phone drive_phone
+journey made drive_made
 status=$failed

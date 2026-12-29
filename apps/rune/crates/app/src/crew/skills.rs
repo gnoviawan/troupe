@@ -34,7 +34,7 @@ impl State {
         if self.crew_ui.skills.watched || self.session.status != client::link::Status::Live || !self.crew.loaded {
             return;
         }
-        if !self.crew_talk_on() && !self.on_today() && self.about_member_id().is_none() {
+        if !self.crew_talk_on() && !self.on_today() && !self.activity_on_screen() && self.about_member_id().is_none() {
             return;
         }
         self.crew_ui.skills.watched = true;

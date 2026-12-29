@@ -76,6 +76,7 @@
 //!               to what is known
 //! says.rs       the sentence of each strange thing
 //! again.rs      what a member is asked to look at again
+//! around.rs     what a call has besides its words, to compare it with another
 //! ```
 //!
 //! `Known::heard`, `almost` and `talk` read memory only, and take no lock that
@@ -86,9 +87,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use super::requests::{Before, Files};
+
 mod again;
 mod alike;
 mod amounts;
+mod around;
 mod heard;
 mod known;
 mod look;
@@ -99,10 +103,16 @@ mod words;
 
 pub(super) use again::{Again, OPENS as CHECK_OPENS};
 pub(super) use alike::sounds_like_troupe;
+pub(super) use around::Around;
 pub(super) use known::Known;
 pub(super) use look::Looks;
 pub(super) use parts::{has_more_than_words, has_plain_labels, ids_in, shows_who, Ids};
 pub use saved_talks::read_saved_talks;
+
+/// Whether a call of `tool_name` sends or posts something, or lets somebody in.
+pub(super) fn goes_to_somebody(tool_name: &str, arguments: &Value) -> bool {
+    parts::of(Some(tool_name), arguments).is_some()
+}
 
 /// Where something can go.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -142,6 +152,9 @@ struct Parts {
     /// Who gets it, in the order of the call. Ids of channels and chats are
     /// left out.
     to: Vec<Address>,
+    /// What the call says of where it goes and that is no address: a channel, a
+    /// thread, the message that is answered, or a name nobody can read.
+    places: Vec<String>,
     /// How many get it. `None` when that cannot be counted.
     people: Option<usize>,
     /// Bank accounts, of fields and of words.
@@ -425,6 +438,12 @@ pub struct Found {
     again: Again,
     /// Said instead of the button when it did look at all of it.
     looked_again: Option<String>,
+    /// The files it names, whose copies go with the answer too.
+    pub(super) files: Files,
+    /// `None` for a call that goes to nobody.
+    pub(super) around: Option<Around>,
+    /// What the person had before them of this message already.
+    pub(super) before: Option<Before>,
 }
 
 /// What a yes to a request makes known.
@@ -462,7 +481,7 @@ impl Found {
     /// or a messenger.
     #[must_use]
     pub fn needs_screen(&self) -> bool {
-        !self.findings.is_empty()
+        !self.findings.is_empty() || self.files.needs_screen()
     }
 
     pub(super) fn taught(&self) -> Arc<Taught> {
@@ -477,9 +496,15 @@ impl Found {
     /// Adds to what clients get of a request. A field that says nothing is left
     /// out.
     pub(super) fn add_to(&self, view: &mut Map<String, Value>) {
-        if self.needs_screen() {
+        if !self.findings.is_empty() {
             view.insert("findings".into(), json!(self.findings));
+        }
+        if self.needs_screen() {
             view.insert("needsScreen".into(), Value::Bool(true));
+        }
+        self.files.add_to(view);
+        if let Some(before) = &self.before {
+            before.add_to(view);
         }
         if self.more > 0 {
             view.insert("moreFindings".into(), json!(self.more));

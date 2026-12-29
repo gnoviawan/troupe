@@ -260,5 +260,11 @@ pub(crate) async fn answer(
             "permission_denied",
             "the token's option is not among the original permission options",
         ),
+        // It came to need its card since the token was looked at.
+        Err(RespondError::Unseen(_)) => failure(
+            StatusCode::BAD_REQUEST,
+            "PUSH_ANSWER_INVALID_ACTION",
+            "this notification can only reject",
+        ),
     }
 }

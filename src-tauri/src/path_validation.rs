@@ -171,6 +171,47 @@ pub fn client_path(raw: &str) -> String {
     }
 }
 
+/// Whether the disk can be asked about `path` without this computer asking
+/// another one.
+///
+/// Windows opens a folder that another computer shares by its path alone, over
+/// the network, and signs in there with the name of the user. So a path in words
+/// that a stranger may have written is judged here first. Only what the path
+/// says counts, and no disk hears of it. What lies in one of `own`, the folders
+/// that the user chose, may be on another computer.
+pub fn is_on_this_computer<'a>(path: &Path, own: impl IntoIterator<Item = &'a Path>) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    let mut own = own.into_iter().map(Path::to_string_lossy);
+    let path = path.to_string_lossy();
+    !windows_names_another_computer(&path) || own.any(|own| windows_lies_in_share(&path, &own))
+}
+
+/// The Windows half of [`is_on_this_computer`], for every system to test. Two
+/// separators at the start lead to another computer or to a device; only
+/// `\\?\C:` is a disk of this one. `\??\` is the name the system itself uses.
+fn windows_names_another_computer(path: &str) -> bool {
+    let is_separator = |byte: &u8| matches!(byte, b'\\' | b'/');
+    let is_double = matches!(path.as_bytes(), [a, b, ..] if is_separator(a) && is_separator(b));
+    let disk = path.strip_prefix(r"\\?\").map(str::as_bytes);
+    let is_disk = matches!(disk, Some([letter, b':', ..]) if letter.is_ascii_alphabetic());
+    (is_double && !is_disk) || path.starts_with(r"\??\")
+}
+
+/// Whether `path` lies in `own`, a folder on another computer, however either is
+/// spelled.
+fn windows_lies_in_share(path: &str, own: &str) -> bool {
+    if !windows_names_another_computer(own) {
+        return false;
+    }
+    let path = plain_windows_client_path(path).to_lowercase();
+    let own = plain_windows_client_path(own).to_lowercase();
+    let below = path.strip_prefix(own.trim_end_matches('\\'));
+    let is_in = below.is_some_and(|below| below.is_empty() || below.starts_with('\\'));
+    is_in && !path.split('\\').any(|part| part == "..")
+}
+
 /// Validates that a search path is within the allowed project boundary.
 /// Returns the canonicalized path if valid, or an error if the path
 /// attempts to escape the project root or contains path traversal.

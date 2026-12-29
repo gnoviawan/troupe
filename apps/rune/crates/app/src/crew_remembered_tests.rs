@@ -94,6 +94,19 @@ fn several_changes_are_one_line_that_opens() {
 }
 
 #[test]
+fn the_icon_stands_at_the_first_line_and_undo_under_undo() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::chat_remembered_scene, size);
+        let drawn = rt.elements();
+        let mark = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some("mark") && e.path.contains(FIRST)).expect("the icon").rect;
+        let words = drawn.iter().find(|e| !e.exiting && e.text.as_deref() == Some(ONE)).expect("the words").rect;
+        assert!((mark[1] - words[1]).abs() < 0.5, "{mark:?} beside {words:?} at {size:?}");
+        let ends = ["c2", "c3", "c4"].map(|id| rect(&rt, &format!("crew-remembered-undo-{id}"))).map(|undo| undo[0] + undo[2]);
+        assert!((ends[0] - ends[1]).abs() < 0.5 && (ends[1] - ends[2]).abs() < 0.5, "{ends:?} at {size:?}");
+    }
+}
+
+#[test]
 fn undo_waits_for_the_host_and_can_be_undone() {
     let mut rt = drawn(crew::chat_remembered_scene, DESKTOP);
     tap(&mut rt, UNDO);

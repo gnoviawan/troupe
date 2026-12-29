@@ -203,6 +203,27 @@ fn the_card_comes_after_the_prompt_and_says_nothing_of_it() {
     }
 }
 
+/// In Crew the request with the AI's own answers has the teammate's head, and its no is not red. In
+/// Code it is the card every chat has.
+#[test]
+fn a_request_with_the_ais_own_answers_is_the_teammates_in_crew() {
+    let scenes = [(crew::own_answers_scene as fn(&mut State), true), (crew::code_own_answers_scene, false)];
+    for size in [DESKTOP, PHONE] {
+        for (scene, in_crew) in scenes {
+            let mut s = State::default();
+            scene(&mut s);
+            let rt = runtime_with(s, size);
+            let all = rt.elements();
+            let said = |words: &str| all.iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+            assert_eq!((said("Mia asks").is_some(), said("Approval needed").is_some()), (in_crew, !in_crew), "{size:?}");
+            let red = rt.state.tokens().colors.destructive;
+            let ink = said("Never allow").expect("the AI's own no").text_color;
+            assert_eq!(ink == Some(red), !in_crew, "{size:?}");
+            assert!(present(&rt, "permission-always-note"));
+        }
+    }
+}
+
 #[test]
 fn a_double_click_on_the_card_does_not_answer_the_prompt_that_takes_its_place() {
     let mix = [("n", true, true), ("u", false, true)];

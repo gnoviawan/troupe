@@ -39,6 +39,12 @@ pub fn asks_because_unseen(member: &str) -> String {
     format!("{member} asks because you haven't seen what was written in Telegram.")
 }
 
+/// The same on a request that still waits when somebody has looked since.
+#[must_use]
+pub fn asked_because_unseen(member: &str) -> String {
+    format!("{member} asked because you hadn't seen what was written in Telegram.")
+}
+
 #[cfg(test)]
 #[path = "talks_tests.rs"]
 mod tests;

@@ -9,13 +9,18 @@
 //! preview too. `/preview/<token>/*` is outside the gated prefixes because
 //! an iframe cannot send `Authorization`; the session token in the path
 //! authorizes it.
+//!
+//! `POST /html-preview/alone` and `/preview/alone/<token>/*` are for a page that a
+//! crew member made (`crate::html_preview::alone`): named by its row, for one
+//! browser, and cut off from everything.
 
 use axum::extract::DefaultBodyLimit;
 use axum::response::Json;
 use axum::routing::{get, post};
 use axum::Router;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::html_preview::alone;
 use crate::html_preview::{
     log_file_name, registry, serve_session_file, serve_session_root, PreviewOpenInfo,
     MAX_BUFFER_BYTES,
@@ -52,6 +57,29 @@ pub(crate) struct HtmlPreviewCloseRequest {
     token: String,
 }
 
+/// `POST /html-preview/alone` body.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HtmlPreviewAloneRequest {
+    /// The id of the row in the `made` scope of the Crew watch.
+    id: String,
+    /// The number of the file in a row that stands for many.
+    item: Option<u32>,
+    /// The mark of the row or the item: the very bytes that are shown.
+    mark: String,
+    /// The address under which this client reaches the host, like
+    /// `https://troupe.example`. The link is good there only.
+    origin: String,
+}
+
+// No `Debug`: the path has a token.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HtmlPreviewAlone {
+    /// Where the page is on this host, for one browser and ten minutes.
+    path: String,
+}
+
 pub fn html_preview_router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -63,6 +91,9 @@ where
             post(update).layer(DefaultBodyLimit::max(MAX_UPDATE_BODY_BYTES)),
         )
         .route("/html-preview/close", post(close))
+        .route("/html-preview/alone", post(open_alone))
+        .route("/preview/alone/{token}/", get(alone::serve_frame))
+        .route("/preview/alone/{token}/{claim}", get(alone::serve_page))
         .route("/preview/{token}/", get(serve_session_root))
         .route("/preview/{token}/{*rest}", get(serve_session_file))
 }
@@ -108,4 +139,28 @@ async fn close(Json(req): Json<HtmlPreviewCloseRequest>) -> Json<IpcBody<()>> {
     let closed = registry().close(&req.token);
     tracing::info!(target: "termul::web::html_preview", closed, "preview closed");
     Json(IpcBody::ok(()))
+}
+
+/// `POST /html-preview/alone`: a link that opens one made page in a browser.
+async fn open_alone(Json(req): Json<HtmlPreviewAloneRequest>) -> Json<IpcBody<HtmlPreviewAlone>> {
+    let asked = alone::Asked {
+        id: req.id,
+        item: req.item,
+        mark: req.mark,
+        origin: req.origin,
+    };
+    match alone::open(asked).await {
+        Ok(path) => {
+            tracing::info!(target: "termul::web::html_preview", "a made page gets a link");
+            Json(IpcBody::ok(HtmlPreviewAlone { path }))
+        }
+        Err(err) => {
+            tracing::warn!(
+                target: "termul::web::html_preview",
+                code = err.code.as_str(),
+                "a made page gets no link"
+            );
+            Json(IpcBody::err(err.message, err.code.as_str()))
+        }
+    }
 }

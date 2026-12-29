@@ -101,6 +101,17 @@ impl Rule {
                 .is_some_and(|tool| self.matcher.kind.as_deref() == Some("execute") || runs_commands(tool))
     }
 
+    /// Whether it lets the agent change files in any folder. One made from an offer is for the folder of
+    /// its chat only.
+    #[must_use]
+    pub fn changes_files_anywhere(&self) -> bool {
+        self.enabled
+            && !self.offered
+            && !self.for_commands()
+            && said(self.matcher.mcp_server.as_ref()).is_none()
+            && matches!(said(self.matcher.tool_name.as_ref()), Some("Edit" | "Write"))
+    }
+
     /// What the rule lets through, whatever its label says: a label made by hand is the title of
     /// the one request it came from. None when the host did not say what the rule matches.
     #[must_use]

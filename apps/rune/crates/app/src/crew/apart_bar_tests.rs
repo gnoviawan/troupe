@@ -22,6 +22,8 @@ const LINE: &str = "crew-apart-bima-teammates";
 const IDEA_LINE: &str = "crew-apart-bima-ideas";
 const ROW: &str = "crew-other-work";
 const BACK: &str = "crew-apart-back-bima-teammates";
+/// The arrow of such a chat in Code, for everybody.
+const ARROW: &str = "code-crew-apart-leave";
 /// 40 letters and 80, as many as a name can have.
 const NAMES: [&str; 2] =
     ["Bima Adiwangsa Kusumadewa Prawirodirdjoe", "Bima Adiwangsa Kusumadewa Prawirodirdjoe Bima Adiwangsa Kusumadewa Prawirodirdjo"];
@@ -43,6 +45,11 @@ fn named(open: fn(&mut State), name: &str, size: (f32, f32)) -> Runtime<State> {
 fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
     found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
+}
+
+fn label(rt: &Runtime<State>, key: &str) -> String {
+    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+    found.unwrap_or_else(|| panic!("no element keyed {key}")).label.unwrap_or_default()
 }
 
 fn says(rt: &Runtime<State>, words: &str) -> bool {
@@ -161,7 +168,8 @@ fn back_from_the_work_of_somebody_who_left_shows_what_was_under_it_in_code() {
             s.open_chat_in_place(ASKED);
             let mut rt = runtime_with(s, size);
             assert!(says(&rt, "14 kg are roasted") && !says(&rt, "Open chat"));
-            tap_settled(&mut rt, BACK);
+            assert_eq!(label(&rt, ARROW), "Back to the group", "{size:?}, a project: {project}");
+            tap_settled(&mut rt, ARROW);
             assert_eq!(rt.state.groups_on_screen(), ["shop-team"], "{size:?}, a project: {project}");
             assert!(!says(&rt, "14 kg are roasted") && rt.state.crew.mode == WorkspaceMode::Code);
 
@@ -169,10 +177,67 @@ fn back_from_the_work_of_somebody_who_left_shows_what_was_under_it_in_code() {
             let mut s = left_in_code(project);
             s.open_chat_in_place(ASKED);
             let mut rt = runtime_with(s, size);
-            tap_settled(&mut rt, BACK);
+            if !project {
+                assert_eq!(label(&rt, ARROW), "Back to Crew", "{size:?}");
+            }
+            tap_settled(&mut rt, ARROW);
             let shows = rt.state.new_chat.quick.clone();
             assert_eq!(shows, (!project).then_some(QuickView::Crew(CrewTab::Home)), "{size:?}");
             assert!(!says(&rt, "14 kg are roasted"));
+        }
+    }
+}
+
+#[test]
+fn a_chat_apart_has_one_bar_in_code_with_the_arrow_first() {
+    const OWN_CHAT: &str = "Open Bima's chat";
+    for size in [DESKTOP, (1024.0, 768.0), (1024.0, 600.0)] {
+        let rt = named(crew::apart_open_code_scene, "Bima", size);
+        let bar = rect(&rt, "code-crew-apart-bar");
+        assert_eq!((bar[1], bar[3]), (0.0, 44.0), "it stands in the row the tabs had at {size:?}");
+        let [arrow, title, own, buttons] =
+            [ARROW, "code-crew-apart-title", BACK, crate::window_caption::DRAWN].map(|key| rect(&rt, key));
+        assert!(arrow[0] - bar[0] <= 16.0 && arrow[0] + arrow[2] <= title[0], "{arrow:?} {title:?} at {size:?}");
+        assert!(title[0] + title[2] <= own[0], "{title:?} {own:?} at {size:?}");
+        assert!(own[0] + own[2] <= buttons[0], "{own:?} is clear of {buttons:?} at {size:?}");
+        assert_eq!(label(&rt, ARROW), "Back to the chat");
+        let shows = words_in(&rt, "code-crew-apart-bar").into_iter().map(|(words, _)| words).filter(|words| words.len() > 2);
+        assert_eq!(shows.collect::<Vec<_>>(), ["Bima's work for teammates", OWN_CHAT], "{size:?}");
+        let named = rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref() == Some(OWN_CHAT));
+        assert_eq!(named.count(), 1, "no other bar at {size:?}");
+    }
+    for size in [(320.0, 640.0), PHONE] {
+        let rt = named(crew::apart_open_code_scene, "Bima", size);
+        assert!(!present(&rt, "phone-menu"), "the arrow stands where the menu was");
+        let (arrow, title) = (rect(&rt, ARROW), rect(&rt, "code-crew-apart-title"));
+        assert!(arrow[0] <= 8.0 && arrow[2] >= 44.0 && arrow[3] >= 44.0, "{arrow:?} at {size:?}");
+        assert!(present(&rt, "phone-more-button"), "with what the header had in its menu");
+        assert!(title[3] <= 36.5 && title[0] + title[2] <= rect(&rt, BACK)[0], "{title:?} at {size:?}");
+        assert_eq!(label(&rt, ARROW), "Back to the chat");
+    }
+}
+
+#[test]
+fn the_arrow_and_escape_lead_back_to_the_chat_under_it_and_the_rail_keeps_the_teammate() {
+    let marked = |rt: &Runtime<State>| {
+        let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-member-bima") && !e.exiting);
+        row.expect("Bima in the rail").fill.a > 0.0
+    };
+    for size in [DESKTOP, PHONE] {
+        for escape in [false, true] {
+            let mut rt = runtime_with(scene(crew::apart_open_code_scene), size);
+            rt.on_key = Some(|s, key, tx| crate::keys::on_key(s, key, tx));
+            assert_eq!(rt.state.routed_chat().as_deref(), Some(ASKED));
+            assert!(size == PHONE || marked(&rt), "Bima is marked while a chat of theirs is open");
+            if escape {
+                rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+                rt.settle_all();
+                rt.frame(0.1);
+            } else {
+                tap_settled(&mut rt, ARROW);
+            }
+            assert_eq!(rt.state.routed_chat().as_deref(), Some(OWN), "{size:?}, by Escape: {escape}");
+            assert!(!present(&rt, ARROW) && (size == PHONE || marked(&rt)));
         }
     }
 }

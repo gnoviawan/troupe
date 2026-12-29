@@ -1,17 +1,54 @@
 //! The rows of a form in a card: a title with its control, the outlined value picker and its menu,
 //! the text field, the small button, and the quiet or red line under one.
 
-use rune::{El, icon, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use ui::overlay::{Menu, MenuItem};
+use ui::ThinBar as _;
+use ui::overlay::{Menu, MenuItem, MobileSheet};
 use ui::type_::sans;
-use ui::{Button, ButtonSize};
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 
 /// The design's `fade`: a long name fades over its last 24 px instead of ending in "…".
 pub(super) const FADE: f32 = 2.0;
+
+/// A form on a phone: a sheet with its title in the middle and the ✕ as the way out. `body` scrolls,
+/// and `foot` stays under it, below a rule: what went wrong, then the one button that goes on.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn phone_form(
+    t: &'static Tokens,
+    key: &str,
+    title: &str,
+    window: (f32, f32),
+    body: Vec<El>,
+    foot: Vec<El>,
+    close: impl Fn(&mut State) + Clone + 'static,
+    layer: &mut Vec<El>,
+) {
+    let form = col()
+        .key(format!("{key}-body"))
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .gap(18.0)
+        .px(28.0)
+        .pt(4.0)
+        .pb(16.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .children(body)
+        .thin_bar(t);
+    let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
+    let foot = col().key(format!("{key}-foot")).w_full().px(28.0).pt(12.0).gap(8.0).children(foot);
+    MobileSheet::new(key, title)
+        .open(true)
+        .fill()
+        .close_button()
+        .child(col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot))
+        .on_close(close)
+        .build(t, window, layer);
+}
 
 /// `out` with its press handler, left off while it is `locked`: Rune still runs the handler of a
 /// disabled control.
@@ -139,6 +176,13 @@ pub(super) fn ringed(t: &Tokens, field: El) -> El {
 /// 72 px wide, with 16 px on each side.
 pub(super) fn small_button(t: &Tokens, button: Button, touch: bool) -> El {
     if touch { button.size(ButtonSize::Touch).build(t).min_w(72.0) } else { button.size(ButtonSize::Xs).build(t) }
+}
+
+/// What a side sheet takes away for good: red words without a ground, which start where the words of
+/// the sheet do.
+pub(super) fn removes(t: &Tokens, label: &str, off: bool, touch: bool) -> El {
+    let button = Button::new(label).variant(ButtonVariant::Ghost).ink(t.colors.destructive).disabled(off);
+    small_button(t, button, touch).shrink_by(0.0).ml(if touch { -16.0 } else { -8.0 })
 }
 
 /// What a row says where there is nothing to pick.

@@ -914,6 +914,8 @@ pub(super) async fn drive_connection(
                         store.look_into(&crew_request, asked.arguments.as_ref())
                     };
                     guard_context.looks_wrong = crew_request.found.needs_screen();
+                    // After that, so a rule lets a call with a picture through.
+                    store.name_files(&mut crew_request, asked.arguments.as_ref());
                 }
                 // Crew policy is authoritative: a guard refusal must not fall
                 // through to a profile's broader auto-approval policy.
@@ -1033,6 +1035,7 @@ pub(super) async fn drive_connection(
                         store.requests.keep_checks(&request_id, guard_context);
                     }
                     store.requests.record_delivery(crew_request, || perm_state.lock().has_pending_permission(&request_id));
+                    store.look_at_files(&request_id);
                 }
                 let event = events::PermissionRequestEvent {
                     agent_id: perm_agent_id.clone(),

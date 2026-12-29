@@ -265,7 +265,15 @@ fn the_snapshots_page_and_create_dialog_are_sentence_case() {
 /// On the phone, Files and New terminal are reachable from the Snapshots page.
 #[test]
 fn a_file_or_a_terminal_opened_from_the_snapshots_page_is_on_screen() {
-    let open: [fn(&mut State); 2] = [|s| s.open_file("/w/alpha/a.md"), |s| s.new_terminal(None)];
+    let open: [fn(&mut State); 3] = [
+        |s| {
+            s.open_file("/w/alpha/a.md");
+        },
+        |s| {
+            s.open_file("/w/alpha/plan.figcraft");
+        },
+        |s| s.new_terminal(None),
+    ];
     for open in open {
         let mut s = crate::tests::showing_alpha();
         s.route = Route::Snapshots;

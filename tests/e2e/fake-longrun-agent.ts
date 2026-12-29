@@ -167,7 +167,8 @@
  * mails and money with them after words of the message, without a marker, and asks
  * for each call as Claude's adapter does, or as Codex's with ASKS_LIKE=codex. See
  * `fake-check-turns.ts`. What a person writes from the phone (journey `phone`) is
- * found by its words too, see `fake-phone-turns.ts`.
+ * found by its words too, see `fake-phone-turns.ts`, and so is what a member makes
+ * (journey `made`), see `fake-made-turns.ts`.
  *
  * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
  * those, and they quote what others wrote, with the markers of earlier prompts.
@@ -179,6 +180,7 @@ import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
 import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
+import { madeTurn } from './fake-made-turns'
 import { phoneTurn } from './fake-phone-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -1658,6 +1660,15 @@ function handle(msg: JsonRpcMessage): void {
       const fromPhone = phoneTurn(promptText(p.prompt))
       if (fromPhone && id !== undefined) {
         void runAppTurn(id, sessionId, fromPhone)
+        return
+      }
+      const made = madeTurn(promptText(p.prompt), {
+        home: cwdBySession.get(sessionId) ?? '',
+        told: [...told, whole].join('\n'),
+        asksLike: ASKS_LIKE
+      })
+      if (made && id !== undefined) {
+        void runAppTurn(id, sessionId, made)
         return
       }
       const toldAnswer = toldOf(promptText(p.prompt), told)

@@ -14,7 +14,6 @@ use ui::chat::attachments::{Stands, resource_text, tiles};
 use ui::chat::picture::{Pictures, picture};
 use ui::composer::attach::format_size;
 use ui::composer::attachments::{Chips, attachments, drop_overlay};
-use ui::composer::talk::RADIUS;
 use ui::composer::view::{AttachAct, OnAttachment};
 use ui::markdown::Images;
 use ui::overlay::PANELS;
@@ -52,7 +51,8 @@ pub(super) fn staged(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Hos
 
 /// The box of a group or of Today as a place to drop files on. One that `takes` them says so while
 /// they are held over it.
-pub(super) fn drop_target(s: &State, t: &'static Tokens, takes: bool, host: &Host, boxed: El, layer: Vec<El>) -> El {
+/// `corner` is the box's.
+pub(super) fn drop_target(s: &State, t: &'static Tokens, takes: bool, host: &Host, boxed: El, corner: f32, layer: Vec<El>) -> El {
     let (dropped, hovered) = (host.clone(), host.clone());
     let is_over = takes && s.draft(host).is_some_and(|draft| draft.drop_active);
     let target = col()
@@ -61,7 +61,7 @@ pub(super) fn drop_target(s: &State, t: &'static Tokens, takes: bool, host: &Hos
         .child(boxed)
         .on_drop_files(move |s: &mut State, files, _| s.composer_attachment(&dropped, AttachAct::Drop(files.to_vec())))
         .on_drop_hover(move |s: &mut State, over, _| s.composer_attachment(&hovered, AttachAct::DropHover(over)))
-        .children(is_over.then(|| drop_overlay(t, &host.key(), RADIUS)));
+        .children(is_over.then(|| drop_overlay(t, &host.key(), corner)));
     layer.into_iter().fold(target, |target, card| target.portal(PANELS, card))
 }
 
@@ -97,13 +97,23 @@ pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
 /// as large before. A talk that opens is laid out from its top first, and only then goes to its end,
 /// so what is near its top is not near the screen.
 fn is_near(p: &Page, key: &str) -> bool {
+    near(p.s, &p.talk, super::group_transcript::ENTRIES, key)
+}
+
+/// The same in the talk `talk`, whose rows are in the element `rows`.
+pub(super) fn near(s: &State, talk: &str, rows: &str, key: &str) -> bool {
     let Some([_, window]) = rune::memo::layout_size("overlay-root") else { return false };
     let ends = move |[_, y, _, h]: [f32; 4]| y + h < 2.0 * window;
-    let talk = ui::chat::scroll_key(&p.talk);
-    let follows = !p.s.session.chat.reader.is_away(&p.talk);
-    if follows && rune::memo::window_layout_in_with(&talk, "crew-group-entries", ends) != Some(true) {
+    let follows = !s.session.chat.reader.is_away(talk);
+    if follows && rune::memo::window_layout_in_with(&ui::chat::scroll_key(talk), rows, ends) != Some(true) {
         return false;
     }
+    near_window(key)
+}
+
+/// Whether an element is less than a window away from being seen.
+pub(super) fn near_window(key: &str) -> bool {
+    let Some([_, window]) = rune::memo::layout_size("overlay-root") else { return false };
     let near = move |[_, y, _, h]: [f32; 4]| y + h > -window && y < 2.0 * window;
     rune::memo::window_layout_with(key, near) == Some(true)
 }
@@ -139,12 +149,10 @@ fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>, whole: bool) -> El 
         .child(if whole { name.wrap_anywhere() } else { name.single_line().truncate() })
         .child(text(size.clone()).font(p.small(400.0)).color(c.muted_foreground).single_line());
     let (group, id) = (p.group.id.clone(), file.id.clone());
-    row()
-        .key(format!("crew-file-{}", file.id))
-        .role("button")
-        .label(format!("{}, {size}", file.name))
-        .help(file.name.clone())
-        .expanded(matches!(opened, Some(Opened::Here(_))))
+    let chip = row().key(format!("crew-file-{}", file.id)).role("button").label(format!("{}, {size}", file.name)).help(file.name.clone());
+    // In Crew it opens over the conversation (`viewer`), so there is nothing under it to open.
+    let chip = if p.s.in_crew() { chip } else { chip.expanded(matches!(opened, Some(Opened::Here(_)))) };
+    chip
         .focusable(true)
         .focus_ring(2.0, 2.0, c.focus_ring)
         .max_w(CHIP)

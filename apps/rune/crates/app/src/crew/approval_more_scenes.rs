@@ -4,6 +4,14 @@ use serde_json::{Value, json};
 use super::approval_scenes::{chat_scene, many_scene, question_scene, request, today_waiting_scene, waiting};
 use crate::State;
 
+/// A letter longer than a card shows at once.
+pub(super) const LETTER: &str = "Halo Pak Budi,\n\n\
+    Maaf atas keterlambatan pesanan 1204. Paketnya tertahan dua hari di gudang kurir karena label alamatnya basah dan tidak terbaca.\n\n\
+    Kami sudah mengirim ulang hari ini dengan layanan satu hari. Isinya empat kantong Gayo Wine dan dua kantong Toraja, disangrai kemarin sore.\n\n\
+    Ongkir untuk order berikutnya kami tanggung. Pak Budi tidak perlu memasukkan kode apa pun, potongannya langsung muncul di invoice.\n\n\
+    Kalau paketnya belum sampai besok siang, balas saja email ini. Saya yang akan menelepon kurirnya.\n\n\
+    Salam,\nDina";
+
 /// A command as the list has it: its first words, and how much there was.
 fn command(id: &str, member: &str, session: &str) -> Value {
     let mut entry = request(id, member, session, 30, "python3 …", "Bash", "", None, None);
@@ -49,19 +57,14 @@ pub fn unread_scene(s: &mut State) {
     let mut entry = request("perm-leo", "leo", "crew-leo", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some("Halo Pak Budi, pesanan 1204 sudah dikirim ulang hari ini."), None);
     entry["unseen"] = json!({"memberId": "leo"});
     s.crew_ui.approvals.apply(&json!({"requests": [entry]})).expect("scene requests");
+    s.crew_ui.rooms.looks.told(&json!({"unseen": [{"memberId": "leo", "rev": 1}]}));
 }
 
-/// `--scene crew-approval-long`: a letter longer than a card shows at once.
+/// `--scene crew-approval-long`: the letter that is folded.
 pub fn long_scene(s: &mut State) {
-    let letter = "Halo Pak Budi,\n\n\
-        Maaf atas keterlambatan pesanan 1204. Paketnya tertahan dua hari di gudang kurir karena label alamatnya basah dan tidak terbaca.\n\n\
-        Kami sudah mengirim ulang hari ini dengan layanan satu hari. Isinya empat kantong Gayo Wine dan dua kantong Toraja, disangrai kemarin sore.\n\n\
-        Ongkir untuk order berikutnya kami tanggung. Pak Budi tidak perlu memasukkan kode apa pun, potongannya langsung muncul di invoice.\n\n\
-        Kalau paketnya belum sampai besok siang, balas saja email ini. Saya yang akan menelepon kurirnya.\n\n\
-        Salam,\nDina";
-    let mut entry = request("perm-mia", "mia", "crew-mia", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some(letter), None);
+    let mut entry = request("perm-mia", "mia", "crew-mia", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some(LETTER), None);
     entry["preview"] = json!(r#"[{"fieldBytes":2,"value":"[text: 21 bytes]"},{"fieldBytes":7,"value":"[text: 31 bytes]"},{"fieldBytes":4,"value":"[text: 640 bytes]"},{"hidden":0}]"#);
-    waiting(s, entry, Some(json!({"to": "budi@tokorasa.example", "subject": "Pesanan 1204 sudah dikirim ulang", "body": letter})));
+    waiting(s, entry, Some(json!({"to": "budi@tokorasa.example", "subject": "Pesanan 1204 sudah dikirim ulang", "body": LETTER})));
 }
 
 /// `--scene crew-approval-comment`: the words of a comment, which stand on the card once.

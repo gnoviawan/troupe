@@ -84,6 +84,12 @@ fn named(host: Option<&DisplayHost>) -> String {
     }
 }
 
+/// Above the folders of the crew's computer: which one it is, for a person who has several.
+pub(crate) fn folders_on(s: &State) -> Option<String> {
+    let host = s.active_display_host().filter(|_| !known(s).is_empty())?;
+    Some(format!("Folders on {}", named(Some(&host))))
+}
+
 /// The first of the other computers that is on.
 fn elsewhere(s: &State) -> Option<DisplayHost> {
     let active = &s.host_switcher.active_host_id;
@@ -154,7 +160,8 @@ pub(super) fn off_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
             .key("crew-computer-open")
             .on_press(move |s: &mut State| s.show_computer(&host.id))
     });
-    let buttons: Vec<El> = again.into_iter().chain(other).collect();
+    // The main one is on top on a phone, and at the end of a row on a desktop.
+    let buttons: Vec<El> = if phone { other.into_iter().chain(again).collect() } else { again.into_iter().chain(other).collect() };
     let head = row()
         .grow(1.0)
         .min_w(0.0)

@@ -239,6 +239,10 @@ pub(super) async fn run_command_loop(
                     // #2950: cold-start boundary timing for session/new.
                     let new_started = std::time::Instant::now();
                     let mcp_server_count = mcp_servers.len();
+                    let opened_with = OpenedWith {
+                        rules: ask_rules,
+                        directories: additional_directories.clone(),
+                    };
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
@@ -351,7 +355,7 @@ pub(super) async fn run_command_loop(
                                     response.config_options.as_deref(),
                                 );
                                 state.mode_switches().follow(&session_id.0, controls);
-                                state.set_ask_rules(&session_id.0, ask_rules);
+                                state.set_opened_with(&session_id.0, opened_with);
                                 if !quota_probe {
                                     state
                                         .turn_models()
@@ -573,7 +577,7 @@ pub(super) async fn run_command_loop(
                         return;
                     };
                     // Until the agent answers, nobody knows what it holds to.
-                    req_state.lock().lose_ask_rules(&session_id.0);
+                    req_state.lock().lose_opened_with(&session_id.0);
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
@@ -603,7 +607,11 @@ pub(super) async fn run_command_loop(
                     .await;
                     if let Ok(outcome) = &result {
                         follow_reopened(&req_state, &session_id.0, outcome);
-                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                        let opened_with = OpenedWith {
+                            rules: ask_rules,
+                            directories: additional_directories,
+                        };
+                        req_state.lock().set_opened_with(&session_id.0, opened_with);
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
                         {
@@ -626,7 +634,7 @@ pub(super) async fn run_command_loop(
                     } else {
                         // As for session/resume: an earlier one may have
                         // answered meanwhile.
-                        req_state.lock().lose_ask_rules(&session_id.0);
+                        req_state.lock().lose_opened_with(&session_id.0);
                     }
                     if import_history && result.is_ok() {
                         if let Err(error) = finish_history_import(
@@ -805,7 +813,7 @@ pub(super) async fn run_command_loop(
                     };
                     // Whoever waits for this may stop. Until the agent answers,
                     // nobody knows what it holds to.
-                    req_state.lock().lose_ask_rules(&session_id.0);
+                    req_state.lock().lose_opened_with(&session_id.0);
                     let result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/resume",
@@ -833,11 +841,15 @@ pub(super) async fn run_command_loop(
                     match &result {
                         Ok(outcome) => {
                             follow_reopened(&req_state, &session_id.0, outcome);
-                            req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                            let opened_with = OpenedWith {
+                                rules: ask_rules,
+                                directories: additional_directories,
+                            };
+                            req_state.lock().set_opened_with(&session_id.0, opened_with);
                         }
                         // The agent may finish it all the same, over an
                         // earlier one that answered meanwhile.
-                        Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
+                        Err(_) => req_state.lock().lose_opened_with(&session_id.0),
                     }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
                         publish_approval_options(
@@ -1428,8 +1440,8 @@ pub(super) async fn run_command_loop(
                     .is_some()));
             }
 
-            AcpCommand::AskRulesOf { session_id, reply } => {
-                let _ = reply.send(Ok(driver_state.lock().ask_rules(&session_id.0)));
+            AcpCommand::OpenedWithOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().opened_with(&session_id.0)));
             }
 
             AcpCommand::BackgroundWorkOf { session_id, reply } => {

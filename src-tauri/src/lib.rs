@@ -2025,6 +2025,11 @@ pub fn run() {
                 tauri::async_runtime::handle().inner(),
             );
             crew::rule_uses::save_regularly(&crew_store, tauri::async_runtime::handle().inner());
+            crew::look_after_a_cut(
+                &acp_manager,
+                &crew_store,
+                tauri::async_runtime::handle().inner(),
+            );
             crew::read_saved_talks(
                 &acp_manager,
                 &crew_store,

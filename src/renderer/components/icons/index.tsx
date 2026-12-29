@@ -48,6 +48,7 @@ import {
   CodeIcon,
   Comment01Icon,
   CompassIcon,
+  ComputerPhoneSyncIcon,
   ComputerTerminal01Icon,
   CopyIcon,
   CopyXIcon,
@@ -475,6 +476,8 @@ export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
 export const CalendarX = hugeIcon('CalendarX', CalendarXIcon)
 export const Note = hugeIcon('Note', Note01Icon)
+// Drawn by the Rune client only: its icon catalog is generated from this module.
+export const Remote = hugeIcon('Remote', ComputerPhoneSyncIcon)
 
 // Crew settings glyphs.
 export const Banknote = hugeIcon('Banknote', BanknoteIcon)

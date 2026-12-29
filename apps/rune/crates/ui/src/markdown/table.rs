@@ -7,6 +7,7 @@ use theme::icons as i;
 
 use crate::ThinBar as _;
 use super::rendered::{CELL_BREAK, CELL_ROW, CELL_SPLIT, rendered_table_text};
+use super::segments::TABLE_MARGIN;
 use super::{Download, Hooks, TableDownload, markdown};
 use crate::overlay::Close;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
@@ -135,7 +136,7 @@ pub(super) fn framed<S: 'static>(t: &'static Tokens, src: &str, drawn: &str, liv
     ];
     col()
         .w_full()
-        .my(4.0)
+        .my(TABLE_MARGIN)
         .radius(6.0)
         .clip_rounded(6.0)
         .border(1.0, edge)

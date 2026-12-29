@@ -42,7 +42,7 @@ pub fn view(
     session: &str,
     phone: bool,
 ) -> El {
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
     let read = s.only_reads(session);
     let all = read || s.crew.detailed;
@@ -94,7 +94,9 @@ pub fn view(
     let mut folded: Option<usize> = None;
     let mut marks = Marks::of(s, look, session);
     let mut went_on = super::another_ai_view::WentOn::of(s, session);
-    let busy = s.session.chat.acp.sessions.get(session).is_some_and(model::acp::types::Session::turn_busy);
+    // An answer that ended a moment ago goes on until what it made is there, and both come in one frame.
+    let ends = s.made_awaited_in(session);
+    let busy = ends || s.session.chat.acp.sessions.get(session).is_some_and(model::acp::types::Session::turn_busy);
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
     // What stands under the last message: what it handed off, what goes on, and what was noted.
     let mut under_last = None;
@@ -146,7 +148,7 @@ pub fn view(
         }
         if let Some(run) = runs.get(&n) {
             folded = Some(run.last);
-            content = content.child(group_runs::line(look, &message.id, run));
+            content = content.child(group_runs::line(look, &message.id, run, marks.say_the_day_of(run.at)));
         }
         if folded.is_some() {
             continue;
@@ -217,8 +219,8 @@ pub fn view(
         let can_copy = !message.streaming && !words.trim().is_empty();
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
-            let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
-            let written = talk::written(look, COLUMN, via, media, copy, body);
+            let body = (media.is_none() || !words.trim().is_empty()).then(|| super::unseen::words(s, col().w_full().child(prose), session, &message.id));
+            let written = talk::written(look, via, media, copy, body);
             let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
             content = content.child(written).children(knows);
             continue;
@@ -281,7 +283,7 @@ pub fn view(
     content = content.children(noted).children(went_on.last(look, &member.name));
     // Nothing is being worked on while the card or a question waits for the user.
     if busy && !waiting && !question {
-        content = content.child(working(s, look, member, session, now_in, theirs));
+        content = content.child(working(s, look, member, session, now_in, theirs, ends));
     }
     if !messages.is_empty() && !busy && !waiting && !question {
         content = content.children(super::app_notice::rows(s, look, member, session));
@@ -315,7 +317,8 @@ pub fn view(
     // is noted before the answer too, so the first of a second try counts as well.
     let asked = shown.iter().rfind(|m| m.role == Role::User).map_or("", |m| m.id.as_str());
     let answers = ui::workspace::swapped("crew-chat-answers", format!("{session} {asked} {theirs}")) && theirs;
-    let content = if swapped || answers || s.chat_card_waits(session) { content.instant_changes() } else { content };
+    let made = ui::workspace::swapped("crew-chat-made", format!("{session} {}", s.made_shape()));
+    let content = if swapped || answers || made || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))
@@ -560,13 +563,16 @@ fn instructions(s: &State, look: Look, post: &Post<'_>, id: &str, body: &str) ->
 
 /// The words under a work row that stands for a post. They begin where those of an answer do.
 pub(super) fn post_body(t: &'static Tokens, key: String, words: &str, phone: bool) -> El {
-    text(words.to_owned()).key(key).font(Look { t, phone }.body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
+    text(words.to_owned()).key(key).font(Look::new(t, phone).body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
 }
 
 /// What the member does now, under the last message. `group` is where, when that is not this chat's
 /// own work: then the group says what. Under their own words the row needs no face.
-fn working(s: &State, look: Look, member: &CrewMemberView, session: &str, group: Option<&str>, theirs: bool) -> El {
-    let now = doing::in_chat(s, session, None);
+fn working(s: &State, look: Look, member: &CrewMemberView, session: &str, group: Option<&str>, theirs: bool, ends: bool) -> El {
+    let mut now = doing::in_chat(s, session, None);
+    if let Some(now) = now.as_mut().filter(|_| ends && theirs) {
+        now.what = "writing".to_owned();
+    }
     let now = match group {
         Some(name) => Doing { what: format!("working in {name}"), since: now.and_then(|now| now.since) },
         None => now.unwrap_or_else(|| Doing::working(None)),

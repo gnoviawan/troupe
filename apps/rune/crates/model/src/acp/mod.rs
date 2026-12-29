@@ -433,6 +433,9 @@ pub struct Book {
     /// The agent switches in flight.
     #[serde(skip)]
     pub(crate) switch: switch_run::SwitchBook,
+    /// The session whose log is read in anew ([`State::begin_log_fold`]).
+    #[serde(skip)]
+    pub(crate) folding: Option<String>,
     /// Summary-only handoff turns whose echo shows no user bubble.
     #[serde(skip)]
     pub(crate) handoff_only_turns: BTreeSet<String>,

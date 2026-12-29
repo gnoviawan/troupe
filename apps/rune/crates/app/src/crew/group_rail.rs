@@ -31,7 +31,7 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
     let mut out = vec![section(t, "Groups", add, collapsed, phone)];
     let groups = shown(s);
     let (listed, archived) = split_archived(&groups);
-    if listed.is_empty() {
+    if listed.is_empty() && s.crew.loaded {
         out.push(zero_row(t, "No groups yet", collapsed, phone));
     }
     out.extend(listed.into_iter().map(|group| {

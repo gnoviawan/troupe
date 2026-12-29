@@ -314,39 +314,48 @@ async fn a_yes_that_takes_the_card_is_not_given_from_outside() {
     use crate::web::permissions::PermissionRendezvous;
     use crate::web::sink::WsRelaySink;
 
-    let id = "outside-strange";
     let store = crate::crew::installed_for_test();
-    store
-        .upsert_member(crate::crew::test_member(id), None)
-        .unwrap();
-    let relay = Arc::new(WsRelaySink::new());
-    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
-    let got = acp.install_approval_test_agent(AgentId(id.into()), id);
-    let rendezvous = Arc::new(PermissionRendezvous::new(Arc::clone(&acp)));
-    relay.set_rendezvous(Arc::clone(&rendezvous));
     let options = serde_json::json!([
         {"optionId": "yes", "kind": "allow_once"},
         {"optionId": "no", "kind": "reject_once"},
     ]);
-    let mut request: ApprovalRequest = serde_json::from_value(serde_json::json!({
-        "requestId": id, "agentId": id, "sessionId": id, "memberId": id, "createdAt": 1,
-        "toolCallId": "call", "title": "Send email", "toolName": "mcp__mail__send_email",
-        "options": options, "preview": "", "state": "pending",
-    }))
-    .unwrap();
-    request.found = Found::unread();
-    store.requests.insert(request).unwrap();
-    rendezvous.register_event(&serde_json::json!({
-        "requestId": id, "agentId": id, "sessionId": id,
-        "toolCall": {"toolCallId": "call"}, "options": options,
-    }));
+    for id in ["outside-strange", "outside-picture"] {
+        store
+            .upsert_member(crate::crew::test_member(id), None)
+            .unwrap();
+        let relay = Arc::new(WsRelaySink::new());
+        let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+        let got = acp.install_approval_test_agent(AgentId(id.into()), id);
+        let rendezvous = Arc::new(PermissionRendezvous::new(Arc::clone(&acp)));
+        relay.set_rendezvous(Arc::clone(&rendezvous));
+        let mut request: ApprovalRequest = serde_json::from_value(serde_json::json!({
+            "requestId": id, "agentId": id, "sessionId": id, "memberId": id, "createdAt": 1,
+            "toolCallId": "call", "title": "Post", "toolName": "mcp__facebook__create_post",
+            "options": options, "preview": "", "state": "pending",
+        }))
+        .unwrap();
+        if id == "outside-strange" {
+            request.found = Found::unread();
+        } else {
+            let address = serde_json::json!({"image": "https://kopiarunika.example/weekend.png"});
+            store.name_files(&mut request, Some(&address));
+        }
+        store.requests.insert(request).unwrap();
+        rendezvous.register_event(&serde_json::json!({
+            "requestId": id, "agentId": id, "sessionId": id,
+            "toolCall": {"toolCallId": "call"}, "options": options,
+        }));
 
-    let control = ThreadControl::for_test(&acp, &relay, &tokio::runtime::Handle::current());
-    let yes = control.respond_approval(id.into(), "yes".into()).await;
-    assert!(matches!(yes, Err(ThreadControlError::AnswerInTroupe(_))));
-    assert!(got.lock().is_empty());
-    let no = control.respond_approval(id.into(), "no".into()).await;
-    assert!(no.is_ok());
+        let control = ThreadControl::for_test(&acp, &relay, &tokio::runtime::Handle::current());
+        let yes = control.respond_approval(id.into(), "yes".into()).await;
+        assert!(
+            matches!(yes, Err(ThreadControlError::AnswerInTroupe(_))),
+            "{id}"
+        );
+        assert!(got.lock().is_empty(), "{id}");
+        let no = control.respond_approval(id.into(), "no".into()).await;
+        assert!(no.is_ok(), "{id}");
+    }
 }
 
 #[test]

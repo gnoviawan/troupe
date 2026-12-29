@@ -28,6 +28,7 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
     let e = s.crew_ui.editor.as_ref().expect("hire page");
     let width = s.crew_ui.pane_width.get();
     let stacked = width < STACKED;
+    let side = super::page::side(s, false, PAD);
     let locked = editor::locked(s);
     let rule = |group: El| group.border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);
     let list = (e.start == Start::Profile)
@@ -42,14 +43,14 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
         .child(group(t, "Can use", None, stacked, can_use(s, t, locked)));
     let body = row()
         .w_full()
-        .px(PAD)
+        .px(side)
         .pt(8.0)
         .pb(PAD)
         .gap(28.0)
         .items_start()
         .child(form)
         .children((width >= WITH_ASIDE).then(|| aside(s, t, e)));
-    let problems = editor::problems(s, t, false).map(|words| col().w_full().px(PAD).pt(16.0).child(words));
+    let problems = editor::problems(s, t, false).map(|words| col().w_full().px(side).pt(16.0).child(words));
     col()
         .key("crew-hire-dialog")
         .role("form")
@@ -75,7 +76,8 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
     let from = match e.start {
         Start::Blank => "Blank",
         Start::Job => e.job.unwrap_or("Pick a job"),
-        Start::Profile => e.profile.as_ref().map_or("Pick a profile", |p| p.id.as_str()),
+        // Which one is marked in the list under it.
+        Start::Profile => "a profile",
     };
     let words = format!("Start from: {from}");
     let start = editor::picker_button(s, t, "crew-start", START_MENU, false)
@@ -86,7 +88,7 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .key("code-hire-bar")
         .w_full()
         .h(52.0)
-        .px(24.0)
+        .px(super::page::side(s, false, PAD))
         .gap(10.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
@@ -188,7 +190,7 @@ fn role(s: &State, t: &'static Tokens) -> El {
 }
 
 /// One named control of a card.
-fn line(t: &Tokens, key: &str, title: &str, control: El) -> El {
+pub(super) fn line(t: &Tokens, key: &str, title: &str, control: El) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -207,16 +209,16 @@ fn line(t: &Tokens, key: &str, title: &str, control: El) -> El {
         .child(control)
 }
 
-/// The apps, and under them who they may ask.
+/// The apps, and under them who they may ask and where they work.
 fn can_use(s: &State, t: &'static Tokens, locked: bool) -> El {
     let asks = code_hire_brain::can_ask(s, t, false)
         .map(|control| ui::settings::card(t, "code-hire-can-ask-card", vec![line(t, "code-hire-can-ask", "Can ask", control)]));
-    col().w_full().gap(8.0).child(super::hire::apps(s, t, false, locked)).children(asks)
+    col().w_full().gap(8.0).child(super::hire::apps(s, t, false, locked)).children(asks).children(super::hire_works::card(s, t))
 }
 
 fn brain(s: &State, t: &'static Tokens) -> El {
     let wide = |e: El| col().w(264.0).shrink().min_w(0.0).child(e);
-    let mut rows = vec![line(t, "code-hire-runs", "Runs on", wide(editor::runs_on(s, t, false)))];
+    let mut rows = vec![line(t, "code-hire-runs", "Thinks with", wide(editor::runs_on(s, t, false)))];
     rows.extend(editor::model_control(s, t, false).map(|control| line(t, "code-hire-model", "Model", wide(control))));
     rows.extend(code_hire_brain::thinking(s, t, false).map(|control| line(t, "code-hire-thinking", "Thinking", control)));
     rows.extend(code_hire_brain::acting(s, t, false).map(|control| line(t, "code-hire-asks", "Before acting", control)));

@@ -195,8 +195,8 @@ fn is_shell_or_pwa_path(path: &str) -> bool {
 /// `/manifest.webmanifest`, `/favicon.ico`, `/icons/*`) — and on ANY
 /// `text/html` response, which covers the `ServeDir` SPA fallback serving
 /// `index.html` for client routes (`/some/client/route`) whose request path
-/// does not match the shell list. No API route produces `text/html`, so
-/// response-type matching cannot touch API policies. Layered onto the web
+/// does not match the shell list. The other pages here, the previews of an
+/// HTML file, say `no-store`, and that stays. Layered onto the web
 /// router in [`super::router::router`] + [`super::router::router_with_static`]
 /// so the dev `ServeDir` path matches the embedded release path's policy —
 /// idempotent there (the embedded path already sets the same value).
@@ -210,7 +210,11 @@ pub async fn shell_no_cache_headers(request: Request, next: Next) -> Response {
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with("text/html"));
-    if is_shell || is_html {
+    let is_kept_nowhere = response
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .is_some_and(|v| v == "no-store");
+    if is_shell || (is_html && !is_kept_nowhere) {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-cache, must-revalidate"),

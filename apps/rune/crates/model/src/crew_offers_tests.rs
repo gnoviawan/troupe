@@ -100,3 +100,18 @@ fn what_was_done_alone_is_read_leniently_and_tools_that_read_the_same_are_one() 
     assert_eq!((read[0].key().as_str(), read[1].last_at), ("r", 8));
     assert!(done_alone(&json!({})).is_none());
 }
+
+#[test]
+fn a_rule_of_one_folder_or_one_app_is_not_for_files_everywhere() {
+    let anywhere = |change: fn(&mut serde_json::Value)| {
+        let mut rule = json!({"id": "r", "memberId": "leo", "label": "Edit", "enabled": true, "match": {"toolName": "Edit"}});
+        change(&mut rule);
+        rules(&json!({ "rules": [rule] })).expect("rules").remove(0).changes_files_anywhere()
+    };
+    assert!(anywhere(|_| {}));
+    assert!(anywhere(|rule| rule["match"]["toolName"] = json!("Write")));
+    assert!(!anywhere(|rule| rule["match"]["toolName"] = json!("Read")));
+    assert!(!anywhere(|rule| rule["match"]["mcpServer"] = json!("shop")));
+    assert!(!anywhere(|rule| rule["offered"] = json!(true)), "only the folder of its chat");
+    assert!(!anywhere(|rule| rule["enabled"] = json!(false)));
+}

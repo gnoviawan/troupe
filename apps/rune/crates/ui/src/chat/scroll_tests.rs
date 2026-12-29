@@ -568,3 +568,28 @@ fn the_count_caps_at_99_plus() {
     assert_eq!(super::latest::label(0), "Scroll to latest");
     assert_eq!(super::latest::label(3), "Scroll to latest (3 new)");
 }
+
+/// How much a fade at the talk's edge covers, in percent, from its top row down: at its left end,
+/// in the middle and at its right end.
+fn covers(rt: &mut Runtime<S>, fade: &str) -> [Vec<u32>; 3] {
+    let pixels = rt.capture_subtree_pixels(fade).expect("the fade paints");
+    let (w, h) = pixels.size();
+    let rgba = pixels.rgba();
+    let alpha = |x: u32, y: u32| u32::from(rgba[((y * w + x) * 4 + 3) as usize]) * 100 / 255;
+    [1, w / 2, w - 2].map(|x| (0..h).map(|y| alpha(x, y)).collect())
+}
+
+/// The words go under the edge of the talk by and by, over its whole width.
+#[test]
+fn a_talk_fades_out_towards_its_edges_and_the_same_from_left_to_right() {
+    let mut rt = chat(30);
+    for (fade, edge, open) in [("chat-fade-top", 0, 23), ("chat-fade-bottom", 23, 0)] {
+        let [left, middle, right] = covers(&mut rt, fade);
+        assert_eq!(middle.len(), 24, "{fade}");
+        assert!(middle[edge] > 90, "{fade} hides what goes out of the talk: {middle:?}");
+        assert!(middle[open] < 10, "{fade} ends without a line through the words: {middle:?}");
+        for side in [left, right] {
+            assert!(side.iter().zip(&middle).all(|(a, b)| a.abs_diff(*b) <= 2), "{fade} is level: {side:?} and {middle:?}");
+        }
+    }
+}

@@ -50,6 +50,7 @@ impl State {
         self.forget_memory_undos();
         self.forget_known_undos();
         self.forget_skill_undos();
+        self.forget_folders();
         self.forget_replaced();
         self.forget_group_not_sent(|_| true);
         self.crew.host = None;
@@ -108,6 +109,7 @@ impl State {
             || ui.phone.asked().is_some()
             || ui.offers.unanswered()
             || ui.skill_work.waits()
+            || ui.folders.unanswered()
     }
 
     /// The computer opened as `was` told its id. It is the same one, so what was typed stays.

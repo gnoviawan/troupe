@@ -285,6 +285,220 @@ export type ConnectLinkStatus = {
 }
 
 /**
+ * One of the folders a member was given to work in: an entry of `folders` of a
+ * member in the Crew view, in the order they were added.
+ */
+export type CrewFolder = {
+  /** Epoch ms. */
+  addedAt: number
+  id: string
+  /**
+   * It is not there right now, or cannot be opened. It stays the member's,
+   * and the field goes by itself once the folder is there again.
+   */
+  missing?: boolean
+  /** What to call it on a screen, in one line. */
+  name: string
+  /** Where it really is: absolute, and past every link that led there. */
+  path: string
+}
+
+/** Payload of `crew_folder_add`. */
+export type CrewFolderAddPayload = {
+  /**
+   * The `id` of a folder of the member whose place this one takes, for one
+   * that is no longer where it was. It also works with five of them.
+   */
+  insteadOf?: string
+  memberId: string
+  /** The folder the person picked: absolute, on the host's computer. */
+  path: string
+}
+
+/**
+ * Payload of `crew_folder_remove`: a folder is no longer the member's, or it
+ * is again. Nothing on the disk is touched.
+ */
+export type CrewFolderRemovePayload = {
+  folderId: string
+  memberId: string
+  /**
+   * Puts a folder back that was taken away: the same id and date, at the
+   * place it had. The host knows them until it ends.
+   */
+  undone?: boolean
+}
+
+/** The reply to `crew_folder_add` and `crew_folder_remove`. */
+export type CrewFolders = {
+  /**
+   * The one that was added or put back. A folder the member had already
+   * keeps its id.
+   */
+  folderId?: string
+  /** All folders of the member, as they are now. */
+  folders: Array<CrewFolder>
+  memberId: string
+}
+
+/**
+ * The `made` scope of the `crew` watch. As a state: the newest rows, the
+ * oldest of them first, and the turns that were looked at last. As a delta:
+ * only what is new or changed. The rows of a turn come with its `looked` in one
+ * delta, unless the look took too long.
+ */
+export type CrewMade = {
+  files: Array<CrewMadeFile>
+  looked: Array<CrewMadeLooked>
+  /** The ids of rows that went with their group. Only in a delta. */
+  removed?: Array<string>
+}
+
+/**
+ * One row under an answer: an entry of `files` in the `made` scope of the
+ * `crew` watch.
+ */
+export type CrewMadeFile = {
+  /**
+   * The member whose later answer changed it, with `changed`. Absent when
+   * nobody knows who did.
+   */
+  changedBy?: string
+  /** How many files a `folder` or a `list` stands for. */
+  count?: number
+  /**
+   * It was there before the turn, which changed it. When the host cannot
+   * tell, this is `false` and the client says neither.
+   */
+  edited: boolean
+  /** It is not in the member's own folder. */
+  elsewhere: boolean
+  /** `false` when it is called something that it is not. */
+  fits: boolean
+  /** The chat and the turn whose answer it stands under, and when that was. */
+  from: CrewNoteFrom
+  id: string
+  kind: CrewMadeKind
+  /**
+   * Stands for the very bytes that are there now, as the host last saw them.
+   * `GET /fs/made-file` hands out nothing else. After a `changed` it is that
+   * of the new file.
+   */
+  mark: string
+  memberId: string
+  /** What it is called now. Empty for a `list`. */
+  name: string
+  /**
+   * The group it was made for, while that keeps to itself: the row is shown
+   * only there. Absent for one that may be shown everywhere.
+   */
+  onlyIn?: Array<string>
+  /**
+   * Where it is on the computer, to show it in the file manager there. No
+   * request takes a path back. Absent for a `list`.
+   */
+  path?: string
+  /**
+   * Higher for each later change of any row. Of two with one `id` the higher
+   * one counts.
+   */
+  rev: number
+  /**
+   * In bytes, of what `mark` stands for. Of a `folder` and a `list` all its
+   * files, as the answer left them.
+   */
+  size: number
+  state: CrewMadeState
+  /** What it was called in the answer, when it has another name now. */
+  wasName?: string
+}
+
+/** One file of a `folder` or a `list`. */
+export type CrewMadeItem = {
+  fits: boolean
+  /** What `GET /fs/made-file` takes as `item`. */
+  item: number
+  kind: CrewMadeKind
+  mark: string
+  name: string
+  /** Where it is on the computer, as in [`CrewMadeFile`]. */
+  path: string
+  size: number
+  state: CrewMadeState
+}
+
+/**
+ * What `GET /fs/made-file` answers for a `folder` or a `list` without `item`:
+ * its files as they are at this moment, the first 100.
+ */
+export type CrewMadeItems = {
+  /** All of them, also those that are not in `items`. */
+  count: number
+  items: Array<CrewMadeItem>
+}
+
+/**
+ * What a file is, by its bytes and not only by its name. `folder` is one row
+ * for many files in one folder, `list` one for those that got no row of their
+ * own ("8 more"). `drawing` is SVG, which a client never draws, and `program`
+ * is never opened. A client shows a word it does not know as `other`.
+ */
+export type CrewMadeKind =
+  | 'pdf'
+  | 'picture'
+  | 'drawing'
+  | 'table'
+  | 'document'
+  | 'slides'
+  | 'text'
+  | 'page'
+  | 'video'
+  | 'sound'
+  | 'packed'
+  | 'program'
+  | 'folder'
+  | 'list'
+  | 'other'
+
+export const CrewMadeKindValues = [
+  'pdf',
+  'picture',
+  'drawing',
+  'table',
+  'document',
+  'slides',
+  'text',
+  'page',
+  'video',
+  'sound',
+  'packed',
+  'program',
+  'folder',
+  'list',
+  'other'
+] as const
+
+/**
+ * The host looked at what a turn made. It comes once for each turn of a
+ * member, also when nothing was made or the look failed.
+ */
+export type CrewMadeLooked = {
+  chatId: string
+  /** Absent for a turn without an id. */
+  turnId?: string
+}
+
+/**
+ * How the file fares since the answer. `here`: it is what the answer made.
+ * `changed`: something else is there by now. `gone`: it is no longer there.
+ * `away`: the computer cannot reach it now, such as on a disk that was taken
+ * out; it may come back.
+ */
+export type CrewMadeState = 'here' | 'changed' | 'gone' | 'away'
+
+export const CrewMadeStateValues = ['here', 'changed', 'gone', 'away'] as const
+
+/**
  * One chat of a member on the crew: an entry of a member's `chats` in the
  * Crew view. Only this list names a chat that is not the personal one; no
  * chat list does. Older hosts send no `chats`.
@@ -2864,6 +3078,8 @@ export type WsRequestType =
   | 'crew_skill_delete'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
+  | 'crew_folder_add'
+  | 'crew_folder_remove'
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_group_messages'
@@ -3089,6 +3305,8 @@ export const WsRequestTypeValues = [
   'crew_skill_delete',
   'crew_member_upsert',
   'crew_member_let_go',
+  'crew_folder_add',
+  'crew_folder_remove',
   'crew_group_upsert',
   'crew_group_delete',
   'crew_group_messages',

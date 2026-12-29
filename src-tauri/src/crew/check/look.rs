@@ -10,10 +10,11 @@ use serde_json::Value;
 
 use super::known::Known;
 use super::{
-    again, amounts, parts, says, Address, AddressKind, Again, Almost, FindingAbout, FindingKind,
-    Found, Heard, Likeness, Link, Parts, Strange, Taught, MAX_FINDINGS,
+    again, amounts, parts, says, Address, AddressKind, Again, Almost, Around, FindingAbout,
+    FindingKind, Found, Heard, Likeness, Link, Parts, Strange, Taught, MAX_FINDINGS,
 };
-use crate::crew::requests::ApprovalRequest;
+use crate::crew::draft::DraftText;
+use crate::crew::requests::{ApprovalRequest, Files};
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewStore};
 use crate::telemetry::crash;
@@ -40,7 +41,11 @@ impl CrewStore {
         let began = Instant::now();
         let chat = &request.session_id;
         let tool_name = request.tool_name.as_deref();
-        let look = || find(&self.known, chat, &member.name, tool_name, arguments);
+        let look = || {
+            let words = DraftText::for_call(request.kind.as_deref(), tool_name, arguments);
+            let words = words.as_ref().map(DraftText::as_str);
+            find(&self.known, chat, &member.name, tool_name, arguments, words)
+        };
         let found = match crash::quietly(look) {
             Ok(Some(found)) => found,
             Ok(None) => return Found::default(),
@@ -66,6 +71,7 @@ impl CrewStore {
     /// known what was in it, a no teaches nothing.
     pub fn answered(&self, id: &str, option: Option<String>) -> Result<(), CrewError> {
         let taught = self.requests.taught_by(id, option.as_deref());
+        self.requests.note_given(id, option.as_deref());
         let saved = self.requests.answer(id, option, None, None);
         if let Some((chat, taught)) = taught {
             self.let_through(&chat, &taught);
@@ -84,21 +90,20 @@ impl CrewStore {
     /// screen. No address and no amount.
     pub fn look_first(&self, id: &str) -> Option<String> {
         let read = |request: &ApprovalRequest| {
-            let first = request.found.findings.first()?;
-            let (kind, about) = (first.kind, first.about);
+            let first = request.found.findings.first();
+            let check = first.map(|first| says::to_check(first.kind, first.about));
             Some((
-                kind,
-                about,
+                check.or_else(|| request.found.files.to_check())?,
                 request.member_id.clone()?,
                 request.always_asks.clone(),
             ))
         };
-        let (kind, about, member, guard) = self.requests.read_waiting(id, read).flatten()?;
+        let (check, member, guard) = self.requests.read_waiting(id, read).flatten()?;
         let crew = self.state();
         let who = crew
             .member(&member)
             .map_or("A teammate", |member| member.name.as_str());
-        Some(says::look_first(who, guard.as_deref(), kind, about))
+        Some(says::look_first(who, guard.as_deref(), check))
     }
 }
 
@@ -109,8 +114,10 @@ fn find(
     who: &str,
     tool_name: Option<&str>,
     arguments: &Value,
+    words: Option<&str>,
 ) -> Option<Found> {
     let parts = parts::of(tool_name, arguments)?;
+    let around = Around::of(&parts, arguments, words);
     let strange = strange_in(&parts, known, chat);
     known.asks_for(chat, &parts.to);
     let sources = strange.iter().filter_map(|one| match one {
@@ -150,6 +157,9 @@ fn find(
         taught: Arc::new(Taught { addresses, sources }),
         again,
         looked_again: has_looked.then(|| says::looked_again(who, strange.len())),
+        files: Files::default(),
+        around: Some(around),
+        before: None,
     })
 }
 

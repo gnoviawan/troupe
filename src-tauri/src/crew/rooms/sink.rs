@@ -892,11 +892,13 @@ impl EventSink for RoomsSink {
         };
         crate::crew::told::hears(chat, event);
         crate::crew::remembered::hears(chat, event, || self.newest_turn(chat));
+        crate::crew::made::hears(chat, event, || self.newest_turn(chat));
         self.opened.hears(chat, event, || {
             let engine = self.engine();
             engine.is_some_and(|engine| engine.is_member_chat(chat))
         });
         if let Some(engine) = self.engine() {
+            crate::crew::requests::look_after(engine.crew(), chat, event);
             let known = &engine.crew().known;
             if known.hears(chat, event, || engine.is_member_chat(chat)) {
                 hear_beside(engine);

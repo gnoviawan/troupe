@@ -44,6 +44,7 @@ use agent_client_protocol::schema::v1::{
 };
 
 use super::app_call;
+use crate::path_validation::is_on_this_computer;
 
 /// Claude's tool that starts a sub-agent.
 pub(crate) const SUBAGENT_TOOL: &str = "Agent";
@@ -537,7 +538,8 @@ fn paths_permitted(root: Option<&Path>, paths: &[&Path]) -> bool {
 }
 
 fn path_permitted(root: &Path, path: &Path) -> bool {
-    if !path.is_absolute() {
+    // The disk is asked before anybody answers, so not about another computer.
+    if !path.is_absolute() || !is_on_this_computer(path, [root]) {
         return false;
     }
     let Some(resolved) = resolve(root, path) else {
@@ -552,7 +554,7 @@ fn path_permitted(root: &Path, path: &Path) -> bool {
 /// Whether `path` is one of [`PROTECTED_FILES`], an env file or in one of
 /// [`PROTECTED_DIRS`]. Give a path in the root without the root, which may be
 /// in such a folder itself.
-fn is_protected(path: &Path) -> bool {
+pub(crate) fn is_protected(path: &Path) -> bool {
     path.components().any(|component| {
         let Component::Normal(name) = component else {
             return false;

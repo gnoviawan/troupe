@@ -25,6 +25,7 @@ use super::store::{self, About, Happened, Happening, MessengerStore, Outbound, P
 use super::text::Answer;
 use super::{installed, now, words, MessageRef};
 use crate::crew::from_phone::is_from_phone;
+use crate::crew::made::TurnsOf;
 use crate::crew::rooms::works::Work;
 use crate::crew::rooms::{self, began_on_phone, chat_turn_of, Limit, RoomsEngine};
 use crate::crew::routine_chat::is_routine_turn;
@@ -37,6 +38,10 @@ const LATE_AFTER_MS: i64 = 10 * 60 * 1000;
 /// newer by then or is about to, a talk is over by then too (`routing`), and in
 /// Troupe they still stand as unread.
 const TOO_OLD_AFTER_MS: i64 = 12 * 60 * 60 * 1000;
+/// News that wait for nothing else wait so long until it is known what was made,
+/// as an answer does.
+const WAITS_FOR_FILES_MS: i64 = 2_000;
+const LOOKS_FOR_FILES_MS: i64 = 200;
 
 struct Hears;
 
@@ -211,8 +216,25 @@ pub(super) async fn look(
         return Ok(Look::Not(Why::Gone));
     };
     let whom = Whom::of(&to, &crew);
+    let said_in = turns_of(rooms, happened);
+    let files = &rooms.crew_store().made;
+    let is_new = (0..WAITS_FOR_FILES_MS).contains(&(at - happened.at));
+    if is_new && files.is_looked_for(&said_in) {
+        return Ok(Look::Waits(at + LOOKS_FOR_FILES_MS));
+    }
+    let made = files.under(&said_in).sentence(&whom.name);
     let told = match &happened.what {
-        Happening::Routine { turn, root } => routine(rooms, happened, turn, root, &whom, at).await,
+        Happening::Routine { turn, root } => {
+            routine(
+                rooms,
+                happened,
+                (turn.as_str(), root.as_str()),
+                &whom,
+                made,
+                at,
+            )
+            .await
+        }
         Happening::Job { id, rev } => {
             let Some(job) = rooms.job(id) else {
                 return Ok(Look::Not(Why::Gone));
@@ -222,7 +244,7 @@ pub(super) async fn look(
             if job.is_running() || job.is_stopped() || is_newer {
                 return Ok(Look::Not(Why::Newer));
             }
-            let mut told = of_job(rooms, &job, &whom, at).await;
+            let mut told = of_job(rooms, &job, &whom, made, at).await;
             if happened.is_from_there {
                 let asked = store.asked_in(&job.turn_id)?;
                 told.answers = asked.and_then(|(_, message)| message);
@@ -250,8 +272,26 @@ pub(super) async fn look(
         text: Some(&text),
         read: None,
         home,
+        made: files,
+        said_in,
     };
     Ok(Look::Goes(answer.says(&crew)))
+}
+
+/// The turns whose files go with news of `happened`.
+fn turns_of(rooms: &RoomsEngine, happened: &Happened) -> TurnsOf {
+    match &happened.what {
+        Happening::Routine { turn, .. } => TurnsOf::one(&happened.chat, turn),
+        Happening::Job { id, .. } => rooms.job(id).map_or_else(TurnsOf::default, |job| {
+            // What the person wrote there was answered there, with its files.
+            let first = (!happened.is_from_there).then_some(job.turn_id);
+            let rounds = job.round_turns.into_iter().chain(job.ended_turn);
+            TurnsOf {
+                chat: job.chat_id,
+                turns: first.into_iter().chain(rounds).collect(),
+            }
+        }),
+    }
 }
 
 /// Who tells it.
@@ -291,13 +331,14 @@ impl Told {
     }
 }
 
-/// What the routine `root` brought in `turn`, under its name.
+/// What the routine `root` brought in `turn`, under its name. `made` says it for
+/// an answer without words.
 async fn routine(
     rooms: &RoomsEngine,
     happened: &Happened,
-    turn: &str,
-    root: &str,
+    (turn, root): (&str, &str),
     whom: &Whom<'_>,
+    made: Option<String>,
     at: i64,
 ) -> Result<Told, Why> {
     let Some(ran) = rooms.routine_said(&happened.chat, turn, root).await else {
@@ -314,6 +355,7 @@ async fn routine(
             Limit::No => words::did_not_work(who),
         }),
         (Some(_), false) => None,
+        (None, false) if made.is_some() => made,
         // It went on behind its answer, and that was told.
         (None, false) if turn != root => return Err(Why::NothingToSay),
         (None, false) => Some(words::said_nothing(who)),
@@ -322,8 +364,15 @@ async fn routine(
     Ok(Told::of(parts.into_iter().flatten()))
 }
 
-/// How `job` stands, with the words of its card, and what was said last.
-async fn of_job(rooms: &RoomsEngine, job: &Work, whom: &Whom<'_>, at: i64) -> Told {
+/// How `job` stands, with the words of its card, and what was said last, or what
+/// was `made` when nothing was said.
+async fn of_job(
+    rooms: &RoomsEngine,
+    job: &Work,
+    whom: &Whom<'_>,
+    made: Option<String>,
+    at: i64,
+) -> Told {
     let about = work_words::About {
         name: &whom.name,
         ai: None,
@@ -339,6 +388,11 @@ async fn of_job(rooms: &RoomsEngine, job: &Work, whom: &Whom<'_>, at: i64) -> To
     let card = work_words::words(&job.card(), &about, reader);
     let ended = job.ended_turn.as_deref().unwrap_or_else(|| job.last_turn());
     let said = rooms.said_in_job(&job.chat_id, ended).await;
-    let parts = [Some(job.goal.clone()), Some(card.line), card.more, said];
+    let parts = [
+        Some(job.goal.clone()),
+        Some(card.line),
+        card.more,
+        said.or(made),
+    ];
     Told::of(parts.into_iter().flatten())
 }

@@ -25,8 +25,6 @@ const NOTIFY: &str = "crew-about-notify-menu";
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let name = &m.name;
-    let own = format!("{name}'s own folder");
-    let folders = if shared(m).is_empty() { format!("{own}.") } else { format!("{own}, plus folders you share.") };
     vec![
         part(
             t,
@@ -37,15 +35,8 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             &format!("Sent with every message, so {name} never forgets the job."),
             vec![role_editor(s, t, m, phone)],
         ),
-        part(
-            t,
-            phone,
-            "crew-about-where",
-            &format!("Where {name} works"),
-            "",
-            &folders,
-            vec![works_card(s, t, m, phone)],
-        ),
+        // Built in this place: the part that is built first is the one without a line over it.
+        if s.crew.takes_folders { super::where_::section(s, t, m, phone, layer) } else { older_where(s, t, m, phone) },
         part(
             t,
             phone,
@@ -217,21 +208,40 @@ fn place(t: &'static Tokens, p: Place, phone: bool) -> El {
 }
 
 /// The projects whose folders were shared with the member.
-fn shared(m: &CrewMemberView) -> Vec<String> {
+pub(super) fn shared(m: &CrewMemberView) -> Vec<String> {
     let mut ids = crew::member_string_list(m, "worksIn");
     ids.retain(|id| id != "__unassigned__");
     ids
 }
 
-fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
-    let native = folder_actions_offered(s);
-    let open = |key: String, path: String| {
-        button(t, key, "Open", phone, false, move |s| crate::explorer_host::reveal(s, &path))
-    };
+/// The part on a computer that takes no folders for a teammate.
+fn older_where(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
+    let own = format!("{}'s own folder", m.name);
+    let folders = if shared(m).is_empty() { format!("{own}.") } else { format!("{own}, plus folders you share.") };
+    part(t, phone, "crew-about-where", &format!("Where {} works", m.name), "", &folders, vec![works_card(s, t, m, phone)])
+}
+
+/// The way to a folder that this window can show.
+fn reveals(t: &'static Tokens, key: String, path: String, phone: bool) -> El {
+    button(t, key, "Open", phone, false, move |s| crate::explorer_host::reveal(s, &path))
+}
+
+/// "Open" of a project that has a folder at `path`.
+pub(super) fn project_open(s: &State, t: &'static Tokens, project: &str, path: String, phone: bool) -> El {
+    let key = format!("crew-about-open-{project}");
+    if folder_actions_offered(s) {
+        return reveals(t, key, path, phone);
+    }
+    let id = project.to_owned();
+    button(t, key, "Open", phone, false, move |s| super::open_project_in_code(s, &id))
+}
+
+/// The teammate's own folder.
+pub(super) fn home_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let home = member_home_path(s, m);
     let inside = home.as_deref().and_then(|home| s.crew_ui.folder.of(home));
     let key = "crew-about-open-home";
-    let mut rows = vec![place(
+    place(
         t,
         Place {
             key: "crew-about-work-home".into(),
@@ -239,15 +249,19 @@ fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) ->
             name: format!("{}'s folder", m.name),
             detail: inside.map(|entries| about_folder::summary(entries, crate::ids::now_ms())).unwrap_or_default(),
             path: home.clone(),
-            open: if native {
-                home.map(|path| open(key.to_owned(), path))
+            open: if folder_actions_offered(s) {
+                home.map(|path| reveals(t, key.to_owned(), path, phone))
             } else {
                 // Nothing here can show a folder of that computer, but Troupe can list it.
                 Some(button(t, key, "Open", phone, false, |s| s.select_about_tab(AboutTab::Memory)))
             },
         },
         phone,
-    )];
+    )
+}
+
+fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
+    let mut rows = vec![home_row(s, t, m, phone)];
     for project_id in shared(m) {
         let project = s.session.projects.store.projects.iter().find(|p| p.id == project_id);
         let path = project.and_then(|p| p.path.as_deref()).map(model::workspace::canonical_path);
@@ -257,14 +271,7 @@ fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) ->
             (None, Some(_)) => "This project has no folder here".to_owned(),
             (None, None) => "Not on your computer".to_owned(),
         };
-        let key = format!("crew-about-open-{project_id}");
-        let open = path.clone().map(|path| {
-            if native {
-                return open(key.clone(), path);
-            }
-            let id = project_id.clone();
-            button(t, key.clone(), "Open", phone, false, move |s| super::open_project_in_code(s, &id))
-        });
+        let open = path.clone().map(|path| project_open(s, t, &project_id, path, phone));
         rows.push(place(
             t,
             Place {
@@ -301,7 +308,10 @@ fn tell_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
         choices(s, t, NOTIFY, anchor, "Notifications", &labels, Some(chosen), layer, pick);
         let open = s.overlays.is_open(NOTIFY);
         let control = picker(t, anchor, "Notifications", labels[chosen], open, locked, true, |s| s.overlays.open(NOTIFY));
-        shell("crew-about-notify", true).child(title(t, "Notifications", true).grow(1.0)).child(control)
+        // "Only when Mia needs me" goes under the word when both have no room on one line.
+        // The word keeps its width and takes no more, or the row sees that they fit when they don't.
+        let word = title(t, "Notifications", true).shrink_by(0.0);
+        shell("crew-about-notify", true).flex_wrap().justify_between().child(word).child(control)
     } else {
         let options: Vec<(&str, Option<usize>)> = labels.iter().map(|l| (*l, None)).collect();
         let control = settings::segmented(t, "crew-about-notify-segmented", "Notifications", &options, chosen, false, move |n, e| {

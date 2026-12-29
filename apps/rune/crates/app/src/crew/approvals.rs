@@ -11,7 +11,7 @@ use model::acp::approvals::PendingPermission;
 use model::crew_request_words::room_words;
 use model::crew_requests::{
     APPROVE_NOT_ALLOWED, Act, ApprovalRequest, FOLLOW_UP_NOT_DELIVERED, Heard, Support,
-    not_delivered_copy, unknown_command,
+    file_was_another, not_delivered_copy, unknown_command,
 };
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
@@ -69,6 +69,10 @@ pub struct CardUi {
     pub check_command: Option<(String, String)>,
     /// How wide the lines about what looks wrong are, by the list their card stands in.
     pub checks_width: BTreeMap<String, f32>,
+    /// How wide the words of a draft are that has an earlier one, by its request, as drawn last.
+    pub text_width: BTreeMap<String, f32>,
+    /// The files that go along, on the cards.
+    pub pictures: super::approval_picture::PicturesUi,
     /// Requests that resolved while this client watched, newest last.
     pub results: Vec<Shown>,
     /// This link asked what the host supports: after its first ledger frame, or when
@@ -82,6 +86,7 @@ impl CardUi {
     pub(crate) fn relink(&mut self) {
         self.busy.clear();
         self.sent.clear();
+        self.pictures.pages.relink();
         self.probed = false;
     }
 
@@ -101,7 +106,8 @@ pub struct Sent {
 }
 
 /// An answered request's one-line result, on Today for [`RESULT_SECS`] and in its chat until
-/// the conversation moves on. A failure stays on Today until it is dismissed.
+/// the conversation moves on. A failure stays on Today until it is dismissed, and so does a file
+/// that was changed after the yes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub id: String,
@@ -126,6 +132,15 @@ pub(crate) enum ApprovalCall {
     Rule(String),
     Edit(String),
     Check(String),
+}
+
+/// `payload` with the ids of the files that an answer is for. An older host has none and is told of
+/// none: it refuses a field that it does not know.
+pub(crate) fn with_files(mut payload: Value, files: Option<Vec<String>>) -> Value {
+    if let Some(files) = files {
+        payload["seenFiles"] = json!(files);
+    }
+    payload
 }
 
 impl State {
@@ -167,8 +182,10 @@ impl State {
         self.crew_today_pin();
         let waiting = self.crew_waiting_ids();
         let typed = self.crew_typed();
+        let files = self.crew_files_known();
         match self.crew_ui.approvals.apply(value) {
             Ok(resolved) => {
+                self.crew_files_changed(&files);
                 self.crew_notify_new_requests(waiting);
                 let pending = self.crew_ui.approvals.pending_count();
                 log::debug!("[crew.approvals] ledger: {pending} pending, {} resolved", resolved.len());
@@ -187,6 +204,7 @@ impl State {
                 ui.edits.retain(|id, _| waits(id));
                 ui.preview_open.retain(waits);
                 ui.checks_open.retain(waits);
+                ui.text_width.retain(|id, _| waits(id));
                 if ui.expanded.as_ref().is_some_and(|id| !waits(id)) {
                     ui.expanded = None;
                 }
@@ -277,12 +295,14 @@ impl State {
         results.retain(|x| self.crew_ui.approvals.get(&x.id).is_some_and(|r| !r.is_pending()));
         for x in &mut results {
             let Some(r) = self.crew_ui.approvals.get(&x.id) else { continue };
-            let failed = self.crew_ui.approvals.failure(r, "").is_some();
+            let changed = r.changed_after_yes.is_some();
+            let failed = changed || self.crew_ui.approvals.failure(r, "").is_some();
             if x.failed && !failed {
                 *x = Shown { failed: false, expired: false, until: self.now + RESULT_SECS, ..x.clone() };
             }
             if !x.failed && failed {
-                log::warn!("[crew.approvals] an answered request did not reach its member");
+                let what = if changed { "has a file that was changed after the yes" } else { "did not reach its member" };
+                log::warn!("[crew.approvals] an answered request {what}");
                 *x = Shown {
                     failed: true,
                     since: crate::ids::now_ms(),
@@ -320,6 +340,8 @@ impl State {
         self.crew_today_pin();
         let mut changed = self.crew_cards_look(now, tx);
         changed |= self.crew_words_tick(now, tx);
+        changed |= self.crew_request_pages_tick(now, tx);
+        changed |= self.crew_pictures_wait_tick(now, tx);
         if self.crew_ui.approval.results.is_empty() {
             return changed;
         }
@@ -454,6 +476,7 @@ impl State {
             return;
         };
         let offer = request.offer(a.edit == Support::Yes);
+        let files = self.crew_files_answered(id);
         if act == Act::AllowAndRule && request.rule_switch(a.rules, &a.always_asks) {
             let command = match &self.crew_ui.approval.rule_command {
                 Some((rid, command)) if rid == id => command.clone(),
@@ -464,7 +487,7 @@ impl State {
             log::info!("[crew.approvals] save a rule from a request and allow it once");
             self.raw_call_with_command_id(
                 "crew_rule_from_request",
-                json!({"requestId": id}),
+                with_files(json!({"requestId": id}), files),
                 command,
                 |_| Pending::Crew(Call::Approval(ApprovalCall::Rule(id.to_owned()))),
             );
@@ -484,7 +507,7 @@ impl State {
         }
         self.command(
             WsRequestType::RespondPermission,
-            json!({"agentId": request.agent_id, "requestId": id, "optionId": option}),
+            with_files(json!({"agentId": request.agent_id, "requestId": id, "optionId": option}), files),
             Pending::Crew(Call::Approval(ApprovalCall::Respond(id.to_owned()))),
         );
     }
@@ -552,12 +575,17 @@ impl State {
     }
 
     /// An `answer` through the chat's prompt was refused: a device that may not approve
-    /// turns the cards read-only. True when the link dropped instead and the card says so.
+    /// turns the cards read-only. True when the card says what became of it: the link dropped, or a
+    /// file is another one now.
     pub(crate) fn crew_answer_refused(&mut self, request_id: &str, error: &WsError) -> bool {
         self.crew_ui.approval.busy.remove(request_id);
         self.crew_ui.approval.sent.remove(request_id);
         if error.code == CLOSED {
             return self.crew_answer_lost(request_id);
+        }
+        if file_was_another(&error.code) {
+            self.crew_yes_did_not_count(request_id);
+            return self.crew_ui.approvals.get(request_id).is_some_and(ApprovalRequest::is_pending);
         }
         if error.code == APPROVE_NOT_ALLOWED {
             log::warn!("[crew.approvals] this device may not approve");
@@ -675,6 +703,13 @@ impl State {
         }
     }
 
+    /// A file is another one than the one the yes was given for. The request still waits, and its
+    /// buttons take no press for a moment: a second one would answer what nobody looked at.
+    fn crew_yes_did_not_count(&mut self, id: &str) {
+        log::info!("[crew.approvals] a yes did not count: a file is another one now");
+        self.crew_ui.approval.stood.again(id);
+    }
+
     pub(super) fn crew_approval_failed(&mut self, id: &str, e: &WsError, fallback: &str) {
         log::warn!("[crew.approvals] refused: {}", e.code);
         self.crew_ui.approval.sent.remove(id);
@@ -684,6 +719,11 @@ impl State {
         }
         if e.code == APPROVE_NOT_ALLOWED {
             self.crew_ui.approvals.view_only = true;
+            return;
+        }
+        // The frame says it, and the buttons stay.
+        if file_was_another(&e.code) {
+            self.crew_yes_did_not_count(id);
             return;
         }
         // Someone else answered first: the card is a result line now, and it says so.

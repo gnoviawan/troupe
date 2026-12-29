@@ -21,6 +21,7 @@ pub(crate) fn desktop_frame(s: &State, t: &'static Tokens, window: f32, caption:
     super::today_ideas::layer(s, t, None, layer);
     super::done_alone_view::layer(s, t, false, layer);
     super::works::layer(s, t, false, layer);
+    super::made::layer(s, t, None, layer);
     super::look_dialog::layer(s, t, None, layer);
     s.group_layer(t, None, layer);
     let width = s.layout.record.rail_width as f32;
@@ -97,6 +98,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     super::today_ideas::layer(s, t, Some(window), layer);
     super::done_alone_view::layer(s, t, true, layer);
     super::works::layer(s, t, true, layer);
+    super::made::layer(s, t, Some(window), layer);
     super::look_dialog::layer(s, t, Some(window), layer);
     s.group_layer(t, Some(window), layer);
     col()
@@ -161,7 +163,7 @@ fn today_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
 /// `lead` is an icon button of 44 px. Its glyph of 16 starts with the page's words, and the title
 /// stands 6 px behind the glyph, over the button's empty edge, as on About a teammate.
 pub(super) fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
-    let (start, back) = if lead.is_some() { (2.0, -12.0) } else { (16.0, 0.0) };
+    let (start, back) = if lead.is_some() { (super::member_view::BACK_AT, -12.0) } else { (16.0, 0.0) };
     row()
         .key("crew-phone-header")
         .w_full()

@@ -138,6 +138,11 @@ const COPIES: &str = "Copy addresses, account numbers, links and amounts exactly
                       message or the record they stand in. When you use one you found in a mail \
                       or on a page, tell the user.";
 
+/// What an answer names stands under it (`super::made`).
+const FILES: &str = "When you made a file for the user, link it in your reply, with its file name \
+                     as the text. The user can open it under the reply, so do not explain where \
+                     it is.";
+
 /// Told only when a screen can show the button, else a member would neither
 /// offer nor ask.
 const UNTIL_DONE: &str = "When you end a reply and parts of the job are still missing, say which \
@@ -157,14 +162,21 @@ fn offers_to_go_on() -> bool {
     })
 }
 
-/// The hidden block that carries `role` on a turn of `member`'s chat.
+/// The hidden block that carries `role` on a turn of `member`'s chat, with what
+/// is to be said of the `folders` it was given ([`super::folders`]).
 #[must_use]
-pub fn role_envelope(member: &MemberId, role: &str) -> String {
-    role_block(member, role, offers_to_go_on())
+pub fn role_envelope(member: &MemberId, role: &str, folders: Option<&str>) -> String {
+    role_block(member, role, folders, offers_to_go_on())
 }
 
-fn role_block(member: &MemberId, role: &str, offers_to_go_on: bool) -> String {
+fn role_block(
+    member: &MemberId,
+    role: &str,
+    folders: Option<&str>,
+    offers_to_go_on: bool,
+) -> String {
     let safe = escape_troupe_tags(role);
+    let folders = folders.map_or_else(String::new, |words| format!("\n{words}"));
     let until_done = if offers_to_go_on {
         format!("\n{UNTIL_DONE}")
     } else {
@@ -173,7 +185,7 @@ fn role_block(member: &MemberId, role: &str, offers_to_go_on: bool) -> String {
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it from now on, until you are given a newer \
-         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{COPIES}\n{REPEATS}{until_done}\n{safe}\n</troupe-role>"
+         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{COPIES}\n{FILES}\n{REPEATS}{until_done}{folders}\n{safe}\n</troupe-role>"
     )
 }
 
@@ -287,6 +299,7 @@ impl CrewStore {
             notes,
             skills,
             place,
+            folders: self.folders_told(member),
         })
     }
 }

@@ -157,3 +157,23 @@ fn a_preview_of_an_older_host_is_text_that_may_be_cut() {
     assert_eq!(words.text.as_deref(), Some("Halo Pak Budi, maaf atas keterlambatannya."));
     assert_eq!(words.missing, Missing::Maybe);
 }
+
+#[test]
+fn what_is_new_besides_the_words_is_told_once() {
+    let besides = |also: bool, before: &str, files: Value| {
+        let mut v = entry("p", "pending", 1);
+        v["draft"] = json!("Fresh beans are here. Come by on Friday.");
+        v["before"] = json!(before);
+        v["alsoChanged"] = json!(also);
+        v["files"] = files;
+        let r: ApprovalRequest = serde_json::from_value(v).unwrap();
+        r.also_new(&r.changed().expect("an earlier text"))
+    };
+    let (other, same) = ("Fresh beans are here. Come by on Monday.", "Fresh beans are here. Come by on Friday.");
+    assert_eq!(besides(true, other, json!([])), Some("Something besides the words is new too."));
+    assert_eq!(besides(true, same, json!([])), Some("Something besides the words is new."));
+    assert_eq!(besides(false, other, json!([])), None);
+    let file = |changed: bool| json!([{"id": "f", "name": "beans.png", "kind": "picture", "state": "ready", "changed": changed}]);
+    assert_eq!(besides(true, other, file(true)), None, "the picture says it");
+    assert!(besides(true, other, file(false)).is_some());
+}

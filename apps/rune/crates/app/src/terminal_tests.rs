@@ -981,3 +981,89 @@ fn the_apps_poll_hands_focus_on_when_a_terminal_closes() {
     crate::tests::polled(&mut rt);
     assert_eq!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-1"));
 }
+
+fn last_request(s: &crate::State, wanted: troupe_protocol::terminal::WebTerminalRequestType) -> Option<u64> {
+    s.session.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { call, kind, .. } if *kind == wanted => Some(*call),
+        _ => None,
+    })
+}
+
+/// Closes the tab of `pty-1`, which the host refuses to kill. Returns the call that asks whether
+/// it still runs.
+fn refused_close(s: &mut crate::State) -> u64 {
+    use troupe_protocol::terminal::WebTerminalRequestType::{Kill, ListPreserved};
+    // Its tab came from a saved layout once, which is asked about only once.
+    s.session.terms.sessions.restore(40, "p-a", "pty-1");
+    s.session.terms.sessions.restored(40, None);
+    spawned(s, 41, "pty-1");
+    s.session.terms.names.insert("pty-1".into(), "api".into());
+    s.reap_closed_tabs();
+    let (pane, tab) = tab_of(s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert!(!s.shows_terminal("pty-1"), "it goes at once");
+    let call = last_request(s, Kill).expect("a kill");
+    let refused = client::terminal::TermError { code: "UNAUTHORIZED".into(), message: "Not authorized for terminal".into() };
+    s.terminal_output(client::terminal::Output::Reply { call, result: Err(refused) });
+    last_request(s, ListPreserved).expect("the host is asked for it")
+}
+
+#[test]
+fn a_terminal_the_host_did_not_kill_comes_back_and_one_that_is_gone_does_not() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    let running = json!({ "terminals": [{ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 40, "rows": 20, "claim": "c2" }] });
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(running.clone()) });
+    assert!(s.shows_terminal("pty-1"));
+    let toasts: Vec<_> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(toasts, ["Not authorized for terminal"]);
+    assert_eq!(s.session.terms.names.get("pty-1").map(String::as_str), Some("api"));
+    assert!(s.session.terms.layout_sync["p-a"].removed.is_empty(), "the saved layout keeps it");
+    assert!(s.session.terms.sessions.sessions.contains_key("pty-1"), "it is this client's again");
+    assert!(last_request(&s, troupe_protocol::terminal::WebTerminalRequestType::ListPreserved).is_none_or(|asked| asked == call), "with what the answer said");
+    s.reap_closed_tabs();
+    assert!(last_request(&s, troupe_protocol::terminal::WebTerminalRequestType::ListPreserved).is_none_or(|asked| asked == call), "nothing more is asked");
+    let (pane, tab) = tab_of(&s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert_eq!(s.session.terms.closing.len(), 1, "and can be closed again");
+
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(json!({ "terminals": [] })) });
+    assert!(!s.shows_terminal("pty-1"));
+    assert!(s.toasts.visible().is_empty() && s.session.terms.closing.is_empty());
+
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    let lost = client::terminal::TermError { code: "NETWORK_ERROR".into(), message: "closed".into() };
+    s.terminal_output(client::terminal::Output::Reply { call, result: Err(lost) });
+    assert!(!s.shows_terminal("pty-1"), "a tab could end up with a new shell");
+    assert_eq!(s.toasts.visible()[0].title, "Not authorized for terminal", "it may run on");
+}
+
+#[test]
+fn closing_a_terminal_that_ended_by_itself_asks_nothing_more() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.sessions.exited("pty-1", Some(0));
+    s.reap_closed_tabs();
+    let (pane, tab) = tab_of(&s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert!(s.session.terms.closing.is_empty());
+}
+
+#[test]
+fn a_pane_too_small_for_a_terminal_leaves_its_size_alone() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    let mut tx = rune::Tx::default();
+    for (width, height) in [(600.0, 39.0), (39.0, 600.0), (0.0, 0.0)] {
+        s.terminal_measured("pty-1", width, height, &mut tx);
+    }
+    assert!(resize_payloads(&s).is_empty(), "a program would redraw for one row");
+    s.terminal_measured("pty-1", 600.0, 40.0, &mut tx);
+    assert_eq!(resize_payloads(&s).len(), 1);
+}

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Downloads the fonts the wasm gallery loads after its first frame (a CJK face and an emoji
 // face: Rune's web target has no system fonts, so those glyphs draw as boxes without them)
-// into a web build's folder, checking each file's SHA-256 against the pin below. Exits 1 on
-// a failed download or a hash that does not match.
+// into a web build's folder, checking each file's SHA-256 against the pin below. A server that is
+// busy (429, 5xx) or a lost line gets asked again. Exits 1 on a failed download or a hash that
+// does not match.
 //   node scripts/rune/fetch-web-fonts.mjs --out apps/rune/target/web-gallery/fonts
 
 import { createHash } from 'node:crypto'
@@ -26,9 +27,27 @@ export const WEB_FONTS = [
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
+const pause = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000))
+
+// The answer to `url`. After a lost line, a 429 or a 5xx it waits and asks again, once for each
+// of `waits` (seconds).
+async function ask(url, get, waits) {
+  for (const wait of waits) {
+    try {
+      const res = await get(url)
+      if (res.status !== 429 && res.status < 500) return res
+      console.log(`fetch-web-fonts: HTTP ${res.status}, again in ${wait} s`)
+    } catch (error) {
+      console.log(`fetch-web-fonts: ${error.message}, again in ${wait} s`)
+    }
+    await pause(wait)
+  }
+  return get(url)
+}
+
 // Writes every font into `out`, reusing a file already there when its hash matches. Returns
 // the names that failed.
-export async function fetchFonts(out, fonts = WEB_FONTS, get = fetch) {
+export async function fetchFonts(out, fonts = WEB_FONTS, get = fetch, waits = [5, 20, 60]) {
   mkdirSync(out, { recursive: true })
   const failed = []
   for (const font of fonts) {
@@ -38,7 +57,7 @@ export async function fetchFonts(out, fonts = WEB_FONTS, get = fetch) {
       continue
     }
     try {
-      const res = await get(font.url)
+      const res = await ask(font.url, get, waits)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const bytes = Buffer.from(await res.arrayBuffer())
       const got = sha256(bytes)

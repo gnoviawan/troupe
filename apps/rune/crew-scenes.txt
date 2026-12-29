@@ -2,15 +2,20 @@
 # Without sizes a scene is drawn at 1440x900 and 390x844. Sizes after the name replace both.
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-crew-about
+code-crew-about-folders 1440x900 390x1400 320x1600
 code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
 code-crew-about-skills
 code-crew-activity
+code-crew-activity-narrow 1024x768
+code-crew-activity-told
 code-crew-apart
 code-crew-apart-open
 code-crew-approval
+code-crew-approval-marks
 code-crew-approval-own-answers
 code-crew-box-skills
+code-crew-chat-apps 1440x900 1024x768
 code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-learned
@@ -24,10 +29,12 @@ code-crew-expanded
 code-crew-first-chat
 code-crew-folded
 code-crew-group
+code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
 code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
+code-crew-hire-folders 1440x1600 390x2000 320x2200
 code-crew-hire-profile
 code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
@@ -49,20 +56,31 @@ code-crew-working
 crew-about
 crew-about-abilities 1440x1100 390x1900
 crew-about-abilities-empty 1440x900 390x1100
-crew-about-brain
-crew-about-brain-account
+crew-about-brain 1440x900 390x844 320x640
+crew-about-brain-account 1440x900 390x844 320x640
+crew-about-brain-account-used 1440x900 390x844 320x640
 crew-about-brain-go-on 1440x900 390x844 320x640
 crew-about-brain-none
-crew-about-brain-other-ai
-crew-about-brain-signed-out
-crew-about-job-full
-crew-about-job-saved
-crew-about-job-shared
+crew-about-brain-other-ai 1440x900 390x844 320x640
+crew-about-brain-signed-out 1440x900 390x844 320x640
+crew-about-folders 1440x900 390x844 390x1400 320x640 320x1600
+crew-about-folders-adding 1440x900 390x1400 320x1600
+crew-about-folders-cannot 1440x900 390x1400 320x1600
+crew-about-folders-full 1440x900 390x1400 320x1600
+crew-about-folders-gone 1440x900 390x1400 320x1600
+crew-about-folders-indonesian 1440x900 390x1400 320x1600
+crew-about-folders-light 1440x900 390x1400 320x1600
+crew-about-folders-none 1440x900 390x1400 320x1600
+crew-about-folders-pick 1440x900 390x844 320x640
+crew-about-folders-refused 1440x900 390x1400 320x1600
+crew-about-job-full 1440x900 390x844 320x640
+crew-about-job-saved 1440x900 390x844 320x640
+crew-about-job-shared 1440x900 390x844 320x640
 crew-about-memory 1440x1100 390x1400
 crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
-crew-about-memory-from
+crew-about-memory-from 1440x900 390x844 320x640
 crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
 crew-about-memory-menu 1440x1100 390x1400
@@ -85,9 +103,10 @@ crew-activity-handoffs
 crew-activity-light
 crew-activity-needs-you
 crew-activity-no-match
-crew-activity-requests-refused
+crew-activity-requests-refused 1440x900 390x844 320x640
 crew-activity-search
 crew-activity-times
+crew-activity-told 1440x900 390x844 320x640
 crew-activity-unread
 crew-apart
 crew-apart-asks
@@ -98,7 +117,7 @@ crew-apart-open
 crew-apart-waiting
 crew-approval-answered-there 1440x900 390x844 320x640
 crew-approval-answered-there-light
-crew-approval-chat
+crew-approval-chat 1440x900 390x844 320x640
 crew-approval-command
 crew-approval-command-today
 crew-approval-comment
@@ -108,8 +127,31 @@ crew-approval-long
 crew-approval-lost
 crew-approval-many
 crew-approval-many-light
+crew-approval-marks 1440x900 390x844 320x640
+crew-approval-marks-check
+crew-approval-marks-gone
+crew-approval-marks-group
+crew-approval-marks-light
+crew-approval-marks-long
+crew-approval-marks-new
+crew-approval-marks-same
+crew-approval-marks-today
 crew-approval-own-answers
+crew-approval-panel 1024x768
 crew-approval-payment
+crew-approval-picture 1440x900 390x844 320x640
+crew-approval-picture-after 1440x900 390x844 320x640
+crew-approval-picture-changed
+crew-approval-picture-checks
+crew-approval-picture-coming
+crew-approval-picture-group
+crew-approval-picture-light
+crew-approval-picture-many
+crew-approval-picture-online 1440x900 390x844 320x640
+crew-approval-picture-pdf
+crew-approval-picture-slow
+crew-approval-picture-today
+crew-approval-picture-unreadable
 crew-approval-sent
 crew-approval-shape
 crew-approval-two
@@ -118,12 +160,12 @@ crew-approval-unseen
 crew-apps
 crew-apps-all
 crew-apps-all-light
-crew-apps-connect
+crew-apps-connect 1440x900 390x844 320x640
 crew-apps-connect-details
 crew-apps-empty
 crew-apps-failed
 crew-apps-found
-crew-apps-from-code
+crew-apps-from-code 1440x900 390x844 320x640
 crew-apps-hidden
 crew-apps-nothing
 crew-apps-remove
@@ -200,13 +242,13 @@ crew-edit-name 1440x900 390x844 320x640
 crew-faces-done
 crew-faces-idle
 crew-faces-working
-crew-first-ai
-crew-first-ai-failed
-crew-first-ai-installing
+crew-first-ai 1440x900 390x844 320x640
+crew-first-ai-failed 1440x900 390x844 320x640
+crew-first-ai-installing 1440x900 390x844 320x640
 crew-first-ai-other
-crew-first-ai-sign-in
+crew-first-ai-sign-in 1440x900 390x844 320x640
 crew-first-ai-why
-crew-first-apps
+crew-first-apps 1440x900 390x844 320x640
 crew-first-apps-added
 crew-first-apps-connect
 crew-first-apps-empty
@@ -217,8 +259,8 @@ crew-first-apps-offers-light
 crew-first-apps-waiting 1440x900 390x844 320x640
 crew-first-chat
 crew-first-hiring
-crew-first-meet
-crew-first-refused
+crew-first-meet 1440x900 390x844 320x640
+crew-first-refused 1440x900 390x844 320x640
 crew-first-refused-all
 crew-first-suggested 1440x900 390x844 320x640
 crew-first-suggested-light
@@ -255,7 +297,7 @@ crew-group-long-words
 crew-group-looked
 crew-group-mention
 crew-group-menu 390x844
-crew-group-new
+crew-group-new 1440x900 390x844 320x640
 crew-group-new-at-once
 crew-group-new-early
 crew-group-new-many
@@ -304,9 +346,9 @@ crew-group-words-back
 crew-group-writing
 crew-group-writing-held
 crew-group-writing-two
-crew-hire
-crew-hire-apps
-crew-hire-form
+crew-hire 1440x900 390x844 320x640
+crew-hire-apps 1440x900 390x844 320x640
+crew-hire-form 1440x900 390x844 320x640
 crew-hire-instead
 crew-hire-jobs
 crew-hire-light
@@ -314,11 +356,11 @@ crew-hire-no-agent
 crew-hire-no-apps
 crew-hire-reconnected
 crew-hire-refused
-crew-hire-signed-out
+crew-hire-signed-out 1440x900 390x844 320x640
 crew-hire-throw-away
 crew-idea-marker
 crew-ideas
-crew-ideas-edit
+crew-ideas-edit 1440x900 390x844 320x640
 crew-ideas-hard
 crew-ideas-menu
 crew-ideas-notes
@@ -338,6 +380,21 @@ crew-initiative-unasked
 crew-let-go
 crew-let-go-since
 crew-looking-around
+crew-made-changed 1440x900 390x844 320x640
+crew-made-code
+crew-made-folder 1440x900 390x844 320x640
+crew-made-gone 1440x900 390x844 320x640
+crew-made-group-detailed
+crew-made-group-simple 1440x900 390x844 320x640
+crew-made-hand-off
+crew-made-job
+crew-made-kept 1440x900 390x844 320x640
+crew-made-list
+crew-made-one 1440x900 390x844 320x640
+crew-made-one-indonesian 1440x900 390x844 320x640
+crew-made-one-light
+crew-made-picture-coming
+crew-made-three 1440x900 390x844 320x640
 crew-member-app-sign-in
 crew-member-app-signing-in
 crew-member-arrived
@@ -345,7 +402,7 @@ crew-member-days
 crew-member-detailed
 crew-member-detailed-apps
 crew-member-doing
-crew-member-limit
+crew-member-limit 1440x900 390x844 320x640
 crew-member-limit-pick
 crew-member-limit-told
 crew-member-limit-wait
@@ -359,7 +416,7 @@ crew-members
 crew-offers
 crew-offers-answered
 crew-offers-view-only
-crew-pause-all
+crew-pause-all 1440x900 390x844 320x640
 crew-paused
 crew-people-empty 390x844 320x640
 crew-people-menu 390x844 320x640
@@ -417,7 +474,7 @@ crew-routines-unsupported
 crew-schedule
 crew-schedule-all
 crew-schedule-empty
-crew-schedule-failed
+crew-schedule-failed 1440x900 390x844 320x1200
 crew-schedule-light
 crew-settings-addresses
 crew-settings-addresses-empty
@@ -468,7 +525,7 @@ crew-switch-computers
 crew-today-ask 1440x900
 crew-today-ask-drop 1440x900
 crew-today-ask-files 1440x900
-crew-today-busy 1440x900 390x844 1024x768
+crew-today-busy 1440x900 390x844 1024x768 320x640
 crew-today-busy-light
 crew-today-checking
 crew-today-first
@@ -492,7 +549,7 @@ crew-today-skill-offer
 crew-today-until
 crew-today-until-light
 crew-today-until-needs
-crew-today-waiting
+crew-today-waiting 1440x900 390x844 320x640
 crew-unavailable
 crew-until-ai-limit
 crew-until-asks
@@ -521,6 +578,18 @@ crew-until-stuck
 crew-until-waits
 crew-until-working
 crew-until-working-many
+crew-viewer-cannot
+crew-viewer-changed
+crew-viewer-coming 1440x900 390x844 320x640
+crew-viewer-failed
+crew-viewer-page 1440x900 390x844 320x640
+crew-viewer-pdf 1440x900 390x844 320x640
+crew-viewer-pdf-light
+crew-viewer-picture-changed 1440x900 390x844 320x640
+crew-viewer-table 1440x900 390x844 320x640
+crew-viewer-table-light
+crew-viewer-text 1440x900 390x844 320x640
+crew-viewer-too-big
 crew-welcome
 crew-welcome-code
 crew-welcome-off
@@ -529,4 +598,4 @@ crew-work-asked
 crew-work-question
 crew-work-remembered
 crew-work-waiting
-crew-zero
+crew-zero 1440x900 390x844 320x640

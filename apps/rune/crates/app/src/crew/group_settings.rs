@@ -16,12 +16,13 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 
 use super::form_rows::pressed;
-use super::about::{COLUMN, PAD, column_width, in_place, section, section_meta};
+use super::about::{COLUMN, PAD, column_width, in_place, part};
 use super::group_parts::{
     ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, TOLD, TOLD_NOTE, asks_notes,
     at_once, before_acting, fold, hop_labels, setting, under_words,
 };
 use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
+use super::member_view::how_to_update;
 use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
@@ -60,7 +61,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
         .key("crew-group-settings")
         .w_full()
         .max_w(if phone { 900.0 } else { COLUMN + 2.0 * PAD })
-        .px(if phone { 16.0 } else { PAD })
+        .px(super::page::side(s, phone, PAD))
         .py(if phone { 24.0 } else { 32.0 })
         .gap(24.0)
         .children(note)
@@ -212,8 +213,9 @@ fn members(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phon
     } else if group.members.len() >= MAX_MEMBERS {
         note = format!("{note} {FULL}");
     }
-    section_meta(
+    part(
         t,
+        phone,
         "crew-group-members",
         "Who's in it",
         &group.members.len().to_string(),
@@ -389,17 +391,20 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
     if !under.is_empty() {
         body.push(col().key("crew-group-asks").w_full().gap(4.0).items_start().children(under));
     }
-    section(t, "crew-group-rules", "How it works", "", body)
+    part(t, phone, "crew-group-rules", "How it works", "", "", body)
 }
 
 /// One line for whom "Ask me first" does not hold, and the way to what the user can do about it.
 fn asks_line(s: &State, t: &'static Tokens, note: Note, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let (key, menu) = (note.key(), note.pick_ai());
+    let (key, menu, older) = (note.key(), note.pick_ai(), note.is_older());
     let words = text(note.words).font(font(phone, 400.0)).color(c.muted_foreground).wrap().min_w(0.0);
     let line = if phone { col().items_start() } else { row().min_h(28.0).gap(8.0).items_center() };
     let line = line.key(key).w_full();
-    let Some(menu) = menu else { return line.child(words.w_full()) };
+    let Some(menu) = menu else {
+        let update = older.then(|| how_to_update(t, if phone { ButtonSize::Touch } else { ButtonSize::Xs }));
+        return line.child(if phone { words.w_full() } else { words.shrink() }).gap(8.0).children(update);
+    };
     let anchor = format!("{key}-pick");
     if s.overlays.is_open(menu) {
         let close = move |s: &mut State| s.close(menu);
@@ -511,7 +516,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
             );
         }
     }
-    section(t, "crew-group-brief-section", "What everyone here knows", &note, body)
+    part(t, phone, "crew-group-brief-section", "What everyone here knows", "", &note, body)
 }
 
 /// Archive and Delete, under the right-hand column.

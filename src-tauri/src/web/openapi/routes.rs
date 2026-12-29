@@ -56,7 +56,8 @@ use crate::web::troupe_mcp::api::ForgetBody;
 use crate::web::troupe_mcp::control::{McpStatus, SettingsChange};
 use crate::web::fs_api::{
     CopyRequest, DeleteRequest, DirectoryEntryDto, FileContentDto, FileInfoDto, GitInitRequest,
-    GroupFileQuery, MkdirRequest, PathQuery, RawQuery, RenameRequest, WriteRequest,
+    GroupFileQuery, MadeFileQuery, MkdirRequest, PathQuery, RawQuery, RenameRequest, RequestFileQuery,
+    WriteRequest,
 };
 use crate::web::git_api::{
     GitBranchNameRequest, GitCheckoutBranchRequest, GitCommitRequest, GitCreateBranchRequest,
@@ -66,7 +67,8 @@ use crate::web::git_api::{
 use crate::web::git_history_api::{GitCommitDetailRequest, GitCommitFileDiffRequest};
 use crate::web::git_hunk_api::GitHunkRequest;
 use crate::web::html_preview_api::{
-    HtmlPreviewCloseRequest, HtmlPreviewOpenRequest, HtmlPreviewUpdateRequest,
+    HtmlPreviewAlone, HtmlPreviewAloneRequest, HtmlPreviewCloseRequest, HtmlPreviewOpenRequest,
+    HtmlPreviewUpdateRequest,
 };
 use crate::web::log_api::FrontendErrorRequest;
 use crate::web::mcp_call_api::{McpCallReply, McpCallRequest};
@@ -125,6 +127,8 @@ const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/web
 
 /// Pictures as such, everything else as bytes.
 const GROUP_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml", "application/octet-stream"];
+/// Pictures and PDFs as such, everything else as bytes. The files of a folder as JSON.
+const MADE_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "application/pdf", "application/octet-stream", "application/json"];
 
 pub(super) const MEDIA: &[&str] = &[
     "image/png",
@@ -288,6 +292,14 @@ pub static ROUTES: &[ApiRoute] = &[
         .query::<GroupFileQuery>()
         .reply(Reply::ByteWindows(GROUP_FILE))
         .describe("Only a file that a message of the group has. A picture is served as one, anything else as `application/octet-stream` to be saved."),
+    ApiRoute::get("/fs/made-file", Tag::Fs, "Read a file that stands under an answer of a Crew member")
+        .query::<MadeFileQuery>()
+        .reply(Reply::ByteWindows(MADE_FILE))
+        .describe("Only the very bytes that `mark` stands for; `409` when something else is there by now. A picture and a PDF are served as such, anything else as `application/octet-stream` to be saved. For a row that stands for many files, without `item`, the list of them as JSON."),
+    ApiRoute::get("/fs/request-file", Tag::Fs, "Read a picture or PDF that a waiting Crew request would send")
+        .query::<RequestFileQuery>()
+        .reply(Reply::ByteWindows(MEDIA))
+        .describe("Only while the request waits. The bytes are the host's own copy, which it compares with the file when the request is allowed."),
     ApiRoute::get("/fs/info", Tag::Fs, "File metadata")
         .query::<PathQuery>()
         .ipc::<FileInfoDto>(),
@@ -614,9 +626,19 @@ pub static ROUTES: &[ApiRoute] = &[
         .describe("The text replaces the file's contents in the preview until the session closes. At most 5 MiB."),
     ApiRoute::post("/html-preview/close", Tag::Fs, "Close an HTML preview")
         .json::<HtmlPreviewCloseRequest>(),
+    ApiRoute::post("/html-preview/alone", Tag::Fs, "Get a link that opens one web page of a crew member in a browser")
+        .json::<HtmlPreviewAloneRequest>()
+        .ipc::<HtmlPreviewAlone>()
+        .describe("Only for a row of the kind `page`, of at most 10 MiB. The link is good for ten minutes and for the first browser that opens it."),
     ApiRoute::get("/preview/{token}/", Tag::Fs, "An HTML preview's page")
         .reply(Reply::Bytes(ANY_CONTENT))
         .describe("Redirects to the page. The session token in the path authorizes the request instead of the bearer token; an unknown token answers 404."),
+    ApiRoute::get("/preview/alone/{token}/", Tag::Fs, "The frame around one web page of a crew member")
+        .reply(Reply::Bytes(ANY_CONTENT))
+        .describe("The token of the link authorizes the request instead of the bearer token. The first browser gets a cookie; another one is answered 403, and a link that is over 404."),
+    ApiRoute::get("/preview/alone/{token}/{claim}", Tag::Fs, "One web page of a crew member, alone")
+        .reply(Reply::Bytes(ANY_CONTENT))
+        .describe("Only for the frame that names it. The page runs its own scripts and loads nothing. 409 when the file is another one by now."),
     ApiRoute::get("/preview/{token}/{*rest}", Tag::Fs, "An HTML preview's page and the files beside it")
         .reply(Reply::Bytes(ANY_CONTENT))
         .describe("The session token in the path authorizes the request instead of the bearer token; an unknown token answers 404. Only files in the page's folder are served, of web page types, each under a sandbox `Content-Security-Policy`. Only `GET` and `HEAD` are served."),

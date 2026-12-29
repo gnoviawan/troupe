@@ -146,7 +146,10 @@ impl Reader {
             Value::Array(items) => !items.is_empty(),
             _ => value.is_number(),
         };
-        self.has_place |= is_said && is_place(key);
+        if is_said && is_place(key) {
+            self.has_place = true;
+            self.parts.places.push(format!("{name} {value}"));
+        }
         self.read(value, Field::of(key, outer), depth);
     }
 
@@ -240,6 +243,9 @@ impl Reader {
                 let is_said = !text.trim().is_empty();
                 self.has_to |= is_said;
                 self.is_open |= is_sure && !is_found && is_said;
+                if is_said && !is_found {
+                    self.parts.places.push(text.trim().to_string());
+                }
             }
             Field::InsideTo => {
                 self.read_to(text, false, true, false);

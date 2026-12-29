@@ -56,7 +56,8 @@ const ROTATE_BIND_BACKOFF: Duration = Duration::from_millis(50);
 /// End every HTML preview session: a `/preview/<token>/` URL a remote
 /// device learned must stop serving once its access goes.
 fn close_previews() {
-    let closed = crate::html_preview::registry().close_all();
+    let closed = crate::html_preview::registry().close_all()
+        + crate::html_preview::alone::pages().close_all();
     if closed > 0 {
         info!(target: "termul::web::listeners", closed, "preview sessions closed");
     }

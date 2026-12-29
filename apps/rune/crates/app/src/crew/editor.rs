@@ -7,11 +7,12 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::mobile_sheet::safe_area_bottom;
 use ui::ThinBar as _;
-use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Sheet, SheetSide};
+use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Sheet};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 use super::hire_form::{Editor, MAX_NAME, NO_NAME};
+use super::rule_sheet::{self, WIDTH};
 use super::{hire_kept, keep_draft};
 
 /// Overlay key of the menu that picks the AI.
@@ -33,6 +34,7 @@ pub(crate) fn close_editor(s: &mut State) {
     s.close(MODEL_MENU);
     s.close(super::face_picker::FACE_POPOVER);
     s.close(super::code_hire_brain::ASK_MENU);
+    s.close(super::hire_works::PROJECT_MENU);
     s.close(super::code_hire_page::START_MENU);
 }
 
@@ -85,20 +87,25 @@ pub fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &m
                     .on_close(close)
                     .build(t, window, layer);
             }
-            None => Sheet::new("crew-hire", title)
-                .side(SheetSide::Right)
-                .child(col().w_full().gap(16.0).children(body))
-                .footer(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .justify_end()
-                        .child(cancel_button(s, t, ButtonVariant::Secondary, ButtonSize::Sm))
-                        .child(save_button(s, t, ButtonSize::Sm)),
-                )
-                .open(true)
-                .on_close(close)
-                .build(t, layer),
+            None => {
+                let shell = &s.layout.record;
+                let rail = if shell.rail_expanded { shell.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
+                let foot = row()
+                    .key("crew-edit-foot")
+                    .w_full()
+                    .gap(8.0)
+                    .justify_end()
+                    .child(cancel_button(s, t, ButtonVariant::Secondary, ButtonSize::Xs))
+                    .child(save_button(s, t, ButtonSize::Xs));
+                Sheet::new("crew-hire", title)
+                    .pane(WIDTH)
+                    .page(rail, ui::shell::TOP_ROW)
+                    .child(rule_sheet::part("crew-edit-form").gap(16.0).children(body))
+                    .footer(foot)
+                    .open(true)
+                    .on_close(close)
+                    .build(t, layer);
+            }
         }
     }
     form_menus(s, t, touch, layer);
@@ -128,15 +135,12 @@ pub(super) fn form_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut
     }
 }
 
-/// Crew says what a teammate thinks with, Code what it runs on.
-fn brain_title(e: &Editor) -> &'static str {
-    if e.in_code { "Runs on" } else { "Thinks with" }
-}
+const BRAIN: &str = "Thinks with";
 
 fn runs_menu(s: &State, t: &'static Tokens, e: &Editor, phone: bool, layer: &mut Vec<El>) {
     let recommended = super::hire_ai::recommended_agent(&s.session.composer.agents);
     let mut menu = Menu::new(RUNS_MENU)
-        .name(brain_title(e))
+        .name(BRAIN)
         .width(320.0)
         .touch(phone)
         .open(true)
@@ -169,7 +173,12 @@ fn runs_menu(s: &State, t: &'static Tokens, e: &Editor, phone: bool, layer: &mut
 fn models(s: &State, e: &Editor) -> Option<Picker> {
     let models = s.agent_models(&e.agent);
     let picked = (!e.model.is_empty()).then_some(e.model.as_str());
-    (models.len() > 1 || picked.is_some()).then(|| model_picker(&e.agent, &models, picked))
+    (models.len() > 1 || picked.is_some()).then(|| {
+        let mut picker = model_picker(&e.agent, &models, picked);
+        // The first is the AI's own choice, by the name About has for it.
+        picker.options[0].label = super::about::USUAL.to_owned();
+        picker
+    })
 }
 
 fn model_menu(s: &State, t: &'static Tokens, e: &Editor, phone: bool, layer: &mut Vec<El>) {
@@ -367,7 +376,7 @@ pub(super) fn runs_on_hint(s: &State, t: &'static Tokens, phone: bool) -> Option
         );
     }
     if !agents.is_empty() {
-        return Some(note(t, if e.in_code { "Pick the agent they run on." } else { "Pick the AI they think with." }, phone));
+        return Some(note(t, "Pick the AI they think with.", phone));
     }
     Some(
         row().w_full().child(
@@ -412,7 +421,7 @@ pub(super) fn save_button(s: &State, t: &'static Tokens, size: ButtonSize) -> El
     let words = if e.saving {
         "Saving…".to_owned()
     } else if e.id.is_some() {
-        "Save changes".to_owned()
+        "Save".to_owned()
     } else if name.is_empty() {
         "Hire".to_owned()
     } else {
@@ -437,8 +446,7 @@ fn who_fields(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
 
 /// The AI and, when it has more than one, its model.
 fn brain_fields(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
-    let e = open_editor(s);
-    let mut out = vec![field(t, brain_title(e), phone, runs_on(s, t, phone)).children(runs_on_hint(s, t, phone))];
+    let mut out = vec![field(t, BRAIN, phone, runs_on(s, t, phone)).children(runs_on_hint(s, t, phone))];
     out.extend(model_control(s, t, phone).map(|control| field(t, "Model", phone, control)));
     out
 }
@@ -520,7 +528,7 @@ pub(super) fn runs_on(s: &State, t: &'static Tokens, phone: bool) -> El {
     let recommended = agent.is_some()
         && super::hire_ai::recommended_agent(&s.session.composer.agents) == Some(e.agent.as_str());
     picker_button(s, t, "crew-runs-on", RUNS_MENU, phone)
-        .label(format!("{} {words}", brain_title(e)))
+        .label(format!("{BRAIN} {words}"))
         .children(agent.map(|a| {
             let data = crate::agent_icons::agent_ref_data(s, &a.id, Some(a.name.as_str()));
             crate::agent_icons::glyph(s, t, &data, 16.0)

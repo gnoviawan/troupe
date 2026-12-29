@@ -15,8 +15,6 @@ use super::refusals::lasting;
 
 pub(super) const UNFINISHED: &str = "The change may not have finished";
 pub(super) const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
-pub(crate) const PAUSE_REFUSED: &str = "Could not pause the crew";
-pub(crate) const RESUME_REFUSED: &str = "Could not resume the crew";
 
 #[derive(Default)]
 pub(crate) struct Feeds {
@@ -43,10 +41,14 @@ pub struct Ui {
     pub(crate) memory_undo: super::memory_undo::MemoryUndo,
     /// What the members wrote into their notes.
     pub(crate) remembered: super::remembered::RememberedUi,
+    /// The files they made, under the answers that handed them over.
+    pub(crate) made: super::made::MadeUi,
     /// What the members know how to do.
     pub(crate) skills: super::skills::SkillsUi,
     /// What a person changes about it.
     pub(crate) skill_work: super::skill_calls::SkillWork,
+    /// The folders a person gives them.
+    pub(crate) folders: super::member_folders::FoldersUi,
     /// The jobs they go on with until they are done.
     pub(crate) works: super::works::WorksUi,
     /// Who goes on with another AI.
@@ -55,6 +57,8 @@ pub struct Ui {
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
     pub(crate) folder: super::about_folder::Folder,
+    /// The file that is open over the page.
+    pub(crate) viewer: super::viewer::ViewerUi,
     /// Whether Abilities has asked for the MCP registry on this link.
     pub abilities_requested: bool,
     pub pause_all: bool,
@@ -148,6 +152,8 @@ pub(crate) enum Call {
     Remembered(String),
     /// A teammate's skills.
     Skill(super::skill_calls::SkillCall),
+    /// A folder that is given or taken away, by its call.
+    Folder(u64),
     /// A press on the card of a job, by its id.
     Work(String),
     /// The sub-agent profiles, for a hire that copies one.
@@ -190,12 +196,8 @@ impl State {
         self.drop_gone_routines(&before);
         self.crew_groups_watched();
         self.other_ai_watched(&before);
-        // The link closed on a hire and the crew has them now: it landed.
-        let landed = self.crew_ui.editor.as_ref().filter(|e| e.id.is_none() && !e.saving).and_then(|e| e.sent.clone());
-        if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
-            self.hire_landed(&id);
-        }
-        self.drop_landed_hire();
+        self.settle_lost_hires();
+        self.folders_watched();
         self.drop_gone_roles();
         self.note_landed_roles();
         if let Some(id) = self.about_member_id() {
@@ -360,7 +362,9 @@ impl State {
             allow: false,
             thinking: None,
             can_ask: Vec::new(),
+            works: Default::default(),
             sent: None,
+            not_there: false,
             error: None,
             suggestion: None,
             saving: false,
@@ -462,7 +466,10 @@ impl State {
             if !e.can_ask.is_empty() {
                 member["canAsk"] = json!(e.can_ask);
             }
-            e.sent = Some(id.clone());
+            if !e.works.projects.is_empty() {
+                member["worksIn"] = json!(e.works.projects);
+            }
+            (e.sent, e.not_there) = (Some(id.clone()), false);
             if let Some(instead) = &mut e.instead {
                 instead.name = e.name.text.trim().to_owned();
             }
@@ -558,6 +565,10 @@ impl State {
             }
             Call::Skill(call) => {
                 self.crew_skill_reply(call.clone(), result);
+                return;
+            }
+            Call::Folder(call) => {
+                self.crew_folder_reply(*call, result);
                 return;
             }
             Call::Work(id) => {
@@ -765,30 +776,5 @@ impl State {
             }
         }
         self.flush_queued_about_role();
-    }
-
-    /// A change that no form is open for was refused: a toast names who it was about. `hired` is
-    /// the name on a hire whose page was left.
-    fn crew_change_refused(&mut self, call: &Call, hired: Option<String>, refused: &WsError) {
-        let name = |id: &str| {
-            let member = self.crew.members.iter().find(|m| m.id == id);
-            member.map_or_else(|| "Your teammate".to_owned(), |m| m.name.clone())
-        };
-        let next = match (call, &hired) {
-            (Call::Save { .. }, Some(name)) => lasting(refused, "hire", name),
-            (Call::Save { id, .. }, None) => lasting(refused, "change", &name(id)),
-            _ => None,
-        };
-        let title = match call {
-            Call::Pause(true) => PAUSE_REFUSED.to_owned(),
-            Call::Pause(false) => RESUME_REFUSED.to_owned(),
-            Call::Save { id, .. } => match hired {
-                Some(name) => format!("{name} couldn't be hired"),
-                None => format!("{} wasn't changed", name(id)),
-            },
-            Call::LetGo(id) => format!("{} wasn't let go", name(id)),
-            _ => "That didn't work".to_owned(),
-        };
-        self.toast_error(&title, next.as_deref().unwrap_or("Try again."));
     }
 }

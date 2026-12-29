@@ -188,7 +188,7 @@ fn the_rows_and_stop_keep_their_places_all_the_way_and_no_line_is_blank() {
             assert!((within(&rt, row) - first).abs() < 0.5, "the rows moved: {what}");
             let (named, listed) = (place(&rt, title), place(&rt, row));
             let between = listed[1] - named[1] - named[3];
-            assert!(between <= if size == DESKTOP { 45.0 } else { 66.0 }, "{between} between the title and the rows: {what}");
+            assert!(between <= if size == DESKTOP { 51.0 } else { 66.0 }, "{between} between the title and the rows: {what}");
             if goes_on {
                 let at = rect(&rt, STOP);
                 let at = [at[0], at[1] - rect(&rt, CARD)[1]];

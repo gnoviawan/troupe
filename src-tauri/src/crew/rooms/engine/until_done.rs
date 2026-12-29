@@ -15,11 +15,12 @@ use std::path::{Path, PathBuf};
 use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState};
 
 use super::RoomsEngine;
-use crate::acp::quick_chat::home_dir;
 use crate::automation::initiative::is_begun_alone;
 use crate::crew::place::Place;
 use crate::crew::rooms::model::{is_engine_turn, Cause, RoomError};
-use crate::crew::rooms::works::{find, Heard, Judged, Look, Told, TurnBy, Wish, Work, WorkError};
+use crate::crew::rooms::works::{
+    also_named, find, Heard, Judged, Look, Told, TurnBy, Wish, Work, WorkError,
+};
 use crate::crew::turns::escape_troupe_tags;
 use crate::crew::{CrewMember, MemberId};
 
@@ -349,19 +350,6 @@ struct Looked {
     parts: Vec<CrewWorkPart>,
     not_there: Vec<String>,
     not_opened: Vec<String>,
-}
-
-/// The other ways a member writes `home`: with a link in the path, and from the
-/// user's folder.
-fn also_named(home: &Path, named: &Path) -> Vec<PathBuf> {
-    let users = home_dir();
-    let from_users = [home, named].into_iter().filter_map(|home| {
-        let below = home.strip_prefix(users.as_deref()?).ok()?;
-        Some(Path::new("~").join(below))
-    });
-    std::iter::once(named.to_path_buf())
-        .chain(from_users)
-        .collect()
 }
 
 /// Whether the host saw the same proof of `part` in an earlier turn.

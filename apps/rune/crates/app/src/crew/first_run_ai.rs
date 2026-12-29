@@ -180,7 +180,8 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool) -> (El, Option<El
     let body = "Use a plan you already pay for. Troupe never sees your password. You can add more later, and pick one for each teammate.";
     let page = col()
         .gap(20.0)
-        .child(heading(t, "Connect the AI your crew thinks with", note(t, body, phone)))
+        // "with" never stands alone in the last line.
+        .child(heading(t, "Connect the AI your crew thinks\u{a0}with", note(t, body, phone)))
         .child(content);
     let missing = nobody.then(|| note(t, "Connect one to continue", phone));
     let (later, next) = (set_up_later(t, phone), next_button(s, t, chosen, phone));
@@ -213,7 +214,7 @@ fn next_button(s: &State, t: &'static Tokens, chosen: Option<&SupportedEntry>, p
 /// rows under it stay where they are. An AI without a sign-in here has two.
 fn set_up_steps(t: &Tokens, at: usize, id: &str, signed_in: bool, phone: bool) -> El {
     let c = &t.colors;
-    let mut line = row().key("steps").role("group").label("Setting up").gap(12.0).items_center();
+    let mut line = row().key("steps").role("group").label("Setting up").flex_wrap().gap(12.0).items_center();
     for (n, words) in SET_UP.into_iter().enumerate().filter(|(n, _)| *n != SIGN_IN || has_accounts(id)) {
         let done = n < at || n == SIGN_IN && signed_in;
         let (mark, ink, said) = if done {
@@ -263,7 +264,9 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
     } else if let Some(at) = at {
         words = words.child(set_up_steps(t, at, &entry.id, sign_in == Some(SignIn::Ready), phone));
     } else if let Some(detail) = rules::crew_detail(&entry.id, status, sign_in, account.as_ref().map(|a| a.name.as_str())) {
-        words = words.child(note(t, detail, phone).key("detail").single_line().truncate().w_full());
+        let detail = note(t, detail, phone).key("detail").w_full();
+        // Beside a button a small phone has less room than "Uses your ChatGPT plan" needs.
+        words = words.child(if phone { detail.wrap_anywhere().max_lines(2) } else { detail.single_line().truncate() });
     }
     let word = if busy {
         // The spinner is on the step that runs.

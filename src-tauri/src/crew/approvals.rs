@@ -485,9 +485,10 @@ fn start_setup(member: &CrewMember) -> StartSetup<'_> {
 
 /// Whether `member` would ask less than `stored`, or than a new member that
 /// always asks: approvals set to allow everything, a mode that asks less, a
-/// mode left to an agent that may never ask, or one more app whose tools
-/// already run without asking. The host puts a member that asks in an asking
-/// mode, but only on an agent it knows one of.
+/// mode left to an agent that may never ask, one more project, whose folder its
+/// agent then opens, or one more app whose tools already run without asking.
+/// The host puts a member that asks in an asking mode, but only on an agent it
+/// knows one of.
 pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules: &[ApprovalRule]) -> bool {
     let allows_all = member.approvals == SubagentApprovals::AllowAll;
     if allows_all && stored.is_none_or(|stored| stored.approvals != SubagentApprovals::AllowAll) {
@@ -500,9 +501,14 @@ pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules:
     if start_mode_counts && stored.is_some_and(|stored| unsets_a_known_mode(start_setup(stored), start_setup(member))) {
         return true;
     }
+    let has_more = |of: fn(&CrewMember) -> &Vec<String>| {
+        of(member).iter().any(|one| stored.is_none_or(|stored| !of(stored).contains(one)))
+    };
+    if has_more(|member| &member.works_in) {
+        return true;
+    }
     let skips_asking = allows_all || rules.iter().any(|rule| rule.enabled && rule.member_id == member.id);
-    skips_asking
-        && member.mcp_servers.iter().any(|app| stored.is_none_or(|stored| !stored.mcp_servers.contains(app)))
+    skips_asking && has_more(|member| &member.mcp_servers)
 }
 
 /// Where in `crew` the rule for `request` is. A new one is switched off.

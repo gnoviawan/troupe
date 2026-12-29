@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use super::attachments::Stands;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
-use super::{Ctx, MessageSheet, message_key, tool_call, turn};
+use super::{Ctx, MessageSheet, message_key, sizes, tool_call, turn};
 use crate::markdown::{self, classify};
 use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
@@ -44,14 +44,16 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             scan_message(ctx, m);
             let steered = is_steered(m);
             let via = model::crew_via::of(m);
-            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, Shown::of(ctx, s, &m.id));
+            let watched = super::watched::is_watched(ctx, s, &m.id);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, watched, Shown::of(ctx, s, &m.id));
             cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
             let streaming = m.streaming && last;
             let retry = (ctx.lenses.can_retry)(s, &ctx.session);
-            let tail = *tail && !m.streaming;
+            let ends = *tail && !m.streaming;
+            let tail = ends && !(last && ctx.hooks.end_open);
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
             let taught = ctx.hooks.taught.as_ref().filter(|_| tail && last && !ctx.phone).and_then(|draw| draw(s, ctx.t, &m.id));
@@ -64,7 +66,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             };
             // What the answer left behind stands close under its words, over its actions. It has
             // presses and states of its own, which the kept row knows nothing of.
-            match left.take_if(|_| tail) {
+            match left.take_if(|_| ends) {
                 Some(left) => draw(Some(left)),
                 None => cached_row(ctx, &r.key, inputs, || draw(None)),
             }
@@ -82,7 +84,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let speaker = speaker.map(|speaker| speaker(s, ctx.t, answered(ctx, s, n), began_at(ctx, s, &r.kind), ctx.phone));
     let mut out = col()
         .w_full()
-        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
+        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(sizes::ROW).child(speaker)))
         .child(body.unwrap_or_else(el))
         .children(left.map(|left| left.pt(4.0).pb(16.0)));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
@@ -168,7 +170,7 @@ fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El
 
 /// The hire as a work row, drawn as the Crew transcript draws it.
 fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
-    super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}"))
+    col().w_full().pb(12.0).child(super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}")))
 }
 
 /// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).
@@ -359,7 +361,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
             on_link(s, classify(url), tx);
         }
     });
-    let mut content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0);
+    let mut content = col().key(message_key(id)).w_frac(sizes::WIDEST).items_end().gap(sizes::OVER_ACTIONS);
     if steered {
         // Sent into the running turn (`user_steer`), not as a new turn.
         content = content.child(
@@ -368,14 +370,15 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
     }
     content = content.children(media(ctx, id, &m.blocks, Stands::Own));
     if !words.is_empty() {
-        content = content.child(bubble);
+        let said = is_elsewhere.then(|| super::via::quote(ctx.t, words)).flatten().unwrap_or(bubble);
+        content = content.child(super::watched::words(ctx, s, id, said));
     }
     let bar = actions(ctx, id, copy, edit, last, sheet.clone());
     let content = content.child(match via {
         Some(via) => super::via::beside(ctx.t, ctx.phone, bar, via),
         None => bar,
     });
-    let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
+    let mut out = col().w_full().py(sizes::ROW).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
     }
@@ -388,7 +391,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
 fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, [left, taught]: [Option<El>; 2], streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
-    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
+    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(sizes::OVER_ACTIONS).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks, Stands::Reply) {
         content = content.child(media);
     }
@@ -409,7 +412,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         let second = if retry { Second::Retry } else { Second::None };
         content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()).children(taught));
     }
-    let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
+    let mut out = col().w_full().py(sizes::ROW).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {
         out = out.child(hint);
     }
@@ -445,7 +448,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     let label = match (status_line, ctx.hooks.worker.as_deref()) {
         (Some(line), _) => line,
-        (None, Some(name)) if a.active => format!("{name} is working"),
+        (None, Some(name)) if a.active => format!("{name} {}", if ctx.hooks.worker_waits { "needs you" } else { "is working" }),
         (None, Some(name)) => did(name, calls.len(), a.duration_ms.map(duration)),
         (None, None) if a.active => "Working…".to_owned(),
         (None, None) => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
@@ -461,7 +464,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .gap(6.0)
         .items_center()
         .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
-        .child(super::thought::thinking_status(t, &label, a.active, strong, ink));
+        .child(super::thought::thinking_status(t, &label, a.active && !ctx.hooks.worker_waits, strong, ink));
     if let Some((_, added, removed)) = tool_call::summarize(&calls, 0, tool_call::is_running).filter(|(_, a, r)| a + r > 0) {
         header = header.child(super::diff::stat(t, added, removed, false, font));
     }

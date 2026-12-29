@@ -27,6 +27,8 @@ const DETACHED_SHORT: &str = "Detached HEAD";
 const DOWNLOAD: &str = "Download & start";
 /// Between the working copy's items.
 pub(super) const GAP: f32 = 2.0;
+/// Around a label's words on a desktop, and between them and the picture before them.
+pub(super) const LABEL: f32 = 6.0;
 /// How tall a menu grows before it scrolls.
 const MENU_MAX_H: f32 = 384.0;
 
@@ -261,7 +263,7 @@ impl Trigger {
 /// for its `words` it shows its icon; its tooltip says all of it.
 fn read_only<'a>(t: &'a Tokens, key: String, lead: &'static rune::Icon, words: String, full: String, phone: bool) -> Item<'a> {
     let c = &t.colors;
-    let (gap, px, font) = if phone { (4.0, 4.0, TEXT_TOUCH) } else { (6.0, 6.0, TEXT_XS) };
+    let (gap, px, font) = if phone { (4.0, 4.0, TEXT_TOUCH) } else { (LABEL, LABEL, TEXT_XS) };
     let name = Name::label(&words, font);
     let draw = move |shown: Shown, _: &mut Vec<El>| {
         let label = row().key(key).h(28.0).px(px).gap(gap).items_center().role("group").label(full.clone()).help(full);

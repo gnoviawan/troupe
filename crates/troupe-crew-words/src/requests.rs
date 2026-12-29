@@ -2,8 +2,10 @@
 
 use serde::Deserialize;
 
+use crate::changed::{Changed, changed};
 use crate::names::humanize;
 use crate::request_words::Verb;
+use crate::shown_files::RequestFile;
 use crate::talks::Talk;
 
 /// The host caps edited text at 8 KiB of UTF-8.
@@ -150,6 +152,15 @@ pub struct ApprovalRequest {
     /// does not share them.
     #[serde(default)]
     pub draft: Option<String>,
+    /// The words the person last had before them of this same message to the same person: an earlier
+    /// draft they refused, or their own version of it. Only beside `draft`. None when the host is not
+    /// sure that it is the same message, and from an older host. See [`Self::changed`].
+    #[serde(default)]
+    pub before: Option<String>,
+    /// More than the words is another one than in the earlier request: the subject, a file, a time.
+    /// Only beside `before`. False does not say that a file still holds the same.
+    #[serde(default)]
+    pub also_changed: bool,
     /// The Always-asks category the host put this request in. The outer None is a host that
     /// does not say; `Some(None)` is a host that says no guard fired.
     #[serde(default, rename = "alwaysAsks", deserialize_with = "told")]
@@ -173,6 +184,16 @@ pub struct ApprovalRequest {
     /// The host's sentence for a member that was asked and still uses all of it.
     #[serde(default)]
     pub looked_again: Option<String>,
+    /// The files it would send, only while it waits. None from an older host, which does not look at
+    /// them, and for a request without any.
+    #[serde(default)]
+    pub files: Vec<RequestFile>,
+    /// How many more there are than `files` has.
+    #[serde(default)]
+    pub more_files: usize,
+    /// The host's sentence for a file that was changed right after the yes.
+    #[serde(default)]
+    pub changed_after_yes: Option<String>,
     /// The member would not ask if the person had seen what was written in Telegram in this talk.
     #[serde(default)]
     pub unseen: Option<Talk>,
@@ -272,12 +293,31 @@ impl ApprovalRequest {
         self.draft.as_deref().filter(|d| !d.trim().is_empty())
     }
 
+    /// What is different in the draft since the person last had this message before them. None when
+    /// that is not known. Its places are those of the draft without the space around it, which is
+    /// how the card shows it. Work it out once for a request, not for every frame.
+    #[must_use]
+    pub fn changed(&self) -> Option<Changed> {
+        changed(self.before.as_deref()?, self.drafted()?.trim())
+    }
+
+    /// The quiet line under what is `changed` in the words, when something besides them is new. None
+    /// where a file on the card says already that it is another one.
+    #[must_use]
+    pub fn also_new(&self, changed: &Changed) -> Option<&'static str> {
+        let is_said = self.framed().any(|file| file.new_words().is_some());
+        (self.also_changed && !is_said).then_some(match changed {
+            Changed::Nothing => "Something besides the words is new.",
+            Changed::Words(_) | Changed::NewText => "Something besides the words is new too.",
+        })
+    }
+
     /// Option mapping. Only `allow_once` and `reject_once` are buttons; `allow_always`
     /// and `reject_always` never are.
     #[must_use]
     pub fn offer(&self, edit_supported: bool) -> Offer {
         let verb = self.verb();
-        let yes = if self.looks_wrong() { verb.anyway() } else { verb.yes() };
+        let yes = if self.looks_wrong() || self.hides_a_file() { verb.anyway() } else { verb.yes() };
         let allow = self.option("allow_once").map(|id| (id, yes));
         let reject = self.option("reject_once").map(|id| (id, verb.no()));
         // Edit gives the member other words, which only makes sense for something with words.

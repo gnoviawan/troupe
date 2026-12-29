@@ -594,6 +594,72 @@ async fn hide_content_payload_sent_equals_literal_json_without_chat_title() {
     );
 }
 
+/// One phone shows what is said and one hides it.
+#[tokio::test]
+async fn a_turn_without_words_is_told_by_what_it_made_once_that_is_known() {
+    const MIA: &str = "mia-on-a-push";
+    let crew = crate::crew::installed_for_test();
+    let id = crate::crew::MemberId::parse(MIA).unwrap();
+    let mut mia = crate::crew::test_member(MIA);
+    mia.name = "Mia".to_string();
+    let view = crew.upsert_member(mia, None).unwrap();
+    let hire = view.state.member(MIA).unwrap().created_at;
+    crew.set_member_chat(&id, hire, Some(MIA)).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    for (phone, hides) in [("shows", false), ("hides", true)] {
+        add_device(&auth, phone, Access::FullControl, Approval::Approved);
+        let endpoint = format!("https://8.8.8.8/{phone}");
+        subscribe_device(&auth, phone, Access::FullControl, &endpoint, hides);
+    }
+    let (sender, clock) = (FakeSender::delivered(), FakeClock::new(10_000));
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    let said = || {
+        let sent = sender.sent().into_iter();
+        let mut said: Vec<(String, String)> = sent
+            .map(|sent| {
+                let payload: Payload = serde_json::from_slice(&sent.payload).unwrap();
+                (sent.device_id, payload.body)
+            })
+            .collect();
+        said.sort();
+        said
+    };
+
+    let looking = crate::crew::made::looks_for_test(&crew, MIA, MIA, "turn-1", "");
+    dispatcher.enqueue(make_event("turn-1", Kind::TurnFinished, Some(MIA), 10_000));
+    assert_eq!(dispatcher.process_due().await, 0);
+    let home = crew.homes().checked_home(&id).unwrap();
+    std::fs::write(home.join("invoice-0412.txt"), "Rp 90").unwrap();
+    crate::crew::made::answers_for_test(&crew, MIA, MIA, "turn-1", "invoice-0412.txt");
+    drop(looking);
+    clock.advance(200);
+    assert_eq!(dispatcher.process_due().await, 2);
+    let expected = [
+        ("hides", "Mia made a file."),
+        ("shows", "Mia made invoice-0412.txt"),
+    ];
+    let expected = expected.map(|(phone, body)| (phone.to_string(), body.to_string()));
+    assert_eq!(said(), expected);
+
+    // A look that hangs holds nothing up for long.
+    let _looking = crate::crew::made::looks_for_test(&crew, MIA, MIA, "turn-2", "");
+    dispatcher.enqueue(make_event("turn-2", Kind::TurnFinished, Some(MIA), 10_200));
+    clock.advance(1_900);
+    assert_eq!(dispatcher.process_due().await, 0);
+    clock.advance(100);
+    assert_eq!(dispatcher.process_due().await, 2);
+    let bodies = said().into_iter().map(|(_, body)| body);
+    assert!(bodies.filter(|body| body == "Agent finished").count() == 1);
+}
+
 #[tokio::test]
 async fn oversized_visible_payload_stays_within_3072_bytes() {
     let dir = tempfile::tempdir().unwrap();

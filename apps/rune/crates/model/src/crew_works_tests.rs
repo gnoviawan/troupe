@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
 use super::{
-    About, News, Press, Proof, Reader, Rows, Works, count, earlier, goes_on_from, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
+    About, News, Press, Proof, Reader, Rows, Works, count, earlier, file_in, goes_on_from, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
     round_words, took_answer, words,
 };
 
@@ -293,6 +293,18 @@ fn a_proof_opens_only_what_can_be_opened() {
     assert_eq!(proof(&of("missing", "prices.xlsx").parts[0]), Some(Proof::Missing("prices.xlsx")));
     assert_eq!(proof(&of("unchecked", "prices.xlsx").parts[0]), Some(Proof::Words("prices.xlsx")), "the host did not see it");
     assert_eq!(proof(&of("seen", "  ").parts[0]), None);
+}
+
+#[test]
+fn a_file_is_found_however_its_proof_is_written() {
+    let home = "/home/owner/.troupe/crew/bima";
+    let whole = format!("{home}/prices.csv");
+    for words in ["prices.csv", "`prices.csv`", "[the list](prices.csv)", "prices.csv:12", "~/.troupe/crew/bima/prices.csv"] {
+        assert_eq!(file_in(words, home), "prices.csv", "{words}");
+    }
+    assert_eq!(file_in(&format!("file://{whole}"), home), whole);
+    assert_eq!(file_in("~/.troupe/crew/bima/lists/Price list.csv", home), "lists/Price list.csv");
+    assert_eq!(file_in("~/Documents/prices.csv", home), "~/Documents/prices.csv", "that is not in the folder");
 }
 
 #[test]

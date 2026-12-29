@@ -607,7 +607,7 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> E
         .fill(c.muted)
         .child(card)
         .child(ask_foot(s, t, target, left, layer));
-    super::group_file_view::drop_target(s, t, !s.routines_locked(), &Host::Today, boxed, over)
+    super::group_file_view::drop_target(s, t, !s.routines_locked(), &Host::Today, boxed, ui::composer::talk::RADIUS, over)
 }
 
 /// Who gets the words, as a button that lists the others, and why nothing went out.

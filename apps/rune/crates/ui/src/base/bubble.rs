@@ -43,6 +43,13 @@ pub enum BubbleAlign {
 }
 
 pub const BUBBLE_TEXT: rune::TextStyle = sans(14.0, 400.0, 22.75);
+const PAD: [f32; 4] = [10.0, 16.0, 10.0, 16.0];
+const RADIUS: f32 = 16.0;
+
+/// The box of a [`BubbleVariant::Muted`] bubble around words that are more than plain text.
+pub fn bubble_around(t: &Tokens, words: El) -> El {
+    pad(col(), PAD).radius(RADIUS).fill(t.colors.muted).child(words)
+}
 
 /// A link chip in a bubble: its label range, target and favicon (or the globe).
 pub struct BubbleLink {
@@ -233,8 +240,8 @@ impl Bubble {
             content = content.w_full();
         } else {
             let edge = if self.variant == BubbleVariant::Outline { 1.0 } else { 0.0 };
-            content = pad(content, [10.0 + edge, 16.0 + edge, 10.0 + edge, 16.0 + edge])
-                .radius(16.0)
+            content = pad(content, PAD.map(|side| side + edge))
+                .radius(RADIUS)
                 .max_w(self.max_w);
             if edge > 0.0 {
                 content = content.border(1.0, c.border);

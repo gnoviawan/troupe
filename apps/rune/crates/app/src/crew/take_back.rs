@@ -473,9 +473,15 @@ pub(super) fn button(
         .running_group_request(id)
         .is_some_and(|request| s.last_message_busy(id, &request));
     let id = id.to_owned();
+    let button = button.disabled(busy).build(t);
+    // A finger has the 44 of the words, and the box is as high as with Stop, which is 36 and
+    // brings its own reach.
+    let button = if phone && does != LastMessage::Stop {
+        button.my((36.0 - TOUCH_TARGET) / 2.0)
+    } else {
+        button
+    };
     button
-        .disabled(busy)
-        .build(t)
         .key("crew-group-stop-all")
         .on_press(move |s: &mut State| s.press_last_message(&id, &does))
 }

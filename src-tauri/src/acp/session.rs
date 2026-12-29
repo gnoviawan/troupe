@@ -59,7 +59,8 @@ pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
 pub(crate) use tool_policy::{
-    claude_tool_name, CrewArguments, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES, SUBAGENT_TOOL,
+    claude_tool_name, is_protected, CrewArguments, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES,
+    SUBAGENT_TOOL,
 };
 #[cfg(test)]
 pub(crate) use unprompted::UNPROMPTED_QUIET;
@@ -228,8 +229,8 @@ pub(crate) struct DriverState {
     quota_hits: quota_hits::QuotaHits,
     mode_switches: mode_switches::ModeSwitches,
     turn_models: turn_models::TurnModels,
-    /// What each session was opened to ask about.
-    ask_rules: HashMap<String, crate::acp::manager::AskRules>,
+    /// The ask rules and folders each session was opened with.
+    opened_with: HashMap<String, crate::acp::manager::OpenedWith>,
     /// How many reopens of a live session are on their way (`HeldReopen`).
     held_reopens: HashMap<String, usize>,
 }
@@ -738,7 +739,7 @@ impl DriverState {
     /// Forget a session's workspace root (on explicit close).
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
         self.session_roots.remove(session_id);
-        self.ask_rules.remove(session_id);
+        self.opened_with.remove(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);

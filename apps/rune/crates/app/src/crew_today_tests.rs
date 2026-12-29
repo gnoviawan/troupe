@@ -49,6 +49,15 @@ fn each_row_says_who_and_what_and_never_a_chats_title() {
 }
 
 #[test]
+fn no_line_under_the_headline_begins_with_a_mark() {
+    let rt = open(crew::today_busy_scene, (320.0, 640.0));
+    let all = rt.elements();
+    let date = all.iter().find(|e| e.key.as_deref() == Some("crew-today-date")).and_then(|e| e.text.as_deref()).expect("the date");
+    // A line breaks at a plain space, and none stands before a mark.
+    assert!(date.contains('\u{b7}') && !date.contains(" \u{b7}"), "{date:?}");
+}
+
+#[test]
 fn answer_opens_the_chat_that_asks() {
     let mut rt = open(crew::today_busy_scene, DESKTOP);
     tap(&mut rt, "crew-today-answer-crew-sari");
@@ -388,7 +397,7 @@ fn routines_that_could_not_be_read_can_be_asked_for_again() {
     for size in [DESKTOP, PHONE] {
         for again in ["crew-today-routines-failed-retry", "crew-today-done-failed-retry"] {
             let mut rt = open(crew::today_routines_failed_scene, size);
-            assert!(says(&rt, "Could not read the routines.") && says(&rt, "Could not read the runs."));
+            assert!(says(&rt, "Could not read the routines.") && says(&rt, "Could not read what the routines did."));
             assert!(!says(&rt, NOTHING_PLANNED) && !says(&rt, NOTHING_DONE));
             let tall = |words: &str| {
                 let all = rt.elements();
@@ -437,7 +446,7 @@ fn half_of_what_was_done_is_no_number() {
     for size in [DESKTOP, PHONE] {
         let mut rt = open(crew::today_runs_failed_scene, size);
         let date = |rt: &Runtime<State>| text_of(rt, "crew-today-date").expect("the date");
-        assert!(says(&rt, "Could not read the runs.") || present(&rt, "crew-today-done-failed"), "{size:?}");
+        assert!(says(&rt, "Could not read what the routines did.") || present(&rt, "crew-today-done-failed"), "{size:?}");
         assert!(present(&rt, "crew-today-done-t-bima"), "{size:?}: what was handed on is read");
         assert!(!date(&rt).contains("done today") && done_beside(&rt).is_none(), "{size:?}: {}", date(&rt));
 

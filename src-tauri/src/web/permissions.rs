@@ -74,6 +74,7 @@
 
 mod elicitations;
 mod mcp_installs;
+mod outcome;
 mod questions;
 mod tombstones;
 mod turn_watermark;
@@ -88,58 +89,17 @@ use tracing::warn;
 use crate::acp::host_ticket::{is_host_ticket_id, AnswerError, Approver, HostTickets};
 use crate::acp::{AcpManager, AgentId};
 use crate::browser_automation::core::ports::ConsentOption;
+use crate::crew::requests::{may_allow, Sight};
 use crate::web::sink::ClientId;
 
 pub use elicitations::ElicitationTickets;
 pub use mcp_installs::McpInstallTickets;
+pub use outcome::{RespondError, RespondOutcome};
 pub use questions::{QuestionRendezvous, QuestionRespondError, QuestionRespondOutcome};
 pub use tombstones::RESOLVED_TOMBSTONE_CAPACITY;
 pub use turn_watermark::{TurnClaim, TurnWatermark};
 
 use tombstones::Tombstones;
-
-/// Outcome of a successful [`PermissionRendezvous::try_respond`] call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RespondOutcome {
-    /// The ticket was unresolved; this response won and was forwarded to the
-    /// agent. The browser should show success.
-    Resolved,
-}
-
-/// Why a [`PermissionRendezvous::try_respond`] call was rejected. Each variant
-/// maps to a stable WS `err.code` (see [`RespondError::wire_code`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RespondError {
-    /// No outstanding ticket for this `request_id` (never seen, resolved and
-    /// aged out of the tombstones, or not yet promoted from the session
-    /// queue). Wire `err.code: "stale"`.
-    NotFound,
-    /// The ticket was already resolved — by another client (first-wins) or by
-    /// a lifecycle release — and is still in the bounded tombstone memory.
-    /// Wire `err.code: "already_resolved"`.
-    AlreadyResolved,
-    /// The *same* client already responded to this ticket (double-respond).
-    /// Wire `err.code: "duplicate"`.
-    Duplicate,
-    /// The `option_id` was not among the ticket's original immutable `options`
-    /// (TOCTOU defense — an attacker can't approve an option that wasn't in the
-    /// original request). Wire `err.code: "permission_denied"`.
-    InvalidOption,
-}
-
-impl RespondError {
-    /// The stable snake_case WS `err.code` for this rejection (mirrors the
-    /// `WsErrorCode` set in [`crate::web::ws`]).
-    #[must_use]
-    pub const fn wire_code(self) -> &'static str {
-        match self {
-            Self::NotFound => "stale",
-            Self::AlreadyResolved => "already_resolved",
-            Self::Duplicate => "duplicate",
-            Self::InvalidOption => "permission_denied",
-        }
-    }
-}
 
 /// A single outstanding permission ticket — relay-side metadata only (never
 /// holds the ACP `Responder`).
@@ -158,6 +118,22 @@ struct PermissionTicket {
     /// `Some(client)` once a client has won the ticket (first-response-wins);
     /// further responses are `AlreadyResolved` or `Duplicate`.
     resolved_by: Option<ClientId>,
+}
+
+impl PermissionTicket {
+    /// Why an answer of `client_id` does not count.
+    fn refusal(&self, client_id: ClientId, option_id: Option<&str>) -> Option<RespondError> {
+        if self.resolved_by == Some(client_id) {
+            return Some(RespondError::Duplicate);
+        }
+        if self.resolved_by.is_some() {
+            return Some(RespondError::AlreadyResolved);
+        }
+        // TOCTOU: an option_id MUST be among the original immutable options.
+        // Cancel (option_id=None) is always allowed (the user may dismiss).
+        let is_known = option_id.is_none_or(|id| option_id_is_valid(&self.options, id));
+        (!is_known).then_some(RespondError::InvalidOption)
+    }
 }
 
 /// Per-session queue state for the at-most-one-outstanding rule (FR14).
@@ -579,15 +555,16 @@ impl PermissionRendezvous {
         request_id: &str,
         option_id: Option<&str>,
     ) -> Result<RespondOutcome, RespondError> {
-        self.try_respond_as(client_id, request_id, option_id, None)
+        self.try_respond_seeing(client_id, request_id, option_id, None, Sight::Card(None))
             .await
             .map(|_| RespondOutcome::Resolved)
     }
 
-    /// Resolve a ticket like [`Self::try_respond`], recording an optional
-    /// external answerer name for late-click attribution and returning the
-    /// resolved ticket's `(agent_id, session_id)` so callers can notify
-    /// subscribed surfaces.
+    /// Resolve a ticket like [`Self::try_respond`] for somebody who does not
+    /// have the card of the request, so a yes does not count where it takes
+    /// one. It records an optional external answerer name for late-click
+    /// attribution and returns the resolved ticket's `(agent_id, session_id)`
+    /// so callers can notify subscribed surfaces.
     pub async fn try_respond_as(
         &self,
         client_id: ClientId,
@@ -595,6 +572,34 @@ impl PermissionRendezvous {
         option_id: Option<&str>,
         answered_by: Option<String>,
     ) -> Result<(AgentId, String), RespondError> {
+        let answered = self.try_respond_seeing(client_id, request_id, option_id, answered_by, Sight::Title).await?;
+        if let Some(store) = crate::crew::installed() { store.requests.was_not_read(request_id); }
+        Ok(answered)
+    }
+
+    /// [`Self::try_respond_as`] for somebody with that `sight` of the request.
+    pub async fn try_respond_seeing(
+        &self,
+        client_id: ClientId,
+        request_id: &str,
+        option_id: Option<&str>,
+        answered_by: Option<String>,
+        sight: Sight<'_>,
+    ) -> Result<(AgentId, String), RespondError> {
+        // 0. What a yes lets out is looked at before the ticket is claimed, so
+        //    one that does not count takes nothing from the next one.
+        let may_be_yes = {
+            let state = self.state.lock();
+            let ticket = state.tickets.get(request_id);
+            ticket.is_some_and(|ticket| {
+                ticket.refusal(client_id, option_id).is_none()
+                    && may_allow(&ticket.options, option_id)
+            })
+        };
+        if let Some(store) = crate::crew::installed().filter(|_| may_be_yes) {
+            let seen = store.requests.is_seen(request_id, sight).await;
+            seen.map_err(RespondError::Unseen)?;
+        }
         // 1. Validate and claim the ticket (single-use) under one lock: TOCTOU
         //    re-check, first-wins and duplicate detection.
         let (agent_id, session_id) = {
@@ -603,18 +608,8 @@ impl PermissionRendezvous {
                 drop(state);
                 return Err(self.missing_ticket_error(request_id));
             };
-            if ticket.resolved_by == Some(client_id) {
-                return Err(RespondError::Duplicate);
-            }
-            if ticket.resolved_by.is_some() {
-                return Err(RespondError::AlreadyResolved);
-            }
-            // TOCTOU: an option_id MUST be among the original immutable options.
-            // Cancel (option_id=None) is always allowed (the user may dismiss).
-            if let Some(id) = option_id {
-                if !option_id_is_valid(&ticket.options, id) {
-                    return Err(RespondError::InvalidOption);
-                }
+            if let Some(refusal) = ticket.refusal(client_id, option_id) {
+                return Err(refusal);
             }
             ticket.resolved_by = Some(client_id);
             (ticket.agent_id.clone(), ticket.session_id.clone())
@@ -671,9 +666,7 @@ impl PermissionRendezvous {
     /// Mark a permission as resolved elsewhere: drop its ticket, remember its
     /// id so a later answer reads `already_resolved`, and promote the next
     /// queued permission of its session. Idempotent; an id the rendezvous
-    /// never saw is ignored. Called after an answer, and by the desktop
-    /// `acp_respond_permission` command, which answers the agent directly and
-    /// would otherwise leave its ticket holding the session's slot.
+    /// never saw is ignored.
     pub fn settle(&self, request_id: &str) {
         self.settle_with_by(request_id, None);
     }

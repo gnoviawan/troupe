@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use troupe_protocol::ws::CrewFolder;
 
 use super::place::{Place, PlaceChat};
 use super::store::now_ms;
@@ -162,6 +163,10 @@ pub struct CrewMember {
     /// Project ids the member works in.
     #[serde(default)]
     pub works_in: Vec<String>,
+    /// Folders on this computer the member works in. Host-owned like `chat_id`:
+    /// only [`super::folders`] changes them. An older host drops them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<CrewFolder>,
     /// MCP server names; stored only, not enforced yet.
     #[serde(default)]
     pub mcp_servers: Vec<String>,

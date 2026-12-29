@@ -16,7 +16,7 @@ use crate::State;
 use crate::crew::local_time;
 use crate::crew::routine_app::{Fix, count_today, failing_fix, failing_words, told_by_row};
 use crate::crew::routine_ask::ask;
-use crate::crew::routine_parts::{FADE, paused_note, routine_line, runs_failed, short_line, time};
+use crate::crew::routine_parts::{FADE, paused_note, routine_line, row_words, runs_failed, short_line, time};
 use crate::crew::routines::RunsOf;
 
 /// Where the words of a routine's row start: past its icon.
@@ -33,7 +33,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
     match &list.status {
         Status::Unsupported => {
             let it = format!("give {} routines", m.name);
-            body.push(older(t, "crew-routines-unsupported", &i::CALENDAR_CLOCK, &it, phone, again("Check again")));
+            body.push(older(s, t, "crew-routines-unsupported", &i::CALENDAR_CLOCK, &it, phone, again("Check again")));
         }
         Status::Error(why) => {
             let why = if s.crew.detailed { why.as_str() } else { "Your computer did not answer." };
@@ -123,10 +123,7 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
         c.muted_foreground
     };
     let size = if phone { 15.0 } else { 12.0 };
-    let line = text(line)
-        .key(format!("crew-routine-line-{id}"))
-        .font(sans(size, 400.0, if phone { 20.0 } else { 16.0 }))
-        .color(ink);
+    let line = row_words(line, phone).key(format!("crew-routine-line-{id}")).color(ink);
     let name = text(routine.name.clone()).font(sans(size, if phone { 400.0 } else { 500.0 }, if phone { 20.0 } else { 16.0 })).color(c.foreground);
     let words = col()
         .key("words")
@@ -252,7 +249,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     let mark = row().size(16.0, 16.0).shrink_by(0.0).items_center().justify_center().child(mark);
     let fix = Fix::of(s, run);
     let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(&m.name, local_time::clock)) };
-    let line = |words: String| text(words).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }));
+    let line = |words: String| row_words(words, phone);
     let key = format!("crew-routine-run-line-{id}");
     let ended = local_time::ended(run.at(), crate::ids::now_ms() as i64);
     let words = if phone {

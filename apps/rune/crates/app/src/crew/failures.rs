@@ -108,12 +108,30 @@ impl State {
             return failure.words(name, closed, retry);
         }
         let reached = limit_reached(self.chat_ai(session).as_deref());
-        // Only Antigravity's error says when, in epoch ms.
-        let data = chat.and_then(|chat| chat.last_error_data.as_ref()?.as_ref());
-        let data = data.filter(|data| data["agent"] == "antigravity");
-        let at = data.and_then(|data| data.get("resetsAt")?.as_f64());
+        let at = self.error_resets_at(session);
         let on = at.map_or_else(|| format!("{name} can go on when it is over."), |at| can_go_on(name, at));
         format!("{reached} {on}")
+    }
+
+    /// When the limit is over that the last error of this chat is about. Only Antigravity's error says
+    /// it, in epoch ms.
+    fn error_resets_at(&self, session: &str) -> Option<f64> {
+        let data = self.session.chat.acp.sessions.get(session)?.last_error_data.as_ref()?.as_ref()?;
+        if data["agent"] != "antigravity" {
+            return None;
+        }
+        data.get("resetsAt")?.as_f64()
+    }
+
+    /// When the teammate `name` goes on after the limit that stopped this chat, as far as the host said:
+    /// by itself, or when the limit is over. Without a full stop, for a line under a title.
+    pub(super) fn goes_on_words(&self, name: &str, session: &str) -> String {
+        if let Some(resume) = self.session.composer.limits.resume.get(session) {
+            return goes_on(name, resume.at);
+        }
+        let account = self.limit_ctx(session).and_then(|ctx| ctx.limit.resets_at).map(|at| at * 1000.0);
+        let on = account.or_else(|| self.error_resets_at(session)).map(|at| can_go_on(name, at));
+        on.map_or_else(|| format!("{name} can go on when it is over"), |on| on.trim_end_matches('.').to_owned())
     }
 
     pub(crate) fn member_failure(

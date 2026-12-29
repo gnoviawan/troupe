@@ -72,7 +72,7 @@ The desktop shell has no status bar (Sidebar V2). Its tools sit in the tool stri
 
 ## Toasts
 
-Sonner and the Radix toaster use the theme card: `bg-card`, `border-border`, `text-foreground`, description `text-muted-foreground`. Do not enable Sonner `richColors`. Info and default icons use `muted-foreground`; success, warning and error icons use their role. The card stays the same for every type. Never toast a successful copy: change the icon in place.
+Sonner and the Radix toaster use the theme card: `bg-card`, `border-border`, `text-foreground`, description `text-muted-foreground`. Do not enable Sonner `richColors`. On a phone the words are 15 px and every button of a toast is 44 px for a finger. Info and default icons use `muted-foreground`; success, warning and error icons use their role. The card stays the same for every type. Never toast a successful copy: change the icon in place.
 
 ## Correct
 

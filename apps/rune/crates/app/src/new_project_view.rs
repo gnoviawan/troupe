@@ -253,23 +253,35 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
         .key("picker-up")
         .label("Go up one directory");
     let up_button = if can_up { up_button.on_press(|s: &mut State| s.folder_picker_up()) } else { up_button };
-    let shown = if p.current.is_empty() { "(no path)".to_owned() } else { p.current.clone() };
-    let path_box = text(shown)
+    // A folder for a teammate: Crew's words, and which computer it is on when there are several.
+    let crew = s.new_project.pick_for.as_ref().and_then(|pick_for| s.folder_picker_title(pick_for));
+    let shown = match &crew {
+        _ if p.current.is_empty() => "(no path)".to_owned(),
+        // The name of the folder itself is never cut.
+        Some(_) => model::crew_folders::short_path(&p.current, if phone { 26 } else { 60 }),
+        None => p.current.clone(),
+    };
+    let whose = crew.as_ref().and_then(|_| crate::crew::folders_on(s));
+    let whose = whose.map(|words| text(words).key("picker-computer").font(body_font).color(c.muted_foreground).wrap());
+    let path = text(shown).font(path_font).color(c.muted_foreground).grow(1.0).min_w(0.0);
+    let path_box = row()
         .key("picker-path")
-        .font(path_font)
-        .color(c.muted_foreground)
-        .truncate()
         .grow(1.0)
         .min_w(0.0)
         .px(8.0)
         .py(4.0)
+        .items_center()
         .radius(4.0)
         .fill(c.background)
-        .border(1.0, c.border);
+        .border(1.0, c.border)
+        .child(if crew.is_some() { path.wrap() } else { path.truncate() });
+    // As high as "Up" beside it.
+    let path_box = if phone && crew.is_some() { path_box.min_h(44.0) } else { path_box };
     let bar = row().key("picker-bar").w_full().gap(8.0).items_center().child(up_button).child(path_box);
     let note = |key: &str, words: String| {
         row().key(key.to_owned()).w_full().py(32.0).gap(8.0).justify_center().items_center().child(text(words).font(body_font).color(c.muted_foreground).wrap())
     };
+    let none = if crew.is_some() { "No folders in here" } else { "No subdirectories in this folder" };
     let listing = if p.loading {
         row()
             .key("picker-loading")
@@ -279,9 +291,9 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
             .justify_center()
             .items_center()
             .child(ui::Spinner::new().size(16.0).decorative().build(c.muted_foreground, false))
-            .child(text("Listing directory...").font(body_font).color(c.muted_foreground))
+            .child(text(if crew.is_some() { "Reading the folders…" } else { "Listing directory..." }).font(body_font).color(c.muted_foreground))
     } else if p.entries.is_empty() {
-        note("picker-empty", p.error.clone().unwrap_or_else(|| "No subdirectories in this folder".into()))
+        note("picker-empty", p.error.clone().unwrap_or_else(|| none.to_owned()))
     } else {
         let rows = p.entries.iter().enumerate().map(|(i, e)| {
             let ignored = e.ignored();
@@ -305,8 +317,12 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
         col().key("picker-list").w_full().gap(2.0).children(rows)
     };
     let list = col().key("picker-listing").w_full().min_h(200.0).max_h(listing_max(window_h)).scroll(rune::ScrollSpec { stick_bottom: false }).child(listing).thin_bar(t);
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("picker-cancel").on_press(|s: &mut State| s.close(PICKER));
-    let select = Button::new("Select Current Folder").size(ButtonSize::Sm).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
-    let modal = Modal::new(PICKER, "Select Project Folder").width(560.0).max_height(window_h).child(col().w_full().gap(8.0).child(bar).child(list));
+    // On a phone Crew ends every question with the same two buttons.
+    let (quiet, size) = if phone && crew.is_some() { (ButtonVariant::Secondary, ButtonSize::Touch) } else { (ButtonVariant::Ghost, ButtonSize::Sm) };
+    let cancel = Button::new("Cancel").variant(quiet).size(size).build(t).key("picker-cancel").on_press(|s: &mut State| s.close(PICKER));
+    let select = Button::new(if crew.is_some() { "Use this folder" } else { "Select Current Folder" }).size(size).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
+    let title = crew.unwrap_or_else(|| "Select Project Folder".to_owned());
+    let body = col().w_full().gap(8.0).children(whose).child(bar).child(list);
+    let modal = Modal::new(PICKER, title).width(560.0).max_height(window_h).child(body);
     footer(modal, phone, cancel, select).open(true).on_close(|s: &mut State| s.close(PICKER)).build(t, layer);
 }

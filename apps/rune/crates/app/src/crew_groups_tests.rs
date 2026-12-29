@@ -17,7 +17,7 @@ const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const UPSERT: &str = "crew_group_upsert";
 const DELETE: &str = "crew_group_delete";
-const OLDER: &str = "Your computer has an older Troupe, so teammates in a group may not ask you first.";
+const OLDER: &str = "Teammates in a group may not ask you first. Your computer has an older Troupe. Update it to change that.";
 
 pub(crate) fn live(scene: fn(&mut State)) -> State {
     let mut s = State::default();
@@ -555,7 +555,7 @@ fn the_new_group_form_says_for_whom_ask_me_first_does_not_hold() {
     let rt = form(host, [json!({"agentId": "codex-acp"}), json!({"agentId": "codex-acp", "mode": "agent"})]);
     assert!(!present(&rt, "crew-group-unsure"), "both ask in a group");
     let mut older = form(json!(null), blocked());
-    assert!(tells(&older, OLDER));
+    assert!(tells(&older, OLDER) && present(&older, "crew-how-to-update"));
     tap(&mut older, "crew-group-new-acts-allow");
     assert!(!present(&older, "crew-group-asks-older"));
 }
@@ -570,7 +570,7 @@ fn a_host_that_makes_no_group_ask_does_not_read_as_if_it_did() {
         assert!(s.crew.asks.as_ref().is_none_or(|asks| !asks.holds_groups()));
     }
     let rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-group-asks-older") && tells(&rt, OLDER));
+    assert!(present(&rt, "crew-group-asks-older") && present(&rt, "crew-how-to-update") && tells(&rt, OLDER));
     assert!(!present(&rt, "crew-group-asks-why"), "the one line says it all");
 }
 

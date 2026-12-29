@@ -174,7 +174,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let body = body
         .children(banner.into_iter().chain(messenger).map(|card| row().w_full().max_w(MAIN).child(card)))
         .child(headline(s, t, phone, layer))
-        .children(s.crew.unavailable.as_ref().map(|reason| super::member_view::unavailable(t, reason, phone)));
+        .children(s.crew.unavailable.as_ref().map(|reason| super::member_view::unavailable(s, t, reason, phone)));
     // What needs the user pushes the rest down, so the rest comes with it and not before. After a
     // refusal it does not wait: that can take long.
     let heard = heard(s);
@@ -197,7 +197,8 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     // The offers and what teammates suggest read as the last of the ideas, as the design has them.
     let any = ideas.is_some() || offers.is_some() || suggested.is_some() || skills.is_some();
     let ideas = any.then(|| {
-        let out = col().key("crew-today-ideas").w_full().gap(8.0).children(ideas);
+        let ideas = ideas.unwrap_or_else(|| super::today_ideas::head(t, 0, phone));
+        let out = col().key("crew-today-ideas").w_full().gap(8.0).child(ideas);
         out.children(offers).children(suggested).children(skills)
     });
     let working = super::today_rows::working(s, t, phone);
@@ -274,7 +275,8 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
                 .role("heading"),
         )
         .child(
-            text(day.join(" · "))
+            // The mark stays at the end of a line and never begins the next one.
+            text(day.join("\u{a0}· "))
                 .key("crew-today-date")
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
                 .color(t.colors.muted_foreground)

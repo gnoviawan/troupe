@@ -1,10 +1,10 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
 //! text kept is the redacted title, and the text of an edit until it reached
 //! the chat. A pending request also holds the member's draft and what is strange
-//! in it, and a queued edit the draft it replaces, in memory only. A member that
-//! is asked to look again: [`look_again`].
+//! in it, in memory only. A member that is asked to look again: [`look_again`].
+//! The files a request names: [`shown`]. The draft before this one: [`before`].
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -23,10 +23,20 @@ use super::store::now_ms;
 use super::CrewError;
 use crate::acp::atomic_file;
 
+mod before;
 mod look_again;
+mod preview;
+mod shown;
 
+pub use before::Before;
 pub(crate) use look_again::ToLookAgain;
+pub(crate) use shown::may_allow;
+pub(super) use shown::{in_time, look_after};
+pub use preview::preview;
+pub use shown::{Files, Sight, Unseen};
+use before::Earlier;
 use look_again::Check;
+use shown::Shown;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -216,9 +226,10 @@ pub struct RequestStore {
     /// What the host found in the call of a request, by its id, for a rule that
     /// is turned on while it waits (`super::waiting`). Kept like `entries`.
     checks: Mutex<HashMap<String, GuardContext>>,
-    /// The draft of each request whose edit is queued, by its id. Not saved:
-    /// without it the edit teaches no address (`super::check::Known::edits`).
-    drafts: Mutex<HashMap<String, DraftText>>,
+    /// The last requests that waited, oldest first. Locked after `ledger`, and
+    /// not saved.
+    earlier: Mutex<VecDeque<Earlier>>,
+    shown: Shown,
 }
 
 const LEDGER_VERSION: u32 = 1;
@@ -236,7 +247,7 @@ fn push(ledger: &mut Ledger, mut request: ApprovalRequest) {
         .map(DraftText::wire_bytes).fold(0, usize::saturating_add);
     if request.draft.as_ref().is_some_and(|draft| held.saturating_add(draft.wire_bytes()) > MAX_PENDING_DRAFT_BYTES) {
         log::info!("[crew-approvals] draft left out; pending drafts are at their size limit");
-        request.draft = None;
+        (request.draft, request.found.before) = (None, None);
     }
     ledger.requests.push(request);
 }
@@ -372,7 +383,7 @@ impl RequestStore {
             }
         }
         let lost = give_up_edits(&mut ledger, now_ms());
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default(), drafts: Mutex::default() };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default(), earlier: Mutex::default(), shown: Shown::open(dir) };
         if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
@@ -401,6 +412,7 @@ impl RequestStore {
         let requests = pending.chain(resolved).map(|request| {
             let mut view = request.view();
             if let Some(entry) = entries.get(&request.request_id) { view["entryId"] = json!(entry); }
+            if let Some(says) = self.changed_after(&request.request_id) { view["changedAfterYes"] = json!(says); }
             view
         });
         json!({"requests": requests.collect::<Vec<_>>()})
@@ -465,21 +477,10 @@ impl RequestStore {
         ledger.requests.iter().find(|r| r.request_id == id && r.state == RequestState::Pending).map(read)
     }
 
-    /// The draft of the waiting request `id`. An answer takes it away.
-    pub fn waiting_draft(&self, id: &str) -> Option<DraftText> {
-        self.read_waiting(id, |request| request.draft.clone()).flatten()
-    }
-
     /// Whether a yes to the request `id` counts only where its whole card is
     /// seen. `false` says nothing else about it.
     pub fn needs_screen(&self, id: &str) -> bool {
         self.read_waiting(id, |request| request.found.needs_screen()).unwrap_or(false)
-    }
-
-    /// Whether `option` is a yes to the request `id` that does not count from
-    /// somebody who has not seen its card.
-    pub fn is_blind_yes(&self, id: &str, option: &str) -> bool {
-        self.read_waiting(id, |request| request.found.needs_screen() && request.is_yes(Some(option))).unwrap_or(false)
     }
 
     /// The chat of the waiting request `id`, and what `option` as its answer
@@ -583,11 +584,13 @@ impl RequestStore {
     /// not depend on this ledger. `still_pending` re-checks, after the write,
     /// that the responder was not drained meanwhile; a drain that ran before
     /// the entry existed could not expire it, so it is expired here.
-    pub fn record_delivery(&self, request: ApprovalRequest, still_pending: impl FnOnce() -> bool) {
+    pub fn record_delivery(&self, mut request: ApprovalRequest, still_pending: impl FnOnce() -> bool) {
         let id = request.request_id.clone();
+        let follows = self.follow(&mut request);
         if self.insert(request).is_err() {
             log::warn!("[crew-approvals] request kept in memory only; ledger write failed");
         }
+        self.remember(&id, follows);
         if !still_pending() && self.expire(std::slice::from_ref(&id)).is_err() {
             log::warn!("[crew-approvals] drained request expiry could not be saved");
         }
@@ -644,22 +647,10 @@ impl RequestStore {
         self.ledger.lock().edits.get(id).cloned()
     }
 
-    /// The request `id`, whose edit was just recorded, had `draft`.
-    pub fn keep_draft(&self, id: &str, draft: DraftText) {
-        let ledger = self.ledger.lock();
-        let mut drafts = self.drafts.lock();
-        drafts.insert(id.to_string(), draft);
-        drafts.retain(|id, _| ledger.edits.contains_key(id));
-    }
-
-    /// See [`Self::keep_draft`]. The turn of the edit asks once.
-    pub(super) fn take_draft(&self, id: &str) -> Option<DraftText> {
-        self.drafts.lock().remove(id)
-    }
-
     /// Chat `session` was deleted: its queued edits are given up, and their
     /// text with them.
     pub fn chat_deleted(&self, session: &str) {
+        self.forget_texts(session);
         let queued = |r: &ApprovalRequest| r.session_id == session && r.edit_deadline().is_some();
         let count = self.ledger.lock().requests.iter().filter(|r| queued(r)).count();
         if count == 0 { return; }
@@ -696,6 +687,7 @@ impl RequestStore {
     pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edit: Option<&str>) -> Result<(), CrewError> {
         if !self.ledger.lock().requests.iter().any(|r| r.request_id == id) { return Ok(()); }
         let edited = edit.is_some();
+        if let Some(text) = edit { self.note_edit(id, text); }
         if edit.is_some_and(contains_secret) {
             log::info!("[crew-approvals] edited text not saved; it may hold a secret");
         }
@@ -759,59 +751,5 @@ impl RequestStore {
         let view = self.view();
         for listener in self.listeners.lock().iter() { listener(&view); }
         if durable { Ok(()) } else { Err(CrewError::Io("approval replacement could not be synced".into())) }
-    }
-}
-
-/// Longest stored preview, in UTF-8 bytes.
-const MAX_PREVIEW_BYTES: usize = 2048;
-/// Most fields a preview lists of one object.
-const MAX_PREVIEW_FIELDS: usize = 12;
-
-fn more_fields(count: usize) -> Value {
-    json!({"…": format!("{count} more field{}", if count == 1 { "" } else { "s" })})
-}
-
-/// Shape-only preview: arbitrary string values may contain credentials, even
-/// under innocuous keys. Keep field structure and sizes, never their contents.
-/// Always valid JSON (empty without input): fields left out of an object are
-/// counted by one `{"…": "N more fields"}` entry, and the fields of the input
-/// itself that are left out for their names by a last `{"hidden": N}`.
-pub fn preview(raw: Option<&Value>) -> String {
-    fn shown(key: &str) -> bool {
-        let key = key.to_ascii_lowercase();
-        !["token", "password", "key", "secret", "authorization", "credential"].iter().any(|s| key.contains(s))
-    }
-    fn summarize(v: &Value, depth: usize) -> Value {
-        if depth > 3 { return json!("[nested]"); }
-        match v {
-            Value::Object(map) => {
-                let mut fields: Vec<Value> = map.iter().filter(|(k, _)| shown(k)).take(MAX_PREVIEW_FIELDS)
-                    .map(|(k, v)| json!({"fieldBytes": k.len(), "value": summarize(v, depth + 1)})).collect();
-                let more = map.keys().filter(|key| shown(key)).count() - fields.len();
-                if more > 0 { fields.push(more_fields(more)); }
-                Value::Array(fields)
-            }
-            Value::Array(values) => json!({"items": values.len()}),
-            Value::String(s) => json!(format!("[text: {} bytes]", s.len())),
-            _ => json!("[scalar]"),
-        }
-    }
-    let Some(raw) = raw else { return String::new(); };
-    let Value::Object(map) = raw else { return summarize(raw, 0).to_string(); };
-    let mut fields = match summarize(raw, 0) { Value::Array(fields) => fields, _ => vec![] };
-    let total = map.keys().filter(|key| shown(key)).count();
-    let told = |mut fields: Vec<Value>| {
-        fields.push(json!({"hidden": map.len() - total}));
-        Value::Array(fields).to_string()
-    };
-    let text = told(fields.clone());
-    if text.len() <= MAX_PREVIEW_BYTES { return text; }
-    loop {
-        fields.pop();
-        let more = total.saturating_sub(fields.len());
-        let mut cut = fields.clone();
-        cut.push(more_fields(more));
-        let text = told(cut);
-        if text.len() <= MAX_PREVIEW_BYTES || fields.is_empty() { return text; }
     }
 }

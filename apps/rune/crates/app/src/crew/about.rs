@@ -11,9 +11,13 @@ mod does;
 mod head;
 #[path = "about_job.rs"]
 mod job;
+#[path = "about_where.rs"]
+mod where_;
+#[path = "about_where_rows.rs"]
+pub(super) mod where_rows;
 #[path = "about_brain.rs"]
 mod brain;
-pub(super) use brain::{brain_agent, cached_options, level_name, levels, model_label, runs_on};
+pub(super) use brain::{USUAL, brain_agent, cached_options, level_name, levels, model_label, runs_on};
 #[path = "about_abilities.rs"]
 mod abilities;
 #[path = "about_skills.rs"]
@@ -23,6 +27,7 @@ pub(super) use skills::when_line;
 pub(super) mod initiative;
 #[path = "about_files.rs"]
 mod files;
+pub(super) use files::ask_about;
 #[path = "about_memory.rs"]
 mod memory;
 #[path = "about_routines.rs"]
@@ -37,34 +42,11 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
-use ui::settings::{self, Heading, Layout};
+use ui::settings;
 use ui::type_::sans;
 
 use super::about_state::AboutTab;
 use super::page::Page;
-
-/// Build one split settings-style section: its title and note on the left at desktop width,
-/// its card or control on the right, stacked on the phone.
-pub(super) fn section(t: &Tokens, key: &str, title: &str, note: &str, content: Vec<El>) -> El {
-    section_meta(t, key, title, "", note, content)
-}
-
-/// [`section`] with a quiet count after the title, as the design's "Apps 3".
-pub(super) fn section_meta(t: &Tokens, key: &str, title: &str, meta: &str, note: &str, content: Vec<El>) -> El {
-    settings::section(
-        t,
-        key,
-        Heading {
-            title,
-            meta,
-            description: note,
-            ..Heading::default()
-        },
-        Layout::Split,
-        vec![],
-        content,
-    )
-}
 
 /// The member's home chat id: the live home chat first, then the host-recorded one.
 pub(super) fn member_chat_id(s: &State, m: &CrewMemberView) -> Option<String> {
@@ -160,7 +142,8 @@ pub(super) const PAD: f32 = 56.0;
 /// The room the page's column has in a `pane` wide main pane. Before the first layout it is the
 /// whole column.
 pub(super) fn column_width(pane: f32) -> f32 {
-    if pane > 0.0 { (pane - 2.0 * PAD).clamp(0.0, COLUMN) } else { COLUMN }
+    let side = if super::page::is_narrow(pane) { super::page::NARROW_SIDE } else { PAD };
+    if pane > 0.0 { (pane - 2.0 * side).clamp(0.0, COLUMN) } else { COLUMN }
 }
 
 /// The pane from which the column stands in its middle. Narrower, it starts [`PAD`] from the rail.
@@ -201,7 +184,7 @@ pub(super) fn page(
         .key("crew-about")
         .w_full()
         .max_w(if phone { 900.0 } else { COLUMN + 2.0 * PAD })
-        .px(if phone { 16.0 } else { PAD })
+        .px(super::page::side(s, phone, PAD))
         .py(GAP)
         .gap(GAP)
         .child(

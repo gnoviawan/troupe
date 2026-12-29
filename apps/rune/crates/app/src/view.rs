@@ -164,6 +164,12 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // and the native primary pointer).
     ui::pointer::sync_coarse(cx.touch_controls());
     ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
+    // Whoever reads it answers for the keyboard: a browser then no longer moves the page so that the
+    // field in use is seen. Only a sheet that stands on the keyboard does. Elsewhere it goes on.
+    let writes = phone && WRITING_SHEETS.into_iter().any(|key| rune::memo::window_layout(key).is_some());
+    cx.keyboard_shift(if writes { rune::KeyboardShift::Auto } else { rune::KeyboardShift::Enabled });
+    ui::overlay::mobile_sheet::sync_keyboard(if writes { cx.keyboard_inset() } else { 0.0 });
+    crate::crew::unseen::notes_sight(s, cx);
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     // A switch of a Crew page, of first run's step, or between Crew and Code shows the new page
@@ -259,6 +265,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::theme_picker::build(s, t, phone, layer);
     crate::host_switcher_view::build(s, t, phone, layer);
     crate::palette::build(s, t, phone, window, layer);
+    // Under the full-window table and the link confirm, which a Markdown file asks for.
+    crate::crew::viewer_layer(s, t, phone, window, layer);
     crate::chat_view::layer(s, t, phone, layer);
     crate::chat_select::selection_layer(s, t, cx, phone, layer);
     crate::composer_attach::layer(s, t, window, layer);
@@ -333,14 +341,13 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
 
 /// What a page keeps at the window's bottom edge: its own buttons, the tabs of a phone, or what
 /// stands where a chat has its message box.
-const PAGE_FEET: [&str; 5] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot", "crew-skill-foot"];
+const PAGE_FEET: [&str; 6] = ["crew-hire-foot", "crew-edit-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot", "crew-skill-foot"];
 
 /// What else a phone has at that edge, where the toasts are as wide as the window: the message boxes
 /// that are not a composer's, and the buttons under an open sheet.
-const PHONE_FEET: [&str; 11] = [
+const PHONE_FEET: [&str; 10] = [
     "crew-group-composer",
     "crew-chat-waiting-box",
-    "crew-edit-foot",
     "crew-look-foot",
     "crew-routine-foot",
     "crew-group-form-foot",
@@ -349,6 +356,16 @@ const PHONE_FEET: [&str; 11] = [
     "crew-rule-sheet-dialog/footer",
     "crew-app-sheet-dialog/footer",
     "git-commit-box",
+];
+
+/// The sheets one writes in whose button stays under the form, so also over a phone's keyboard.
+const WRITING_SHEETS: [&str; 6] = [
+    "crew-group-form-sheet",
+    "crew-idea-edit-sheet",
+    "crew-hire-sheet",
+    "crew-look-sheet",
+    "crew-routine-sheet",
+    "crew-skill-sheet-sheet",
 ];
 
 /// The corner toasts sit in, `[right, bottom]`: the desktop clears the tool strip. Both shells rise
@@ -396,6 +413,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens, collapse: bool) -> El {
                         s.run_memory_undo(id);
                         s.run_known_undo(id);
                         s.run_skill_undo(id);
+                        s.run_folder_undo(id);
                         s.run_replaced_undo(id);
                         s.run_brain_undo(id);
                         s.run_group_not_sent(id);
@@ -560,11 +578,11 @@ fn rail(
 ) -> El {
     let width = if collapsed { COLLAPSED_RAIL } else { width };
     let mut nav = col().key("shell-rail").role("navigation").label("Projects").w(width).h_full().clip_rounded(0.0);
-    // Popover is the behind-window material this Rune pin draws. A 60% background tint keeps
-    // the rows readable, the same wash the classic sidebar uses over its material.
+    // Popover is the behind-window material this Rune pin draws. A 60% rail-ground tint keeps
+    // the rows readable and the rail apart from the main area.
     nav = if glass {
         nav.system_material(rune::SystemMaterial::Popover).child(
-            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.background.alpha(0.6)).a11y_hidden(),
+            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.rail_ground.alpha(0.6)).a11y_hidden(),
         )
     } else {
         nav.fill(t.colors.rail_ground)
@@ -603,7 +621,7 @@ pub(crate) fn tab_glyph(s: &State, t: &'static Tokens, tab: &model::workspace::T
         return Some(face);
     }
     let data = crate::agent_icons::chat_data(s, session_id);
-    Some(crate::agent_icons::view(s, t, &data, 12.0))
+    Some(crate::agent_icons::view(s, t, &data, 14.0))
 }
 
 /// A chat tab's trailing status (`useAgentChatStatusSignals`): the host's `chat_activity`
@@ -655,12 +673,11 @@ fn main_area(
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
     let width = cx.layout_size("shell-main").map_or_else(|| main_width(s, cx), |[w, _]| w);
     if s.new_chat.quick.is_some() {
+        let named = || start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect();
+        let top = crate::crew::apart_over_code(s, t, caption)
+            .unwrap_or_else(|| shell::top_row(t, named(), shell::controls_inset(caption).into_iter().collect()));
         return main
-            .child(shell::top_row(
-                t,
-                start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect(),
-                shell::controls_inset(caption).into_iter().collect(),
-            ))
+            .child(top)
             .child(crate::crew::code_tabs::over_panes(s, t, width, layer).unwrap_or_else(|| quick_main(s, t, false)));
     }
     let shown = s.active_project().filter(|p| s.session.workspace.project() == Some(p.id.as_str()));

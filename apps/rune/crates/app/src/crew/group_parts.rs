@@ -12,6 +12,7 @@ use ui::type_::sans;
 
 use super::approval_settings_view::choice_option;
 use super::groups::Draft;
+use super::member_view::older_words;
 use crate::State;
 
 pub(super) const ANSWERS: &str = "Who answers";
@@ -176,6 +177,11 @@ impl Note {
         }
     }
 
+    /// An update of the computer is what helps.
+    pub fn is_older(&self) -> bool {
+        self.about == About::Older
+    }
+
     /// The overlay of the names "Pick another AI" offers. None where a new AI changes nothing.
     pub fn pick_ai(&self) -> Option<&'static str> {
         match self.about {
@@ -213,8 +219,8 @@ fn notes<'a>(
     reach: impl Fn(&'a AsksView, &'a CrewMemberView) -> Option<&'a Reach>,
 ) -> Vec<Note> {
     let Some(asks) = s.crew.asks.as_ref().filter(|asks| asks.holds_groups()) else {
-        let words = "Your computer has an older Troupe, so teammates in a group may not ask you first. Update it.";
-        return vec![Note { about: About::Older, words: words.to_owned(), who: Vec::new() }];
+        let words = format!("Teammates in a group may not ask you first. {}", older_words(s, "change that"));
+        return vec![Note { about: About::Older, words, who: Vec::new() }];
     };
     let of = |m: &'a CrewMemberView| match reach(asks, m) {
         Some(reach) if reach.level == Level::Never => Some(About::Cannot),

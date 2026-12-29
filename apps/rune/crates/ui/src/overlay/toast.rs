@@ -94,6 +94,10 @@ const PEEK_SHOWN: f32 = 10.0;
 /// A toast's width (`--width: 356px`).
 pub const WIDTH: f32 = 356.0;
 
+/// The longest label of a button that a phone's toast has room for beside its words. A longer one,
+/// or two of them, stand under the words.
+const BESIDE: usize = 9;
+
 /// The `k`th older toast of a collapsed pile: a card behind the newest, scaled down 5 % for each
 /// place and lifted so a sliver of it shows above. It carries none of the toast, as sonner hides
 /// its content while collapsed. It slides out from behind the card in front of it as the pile
@@ -351,6 +355,9 @@ impl Toasts {
     /// [`Toasts::build_stacked`], the region pinned `inset` (`[right, bottom]`) points in from the
     /// bottom-right of what holds it. This is the one place the stack is positioned: the region
     /// itself is the pinned element, with no wrapper adding its own offset.
+    ///
+    /// A stack that does not collapse is the phone shell's: words of 15 px, and buttons and a ✕ that
+    /// a finger reaches at 44.
     pub fn build_stacked_at<S: 'static>(
         &self,
         t: &Tokens,
@@ -361,6 +368,7 @@ impl Toasts {
         cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
     ) -> El {
         let c = &t.colors;
+        let phone = !collapse;
         // A window too narrow for a whole toast gives it what is between its two insets.
         let window = rune::memo::layout_size("overlay-root").map_or(WIDTH + 2.0 * INSET, |[w, _]| w);
         // The app's poll holds the clocks while `toaster` is hovered (sonner's mouseenter and
@@ -396,17 +404,15 @@ impl Toasts {
                 ToastKind::Warning => Some(("AlertTriangle", c.foreground)),
                 ToastKind::Info => Some(("Info", c.foreground)),
             };
-            let mut body = col().grow(1.0).shrink().gap(2.0).child(text(toast.title.clone()).font(sans(13.0, 500.0, 19.5)).color(c.foreground).wrap());
+            let font = |weight: f32| if phone { sans(15.0, weight, 20.0) } else { sans(13.0, weight, 19.5) };
+            let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(toast.title.clone()).font(font(500.0)).color(c.foreground).wrap());
             if let Some(d) = &toast.description {
-                body = body.child(text(d.clone()).font(sans(13.0, 400.0, 19.5)).color(c.muted_foreground).wrap());
+                body = body.child(text(d.clone()).font(font(400.0)).color(c.muted_foreground).wrap());
             }
-            let mut card = row()
-                .key(format!("toast{}", toast.id))
-                .role("status")
-                .label(toast.title.clone())
-                .w_full()
-                .padding(17.0)
-                .gap(6.0)
+            let card = row().key(format!("toast{}", toast.id)).role("status").label(toast.title.clone()).w_full();
+            // The room at the end of a phone's is what the ✕ is reached with past its drawing.
+            let card = if phone { card.min_h(56.0).pl(16.0).pr(8.0).py(10.0).gap(8.0) } else { card.padding(17.0).gap(6.0) };
+            let mut card = card
                 .items_center()
                 .radius(8.0)
                 .fill(c.card)
@@ -419,24 +425,41 @@ impl Toasts {
             } else if toast.kind == ToastKind::Loading {
                 card = card.child(Spinner::new().size(16.0).decorative().build(c.muted_foreground, false));
             }
-            card = card.child(body);
+            let button = |label: &str, variant: ButtonVariant, key: &'static str| {
+                let size = if phone { ButtonSize::Touch } else { ButtonSize::Xs };
+                Button::new(label).variant(variant).size(size).build(t).key(key).shrink_by(0.0).preserve_focus_on_press(true)
+            };
+            let mut buttons = Vec::new();
             if let Some(label) = &toast.cancel {
-                let mut button = Button::new(label.clone()).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key("cancel").preserve_focus_on_press(true);
-                if let Some(press) = cancel(toast.id) {
-                    button = button.on_press(press);
-                }
-                card = card.child(button);
+                let button = button(label, ButtonVariant::Secondary, "cancel");
+                buttons.push(match cancel(toast.id) {
+                    Some(press) => button.on_press(press),
+                    None => button,
+                });
             }
             if let Some(label) = &toast.action {
-                let mut button = Button::new(label.clone()).variant(ButtonVariant::Default).size(ButtonSize::Xs).build(t).key("action").preserve_focus_on_press(true);
-                if let Some(press) = action(toast.id) {
-                    button = button.on_press(press);
-                }
-                card = card.child(button);
+                let button = button(label, ButtonVariant::Default, "action");
+                buttons.push(match action(toast.id) {
+                    Some(press) => button.on_press(press),
+                    None => button,
+                });
             }
+            let long = toast.action.as_ref().is_some_and(|label| label.chars().count() > BESIDE);
+            card = if phone && (buttons.len() > 1 || long) {
+                card.child(body.child(row().key("buttons").w_full().pt(6.0).gap(8.0).flex_wrap().children(buttons)))
+            } else {
+                card.child(body).children(buttons)
+            };
             // The ✕ sits in the card's row, after its buttons: a 28 px ghost button with hover and
             // pressed washes and the focus ring, not a 20 px chip hanging off the corner.
-            card = card.child(super::close_button(t, "Close toast", 28.0).on_press(close(toast.id)).preserve_focus_on_press(true));
+            let x = if phone {
+                let glyph = theme::icons::named("X").expect("bundled icon");
+                let x = Button::icon_only(glyph, "Close toast", ButtonSize::IconSm).variant(ButtonVariant::Ghost).side(28.0);
+                x.reach(crate::pointer::TOUCH_TARGET).build(t).key("close")
+            } else {
+                super::close_button(t, "Close toast", 28.0)
+            };
+            card = card.child(x.on_press(close(toast.id)).preserve_focus_on_press(true));
             region = region.child(shadows(card, &t.shadows.elevation_md));
         }
         region

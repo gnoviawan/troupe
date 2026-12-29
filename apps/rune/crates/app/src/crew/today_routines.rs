@@ -16,7 +16,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::handoffs::{HandOffsUi, Of};
 use super::local_time;
-use super::routine_parts::{hand_offs_failed, held, read_failed, runs_failed, time};
+use super::routine_parts::{NOT_READ, hand_offs_failed, held, read_failed, row_words, runs_failed, time};
 use super::routines::{Runs, RunsOf};
 use crate::State;
 
@@ -92,10 +92,9 @@ pub(super) fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberVie
     let c = &t.colors;
     let Line { words, under, at } = said;
     let more = under.as_ref().map(|under| format!(", {under}")).unwrap_or_default();
-    let (size, height) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
     let label = format!("{}: {words}{more}, {at}", m.name);
-    let words = text(words).font(sans(size, 400.0, height)).color(c.secondary_foreground).wrap().max_lines(2);
-    let under = under.map(|under| text(under).font(sans(size, 400.0, height)).color(c.muted_foreground).single_line());
+    let words = row_words(words, phone).color(c.secondary_foreground).wrap().max_lines(2);
+    let under = under.map(|under| row_words(under, phone).color(c.muted_foreground).single_line());
     row()
         .key(key)
         .role("button")
@@ -304,8 +303,7 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     let runs_missing = refused || never_asked;
     let handed_missing = s.crew_ui.hand_offs.failed(&Of::Everyone);
     if never_asked {
-        let words = "Could not read the runs.";
-        out = out.child(read_failed(t, "crew-today-done-failed", words, phone, State::retry_routines));
+        out = out.child(read_failed(t, "crew-today-done-failed", NOT_READ, phone, State::retry_routines));
     } else if refused {
         out = out.child(runs_failed(t, "crew-today-done-failed", RunsOf::Today, phone));
     }

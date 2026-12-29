@@ -12,7 +12,7 @@ use troupe_protocol::ws::{CrewSkill, CrewSkillChange, CrewSkillChangeKind as Kin
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::form_rows::pressed;
-use super::remembered::{INDENT, arrow, kept_words, mark, side, with, words};
+use super::remembered::{INDENT, arrow, kept_words, marked_words, side, with};
 use super::skill_calls::{SkillCall, refused};
 use super::skill_form::Over;
 use super::talk::Look;
@@ -95,12 +95,12 @@ fn line(s: &State, look: Look, chat: &str, change: &CrewSkillChange) -> El {
     let skill = ui.list.skill(&change.member_id, &change.skill_id);
     let key = format!("crew-learned-one-{}", change.id);
     let out = col().key(key.clone()).w_full();
-    let line = row().w_full().gap(2.0).items_start().child(mark(look, &i::SPARKLES));
+    let line = |said: String| row().w_full().gap(2.0).items_start().child(marked_words(look, &i::SPARKLES, said));
     let open = || open(s, look, chat, change, skill);
     // The answer to a press on Undo that came too late. A skill that is gone was not changed.
     if skill.is_some() && ui.learned.since.get(&change.id) == Some(&change.rev) {
         let said = format!("\u{201c}{}\u{201d} was changed since.", change.name);
-        return out.child(line.child(words(look, said)).children(open()));
+        return out.child(line(said).children(open()));
     }
     let since = skill.is_some() && ui.list.changed_since(change);
     let said = learned::line_words(change, ui.learned.again.contains(&change.id));
@@ -108,7 +108,7 @@ fn line(s: &State, look: Look, chat: &str, change: &CrewSkillChange) -> El {
     let kept = skill.filter(|_| !change.undone || change.kind == Kind::Changed).and_then(|skill| skill.only_in.as_ref());
     let kept = kept.and_then(|group| kept_words(s, std::slice::from_ref(group)));
     let said = with(with(said, kept.as_deref()), since.then_some("changed since"));
-    let line = line.child(words(look, said)).children(if since { open() } else { undo(s, look, change) });
+    let line = line(said).children(if since { open() } else { undo(s, look, change) });
     let more = learned::more(change);
     if more.is_empty() {
         let open = if change.undone || since { None } else { open() };

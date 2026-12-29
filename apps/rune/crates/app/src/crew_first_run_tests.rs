@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
+use crate::crew_groups_tests::as_read;
 use crate::notify::Permission;
 use crate::privacy::PrivacyFetch;
 use crate::settings_troupe_connect::ConnectFetch;
@@ -129,7 +130,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 }
 
 fn shows(rt: &Runtime<State>, words: &str) -> bool {
-    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| as_read(text) == words))
 }
 
 #[test]
@@ -156,7 +157,7 @@ fn a_host_without_crew_turns_its_card_off_and_picks_code() {
     let error = WsError { code: "unsupported".into(), message: "unknown watch `crew`".into(), details: None };
     s.apply(Output::WatchRefused { watch: WsWatchName::Crew, scope: String::new(), error });
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(shows(&rt, "Crew needs a newer Troupe on your computer") && present(&rt, "crew-how-to-update"));
+    assert!(shows(&rt, "Your computer has an older Troupe. Update it to use Crew.") && present(&rt, "crew-how-to-update"));
     assert!(shows(&rt, "Continue with Code"));
     tap(&mut rt, "onboarding-choose-crew");
     assert_eq!(rt.state.first_run_choice(), WorkspaceMode::Code);
@@ -172,7 +173,7 @@ fn a_read_only_crew_turns_its_card_off_too() {
         scope: String::new(),
         state: json!({ "members": [], "readOnly": true, "readOnlyReason": "The crew file is from a newer Troupe." }),
     });
-    assert_eq!(s.crew_card(), CrewCard::Off("Crew needs a newer Troupe on your computer".into()));
+    assert_eq!(s.crew_card(), CrewCard::Off("Your computer has an older Troupe. Update it to use Crew.".into()));
     assert_eq!(s.first_run_choice(), WorkspaceMode::Code);
 }
 

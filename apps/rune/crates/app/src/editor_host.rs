@@ -109,22 +109,30 @@ impl State {
     /// Opens `path` in the active pane (the explorer, a file link). `.figcraft` documents open
     /// in the project's singleton canvas tab instead of the text editor.
     pub fn open_file(&mut self, path: &str) {
+        self.try_open_file(path);
+    }
+
+    /// [`State::open_file`]; false when the file was turned down.
+    fn try_open_file(&mut self, path: &str) -> bool {
         if ui::canvas::is_canvas_doc_path(path) {
             self.open_canvas_for_active(path);
-            return;
+            return true;
         }
         if !self.admit_editor_file(path) {
-            return;
+            return false;
         }
         self.show_workspace();
         self.leave_quick_view("open-file");
         self.session.workspace.step(model::workspace::Event::AddEditorTab(path.to_owned(), None));
         self.sync_editors();
+        true
     }
 
     /// Opens `path` with the caret on `line`; a Markdown or SVG file opens as source so the line shows.
     pub(crate) fn open_file_at(&mut self, path: &str, line: usize) {
-        self.open_file(path);
+        if !self.try_open_file(path) {
+            return;
+        }
         if ui::editor::is_markdown(path) || ui::editor::is_svg(path) {
             self.session.editors.set_preview(path, false);
             if let Some(file) = self.session.workspace.files.open.iter_mut().find(|f| f.file_path == path) {

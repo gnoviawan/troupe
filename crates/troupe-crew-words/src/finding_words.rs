@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 
+use crate::files::named;
 use crate::request_words::Verb;
 use crate::requests::{ApprovalRequest, Finding, FindingAbout, FindingKind};
 
@@ -134,15 +135,16 @@ impl ApprovalRequest {
     }
 }
 
-/// The names of the files that go along with a message or a post. None when `key` holds no files.
+/// The files that go along with a message or a post, by their names and by what the call says of them
+/// besides. None when `key` holds no files.
 pub(crate) fn goes_along(verb: Verb, key: &str, value: &Value) -> Option<(String, String)> {
-    let sends = matches!(verb, Verb::Send | Verb::Post);
-    if !sends || !FILE_FIELDS.contains(&key.to_ascii_lowercase().as_str()) {
+    if !matches!(verb, Verb::Send | Verb::Post) {
         return None;
     }
-    let names: Vec<&str> = match value {
-        Value::Array(list) => list.iter().map(file_name).collect::<Option<Vec<_>>>()?,
-        one => vec![file_name(one)?],
+    let name = |one| named(key, one).map(|file| file.says());
+    let names: Vec<String> = match value {
+        Value::Array(list) => list.iter().map(name).collect::<Option<Vec<_>>>()?,
+        one => vec![name(one)?],
     };
     let label = match names.len() {
         0 => return None,
@@ -150,39 +152,6 @@ pub(crate) fn goes_along(verb: Verb, key: &str, value: &Value) -> Option<(String
         many => format!("Goes along ({many})"),
     };
     Some((label, names.join(", ")))
-}
-
-const FILE_FIELDS: [&str; 9] = [
-    "attachment",
-    "attachments",
-    "file",
-    "file_path",
-    "file_paths",
-    "files",
-    "media_path",
-    "media_paths",
-    "mediapath",
-];
-
-/// A path's last part, the name an app gives its file, or a link as it is.
-fn file_name(value: &Value) -> Option<&str> {
-    let words = match value {
-        Value::String(words) => words,
-        Value::Object(map) => {
-            let named = |key: &&str| map.get(*key).and_then(Value::as_str);
-            ["filename", "file_name", "name", "path"].iter().find_map(named)?
-        }
-        _ => return None,
-    };
-    let words = words.trim();
-    // Anything with a line in it is the file itself and not its name.
-    if words.is_empty() || words.contains('\n') || words.starts_with("data:") {
-        return None;
-    }
-    if words.contains("://") {
-        return Some(words);
-    }
-    words.rsplit(['/', '\\']).find(|part| !part.is_empty())
 }
 
 /// Whether `command` names an address and a program that sends mail. Every other command says

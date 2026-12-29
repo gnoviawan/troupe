@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::asks::{Asks, Questions};
 use super::at_work::{is_over, AtWork};
+use super::files_later::Expected;
 use super::letter::message;
 use super::link::{plain, Messenger};
 use super::routing::{is_gone, name_of, To};
@@ -73,6 +74,7 @@ pub(super) struct Queue {
     working: Mutex<HashMap<String, Working>>,
     pub(super) questions: Questions,
     pub(super) at_work: AtWork,
+    pub(super) files_later: Expected,
     /// The person has to hear of it before anything else.
     off: Mutex<Option<WasOff>>,
 }
@@ -192,12 +194,14 @@ impl Inbox {
         }
         let is_followed = round.go_on()?;
         let has_groups = round.look_back()?;
+        let files = &round.queue().files_later;
+        let awaits_files = files.bring(store, round.rooms.crew_store(), round.now)?;
         let album = round.sort()?;
         if album.is_none() {
             round.tell_was_off()?;
         }
         let is_busy = round.begin()?;
-        let soon = (is_followed || is_busy).then_some(SOON);
+        let soon = (is_followed || awaits_files || is_busy).then_some(SOON);
         let back = has_groups.then_some(LOOKS_BACK);
         let all = album.into_iter().chain(soon).chain(back).chain(asks);
         Ok(all.min().unwrap_or(LATER))

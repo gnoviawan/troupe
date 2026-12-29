@@ -277,6 +277,16 @@ describe('public/sw.js runtime policy', () => {
     expect(worker.fetchMock).not.toHaveBeenCalled()
   })
 
+  it('leaves a page that a crew member made to the network', () => {
+    const worker = loadWorker()
+
+    const page = worker.fireFetch({ url: `${ORIGIN}/preview/alone/0123/`, mode: 'navigate' })
+    expect(page.respondWith).not.toHaveBeenCalled()
+
+    const ofCode = worker.fireFetch({ url: `${ORIGIN}/preview/0123/index.html`, mode: 'navigate' })
+    expect(ofCode.respondWith).toHaveBeenCalled()
+  })
+
   it('install precaches the hashed entry bundle referenced by index.html', async () => {
     const worker = loadWorker()
     const html =

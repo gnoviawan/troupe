@@ -70,6 +70,13 @@ pub struct Asking<'a> {
     pub glyph: El,
 }
 
+/// The teammate whose chat asks. With their `face` the card is theirs, as every other request in Crew
+/// is; without it, in Code, only its words say who it is.
+pub struct Asker<'a> {
+    pub name: &'a str,
+    pub face: Option<El>,
+}
+
 /// The command a call would run, for the terminal block: its input's `command`, joined when the
 /// agent sends it as words.
 fn command(call: Option<&model::acp::types::Object>) -> Option<String> {
@@ -113,16 +120,20 @@ fn terminal(t: &Tokens, words: String, prompt: bool, phone: bool) -> El {
 /// to run (or which sub-agent asks), the command in full, and a button per option, allows first
 /// and rejects at the right edge; with no reject option, "Cancel request". On a phone a tap in
 /// the request's first 400 ms on screen is ignored. `asker` is the teammate whose chat it is: the
-/// card then says in a sentence what they want.
+/// card then says in a sentence what they want. In Crew the head is theirs too, and the answers stand
+/// in the order their AI gave, a no in quiet ink like "Don't send" on the other cards there.
 pub fn permission_prompt<S: 'static>(
     t: &'static Tokens,
     p: &PendingPermission,
     asking: Option<Asking<'_>>,
     phone: bool,
     lenses: Lenses<S>,
-    asker: Option<&str>,
+    asker: Option<Asker<'_>>,
 ) -> El {
     let c = &t.colors;
+    let (asker, face) = asker.map_or((None, None), |asker| (Some(asker.name), asker.face));
+    let in_crew = face.is_some();
+    let refuse = if in_crew { Weight::Quiet } else { Weight::Refuse };
     let choices = choices(&p.options);
     let primary = primary_allow(&choices).map(str::to_owned);
     let respond = |option: Option<String>| {
@@ -143,26 +154,33 @@ pub fn permission_prompt<S: 'static>(
         let weight = if primary.as_deref() == Some(choice.id.as_str()) {
             Weight::Primary
         } else if choice.rejects() {
-            Weight::Refuse
+            refuse
         } else {
             Weight::Secondary
         };
         let mut b = answer(t, choice.name.clone(), weight, phone).wrap();
-        if choice.allows() {
+        // No other card in Crew has a shield.
+        if choice.allows() && !in_crew {
             b = b.icon(&i::SHIELD_CHECK);
-        } else if choice.rejects() {
+        } else if choice.rejects() && !in_crew {
             b = b.icon(&i::SHIELD_ALERT);
         }
         b.build(t).key(format!("permission-option-{}", choice.id)).on_press(respond(Some(choice.id.clone())))
     };
-    let allows = choices.iter().filter(|c| c.allows());
-    let others = choices.iter().filter(|c| !c.allows() && !c.rejects());
-    let start: Vec<El> = allows.chain(others).map(button).collect();
-    let mut end: Vec<El> = choices.iter().filter(|c| c.rejects()).map(button).collect();
-    let has_reject = !end.is_empty();
-    if !has_reject {
-        end.push(answer(t, "Cancel request", Weight::Refuse, phone).icon(&i::SHIELD_ALERT).build(t).key("permission-cancel").on_press(respond(None)));
-    }
+    let has_reject = choices.iter().any(Choice::rejects);
+    let cancel = (!has_reject).then(|| {
+        let cancel = answer(t, "Cancel request", refuse, phone);
+        let cancel = if in_crew { cancel } else { cancel.icon(&i::SHIELD_ALERT) };
+        cancel.build(t).key("permission-cancel").on_press(respond(None))
+    });
+    let (start, end): (Vec<El>, Vec<El>) = if in_crew {
+        (choices.iter().map(button).chain(cancel).collect(), Vec::new())
+    } else {
+        let allows = choices.iter().filter(|c| c.allows());
+        let others = choices.iter().filter(|c| !c.allows() && !c.rejects());
+        let rejects = choices.iter().filter(|c| c.rejects());
+        (allows.chain(others).map(button).collect(), rejects.map(button).chain(cancel).collect())
+    };
 
     let title = permission_tool_title(p.tool_call.as_ref());
     let block = detail(&title, command(p.tool_call.as_ref()));
@@ -190,12 +208,16 @@ pub fn permission_prompt<S: 'static>(
             .child(row().min_w(0.0).max_w_full().items_center().child(chip))
             .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned()))),
     };
+    let head_words = match asker {
+        Some(name) if in_crew => format!("{name} asks"),
+        _ => "Approval needed".to_owned(),
+    };
     let mut heading = row()
         .w_full()
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(text("Approval needed").font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM }).color(c.foreground));
+        .child(text(head_words.clone()).font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM }).color(c.foreground));
     if let Some(a) = asking {
         // "Approval needed · <glyph> <dispatch title>" (`AskingChild`).
         heading = heading.child(text("·").font(small(phone)).color(c.muted_foreground).a11y_hidden()).child(
@@ -209,15 +231,16 @@ pub fn permission_prompt<S: 'static>(
                 .child(text(a.child.title.clone()).font(small(phone)).color(c.muted_foreground).single_line().truncate().min_w(0.0).shrink()),
         );
     }
+    let shield = || row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning));
     let head = row()
         .w_full()
         .gap(12.0)
         .items_start()
         .px(INSET)
         .pt(16.0)
-        .child(row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning)).a11y_hidden())
+        .child(face.unwrap_or_else(shield).shrink_by(0.0).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
-    let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().shrink().min_h(0.0);
+    let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label(head_words).w_full().shrink().min_h(0.0);
     // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
     let answers_gap = if block.is_some() { 16.0 } else { 12.0 };
     let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);

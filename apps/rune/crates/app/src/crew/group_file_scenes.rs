@@ -1,5 +1,6 @@
 //! Scenes of the files in a group, for the snapshot runner.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use model::crew_group_files as files;
@@ -7,7 +8,6 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use ui::composer::{Attachment, base64};
 
-use super::group_files::Opened;
 use super::room_scenes::{message, show, turn};
 use crate::State;
 use crate::chat_images::ChatImages;
@@ -50,21 +50,28 @@ fn conversation(s: &mut State) {
     s.crew_room_watched("group:shop-team", &page, false);
 }
 
-/// What the computer sent for a picture; None when it could not be read. It is decoded here:
-/// nothing draws a scene again once a decoder is done.
+/// What the computer sent for a picture; None when it could not be read.
 pub(super) fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
-    let images = s.session.chat.images.get_or_insert_with(|| ChatImages::new(Arc::new(|| {}))).clone();
-    let key = files::key(GROUP, file);
-    let _ = images.get(&key);
-    let _ = images.take_wanted();
-    images.loaded(&key, bytes.map(<[u8]>::to_vec));
-    if let Some(image) = images.kept(&key) {
-        let _ = image.wait();
-    }
+    here(s, &files::key(GROUP, file), bytes);
 }
 
-fn opened(s: &mut State, state: Opened) {
-    s.crew_ui.rooms.group_mut(GROUP).opened.insert("orders".into(), state);
+/// The picture `key` is asked for, and nobody answers. Without this a scene reads it from no computer,
+/// and then it is one that could not be read.
+pub(super) fn reading(s: &mut State, key: &str) -> Rc<ChatImages> {
+    let images = s.session.chat.images.get_or_insert_with(|| ChatImages::new(Arc::new(|| {}))).clone();
+    let _ = images.get(key);
+    let _ = images.take_wanted();
+    images
+}
+
+/// What the computer sent for the picture that is kept under `key`. It is decoded here: nothing draws a scene again
+/// once a decoder is done.
+pub(super) fn here(s: &mut State, key: &str, bytes: Option<&[u8]>) {
+    let images = reading(s, key);
+    images.loaded(key, bytes.map(<[u8]>::to_vec));
+    if let Some(image) = images.kept(key) {
+        let _ = image.wait();
+    }
 }
 
 /// The same with its pictures here.
@@ -75,20 +82,17 @@ fn talked(s: &mut State) {
     }
 }
 
-/// `--scene crew-group-files`: pictures and a file under a message, the file open, and a picture
-/// without words.
+/// `--scene crew-group-files`: pictures and a file under a message, and a picture without words.
 pub fn group_files_scene(s: &mut State) {
     talked(s);
-    opened(s, Opened::Here(ORDERS.as_bytes().to_vec()));
 }
 
-/// `--scene crew-group-files-missing`: none of them can be read.
+/// `--scene crew-group-files-missing`: none of the pictures can be read.
 pub fn group_files_missing_scene(s: &mut State) {
     conversation(s);
     for id in ["label-front", "label-back", "shelf"] {
         picture(s, id, None);
     }
-    opened(s, Opened::Failed);
 }
 
 /// `--scene crew-group-files-box`: what waits in the box to go with the words.

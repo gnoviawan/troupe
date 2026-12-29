@@ -9,6 +9,7 @@ use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
 use super::app_source::{Part, issues};
+use super::member_view::older_words;
 use super::members::Call;
 use super::routine_draft::{CHANGED, Draft, Field, MAY_BE_SAVED};
 use super::routine_event::HOST;
@@ -21,8 +22,6 @@ use crate::sync::{CLOSED, Pending};
 pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
-const RUN_NEEDS_NEWER: &str = "Your computer has an older Troupe. Update it to run a routine from here.";
-const NO_NEEDS_NEWER: &str = "Your computer has an older Troupe. Update it to say no from here.";
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
 pub(super) fn words(error: &WsError) -> String {
@@ -215,7 +214,7 @@ impl State {
             self.toast_error("The suggestion just changed", "Check it again before you answer.");
             return self.read_routines();
         }
-        let why = if takes_no_revision(error) { NO_NEEDS_NEWER.to_owned() } else { words(error) };
+        let why = if takes_no_revision(error) { older_words(self, "say no from here") } else { words(error) };
         self.toast_error("The suggestion is still there", &why);
     }
 
@@ -365,7 +364,7 @@ impl State {
     fn replaced_stays(&mut self, id: &str, error: &WsError) {
         let name = self.crew_ui.routines.list.get(id).map_or("The proposal", |r| r.name.as_str());
         let why = if takes_no_revision(error) {
-            format!("{name} is on both teammates. Your computer has an older Troupe. Update it to take it off the first one.")
+            format!("{name} is on both teammates. {}", older_words(self, "take it off the first one"))
         } else if error.code == "REVISION_CONFLICT" {
             format!("{name} just changed, so the first one stays too. Check it before you remove it.")
         } else if error.code == CLOSED {
@@ -384,7 +383,7 @@ impl State {
     /// that changed since it was on screen did not run: its newest version is shown instead.
     fn routine_started(&mut self, id: &str, tag: u64, result: Result<Option<Value>, WsError>) {
         let conflict = matches!(&result, Err(e) if e.code == "REVISION_CONFLICT");
-        let why = result.err().map(|e| if takes_no_revision(&e) { RUN_NEEDS_NEWER.to_owned() } else { words(&e) });
+        let why = result.err().map(|e| if takes_no_revision(&e) { older_words(self, "run a routine from here") } else { words(&e) });
         let ui = &mut self.crew_ui.routines;
         if why.is_none() {
             ui.runs_changed();

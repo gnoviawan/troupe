@@ -16,8 +16,10 @@ use super::approvals::asks_less;
 use super::asking::{Asking, AsksView};
 use super::check::{Known, Looks};
 use super::failed_opens::FailedOpens;
+use super::folders::Folders;
 use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
+use super::made::MadeFiles;
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
     CrewState, MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
@@ -87,8 +89,11 @@ pub struct CrewStore {
     pub(super) failed_opens: FailedOpens,
     pub(super) told: Told,
     pub(super) looks: Looks,
+    pub(super) folders: Folders,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
+    /// The files that the members made with their answers.
+    pub(crate) made: MadeFiles,
     /// What the members know how to do.
     pub skills: Skills,
     /// The addresses the user wrote or allowed something to.
@@ -178,6 +183,7 @@ impl CrewStore {
         let groups = remembered.groups();
         let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
         let known = Known::open(data_dir, &state, &groups, is_whole, is_read_only);
+        let made = MadeFiles::open(data_dir, &state, groups, &homes, is_whole);
         let store = Self {
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
@@ -196,7 +202,9 @@ impl CrewStore {
             failed_opens: FailedOpens::default(),
             told: Told::default(),
             looks: Looks::default(),
+            folders: Folders::default(),
             remembered,
+            made,
             skills,
             known,
             last_hire: Mutex::new(
@@ -249,7 +257,9 @@ impl CrewStore {
     fn refresh_view(&self) {
         let state = self.state();
         let asks = self.asking.view(&state);
-        *self.committed_view.lock() = build_view(&state, &self.homes, &self.read_only, asks);
+        let mut view = build_view(&state, &self.homes, &self.read_only, asks);
+        self.folders.mark(&mut view.state.members);
+        *self.committed_view.lock() = view;
     }
 
     /// Call `listener` with the new view after every change. The writer stays
@@ -332,8 +342,10 @@ impl CrewStore {
             self.remembered.follow(&view.state);
             self.follow_skills(&view.state);
             let groups = self.remembered.groups();
-            self.known
-                .follow(&view.state, groups, self.names_everybody());
+            let is_whole = self.names_everybody();
+            self.made
+                .follow(&view.state, groups.clone(), is_whole, &self.homes);
+            self.known.follow(&view.state, groups, is_whole);
         }
         for listener in self.listeners.lock().iter() {
             listener(&view);
@@ -353,7 +365,7 @@ impl CrewStore {
 
     /// Add or replace the member with `member.id`. `role`, when given,
     /// becomes ROLE.md. The first upsert creates the home folder. The
-    /// stored `createdAt` and `chatId` are kept. A new member may not take
+    /// stored `createdAt`, `chatId` and `folders` are kept. A new member may not take
     /// an id a let-go member still uses (see `refuse_a_let_go_id`).
     pub fn upsert_member(
         &self,
@@ -403,7 +415,8 @@ impl CrewStore {
         member.created_at = existing
             .as_ref()
             .map_or_else(|| self.next_hire(), |stored| stored.created_at);
-        member.chat_id = existing.and_then(|stored| stored.chat_id);
+        let kept = existing.map(|stored| (stored.chat_id, stored.folders));
+        (member.chat_id, member.folders) = kept.unwrap_or_default();
         let new_role = role.as_deref().filter(|role| {
             let current = self.homes.read_role(&id);
             current.truncated || *role != current.text

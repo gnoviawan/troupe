@@ -187,6 +187,12 @@ pub(super) fn chat_status_live<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
     )
 }
 
+/// The fill of the open tab. Dark themes give it the open chat row's, a quieter step than the
+/// shared keycap.
+pub fn open_tab_fill(t: &theme::Tokens) -> rune::Color {
+    if t.dark { t.colors.rail_keycap_fill } else { t.colors.keycap_fill }
+}
+
 pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, layer: &mut Vec<El>) -> El {
     let t = ctx.t;
     let c = &t.colors;
@@ -343,17 +349,24 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .min_w(0.0)
                 .items_center()
                 .gap(8.0)
-                .child(supplied_glyph.unwrap_or_else(|| icon(glyph, 12.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()))
+                // A fixed box: a long title fades, it never squeezes the icon. The face of a
+                // teammate is larger than an icon and keeps its size.
+                .child(row().key(format!("tab-glyph-{}", tab.id())).min_w(14.0).min_h(14.0).shrink_by(0.0).center().child(
+                    supplied_glyph.unwrap_or_else(|| icon(glyph, 14.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()),
+                ))
                 .child(label_view)
                 .children(chat_status(ctx, tab))
                 .children(tab_badge(ctx, tab))
                 .children(super::browser_mark::marks(ctx, tab)),
         )
         .child(close_slot);
+    // A hovered tab takes the 3% wash in a dark theme: `secondary` would come too close to the
+    // open one.
+    let hover_fill = if t.dark { c.row_hover } else { c.secondary };
     chrome = if active {
-        shadows(chrome.fill(c.keycap_fill), &t.shadows.keycap_shadow)
+        shadows(chrome.fill(open_tab_fill(t)), &t.shadows.keycap_shadow)
     } else {
-        chrome.hover(c.secondary).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        chrome.hover(hover_fill).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
     };
     if talks(tab) && chat.busy {
         let edge = el().key(format!("tab-live-{}", tab.id()))

@@ -260,6 +260,21 @@ pub fn encode(host_id: &str, event: &Event, hide_content: bool) -> Result<Vec<u8
     encode_bounded(build(host_id, event, hide_content), MAX_PAYLOAD_BYTES)
 }
 
+/// The same with `body` for the words of its kind. It has to say nothing of the
+/// contents for a device that hides them.
+pub fn encode_saying(
+    host_id: &str,
+    event: &Event,
+    hide_content: bool,
+    body: String,
+) -> Result<Vec<u8>, &'static str> {
+    let payload = Payload {
+        body,
+        ..build(host_id, event, hide_content)
+    };
+    encode_bounded(payload, MAX_PAYLOAD_BYTES)
+}
+
 /// Encode a permission push with answer actions. `mint` issues the token for
 /// the offered choices: `mint(true)` may approve or reject, `mint(false)` may
 /// only reject. Approve is offered only when the notification shows, in full,

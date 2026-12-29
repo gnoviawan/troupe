@@ -6,6 +6,9 @@ mod about;
 mod activity;
 mod activity_rows;
 mod activity_state;
+mod activity_told;
+mod activity_told_scenes;
+pub use activity_told_scenes::{activity_told_scene, code_activity_told_scene};
 pub(crate) mod address;
 mod address_scenes;
 pub use address_scenes::{
@@ -17,7 +20,7 @@ mod another_ai_view;
 mod apart;
 pub(crate) use apart::dock as apart_dock;
 mod apart_bar;
-pub(crate) use apart_bar::top as apart_top;
+pub(crate) use apart_bar::{over_code as apart_over_code, phone_head as apart_head, top as apart_top};
 mod apart_row;
 mod apart_scenes;
 pub use apart_scenes::{
@@ -54,6 +57,9 @@ pub(crate) use approval_card::{after_prompt as after_approval_prompt, dock_card 
 mod approval_check;
 mod approval_contents;
 mod approval_finding;
+pub mod approval_marks_scenes;
+mod approval_picture;
+pub mod approval_picture_scenes;
 pub(crate) use approval_finding::over_prompt as over_approval_prompt;
 mod ask_scenes;
 pub use ask_scenes::{code_own_answers_scene, lost_scene as approval_lost_scene, own_answers_scene, work_question_scene};
@@ -85,7 +91,8 @@ mod about_saved;
 mod about_scenes;
 pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
-    brain_account_scene as about_brain_account_scene, brain_go_on_scene as about_brain_go_on_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
+    brain_account_scene as about_brain_account_scene, brain_account_used_scene as about_brain_account_used_scene,
+    brain_go_on_scene as about_brain_go_on_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
     brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
     job_saved_scene as about_job_saved_scene, job_shared_scene as about_job_shared_scene,
     let_go_since_scene,
@@ -120,7 +127,7 @@ pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
 mod computers;
-pub(crate) use computers::told_over_talk;
+pub(crate) use computers::{folders_on, told_over_talk};
 pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
@@ -129,8 +136,8 @@ pub(crate) mod code_home;
 pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
-    apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_folded_scene, code_initiative_scene,
-    code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
+    apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_chat_apps_scene, code_folded_scene, code_initiative_scene,
+    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
 };
 pub(crate) mod code_tabs;
 mod code_home_parts;
@@ -202,6 +209,7 @@ mod hire;
 mod hire_ai;
 mod hire_form;
 mod hire_kept;
+mod hire_works;
 pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{
@@ -250,6 +258,9 @@ mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
 pub(crate) use member_view::avatar;
+mod made;
+pub mod made_scenes;
+mod member_folders;
 pub(crate) mod members;
 mod memory_undo;
 mod message_box;
@@ -450,6 +461,11 @@ pub use use_skill_scenes::{
     box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
     group_box_ask_scene, group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
 };
+pub(crate) mod viewer;
+mod viewer_file;
+pub mod viewer_scenes;
+mod viewer_view;
+pub(crate) use viewer_view::{layer as viewer_layer, picture_coming as viewer_picture_coming, picture_note as viewer_picture_note};
 mod via_scenes;
 #[cfg(test)]
 pub(crate) use via_scenes::FORWARDED;
@@ -460,6 +476,7 @@ pub use via_scenes::{
 pub(crate) mod unseen;
 mod written;
 mod waiting_row;
+pub mod where_scenes;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
 mod work_view;

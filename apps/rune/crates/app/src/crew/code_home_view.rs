@@ -38,13 +38,14 @@ const APART: f32 = 14.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
     let width = s.crew_ui.pane_width.get();
-    let (side, top, max) = match (phone, s.crew.members.is_empty()) {
-        (true, _) => (16.0, 16.0, f32::MAX),
-        (false, true) => (SIDE, 56.0, 960.0),
-        (false, false) => (SIDE, 28.0, 1120.0),
+    let side = super::page::side(s, phone, SIDE);
+    let (top, max) = match (phone, s.crew.members.is_empty()) {
+        (true, _) => (16.0, f32::MAX),
+        (false, true) => (56.0, 960.0),
+        (false, false) => (28.0, 1120.0),
     };
     let body = if let Some(reason) = &s.crew.unavailable {
-        member_view::unavailable(t, reason, phone)
+        member_view::unavailable(s, t, reason, phone)
     } else if !s.crew.loaded {
         quiet(t, "Loading crew…", phone)
     } else if s.crew.members.is_empty() {
@@ -190,21 +191,20 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
         Some(reason) => go.help(reason),
         None => go,
     };
+    let look = workspace_button(s, t, "Have a look at the Crew workspace", ButtonVariant::Ghost, phone);
+    let ways = if super::page::is_tight(s, phone) {
+        // On a line of its own its words begin where everything else does.
+        col().w_full().gap(12.0).items_start().child(go).child(look.ml(if phone { -16.0 } else { -12.0 }))
+    } else {
+        row().w_full().gap(12.0).items_center().child(go).child(look)
+    };
     col()
         .key("code-crew-first-run")
         .w_full()
         .gap(20.0)
-        .child(heading(t, "Teammates with a role, their own apps, memory and routines.".to_owned(), phone))
+        .child(heading(t, "Hire teammates. Each has a job, its own apps and a memory.".to_owned(), phone))
         .child(cards.key("code-crew-starts").w_full())
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .flex_wrap()
-                .items_center()
-                .child(go)
-                .child(workspace_button(s, t, "Have a look at the Crew workspace", ButtonVariant::Ghost, phone)),
-        )
+        .child(ways)
 }
 
 fn start_card(t: &'static Tokens, start: Start, pick: Start, mark: El, title: &str, about: String, phone: bool) -> El {
@@ -239,7 +239,7 @@ fn start_card(t: &'static Tokens, start: Start, pick: Start, mark: El, title: &s
                         .color(c.foreground)
                         .wrap(),
                 )
-                .child(text(about).font(sans(small(phone), 400.0, 16.0)).color(c.muted_foreground).wrap()),
+                .child(text(about).font(sans(small(phone), 400.0, if phone { 20.0 } else { 16.0 })).color(c.muted_foreground).wrap()),
         )
         .on_press(move |s: &mut State| s.crew_ui.code_tabs.pick = start)
 }
@@ -276,15 +276,16 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
     if working > 0 {
         words.push(format!("{working} working"));
     }
-    let head = row()
-        .w_full()
-        .gap(12.0)
-        .flex_wrap()
-        .items_center()
-        .child(heading(t, words.join(" · "), phone).grow(1.0).flex_basis(0.0).min_w(180.0))
-        .child(workspace_button(s, t, "Open Crew workspace", ButtonVariant::Secondary, phone))
-        .child(code_home_parts::more_button(s, t, phone));
     let split = !phone && width >= SPLIT;
+    let name = heading(t, words.join(" · "), phone).grow(1.0).flex_basis(0.0).min_w(180.0);
+    let ways = [workspace_button(s, t, "Open Crew workspace", ButtonVariant::Secondary, phone), code_home_parts::more_button(s, t, phone)];
+    let head = row().w_full().gap(12.0).items_center().child(name);
+    let head = if split {
+        // Over the cards that stand beside the table.
+        head.child(row().w(NEXT).shrink_by(0.0).items_center().justify_between().children(ways))
+    } else {
+        head.flex_wrap().children(ways)
+    };
     let room = width.min(1120.0) - 2.0 * SIDE - if split { NEXT + GAP } else { 0.0 };
     let asks = approval_card::today_group(s, t, phone);
     let nothing = asks.is_none();
@@ -361,7 +362,7 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
         rule(row().w_full().h(32.0).px(16.0).gap(10.0).items_center())
             .child(el().w(24.0))
             .child(word("Name").grow(1.0).flex_basis(0.0))
-            .child(word("Runs on").w(RUNS_ON))
+            .child(word("Thinks with").w(RUNS_ON))
             .child(word("Today").w(TODAY).align(rune::Align::End).mr(APART))
             .child(word("Status").grow(1.2).flex_basis(0.0).align(rune::Align::End))
     });
@@ -498,14 +499,20 @@ fn status(t: &Tokens, m: &CrewMemberView, doing: Doing, phone: bool) -> Option<E
                     .build(c.muted_foreground, false),
             )
             .child(word("Working", c.muted_foreground, 400.0)),
-        Doing::NeedsYou => row()
-            .h(if phone { 24.0 } else { 18.0 })
-            .px(6.0)
-            .gap(4.0)
-            .items_center()
-            .radius(6.0)
-            .fill(c.warning.alpha(0.10))
-            .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
-            .child(word("Needs you", c.warning, 500.0)),
+        Doing::NeedsYou => amber_mark(t, "Needs you", phone),
     })
+}
+
+/// The one amber mark of the crew: "Needs you", and "Always asks" on a request.
+pub(super) fn amber_mark(t: &Tokens, words: &str, phone: bool) -> El {
+    let ink = t.colors.warning;
+    row()
+        .h(if phone { 24.0 } else { 18.0 })
+        .px(6.0)
+        .gap(4.0)
+        .items_center()
+        .radius(6.0)
+        .fill(ink.alpha(0.10))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(ink))
+        .child(text(words.to_owned()).font(sans(small(phone), 500.0, 16.0)).color(ink).single_line())
 }

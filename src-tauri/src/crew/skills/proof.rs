@@ -324,7 +324,7 @@ impl CrewStore {
             }
             let edit = request.and_then(|request| Some((request, self.requests.edit_of(request)?)));
             if let Some((request, edit)) = edit {
-                let draft = self.requests.take_draft(request);
+                let draft = self.requests.draft_of(request);
                 let draft = draft.as_ref().map(DraftText::as_str);
                 self.known.edits(chat, &own_words(&edit), draft);
             }

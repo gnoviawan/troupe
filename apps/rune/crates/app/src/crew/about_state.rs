@@ -164,6 +164,7 @@ impl State {
         // read fresh even when this member's tab was already read on this link.
         self.crew_ui.memory.stale = true;
         self.crew_ui.folder.stale();
+        self.crew_ui.folders.looked_away();
         self.ensure_about_role(id);
     }
 

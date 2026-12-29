@@ -1,11 +1,13 @@
 //! What a teammate's answer becomes for the person on their phone, whether it
 //! was said in the teammate's own chat or in a group.
 
+use super::super::files_out::Files;
 use super::super::routing::{is_gone, name_of, To};
 use super::super::store::{ReadUpTo, Say};
 use super::super::text::Answer;
 use super::super::{installed, now, words, MessageRef};
 use super::{at_limit, name, say};
+use crate::crew::made::TurnsOf;
 use crate::crew::rooms::{InGroup, RoomsEngine, Said, WhyNot};
 use crate::crew::{CrewState, MemberId};
 
@@ -24,6 +26,7 @@ pub(super) fn from_own_chat(rooms: &RoomsEngine, asked: &Asked<'_>, said: &Said)
     };
     let one = One {
         id: &said.turn,
+        said_in: &said.said_in,
         member,
         group: None,
         text: said.text.as_deref(),
@@ -33,8 +36,9 @@ pub(super) fn from_own_chat(rooms: &RoomsEngine, asked: &Asked<'_>, said: &Said)
 }
 
 /// What a teammate said in its own chat after the turn `asked_in` from the phone
-/// was over: a sub-agent reported, or the limit of its AI passed.
-pub(crate) fn said_later(rooms: &RoomsEngine, asked_in: &str, said: &Said) {
+/// was over: a sub-agent reported, or the limit of its AI passed. Nothing when
+/// it said nothing and made nothing, since the answer is there already.
+pub(crate) fn said_later(rooms: &RoomsEngine, asked_in: &str, mut said: Said) {
     let Some(messenger) = installed() else {
         return;
     };
@@ -46,12 +50,21 @@ pub(crate) fn said_later(rooms: &RoomsEngine, asked_in: &str, said: &Said) {
         let Some((to, message)) = asked else {
             return Ok(false);
         };
+        // A turn that ran into its limit said nothing, and may have made some.
+        if !store.was_posted(&format!("answer:{asked_in}"))? {
+            said.said_in.turns.push(asked_in.to_string());
+        }
+        let made = Files::of(&rooms.crew_store().made, &said.said_in);
+        let has_made = made.is_some_and(|files| !files.under.is_nothing());
+        if said.text.is_none() && !has_made {
+            return Ok(false);
+        }
         let asked = Asked {
             turn_id: asked_in,
             to: &To::of_key(&to),
             message: message.as_ref(),
         };
-        store.post_all(&from_own_chat(rooms, &asked, said), now())
+        store.post_all(&from_own_chat(rooms, &asked, &said), now())
     });
     if let Err(error) = told {
         log::error!("[crew-messenger] an answer was not kept: {error:?}");
@@ -103,6 +116,7 @@ pub(super) fn said_in_group(rooms: &RoomsEngine, asked: &Asked<'_>, found: &InGr
     let says = all.flat_map(|said| {
         let one = One {
             id: &said.turn,
+            said_in: &said.said_in,
             member: &said.member,
             group: Some(group.as_str()),
             text: said.text.as_deref(),
@@ -129,6 +143,7 @@ fn one_of(to: &To, member: &str) -> To {
 /// One answer.
 struct One<'a> {
     id: &'a str,
+    said_in: &'a TurnsOf,
     member: &'a str,
     group: Option<&'a str>,
     text: Option<&'a str>,
@@ -154,6 +169,8 @@ impl One<'_> {
             text: self.text,
             read: self.read,
             home,
+            made: &rooms.crew_store().made,
+            said_in: self.said_in.clone(),
         };
         answer.says(&crew)
     }

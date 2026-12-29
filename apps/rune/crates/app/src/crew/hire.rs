@@ -344,6 +344,11 @@ fn app_row(
         })
     };
     let toggle = id.clone();
+    let title = text(name.clone())
+        .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
+        .color(if enabled { t.colors.foreground } else { t.colors.muted_foreground });
+    // Beside "Sign in" and the switch a small phone has no room for a long name on one line.
+    let title = if phone { title.wrap_anywhere().max_lines(2) } else { title.single_line().truncate() };
     line(&format!("crew-hire-app-{id}"))
         .child(super::apps_view::tile(s, t, &name, Some(&id), if phone { 24.0 } else { 18.0 }))
         .child(
@@ -351,13 +356,7 @@ fn app_row(
                 .key("words")
                 .grow(1.0)
                 .min_w(0.0)
-                .child(
-                    text(name.clone())
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
-                        .color(if enabled { t.colors.foreground } else { t.colors.muted_foreground })
-                        .single_line()
-                        .truncate(),
-                )
+                .child(title.w_full())
                 .children(connecting.then(|| super::apps_view::waiting(t, phone))),
         )
         .children(state)

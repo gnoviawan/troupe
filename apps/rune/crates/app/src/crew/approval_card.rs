@@ -6,7 +6,7 @@
 
 use model::crew_request_words::{Missing, RuleWords, Words, room_words};
 use model::crew_requests::{Act, ApprovalRequest, READ_ONLY_COPY, RequestState, Support};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
@@ -16,6 +16,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 use super::approval_contents::{open_chat, view as contents};
 use super::approval_finding as finding;
 use super::approval_guard::Aim;
+use super::approval_picture as picture;
 use super::card_places::stands;
 use crate::State;
 
@@ -41,7 +42,8 @@ pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<
     }
     let group = super::today_routines::section(t, "crew-waiting", "Needs you", count, phone).role("region").label("Needs you");
     let group = group.children(open.map(|r| stands(today_card(s, t, r, phone), TODAY, &r.request_id)));
-    let mut list = col().w_full().pt(4.0).gap(if phone { 4.0 } else { 0.0 });
+    // The rows under the card are requests of their own, so it keeps more from them than they do.
+    let mut list = col().w_full().pt(if open.is_some() { 8.0 } else { 4.0 }).gap(if phone { 4.0 } else { 0.0 });
     for r in s.crew_requests().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
         list = list.child(compact_row(s, t, r, phone));
     }
@@ -93,10 +95,12 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         s.crew_ui.approvals.view_only,
         // The call shows who gets it, which the ledger does not have.
         s.crew_call(id).is_some(),
-        r.unseen.as_ref().is_some_and(|talk| s.talk_on_screen(talk)),
-        r.unseen.as_ref().is_some_and(|talk| s.crew_ui.rooms.looks.first(talk).is_some()),
+        s.crew_ui.approvals.changed(id).is_some(),
+        r.unseen.as_ref().is_some_and(|talk| s.crew_ui.rooms.looks.is_unseen(talk)),
+        r.unseen.as_ref().is_some_and(|talk| s.has_unseen_to_read(talk)),
     ];
-    format!("{id} {parts:?} {} {}", r.findings.len(), s.crew_queue(r, false).count())
+    let files = (picture::stands_for(s, r), r.changed_after_yes.is_some());
+    format!("{id} {parts:?} {} {} {files:?}", r.findings.len(), s.crew_queue(r, false).count())
 }
 
 /// [`shape`] of every request that a talk can show.
@@ -192,12 +196,13 @@ fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
         .items_start()
         .child(face(s, t, r, if phone { 32.0 } else { 28.0 }))
         .child(head(s, t, r, &words, phone, Some(under)).grow(1.0).min_w(0.0));
+    let body = if editing(s, id) { Some(edit_body(s, t, r, phone, 0.0)) } else { contents(s, t, r, &words, phone, true) };
     region(s, t, r)
         .px(16.0)
         .py(16.0)
         .gap(12.0)
         .child(head)
-        .children(if editing(s, id) { Some(edit_body(s, t, r, phone, 0.0)) } else { contents(s, t, r, &words, phone, true) })
+        .children(picture::beside(s, t, r, body, phone, TODAY))
         .children(before_buttons(s, t, r, &words, phone, &aim))
         .children(error_line(s, t, id, phone))
         .children(foot(s, t, r, &words, phone, Place::Today, &aim))
@@ -210,11 +215,14 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
     let id = &r.request_id;
     let words = words(s, r);
     let aim = Aim::at(s, list, id);
-    let body = if editing(s, id) {
-        Some(edit_body(s, t, r, phone, 6.0).px(10.0).py(10.0))
-    } else {
-        contents(s, t, r, &words, phone, place != Place::Chat).map(|p| p.px(16.0).py(14.0))
+    let read = || contents(s, t, r, &words, phone, place != Place::Chat);
+    // The space around a frame is the same while the words are written, so it stays where it is.
+    let (body, side, top) = match (editing(s, id), picture::has_frame(r)) {
+        (true, false) => (Some(edit_body(s, t, r, phone, 6.0)), 10.0, 10.0),
+        (true, true) => (Some(edit_body(s, t, r, phone, 0.0)), 16.0, 14.0),
+        (false, _) => (read(), 16.0, 14.0),
     };
+    let body = picture::beside(s, t, r, body, phone, list).map(|body| body.px(side).py(top));
     region(s, t, r)
         .child(head(s, t, r, &words, phone, words.uses.clone()).w_full().px(16.0).py(12.0))
         .children(body.map(|b| b.border_sides([0.5, 0.0, 0.0, 0.0], c.border)))
@@ -245,16 +253,17 @@ pub(crate) fn after_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool)
     after(s, t, r, phone, Place::Chat).map(|more| more.px(16.0).pt(8.0))
 }
 
-/// What to know before the answer, the most pressing first: what looks wrong, that nobody looks into
-/// a command, that it waits for the person to read Telegram's words, and what can follow from a yes.
+/// What to know before the answer, the most pressing first: what looks wrong, what is new about the
+/// files, that nobody looks into a command, that it waits for the person to read Telegram's words,
+/// and what can follow from a yes.
 fn before_buttons(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, aim: &Aim) -> impl Iterator<Item = El> + use<> {
-    let parts = [
-        finding::view(s, t, r, phone, aim),
+    let files = picture::lines(s, t, r, phone, &aim.list);
+    let follows = [
         finding::command_note(t, r, words, phone),
         finding::unseen_note(s, t, r, phone),
         consequence(s, t, r, phone),
     ];
-    parts.into_iter().flatten()
+    finding::view(s, t, r, phone, aim).into_iter().chain(files).chain(follows.into_iter().flatten())
 }
 
 /// What can follow from a yes, right over the buttons.
@@ -311,23 +320,15 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
 }
 
 fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
-    row()
+    super::code_home_view::amber_mark(t, "Always asks", phone)
         .key(format!("crew-approval-always-{id}"))
         .label(format!("Always asks: {label}"))
         .help(label.to_owned())
-        .h(if phone { 26.0 } else { 22.0 })
-        .px(8.0)
-        .gap(4.0)
-        .items_center()
-        .radius(13.0)
-        .fill(t.colors.warning.alpha(0.16))
-        .child(el().size(5.0, 5.0).radius(2.5).fill(t.colors.warning))
-        .child(text("Always asks").font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.warning).single_line())
 }
 
 /// Yes, Edit and no, and in a talk the "without asking" switch under them. What the card can't
 /// show is read in the chat first, so there "Open chat" leads and the yes steps back. It does so too
-/// where something looks wrong, in its own place.
+/// where something looks wrong or a file can't be shown, in its own place.
 fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place, aim: &Aim) -> El {
     let a = &s.crew_ui.approvals;
     let id = r.request_id.clone();
@@ -335,6 +336,7 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
     let offer = r.offer(a.edit == Support::Yes);
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
     let unseen = words.missing == Missing::All;
+    let hides_a_file = picture::hides_a_file(s, r);
     let read = (unseen && place != Place::Chat).then(|| open_chat(s, t, r, phone));
     let rule = (place != Place::Today && r.rule_switch(a.rules, &a.always_asks)).then(|| rule_switch(s, t, r, phone, aim)).flatten();
     // Today has no switch, so its yes is for this once, whatever the switch in the chat says.
@@ -347,11 +349,17 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
         let variant = match (&read, unseen) {
             (Some(_), _) => ButtonVariant::Ghost,
             (None, true) => ButtonVariant::Secondary,
-            (None, false) if r.looks_wrong() => ButtonVariant::Secondary,
+            (None, false) if r.looks_wrong() || hides_a_file => ButtonVariant::Secondary,
             (None, false) => ButtonVariant::Default,
         };
         let press = id.clone();
-        button(label, variant, "send").on_press(aim.press(move |s| s.crew_approval_act(&press, allow)))
+        let label = if hides_a_file { r.anyway() } else { *label };
+        let yes = button(label, variant, "send").on_press(aim.press(move |s| s.crew_approval_act(&press, allow)));
+        // Those beside it stay where they are when it gets another name.
+        match picture::yes_width(r) {
+            Some(width) if !phone => yes.min_w(width),
+            _ => yes,
+        }
     });
     let edit = offer.edit.then(|| {
         let press = id.clone();
@@ -515,7 +523,8 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, if phone { 22.0 } else { 20.0 }))
         .color(t.colors.foreground)
         .wrap()
-        .max_lines(2)
+        // Two lines of a small phone end before what it is for.
+        .max_lines(if phone { 3 } else { 2 })
         .min_w(0.0);
     let check = r.check_short().map(|check| {
         let font = sans(if phone { 15.0 } else { 14.0 }, 400.0, if phone { 22.0 } else { 20.0 });
@@ -573,6 +582,7 @@ fn kept_words(s: &State, r: &ApprovalRequest, name: &str, place: Place) -> Strin
 
 /// An answered request in one line: "Allowed to send · from your phone" and what it was, or why
 /// it never reached the member. In a talk it is the mockup's folded row. A phone has two lines.
+/// Under it, that a file was changed after the yes.
 fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> El {
     let c = &t.colors;
     let id = r.request_id.clone();
@@ -580,6 +590,7 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     let font = |weight: f32| sans(if phone { 15.0 } else { 12.0 }, weight, if phone { 20.0 } else { 16.0 });
     let failure = s.crew_ui.approvals.failure(r, &name);
     let failed = failure.is_some();
+    let changed = r.changed_after_yes.as_ref().filter(|_| !failed);
     let went = !failed && (r.allowed() || r.state == RequestState::AutoAllowed);
     let line = failure.unwrap_or_else(|| r.outcome(&name, Some(s.crew_own_device())));
     // Whose version was still being written finds the words again.
@@ -590,28 +601,32 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     };
     let asked = words(s, r).asked(&name);
     let asked = if place == Place::Today { format!("{name}: {asked}") } else { asked };
+    let gap = if place == Place::Today { 8.0 } else { 10.0 };
+    let mark = icon(if went { &i::CIRCLE_CHECK } else { &i::X }, 14.0).color(if failed { c.destructive } else { c.muted_foreground });
     let mut out = row()
         .key(format!("crew-approval-result-{id}"))
-        .role(if failed { "alert" } else { "status" })
-        .label(format!("{line}{} {asked}", if line.ends_with('.') { "" } else { ":" }))
+        .role(if failed || changed.is_some() { "alert" } else { "status" })
+        .label(format!("{line}{} {asked}{}", if line.ends_with('.') { "" } else { ":" }, changed.map(|says| format!(". {says}")).unwrap_or_default()))
         .w_full()
         .min_h(if place == Place::Today { 32.0 } else { 40.0 })
         .py(6.0)
-        .gap(if place == Place::Today { 8.0 } else { 10.0 })
-        .items_center()
-        .child(icon(if went { &i::CIRCLE_CHECK } else { &i::X }, 14.0).color(if failed { c.destructive } else { c.muted_foreground }));
+        .gap(gap)
+        .items_center();
     if place != Place::Today {
         out = out.px(14.0).radius(10.0).fill(c.card).border(1.0, c.border);
     }
-    if failed {
+    let dismiss = || {
         let gone = id.clone();
-        let line = text(line).font(font(500.0)).color(c.destructive).wrap();
-        let dismiss = Button::new("Dismiss")
+        Button::new("Dismiss")
             .variant(ButtonVariant::Ghost)
             .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
             .build(t)
             .key(format!("crew-approval-dismiss-{id}"))
-            .on_press(move |s: &mut State| s.crew_result_dismiss(&gone));
+            .on_press(move |s: &mut State| s.crew_result_dismiss(&gone))
+    };
+    if failed {
+        let (out, dismiss) = (out.child(mark), dismiss());
+        let line = text(line).font(font(500.0)).color(c.destructive).wrap();
         return match super::approval_check::again(s, t, r, phone) {
             // Beside two buttons a phone leaves the words no room.
             Some(again) if phone => {
@@ -623,6 +638,18 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     }
     let line = text(line).font(font(500.0)).color(c.foreground);
     let asked = text(asked).font(font(400.0)).color(c.muted_foreground).single_line().truncate();
+    if let Some(says) = changed {
+        let says = text(says.clone()).font(font(400.0)).color(c.warning).wrap().key(format!("crew-approval-changed-after-{id}"));
+        let lines = col().grow(1.0).min_w(0.0).gap(2.0);
+        if phone {
+            // Beside "Dismiss" it would be a narrow column.
+            let lines = lines.child(line.wrap()).child(asked.w_full());
+            let head = row().w_full().gap(gap).items_center().child(mark).child(lines).child(dismiss().shrink_by(0.0));
+            return out.child(col().grow(1.0).min_w(0.0).gap(2.0).child(head).child(says.w_full()));
+        }
+        return out.child(mark).child(lines.child(line.single_line().truncate()).child(asked.w_full()).child(says)).child(dismiss());
+    }
+    let out = out.child(mark);
     if phone {
         return out.child(col().grow(1.0).min_w(0.0).child(line.wrap()).child(asked.w_full()));
     }

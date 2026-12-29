@@ -26,7 +26,7 @@ use crate::State;
 const OLDER: &str = "Update Troupe on your computer to write with your crew from Telegram.";
 const LEAVES: &str = "What you and your crew write there is kept by Telegram too, not only on your computer. Groups that keep to themselves stay out of it. Don't send passwords there.";
 /// Stands before the key is given, and under the switch for the news.
-const WHOLE: &str = "When somebody needs you, the whole request goes there: the mail, the command or the question. Of a changed file only its name and how many lines go. What a job or a routine brings goes there too, and so do files that an answer links.";
+const WHOLE: &str = "When somebody needs you, the whole request goes there: the mail, the command or the question. Of a changed file only its name and how many lines go. What a job or a routine brings goes there too, and so do files that your crew makes or an answer links.";
 const GOES_ON: &str = "What was begun from there goes on. Stop it in the chat.";
 const TELLS: &str = "Tell me there when somebody needs me or a routine is done";
 const LOST: &str = "Lost your phone? Press Disconnect here. Then look through your chats and skills.";

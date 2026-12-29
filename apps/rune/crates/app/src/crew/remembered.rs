@@ -36,6 +36,8 @@ const IN_NOTES: &str = "What changed in the notes";
 #[derive(Default)]
 pub(crate) struct RememberedUi {
     pub list: Remembered,
+    /// The host answered once, also that it has none of this.
+    pub heard: bool,
     /// This link was asked for the scope.
     watched: bool,
     /// The changes the host was asked to turn round, until it answers.
@@ -58,7 +60,7 @@ impl State {
         if self.crew_ui.remembered.watched || self.session.status != client::link::Status::Live || !self.crew.loaded {
             return;
         }
-        if !self.crew_talk_on() && self.about_member_id().is_none() {
+        if !self.crew_talk_on() && !self.activity_on_screen() && self.about_member_id().is_none() {
             return;
         }
         self.crew_ui.remembered.watched = true;
@@ -67,6 +69,7 @@ impl State {
 
     /// A frame of the scope. An older host answers with its Crew view, which has none of this.
     pub(crate) fn crew_remembered_watched(&mut self, value: &Value, delta: bool) {
+        self.crew_ui.remembered.heard = true;
         if delta {
             for member in self.crew_ui.remembered.list.add(value) {
                 self.notes_changed(&member);
@@ -134,18 +137,19 @@ impl State {
     }
 }
 
-/// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
-/// with, a routine or a skill it suggested, what the teammate learned to do, then what it left in the
+/// What the turn with the chat's own id `turn` left behind, for under its answer: the files it made,
+/// the job it goes on with, a routine or a skill it suggested, what the teammate learned to do, then what it left in the
 /// notes. None when it left nothing. One question at a time: the suggestions wait until the job is
 /// over. `folds` is whether the page folds the earlier rounds of a job away.
 fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>, folds: bool, placed: impl Fn(&str) -> bool) -> Option<El> {
+    let made = super::made::under(s, look, chat, turn, spot, folds, &placed);
     let noted = in_notes(s, look, chat, turn, &placed);
     let works = super::works_card::under(s, look, chat, turn, spot, folds);
     let learned = super::learned::under(s, look, chat, turn, &placed);
     let asks = s.works_here(chat, turn, spot.group()).any(|work| !model::crew_works::is_over(work));
     let suggested = if asks { None } else { super::suggested::under(s, look, chat, turn, &placed) };
     let skills = if asks { None } else { super::skill_offer::under(s, look, chat, turn, placed) };
-    let left: Vec<El> = [works, suggested, skills, learned, noted].into_iter().flatten().collect();
+    let left: Vec<El> = [made, works, suggested, skills, learned, noted].into_iter().flatten().collect();
     // One alone has the column too: what indents it is no space inside a card.
     (!left.is_empty()).then(|| col().key(format!("crew-left-{chat}-{turn}")).w_full().gap(6.0).children(left))
 }
@@ -171,8 +175,7 @@ fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str)
         .w_full()
         .gap(2.0)
         .items_start()
-        .child(mark(look, &i::BRAIN))
-        .child(words(look, with(notes::several_words(&changes), all.as_deref())))
+        .child(marked_words(look, &i::BRAIN, with(notes::several_words(&changes), all.as_deref())))
         .child(arrow(look, IN_NOTES, key.clone(), open));
     let list = open.then(|| {
         let kept = |one: &CrewRemembered| kept_words(s, &one.only_in).filter(|_| all.is_none());
@@ -187,14 +190,23 @@ pub(super) fn side(look: Look) -> f32 {
     if look.phone { 44.0 } else { 28.0 }
 }
 
-pub(super) fn mark(look: Look, glyph: &'static rune::Icon) -> El {
+/// `words` beside the icon of what they are about, which stands at their first line.
+pub(super) fn marked_words(look: Look, glyph: &'static rune::Icon, words: String) -> El {
     let glyph = icon(glyph, 14.0).color(look.t.colors.muted_foreground).a11y_hidden();
-    row().shrink_by(0.0).w(INDENT - 2.0).min_h(side(look)).items_center().child(glyph)
+    let mark = row().key("mark").shrink_by(0.0).w(INDENT - 2.0).h(look.small(400.0).line_height).items_center().child(glyph);
+    line_of(look, row().min_w(0.0).shrink().gap(2.0).items_start().child(mark).child(said(look, words)))
 }
 
-pub(super) fn words(look: Look, words: String) -> El {
-    let words = text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
-    row().min_w(0.0).shrink().min_h(side(look)).items_center().child(words.role("status"))
+fn words(look: Look, words: String) -> El {
+    line_of(look, said(look, words))
+}
+
+fn said(look: Look, words: String) -> El {
+    text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink().role("status")
+}
+
+fn line_of(look: Look, said: El) -> El {
+    row().min_w(0.0).shrink().min_h(side(look)).items_center().child(said)
 }
 
 pub(super) fn arrow(look: Look, label: &str, key: String, open: bool) -> El {
@@ -244,12 +256,14 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
             .key(format!("crew-remembered-undo-{}", change.id));
         pressed(button, waits, move |s| s.turn_round(&id))
     });
+    let said = with(said, kept.as_deref());
+    // In a list the buttons stand under each other.
+    let said = if marked { marked_words(look, &i::BRAIN, said) } else { words(look, said).grow(1.0) };
     let line = row()
         .w_full()
         .gap(2.0)
         .items_start()
-        .children(marked.then(|| mark(look, &i::BRAIN)))
-        .child(words(look, with(said, kept.as_deref())))
+        .child(said)
         .children(undo)
         .children(arrow);
     let other = notes::other(change).filter(|_| whole && !change.secret).map(|other| format!("It was \u{201c}{other}\u{201d}."));
@@ -335,18 +349,38 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
         let (spot, folds) = (Spot::chat(s, &session), !s.crew.only_to_read(&session));
-        under(s, Look { t, phone }, &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
+        under(s, Look::new(t, phone), &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
     }))
 }
 
-/// The answer a note comes from, as far as its page still exists.
-enum Way {
+/// The answer a note or a skill comes from, as far as its page still exists.
+pub(super) enum Way {
     Group(String, Option<String>),
     Own(String, Option<String>),
     Work(String),
 }
 
-fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
+impl Way {
+    pub fn go(&self, s: &mut State) {
+        match self {
+            Way::Group(id, turn) => {
+                s.open_group_here(id);
+                if let Some(turn) = turn {
+                    s.jump_to_group_turn(id, turn.clone());
+                }
+            }
+            Way::Own(id, turn) => {
+                s.open_member_here(id);
+                s.jump_to_turn(turn.clone());
+            }
+            Way::Work(chat) => {
+                s.open_chat_in_place(chat);
+            }
+        }
+    }
+}
+
+pub(super) fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
     let chat = from.chat_id.as_deref()?;
     let seat = s.crew.seat(chat)?;
     let turn = from.turn_id.clone();
@@ -402,21 +436,7 @@ pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, mo
         .on_press(move |s: &mut State| {
             // The sheet of a skill can stand over the very answer that this leads to.
             s.close_unchanged_skill_sheet();
-            match &way {
-                Way::Group(id, turn) => {
-                    s.open_group_here(id);
-                    if let Some(turn) = turn {
-                        s.jump_to_group_turn(id, turn.clone());
-                    }
-                }
-                Way::Own(id, turn) => {
-                    s.open_member_here(id);
-                    s.jump_to_turn(turn.clone());
-                }
-                Way::Work(chat) => {
-                    s.open_chat_in_place(chat);
-                }
-            }
+            way.go(s);
         });
     around(line)
 }

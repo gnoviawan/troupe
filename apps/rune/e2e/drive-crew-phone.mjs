@@ -541,7 +541,15 @@ async function untilDone() {
     has(end, 'Make the price table')
     await sleep(5_000)
     const all = await said(() => true)
-    if (all.length !== 2) throw new Error(`the crew wrote ${all.length} messages, not two`)
+    const wrote = all.filter((one) => !one.file)
+    if (wrote.length !== 2) throw new Error(`the crew wrote ${wrote.length} messages, not two`)
+    const files = all.filter((one) => one.file)
+    same(
+      'the files that came along',
+      files.map((one) => one.file),
+      ['beans.md', 'drinks.md']
+    )
+    if (files.some((one) => !one.silent)) throw new Error('a file rang')
     await openChat('ana')
     const card = { keyPrefix: 'crew-work-', role: 'group', text: 'Make the price table' }
     await pollWithin('that the job is done', card, { contains: 'Done, 3 of 3' }, 20_000)

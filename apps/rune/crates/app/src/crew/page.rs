@@ -10,6 +10,35 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 
+/// Under this a page has a phone's margins, however wide the window is.
+const NARROW: f32 = 560.0;
+/// The space at the sides of a page on a phone and in a narrow pane.
+pub(super) const NARROW_SIDE: f32 = 16.0;
+
+/// Whether a page in a pane `width` wide is a narrow one. Before the first layout it is not.
+pub(super) fn is_narrow(width: f32) -> bool {
+    width > 0.0 && width < NARROW
+}
+
+/// Whether the page on screen has as little room as on a phone, so what stands at the end of a line
+/// there goes under it.
+pub(super) fn is_tight(s: &State, phone: bool) -> bool {
+    phone || is_narrow(s.crew_ui.pane_width.get())
+}
+
+/// Under this a phone has no room for a sentence beside a button.
+const SMALL_PHONE: f32 = 360.0;
+
+/// Whether a phone is one of the narrowest. Before the first layout it is not.
+pub(super) fn is_small_phone() -> bool {
+    rune::memo::layout_size("overlay-root").is_some_and(|[w, _]| w < SMALL_PHONE)
+}
+
+/// The space at the sides of a page that has `wide` in a pane with room for it.
+pub(super) fn side(s: &State, phone: bool, wide: f32) -> f32 {
+    if is_tight(s, phone) { NARROW_SIDE } else { wide }
+}
+
 pub struct Page {
     key: &'static str,
     bar: Option<El>,

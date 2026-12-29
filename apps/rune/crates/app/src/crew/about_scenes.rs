@@ -10,12 +10,12 @@ use super::routine_scenes::{routine, run, show, today};
 use super::routines::RunsOf;
 use crate::State;
 
-const HOME: &str = "/data/crew/mia";
+pub(super) const HOME: &str = "/data/crew/mia";
 const DAY: f64 = 86_400_000.0;
 const MINUTE: i64 = 60_000;
 
 /// Mia, whose chat was opened before, on `tab` of her page.
-fn mia(s: &mut State, tab: AboutTab) {
+pub(super) fn mia(s: &mut State, tab: AboutTab) {
     super::apps_scene(s);
     s.crew_apps.page = SettingsPage::Approvals;
     s.session.composer.agents = ["Assistant", "Second assistant"]
@@ -129,6 +129,18 @@ pub fn brain_account_scene(s: &mut State) {
     s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = Some(json!({"defaultAccountId": "shop", "accounts": [
         {"id": "shop", "name": "Kopi Arunika", "signedIn": true}, {"id": "home", "name": "Home", "signedIn": true},
     ]}));
+}
+
+/// `--scene crew-about-brain-account-used`: the same with how much of the plan is used, which has to
+/// stand beside the name.
+pub fn brain_account_used_scene(s: &mut State) {
+    brain_account_scene(s);
+    let window = |kind: &str, group: &str, percent: u32| {
+        json!({"kind": kind, "group": group, "scope": null, "percent": percent, "resetsAt": null, "severity": null})
+    };
+    let windows = [window("session", "session", 84), window("weekly_all", "weekly", 91)];
+    let used = json!({"accountId": "shop", "status": "ok", "subscriptionType": "max", "checkedAt": 0, "message": null, "windows": windows});
+    s.account_group_mut(model::settings::accounts::Provider::Claude).usage.insert("shop".into(), used);
 }
 
 /// `--scene crew-about-brain-none`: no AI on this computer yet.

@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::crew::made::InPush;
 use crate::web::auth::principal::{normalized_state_dir, RemoteAuth};
 use crate::web::auth::registry::{Access, Approval, DeviceOrigin, DeviceRegistry};
 use crate::web::host_policy::{self, RemotePolicy};
@@ -30,6 +31,10 @@ pub const DEFAULT_MAX_BACKOFF_MS: u64 = 60_000;
 pub const DEFAULT_DEVICE_RATE_LIMIT: usize = 20;
 pub const DEFAULT_DEVICE_RATE_WINDOW_MS: u64 = 60_000;
 const MAX_SEEN_ENTRIES: usize = 4096;
+/// So long a push for a turn without words waits until it is known what that
+/// made, and how often it looks.
+const WAITS_FOR_FILES_MS: u64 = 2_000;
+const LOOKS_FOR_FILES_MS: u64 = 100;
 
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> u64;
@@ -311,6 +316,16 @@ pub(super) fn device_is_eligible(
             && device.origin != DeviceOrigin::Compat
             && (!kind.is_device_notice() || device.access == Access::FullControl)
     })
+}
+
+/// What a member of the crew made in the turn that `event` tells of, when it
+/// said nothing.
+fn made_in(event: &Event) -> InPush {
+    let crew = crate::crew::installed().filter(|_| event.kind == Kind::TurnFinished);
+    match crew.zip(event.chat.as_deref()) {
+        Some((crew, chat)) => crew.made_in_push(chat, &event.id),
+        None => InPush::Nothing,
+    }
 }
 
 impl Dispatcher {
@@ -646,6 +661,15 @@ impl Dispatcher {
             };
             job.subscription = live_sub;
 
+            let made = made_in(&job.event);
+            let waited_ms = now_ms.saturating_sub(job.event.created);
+            if matches!(made, InPush::NotYet) && waited_ms < WAITS_FOR_FILES_MS {
+                job.next_attempt_at = now_ms.saturating_add(LOOKS_FOR_FILES_MS);
+                let mut state = self.state.lock();
+                state.insert_ordered(job, self.config.max_queue_len);
+                continue;
+            }
+
             let rate_deferred_to = {
                 let mut state = self.state.lock();
                 if self.config.device_rate_limit > 0 {
@@ -716,12 +740,17 @@ impl Dispatcher {
                     }
                 }
             };
-            let encoded = match payload::encode_with_answer(
-                &job.host_id,
-                &job.event,
-                job.subscription.hide_content,
-                mint,
-            ) {
+            let hides = job.subscription.hide_content;
+            let encoded = match made {
+                InPush::Files { shown, hidden } => {
+                    let body = if hides { hidden } else { shown };
+                    payload::encode_saying(&job.host_id, &job.event, hides, body)
+                }
+                InPush::Nothing | InPush::NotYet => {
+                    payload::encode_with_answer(&job.host_id, &job.event, hides, mint)
+                }
+            };
+            let encoded = match encoded {
                 Ok(bytes) => bytes,
                 Err(code) => {
                     tracing::warn!(target: "termul::web::push", code, "failed to encode push payload");

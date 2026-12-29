@@ -340,6 +340,41 @@ fn a_rule_for_a_file_tool_covers_only_the_chats_own_folder_in_work_begun_alone()
     }
 }
 
+/// Not even one that the user gave the member to work in.
+#[tokio::test]
+async fn a_folder_of_the_user_is_not_the_members_own_one() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let store = std::sync::Arc::new(store);
+    let edit = command("Edit", "edit");
+    store.rule_from_request(&edit, None, None).unwrap();
+    let user = tempfile::tempdir().unwrap();
+    let given = troupe_protocol::ws::CrewFolderAddPayload {
+        member_id: "ana".into(),
+        path: user.path().to_str().unwrap().into(),
+        instead_of: None,
+    };
+    let given = store.add_folder(given).await.unwrap();
+    let home = store.homes().root().join("ana").canonicalize().unwrap();
+    let mut session = crate::acp::session::DriverState::new();
+    session.set_session_root("chat".into(), home.clone());
+    let mut decide = |call: &str, folder: &std::path::Path, began_alone: bool| {
+        let file = folder.join("a.csv");
+        session.note_crew_notification(&json!({ "sessionId": "chat", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": call, "kind": "edit", "title": "Edit",
+            "status": "pending", "rawInput": { "file_path": file }, "locations": [{ "path": file }],
+        }}));
+        let asked = serde_json::from_value(json!({ "toolCallId": call })).unwrap();
+        let mut context = session.crew_tool_details("chat", &asked).3;
+        context.began_alone = began_alone;
+        let option = store.approve_request(&mut edit.clone(), &context, &registry(), false);
+        option.unwrap().is_some()
+    };
+    let folder = std::path::Path::new(&given.folders[0].path);
+    assert!(decide("1", &home, true));
+    assert!(!decide("2", folder, true), "it asks, as anywhere else");
+    assert!(decide("3", folder, false), "the user asked for that work");
+}
+
 #[test]
 fn a_rule_that_is_off_or_another_members_does_not_count_in_work_begun_alone() {
     let (_dir, store) = store(SubagentApprovals::AllowAll);

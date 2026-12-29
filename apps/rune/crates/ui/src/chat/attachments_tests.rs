@@ -75,7 +75,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             zoom_key: Rc::new(|_: &S, _: &KeyEvent| None),
             download: Rc::new(|s: &mut S, _tx: &mut rune::Tx| s.downloads += 1),
         };
-        lightbox::view(t, viewer, shown, false, actions, &mut layer);
+        lightbox::view(t, viewer, shown, false, actions, None, &mut layer);
     }
     root.children(layer)
 }

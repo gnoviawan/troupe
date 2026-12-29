@@ -17,11 +17,12 @@
 //! crew is paused ([`turns`]). A
 //! stopped crew chat reopens in its member's home, or in the parked folder
 //! of a member who was let go ([`reopen`]). Chat lists keep a member's chats
-//! apart from quick chats ([`listing`]). The member's MCP server list is
+//! apart from quick chats ([`listing`]). A member may also be given
+//! [`folders`] of the user to work in. The member's MCP server list is
 //! resolved on launch and saved on its chats for host reopens. What is
 //! changed for the member reaches each open chat before its next turn
 //! ([`picks`]). What a member wrote into its notes while it worked is told and
-//! can be undone ([`remembered`]). How a member does a kind of work is in its
+//! can be undone ([`remembered`]), and so are the files it made ([`made`]). How a member does a kind of work is in its
 //! [`skills`].
 //!
 //! A member's routines are automations in its scope
@@ -46,6 +47,7 @@ pub mod requests;
 pub mod chat;
 pub mod draft;
 mod failed_opens;
+pub mod folders;
 pub(crate) mod from_phone;
 mod given;
 mod gone;
@@ -55,6 +57,7 @@ mod secrets;
 mod tool_name;
 pub mod home;
 pub mod listing;
+pub(crate) mod made;
 pub mod initiative;
 mod let_go;
 mod load;
@@ -87,6 +90,7 @@ use serde_json::{json, Value};
 use troupe_protocol::ws::CrewRetainedChat;
 
 pub use check::read_saved_talks;
+pub use made::look_after_a_cut;
 pub use model::{
     CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,
@@ -121,6 +125,8 @@ pub fn view_value(view: &CrewView) -> Value {
     fields.remove("privateWork");
     // `crew_member_open_chat` takes another AI.
     fields.insert("takesAnotherAi".to_string(), Value::Bool(true));
+    // `crew_folder_add` and `crew_folder_remove` are known.
+    fields.insert("takesFolders".to_string(), Value::Bool(true));
     let members = fields.get_mut("members").and_then(Value::as_array_mut);
     for (member, of) in members.into_iter().flatten().zip(&view.state.members) {
         member["chats"] = json!(view.state.chats_of(of));
@@ -181,6 +187,11 @@ pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
         watches.publish(WatchKind::Crew, remembered::REMEMBERED_SCOPE, || {
             delta.clone()
         });
+    });
+    let made_relay = Arc::clone(&relay);
+    store.made.on_change(move |delta| {
+        let watches = made_relay.watches();
+        watches.publish(WatchKind::Crew, made::MADE_SCOPE, || json!(delta));
     });
     let skills_relay = Arc::clone(&relay);
     store.skills.on_change(move |all| {

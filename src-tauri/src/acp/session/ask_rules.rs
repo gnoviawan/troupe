@@ -1,4 +1,4 @@
-//! The ask rules each session was opened with (`manager::ask_rules`).
+//! What each session was opened with (`manager::ask_rules`).
 
 use std::sync::Arc;
 
@@ -6,7 +6,7 @@ use parking_lot::Mutex;
 
 use super::background_commands::CommandState;
 use super::DriverState;
-use crate::acp::manager::{AskRules, BackgroundWork, ACP_SESSION_WORKING};
+use crate::acp::manager::{BackgroundWork, OpenedWith, ACP_SESSION_WORKING};
 
 /// The host reopens a live session, from the moment that is admitted until it is
 /// over. Someone who opens the chat does not: the host answers that itself.
@@ -51,23 +51,26 @@ impl Drop for HeldReopen {
 }
 
 impl DriverState {
-    pub(crate) fn set_ask_rules(&mut self, session_id: &str, rules: AskRules) {
-        self.ask_rules.insert(session_id.to_string(), rules);
+    pub(crate) fn set_opened_with(&mut self, session_id: &str, opened: OpenedWith) {
+        self.opened_with.insert(session_id.to_string(), opened);
     }
 
     /// The agent is asked to reopen `session_id`, or failed to: nothing is known
     /// to hold until it has done so.
-    pub(crate) fn lose_ask_rules(&mut self, session_id: &str) {
-        self.ask_rules.remove(session_id);
+    pub(crate) fn lose_opened_with(&mut self, session_id: &str) {
+        self.opened_with.remove(session_id);
     }
 
-    /// The rules `session_id` holds to; none while a [`HeldReopen`] may replace
-    /// them.
-    pub(crate) fn ask_rules(&self, session_id: &str) -> AskRules {
+    /// The rules and folders `session_id` has; none while a [`HeldReopen`] may
+    /// replace them.
+    pub(crate) fn opened_with(&self, session_id: &str) -> OpenedWith {
         if self.held_reopens.contains_key(session_id) {
-            return AskRules::None;
+            return OpenedWith::default();
         }
-        self.ask_rules.get(session_id).copied().unwrap_or_default()
+        self.opened_with
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// What the agent of `session_id` does that ends with its session. A

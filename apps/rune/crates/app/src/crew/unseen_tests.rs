@@ -9,17 +9,18 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 
-use super::{AGAIN, GONE, LOOKED, TOP};
+use super::{AGAIN, END, GONE, LINE, LOOKED, Place, Places, TOP, Talk};
 use crate::crew_rooms_tests::{at_end, rect, rest, says, scene, update, update_in_place};
 use crate::crew_routines_tests::{answer, calls};
 use crate::tests::{present, runtime_with, tap_settled};
-use crate::{State, crew};
+use crate::{Route, State, crew};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONES: [(f32, f32); 2] = [(390.0, 844.0), (320.0, 640.0)];
 const GROUP: &str = "shop-team";
 const SEEN: &str = "crew_talk_seen";
 const SAYS: &str = "Mia asks because you haven't seen what was written in Telegram.";
+const SAID: &str = "Mia asked because you hadn't seen what was written in Telegram.";
 
 fn in_group(rev: i64) -> Value {
     json!({"groupId": GROUP, "rev": rev})
@@ -254,8 +255,13 @@ fn the_card_says_why_it_asks_and_has_the_way_to_a_talk_that_is_elsewhere() {
         let mut rt = live(crew::approval_chat_scene, size);
         assert!(!present(&rt, note), "a request of an older computer");
         waits_for(&mut rt, &json!({"memberId": "mia"}));
+        assert!(says(&rt, SAYS) && !present(&rt, read), "the computer has not said more");
+        hears(&mut rt, &[]);
+        assert!(says(&rt, SAID) && !present(&rt, read), "somebody looked since");
+        hears(&mut rt, &[in_mias(7)]);
         assert!(says(&rt, SAYS) && !present(&rt, read), "it is this talk");
         waits_for(&mut rt, &json!({"groupId": "nobody-knows"}));
+        hears(&mut rt, &[json!({"groupId": "nobody-knows", "rev": 7})]);
         assert!(says(&rt, SAYS) && !present(&rt, read), "nothing to open");
 
         // What stands in this talk and was not in view has a way to it as well.
@@ -366,6 +372,8 @@ fn read_it_goes_to_the_first_message_that_nobody_saw() {
         });
         rest(&mut rt);
         assert!(says(&rt, SAYS) && !present(&rt, read), "{size:?}: it was all in view");
+        hears(&mut rt, &[]);
+        assert!(says(&rt, SAID) && !says(&rt, SAYS), "{size:?}: the computer has the look");
     }
 }
 
@@ -493,4 +501,163 @@ fn a_teammates_chat_is_looked_at_in_code_as_well() {
     presses(&mut rt, DESKTOP);
     stands_open(&mut rt, 2.0);
     assert_eq!(told(&rt), [raka]);
+}
+
+/// A row has room and buttons around its words. With those alone in view nobody read a line.
+#[test]
+fn the_beginning_and_the_end_have_a_line_of_the_words() {
+    let raka = json!({"memberId": "raka", "rev": 7});
+    for scene_of in [crew::chat_via_scene as fn(&mut State), crew::code_chat_via_scene] {
+        for size in [DESKTOP, PHONES[0]] {
+            let mut rt = live(scene_of, size);
+            hears(&mut rt, &[with(raka.clone(), &["turn:u3"])]);
+            rest(&mut rt);
+            let all = rt.elements();
+            let words = all.iter().find(|e| e.text.as_deref() == Some("Good. Post it at ten.")).expect("the words").rect;
+            let row = rt.state.crew_ui.rooms.looks.places.messages.values().next().and_then(|at| at.row).expect("the row");
+            let over = words[1] - row[1];
+            let under = row[1] + row[3] - words[1] - words[3];
+            assert!(over + words[3] <= LINE && under + words[3] <= END, "{size:?}: {over} over it, {under} under it");
+        }
+    }
+}
+
+/// A browser moves the page up when the keyboard of a phone comes, and the top of a talk goes out of
+/// the window. The bar that a tablet has there instead covers nothing of it.
+#[test]
+fn what_a_keyboard_may_hide_was_not_seen() {
+    let size = PHONES[0];
+    // The last one stands low, and the tenth where it is in sight however far the page was moved.
+    for (keyboard, id, is_seen) in [(0.0, "m-20", true), (40.0, "m-20", true), (336.0, "m-20", false), (336.0, "m-10", true)] {
+        let mut rt = group_with(1, 20, 0, size);
+        rt.set_keyboard_inset(keyboard);
+        rest(&mut rt);
+        assert!(!rt.core().app_handles_keyboard(), "the browser still moves the page");
+        if id == "m-10" {
+            let top = rt.state.crew_ui.rooms.looks.places.talks[&crew_rooms::scope(GROUP)][1];
+            reads_at(&mut rt, id, 350.0 - top);
+        }
+        hears(&mut rt, &[with(in_group(20), &[id])]);
+        presses(&mut rt, size);
+        stands_open(&mut rt, 1.0);
+        assert_eq!(told(&rt).len(), usize::from(is_seen), "{id} under {keyboard}");
+    }
+}
+
+#[test]
+fn a_chats_own_window_does_not_say_that_somebody_looked() {
+    let leo = Talk::Member("leo".into());
+    let mut rt = live(crew::simple_scene, DESKTOP);
+    hears(&mut rt, &[in_mias(7), json!({"memberId": "leo", "rev": 7})]);
+    presses(&mut rt, DESKTOP);
+    assert!(rt.state.has_unseen_to_read(&leo));
+    rt.state.route = Route::ThreadWindow("crew-mia".into());
+    assert!(!rt.state.has_unseen_to_read(&leo), "nor has it a way to them");
+    stands_open(&mut rt, 1.0);
+    assert_eq!(told(&rt), [] as [Value; 0]);
+    rt.state.route = Route::default();
+    stands_open(&mut rt, 2.0);
+    assert_eq!(told(&rt), [in_mias(7)]);
+}
+
+/// A talk from 100 down that is `high`, and in it a message with its row and the words in it, each as
+/// where it begins and how high it is.
+#[test]
+fn the_beginning_the_words_and_the_end_are_in_view_or_not() {
+    let sees_in = |sight: [f32; 2], high: f32, row: [f32; 2], words: Option<[f32; 2]>| {
+        let place = |[y, high]: [f32; 2]| [0.0, y, 390.0, high];
+        let mut places = Places { sight: sight.into(), ..Places::default() };
+        places.talks.insert("talk".into(), place([100.0, high]));
+        places.messages.insert(("talk".into(), "m".into()), Place { row: Some(place(row)), words: words.map(place) });
+        places.in_view("talk", "m")
+    };
+    let sees = |high: f32, row: [f32; 2], words: Option<[f32; 2]>| sees_in([0.0, 844.0], high, row, words);
+    // One line, and one line under a photo.
+    assert_eq!(sees(600.0, [400.0, 60.0], None), [true; 3]);
+    assert_eq!(sees(600.0, [300.0, 240.0], Some([476.0, 40.0])), [true; 3]);
+    // Higher than the talk: a long text, and one under a photo.
+    assert_eq!(sees(600.0, [110.0, 2000.0], None), [true, true, false]);
+    assert_eq!(sees(600.0, [600.0, 2000.0], Some([776.0, 1824.0])), [true, false, false], "only the photo");
+    assert_eq!(sees(600.0, [-60.0, 2000.0], Some([116.0, 1824.0])), [false, true, false], "only the words");
+    assert_eq!(sees(600.0, [-1400.0, 2000.0], Some([-1224.0, 1824.0])), [false, false, true]);
+    // One line under a photo, which is still under the lower edge.
+    assert_eq!(sees(600.0, [470.0, 240.0], Some([646.0, 40.0])), [true, false, false]);
+    // A low talk has room for a line at the end of a long text, and a lower one has not.
+    assert_eq!(sees(120.0, [-1880.0, 2100.0], None), [false, false, true]);
+    assert_eq!(sees(END - 1.0, [120.0, 40.0], None), [false; 3]);
+    // Under the keyboard of a phone, over what the page can have been moved by, and between them.
+    let sees = |row: [f32; 2]| sees_in([336.0, 508.0], 600.0, row, None);
+    assert_eq!(sees([500.0, 60.0]), [false; 3]);
+    assert_eq!(sees([300.0, 60.0]), [false; 3]);
+    assert_eq!(sees([400.0, 60.0]), [true; 3]);
+    assert_eq!(sees([340.0, 400.0]), [true, true, false]);
+    assert_eq!(sees_in([336.0, 336.0 + END - 1.0], 600.0, [340.0, 40.0], None), [false; 3]);
+}
+
+/// The last message from the phone, in each place that shows one: a photo with eighty lines under it.
+/// Over it the talk is higher than the window. With its talk and the name of its row.
+fn photos(size: (f32, f32)) -> [(Runtime<State>, Value, String); 3] {
+    let chat = |of: fn(&mut State)| {
+        let mut s = scene(of);
+        s.session.status = Status::Live;
+        let said = s.session.chat.acp.messages.get_mut("crew-raka").expect("the chat");
+        let photo = json!({"type": "image", "mimeType": "image/png", "data": "AA=="});
+        let words = |line: &str| json!({"type": "text", "text": line.repeat(80)});
+        for (id, blocks) in [("a2", vec![words("One more.\n\n")]), ("turn:u3", vec![photo, words("One more line.\n")])] {
+            said.iter_mut().find(|message| message.id == id).expect("the message").blocks = blocks;
+        }
+        runtime_with(s, size)
+    };
+    let group = || {
+        let mut s = State::default();
+        let mut state = group_page(&mut s, 1, 20, 20);
+        state["entries"][19]["files"] = json!([{"id": "photo", "name": "picture.png", "mimeType": "image/png", "size": 900}]);
+        s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: format!("group:{GROUP}"), state });
+        s.session.sync.sent.clear();
+        s.session.status = Status::Live;
+        runtime_with(s, size)
+    };
+    let rakas = with(json!({"memberId": "raka", "rev": 7}), &["turn:u3"]);
+    let scrolls = |talk: &str, row: &str| format!("{}/{row}", ui::chat::scroll_key(talk));
+    [
+        (chat(crew::chat_via_scene), rakas.clone(), scrolls("crew-raka", "crew-message-turn:u3")),
+        // Code names the row after the message.
+        (chat(crew::code_chat_via_scene), rakas, "turn:u3".to_owned()),
+        (group(), with(in_group(7), &["m-20"]), scrolls(&crew_rooms::scope(GROUP), "crew-group-message-m-20")),
+    ]
+}
+
+/// With the photo alone in view nobody read how the words begin.
+#[test]
+fn words_under_a_photo_are_seen_from_their_first_line() {
+    for size in [DESKTOP, PHONES[0]] {
+        for (mut rt, talk, row) in photos(size) {
+            rt.settle_all();
+            rest(&mut rt);
+            hears(&mut rt, std::slice::from_ref(&talk));
+            presses(&mut rt, size);
+            stands_open(&mut rt, 1.0);
+            let looks = &rt.state.crew_ui.rooms.looks.places;
+            let high = looks.talks.values().next().expect("the talk")[3];
+            let at = looks.messages.values().next().unwrap_or_else(|| panic!("{size:?} {row}: no message"));
+            let [Some([_, top, ..]), Some([_, words, ..])] = [at.row, at.words] else {
+                panic!("{size:?} {row}: the row is at {:?} and the words at {:?}", at.row, at.words);
+            };
+            let over = words - top;
+            assert!(over > LINE, "{size:?} {row}: the photo is only {over} high");
+            let goes = |rt: &mut Runtime<State>, at: f32| {
+                rt.update_if(|_, tx| {
+                    tx.scroll_key_to(row.clone(), at);
+                    true
+                });
+                rest(rt);
+            };
+            goes(&mut rt, high - over);
+            stands_open(&mut rt, 2.0);
+            assert_eq!(told(&rt), [] as [Value; 0], "{size:?} {row}: its end, and the photo");
+            goes(&mut rt, TOP);
+            stands_open(&mut rt, 3.0);
+            assert_eq!(told(&rt).len(), 1, "{size:?} {row}");
+        }
+    }
 }

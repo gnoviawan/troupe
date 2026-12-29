@@ -347,7 +347,27 @@ impl State {
     /// What the arrow of a group's page on a phone says: where [`State::leave_code_tab`] goes.
     pub(super) fn leave_code_words(&self) -> &'static str {
         let id = self.code_crew_on_phone().map(shown_id);
-        let from = id.and_then(|id| self.crew_ui.code_tabs.from.get(&id));
+        self.under_words(id.and_then(|id| self.crew_ui.code_tabs.from.get(&id)))
+    }
+
+    /// What the arrow of a chat that lies over Code says: where `leave_apart_in_code` goes.
+    pub(super) fn leave_chat_words(&self, chat: &str) -> &'static str {
+        match self.crew_ui.code_tabs.from.get(&format!("chat-{chat}")) {
+            None if self.active_project().is_none() => "Back to Crew",
+            None => self.under_words(self.active_code_tab_id().map(Under::Tab).as_ref()),
+            under => self.under_words(under),
+        }
+    }
+
+    /// Whether `over` was opened over `chat`.
+    pub(super) fn is_under(&self, over: &str, chat: &str) -> bool {
+        match self.crew_ui.code_tabs.from.get(&format!("chat-{over}")) {
+            Some(Under::View(view)) => matches!(view, QuickView::Chat(under) if under == chat),
+            _ => self.active_project().is_some() && self.active_code_tab_id().is_some_and(|tab| tab == format!("chat-{chat}")),
+        }
+    }
+
+    fn under_words(&self, from: Option<&Under>) -> &'static str {
         let under = match from {
             Some(Under::View(QuickView::Chat(_))) => return "Back to the chat",
             Some(Under::View(view)) => view_shown(view),
@@ -635,7 +655,7 @@ pub(crate) fn view_name(s: &State, t: &'static Tokens) -> Option<El> {
             .gap(8.0)
             .items_center()
             .radius(8.0)
-            .fill(c.keycap_fill)
+            .fill(ui::workspace::open_tab_fill(t))
             .child(icon(mark, 14.0).color(c.muted_foreground).a11y_hidden())
             .child(
                 text(name.clone())

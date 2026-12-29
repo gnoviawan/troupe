@@ -566,6 +566,12 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             let refusal = approve_capability_refusal(&id, env);
             handle_crew_member_upsert(id, &req.payload, acp, refusal).await
         }
+        "crew_folder_add" => {
+            super::crew_folders::handle_crew_folder_add(id, req.payload, env).await
+        }
+        "crew_folder_remove" => {
+            super::crew_folders::handle_crew_folder_remove(id, req.payload, env).await
+        }
         "crew_member_memory" => {
             handle_crew_member_memory(id, &req.type_, &req.payload).await
         }

@@ -630,10 +630,7 @@ impl ThreadControl {
                 .relay
                 .rendezvous()
                 .ok_or(ThreadControlError::Unavailable)?;
-            // Another program knows the title of a request, not what its card shows.
-            let is_blind = crate::crew::installed()
-                .is_some_and(|crew| crew.requests.is_blind_yes(&request_id, &option_id));
-            if is_blind || PermissionRendezvous::is_host_ticket(&request_id) {
+            if PermissionRendezvous::is_host_ticket(&request_id) {
                 return Err(ThreadControlError::AnswerInTroupe(request_id));
             }
             match rendezvous
@@ -659,6 +656,7 @@ impl ThreadControl {
                 Err(RespondError::InvalidOption) => {
                     Err(ThreadControlError::ApprovalOption(option_id))
                 }
+                Err(RespondError::Unseen(_)) => Err(ThreadControlError::AnswerInTroupe(request_id)),
                 Err(error) => {
                     log::info!("[thread-control] a permission answer was refused ({error:?})");
                     Err(ThreadControlError::UnknownApproval(request_id))

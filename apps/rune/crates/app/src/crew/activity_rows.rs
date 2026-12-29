@@ -14,10 +14,13 @@ use model::crew_works_told::Stand;
 use rune::{Color, El, Icon, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use troupe_protocol::ws::{CrewNoteFrom, CrewPlace};
 use ui::ButtonVariant;
 use ui::type_::sans;
 
+use super::about_tab::AboutTab;
 use super::local_time;
+use super::remembered::{Way, way};
 use super::routine_app::Fix;
 use super::routine_parts::time;
 use super::schedule::small;
@@ -50,9 +53,11 @@ pub(super) fn list(s: &State, t: &'static Tokens, rows: &[Row], phone: bool) -> 
 pub(super) fn matches(s: &State, entry: &Row, query: &str) -> bool {
     let name = name(s, entry);
     let (title, (detail, _)) = (entry.what.title(&name), detail(s, entry, &name));
-    // One line can stand for several jobs, and it names the first.
+    // One line can stand for several jobs, notes or skills, and it names the first of them.
     let jobs: Vec<String> = match entry.what {
         What::Handed(handed) => handed.turns.iter().map(|turn| crew_room_words::title(turn)).collect(),
+        What::Noted(noted) => noted.notes(),
+        What::Learned(learned) => learned.names(),
         _ => Vec::new(),
     };
     let texts = [name.as_str(), title.as_str(), detail.as_str()].into_iter().chain(jobs.iter().map(String::as_str));
@@ -73,6 +78,10 @@ enum Go {
     Group(String, String),
     /// The card of a job.
     Job(String),
+    /// The answer a note or a skill comes from.
+    Answer(Way),
+    /// What stands now, in a tab of About.
+    About(String, AboutTab),
 }
 
 impl Go {
@@ -98,7 +107,23 @@ impl Go {
             What::Capped(capped) => Go::hand_off(s, capped.turn),
             What::NotDone(turn) => Go::hand_off(s, turn),
             What::Job(work, _) => s.way_to_chat(&work.chat_id).map(|_| Go::Job(work.id.clone())),
+            What::Noted(noted) => {
+                let note = noted.first();
+                Some(Go::answer(s, &note.from, &note.member_id, AboutTab::Memory))
+            }
+            What::Learned(learned) => {
+                let change = learned.first();
+                Some(Go::answer(s, &change.from, &change.member_id, AboutTab::Abilities))
+            }
+            What::Moved(moved) => Some(Go::About(moved.member.clone(), AboutTab::Brain)),
+            // The chat opens at its end, where the notice of the limit stands.
+            What::Limited(limited) => Some(Go::Member(limited.member.clone(), None)),
         }
+    }
+
+    /// The answer something came with, while its page exists, else what About says of it.
+    fn answer(s: &State, from: &CrewNoteFrom, member: &str, tab: AboutTab) -> Go {
+        way(s, from).map_or_else(|| Go::About(member.to_owned(), tab), Go::Answer)
     }
 
     /// Where a hand-off was made: its group, or the chat of who asked where they asked it.
@@ -139,6 +164,11 @@ impl Go {
                 s.jump_to_turn(Some(turn.clone()));
             }
             Go::Job(id) => s.open_job(id),
+            Go::Answer(way) => way.go(s),
+            Go::About(member, tab) => {
+                s.open_about_here(member);
+                s.select_about_tab(*tab);
+            }
         }
     }
 }
@@ -223,6 +253,8 @@ fn part(s: &State, t: &'static Tokens, entry: &Row, phone: bool) -> El {
 fn key(entry: &Row) -> String {
     match entry.what {
         What::NotDone(turn) => format!("{}-failed", turn.id),
+        // The chat that began with another AI can be the one that stands at its limit.
+        What::Limited(limited) => format!("{}-limit", limited.chat),
         _ => entry.id().to_owned(),
     }
 }
@@ -241,7 +273,7 @@ fn pressable(line: El, t: &Tokens) -> El {
 }
 
 /// The face, what happened, and the time at the right with the row's button left of it. A phone
-/// has the button under the words, as the Schedule has. `count` is how many rows this one stands for.
+/// and a narrow pane have the button under the words, as the Schedule has. `count` is how many rows this one stands for.
 fn shape(s: &State, t: &'static Tokens, entry: &Row, count: Option<El>, phone: bool) -> El {
     let c = &t.colors;
     let name = name(s, entry);
@@ -264,9 +296,9 @@ fn shape(s: &State, t: &'static Tokens, entry: &Row, count: Option<El>, phone: b
             second(detail, ink, phone).key(format!("crew-activity-detail-{}", key(entry)))
         }));
     let out = row().w_full().py(10.0).gap(12.0).items_start().child(face(s, t, entry));
-    if phone {
+    if super::page::is_tight(s, phone) {
         let button = button.map(|button| row().w_full().pt(4.0).child(button));
-        return out.child(words.children(count).children(button)).child(clock(t, entry, true).pt(2.0));
+        return out.child(words.children(count).children(button)).child(clock(t, entry, phone).pt(2.0));
     }
     let end = row().gap(8.0).items_center().self_center().children(count).children(button).child(clock(t, entry, false));
     out.child(words).child(end)
@@ -343,10 +375,13 @@ fn glyph(t: &Tokens, entry: &Row) -> (&'static Icon, Color) {
         What::Answered(_) => (&i::CIRCLE_MINUS, c.muted_foreground),
         What::Expired(_) | What::Skipped(_) => (&i::CLOCK, c.muted_foreground),
         What::Stopped(_) | What::Job(_, Stand::Left) => (&i::CIRCLE_MINUS, c.muted_foreground),
-        What::Failed(_) | What::NotDone(_) => (&i::XCIRCLE, c.destructive),
+        What::Failed(_) | What::NotDone(_) | What::Limited(_) => (&i::XCIRCLE, c.destructive),
         What::Done(_) | What::Job(_, Stand::Done) => (&i::CIRCLE_CHECK, c.muted_foreground),
         What::Job(..) => (&i::LIST_CHECKS, c.muted_foreground),
         What::Handed(_) | What::Capped(_) => (&i::ARROW_RIGHT_LEFT, c.muted_foreground),
+        What::Noted(_) => (&i::BRAIN, c.muted_foreground),
+        What::Learned(_) => (&i::SPARKLES, c.muted_foreground),
+        What::Moved(_) => (&i::REFRESH_CW, c.muted_foreground),
     }
 }
 
@@ -364,6 +399,10 @@ fn who<'a>(s: &'a State, entry: &Row) -> Option<&'a CrewMemberView> {
         What::Capped(capped) => named(&capped.turn.member_id),
         What::NotDone(turn) => named(&turn.member_id),
         What::Job(work, _) => named(&work.member_id),
+        What::Noted(noted) => named(&noted.first().member_id),
+        What::Learned(learned) => named(&learned.first().member_id),
+        What::Moved(moved) => named(&moved.member),
+        What::Limited(limited) => named(&limited.member),
     }
 }
 
@@ -409,7 +448,17 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
         What::Job(work, _) => {
             (s.job_now(work).map(|job| placed(job.group.map(|group| group.name.as_str()), &job.line(s))).unwrap_or_default(), false)
         }
+        What::Noted(noted) => (there(s, &noted.first().from, noted.about()), false),
+        What::Learned(learned) => (there(s, &learned.first().from, learned.about()), false),
+        What::Moved(moved) => (moved.about(name), false),
+        What::Limited(limited) => (limited.on.clone(), false),
     }
+}
+
+/// "Shop team · Taken back": the group something was learned in, in front of the rest.
+fn there(s: &State, from: &CrewNoteFrom, about: Vec<String>) -> String {
+    let group = from.place.as_ref().and_then(CrewPlace::group).and_then(|id| s.group_named(id));
+    group.map(|group| group.name.clone()).into_iter().chain(about).collect::<Vec<_>>().join(" · ")
 }
 
 fn job(s: &State, r: &ApprovalRequest) -> Option<String> {

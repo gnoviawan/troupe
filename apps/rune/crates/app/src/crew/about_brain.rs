@@ -24,7 +24,7 @@ use super::rows::{blank, button, part, shell, title, words};
 /// Overlay keys of the menus.
 const THINKING: &str = "crew-brain-thinking-menu";
 const MODE: &str = "crew-brain-mode-menu";
-pub(super) const USUAL: &str = "Its usual model";
+pub(in crate::crew) const USUAL: &str = "Its usual model";
 
 pub(super) fn sections(
     s: &State,
@@ -202,13 +202,14 @@ fn locked(s: &State) -> bool {
 
 /// A row with its name on the left and a picker on the right.
 fn choice(t: &Tokens, key: &str, name: &str, under: &str, phone: bool, control: El) -> El {
-    // One word has nowhere to give way: the value beside it does.
-    let words = if name.contains(' ') || !under.is_empty() {
-        words(t, name, under, phone)
-    } else {
-        title(t, name, phone).shrink_by(0.0).grow(1.0)
-    };
-    shell(key, phone).role("group").label(name.to_owned()).child(words).child(control)
+    // One word has nowhere to give way, and a small phone wraps the row instead. Then the name keeps
+    // its width and takes no more, or the row sees that both fit when they don't.
+    let is_whole = under.is_empty() && (phone || !name.contains(' '));
+    let words = if is_whole { title(t, name, phone).shrink_by(0.0) } else { words(t, name, under, phone) };
+    let line = shell(key, phone).justify_between().role("group").label(name.to_owned());
+    // A small phone puts a long value under the name. Words under a name give way by themselves.
+    let line = if phone && under.is_empty() { line.flex_wrap() } else { line };
+    line.child(words).child(control)
 }
 
 /// The AI and its model, then its thinking level where it has any to pick from.
@@ -355,7 +356,27 @@ fn account_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: boo
     let host = Host::Chat(member_chat_id(s, m)?);
     let view = s.account_view(&host)?;
     let menu = account_menu(t, &host, &view, phone, layer);
-    Some(card(t, "crew-brain-account-card", vec![choice(t, "crew-brain-sign-in", "Sign-in", "", phone, menu)]))
+    // A phone's line has no room for the name and this beside it.
+    let under = if phone { used_words(&view).join(" ") } else { String::new() };
+    Some(card(t, "crew-brain-account-card", vec![choice(t, "crew-brain-sign-in", "Sign-in", &under, phone, menu)]))
+}
+
+/// How much of the plan is used, in words: Troupe's chip has "5h 84%", which one has to know.
+fn used_words(view: &AccountChipView) -> Vec<String> {
+    if view.not_ready.is_some() {
+        return Vec::new();
+    }
+    let last = view.readings.len().saturating_sub(1);
+    view.readings.iter().enumerate().map(|(n, r)| format!("{}{}", used_of(&r.short, r.percent), if n < last { "," } else { "" })).collect()
+}
+
+/// "84% of 5 hours". What is no time is the name of a model: "42% of Gemini 3 Pro".
+fn used_of(short: &str, percent: i64) -> String {
+    match short {
+        "5h" => format!("{percent}% of 5 hours"),
+        "Wk" => format!("{percent}% of the week"),
+        model => format!("{percent}% of {model}"),
+    }
 }
 
 /// The account with its usage, and the menu that picks another one.
@@ -384,15 +405,20 @@ fn account_menu(t: &'static Tokens, host: &Host, view: &AccountChipView, phone: 
         .disabled(view.switching)
         .child(status(t, view))
         .child(text(view.name.clone()).font(font).color(c.foreground).single_line().truncate().max_w(160.0));
+    if phone {
+        // Its ground shows under a pointer only. Here that room is for the name, which begins under
+        // "Sign-in".
+        trigger = trigger.ml(-6.0).mr(-6.0);
+    }
     if view.chat_only {
         trigger = trigger.child(pin(t));
     }
     if let Some(reason) = view.not_ready {
         trigger = trigger.child(text(reason).font(font).color(c.muted_foreground).single_line());
-    } else {
-        for (n, r) in view.readings.iter().enumerate() {
+    } else if !phone {
+        for (n, (r, words)) in view.readings.iter().zip(used_words(view)).enumerate() {
             trigger = trigger.child(
-                text(format!("{} {}%", r.short, r.percent))
+                text(words)
                     .key(format!("reading-{n}"))
                     .font(font.features("'tnum' 1"))
                     .color(reading_ink(t, r.tone))
@@ -418,7 +444,8 @@ fn account_menu(t: &'static Tokens, host: &Host, view: &AccountChipView, phone: 
         let item = MenuItem::new(r.title.clone()).description(r.detail.clone()).picked(r.checked).disabled(r.disabled);
         menu = menu.item(if r.disabled { item } else { item.on_select(act(AccountAct::Choose(r.id.clone()))) });
     }
-    menu.separator().item(MenuItem::new("Manage accounts").on_select(act(AccountAct::Manage))).build(t, layer, trigger)
+    let manage = MenuItem::new("Manage accounts").on_select(act(AccountAct::Manage));
+    menu.separator().item(manage).build(t, layer, trigger.shrink()).shrink()
 }
 
 /// Whether what a member wants to do waits for the person (`approvals`).
@@ -459,4 +486,17 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
         );
     }
     card(t, "crew-brain-mode-card", rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::used_of;
+
+    /// "42% used" read as the whole plan where it is one model.
+    #[test]
+    fn what_is_used_says_of_what() {
+        assert_eq!(used_of("5h", 84), "84% of 5 hours");
+        assert_eq!(used_of("Wk", 91), "91% of the week");
+        assert_eq!(used_of("Gemini 3 Pro", 42), "42% of Gemini 3 Pro");
+    }
 }

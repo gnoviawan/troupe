@@ -501,3 +501,17 @@ fn a_card_has_the_same_words_whichever_ai_asks() {
     let passed_on = words(like_codex("Bank"));
     assert!(passed_on.facts.iter().any(|(_, value)| value == "Bank"));
 }
+
+/// A rule made with the switch on a card is called what that request was called.
+#[test]
+fn a_rule_called_after_a_tool_has_a_name_a_person_can_read() {
+    for (label, reads) in [
+        ("Edit", "Changing files"),
+        ("Gmail: send_reply", "Send reply"),
+        ("mcp__gmail__send_reply", "Send reply"),
+        ("Reply to customers", "Reply to customers"),
+        ("Gmail: the weekend promo", "Gmail: the weekend promo"),
+    ] {
+        assert_eq!(crate::names::plain_label(label), reads);
+    }
+}

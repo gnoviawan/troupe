@@ -269,9 +269,11 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
         speaker: crate::crew::member_speaker(s, session),
         noted: crate::crew::member_noted(s, session),
+        end_open: session.is_some_and(|id| s.made_end_open(id)),
         taught: crate::crew::skill_press::in_code(s, session),
         // Of somebody an older host kept no name of there is nobody to name.
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
+        worker_waits: session.is_some_and(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0),
         folds: None,
         watched: session.and_then(|id| s.crew_home_member(id)).and(session).map(crate::crew::unseen::in_code),
         scope,

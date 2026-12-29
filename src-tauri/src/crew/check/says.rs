@@ -124,26 +124,25 @@ fn seen(value: &str) -> Option<&str> {
     (!contains_secret(value)).then_some(value)
 }
 
-/// What a notification says instead of the request: "Mia wants to send
-/// something. Check who gets it." `guard` is why it always asks.
-pub(super) fn look_first(
-    who: &str,
-    guard: Option<&str>,
-    kind: FindingKind,
-    about: FindingAbout,
-) -> String {
-    let does = match guard {
-        Some("payments") => "pay",
-        Some("public_posting") => "post",
-        _ => "send",
-    };
-    let check = match (kind, about) {
+/// What to check for a finding.
+pub(super) fn to_check(kind: FindingKind, about: FindingAbout) -> &'static str {
+    match (kind, about) {
         (FindingKind::Account, _) => "the account number",
         (_, FindingAbout::To) => "who gets it",
         (_, FindingAbout::Amount) => "the amount",
         (FindingKind::Alike, FindingAbout::Words) => "the address",
         (_, FindingAbout::Words) => "the link",
         (_, FindingAbout::All) => "this first",
+    }
+}
+
+/// What a notification says instead of the request: "Mia wants to send
+/// something. Check who gets it." `guard` is why it always asks.
+pub(super) fn look_first(who: &str, guard: Option<&str>, check: &str) -> String {
+    let does = match guard {
+        Some("payments") => "pay",
+        Some("public_posting") => "post",
+        _ => "send",
     };
     format!("{who} wants to {does} something. Check {check}.")
 }

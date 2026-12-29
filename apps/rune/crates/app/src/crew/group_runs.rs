@@ -62,21 +62,22 @@ pub(super) fn runs<'a>(posts: Posts<'a>, shown: &[&ChatMessage]) -> BTreeMap<usi
     out
 }
 
-/// "Shop team · 4 answers · 21 December".
-fn summary(run: &Run<'_>) -> String {
+/// "Shop team · 4 answers · 21 December", without the date when `day_is_said`.
+fn summary(run: &Run<'_>, day_is_said: bool) -> String {
     let answers = match run.answers {
         0 => None,
         1 => Some("1 answer".to_owned()),
         n => Some(format!("{n} answers")),
     };
-    let when = super::local_time::said_on(run.at as i64, crate::ids::now_ms() as i64);
-    let words: Vec<String> = std::iter::once(run.group.name.clone()).chain(answers).chain([when]).collect();
+    let when = (!day_is_said).then(|| super::local_time::said_on(run.at as i64, crate::ids::now_ms() as i64));
+    let words: Vec<String> = std::iter::once(run.group.name.clone()).chain(answers).chain(when).collect();
     words.join(" · ")
 }
 
-/// The one line of a run, which begins with the message `id`.
-pub(super) fn line(look: Look, id: &str, run: &Run<'_>) -> El {
-    drawn(look, id, summary(run), (run.group.id.as_str(), run.group.name.as_str()))
+/// The one line of a run, which begins with the message `id`. `day_is_said` is whether the line of
+/// the day over it says already when that was.
+pub(super) fn line(look: Look, id: &str, run: &Run<'_>, day_is_said: bool) -> El {
+    drawn(look, id, summary(run, day_is_said), (run.group.id.as_str(), run.group.name.as_str()))
 }
 
 fn drawn(look: Look, id: &str, words: String, group: (&str, &str)) -> El {
@@ -98,11 +99,11 @@ pub(super) fn folds(s: &State, session: &str) -> Option<Folds<State>> {
     }
     let ids: Vec<Vec<String>> = runs.iter().map(|(first, run)| asked(&shown[*first..=run.last])).collect();
     let lines: BTreeMap<String, (String, String, String)> =
-        runs.iter().map(|(first, run)| (shown[*first].id.clone(), (summary(run), run.group.id.clone(), run.group.name.clone()))).collect();
+        runs.iter().map(|(first, run)| (shown[*first].id.clone(), (summary(run, false), run.group.id.clone(), run.group.name.clone()))).collect();
     let (chat, name) = (session.to_owned(), member.name.clone());
     let line = move |s: &State, t: &'static Tokens, id: &str, active: bool, phone: bool| {
         let Some((words, group, group_name)) = lines.get(id) else { return el() };
-        let look = Look { t, phone };
+        let look = Look::new(t, phone);
         // The work itself is in the group: here only that it goes on, as in Crew.
         let works = active.then(|| {
             let since = doing::in_chat(s, &chat, None).and_then(|now| now.since);
