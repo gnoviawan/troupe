@@ -26,6 +26,9 @@ pub struct Told {
     /// All parts, with what the host found of each proof in `found`. Of a part
     /// that is not proven to be missing, `None` stands for unchecked.
     pub parts: Vec<CrewWorkPart>,
+    /// The person wrote no more than a smaller number. It counts for `total` of
+    /// a job that goes on, and for nothing else.
+    pub is_only_less: bool,
     pub next: Wish,
     /// Only with [`Wish::Wait`].
     pub wait_ms: Option<u64>,
@@ -245,7 +248,7 @@ pub(super) fn hear(
         changed_at: now,
         ended_at: None,
     };
-    work.set_parts(told.parts, true, now);
+    work.set_parts(told.parts, true, false, now);
     work.set_wish(told.next, told.wait_ms, told.why);
     work.before = work.parts.clone();
     let (done, of) = work_progress(&work.parts, work.total);
@@ -284,7 +287,13 @@ impl Work {
     /// stops it, or still names a part of it.
     fn is_changed_by(&self, told: &Told) -> bool {
         let is_its = |part: &CrewWorkPart| find(&self.before, &part.text).is_some();
-        told.words().is_some() && (told.next == Wish::UserStopped || told.parts.iter().any(is_its))
+        let is_person = told.words().is_some() || self.gets_smaller(told);
+        is_person && (told.next == Wish::UserStopped || told.parts.iter().any(is_its))
+    }
+
+    fn gets_smaller(&self, told: &Told) -> bool {
+        let (_, of) = work_progress(&self.parts, self.total);
+        told.is_only_less && self.is_running() && told.total.is_some_and(|total| total < of)
     }
 
     /// A call about this job. Without the person's words it can neither end nor
@@ -302,7 +311,8 @@ impl Work {
             return Err(WorkRefused::OneAtATime);
         }
         let changes_total = told.total.is_some() && told.total != self.total;
-        if !has_words && (changes_total || told.next == Wish::UserStopped) {
+        let gets_smaller = self.gets_smaller(&told);
+        if !has_words && ((changes_total && !gets_smaller) || told.next == Wish::UserStopped) {
             return Err(WorkRefused::NeedsWords);
         }
         if told.next == Wish::UserStopped {
@@ -326,8 +336,10 @@ impl Work {
                 .parts
                 .iter()
                 .all(|part| part.done && part.found != Some(CrewWorkFound::Missing));
+        // A smaller number drops no part.
+        let had_total = self.total.is_some() && !gets_smaller;
         self.total = told.total.or(self.total.filter(|_| !is_enough));
-        let left_out = self.set_parts(told.parts, has_words, now);
+        let left_out = self.set_parts(told.parts, has_words, had_total, now);
         if self.parts.len() > MAX_PARTS {
             return Err(WorkRefused::TooMuch);
         }
@@ -351,9 +363,15 @@ impl Work {
     }
 
     /// Takes the member's list. What it no longer names stays as open, unless
-    /// it `may_drop` it: a part that was done, and in a job without a number
-    /// any part. Answers those.
-    fn set_parts(&mut self, told: Vec<CrewWorkPart>, may_drop: bool, now: u64) -> Vec<String> {
+    /// it `may_drop` it: a part that was done, and any part unless the job
+    /// `had_total`, a number. Answers those.
+    fn set_parts(
+        &mut self,
+        told: Vec<CrewWorkPart>,
+        may_drop: bool,
+        had_total: bool,
+        now: u64,
+    ) -> Vec<String> {
         let mut parts: Vec<CrewWorkPart> = Vec::with_capacity(told.len());
         for mut part in told {
             if find(&parts, &part.text).is_some() {
@@ -369,7 +387,7 @@ impl Work {
         }
         let mut left_out = Vec::new();
         for old in &self.before {
-            let counts = old.done || self.total.is_none();
+            let counts = old.done || !had_total;
             if !may_drop && counts && find(&parts, &old.text).is_none() {
                 left_out.push(old.text.clone());
                 parts.push(CrewWorkPart {
