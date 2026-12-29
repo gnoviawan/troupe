@@ -338,6 +338,21 @@ fn a_picture_this_device_cannot_read_is_no_picture() {
 }
 
 #[test]
+fn what_goes_along_has_its_name_on_one_line() {
+    for (scene, size, words) in [
+        (scenes::many_scene as fn(&mut State), DESKTOP, "Goes along (4)"),
+        (scenes::many_scene, PHONE, "Goes along (4)"),
+        (scenes::picture_scene, DESKTOP, "Goes along"),
+    ] {
+        let rt = drawn(scene, size);
+        let all = rt.elements();
+        let name = all.iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting).expect("the name of the line");
+        let room = rune::text::measure(words, &[], ui::type_::sans(14.0, 400.0, 22.0), None).0;
+        assert!(name.rect[3] < 30.0 && name.rect[2] >= room, "{words} at {size:?}: {:?}", name.rect);
+    }
+}
+
+#[test]
 fn several_have_arrows_and_the_card_counts_what_was_seen() {
     for size in [DESKTOP, PHONE] {
         let mut rt = drawn(scenes::many_scene, size);
