@@ -1997,6 +1997,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-learned", crew::chat_learned_scene),
             ("crew-chat-learned-changed", crew::chat_learned_changed_scene),
             ("crew-chat-learned-open", crew::chat_learned_open_scene),
+            ("crew-chat-learned-since", crew::chat_learned_since_scene),
             ("crew-chat-learned-undone", crew::chat_learned_undone_scene),
             ("crew-group-learned", crew::group_learned_scene),
             ("crew-chat-skill-kept", crew::chat_skill_kept_scene),

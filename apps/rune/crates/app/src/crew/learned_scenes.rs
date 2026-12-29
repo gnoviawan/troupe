@@ -94,6 +94,15 @@ pub fn changed_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-chat-learned-since`: a skill that was changed after it was learned, so the older
+/// answer has the way to it in the place of Undo.
+pub fn since_scene(s: &mut State) {
+    asked_twice(s);
+    let one = json!({"kind": "changed", "rev": 2, "added": ["Put the total on page 2."], "removed": ["Put the total on top."]});
+    let changes = [change("s1", CHAT, "u1", &json!({"canUndo": false})), change("s2", CHAT, "u2", &one)];
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &changes, &json!({})));
+}
+
 /// `--scene crew-chat-learned-undone`: a change that was taken back, and a new skill that was.
 pub fn undone_scene(s: &mut State) {
     asked_twice(s);

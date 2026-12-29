@@ -142,6 +142,7 @@ crew-chat-knows-text
 crew-chat-learned
 crew-chat-learned-changed
 crew-chat-learned-open
+crew-chat-learned-since
 crew-chat-learned-undone
 crew-chat-learning
 crew-chat-opening
