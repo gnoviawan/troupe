@@ -34,6 +34,8 @@ pub(super) struct IdleState {
     last_used: Mutex<Instant>,
     /// Source and size of the catalog that was unloaded last.
     unloaded: Mutex<Option<(McpCatalogSource, usize)>>,
+    #[cfg(test)]
+    noted: Mutex<Vec<usize>>,
 }
 
 impl IdleState {
@@ -41,6 +43,8 @@ impl IdleState {
         Self {
             last_used: Mutex::new(Instant::now()),
             unloaded: Mutex::new(None),
+            #[cfg(test)]
+            noted: Mutex::new(Vec::new()),
         }
     }
 
@@ -50,6 +54,14 @@ impl IdleState {
 
     pub(super) fn unloaded(&self) -> Option<(McpCatalogSource, usize)> {
         self.unloaded.lock().clone()
+    }
+
+    /// Schedules a heap trim for the memory behind `bytes` of registry JSON.
+    pub(super) fn note_json(&self, bytes: usize) {
+        // The trimmer's own counter is shared by every test in the process.
+        #[cfg(test)]
+        self.noted.lock().push(bytes);
+        crate::heap_trim::note_read(bytes);
     }
 
     fn idle_for(&self) -> Duration {
@@ -125,7 +137,7 @@ impl IdleWatch {
         *self.state.unloaded.lock() = Some((catalog.source.clone(), items));
         let unloaded = self.catalog.write().take();
         drop((catalog, unloaded));
-        crate::heap_trim::note_read(json_bytes);
+        self.state.note_json(json_bytes);
         log::info!(
             "[mcp-catalog] catalog unloaded items={items} idle_secs={}",
             idle.as_secs()

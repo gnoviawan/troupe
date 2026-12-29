@@ -817,6 +817,7 @@ impl McpCatalogService {
         let gate = Arc::clone(&self.load_gate);
         let catalog_slot = Arc::clone(&self.catalog);
         let cursor = Arc::clone(&self.sync_cursor);
+        let idle = Arc::clone(&self.idle);
         let dir = dir.to_path_buf();
         let _merged = tokio::task::spawn_blocking(move || {
             let _gate = gate.lock();
@@ -825,7 +826,7 @@ impl McpCatalogService {
             // fold_cache refuses an incomplete overlay on a failed snapshot.
             let catalog = super::fold_cache((*base).clone(), Some(cache));
             let catalog = super::publish(&catalog_slot, &cursor, catalog);
-            crate::heap_trim::note_read(catalog.json_bytes);
+            idle.note_json(catalog.json_bytes);
             Some(())
         })
         .await
@@ -863,6 +864,7 @@ impl McpCatalogService {
         let gate = Arc::clone(&self.load_gate);
         let catalog_slot = Arc::clone(&self.catalog);
         let cursor_slot = Arc::clone(&self.sync_cursor);
+        let idle = Arc::clone(&self.idle);
         let dir = host.dir.clone();
         let source_for_cache = source.clone();
         let snapshot = self.snapshot.clone();
@@ -875,14 +877,14 @@ impl McpCatalogService {
                     commit(&dir, &current, &snapshot, plan, delta, started_at)?;
                 let count = catalog.items.len();
                 super::publish(&catalog_slot, &cursor_slot, catalog);
-                crate::heap_trim::note_read(json_bytes);
+                idle.note_json(json_bytes);
                 Ok(Some(count))
             } else {
                 let json_bytes =
                     update_cache(&dir, &source_for_cache, &snapshot, plan, delta, started_at)?
                         .json_bytes();
                 *cursor_slot.lock() = Some(source_after_sync(&source_for_cache, plan, started_at));
-                crate::heap_trim::note_read(json_bytes);
+                idle.note_json(json_bytes);
                 Ok(None)
             }
         })

@@ -332,43 +332,37 @@ fn without_a_state_dir_only_the_snapshot_itself_survives_a_reload() {
     assert!(!survives_reload(None, &snapshot, &synced));
 }
 
-/// The size is above what any other test notes at once, since they share the
-/// counter.
 #[tokio::test(start_paused = true)]
 async fn each_load_sync_and_unload_schedules_a_heap_trim() {
-    const LARGE: usize = 12 * 1024 * 1024;
-    let noted = crate::heap_trim::noted_bytes;
-    let check = |before: u64, what: &str| {
-        let bytes = noted() - before;
-        assert!(bytes >= LARGE as u64, "{what} noted {bytes} bytes");
-    };
+    let noted = |service: &McpCatalogService| std::mem::take(&mut *service.idle.noted.lock());
+    let row_bytes = |name| row(name, "1.0.0", "a lab server").get().len();
+    let alpha = row_bytes("io.lab/alpha");
+    let both = alpha + row_bytes("io.lab/beta");
     let lab = Lab::new();
-    let mut large = Delta::default();
-    large.rows.insert(
-        "io.lab/large".to_string(),
-        Some(row("io.lab/large", "1.0.0", &"x".repeat(LARGE))),
-    );
 
-    let before = noted();
-    lab.sync(large).await;
-    check(before, "a sync while unloaded");
-
-    let before = noted();
-    lab.service.status().await;
-    check(before, "a load");
-
-    let before = noted();
     lab.sync(delta(&[("io.lab/alpha", Some("1.0.0"))])).await;
-    check(before, "a sync while loaded");
-
-    let before = noted();
+    assert_eq!(noted(&lab.service), [alpha], "a sync while unloaded");
+    lab.page().await;
+    assert_eq!(noted(&lab.service), [alpha], "a load");
+    lab.sync(delta(&[("io.lab/beta", Some("1.0.0"))])).await;
+    assert_eq!(noted(&lab.service), [both], "a sync while loaded");
     sleep(IDLE_WINDOW + SECOND).await;
     assert!(!lab.service.is_loaded());
-    check(before, "an unload");
+    assert_eq!(noted(&lab.service), [alpha], "an unload");
 
     let early = McpCatalogService::deferred(RunnerAvailability::default(), Arc::new(load_for_use));
     early.status().await;
-    let before = noted();
+    noted(&early);
     early.apply_cached_catalog(lab.dir.path()).await;
-    check(before, "a cache applied to a loaded catalog");
+    assert_eq!(noted(&early), [both], "a cache merged into a loaded one");
+}
+
+/// Every test in the process shares the trimmer's counter, so this notes far
+/// more than all the others together.
+#[test]
+fn noted_json_reaches_the_heap_trimmer() {
+    const HUGE: usize = 1 << 40;
+    let before = crate::heap_trim::noted_bytes();
+    IdleState::new().note_json(HUGE);
+    assert!(crate::heap_trim::noted_bytes() - before >= HUGE as u64);
 }

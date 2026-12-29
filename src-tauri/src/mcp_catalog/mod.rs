@@ -35,7 +35,7 @@ mod snapshot_tests;
 #[cfg(test)]
 mod sync_tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -126,10 +126,20 @@ impl From<SearchError> for McpCatalogError {
 }
 
 fn load_for_use(dir: Option<PathBuf>) -> LoadedCatalog {
-    let snapshot = snapshot::embedded_source();
-    let cache = dir
-        .as_deref()
-        .and_then(|dir| sync::read_cache(dir, &snapshot));
+    load_from(
+        dir.as_deref(),
+        snapshot::embedded_source(),
+        snapshot::load_embedded,
+    )
+}
+
+/// `load_snapshot` parses the rows of the snapshot that `snapshot` describes.
+fn load_from(
+    dir: Option<&Path>,
+    snapshot: McpCatalogSource,
+    load_snapshot: impl FnOnce() -> LoadedCatalog,
+) -> LoadedCatalog {
+    let cache = dir.and_then(|dir| sync::read_cache(dir, &snapshot));
     // A full cache replaces every snapshot row, so leave those unparsed.
     let base = if cache.as_ref().is_some_and(|cache| cache.full) {
         LoadedCatalog {
@@ -137,7 +147,7 @@ fn load_for_use(dir: Option<PathBuf>) -> LoadedCatalog {
             ..LoadedCatalog::default()
         }
     } else {
-        snapshot::load_embedded()
+        load_snapshot()
     };
     fold_cache(base, cache)
 }
@@ -390,7 +400,7 @@ impl McpCatalogService {
             // so a cache is not skipped when attach races the first load.
             let dir = watch.state_dir.lock().clone();
             let loaded = publish(&watch.catalog, &cursor, loader(dir));
-            crate::heap_trim::note_read(loaded.json_bytes);
+            watch.state.note_json(loaded.json_bytes);
             watch.state.touch();
             // Here, not after the await: a cancelled request still loads.
             runtime.spawn(watch.clone().run());
