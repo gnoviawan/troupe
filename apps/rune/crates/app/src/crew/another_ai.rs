@@ -199,7 +199,7 @@ impl State {
     /// Whether the last words of the person in this chat got no whole answer. None of a turn that the
     /// computer began: that one goes on by itself. One that the person stopped is over, as far as this
     /// window saw the stop.
-    fn is_unanswered(&self, chat: &str) -> bool {
+    pub(super) fn is_unanswered(&self, chat: &str) -> bool {
         let acp = &self.session.chat.acp;
         let Some(session) = acp.sessions.get(chat) else { return false };
         let failed = session.last_error.as_ref().and_then(Option::as_deref).is_some_and(|error| !error.is_empty());

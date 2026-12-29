@@ -1,8 +1,10 @@
 //! The Activity feed (mockup 36): what the crew asked, sent, finished and failed at in the last
-//! seven days, from the approval ledger, the routine runs and the hand-offs.
+//! seven days, from the approval ledger, the routine runs and the hand-offs, and what `activity_told`
+//! adds.
 
 use model::crew_activity::{self as activity, Filter, Row};
 use model::crew_handoffs;
+use model::crew_remembered;
 use model::crew_requests::{ApprovalRequest, Heard};
 use model::crew_routines::{RoutineRun, Status, runs_cut};
 use rune::{El, TextEdit, col, el, row};
@@ -40,11 +42,9 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     // A member who left since takes their filter with them.
     let whose = s.crew_ui.feeds.member.as_deref().filter(|id| s.crew.members.iter().any(|m| m.id == *id));
     let requests: &[ApprovalRequest] = if approvals.unsupported { &[][..] } else { approvals.requests.as_slice() };
-    let owner = |r: &ApprovalRequest| s.crew_approval_member(r).map(|m| m.id.as_str());
     let now = crate::ids::now_ms() as i64;
-    let hand_offs = s.crew_hand_offs();
-    let rows = activity::feed(requests, runs, &hand_offs, now, whose, owner);
-    let mut rows = s.activity_with_jobs(rows, now, whose);
+    let (hand_offs, told) = (s.crew_hand_offs(), s.crew_told());
+    let mut rows = s.activity_feed(requests, runs, &hand_offs, &told, now, whose);
     let query = s.crew_ui.feeds.activity.search.text.trim();
     if !query.is_empty() {
         rows.retain(|entry| activity_rows::matches(s, entry, query));
@@ -87,7 +87,8 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     }
     let waiting_for_runs = matches!(routines.list.status, Status::Loading)
         || (routines.list.status == Status::Ready && read.is_none_or(|runs| !runs.loaded && !runs.failed));
-    let waiting = waiting_for_runs || listed.waiting(&Of::Everyone) || (asks && !refused && !approvals.loaded);
+    let waiting_for_told = filter == Filter::All && s.told_waits();
+    let waiting = waiting_for_runs || waiting_for_told || listed.waiting(&Of::Everyone) || (asks && !refused && !approvals.loaded);
     // What a list that could not be read leaves out is not known: only the error speaks then.
     let failed = refused
         || read.is_some_and(|runs| runs.failed)
@@ -125,6 +126,10 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if handed_cut && matches!(filter, Filter::All | Filter::Failed) {
         let words = format!("Shows the last {} jobs they gave each other.", crew_handoffs::LISTED);
         body.push(quiet(t, "crew-activity-hand-offs-cut", &words, phone));
+    }
+    if filter == Filter::All && s.crew_ui.remembered.list.cut(now - activity::KEEP_MS) {
+        let words = format!("Shows the last {} changes in what they remember.", crew_remembered::LISTED);
+        body.push(quiet(t, "crew-activity-notes-cut", &words, phone));
     }
     if asked_cut && matches!(filter, Filter::All | Filter::Sent) {
         let words = format!("Shows the last {} requests, counting those from Code chats.", activity::RESOLVED_LISTED);

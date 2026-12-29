@@ -53,6 +53,15 @@ pub fn code_activity_scene(s: &mut State) {
     s.open_code_page(CrewTab::Activity);
 }
 
+/// `--scene code-crew-chat-apps`: Mia's chat in Code, whose card counts the apps she may use.
+pub fn code_chat_apps_scene(s: &mut State) {
+    in_code(s, scenes::simple_scene);
+    for mia in s.crew.members.iter_mut().filter(|m| m.id == "mia") {
+        mia.rest.insert("mcpServers".into(), serde_json::json!(["gmail", "sheets"]));
+    }
+    s.show_home_chat_in_code("crew-mia");
+}
+
 /// `--scene code-crew-approval`: Mia asks in her chat in Code, with the card Crew has.
 pub fn code_approval_scene(s: &mut State) {
     in_code(s, approval_scenes::chat_scene);
