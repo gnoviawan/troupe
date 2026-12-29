@@ -3092,6 +3092,7 @@ agent gets its answer, and without it the user is asked. A request that offers n
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), optional
 `turnId`, nullable `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
+optional `before` and `alsoChanged` (the earlier draft, see below),
 nullable `alwaysAsks`, optional `ruleId` (the rule that allowed an `auto_allowed` one; absent when
 the member's own setting did, and from older hosts), `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
@@ -3252,6 +3253,29 @@ when the request is answered or expires, and is gone after a restart. It is sent
 only in the `requests` scope of the crew watch and in the replies that return
 `{requests}`, both of which need View access. It is never logged, and push
 notifications never include it.
+
+`before` stands beside `draft` when the host is sure that the person had an earlier version of this
+same message before them. It is what they last saw or wrote of it, exact as `draft` is, and an older
+host never sends it. All of these hold:
+
+- Both requests are from the same chat, use the same tool, and go to the same place. The same place
+  means the same people, accounts, channel, thread or message that is answered. When the call names
+  none, as a public post does, nothing besides the words and the files may differ.
+- The earlier one was refused on its card, at most 24 hours ago. One that ran out was perhaps never
+  read, and one refused from a notification, a messenger or an MCP client was not read there, so
+  neither counts. One that was let through is done, and what comes later is another message.
+- It is the same message: the request is of the turn that hands over the person's edit or asks to
+  look again, or at least half of its words were in the earlier one. When that is true of two
+  earlier ones, there is no `before`.
+
+After an edit `before` is the person's own version. `alsoChanged: true` means that something besides
+the words differs too, such as the subject, a time or the name of a file. It is left out otherwise,
+and says nothing of a file that has the same name and other contents.
+
+`before` lives where `draft` does and is as private: in memory, never in the ledger, never logged,
+gone with the answer and after a restart. No text that may hold a secret is one. All of them together
+stay within 32 KiB as JSON. Which words are new is worked out by the client, with `changed` of
+`crates/troupe-crew-words`, which the host uses for the last point of the list too.
 
 `alwaysAsks` is the `crew_always_asks` id of the guard that sent the request to
 the user, or `null` when no guard fired (including requests without a member,
