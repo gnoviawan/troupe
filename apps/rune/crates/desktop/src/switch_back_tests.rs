@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{
-    CHOICE_FILE, Classic, EnvFix, Pending, classic_exe, env_fixes, install, launch_pending,
+    CHOICE_FILE, Classic, EnvFix, Pending, classic_exe, env_fixes, install, launch_command, launch_pending,
     prepare, write_react,
 };
 
@@ -325,4 +325,15 @@ fn switch_back_launch_starts_the_exe_detached() {
         std::fs::read_to_string(&marker).unwrap().trim(),
         "1:unset:unset:unset"
     );
+}
+
+#[test]
+fn the_launch_itself_cleans_the_variables_it_inherits() {
+    let pending = Pending { exe: "/opt/troupe".into(), stale: vec!["/tmp/.mount_old".into()] };
+    let inherited = [("PATH", "/tmp/.mount_old/usr/bin:/usr/local/bin:/usr/bin"), ("GTK_PATH", "/tmp/.mount_old/gtk"), ("HOME", "/home/u")];
+    let command = super::launch_command_from(&pending, &[], inherited.into_iter().map(|(name, value)| (name.into(), value.into())));
+    let given = |wanted: &str| command.get_envs().find(|(name, _)| *name == wanted).map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+    assert_eq!(given("PATH"), Some(Some("/usr/local/bin:/usr/bin".to_owned())), "the rest of it stays");
+    assert_eq!(given("GTK_PATH"), Some(None), "nothing is left of it");
+    assert_eq!(given("HOME"), None, "it is inherited as it is");
 }
