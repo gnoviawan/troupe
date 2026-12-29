@@ -81,6 +81,8 @@ fn what_is_not_only_hers_stays() {
         ".config/a.md",
         ".notes.md",
         "../books.md",
+        "files/id_rsa",
+        "shop.PEM",
     ] {
         home.has(name, "Rp 1");
         assert!(matches!(home.find(name), Found::StaysHere(_)), "{name}");

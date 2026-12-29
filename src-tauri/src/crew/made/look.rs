@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{How, Stamped, Turn};
+use crate::browser_automation::core::local_files::is_secret;
 use crate::crew::rooms::works::in_home;
 use crate::path_validation::{is_on_this_computer, strip_verbatim_prefix};
 use crate::web::host_secrets;
@@ -248,11 +249,13 @@ fn is_closed_elsewhere(real: &Path, home: &Path) -> bool {
     troupes.is_some_and(|troupes| real.starts_with(troupes)) || is_no_work(real)
 }
 
-/// Whether a file is hidden, which the protected ones are too, is not there yet
-/// as a whole, or is for the member itself.
+/// Whether a file is hidden, which the protected ones are too, holds keys or
+/// passwords by its name, is not there yet as a whole, or is for the member
+/// itself.
 fn is_no_work(path: &Path) -> bool {
     let parts = small_parts(path);
     parts.iter().any(|part| part.starts_with('.'))
+        || is_secret(path)
         || parts.last().is_none_or(|name| {
             INSTRUCTIONS.split(' ').any(|own| own == name)
                 || name.starts_with("~$")

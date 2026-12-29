@@ -8,9 +8,10 @@
 //! Only a file in the home of the teammate who names it, by its real path: a
 //! link that leads out of there is as good as the place it leads to. Not one
 //! from the folder of a group that keeps to itself or that was made for one, not
-//! one that is hidden, and not the teammate's notes, which may have something
-//! from such a group in them. This is looked at when the answer is written down
-//! and again when the file is sent, since a day may lie between the two.
+//! one that is hidden or holds keys by its name, and not the teammate's notes,
+//! which may have something from such a group in them. This is looked at when the
+//! answer is written down and again when the file is sent, since a day may lie
+//! between the two.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use percent_encoding::percent_decode_str;
 
 use super::store::{About, Parcel, Say};
 use super::MessageRef;
+use crate::browser_automation::core::local_files::is_secret;
 use crate::crew::home::{read_start, MEMORY_FILE};
 use crate::crew::made::{ByMark, MadeFiles, TurnsOf, Under};
 use crate::crew::model::CrewState;
@@ -224,6 +226,9 @@ fn is_open(home: &Path, real: &Path, crew: &CrewState) -> bool {
             Some(part) if !part.starts_with('.') => parts.push(part),
             _ => return false,
         }
+    }
+    if is_secret(inside) {
+        return false;
     }
     match parts[..] {
         [name] => name != MEMORY_FILE,

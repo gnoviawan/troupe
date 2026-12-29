@@ -184,6 +184,8 @@ fn a_file_elsewhere_counts_when_it_is_named_whole() {
         "desk/.keys/a.pdf",
         "troupe/a.pdf",
         "troupe/crew/nina/ROLE.md",
+        "troupe/crew/nina/id_rsa",
+        "desk/shop.pem",
     ]
     .map(path);
     place.write(&format!("{desk}, {ninas}, {}", closed.join(", ")), 1_000);
@@ -214,7 +216,11 @@ fn what_is_not_the_members_work_is_never_a_row() {
     let names = PROTECTED_DIRS.map(|dir| format!("{dir}/a.pdf")).join(", ");
     let own = "MEMORY.md, skills/a.md, phone/a.png, groups/g/files/a.pdf";
     let parts = "node_modules/a.pdf, ~$a.docx, a.pdf.part";
-    let names = format!("{names}, {}, {own}, {parts}", PROTECTED_FILES.join(", "));
+    let keys = "id_rsa, keys/shop.pem, Shop.KDBX, credentials.json";
+    let names = format!(
+        "{names}, {}, {own}, {parts}, {keys}",
+        PROTECTED_FILES.join(", ")
+    );
     place.write(&names, 1_000);
     assert_eq!(place.under(&names), "");
     let longest = "é".repeat(125) + ".pdf";
