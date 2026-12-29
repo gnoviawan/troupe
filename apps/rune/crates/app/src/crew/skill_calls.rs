@@ -215,9 +215,16 @@ impl State {
 
     /// "Teach Bima a skill".
     pub(crate) fn teach_skill(&mut self, member: &str) {
-        let room = super::skill_words::no_room(self, member).is_none();
-        if room && !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
-            self.put_skill_sheet(Over::Abilities, |id| SkillSheet::new(id, member, Of::New));
+        let full = super::skill_words::no_room(self, member);
+        // Words that wait open all the same, to be read or emptied.
+        let shut = full.is_some() && !self.crew_ui.skill_work.waits_for_room(member);
+        if shut || self.skills_locked() || self.crew_ui.skills.list.unreadable(member) {
+            return;
+        }
+        self.put_skill_sheet(Over::Abilities, |id| SkillSheet::new(id, member, Of::New));
+        let fault = full.map(|why| Fault::new(self.skill_refusal(member, why)));
+        if let Some(sheet) = self.crew_ui.skill_work.sheets.last_mut() {
+            sheet.fault = fault.or(sheet.fault.take());
         }
     }
 

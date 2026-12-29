@@ -197,6 +197,13 @@ fn words_that_found_no_room_wait_until_there_is_some() {
     update(&mut rt, State::skill_sheets_tick);
     assert!(says(&rt, &format!("{FULL} What you wrote is still here.")));
 
+    // They can be read meanwhile, and wait again.
+    tap_settled(&mut rt, "crew-skill-teach");
+    assert_eq!(rt.state.crew_ui.skill_work.sheets.last().map(|sheet| sheet.fields().name).as_deref(), Some("Monthly invoices"));
+    assert!(sheet_open(&rt) && present(&rt, "crew-skill-fault"), "why it cannot be saved now is said at once");
+    update(&mut rt, |s| assert!(s.close_crew_sheet()));
+    assert!(!sheet_open(&rt) && !present(&rt, QUESTION) && !disabled(&rt, "crew-skill-teach"));
+
     update(&mut rt, |s| s.crew_skills_watched(&frame(&shelves(19), &[])));
     assert!(says(&rt, "What you wrote is still here."));
     tap(&mut rt, "crew-skill-teach");
@@ -204,6 +211,24 @@ fn words_that_found_no_room_wait_until_there_is_some() {
     assert_eq!((sheet.fields().name.as_str(), sheet.fault.is_none()), ("Monthly invoices", true));
     update(&mut rt, |s| assert!(s.close_crew_sheet()));
     assert!(present(&rt, QUESTION), "with room for it, it can be thrown away");
+}
+
+/// Nobody has to keep words that will never find room.
+#[test]
+fn words_that_wait_for_room_are_gone_once_somebody_emptied_them() {
+    let mut rt = drawn(crew::about_skills_full_scene, (1440.0, 2600.0));
+    assert!(says(&rt, &format!("{FULL} What you wrote is still here.")));
+    tap_settled(&mut rt, "crew-skill-teach");
+    assert!(sheet_open(&rt));
+    update(&mut rt, |s| {
+        let sheet = s.crew_ui.skill_work.sheets.last_mut().expect("the sheet");
+        for field in [&mut sheet.name, &mut sheet.when].into_iter().chain(&mut sheet.steps).chain(&mut sheet.look_out) {
+            field.replace_text("");
+        }
+        assert!(s.close_crew_sheet());
+    });
+    assert!(!sheet_open(&rt) && !present(&rt, QUESTION) && rt.state.crew_ui.skill_work.sheets.is_empty());
+    assert!(disabled(&rt, "crew-skill-teach") && says(&rt, FULL));
 }
 
 #[test]

@@ -158,11 +158,14 @@ fn teach_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> 
     let member = m.id.clone();
     // Said here, and not after somebody wrote it all.
     let full = skill_words::no_room(s, &m.id).map(|why| s.skill_refusal(&m.id, why));
-    let waits = s.crew_ui.skill_work.waits_for_room(&m.id).then(|| "What you wrote is still here.".to_owned());
-    let under: Vec<String> = full.iter().cloned().chain(waits).collect();
+    let waits = s.crew_ui.skill_work.waits_for_room(&m.id);
+    let here = waits.then(|| "What you wrote is still here.".to_owned());
+    // The words can be read and emptied while there is no room for them.
+    let shut = full.is_some() && !waits;
+    let under: Vec<String> = full.into_iter().chain(here).collect();
     let said = words(t, &label, &under.join(" "), phone);
     let out = shell("crew-skill-teach", phone).child(icon(&i::PLUS, 16.0).color(t.colors.muted_foreground).a11y_hidden()).child(said);
-    if full.is_some() {
+    if shut {
         return out.role("button").label(label).disabled(true);
     }
     leads(t, out, &label, false, move |s| s.teach_skill(&member))
