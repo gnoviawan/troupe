@@ -234,6 +234,8 @@ mod crew_code_stay_tests;
 #[cfg(test)]
 mod crew_code_automations_tests;
 #[cfg(test)]
+mod crew_group_routines_tests;
+#[cfg(test)]
 mod crew_code_tabs_tests;
 #[cfg(test)]
 mod crew_approval_settings_tests;
@@ -1913,6 +1915,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-busy-light", crew::today_busy_light_scene),
             ("crew-today-checking", crew::today_checking_scene),
+            ("crew-today-group-routine", crew::today_group_routine_scene),
             ("crew-today-hello", crew::today_hello_scene),
             ("crew-today-link-back", crew::today_link_back_scene),
             ("crew-today-menu", crew::today_menu_scene),
@@ -1957,10 +1960,14 @@ fn window_spec() -> AppSpec<State> {
             ("crew-schedule-all", crew::schedule_all_scene),
             ("crew-schedule-empty", crew::schedule_empty_scene),
             ("crew-schedule-failed", crew::schedule_failed_scene),
+            ("crew-schedule-group", crew::schedule_group_scene),
+            ("crew-schedule-group-all", crew::schedule_group_all_scene),
+            ("crew-schedule-group-light", crew::schedule_group_light_scene),
             ("crew-schedule-light", crew::schedule_light_scene),
             ("crew-activity", crew::activity_scene),
             ("crew-activity-needs-you", crew::activity_needs_you_scene),
             ("crew-activity-failed", crew::activity_failed_scene),
+            ("crew-activity-group", crew::activity_group_scene),
             ("crew-activity-light", crew::activity_light_scene),
             ("crew-activity-no-match", crew::activity_no_match_scene),
             ("crew-activity-search", crew::activity_search_scene),
@@ -2341,6 +2348,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-routine", crew::code_routine_scene),
             ("code-automations-crew", crew::code_automations_scene),
             ("code-automations-crew-first", crew::code_automations_first_scene),
+            ("code-automations-crew-groups", crew::code_automations_groups_scene),
             ("code-automations-crew-light", crew::code_automations_light_scene),
             ("code-automations-crew-only", crew::code_automations_filter_scene),
             ("code-automations-none", crew::code_automations_none_scene),

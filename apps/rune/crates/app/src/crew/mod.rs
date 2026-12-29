@@ -137,7 +137,7 @@ pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
     apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_chat_apps_scene, code_folded_scene, code_initiative_scene,
-    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene, code_automations_filter_scene, code_automations_first_scene, code_automations_light_scene, code_automations_none_light_scene, code_automations_none_scene, code_automations_scene,
+    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene, code_automations_filter_scene, code_automations_first_scene, code_automations_groups_scene, code_automations_light_scene, code_automations_none_light_scene, code_automations_none_scene, code_automations_scene,
 };
 pub(crate) mod code_tabs;
 mod code_home_parts;
@@ -348,8 +348,8 @@ mod schedule;
 mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
-    activity_failed_scene, activity_light_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
-    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_light_scene, schedule_scene,
+    activity_failed_scene, activity_group_scene, activity_light_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
+    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_group_all_scene, schedule_group_light_scene, schedule_group_scene, schedule_light_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{
@@ -445,7 +445,7 @@ mod today_rows;
 mod today_scenes;
 mod today_skipped;
 pub use today_scenes::{
-    today_busy_light_scene, today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_light_scene, today_paused_scene, today_quiet_scene,
+    today_busy_light_scene, today_busy_scene, today_checking_scene, today_group_routine_scene, today_link_back_scene, today_menu_scene, today_paused_light_scene, today_paused_scene, today_quiet_scene,
     today_routines_failed_scene, today_routines_loading_scene, today_waiting_day_scene,
 };
 mod transcript;

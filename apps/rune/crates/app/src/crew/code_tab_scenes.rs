@@ -243,6 +243,14 @@ pub fn code_automations_scene(s: &mut State) {
     automations(s, crews_own(), &projects_own());
 }
 
+/// `--scene code-automations-crew-groups`: the same with the routines of two groups, one of which
+/// nobody answers.
+pub fn code_automations_groups_scene(s: &mut State) {
+    code_automations_scene(s);
+    schedule_scenes::groups(s);
+    super::routine_scenes::show_both(s, crews_own(), schedule_scenes::of_groups());
+}
+
 /// `--scene code-automations-crew-light`: the same in the light theme.
 pub fn code_automations_light_scene(s: &mut State) {
     code_automations_scene(s);

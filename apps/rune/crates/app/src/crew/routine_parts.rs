@@ -11,7 +11,7 @@ use ui::ButtonVariant;
 pub(super) use super::form_rows::{FADE, choices, picker};
 use super::local_time;
 use super::routine_app::count_today;
-use super::routines::whose::Owner;
+use super::routines::whose::{self, Owner};
 use super::routines::{RUNS_READ, RunsOf};
 use super::schedule::small;
 use crate::State;
@@ -194,7 +194,9 @@ fn last_words(s: &State, owner: Owner, routine: &CrewRoutine) -> Option<String> 
             "Yesterday" => "Failed yesterday".to_owned(),
             day => format!("Failed {day}"),
         };
-        return Some(match last_failure(s, owner, routine) {
+        // That nobody answers has a line of its own under this one.
+        let why = last_failure(s, owner, routine).filter(|_| !whose::nobody(s, routine));
+        return Some(match why {
             Some(why) => format!("{failed}: {why}"),
             None => failed,
         });

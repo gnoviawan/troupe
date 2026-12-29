@@ -84,6 +84,18 @@ pub(super) fn show(s: &mut State, routines: Vec<Value>) {
     s.crew_routines_watched(&json!({ "routines": routines }));
 }
 
+/// The same from a host that has routines for groups too.
+pub(super) fn show_both(s: &mut State, routines: Vec<Value>, of_groups: Vec<Value>) {
+    s.crew_routines_watched(&json!({ "routines": routines, "groupRoutines": of_groups }));
+}
+
+/// Makes a routine or a run the group's.
+pub(super) fn of_group(mut out: Value, group: &str) -> Value {
+    out.as_object_mut().expect("a scene routine").remove("memberId");
+    out["groupId"] = json!(group);
+    out
+}
+
 fn member_runs() -> Vec<Value> {
     let mut failed = run("r3", ("emails", "When a customer emails"), "mia", "failed", today(-10 * HOUR), Value::Null);
     failed["trigger"] = json!("event");
