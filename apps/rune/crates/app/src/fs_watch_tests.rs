@@ -726,3 +726,29 @@ fn a_watcher_event_that_arrives_before_the_saves_reply_does_not_mark_it_ours_aga
     s.apply(delta(&["/w/alpha/a.rs"]));
     assert_eq!(s.session.fs_watch.reads, ["/w/alpha/a.rs"], "a real change after the reply is not swallowed");
 }
+
+/// The panel shows a worktree, which lies inside the project's folder.
+#[test]
+fn a_change_in_the_worktree_on_screen_refreshes_that_worktree() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    let x = "/w/alpha/.termul/worktrees/x";
+    let worktree = serde_json::from_value(serde_json::json!({ "id": "x", "name": "x", "branch": "x", "createdAt": "2026-01-01T00:00:00Z", "path": x })).expect("a worktree");
+    s.session.projects.store.projects[0].client.worktrees = Some(vec![worktree]);
+    s.layout.record.worktree_pick_by_project.insert("p-a".into(), model::workspace::normalize_path(x));
+    assert_eq!(s.git_cwd().as_deref(), Some(x));
+    s.sync_fs_watch();
+    tree(&mut s);
+    let mut refreshed = |s: &mut State, at: f64, paths: &[&str]| -> Vec<String> {
+        s.now = at;
+        s.session.git.unsent.clear();
+        s.apply(delta(paths));
+        s.now = at + 1.0;
+        s.sync_fs_watch();
+        s.session.git.unsent.iter().filter_map(|(_, r)| r.body.as_ref()?["cwd"].as_str().map(str::to_owned)).collect()
+    };
+    assert_eq!(refreshed(&mut s, 10.0, &[&format!("{x}/a.rs")]), [x]);
+    assert_eq!(refreshed(&mut s, 20.0, &["/w/alpha/a.rs"]), ["/w/alpha"]);
+    let both = refreshed(&mut s, 30.0, &["/w/alpha/a.rs", &format!("{x}/a.rs")]);
+    assert_eq!(both, ["/w/alpha", x]);
+}

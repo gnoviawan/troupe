@@ -47,7 +47,8 @@ pub(crate) struct FsWatch {
     seen: bool,
     dirs: BTreeSet<String>,
     dirs_at: Option<f64>,
-    git: bool,
+    /// The working copies whose files changed.
+    git: BTreeSet<String>,
     git_at: Option<f64>,
     /// Project id to the time its canvas checks disk.
     canvas: BTreeMap<String, f64>,
@@ -247,7 +248,7 @@ impl State {
         self.session.fs_watch.held = None;
         self.session.fs_watch.dirs.clear();
         self.session.fs_watch.dirs_at = None;
-        self.session.fs_watch.git = false;
+        self.session.fs_watch.git.clear();
         self.session.fs_watch.git_at = None;
         self.arm_fs_watch(want);
     }
@@ -343,20 +344,15 @@ impl State {
         self.session.explorer.tree.open.iter().find(|p| same(p)).cloned()
     }
 
+    /// The deepest working copy on screen that holds `path` is read again: a worktree lies inside
+    /// its project's folder (`deepestTrackedKey`).
     fn schedule_git(&mut self, path: &str) {
-        let Some(cwd) = self
-            .session.explorer
-            .tree
-            .root
-            .clone()
-            .or_else(|| self.active_project().and_then(|p| p.path.clone()))
-        else {
-            return;
-        };
-        if !explorer::is_within(&slash(path), slash(&cwd).trim_end_matches('/')) {
-            return;
-        }
-        self.session.fs_watch.git = true;
+        let path = slash(path);
+        let folder = self.active_project().and_then(|p| p.path.clone());
+        let copies = self.session.explorer.tree.root.clone().into_iter().chain(folder).chain(self.git_cwd()).chain(self.git_other_cwds());
+        let deepest = copies.filter(|cwd| explorer::is_within(&path, slash(cwd).trim_end_matches('/'))).max_by_key(|cwd| slash(cwd).trim_end_matches('/').len());
+        let Some(cwd) = deepest else { return };
+        self.session.fs_watch.git.insert(cwd);
         self.session.fs_watch.git_at = Some(self.now + GIT_FLUSH);
     }
 
@@ -415,22 +411,11 @@ impl State {
             return None;
         }
         self.session.fs_watch.git_at = None;
-        if !self.session.fs_watch.git {
-            return None;
+        for cwd in std::mem::take(&mut self.session.fs_watch.git) {
+            log::info!("[fs-watch] refresh git status {cwd}");
+            self.git_step(GitEvent::RefreshStatus(cwd.clone()));
+            self.git_step(GitEvent::RefreshDiffStat(cwd));
         }
-        self.session.fs_watch.git = false;
-        let Some(cwd) = self
-            .session.explorer
-            .tree
-            .root
-            .clone()
-            .or_else(|| self.active_project().and_then(|p| p.path.clone()))
-        else {
-            return None;
-        };
-        log::info!("[fs-watch] refresh git status {cwd}");
-        self.git_step(GitEvent::RefreshStatus(cwd.clone()));
-        self.git_step(GitEvent::RefreshDiffStat(cwd));
         None
     }
 
