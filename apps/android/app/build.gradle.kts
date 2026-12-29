@@ -25,6 +25,8 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // What the perf runs show on Home is tested like the rest of the app (`BenchHomeTest`).
+    sourceSets.getByName("testDebug").kotlin.srcDir("src/fakeHost/kotlin/dev/usetroupe/android/bench")
     if (stagingKeystore != null) {
         signingConfigs {
             create("staging") {
