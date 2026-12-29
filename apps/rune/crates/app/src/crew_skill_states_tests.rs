@@ -106,6 +106,40 @@ fn an_answer_that_did_land_closes_its_sheet_once_the_list_says_so() {
     }
 }
 
+/// These two leave the number of the skill as it is, so only the list tells that they happened.
+#[test]
+fn an_answer_that_got_lost_is_no_fault_any_more_once_the_list_has_it() {
+    let file = |only_in: Value, changed: bool, on: bool| invoices(&json!({"onlyIn": only_in, "fileChanged": changed, "on": on}));
+    let lost = |scene_group: &str, press: &str, kind: &str, on: bool, changed: bool, now: Value| {
+        let mut s = live(crew::about_skills_scene);
+        let old = file(json!(scene_group), changed, on);
+        s.crew_skills_watched(&frame(std::slice::from_ref(&old), &[]));
+        s.open_skill("bima", "invoices");
+        let mut all = detail(&old, &words("Put the total on top."));
+        all["fileText"] = json!("Something else");
+        s.crew_ui.skill_work.sheets[0].heard(serde_json::from_value(all).expect("a skill"));
+        let mut rt = runtime_with(s, DESKTOP);
+        tap(&mut rt, press);
+        reply(&mut rt, kind, Err((CLOSED, "")));
+        update(&mut rt, |s| {
+            s.crew_skills_watched(&frame(&[old], &[]));
+            s.skill_sheets_tick();
+        });
+        assert!(present(&rt, "crew-skill-fault"), "{press}: it did not happen so far");
+        update(&mut rt, |s| {
+            s.crew_skills_watched(&frame(&[now], &[]));
+            s.skill_sheets_tick();
+        });
+        assert!(!present(&rt, "crew-skill-fault"), "{press}");
+        rt
+    };
+    lost("board-team", "crew-skill-file-keep", "crew_skill_file", true, true, file(json!("board-team"), false, true));
+    let rt = lost("board-team", "crew-skill-everywhere", SET, false, false, file(Value::Null, false, false));
+    assert_eq!(calls(&rt.state, SET).len(), 1, "the person switched it off");
+    let rt = lost("old-team", "crew-skill-everywhere", SET, false, false, file(Value::Null, false, false));
+    assert_eq!(calls(&rt.state, SET)[1].1, json!({"memberId": "bima", "skillId": "invoices", "on": true}));
+}
+
 #[test]
 fn the_other_skill_of_that_name_opens_wherever_the_suggestion_was_opened() {
     for (scene, check) in [

@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
     CrewMemberSkills, CrewSkillAnswerPayload, CrewSkillChange, CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillOfferState as Offered,
-    CrewSkillPayload, CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWritePayload, WsError,
+    CrewSkillPayload, CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillWritePayload, WsError,
 };
 use ui::overlay::ToastKind;
 
@@ -22,6 +22,9 @@ use super::members::Call;
 use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet, Was};
 use crate::State;
 use crate::sync::{CLOSED, Pending};
+
+#[path = "skill_delete.rs"]
+mod delete;
 
 /// The menu of the sheet.
 pub(super) const MENU: &str = "crew-skill-menu";
@@ -79,6 +82,8 @@ pub(crate) struct SkillWork {
     faults: BTreeMap<Which, (String, bool)>,
     /// The skills that are being deleted. Their rows are gone already.
     leaving: BTreeSet<Which>,
+    /// Those of them whose answer was lost, with their names. The next list says what became of them.
+    doubted: BTreeMap<Which, String>,
     /// By the notice that offers it.
     offered: Vec<(u64, Gone)>,
 }
@@ -267,6 +272,7 @@ impl State {
             return;
         }
         self.follow_skill_offers();
+        self.settle_lost_answers();
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let (loaded, members) = (self.crew.loaded, &self.crew.members);
         self.crew_ui.skill_work.sheets.retain(|sheet| {
@@ -349,6 +355,33 @@ impl State {
         ui.skill_work.sheets.retain(|sheet| !landed.contains(&sheet.id));
         if shown.is_some_and(|id| landed.contains(&id)) {
             closed(self);
+        }
+    }
+
+    /// What the link broke over and did happen, as the list has it now. It does not raise the `rev` of
+    /// the skill, so nothing else tells the sheet that all is well.
+    fn settle_lost_answers(&mut self) {
+        if self.session.status != client::link::Status::Live {
+            return;
+        }
+        let ui = &mut self.crew_ui;
+        let mut on_too = Vec::new();
+        for sheet in &mut ui.skill_work.sheets {
+            let Of::Skill(id) = &sheet.of else { continue };
+            let Some(now) = ui.skills.list.skill(&sheet.member, id) else { continue };
+            let happened = |doing: Doing| match doing {
+                Doing::Everywhere(_) => now.only_in.is_none(),
+                Doing::Take(_) => !now.file_changed,
+                Doing::Save | Doing::Keep | Doing::Refuse => false,
+            };
+            let Some((doing, _)) = sheet.sent.take_if(|(doing, sent)| sent.lost && happened(*doing)) else { continue };
+            if doing == Doing::Everywhere(true) && !now.on {
+                on_too.push((sheet.member.clone(), Some(id.clone())));
+            }
+            sheet.fault = None;
+        }
+        for of in on_too {
+            self.set_skill(&of, true);
         }
     }
 
@@ -514,19 +547,6 @@ impl State {
         }
     }
 
-    /// The row goes at once, and the notice brings it back.
-    pub(crate) fn delete_skill(&mut self) {
-        let Some(sheet) = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && !self.skills_locked()) else { return };
-        let Of::Skill(skill_id) = sheet.of.clone() else { return };
-        let member_id = sheet.member.clone();
-        let of = (member_id.clone(), Some(skill_id.clone()));
-        let name = self.crew_ui.skills.list.skill(&member_id, &skill_id).map(|skill| skill.name.clone()).unwrap_or_default();
-        self.close_skill_sheet();
-        self.crew_ui.skill_work.leaving.insert(of.clone());
-        let payload = json!(CrewSkillPayload { member_id, skill_id });
-        self.send_skill("crew_skill_delete", payload, crate::ids::uuid(), SkillCall::Delete(of, name));
-    }
-
     pub(super) fn crew_skill_reply(&mut self, call: SkillCall, result: Result<Option<Value>, WsError>) {
         match call {
             SkillCall::Read(id) => self.skill_read(id, read(result)),
@@ -636,70 +656,6 @@ impl State {
         // The same request goes again under the same id only when nobody knows what became of it.
         sheet.sent = sheet.sent.take().filter(|_| error.code == CLOSED).map(|(doing, sent)| (doing, Request { lost: true, ..sent }));
         sheet.fault = Some(fault);
-    }
-
-    fn skill_deleted(&mut self, of: &Which, name: String, result: Result<CrewSkillChange, WsError>) {
-        self.crew_ui.skill_work.leaving.remove(of);
-        let (member, Some(skill)) = of else { return };
-        match result {
-            Ok(change) => {
-                let list = &mut self.crew_ui.skills.list;
-                list.drop_skill(member, skill);
-                let way_back = change.can_undo.then(|| change.id.clone());
-                list.put_change(change);
-                let title = format!("\u{201c}{name}\u{201d} is deleted");
-                match way_back {
-                    Some(change) => self.offer_skill_undo(Gone { change, name, command: crate::ids::uuid() }),
-                    None => {
-                        self.toasts.push(self.now, ToastKind::Message, title, None);
-                    }
-                }
-            }
-            // Another device was first.
-            Err(error) if error.code == "not_found" => self.crew_ui.skills.list.drop_skill(member, skill),
-            Err(error) => {
-                let why = self.skill_fault(member, "", &error).words;
-                self.toast_error(&format!("Could not delete \u{201c}{name}\u{201d}"), &why);
-            }
-        }
-    }
-
-    fn offer_skill_undo(&mut self, gone: Gone) {
-        let title = format!("\u{201c}{}\u{201d} is deleted", gone.name);
-        let toast = self.toasts.push(self.now, ToastKind::Message, title, None);
-        self.toasts.action(toast, "Undo");
-        self.crew_ui.skill_work.offered.push((toast, gone));
-    }
-
-    /// A notice's button was pressed; it does something here when the notice is one of these.
-    pub(crate) fn run_skill_undo(&mut self, toast: u64) {
-        let Some(at) = self.crew_ui.skill_work.offered.iter().position(|(on, _)| *on == toast) else { return };
-        let (_, gone) = self.crew_ui.skill_work.offered.remove(at);
-        self.toasts.dismiss(toast);
-        let payload = json!(CrewSkillUndoPayload { change_id: gone.change.clone(), undone: true });
-        self.send_skill("crew_skill_undo", payload, gone.command.clone(), SkillCall::Undo(gone));
-    }
-
-    fn skill_stays_gone(&mut self, gone: Gone, error: &WsError) {
-        let member = self.crew_ui.skills.list.change(&gone.change).map(|change| change.member_id.clone()).unwrap_or_default();
-        let gone_for_good = error.code == "not_found";
-        let mut why = self.skill_fault(&member, "", error).words;
-        if gone_for_good {
-            why.push_str(" A deleted skill is kept for a day.");
-        }
-        self.toast_error(&format!("Could not bring \u{201c}{}\u{201d} back", gone.name), &why);
-        // A change that is gone cannot be turned round, now or later.
-        if !gone_for_good {
-            let command = if error.code == CLOSED { gone.command.clone() } else { crate::ids::uuid() };
-            self.offer_skill_undo(Gone { command, ..gone });
-        }
-    }
-
-    /// Another computer opens, and its teammates can have the same ids.
-    pub(super) fn forget_skill_undos(&mut self) {
-        for (toast, _) in std::mem::take(&mut self.crew_ui.skill_work.offered) {
-            self.toasts.dismiss(toast);
-        }
     }
 
     /// Why the host did not do something, in words. `what` did not happen, for a reason that is not in

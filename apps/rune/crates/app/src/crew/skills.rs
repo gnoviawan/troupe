@@ -54,6 +54,7 @@ impl State {
         list.replace(frame);
         if list.status == Status::Ready {
             self.crew_ui.skill_work.told();
+            self.settle_lost_deletes();
         } else {
             log::info!("[crew.skills] this host's skills can't be shown: {:?}", list.status);
         }

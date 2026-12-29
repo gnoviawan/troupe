@@ -3,7 +3,8 @@
 
 use serde_json::Value;
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewSkill, CrewSkillChange, CrewSkillOffer, CrewSkillOfferState as Offered, CrewSkillUse, CrewSkills, WsError,
+    CrewMemberSkills, CrewSkill, CrewSkillChange, CrewSkillChangeKind, CrewSkillOffer, CrewSkillOfferState as Offered, CrewSkillUse, CrewSkills,
+    WsError,
 };
 
 use crate::crew_remembered::stands_under;
@@ -124,6 +125,13 @@ impl Skills {
     #[must_use]
     pub fn change(&self, id: &str) -> Option<&CrewSkillChange> {
         self.changes.iter().find(|change| change.id == id)
+    }
+
+    /// The newest deletion of a skill, when it was not taken back.
+    #[must_use]
+    pub fn deletion(&self, member: &str, skill: &str) -> Option<&CrewSkillChange> {
+        let mut newest = self.changes.iter().rev().filter(|change| change.member_id == member && change.skill_id == skill);
+        newest.find(|change| change.kind == CrewSkillChangeKind::Deleted).filter(|change| !change.undone)
     }
 
     /// Whether `change` cannot be taken back because the skill was changed after it.
