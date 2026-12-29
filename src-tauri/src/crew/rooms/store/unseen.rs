@@ -1,6 +1,6 @@
 //! What the user wrote in a messenger on their phone and has not looked at in
 //! Troupe: the talks it stands in, and which members have worked on it. It is
-//! here until a person looks ([`RoomStore::looked`]), so a restart forgets
+//! here until a person looks ([`RoomStore::talk_seen`]), so a restart forgets
 //! nothing.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -210,7 +210,7 @@ impl RoomStore {
 
     /// A person looked at a talk, up to the words of this `rev`. Answers whether
     /// that was all there is.
-    pub fn looked(&self, at: &UnseenTalk) -> Result<bool> {
+    pub fn talk_seen(&self, at: &UnseenTalk) -> Result<bool> {
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
         let has_seen = rev_of(&tx, &at.talk)?.is_some_and(|rev| rev <= at.rev);

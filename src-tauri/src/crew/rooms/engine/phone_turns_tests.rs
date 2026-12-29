@@ -60,7 +60,7 @@ impl OnPhone {
     fn looks(&self) {
         let engine = &self.room.host.engine;
         for unseen in engine.store().unseen().unwrap() {
-            assert!(engine.looked(&unseen).unwrap());
+            assert!(engine.talk_seen(&unseen).unwrap());
         }
     }
 

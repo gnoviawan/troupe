@@ -270,7 +270,7 @@ fn talk_seen(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
         _ => return Err(RoomError::Invalid(format!("send {what}"))),
     };
     let rev = parsed.rev;
-    Ok(json!({ "seen": rooms.looked(&UnseenTalk { talk, rev })? }))
+    Ok(json!({ "seen": rooms.talk_seen(&UnseenTalk { talk, rev })? }))
 }
 
 fn take_back(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {

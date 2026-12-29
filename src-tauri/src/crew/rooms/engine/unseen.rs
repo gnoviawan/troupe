@@ -170,8 +170,8 @@ impl RoomsEngine {
 
     /// A person looked at a talk in Troupe, on a device that may approve.
     /// Answers whether they have seen all that was written on the phone there.
-    pub fn looked(&self, at: &UnseenTalk) -> Result<bool, RoomError> {
-        let has_seen = self.store.looked(at)?;
+    pub fn talk_seen(&self, at: &UnseenTalk) -> Result<bool, RoomError> {
+        let has_seen = self.store.talk_seen(at)?;
         if has_seen {
             log::info!("[crew-rooms] what was written on the phone was looked at");
             self.groups_changed();

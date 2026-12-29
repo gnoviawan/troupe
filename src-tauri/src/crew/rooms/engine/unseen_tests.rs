@@ -87,7 +87,10 @@ async fn only_a_look_at_the_newest_words_counts_as_one() {
     assert_eq!(first[0].talk, phone.own_talk());
     phone.writes("Baskoro, two").await;
     let engine = Arc::clone(&phone.room.host.engine);
-    assert!(!engine.looked(&first[0]).unwrap(), "the second came later");
+    assert!(
+        !engine.talk_seen(&first[0]).unwrap(),
+        "the second came later"
+    );
 
     // The mark that her phone sets, and the end of the connection.
     let chat = phone.room.own_chat();
@@ -103,8 +106,8 @@ async fn only_a_look_at_the_newest_words_counts_as_one() {
 
     let newest = phone.unseen();
     assert!(newest[0].rev > first[0].rev);
-    assert!(engine.looked(&newest[0]).unwrap());
-    assert!(!engine.looked(&newest[0]).unwrap(), "said twice");
+    assert!(engine.talk_seen(&newest[0]).unwrap());
+    assert!(!engine.talk_seen(&newest[0]).unwrap(), "said twice");
     assert_eq!(phone.room.mode_of("routine-2", HOST).await.as_deref(), OWN);
 }
 

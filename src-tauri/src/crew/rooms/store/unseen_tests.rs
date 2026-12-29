@@ -39,7 +39,7 @@ fn unseen_words_are_there_after_a_restart_and_gone_after_a_look() {
     assert_eq!(store.unseen().unwrap(), [unseen.clone()]);
     assert_eq!(store.unseen_by("ana", None).unwrap(), [member("ana")]);
     assert!(store.unseen_by("ben", None).unwrap().is_empty());
-    assert!(store.looked(&unseen).unwrap());
+    assert!(store.talk_seen(&unseen).unwrap());
     assert!(store.unseen().unwrap().is_empty());
     assert!(store.unseen_by("ana", None).unwrap().is_empty());
 }
