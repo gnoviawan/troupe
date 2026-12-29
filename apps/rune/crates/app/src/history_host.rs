@@ -83,6 +83,10 @@ impl State {
             }
             // The web transport keeps no cache of its own: the host's copy is the one read.
             Effect::ReloadSessionPayload { .. } => self.session.chat.deferred.push(Event::SessionPayloadRead(effect, Ok(None))),
+            Effect::ReadAgentConfigs { open } => {
+                let key = json!({ "key": crate::sync::Shared::AcpAgents.host_key() });
+                self.call(WsRequestType::StoreRead, key, Pending::ReadAgents(Some(*open)));
+            }
             Effect::EndReplay { .. } => self.session.chat.deferred.push(Event::ReplayEnd(effect)),
             Effect::LoadSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. }
             | Effect::ResumeSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. } => {
@@ -197,11 +201,11 @@ impl State {
     }
 
     fn owner_lookup_pending(&self, open: u64) -> bool {
-        self.session.sync.pending.values().any(|pending| {
-            matches!(pending, Pending::Agent(effect) if matches!(
-                &**effect,
-                Effect::ListHostAgents { open: id } if *id == open
-            ))
+        self.session.sync.pending.values().any(|pending| match pending {
+            Pending::Agent(effect) => matches!(&**effect, Effect::ListHostAgents { open: id } if *id == open),
+            // Then the owner is looked for again.
+            Pending::ReadAgents(id) => *id == Some(open),
+            _ => false,
         })
     }
 
@@ -252,6 +256,7 @@ impl State {
                     || reads_an_older_page(pending)
                     || matches!(pending, Pending::Payload(e) | Pending::PagePayload(e) | Pending::Agent(e)
                         if matches!(&**e, Effect::ListHostAgents { .. }))
+                    || matches!(pending, Pending::ReadAgents(Some(_)))
             })
             .map(|(call, _)| *call)
             .collect();
@@ -276,10 +281,12 @@ impl State {
     }
 
     pub(crate) fn ask_history_read_again(&mut self, read: Pending) {
-        let (Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect)) = read else {
-            return;
+        let effect = match read {
+            Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect) => *effect,
+            Pending::ReadAgents(Some(open)) => Effect::ReadAgentConfigs { open },
+            _ => return,
         };
-        if let Some(effect) = self.run_history_effect(*effect) {
+        if let Some(effect) = self.run_history_effect(effect) {
             self.run_agent_command(effect);
         }
     }

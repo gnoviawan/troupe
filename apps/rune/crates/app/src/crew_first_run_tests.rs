@@ -210,7 +210,7 @@ fn nina_opens_only_once_the_picked_agent_is_saved() {
         let mut s = onboarding();
         crew_sent(&mut s, &[]);
         // The host's empty list is read, so a save may go out.
-        s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+        s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
         let read = s.session.sync.last_call();
         s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 1, "value": { "_version": 1, "data": [] } }))) });
         s.start_first_run();
