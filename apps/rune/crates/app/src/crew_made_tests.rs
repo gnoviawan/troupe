@@ -345,6 +345,22 @@ fn try_again_on_a_file_of_the_list_reads_the_list_again() {
 }
 
 #[test]
+fn a_file_of_the_list_that_is_another_one_by_now_shows_the_new_one() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = listed(scenes::one_scene, &[item(&json!({}))], size);
+        tap_settled(&mut rt, LISTED);
+        let key = |mark: &str| format!("crew-made:{INVOICE}/0/{mark}");
+        update(&mut rt, |s| assert!(s.viewer_read(&key("i0"), Err(("CREW_FILE_CHANGED".into(), String::new()))).is_none()));
+        assert!(says(&rt, "This file has changed since."));
+        assert_eq!(read_lists(&rt), 1, "nobody else tells at {size:?}");
+        hands(&mut rt, &[item(&json!({"mark": "i1", "state": "changed"}))]);
+        tap_settled(&mut rt, "crew-viewer-show-new");
+        update(&mut rt, |s| assert!(s.viewer_read(&key("i1"), Ok(b"The new words.".to_vec())).is_none()));
+        assert!(says(&rt, "The new words."), "at {size:?}");
+    }
+}
+
+#[test]
 fn the_menu_keeps_a_copy_and_asks_the_teammate() {
     for size in [DESKTOP, PHONE] {
         let mut rt = drawn(scenes::one_scene, size);

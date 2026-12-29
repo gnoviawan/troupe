@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
-use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems};
+use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems, CrewMadeState};
 
-use super::{Made, More, Press, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, press, press_words, shown_as, source, title, words};
+use super::{
+    Made, More, Press, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, other_items, press, press_words, shown_as,
+    source, title, words,
+};
 use crate::crew_viewer::Shown;
 
 const FIXTURE: &str = include_str!("../../../../../crates/troupe-protocol/fixtures/crew-made.json");
@@ -300,4 +303,18 @@ fn a_file_of_a_folder_has_a_row_like_any_other() {
     let said: Vec<_> = rows.iter().filter_map(says).collect();
     assert_eq!(said, ["PDF", "Changed since then.", "It is not in Bima's folder any more."]);
     assert_eq!(source(&rows[0], Some(0)).key(), "crew-made:made-3/0/2b7de1409c5fa836");
+}
+
+#[test]
+fn a_list_that_is_read_again_tells_which_of_its_files_are_others() {
+    let was: CrewMadeItems = serde_json::from_value(fixture("/http/items/body")).expect("the items");
+    let folder = file(json!({"kind": "folder"}));
+    assert!(other_items(&folder, &was, &was).is_empty());
+    let mut now = was.clone();
+    now.items[0].mark = "other".into();
+    now.items[1].state = CrewMadeState::Gone;
+    now.items[2].state = CrewMadeState::Here;
+    let told = other_items(&folder, &was, &now);
+    let told: Vec<_> = told.iter().map(|(item, was, now)| (*item, was.name.as_str(), now.as_ref().map(|file| file.mark.as_str()))).collect();
+    assert_eq!(told, [(0, "0401.pdf", Some("other")), (1, "0402.pdf", None), (2, "0403.pdf", Some("6ea915d0bc4732f8"))]);
 }

@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 
 use serde_json::Value;
-use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
+use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeItems, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
 
 use crate::crew_remembered::stands_under;
 use crate::crew_sources::Source;
@@ -220,6 +220,19 @@ pub fn of_item(parent: &CrewMadeFile, item: &CrewMadeItem) -> CrewMadeFile {
         mark: item.mark.clone(),
         ..parent.clone()
     }
+}
+
+/// The files of `folder` that are gone or another one in `now`: the number and what each `was`, and what
+/// it is by now, when it is there.
+#[must_use]
+pub fn other_items(folder: &CrewMadeFile, was: &CrewMadeItems, now: &CrewMadeItems) -> Vec<(u32, CrewMadeFile, Option<CrewMadeFile>)> {
+    let other = |had: &CrewMadeItem| {
+        let is = now.items.iter().find(|one| one.item == had.item);
+        let there = is.filter(|one| one.state != Is::Gone);
+        let is_same = there.map(|one| &one.mark) == (had.state != Is::Gone).then_some(&had.mark);
+        (!is_same).then(|| (had.item, of_item(folder, had), there.map(|one| of_item(folder, one))))
+    };
+    was.items.iter().filter_map(other).collect()
 }
 
 /// The people a row speaks of.

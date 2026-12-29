@@ -511,6 +511,9 @@ impl State {
 
     /// The bytes the host read under `key`. They are given back when the viewer did not ask for them.
     pub(crate) fn viewer_read(&mut self, key: &str, result: Result<Vec<u8>, (String, String)>) -> Option<Result<Vec<u8>, (String, String)>> {
+        if let Err((code, _)) = &result {
+            self.made_refused(key, code);
+        }
         let ui = &mut self.crew_ui.viewer;
         if let Err((code, message)) = &result
             && ui.picture.as_ref().is_some_and(|file| file.places.first().is_some_and(|place| place == key))

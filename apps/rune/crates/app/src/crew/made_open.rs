@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use client::http::HttpError;
 use model::crew_made::{self as made, More, Press, Row};
+use model::crew_sources::Source;
 use model::editor::media::mime_for_path;
 use rune::{El, Tx, col, row, text};
 use serde_json::Value;
@@ -298,9 +299,27 @@ impl State {
                 Files::Failed(why(code(&error)))
             }
         };
+        let others = match (&list.files, &files) {
+            (Files::Here(was), Files::Here(now)) => made::other_items(&list.held.file, was, now),
+            _ => Vec::new(),
+        };
         // Rows that are here say more than why nobody could look again.
         if matches!(files, Files::Here(_)) || !matches!(list.files, Files::Here(_)) {
             list.files = files;
+        }
+        for (item, was, now) in others {
+            let now = now.map(|file| self.handed(&file, Some(item)));
+            self.viewed_file_changed(&made::source(&was, Some(item)), now);
+        }
+    }
+
+    /// The computer refused to hand out what `key` asks for. No frame of the scope tells how a file of a
+    /// folder fares, so its list is read again, which tells the viewer too.
+    pub(in crate::crew) fn made_refused(&mut self, key: &str, code: &str) {
+        let is_other = matches!(code, "CREW_FILE_CHANGED" | "CREW_FILE_AWAY" | "NOT_FOUND");
+        let Some(Source::Made { id, item: Some(_), .. }) = Source::of_key(key).filter(|_| is_other) else { return };
+        if self.crew_ui.made.handing.list.as_ref().is_some_and(|list| list.held.file.id == id) {
+            self.read_made_list();
         }
     }
 
