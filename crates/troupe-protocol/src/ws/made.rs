@@ -72,7 +72,8 @@ pub struct CrewMadeFile {
     /// It was there before the turn, which changed it. When the host cannot
     /// tell, this is `false` and the client says neither.
     pub edited: bool,
-    /// In bytes, of a `folder` and a `list` all its files.
+    /// In bytes, of what `mark` stands for. Of a `folder` and a `list` all its
+    /// files, as the answer left them.
     pub size: u64,
     /// How many files a `folder` or a `list` stands for.
     #[serde(default, skip_serializing_if = "Option::is_none")]

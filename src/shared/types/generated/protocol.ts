@@ -346,7 +346,10 @@ export type CrewMadeFile = {
    * one counts.
    */
   rev: number
-  /** In bytes, of a `folder` and a `list` all its files. */
+  /**
+   * In bytes, of what `mark` stands for. Of a `folder` and a `list` all its
+   * files, as the answer left them.
+   */
   size: number
   state: CrewMadeState
   /** What it was called in the answer, when it has another name now. */

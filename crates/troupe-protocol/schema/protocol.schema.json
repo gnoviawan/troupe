@@ -701,7 +701,7 @@
           "type": "integer"
         },
         "size": {
-          "description": "In bytes, of a `folder` and a `list` all its files.",
+          "description": "In bytes, of what `mark` stands for. Of a `folder` and a `list` all its\nfiles, as the answer left them.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
