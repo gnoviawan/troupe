@@ -134,7 +134,7 @@ impl State {
         let note = match &result {
             Ok(_) => AskNote::Sent,
             Err(e) if e.code == "CREW_MEMBER_BUSY" => {
-                AskNote::Failed(format!("{name} is busy. Try again in a minute."))
+                AskNote::Failed(format!("{name} is busy. Try again in a moment."))
             }
             Err(e) => AskNote::Failed(words(e)),
         };
