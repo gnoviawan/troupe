@@ -262,6 +262,8 @@ impl State {
         self.session.chat.open_when_shown = None;
         self.session.worktrees.switcher.terminal_when_shown = None;
         self.new_chat.when_shown = None;
+        // And over a file link the host has not answered yet.
+        self.session.chat.file_links.clear();
         self.leave_quick_view("open-quick-chat");
         self.hide_workspace_launcher();
         self.new_chat.quick = Some(crate::new_chat::QuickView::Chat(session_id.to_owned()));

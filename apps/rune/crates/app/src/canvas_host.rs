@@ -139,7 +139,8 @@ impl State {
     /// Opens a specific `.figcraft` file in the active project (e.g. from the file explorer).
     pub fn open_canvas_for_active(&mut self, doc_path: &str) {
         let Some(project_id) = self.active_project().map(|p| p.id.clone()) else { return };
-        self.leave_ssh_workspace_if_open();
+        self.show_workspace();
+        self.leave_quick_view("open-canvas-file");
         self.open_canvas(&project_id, doc_path);
     }
 

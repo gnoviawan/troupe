@@ -407,6 +407,7 @@ impl State {
         if let Some(turn_id) = event.turn_id.as_deref()
             && self.book.handoff_only_turns.remove(turn_id)
         {
+            self.mark_handoff(&session_id);
             return;
         }
         let (guard, blocks) = split_read_only_guard(event.content.unwrap_or_default());
@@ -422,6 +423,7 @@ impl State {
             match strip_handoff_preamble(&text) {
                 None => {
                     if content.len() <= 1 {
+                        self.mark_handoff(&session_id);
                         return;
                     }
                     content.remove(0);

@@ -86,7 +86,9 @@ fn with_every_other_file_unsaved_the_sixteenth_is_refused_with_the_toast() {
     s.open_file(&path(15));
     assert_eq!(editor_tabs(&s).len(), 15);
     assert!(!editor_tabs(&s).contains(&path(15)), "a refused file gets no tab");
-    assert_eq!(toasts(&s), [(TOO_MANY_TITLE.to_owned(), Some(TOO_MANY_BODY.to_owned()))]);
+    s.open_file_at(&path(15), 4);
+    assert!(!s.session.editors.lines.contains_key(&path(15)), "nor does its cited line wait for a later open");
+    assert_eq!(toasts(&s).first(), Some(&(TOO_MANY_TITLE.to_owned(), Some(TOO_MANY_BODY.to_owned()))));
     assert_eq!(TOO_MANY_TITLE, "Too many open tabs");
     assert_eq!(TOO_MANY_BODY, "Close a tab or save your changes to open more files.");
 }
