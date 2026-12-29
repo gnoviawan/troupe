@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 
 use super::inbox::{at_limit, name};
 use super::link::{plain, Messenger};
-use super::routing::To;
+use super::routing::{is_gone, To};
 use super::store::{self, About, MessengerStore, Parcel, PressFor, Say};
 use super::{now, words, Button, Courier, Does, Failed, Out};
 use crate::crew::rooms::{self, Own, RoomsEngine};
@@ -137,7 +137,8 @@ impl Shows {
     /// Whether whoever `to` is works on it, and does not wait for anything.
     fn works(&self, rooms: &RoomsEngine, to: &To) -> store::Result<bool> {
         let To::Member(id) = to else {
-            return Ok(true);
+            // Not of a group that keeps to itself by now.
+            return Ok(is_gone(to, &rooms.crew_now()).is_none());
         };
         Ok(match rooms.own_chat_of(id) {
             Own::AtWork => true,

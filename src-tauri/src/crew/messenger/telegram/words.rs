@@ -66,9 +66,12 @@ fn has_address(text: &str) -> bool {
     text.contains("://")
         || text.split_whitespace().any(|word| {
             let host = word.split(['/', '?']).next().unwrap_or(word);
-            let host_is_all = host.len() == word.len();
+            let has_more = host.len() < word.len();
+            let has_letters = host.contains(char::is_alphabetic);
+            // Numbers may be a price, or an address of four of them.
+            let dots = host.trim_matches('.').matches('.').count();
             word.to_ascii_lowercase().contains("www.")
-                || (!host_is_all && host.trim_matches('.').contains('.'))
+                || (has_more && dots >= if has_letters { 1 } else { 3 })
         })
 }
 

@@ -190,6 +190,6 @@ fn an_answer_with_an_address_is_plain_whatever_else_is_in_it() {
     let long = format!("{} https://bad.example", "a ".repeat(3000));
     let long = content(&out(Words::Markdown(long.as_str().into())));
     assert_eq!(long, Err(NotTaken::TooLong));
-    let price = of("| Bean | Rp |\n|---|---|\n| Gayo | 90.000 and/or 1/2 |");
+    let price = of("| Bean | Rp |\n|---|---|\n| Gayo | Rp 90.000/kg and/or 1/2 |");
     assert!(price.get("rich_message").is_some());
 }

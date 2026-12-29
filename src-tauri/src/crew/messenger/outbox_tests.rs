@@ -2,7 +2,7 @@
 //! What waits goes out in order, once, and as far as the line and the messenger
 //! let it.
 
-use super::super::test_host::{until, TestHost};
+use super::super::test_host::TestHost;
 use super::super::test_server::{Fault, StandIn};
 use super::*;
 use crate::web::host_policy::RemotePolicy;
