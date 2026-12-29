@@ -196,7 +196,9 @@ impl State {
 
     /// `atUsageLimit`: a live chat at its limit, whose dock the at-limit notice takes.
     pub(crate) fn at_usage_limit(&self, session: &str) -> bool {
-        let live = self.session.chat.acp.sessions.get(session).is_some_and(|s| s.status == SessionStatus::Active);
+        let status = self.session.chat.acp.sessions.get(session).map(|s| s.status);
+        // The computer closes a teammate's old chat a moment before the one with the other AI is here.
+        let live = status == Some(SessionStatus::Active) || status == Some(SessionStatus::Closed) && self.goes_on_elsewhere(session);
         live && self.limit_ctx(session).is_some_and(|c| lim::is_at_limit(c.provider, &c.limit))
     }
 

@@ -500,6 +500,7 @@ impl State {
         if self.session.composer.canvas.sends.get(&reader).is_none_or(|r| Some(&r.token_text) != last.as_ref() || r.target != turn) {
             log::info!("[composer] a canvas Retry was dropped: its turn is no longer the last");
             self.session.composer.canvas.sends.remove(&reader);
+            self.acp_step(model::acp::Event::LetQueueGo(session.to_owned()));
             return;
         }
         if stopped && (!self.can_retry_stopped(session) || self.session.chat.acp.history_opening(session)) {

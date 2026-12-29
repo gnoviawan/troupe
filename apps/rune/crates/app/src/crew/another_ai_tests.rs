@@ -2,6 +2,8 @@
 //! nothing lost.
 
 use client::ws::Output;
+use model::acp::Event;
+use model::acp::types::SessionStatus;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
@@ -121,6 +123,106 @@ fn until_the_new_chat_is_read_the_old_one_stays_and_takes_no_message() {
     assert!(present(&rt, &format!("{DOCK}-switching")) && sent(&rt).is_empty());
 }
 
+/// The computer stops the old chat with the change, and its answer can come a moment later.
+#[test]
+fn the_old_chat_closes_and_neither_the_talk_nor_the_message_goes_with_it() {
+    for size in SIZES {
+        let mut rt = drawn(size);
+        pick(&mut rt, size);
+        update(&mut rt, |s| s.session.chat.acp.sessions.get_mut(FROM).expect("the old chat").status = SessionStatus::Closed);
+        settle(&mut rt);
+        assert_eq!(on_screen(&rt).as_deref(), Some(FROM));
+        assert!(present(&rt, &format!("{DOCK}-switching")) && !tells(&rt, "was closed"));
+        update(&mut rt, |s| {
+            new_chat(s, TO, AGENT);
+            s.session.chat.acp.messages.remove(FROM);
+        });
+        answer(&mut rt, went(true));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+    }
+}
+
+#[test]
+fn what_still_ran_is_said_to_be_stopped_and_only_then() {
+    for ran in [true, false] {
+        let mut rt = drawn(SIZES[0]);
+        pick(&mut rt, SIZES[0]);
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, Ok(json!({"memberId": "mia", "chatId": TO, "changed": true, "stopped": ran})));
+        assert!(says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+        assert_eq!(tells(&rt, "What Mia still had running in the background was stopped."), ran);
+    }
+}
+
+/// Claude holds the turn open at its limit, and `words` wait behind it.
+fn held_with(rt: &mut Runtime<State>, words: &str) {
+    update(rt, |s| {
+        s.session.chat.acp.sessions.get_mut(FROM).expect("a chat").active_turn = true;
+        s.acp_step(Event::SendPrompt(FROM.into(), words.into()));
+    });
+    settle(rt);
+    assert!(sent(rt).is_empty(), "it waits");
+}
+
+/// The turn that runs in `chat` ends.
+fn ends(rt: &mut Runtime<State>, chat: &str, reason: &str) {
+    let over = json!({"_onPromptComplete": [{"agentId": "other", "sessionId": chat, "stopReason": reason}, null]});
+    update(rt, |s| s.acp_step(serde_json::from_value(over).expect("an event")));
+    settle(rt);
+}
+
+#[test]
+fn what_waits_goes_to_the_new_chat_behind_the_message_that_failed() {
+    let mut rt = drawn(SIZES[0]);
+    held_with(&mut rt, "And ask her for the date.");
+    pick(&mut rt, SIZES[0]);
+    // The computer ends the held turn before the new chat can be read here.
+    ends(&mut rt, FROM, "cancelled");
+    assert!(sent(&rt).is_empty(), "the old chat takes nothing any more");
+    update(&mut rt, |s| new_chat(s, TO, AGENT));
+    answer(&mut rt, went(true));
+    assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+    ends(&mut rt, TO, "end_turn");
+    let both = [ASKED, "And ask her for the date."].map(|words| (TO.to_owned(), words.to_owned()));
+    assert_eq!(sent(&rt), both);
+}
+
+/// The computer begins the next round of a job with the new AI. The first message of the job would
+/// have the same done twice.
+#[test]
+fn the_first_message_of_a_job_is_not_sent_beside_its_next_round() {
+    for (turn, goes_out) in [("first", false), ("another", true)] {
+        let mut rt = drawn(SIZES[0]);
+        let job = json!({
+            "id": "w1", "rev": 2, "memberId": "mia", "chatId": FROM, "turnId": "first", "goal": "Bu Sinta's order",
+            "parts": [{"text": "Find it", "done": false}], "state": "halted", "why": "ai_limit", "rounds": 0, "roundsMax": 10,
+            "roundTurns": [], "workedMs": 0, "answers": ["go_on", "stop"], "createdAt": 1,
+        });
+        update(&mut rt, |s| {
+            let said = s.session.chat.acp.messages.get_mut(FROM).expect("a talk");
+            said.last_mut().expect("the message").id = format!("turn:{turn}");
+            s.crew_works_watched(&json!({"works": [job]}), false);
+        });
+        pick(&mut rt, SIZES[0]);
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, went(true));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(!sent(&rt).is_empty(), goes_out, "{turn}");
+    }
+}
+
+#[test]
+fn what_waits_goes_on_in_the_old_chat_when_nothing_changed() {
+    let mut rt = drawn(SIZES[0]);
+    held_with(&mut rt, "And ask her for the date.");
+    pick(&mut rt, SIZES[0]);
+    answer(&mut rt, Err("CREW_CHAT_FAILED"));
+    assert!(sent(&rt).is_empty(), "the turn still runs");
+    ends(&mut rt, FROM, "end_turn");
+    assert_eq!(sent(&rt), [(FROM.to_owned(), "And ask her for the date.".to_owned())]);
+}
+
 #[test]
 fn a_second_press_asks_nothing_more() {
     let mut rt = drawn(SIZES[0]);
@@ -166,7 +268,7 @@ fn a_computer_that_did_not_understand_is_told_from_one_that_changed() {
     pick(&mut rt, SIZES[0]);
     // It opens the chat there is, as it always did.
     answer(&mut rt, Ok(json!({"memberId": "mia", "chatId": FROM})));
-    assert!(tells(&rt, "Your computer has an older Troupe."));
+    assert!(tells(&rt, "Your computer has an older Troupe. Update it, and Mia can go on with another AI here."));
     assert!(present(&rt, PICK) && sent(&rt).is_empty());
     assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
 }
@@ -189,6 +291,43 @@ fn a_lost_answer_is_read_from_the_crew() {
     watch(&mut rt);
     assert_eq!(on_screen(&rt).as_deref(), Some(TO));
     assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+}
+
+/// The first press did it, and its answer is lost: the second one hears that nothing was left to do.
+#[test]
+fn pressing_again_after_a_lost_answer_sends_the_message_once() {
+    for again_with in [AGENT, "assistant"] {
+        let mut rt = drawn(SIZES[0]);
+        pick(&mut rt, SIZES[0]);
+        answer(&mut rt, Err(CLOSED));
+        update(&mut rt, |s| s.go_on_with(FROM, again_with, true));
+        assert_eq!(calls(&rt.state, OPEN).len(), 2);
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, went(false));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+        assert!(says(&rt, "Mia thinks with ChatGPT now, in every chat."), "the AI that it is");
+        watch(&mut rt);
+        assert_eq!(sent(&rt).len(), 1);
+    }
+}
+
+#[test]
+fn a_change_that_never_comes_lets_what_waits_go_on() {
+    let mut rt = drawn(SIZES[0]);
+    held_with(&mut rt, "And ask her for the date.");
+    pick(&mut rt, SIZES[0]);
+    answer(&mut rt, Err(CLOSED));
+    let same = json!({"members": rt.state.crew.members, "takesAnotherAi": true});
+    update(&mut rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta: same }));
+    ends(&mut rt, FROM, "end_turn");
+    assert!(sent(&rt).is_empty(), "the computer may still be at it");
+    update(&mut rt, |s| {
+        s.now += 121.0;
+        s.crew_other_ai_tick();
+    });
+    settle(&mut rt);
+    assert_eq!(sent(&rt), [(FROM.to_owned(), "And ask her for the date.".to_owned())]);
 }
 
 #[test]
@@ -227,6 +366,63 @@ fn undo_gives_back_what_they_thought_with() {
     let saved = calls(&rt.state, WsRequestType::CrewMemberUpsert);
     assert_eq!(saved.last().expect("a change").1["member"]["brain"], json!({"agentId": "acp-registry:claude-acp"}));
     assert!(!says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+    assert!(!says(&rt, "Groups use Claude again."), "it is not saved yet");
+    let mut crew = with_new_chat(&rt.state, TO, AGENT);
+    let members = crew["members"].as_array_mut().expect("members");
+    members.iter_mut().find(|m| m["id"] == "mia").expect("Mia")["brain"] = json!({"agentId": "acp-registry:claude-acp"});
+    let call = calls(&rt.state, WsRequestType::CrewMemberUpsert).last().expect("a change").0;
+    update(&mut rt, |s| s.apply(Output::Reply { call, result: Ok(Some(crew)) }));
+    assert!(says(&rt, "Groups use Claude again.") && says(&rt, "Mia's own chat stays with ChatGPT."));
+    assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+}
+
+#[test]
+fn a_reason_goes_with_the_moment_it_was_about() {
+    let why = "Mia is still at work here.";
+    let refused = || {
+        let mut rt = drawn(SIZES[0]);
+        update(&mut rt, |s| s.session.chat.acp.sessions.get_mut(FROM).expect("a chat").active_turn = true);
+        pick(&mut rt, SIZES[0]);
+        answer(&mut rt, Err("CREW_MEMBER_BUSY"));
+        assert!(tells(&rt, why));
+        rt
+    };
+    let mut rt = refused();
+    ends(&mut rt, FROM, "cancelled");
+    assert!(present(&rt, PICK) && !tells(&rt, why), "she is not at work any more");
+    let mut rt = refused();
+    update(&mut rt, |s| {
+        let said = s.session.chat.acp.messages.get_mut(FROM).expect("a talk");
+        let mut later = said.last().expect("a message").clone();
+        later.id = "turn:later".into();
+        said.push(later);
+    });
+    assert!(present(&rt, PICK) && !tells(&rt, why), "that was another message");
+}
+
+/// Brain has no message in front of the person, and one that they stopped is over.
+#[test]
+fn a_press_in_brain_and_one_after_a_stop_send_no_message() {
+    for (in_notice, stopped) in [(false, false), (true, true), (true, false)] {
+        let mut rt = drawn(SIZES[0]);
+        update(&mut rt, |s| {
+            let acp = &mut s.session.chat.acp;
+            acp.messages.get_mut(FROM).expect("a talk").last_mut().expect("a message").id = "turn:last".into();
+            let session = acp.sessions.get_mut(FROM).expect("a chat");
+            session.last_error = None;
+            session.active_turn = stopped;
+        });
+        if stopped {
+            let over = json!({"_onPromptComplete": [{"agentId": "other", "sessionId": FROM, "turnId": "last", "stopReason": "cancelled"}, null]});
+            update(&mut rt, |s| s.acp_step(serde_json::from_value(over).expect("an event")));
+            settle(&mut rt);
+        }
+        update(&mut rt, |s| s.go_on_with(FROM, AGENT, in_notice));
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, went(true));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(sent(&rt).len(), usize::from(in_notice && !stopped));
+    }
 }
 
 #[test]
@@ -277,6 +473,7 @@ fn brain_offers_the_same_for_the_own_chat() {
         let asked = calls(&rt.state, OPEN);
         assert_eq!(asked.last().expect("a request").1, json!({"memberId": "mia", "goOn": {"agentId": "assistant", "insteadOf": FROM}}));
         assert!(disabled(&rt, "crew-brain-go-on"));
+        assert!(says(&rt, "Mia goes on with Assistant in a moment…") && !tells(&rt, "own chat stays with"));
         answer(&mut rt, Err("CREW_CHAT_FAILED"));
         assert!(says(&rt, "Mia did not change here"));
         assert!(!disabled(&rt, "crew-brain-go-on"));

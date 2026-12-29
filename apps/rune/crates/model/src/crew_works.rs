@@ -105,6 +105,14 @@ impl Works {
     }
 }
 
+/// Whether `work` began with `turn` and goes on by itself once its teammate has another AI. A limit
+/// that nobody knew the end of halted it, and the computer begins the next round with the new one.
+#[must_use]
+pub fn goes_on_from(work: &CrewWork, turn: &str) -> bool {
+    let at_limit = work.state == Is::Halted && work.why == Some(Why::AiLimit);
+    work.turn_id == turn && (goes_on(work) || at_limit)
+}
+
 /// Whether turns of `chat` can be of `work`. In a group its chat is a new one once the teammate got
 /// another AI, and the turns before that are in the old one. Each turn there has an id of its own.
 #[must_use]

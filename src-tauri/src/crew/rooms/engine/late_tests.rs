@@ -9,7 +9,7 @@ const WAKE: &str = "subagent-wake-1";
 
 impl Host {
     /// The entries of late work, oldest first.
-    fn late(&self) -> Vec<Turn> {
+    pub(in super::super) fn late(&self) -> Vec<Turn> {
         let turns = self.because(Cause::Message).into_iter();
         turns.filter(|turn| turn.follows.is_some()).collect()
     }
@@ -28,7 +28,9 @@ impl Host {
             .await;
     }
 
-    fn agent_works(&self, member: &str, working: bool) {
+    /// The agent of `member` begins or ends work in the group's chat without a
+    /// turn.
+    pub(in super::super) fn agent_works(&self, member: &str, working: bool) {
         let chat = group_chat_of(member);
         events::emit_agent_working(self.acp.sinks(), &agent_of(member), &chat, working);
     }

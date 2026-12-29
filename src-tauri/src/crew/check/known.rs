@@ -43,6 +43,7 @@ use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
 use crate::crew::store::now_ms;
 
+mod chats;
 mod hearing;
 mod like;
 mod list;
@@ -61,12 +62,18 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 /// use.
 pub(super) const KEEP_MS: u64 = 365 * DAY_MS;
 const MAX_KNOWN: usize = 5_000;
+/// A site that the user wrote so long before one that looks like it is the right
+/// one of the two. Of two in one talk nobody can tell.
+const SETTLED_MS: u64 = 30 * DAY_MS;
 const PARTY_DAYS: u64 = 30;
 const MAX_PARTIES: usize = 20_000;
 /// So long a member's own address counts as its own, and is no party because an
 /// app gives it.
 const OWN_DAYS: u64 = 180;
 const MAX_OWN: usize = 20_000;
+/// So long an address that a person took out of the list is no party.
+const REMOVED_DAYS: u64 = 365;
+const MAX_REMOVED: usize = 5_000;
 const MAX_YESES: usize = 5_000;
 /// After as many, a new address of the source is not strange for being new.
 const YESES_TO_QUIET: u32 = 2;
@@ -108,9 +115,9 @@ struct Held {
     own_missed: Option<u64>,
     yeses: Vec<Yes>,
     talks_read: bool,
-    /// Taken out of the list before all saved talks were read, which would
-    /// teach them again.
-    kept_out: Table<()>,
+    /// What a person took out of the list, with the day it was last heard. No
+    /// mail and no saved talk brings it back, but the person does, and a yes.
+    removed: Table<u64>,
     /// Taken out a moment ago, so they can go back. In memory only.
     gone: Vec<Gone>,
     /// What was learned is in a file that cannot be read.
@@ -131,8 +138,12 @@ struct Chat {
     is_whole: bool,
     stood: Table<Stood>,
     talk: ChatTalk,
-    /// What the member was asked to look at again: `Again::ids`.
+    /// What the member was asked to look at again: `Again::ids`. Until an answer
+    /// begins that is about something else.
     looked_at: HashSet<u64>,
+    /// The chat that has all of this now ([`Held::hand_on`]). What a tool gave
+    /// at the end of this one may still have to be read.
+    goes_on_in: Option<String>,
     /// By [`Held::clock`].
     heard_at: u64,
 }
@@ -223,7 +234,7 @@ impl Known {
             own_missed: saved.own_missed,
             yeses: saved.yeses,
             talks_read: saved.talks_read,
-            kept_out: Table::default(),
+            removed: Table::default(),
             gone: Vec::new(),
             lacks_file: stays,
             chats: HashMap::new(),
@@ -237,8 +248,8 @@ impl Known {
         for row in saved.parties {
             held.parties.put(row);
         }
-        for row in saved.kept_out {
-            held.kept_out.put(row);
+        for row in saved.removed {
+            held.removed.put(row);
         }
         for row in saved.own {
             held.own.put(row);
@@ -287,6 +298,7 @@ impl Known {
             self.catch_up();
             if let Some(chat) = self.held.lock().chats.get_mut(chat) {
                 chat.talk.begins();
+                chat.looked_at.clear();
             }
         }
         if let Some(said) = said {
@@ -329,11 +341,11 @@ impl Known {
     }
 
     /// The same for what the first reading finds, written at `at`. It teaches
-    /// nothing that a person took out of the list since it began.
+    /// nothing that a person took out of the list.
     pub(super) fn wrote_before(&self, group: Option<&str>, words: &str, at: u64) {
         let mut words = Words::of(words).addresses;
         let mut held = self.held.lock();
-        words.retain(|new| held.kept_out.get(&new.keys).is_none());
+        words.retain(|new| held.removed.get(&new.keys).is_none());
         self.learn(&mut held, words, group, at);
     }
 
@@ -351,6 +363,11 @@ impl Known {
     fn gets(&self, chat: &str, mut gave: Gave, now: u64) {
         let mut held = self.held.lock();
         let held = &mut *held;
+        if held.lacks_removed(&mut gave, day(now)) {
+            self.unsaved.store(true, Ordering::Release);
+        }
+        let goes_on_in = held.chats.get(chat).and_then(|it| it.goes_on_in.clone());
+        let chat = goes_on_in.as_deref().unwrap_or(chat);
         let Some(chat) = held.chats.get_mut(chat) else {
             return;
         };
@@ -480,7 +497,6 @@ impl Known {
     pub(super) fn talks_are_read(&self) {
         let mut held = self.held.lock();
         held.talks_read = true;
-        held.kept_out = Table::default();
         drop(held);
         self.unsaved.store(true, Ordering::Release);
     }
@@ -581,7 +597,7 @@ impl Held {
             key: address.key,
             shown: address.shown,
         };
-        let text = Some(text).filter(|_| how == How::Went || !is_number);
+        let text = (how == How::Went || !is_number).then_some(text);
         let only_in = group.map(str::to_string).into_iter().collect();
         let mut row = Row {
             keys,
@@ -595,6 +611,7 @@ impl Held {
                 stays_here,
             },
         };
+        self.removed.take(&row.keys);
         if let Some(old) = self.take(&row.keys) {
             row = old.with(row);
         }
@@ -616,12 +633,17 @@ impl Held {
     }
 
     fn is_quiet(&self, source: Source) -> bool {
+        if self.removed.row(source.id).is_some() {
+            return false;
+        }
         let mut yeses = self.yeses.iter();
         yeses.any(|yes| yes.source == source && yes.count >= YESES_TO_QUIET)
     }
 
-    /// Chats that are new here were heard from their beginning.
+    /// Chats that are new here were heard from their beginning, and go on from
+    /// the one before them.
     fn follow_chats(&mut self, crew: &CrewState) {
+        self.hand_on(crew);
         let personal = crew.members.iter().filter_map(|member| {
             let chat = member.chat_id.as_deref()?;
             Some((chat, Place::Personal))
@@ -687,6 +709,7 @@ impl Held {
         self.drop_old_parties(now);
         self.drop_gone(now);
         self.drop_old_own(day(now));
+        self.drop_old_removed(day(now));
         let since = now.saturating_sub(KEEP_MS);
         self.yeses.retain(|yes| yes.at >= since);
         if self.yeses.len() > MAX_YESES {
@@ -731,7 +754,7 @@ impl Held {
             own: self.own.rows().cloned().collect(),
             own_missed: self.own_missed,
             yeses: self.yeses.clone(),
-            kept_out: self.kept_out.rows().cloned().collect(),
+            removed: self.removed.rows().cloned().collect(),
             ..Saved::default()
         }
     }

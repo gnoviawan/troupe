@@ -44,7 +44,7 @@ fn ten_times(shown: &str, than: &str, by_user: bool) -> Strange {
 }
 
 fn shown(strange: &[Strange]) -> String {
-    Again::of(strange.iter()).shown()
+    Again::of(strange.iter(), 0).shown()
 }
 
 #[test]
@@ -69,12 +69,14 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
             about: FindingAbout::To,
         },
     ];
-    let again = Again::of(strange.iter());
+    let again = Again::of(strange.iter(), 0);
     let things = "the address orders@roaster-pay.example, the amount Rp 2.040.000 (the user \
                   wrote 204.000), the amount Rp 90.000, the address agus@kopi.example, the link \
                   to pay.example, the link to shop.example, the phone number 0813 2222 3333 and \
                   the account number 8877 001 223";
-    assert_eq!(again.shown(), format!("Check this first: {things}."));
+    // The bubble is the user's own.
+    let theirs = things.replace("the user wrote", "I wrote");
+    assert_eq!(again.shown(), format!("Check this first: {theirs}."));
     let prompt = again.prompt();
     assert!(prompt.starts_with(&format!(
         "The user has not allowed this yet. Check this first: {things}. Look where"
@@ -99,7 +101,7 @@ fn the_file_and_the_log_have_only_the_kinds() {
         new(AddressKind::Site, "shop.example", FindingAbout::Words),
         ten_times("Rp 2.040.000", "204.000", true),
     ];
-    let again = Again::of(strange.iter());
+    let again = Again::of(strange.iter(), 0);
     let saved = serde_json::to_string(&again).unwrap();
     assert_eq!(saved, r#"{"kinds":"the address, the link and the amount"}"#);
     assert!(!format!("{again:?}").contains("roaster"));

@@ -278,14 +278,14 @@ impl Sites {
     }
 
     /// What the site of `address` looks like, also when it is known itself.
-    /// Only a site that `is_older` counts.
+    /// Only a site that `counts`, which its own must not.
     pub(super) fn almost_by_site(
         &self,
         address: &Address,
-        is_older: impl Fn(&str) -> bool,
+        counts: impl Fn(&str) -> bool,
     ) -> Option<Almost> {
         let host = readable(host_of(address)?);
-        let (like, likeness) = self.almost_site(&host, site_of(&host), &is_older)?;
+        let (like, likeness) = self.almost_site(&host, site_of(&host), &counts)?;
         Some(almost_of(like, likeness))
     }
 

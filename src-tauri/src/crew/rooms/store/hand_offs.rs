@@ -324,6 +324,7 @@ impl RoomStore {
                     .to_string(),
                 id,
             ),
+            Scope::Job { work, .. } => return self.forget_job(work),
             // Their rows go, or their members do.
             Scope::Group(_) | Scope::All => return Ok(()),
         };
@@ -344,6 +345,10 @@ impl RoomStore {
             ),
             Scope::Request(id) => Ok(turn.request_id == id),
             Scope::Group(id) => Ok(turn.group_id.as_deref() == Some(id)),
+            Scope::Job { work, .. } => {
+                let turns = self.turns_of_job(work)?;
+                Ok(turns.iter().any(|its| its.id == turn.id))
+            }
             Scope::All => Ok(true),
         }
     }

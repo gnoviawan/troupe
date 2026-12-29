@@ -2,7 +2,8 @@
 //! what they take out of it, and what they put back.
 //!
 //! What was taken out stays in memory for a while ([`BACK_FOR_MS`]), so that it
-//! goes back as it was. It is never in the file, in a log or in an error.
+//! goes back as it was. It is never in a log or in an error, and in the file is
+//! only its hash: no mail makes it a party again.
 
 use std::sync::atomic::Ordering;
 
@@ -149,13 +150,12 @@ impl Known {
         if known.is_empty() && parties.is_empty() {
             return false;
         }
-        if !held.talks_read {
-            let all = addresses.iter().filter(|address| !stays_here(address));
-            let rows = known.iter().filter(|row| !row.value.stays_here);
-            let keys = all.map(Keys::of).chain(rows.map(|row| row.keys.clone()));
-            for keys in keys {
-                held.kept_out.put(Row { keys, value: () });
-            }
+        let all = addresses.iter().filter(|address| !stays_here(address));
+        let rows = known.iter().filter(|row| !row.value.stays_here);
+        let keys = all.map(Keys::of).chain(rows.map(|row| row.keys.clone()));
+        for keys in keys {
+            let value = super::day(now);
+            held.removed.put(Row { keys, value });
         }
         held.drop_gone(now);
         held.gone.retain(|gone| gone.shown != shown);
@@ -183,10 +183,10 @@ impl Known {
         };
         let gone = held.gone.remove(at);
         for keys in addresses.iter().map(Keys::of) {
-            held.kept_out.take(&keys);
+            held.removed.take(&keys);
         }
         for mut row in gone.known {
-            held.kept_out.take(&row.keys);
+            held.removed.take(&row.keys);
             if let Some(newer) = held.take(&row.keys) {
                 row = row.with(newer);
             }

@@ -129,12 +129,13 @@ impl ChatIndex {
         self.seats.get(chat).or_else(|| self.opening.get(chat))
     }
 
-    /// The chats that are not personal and are over, but kept.
+    /// The chats that are over, but kept. A personal chat is one of them once
+    /// another AI has taken its place.
     fn ended(&self) -> HashSet<String> {
         let ended = self
             .seats
             .iter()
-            .filter(|(_, seat)| seat.stand == Stand::Ended && !seat.place.is_personal());
+            .filter(|(_, seat)| seat.stand == Stand::Ended);
         ended.map(|(chat, _)| chat.clone()).collect()
     }
 
