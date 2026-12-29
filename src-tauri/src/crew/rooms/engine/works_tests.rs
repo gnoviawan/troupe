@@ -282,9 +282,8 @@ async fn a_stop_in_the_chat_counts_while_a_sub_agent_still_works() {
     let chat = chat_of("ana");
     let helper = Arc::new(WorkTurn::new(round.chat_turn_id));
     host.engine.sink.helper_works(&chat, &helper);
-    let stop = host
-        .acp
-        .cancel_prompt(&agent_of("ana"), SessionId(chat.clone()));
+    let agent = agent_of("ana");
+    let stop = host.acp.cancel_prompt(&agent, SessionId(chat.clone()));
     stop.await.unwrap();
     host.wait("the chat", || host.is_free("ana")).await;
     drop(ends.pop_front());

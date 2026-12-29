@@ -368,7 +368,7 @@ async fn a_paused_job_stands_also_over_a_restart_and_goes_on_after_the_pause() {
 
 #[tokio::test]
 async fn a_job_goes_on_after_a_restart_in_a_round_that_only_read() {
-    let mut room = Room::begun(1).await;
+    let room = Room::begun(1).await;
     room.host.in_round("ana", 1).await;
     room.uses("Read the list", "read");
     room.uses("mcp__troupe__crew_until_done", "other");
@@ -532,7 +532,7 @@ async fn a_limit_with_a_known_time_is_waited_for_and_the_round_goes_on() {
 /// The chat does not go on by itself any more then, so the job does.
 #[tokio::test]
 async fn a_limit_with_a_known_time_is_waited_for_over_a_restart() {
-    let mut room = Room::begun(1).await;
+    let room = Room::begun(1).await;
     room.host.in_round("ana", 1).await;
     room.uses("Send the mail", "execute");
     let at = now_ms() + 2000;
