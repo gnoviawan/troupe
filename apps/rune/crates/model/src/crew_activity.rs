@@ -1,6 +1,7 @@
 //! The Activity feed: what the crew asked, sent, finished and failed at over the last days, read
 //! from the approval ledger, the routine runs, the hand-offs and the jobs.
 
+pub use troupe_crew_words::names::act;
 use troupe_protocol::ws::{CrewWork, CrewWorkWhy};
 
 use crate::crew_handoffs::{Capped, HandOffs, Handed, failed_words};
@@ -350,26 +351,6 @@ fn quoted(name: &str) -> Option<String> {
 /// A run's routine, where a sentence starts with it.
 fn routine(run: &RoutineRun) -> String {
     quoted(&run.routine_name).unwrap_or_else(|| "A routine".to_owned())
-}
-
-/// Words a request's title starts with when it says what the member would do.
-const VERBS: [&str; 32] = [
-    "add", "answer", "archive", "book", "call", "change", "create", "delete", "draft", "edit", "fetch", "forward",
-    "label", "make", "move", "open", "pay", "post", "publish", "read", "refund", "remove", "rename", "reply", "run",
-    "schedule", "search", "send", "share", "update", "upload", "write",
-];
-
-/// What a title asks to do, to follow "wants to". The member writes the title, so one that is
-/// not a plain "Send the reply" or "wants to post" is None, and is quoted as it stands.
-#[must_use]
-pub fn act(title: &str) -> Option<String> {
-    let title = title.trim();
-    if let Some(rest) = title.strip_prefix("wants to ") {
-        return Some(rest.to_owned());
-    }
-    let (first, rest) = title.split_once(' ')?;
-    let first = first.to_lowercase();
-    VERBS.contains(&first.as_str()).then(|| format!("{first} {rest}"))
 }
 
 #[cfg(test)]

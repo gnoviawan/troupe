@@ -9522,6 +9522,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "troupe-comu-engine",
+ "troupe-crew-words",
  "troupe-fuzzy",
  "troupe-protocol",
  "troupe-update",
@@ -10077,6 +10078,14 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "troupe-crew-words"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
