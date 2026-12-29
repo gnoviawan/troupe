@@ -361,7 +361,7 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
             s.change_group(&id, Change::JustDoIt(on));
         });
         rows.push(setting(t, "crew-group-acts-row", ACTS, ACTS_NOTE, acts, true, phone));
-        rows.extend(group.just_do_it().then(|| at_once(t, "crew-group-acts-warning", phone)));
+        rows.extend(group.just_do_it().then(|| at_once(s, t, "crew-group-acts-warning", phone)));
         let notes = asks_notes(s, group);
         let warned = !notes.is_empty();
         // On an older Troupe the one line says it all.
