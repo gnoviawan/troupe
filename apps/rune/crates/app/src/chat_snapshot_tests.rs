@@ -492,6 +492,20 @@ fn a_snapshot_shows_no_turn_whose_prompt_is_blank() {
     assert_eq!(s.session.chat.acp.tool_calls[CHAT].len(), 1, "a chat with nothing but such turns has no cards");
 }
 
+/// The chat's first turn is an agent switch's hand-off, which has no bubble of its own.
+#[test]
+fn the_reply_to_a_hand_off_is_not_hidden_with_the_greeting_before_it() {
+    let mut s = chat();
+    let summary = "# Conversation handoff\n\nUser asked for a list.";
+    let events = vec![said(1, "user", ""), said(2, "agent", "Hello!"), said(3, "user", summary), read(4, "asked"), said(5, "agent", "Here is the list.")];
+    s.apply(Output::Snapshot(snapshot(events, 5)));
+    assert_eq!(text_of(&s), "splice-keep\nHere is the list.");
+    assert_eq!(s.session.chat.acp.tool_calls[CHAT].len(), 1);
+    assert!(s.session.chat.acp.messages[CHAT].iter().all(|message| !message.blocks.is_empty()), "the mark is gone");
+    s.apply(Output::Event(said(6, "user", summary)));
+    assert!(s.session.chat.acp.messages[CHAT].iter().all(|message| !message.blocks.is_empty()), "a live one leaves none");
+}
+
 /// The host counts from 1 again in a new log, so a seq says nothing about the old one's.
 #[test]
 fn a_new_logs_slash_commands_replace_the_ones_of_the_old_log() {
