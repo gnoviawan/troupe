@@ -131,7 +131,6 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         }
         None => {}
     }
-    if let Some(draft) = entry.draft.clone() { store.requests.keep_draft(request_id, draft); }
     crate::crew::follow_up::queue_edit(&env.acp, &env.relay, &store, &entry.session_id);
     WsReply::ok(id, Some(store.requests.view()))
 }

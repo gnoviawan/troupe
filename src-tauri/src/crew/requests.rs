@@ -1,10 +1,10 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
 //! text kept is the redacted title, and the text of an edit until it reached
 //! the chat. A pending request also holds the member's draft and what is strange
-//! in it, and a queued edit the draft it replaces, in memory only. A member that
-//! is asked to look again: [`look_again`]. The files a request names: [`shown`].
+//! in it, in memory only. A member that is asked to look again: [`look_again`].
+//! The files a request names: [`shown`]. The draft before this one: [`before`].
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -22,15 +22,18 @@ use super::store::now_ms;
 use super::CrewError;
 use crate::acp::atomic_file;
 
+mod before;
 mod look_again;
 mod preview;
 mod shown;
 
+pub use before::Before;
 pub(crate) use look_again::ToLookAgain;
 pub(crate) use shown::may_allow;
 pub(super) use shown::{in_time, look_after};
 pub use preview::preview;
 pub use shown::{Files, Sight, Unseen};
+use before::Earlier;
 use look_again::Check;
 use shown::Shown;
 
@@ -217,9 +220,9 @@ pub struct RequestStore {
     /// What the host found in the call of a request, by its id, for a rule that
     /// is turned on while it waits (`super::waiting`). Kept like `entries`.
     checks: Mutex<HashMap<String, GuardContext>>,
-    /// The draft of each request whose edit is queued, by its id. Not saved:
-    /// without it the edit teaches no address (`super::check::Known::edits`).
-    drafts: Mutex<HashMap<String, DraftText>>,
+    /// The last requests that waited, oldest first. Locked after `ledger`, and
+    /// not saved.
+    earlier: Mutex<VecDeque<Earlier>>,
     shown: Shown,
 }
 
@@ -238,7 +241,7 @@ fn push(ledger: &mut Ledger, mut request: ApprovalRequest) {
         .map(DraftText::wire_bytes).fold(0, usize::saturating_add);
     if request.draft.as_ref().is_some_and(|draft| held.saturating_add(draft.wire_bytes()) > MAX_PENDING_DRAFT_BYTES) {
         log::info!("[crew-approvals] draft left out; pending drafts are at their size limit");
-        request.draft = None;
+        (request.draft, request.found.before) = (None, None);
     }
     ledger.requests.push(request);
 }
@@ -374,7 +377,7 @@ impl RequestStore {
             }
         }
         let lost = give_up_edits(&mut ledger, now_ms());
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default(), drafts: Mutex::default(), shown: Shown::open(dir) };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default(), earlier: Mutex::default(), shown: Shown::open(dir) };
         if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
@@ -575,11 +578,13 @@ impl RequestStore {
     /// not depend on this ledger. `still_pending` re-checks, after the write,
     /// that the responder was not drained meanwhile; a drain that ran before
     /// the entry existed could not expire it, so it is expired here.
-    pub fn record_delivery(&self, request: ApprovalRequest, still_pending: impl FnOnce() -> bool) {
+    pub fn record_delivery(&self, mut request: ApprovalRequest, still_pending: impl FnOnce() -> bool) {
         let id = request.request_id.clone();
+        let follows = self.follow(&mut request);
         if self.insert(request).is_err() {
             log::warn!("[crew-approvals] request kept in memory only; ledger write failed");
         }
+        self.remember(&id, follows);
         if !still_pending() && self.expire(std::slice::from_ref(&id)).is_err() {
             log::warn!("[crew-approvals] drained request expiry could not be saved");
         }
@@ -636,22 +641,10 @@ impl RequestStore {
         self.ledger.lock().edits.get(id).cloned()
     }
 
-    /// The request `id`, whose edit was just recorded, had `draft`.
-    pub fn keep_draft(&self, id: &str, draft: DraftText) {
-        let ledger = self.ledger.lock();
-        let mut drafts = self.drafts.lock();
-        drafts.insert(id.to_string(), draft);
-        drafts.retain(|id, _| ledger.edits.contains_key(id));
-    }
-
-    /// See [`Self::keep_draft`]. The turn of the edit asks once.
-    pub(super) fn take_draft(&self, id: &str) -> Option<DraftText> {
-        self.drafts.lock().remove(id)
-    }
-
     /// Chat `session` was deleted: its queued edits are given up, and their
     /// text with them.
     pub fn chat_deleted(&self, session: &str) {
+        self.forget_texts(session);
         let queued = |r: &ApprovalRequest| r.session_id == session && r.edit_deadline().is_some();
         let count = self.ledger.lock().requests.iter().filter(|r| queued(r)).count();
         if count == 0 { return; }
@@ -688,6 +681,7 @@ impl RequestStore {
     pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edit: Option<&str>) -> Result<(), CrewError> {
         if !self.ledger.lock().requests.iter().any(|r| r.request_id == id) { return Ok(()); }
         let edited = edit.is_some();
+        if let Some(text) = edit { self.note_edit(id, text); }
         if edit.is_some_and(contains_secret) {
             log::info!("[crew-approvals] edited text not saved; it may hold a secret");
         }

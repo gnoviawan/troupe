@@ -1,7 +1,8 @@
-//! A crew approval request in plain words: what it asks, what it offers, what is in it, and whether
-//! all of that is shown. The app's card and the host both take them from here, so there is one judge
-//! of [`request_words::Missing`].
+//! A crew approval request in plain words: what it asks, what it offers, what is in it, whether all
+//! of that is shown, and which of its words are new. The app's card and the host both take them from
+//! here, so there is one judge of [`request_words::Missing`] and one of [`changed::Changed`].
 
+pub mod changed;
 pub mod files;
 pub mod finding_words;
 pub mod names;
