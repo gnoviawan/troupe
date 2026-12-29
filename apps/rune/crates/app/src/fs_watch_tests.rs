@@ -211,10 +211,10 @@ fn a_clean_editor_reloads_and_a_dirty_one_toasts_reload() {
     );
     s.fs_watch_action(id);
     assert!(s.toasts.visible().iter().all(|t| t.id != id));
-    assert!(matches!(
-        s.session.editors.docs.docs["/w/alpha/src/b.rs"].load,
-        model::editor::Load::Unavailable(_)
-    ));
+    // There is no host here to read it from: the edits stay, and the user hears of it.
+    let doc = &s.session.editors.docs.docs["/w/alpha/src/b.rs"];
+    assert_eq!((doc.editor.text().as_str(), doc.is_dirty()), ("xdisk", true));
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Could not reload b.rs"));
 }
 
 #[test]
@@ -503,10 +503,13 @@ fn reload_on_a_refused_saves_notice_reads_the_disk_version() {
         Err(client::http::HttpError::Refused { status: 409, code: "PRECONDITION_FAILED".into(), message: String::new() }),
     );
     let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("notice").id;
+    s.session.host = Some(crate::host::Host::quiet());
     s.fs_watch_action(id);
-    let doc = &s.session.editors.docs.docs["/w/alpha/a.rs"];
-    assert!(!doc.external_conflict);
-    assert_ne!(doc.load, model::editor::Load::Ready, "the disk version is read again");
+    let path = "/w/alpha/a.rs";
+    assert_eq!(s.session.editors.docs.docs[path].load, model::editor::Load::Loading, "the disk version is read again");
+    s.editor_fetched(crate::host::Fetch::FileRead(path.into()), Ok(json!({ "content": "theirs", "modifiedAt": 2.0 })));
+    let doc = &s.session.editors.docs.docs[path];
+    assert_eq!((doc.editor.text().as_str(), doc.external_conflict), ("theirs", false));
 }
 
 #[test]
