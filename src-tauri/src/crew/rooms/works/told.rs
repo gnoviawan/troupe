@@ -168,7 +168,8 @@ impl Told {
 }
 
 /// Changes `works`, all jobs of the chat that are not over and those that ended
-/// since the turn began, by one call. Answers which of them it was about, and the parts the member left out.
+/// since the turn began, by one call. Answers which of them it was about, and
+/// the parts the member left out.
 pub(super) fn hear(
     works: &mut Vec<Work>,
     told: Told,
