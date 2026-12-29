@@ -11,6 +11,12 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::talk::flush;
 use crate::State;
 
+#[path = "approval_marks.rs"]
+mod marks;
+
+/// The space at the sides of what goes out, on its ground.
+const TILE_SIDE: f32 = 12.0;
+
 /// How much a folded card shows before "Show more".
 struct Fold {
     lines: usize,
@@ -61,7 +67,7 @@ fn folded(words: El, line: f32, lines: usize, fold: bool) -> El {
 fn tile(t: &Tokens, words: El) -> El {
     col()
         .w_full()
-        .px(12.0)
+        .px(TILE_SIDE)
         .py(10.0)
         .radius(8.0)
         .fill(t.colors.muted)
@@ -83,6 +89,7 @@ pub(super) fn view(
     let fold = if phone { PHONE } else { DESKTOP };
     let open = s.crew_ui.approval.preview_open.contains(&id);
     let mut long = false;
+    let mut goes_on = false;
     let mut parts: Vec<El> = Vec::new();
 
     if let Some(command) = &words.command {
@@ -153,20 +160,38 @@ pub(super) fn view(
         } else {
             sans(14.0, 400.0, line)
         };
-        let said = text(said.clone())
+        let changed = s.crew_ui.approvals.changed(&id);
+        let mut drawn = text(said.clone())
             .font(font)
             .color(c.secondary_foreground)
             .wrap_anywhere()
+            .selectable(true)
             .w_full()
             .key(format!("crew-approval-preview-{id}"));
-        parts.push(
-            tile(t, folded(said, line, fold.lines, cut && !open))
-                .key(format!("crew-approval-letter-{id}")),
-        );
+        if let Some(changed) = changed {
+            drawn = marks::marked(t, drawn, said, changed);
+            let width = s.crew_ui.approval.text_width.get(&id).copied();
+            goes_on = cut && !open && marks::go_on_below(said, changed, font, width, fold.lines);
+        }
+        let letter = tile(t, folded(drawn, line, fold.lines, cut && !open))
+            .key(format!("crew-approval-letter-{id}"));
+        parts.push(match changed {
+            Some(changed) => col()
+                .w_full()
+                .gap(6.0)
+                .child(marks::lines(t, r, changed, phone))
+                .child(measured(letter, id.clone())),
+            None => letter,
+        });
     }
     if long {
         let id = id.clone();
-        let more = Button::new(if open { "Show less" } else { "Show more" })
+        let label = match (open, goes_on) {
+            (true, _) => "Show less",
+            (false, true) => "Show more · new words",
+            (false, false) => "Show more",
+        };
+        let more = Button::new(label)
             .variant(ButtonVariant::Ghost)
             .size(if phone {
                 ButtonSize::Touch
@@ -209,6 +234,17 @@ pub(super) fn view(
         });
     }
     (!parts.is_empty()).then(|| col().w_full().gap(10.0).items_start().children(parts))
+}
+
+/// `letter`, which tells how wide its words are, so that the card knows which of them are folded away.
+fn measured(letter: El, id: String) -> El {
+    letter.on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
+        let width = width - 2.0 * TILE_SIDE;
+        let known = s.crew_ui.approval.text_width.insert(id.clone(), width);
+        if known.is_some_and(|known| (known - width).abs() < 0.5) {
+            tx.live_only();
+        }
+    })
 }
 
 /// The line that says what is left out, all of it one press that opens the chat. The words at

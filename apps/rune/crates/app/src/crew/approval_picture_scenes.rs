@@ -116,7 +116,7 @@ pub fn pdf_scene(s: &mut State) {
 }
 
 /// Raka's post on Today, away from his chat.
-fn on_today(s: &mut State, change: impl Fn(&mut Value)) {
+pub(super) fn on_today(s: &mut State, change: impl Fn(&mut Value)) {
     today_waiting_scene(s);
     let mut entry = post(&json!([file("weekend", "ready")]));
     for (field, value) in [("requestId", "perm-raka"), ("memberId", "raka"), ("sessionId", "crew-raka")] {
@@ -143,15 +143,21 @@ pub fn checks_scene(s: &mut State) {
     });
 }
 
-/// `--scene crew-approval-picture-group`: in a group, under the turn that asks.
-pub fn group_scene(s: &mut State) {
+/// Raka's post in a group, under the turn that asks.
+pub(super) fn in_group(s: &mut State, change: impl Fn(&mut Value)) {
     super::room_scenes::group_approval_scene(s);
     let mut entry = post(&json!([file("weekend", "ready")]));
     for (field, value) in [("requestId", "perm-raka"), ("memberId", "raka"), ("sessionId", "crew-raka"), ("turnId", "crew-t-raka")] {
         entry[field] = json!(value);
     }
+    change(&mut entry);
     s.crew_ui.approvals.apply(&json!({"requests": [entry]})).expect("scene requests");
     came(s, "perm-raka", "weekend", SHELF);
+}
+
+/// `--scene crew-approval-picture-group`: the same card in a group.
+pub fn group_scene(s: &mut State) {
+    in_group(s, |_| {});
 }
 
 /// `--scene crew-approval-panel`: Mia's chat in a narrow pane of Code, beside another page.
