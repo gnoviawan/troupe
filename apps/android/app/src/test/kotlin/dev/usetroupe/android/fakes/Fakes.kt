@@ -120,6 +120,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -963,13 +965,29 @@ class FakeWorkspace(
     /** The config id and the model of each question. */
     val asked = mutableListOf<Pair<String, String?>>()
 
-    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry, modelId: String?): AskResult? {
-        asked += entry.configId to modelId
+    /** Set: one question after the other, and of those that wait only the last one is answered, as by the app's own asker. */
+    var asksOneAtATime = false
+    private val askTurn = Mutex()
+
+    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry, modelId: String?): AskResult? = ask(entry.configId, modelId)
+
+    override suspend fun askSettings(chat: ChatSummary, modelId: String): AskResult? = ask(chat.agentConfigId.orEmpty(), modelId).also { answer ->
+        if (answer is AskResult.Offered) liveControls[chat.id.value]?.update { if (it.currentModelId == modelId) answer.controls else it }
+    }
+
+    private suspend fun ask(configId: String, modelId: String?): AskResult? {
+        asked += configId to modelId
+        val mine = asked.size
+        if (!asksOneAtATime) return answer(configId, modelId)
+        return askTurn.withLock { if (mine == asked.size) answer(configId, modelId) else AskResult.Overtaken }
+    }
+
+    private suspend fun answer(configId: String, modelId: String?): AskResult? {
         agentStart()
         val answer = askResults[modelId] ?: askResult
         if (answer is AskResult.Offered) {
-            val known = agentCatalogs.value[entry.configId] ?: AgentCatalog()
-            agentCatalogs.value += entry.configId to when {
+            val known = agentCatalogs.value[configId] ?: AgentCatalog()
+            agentCatalogs.value += configId to when {
                 modelId == null || known == AgentCatalog() -> known.startedWith(answer.controls, Fixtures.NOW)
                 else -> known.learned(modelId, answer.controls.modelSettings, Fixtures.NOW)
             }

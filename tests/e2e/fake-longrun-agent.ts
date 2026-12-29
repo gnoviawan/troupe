@@ -607,10 +607,11 @@ const composerValuesBySession = new Map<string, ComposerOptionValues>()
 /** The sessions whose models each have settings of their own (START_PLAN_FILE). */
 const ownSettingsSessions = new Set<string>()
 
+/** Not the composer fixture's: a client remembers what each model was set to. */
 const OWN_SETTINGS_MODELS = [
   { value: 'auto', name: 'Auto' },
-  { value: 'opus-5-5', name: 'Opus 5.5' },
-  { value: 'sonnet-5-5', name: 'Sonnet 5.5' }
+  { value: 'swift-2', name: 'Swift 2' },
+  { value: 'deep-3', name: 'Deep 3' }
 ]
 
 function selectOption(
@@ -647,8 +648,8 @@ function ownSettingsOptions(values: ComposerOptionValues): JsonValue[] {
   ]
   const effort = (initial: string, names: string[]): JsonValue =>
     selectOption('thought_level', 'Thinking', 'thought_level', values.thought_level, initial, names)
-  if (model === 'opus-5-5') list.push(effort('medium', ['Low', 'Medium', 'High']))
-  if (model === 'sonnet-5-5') {
+  if (model === 'swift-2') list.push(effort('medium', ['Low', 'Medium', 'High']))
+  if (model === 'deep-3') {
     list.push(
       effort('high', ['High', 'Max']),
       selectOption('speed', 'Speed', 'model_config', values.speed, 'standard', [

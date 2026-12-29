@@ -109,7 +109,7 @@ class AppRoutesScreenshotTest {
     ) {
         val places = InMemoryLastPlaceStore(place)
         private val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW })
-        private val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = drafts)
+        private val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = drafts, compute = Dispatchers.Main.immediate)
         private val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }, starts = launcher.starts)
         val vms = AppViewModels(
             hosts = hostsVm,

@@ -99,7 +99,7 @@ class LauncherChoicesTest {
     private val picks = InMemoryLaunchPicksStore()
 
     private fun TestScope.launcher(sessions: FakeSessions = FakeSessions(ws), projectId: String? = "p-web", drafts: DraftKeeper? = null): LauncherViewModel {
-        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = drafts, lastPicks = picks)
+        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = drafts, lastPicks = picks, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open(projectId)
         runCurrent()

@@ -54,10 +54,17 @@ sealed interface NewChatResult {
         val prompt: SubmitResult?,
         /** The connectors it runs with, and the ones its agent cannot use. */
         val connectors: LaunchConnectors = LaunchConnectors.None,
+        /** What it runs on, as its agent says. */
+        val runsOn: SessionControls? = null,
+        /** The first thing the reader saw the chat on that its agent did not take: it runs on another one. */
+        val refused: RefusedPick? = null,
     ) : NewChatResult
 
     data class Failed(val code: String?, val message: String?) : NewChatResult
 }
+
+/** [message] says why the agent did not take [pick]. */
+data class RefusedPick(val pick: ControlPick, val message: String)
 
 /** The result of [ModelAsker.ask]. */
 sealed interface AskResult {
@@ -556,9 +563,9 @@ class ChatActions(
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
         suspend fun settle(): PickProblem? = settler.settle(created.sessionId, agentId, entry.name, entry.templateId).firstOrNull()
         // These come from what the phone knew, and only the mode has to be right.
-        modelId?.let { picker.show(created.sessionId, ControlPick.Model(it)) }
-        settings.forEach { (id, value) -> picker.show(created.sessionId, ControlPick.Option(id, value)) }
-        settle()
+        val shown: List<ControlPick> = listOfNotNull(modelId?.let(ControlPick::Model)) + settings.map { (id, value) -> ControlPick.Option(id, value) }
+        shown.forEach { picker.show(created.sessionId, it) }
+        val notTaken = settle() ?: picker.reported(created.sessionId).let { now -> shown.firstOrNull { !now.offers(it) } }?.let { notOffered(entry.name, it, own = false) }
         val real = picker.reported(created.sessionId).currentModeId
         val mode = modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.templateId, real, shown = it)) }?.let(ControlPick::Mode)
         if (mode != null) if (modePicked) picker.pick(created.sessionId, mode) else picker.show(created.sessionId, mode)
@@ -570,7 +577,7 @@ class ChatActions(
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
         if (hasPrompt) onCreated(created.sessionId)
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
-        return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch)
+        return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch, picker.reported(created.sessionId), notTaken?.let { RefusedPick(it.pick, it.text) })
     }
 
     /**

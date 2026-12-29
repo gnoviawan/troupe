@@ -4,12 +4,14 @@ import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SetConfigOptionPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.RequestFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,8 +20,8 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * Asks agents what a model can be set to, before a chat runs on it. An agent says so only of the model
  * a session is on, so there is one session for the questions, which is put on one model after the
- * other. It is no chat, and there is never a second one. Every answer goes to [catalogs] under the model
- * it is of, so a late one cannot land on the model picked since.
+ * other. It is no chat. Every answer goes to [catalogs] under the model it is of, so a late one cannot
+ * land on the model picked since.
  */
 class ModelAsker internal constructor(
     private val link: HostLink,
@@ -36,22 +38,29 @@ class ModelAsker internal constructor(
     private var session: Session? = null
     private var idle: Job? = null
 
-    private val newest = MutableStateFlow(0L)
+    /** One question; another one of the same is not the same question. */
+    private class Question(val project: ProjectId, val configId: String) {
+        fun goesTo(other: Question) = project == other.project && configId == other.configId
+    }
+
+    private val newest = MutableStateFlow<Question?>(null)
     private val kept = MutableStateFlow(false)
 
     /**
      * What [entry]'s agent offers, and what [modelId] can be set to; a null [modelId] is the one the agent
-     * starts on. Of several that wait only the last one is asked. It goes on when the caller leaves.
+     * starts on. Of several that wait only the last one is asked, and one to another agent ends the one that
+     * is being asked: an agent can take long to start. It goes on when the caller leaves.
      */
     suspend fun ask(project: Project, entry: ComposerAgentEntry, modelId: String?): AskResult {
-        val mine = newest.updateAndGet { it + 1 }
+        val mine = Question(project.id, entry.configId)
+        newest.value = mine
         return scope.async {
             val heard = mutableListOf<suspend () -> Unit>()
             val result = turn.withLock {
-                if (mine != newest.value) return@withLock AskResult.Overtaken
+                if (mine !== newest.value) return@withLock AskResult.Overtaken
                 idle?.cancel()
-                answer(project, entry, modelId, heard).also {
-                    if (kept.value) endWhenIdle() else if (mine == newest.value) end()
+                answerUnlessLeft(mine) { answer(project, entry, modelId, heard) }.also {
+                    if (kept.value) endWhenIdle() else if (mine === newest.value) end()
                 }
             }
             // Not before: the store can take its time, and neither the session nor the next question waits for it.
@@ -66,6 +75,15 @@ class ModelAsker internal constructor(
         if (!open) scope.launch { turn.withLock { if (!kept.value) end() } }
     }
 
+    private suspend fun answerUnlessLeft(mine: Question, answer: suspend () -> AskResult): AskResult = coroutineScope {
+        val answering = async { answer() }
+        val left = launch {
+            newest.first { it != null && !it.goesTo(mine) }
+            answering.cancel()
+        }
+        (answering.awaitOrNull() ?: AskResult.Overtaken).also { left.cancel() }
+    }
+
     private suspend fun answer(project: Project, entry: ComposerAgentEntry, modelId: String?, heard: MutableList<suspend () -> Unit>): AskResult {
         val before = session?.takeIf { it.project == project.id && it.configId == entry.configId }
         if (before != null) {
@@ -75,7 +93,7 @@ class ModelAsker internal constructor(
             if ((answer as? AskResult.Failed)?.code == null) return answer.also { end() }
         }
         end()
-        return when (val opened = actions.openToAsk(project, entry)) {
+        return when (val opened = openSession(project, entry)) {
             is AskedSession.Failed -> AskResult.Failed(opened.code, opened.message)
             is AskedSession.Open -> {
                 val now = Session(project.id, entry.configId, opened)
@@ -83,6 +101,17 @@ class ModelAsker internal constructor(
                 heard += { catalogs.keep(entry.configId, opened.controls) }
                 now.settingsOf(modelId, entry, heard)
             }
+        }
+    }
+
+    /** The computer may open the session after nobody waits for it any more, and then it has to go again. */
+    private suspend fun openSession(project: Project, entry: ComposerAgentEntry): AskedSession {
+        val opening = scope.async { actions.openToAsk(project, entry) }
+        try {
+            return opening.await()
+        } catch (e: CancellationException) {
+            scope.launch { (opening.await() as? AskedSession.Open)?.let(actions::dropAsked) }
+            throw e
         }
     }
 
