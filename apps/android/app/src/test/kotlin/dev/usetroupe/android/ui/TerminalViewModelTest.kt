@@ -133,6 +133,22 @@ class TerminalViewModelTest {
     }
 
     @Test
+    fun theSameTapTwiceOpensOneTerminal() = runTest(main.dispatcher) {
+        val vm = vm()
+        val answer = CompletableDeferred<Unit>().also { hub.hold = it }
+        vm.openHere(cwd = null, run = "gh auth login")
+        vm.openHere(cwd = null, run = "gh auth login")
+        runCurrent()
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(1, hub.spawned.size)
+
+        vm.openHere(cwd = null, run = "gh auth login")
+        runCurrent()
+        assertEquals("a tap after the first terminal opened counts again", 2, hub.spawned.size)
+    }
+
+    @Test
     fun aRefusedSpawnKeepsTheSheetWithTheReason() = runTest(main.dispatcher) {
         hub.refuse = "Terminal limit reached"
         val vm = vm()

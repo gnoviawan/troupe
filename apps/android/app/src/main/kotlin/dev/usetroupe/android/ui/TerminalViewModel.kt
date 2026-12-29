@@ -148,6 +148,9 @@ class TerminalViewModel(
 
     /** Projects whose screens are being saved or restored. Going to another project and back does not end that. */
     private val working = MutableStateFlow<Set<Place>>(emptySet())
+
+    /** What [openHere] waits for: the place, the folder and the command. */
+    private val openingHere = HashSet<Triple<Place, String?, String?>>()
     private val exitedAt = HashMap<String, Long>()
     private val trackers = HashMap<String, LineTracker>()
     private var follow: Job? = null
@@ -317,7 +320,8 @@ class TerminalViewModel(
 
     /**
      * A new terminal in [cwd] (the chat menu's Open terminal here), else the project folder; it opens once
-     * spawned. [run] is typed into it, as when GitHub needs a sign-in.
+     * spawned. [run] is typed into it, as when GitHub needs a sign-in. The same tap again changes
+     * nothing while the first one waits for the computer.
      */
     fun openHere(cwd: String?, run: String? = null) {
         // The hub is shared while the Terminal tab is on screen; from a chat, look it up directly.
@@ -327,8 +331,14 @@ class TerminalViewModel(
             toastOnList(AwayWords.refused(computer()), error = true)
             return
         }
+        val asked = Triple(at, cwd, run)
+        if (!openingHere.add(asked)) return
         viewModelScope.launch {
-            val result = h.spawn(at.projectId, lastSize.first, lastSize.second, cwd ?: projectPath())
+            val result = try {
+                h.spawn(at.projectId, lastSize.first, lastSize.second, cwd ?: projectPath())
+            } finally {
+                openingHere -= asked
+            }
             if (result is OpenResult.Opened && run != null) {
                 result.terminal.handle.input(run + "\r")
                 editNotes(at) { it.copy(names = it.names + (result.terminal.id to run)) }

@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.net.ws.ConnectionState
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.HostRoute
 import dev.usetroupe.android.core.net.ws.RefusalReason
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.RouteTarget
 import dev.usetroupe.android.core.net.ws.SiblingChannel
 import dev.usetroupe.android.core.net.ws.WsResult
@@ -22,6 +23,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -38,10 +41,13 @@ class TerminalConnectionTest {
     private val host = FakeTerminalHost()
     private val route = HostRoute.Direct("wss://host.example")
 
-    private fun TestScope.connect(channel: SiblingChannel = host.device("a")): TerminalConnection =
+    private fun TestScope.connect(
+        channel: SiblingChannel = host.device("a"),
+        routes: Flow<HostRoute?> = MutableStateFlow<HostRoute?>(route),
+    ): TerminalConnection =
         TerminalConnection(
             channel,
-            MutableStateFlow<HostRoute?>(route),
+            routes,
             dispatcher = StandardTestDispatcher(testScheduler),
             random = Random(7),
         )
@@ -96,6 +102,50 @@ class TerminalConnectionTest {
         session.input("exit\r")
         advanceUntilIdle()
         assertEquals(TerminalStatus.Exited(0, null), session.screen.value.status)
+        connection.close()
+    }
+
+    @Test
+    fun whatIsAskedBeforeTheRouteIsKnownWaitsForIt() = runTest {
+        val routes = MutableSharedFlow<HostRoute?>(replay = 1)
+        val connection = connect(routes = routes)
+        val spawned = async { connection.spawn("e2e-alpha", 80, 24) }
+        runCurrent()
+        assertTrue(spawned.isActive, "nobody has said yet that the computer is away")
+        routes.emit(route)
+        advanceUntilIdle()
+        val terminal = spawned.await().ok()
+        assertEquals(TerminalStatus.Live, terminal.screen.value.status)
+
+        val routesOfB = MutableSharedFlow<HostRoute?>(replay = 1)
+        val second = connect(host.device("b"), routesOfB)
+        val joined = async { second.join("e2e-alpha", terminal.terminalId, 80, 24) }
+        runCurrent()
+        assertTrue(joined.isActive)
+        routesOfB.emit(route)
+        advanceUntilIdle()
+        joined.await().ok()
+        connection.close()
+        second.close()
+    }
+
+    @Test
+    fun whatIsAskedOfAComputerThatIsAwayFailsAtOnce() = runTest {
+        val routes = MutableSharedFlow<HostRoute?>(replay = 1)
+        val connection = connect(routes = routes)
+        val waiting = async { connection.spawn("e2e-alpha", 80, 24) }
+        runCurrent()
+        routes.emit(null)
+        runCurrent()
+        assertTrue(waiting.isCompleted)
+        assertEquals(WsResult.Failed(RequestFailure.NotConnected), waiting.await())
+        assertEquals(TerminalLinkState.Offline, connection.state.value)
+
+        val later = async { connection.spawn("e2e-alpha", 80, 24) }
+        runCurrent()
+        assertTrue(later.isCompleted)
+        assertEquals(WsResult.Failed(RequestFailure.NotConnected), later.await())
+        assertTrue(host.requests("spawn").isEmpty())
         connection.close()
     }
 
@@ -400,6 +450,8 @@ class TerminalConnectionTest {
         val lan = HostRoute.Direct("https://192.168.1.20:7681")
         val relay = HostRoute.Relay("host-1", "https://connect.usetroupe.dev")
         val followed = flowOf(
+            // Not started yet: the app still looks for a way to the computer.
+            ConnectionState.Offline,
             ConnectionState.Connecting,
             connected(lan),
             ConnectionState.Reconnecting(1, DisconnectReason.Silent, 500),
@@ -408,6 +460,7 @@ class TerminalConnectionTest {
             ConnectionState.Refused(RefusalReason.NoCredential),
         ).followedRoute().toList()
         assertEquals(listOf(lan, relay, null), followed)
+        assertEquals(listOf(lan, null), flowOf(connected(lan), ConnectionState.Offline).followedRoute().toList())
     }
 
     private fun connected(route: HostRoute) = ConnectionState.Connected(
