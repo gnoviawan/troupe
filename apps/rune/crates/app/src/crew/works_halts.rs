@@ -11,7 +11,7 @@ use super::form_rows::{error, picker};
 use super::talk;
 use super::works as state;
 use super::works_card::{Card, GAP, SIDE};
-use crate::{Route, State};
+use crate::Route;
 
 impl Card<'_> {
     /// None when there is nothing to say and nothing to press.

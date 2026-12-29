@@ -9,7 +9,7 @@ use troupe_protocol::ws::CrewSkill;
 use ui::composer::skills::{self as menu, AddHooks, SkillRow, Skills};
 use ui::overlay::menu::panel_label;
 
-use super::about_skills::when_line;
+use super::about::when_line;
 use crate::State;
 use crate::composer::Host;
 use crate::composer_sheet::{ADD_SHEET, ADD_SKILLS, group, sheet_row, well};
