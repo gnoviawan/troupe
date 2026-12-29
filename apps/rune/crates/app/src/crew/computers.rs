@@ -84,6 +84,12 @@ fn named(host: Option<&DisplayHost>) -> String {
     }
 }
 
+/// Above the folders of the crew's computer: which one it is, for a person who has several.
+pub(crate) fn folders_on(s: &State) -> Option<String> {
+    let host = s.active_display_host().filter(|_| !known(s).is_empty())?;
+    Some(format!("Folders on {}", named(Some(&host))))
+}
+
 /// The first of the other computers that is on.
 fn elsewhere(s: &State) -> Option<DisplayHost> {
     let active = &s.host_switcher.active_host_id;

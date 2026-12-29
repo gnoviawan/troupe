@@ -55,7 +55,9 @@ impl State {
         let in_code = self.crew.mode == WorkspaceMode::Code;
         // Crew's own form is not on screen in Code either.
         let left = in_code && !(self.code_hire_form() && self.code_hire_on());
+        let folders = self.crew_ui.editor.as_mut().map(|e| std::mem::take(&mut e.works.folders)).unwrap_or_default();
         super::editor::close_editor(self);
+        self.folders_after_hire(id, folders);
         if left {
             let name = self.crew.members.iter().find(|m| m.id == id).map_or(id, |m| m.name.as_str());
             let words = format!("{name} joined your crew");
@@ -130,6 +132,7 @@ pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, laye
     }
     if hire {
         code_hire_brain::ask_menu(s, t, phone.is_some(), layer);
+        super::hire_works::menu(s, t, phone.is_some(), layer);
     }
     if home {
         code_home_parts::more_menu(s, t, phone.is_some(), layer);

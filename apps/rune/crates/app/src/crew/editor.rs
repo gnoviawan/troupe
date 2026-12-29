@@ -33,6 +33,7 @@ pub(crate) fn close_editor(s: &mut State) {
     s.close(MODEL_MENU);
     s.close(super::face_picker::FACE_POPOVER);
     s.close(super::code_hire_brain::ASK_MENU);
+    s.close(super::hire_works::PROJECT_MENU);
     s.close(super::code_hire_page::START_MENU);
 }
 

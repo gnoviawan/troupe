@@ -68,6 +68,8 @@ pub struct Editor {
     pub thinking: Option<(String, String)>,
     /// Ids of the members a hire may ask.
     pub can_ask: Vec<String>,
+    /// Where a hire will work.
+    pub(crate) works: super::hire_works::HireWorks,
     /// The id of a hire on its way. It stays after a lost link: the hire may have landed.
     pub sent: Option<String>,
     pub error: Option<String>,

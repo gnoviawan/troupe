@@ -176,7 +176,7 @@ pub(super) fn ask_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut V
     menu.overlay(t, layer, "crew-hire-can-ask");
 }
 
-/// The same three as fields of the phone's form.
+/// The same three as fields of the phone's form, and where the hire works.
 pub(super) fn fields(s: &State, t: &'static Tokens) -> Vec<El> {
     let mut out = Vec::new();
     if let Some(control) = thinking(s, t, true) {
@@ -188,5 +188,6 @@ pub(super) fn fields(s: &State, t: &'static Tokens) -> Vec<El> {
     if let Some(control) = can_ask(s, t, true) {
         out.push(field(t, "Can ask", true, control));
     }
+    out.extend(super::hire_works::phone_field(s, t));
     out
 }
