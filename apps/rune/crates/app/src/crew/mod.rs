@@ -69,7 +69,7 @@ mod about_saved;
 mod about_scenes;
 pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
-    brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
+    brain_account_scene as about_brain_account_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
     brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
     job_saved_scene as about_job_saved_scene, job_shared_scene as about_job_shared_scene,
     memory_detailed_scene as about_memory_detailed_scene, memory_empty_scene as about_memory_empty_scene,

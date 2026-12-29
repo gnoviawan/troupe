@@ -46,6 +46,7 @@ crew-about
 crew-about-abilities 1440x1100 390x1900
 crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain
+crew-about-brain-account
 crew-about-brain-none
 crew-about-brain-other-ai
 crew-about-brain-signed-out

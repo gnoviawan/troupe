@@ -93,6 +93,15 @@ pub fn brain_signed_out_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-about-brain-account`: the sign-in of Mia's chat, on a computer that has two.
+pub fn brain_account_scene(s: &mut State) {
+    brain_signed_out_scene(s);
+    s.session.composer.namespaces.insert("crew-mia".into(), "config:acp-registry:claude-acp".into());
+    s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = Some(json!({"defaultAccountId": "shop", "accounts": [
+        {"id": "shop", "name": "Kopi Arunika", "signedIn": true}, {"id": "home", "name": "Home", "signedIn": true},
+    ]}));
+}
+
 /// `--scene crew-about-brain-none`: no AI on this computer yet.
 pub fn brain_none_scene(s: &mut State) {
     mia(s, AboutTab::Brain);

@@ -129,6 +129,16 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
 }
 
 #[test]
+fn the_brain_says_which_sign_in_and_nothing_of_a_limit() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::about_brain_account_scene, size);
+        assert!(present(&rt, "crew-brain-account-card") && says(&rt, "Kopi Arunika"), "{size:?}");
+        assert!(says(&rt, "Which sign-in Mia uses."), "{size:?}");
+        assert!(!on_page(&rt).iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("limit"))), "{size:?}");
+    }
+}
+
+#[test]
 fn the_brain_and_the_apps_say_from_when_a_change_counts() {
     let everywhere = "What you change here counts from Mia's next answer, in every chat.";
     for size in [DESKTOP, PHONE] {

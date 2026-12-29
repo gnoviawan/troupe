@@ -50,7 +50,7 @@ pub(super) fn sections(
             "crew-brain-account-section",
             "Account",
             "",
-            &format!("Which sign-in {name} uses, and what happens at the limit."),
+            &format!("Which sign-in {name} uses."),
             vec![account],
         ));
     }
