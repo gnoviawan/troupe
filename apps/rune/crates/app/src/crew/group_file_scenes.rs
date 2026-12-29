@@ -1,5 +1,6 @@
 //! Scenes of the files in a group, for the snapshot runner.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use model::crew_group_files as files;
@@ -54,12 +55,19 @@ pub(super) fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
     here(s, &files::key(GROUP, file), bytes);
 }
 
-/// The same for the picture that is kept under `key`. It is decoded here: nothing draws a scene again
-/// once a decoder is done.
-pub(super) fn here(s: &mut State, key: &str, bytes: Option<&[u8]>) {
+/// The picture `key` is asked for, and nobody answers. Without this a scene reads it from no computer,
+/// and then it is one that could not be read.
+pub(super) fn reading(s: &mut State, key: &str) -> Rc<ChatImages> {
     let images = s.session.chat.images.get_or_insert_with(|| ChatImages::new(Arc::new(|| {}))).clone();
     let _ = images.get(key);
     let _ = images.take_wanted();
+    images
+}
+
+/// What the computer sent for the picture that is kept under `key`. It is decoded here: nothing draws a scene again
+/// once a decoder is done.
+pub(super) fn here(s: &mut State, key: &str, bytes: Option<&[u8]>) {
+    let images = reading(s, key);
     images.loaded(key, bytes.map(<[u8]>::to_vec));
     if let Some(image) = images.kept(key) {
         let _ = image.wait();

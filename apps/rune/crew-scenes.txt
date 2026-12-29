@@ -135,6 +135,7 @@ crew-approval-picture-light
 crew-approval-picture-many
 crew-approval-picture-online
 crew-approval-picture-pdf
+crew-approval-picture-slow
 crew-approval-picture-today
 crew-approval-picture-unreadable
 crew-approval-sent

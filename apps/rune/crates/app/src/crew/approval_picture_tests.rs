@@ -7,6 +7,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
+use super::MOMENT;
 use super::super::approval_picture_scenes::{self as scenes, came, file, post};
 use super::super::group_picture_scenes::SHELF;
 use crate::crew_approval_guard_tests::{look, wait};
@@ -125,6 +126,31 @@ fn nothing_on_the_card_moves_when_the_picture_lands() {
             }
         });
         assert!(present(&rt, SHOWN), "it is there at {size:?}");
+    }
+}
+
+#[test]
+fn a_picture_that_takes_long_says_so_after_a_moment_and_moves_nothing() {
+    const COMING: &str = "This picture is still on its way.";
+    for size in [DESKTOP, PHONE] {
+        // What a card shows whose picture nobody answered yet.
+        let mut rt = drawn(scenes::coming_scene, size);
+        look(&mut rt);
+        assert!(!says(&rt, COMING) && !says(&rt, "could not be read"), "quiet in the first moment at {size:?}");
+
+        let mut rt = drawn(many_coming, size);
+        look(&mut rt);
+        assert!(!says(&rt, COMING));
+        let before = places(&rt, "perm-mia");
+        rt.frame(MOMENT + 0.1);
+        look(&mut rt);
+        assert!(says(&rt, COMING), "at {size:?}");
+        assert_eq!(places(&rt, "perm-mia"), before);
+        change(&mut rt, |s| {
+            hear(s, &json!([file("weekend", "ready")]));
+            came(s, "perm-mia", "weekend", SHELF);
+        });
+        assert!(!says(&rt, COMING) && present(&rt, SHOWN));
     }
 }
 

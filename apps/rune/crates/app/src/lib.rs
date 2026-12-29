@@ -1968,6 +1968,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-picture", crew::approval_picture_scenes::picture_scene),
             ("crew-approval-picture-light", crew::approval_picture_scenes::light_scene),
             ("crew-approval-picture-coming", crew::approval_picture_scenes::coming_scene),
+            ("crew-approval-picture-slow", crew::approval_picture_scenes::slow_scene),
             ("crew-approval-picture-many", crew::approval_picture_scenes::many_scene),
             ("crew-approval-picture-unreadable", crew::approval_picture_scenes::unreadable_scene),
             ("crew-approval-picture-online", crew::approval_picture_scenes::online_scene),
