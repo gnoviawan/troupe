@@ -153,6 +153,35 @@ fn an_idle_terminal_socket_is_not_replaced() {
     assert_eq!(host.closed, vec![]);
 }
 
+/// A phone hides the page and its network drops the socket without a close.
+#[test]
+fn a_page_back_after_half_a_minute_attaches_on_a_new_socket_where_it_was() {
+    let mut host = Host::new();
+    host.connect();
+    let id = host.attach();
+    host.frame(json!({ "id": id, "success": true, "data": { "logEpoch": "e1", "lastSeq": 0, "chunks": [] } }));
+    host.frame(data(1));
+    host.frame(data(2));
+    let first = host.socket.unwrap();
+
+    host.now = 30.0;
+    host.step(Event::Command(Command::Returned { away_s: 30.0 }));
+    assert_eq!(host.closed, vec![], "a short look elsewhere keeps the socket");
+
+    host.now = 150.0;
+    host.step(Event::Command(Command::Returned { away_s: 120.0 }));
+    assert_eq!(host.closed, [first]);
+    host.now = 160.0;
+    host.step(Event::Tick);
+    assert_eq!(host.opens.len(), 2);
+    let second = host.socket.unwrap();
+    host.step(Event::Socket(SocketEvent::Opened(second)));
+    let id = host.request("authenticate")["id"].clone();
+    host.frame(json!({ "id": id, "success": true, "data": {} }));
+    let attach = host.request("attach");
+    assert_eq!((attach["payload"]["terminalId"].as_str(), attach["payload"]["lastSeq"].as_u64()), (Some("term-1"), Some(2)), "{attach}");
+}
+
 #[test]
 fn a_call_handle_already_in_use_is_refused() {
     let mut host = Host::new();
