@@ -99,7 +99,8 @@ async fn the_end_in_the_members_own_chat_names_it() {
     host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
     tokio::time::sleep(A_MOMENT).await;
     assert!(!turn.is_finished());
-    let stop = host.acp.cancel_prompt(&agent_of("ana"), SessionId(chat));
+    let agent = agent_of("ana");
+    let stop = host.acp.cancel_prompt(&agent, SessionId(chat));
     stop.await.unwrap();
     assert!(turn.await.unwrap(), "stopped, and no error");
 }
