@@ -4,6 +4,7 @@ use serde::Deserialize;
 
 use crate::names::humanize;
 use crate::request_words::Verb;
+use crate::talks::Talk;
 
 /// The host caps edited text at 8 KiB of UTF-8.
 pub const MAX_EDIT_BYTES: usize = 8192;
@@ -172,6 +173,9 @@ pub struct ApprovalRequest {
     /// The host's sentence for a member that was asked and still uses all of it.
     #[serde(default)]
     pub looked_again: Option<String>,
+    /// The member would not ask if the person had seen what was written in Telegram in this talk.
+    #[serde(default)]
+    pub unseen: Option<Talk>,
     /// The rule that let it through without a person.
     #[serde(default)]
     pub rule_id: Option<String>,
