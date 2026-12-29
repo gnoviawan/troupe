@@ -1,5 +1,9 @@
 use super::subagents::{dispatch_id_for, SubagentRoutes};
 use super::DriverState;
+use crate::acp::subagents::{
+    DispatchEntry, Subagent, SubagentCaps, SubagentSource, SubagentState, SubagentStop,
+    SubagentTranscript, ToolView,
+};
 
 #[test]
 fn a_child_routes_to_its_chat_and_its_own_dispatch() {
@@ -199,4 +203,59 @@ fn crew_context_is_removed_with_child_routes_and_closed_roots() {
     assert!(state.crew_tool_details("replacement-1023", &call).0.is_some());
     state.remove_session_root("cache-root");
     assert!(state.crew_tool_details("replacement-1023", &call).0.is_none());
+}
+
+/// Tells the record of the running `child` of the chat `chat-1`.
+fn tracks(state: &mut DriverState, child: &str, stop: Option<SubagentStop>) {
+    let record = Subagent {
+        id: child.to_string(),
+        root_session_id: "chat-1".to_string(),
+        parent_id: None,
+        dispatch_tool_call_id: dispatch_id_for(child),
+        source: SubagentSource::AcpRfd,
+        title: "Explore".to_string(),
+        description: None,
+        role: None,
+        prompt: None,
+        background: false,
+        state: SubagentState::Running,
+        started_at: Some(10),
+        ended_at: None,
+        model: None,
+        usage: None,
+        output_file: None,
+        agent: None,
+        workspace: None,
+        caps: SubagentCaps {
+            stop,
+            transcript: SubagentTranscript::Live,
+            live_progress: true,
+            usage: true,
+        },
+    };
+    let view = ToolView::default();
+    let records = state.subagent_records();
+    let entry = || DispatchEntry { record, view };
+    records.upsert("chat-1", &dispatch_id_for(child), entry, |_| {});
+}
+
+#[test]
+fn a_stopped_job_stops_the_native_children_of_its_turns_only() {
+    let mut state = DriverState::new();
+    let cancel = Some(SubagentStop::SessionCancel);
+    let children = [
+        ("its", "round-2", cancel),
+        ("elsewhere", "a-message", cancel),
+        ("done", "round-2", cancel),
+        ("no-stop", "round-2", None),
+    ];
+    for (child, turn, stop) in children {
+        let route = state.register_subagent("chat-1", child).expect("route");
+        route.work.first().becomes(turn.to_string());
+        tracks(&mut state, child, stop);
+    }
+    state.end_subagent("done");
+    let turns = std::collections::HashSet::from(["round-1", "round-2"].map(str::to_string));
+    assert_eq!(state.stoppable_in("chat-1", &turns), ["its"]);
+    assert!(state.stoppable_in("chat-2", &turns).is_empty());
 }

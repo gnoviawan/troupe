@@ -324,7 +324,7 @@ impl RoomsEngine {
             self.lets_hand_off(&answered)?;
         }
         self.wake();
-        if answered.why == Some(CrewWorkWhy::Stopped) {
+        if answered.is_stopped() {
             self.stop_rounds(&answered, None)?;
         }
         Ok(answered)

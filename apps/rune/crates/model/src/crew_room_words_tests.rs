@@ -185,6 +185,9 @@ fn the_header_says_for_whom() {
     for cause in [Cause::Replies, Cause::Cap, Cause::Continue, Cause::Other] {
         assert!(words(cause, false, true).is_some(), "{cause:?}");
     }
+    // The host goes on with a job by itself, so there are no replies.
+    let round = Turn { cause: Cause::Replies, work_id: Some("beans".into()), ..turn() };
+    assert_eq!(cause_words(&round, false, true), None);
     // Their own earlier turn is nobody to answer to.
     let own = Turn { cause: Cause::Handoff, from_member_id: Some("raka".into()), ..turn() };
     assert_eq!(cause_words(&own, false, false), None);

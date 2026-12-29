@@ -23,9 +23,9 @@ pub(super) fn rounds() -> Vec<Value> {
     vec![
         message("@Bima find five suppliers for Gayo beans.", &json!(["bima"])),
         turn(2, "t-bima", "Bima", &json!({"text": FOUND_TWO})),
-        turn(3, "t-r1", "Bima", &json!({"text": "Mia knows somebody at Aceh Highland, so I asked her for their prices."})),
+        turn(3, "t-r1", "Bima", &json!({"cause": "replies", "workId": "beans", "text": "Mia knows somebody at Aceh Highland, so I asked her for their prices."})),
         asked(4, "t-mia", first, "Mia", "Ask Aceh Highland for prices", &json!({"text": "Rp 101.000 per kg, 15 kg at least."})),
-        turn(5, "t-r2", "Bima", &json!({"text": null})),
+        turn(5, "t-r2", "Bima", &json!({"cause": "replies", "workId": "beans", "text": null})),
         asked(6, "t-raka", second, "Raka", "Find two more farmers in Bener Meriah", &json!({"state": "running", "finishedAt": null})),
     ]
 }

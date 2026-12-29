@@ -34,6 +34,7 @@ pub use late::Late;
 mod look_back;
 pub use look_back::{By, Look, Piece, PieceId};
 mod outside;
+mod ran_on;
 mod read_mark;
 pub use read_mark::ReadMark;
 mod take_back;
@@ -221,6 +222,10 @@ CREATE TABLE work_shown (
     at INTEGER NOT NULL
 );
 ALTER TABLE entry ADD COLUMN work_id TEXT;
+"#,
+    // `ran_on_json` is what the member's chat ran on, on a turn that it took.
+    r#"
+ALTER TABLE entry ADD COLUMN ran_on_json TEXT;
 "#,
 ];
 
@@ -878,6 +883,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         hire: row.get("hire")?,
         start_rev: row.get("start_rev")?,
         work_id: row.get("work_id")?,
+        ran_on: parse(row, "ran_on_json")?,
     })
 }
 

@@ -5,6 +5,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
+use super::ran_on::json;
 use super::{change_turn, insert_turn, prune, NewTurn, Result, RoomStore, Target, Turn};
 
 /// Late work to show.
@@ -30,14 +31,20 @@ impl RoomStore {
             ..NewTurn::on_message(late.group, request, late.member)
         };
         let id = insert_turn(&tx, &new, now)?;
+        // The same chat goes on, so it still runs on what that turn ran on.
+        let same = late
+            .follows
+            .filter(|turn| turn.chat_id.as_deref() == Some(late.chat));
+        let ran_on = json(same.and_then(|turn| turn.ran_on.as_ref()));
         let follows = late.follows.map_or("", |turn| turn.id.as_str());
         let turn = change_turn(
             &tx,
             &id,
             "state = 'running', chat_id = ?3, chat_turn_id = ?4, started_at = ?5, follows = ?6,
+             ran_on_json = ?7,
              request_id = CASE request_id WHEN '' THEN id ELSE request_id END",
             "state = 'queued'",
-            &[&late.chat, &late.chat_turn, &now, &follows],
+            &[&late.chat, &late.chat_turn, &now, &follows, &ran_on],
         )?;
         prune(&tx, Some(late.group))?;
         tx.commit()?;

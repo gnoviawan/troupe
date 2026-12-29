@@ -32,7 +32,7 @@ pub(super) struct Marks {
     unread: bool,
     paused: bool,
     fresh: bool,
-    /// When the chat last moved. None for one where nothing was written, or an older host.
+    /// When something was last said there. None for one where nothing was written, or an older host.
     at: Option<i64>,
 }
 
@@ -51,7 +51,7 @@ impl Marks {
                 && chat.is_some_and(|chat| !s.viewing().contains(chat)),
             paused: is_paused(s, member),
             fresh: just_hired(s, member),
-            at: written_at(s, member),
+            at: written_at(s, member).max(chat.and_then(|chat| s.rail.live.answered_at.get(chat)).copied()),
         }
     }
 
@@ -207,7 +207,8 @@ pub(super) fn dot(fill: Color, ground: Color, side: f32) -> El {
         .a11y_hidden()
 }
 
-/// When somebody last wrote in a member's own chat. The host opens a chat with both times the same,
+/// When somebody last wrote in a member's own chat, as the chat list has it: while an answer is
+/// written, and until the list is read again, that is when its turn began. The host opens a chat with both times the same,
 /// so a later one means that somebody wrote.
 pub(super) fn written_at(s: &State, member: &CrewMemberView) -> Option<i64> {
     let chat = s.session.chats.get(member.chat_id.as_deref()?)?;

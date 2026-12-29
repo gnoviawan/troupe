@@ -153,6 +153,7 @@ interface TimelineRenderProps {
   railBridge: MutableRefObject<NoteRailBridge | null>
   onOlderPhase: (phase: OlderHistoryPhase) => void
   onLiveEdge: (atLiveEdge: boolean) => void
+  onTop: (atTop: boolean) => void
 }
 
 /**
@@ -174,7 +175,8 @@ function VirtualizedTimeline({
   noteSources,
   railBridge,
   onOlderPhase,
-  onLiveEdge
+  onLiveEdge,
+  onTop
 }: TimelineRenderProps): React.JSX.Element {
   const { viewportEl, pinned, anchoring, setEndScroller, scrollToEnd, notifyContentResize } =
     useMessageScroller()
@@ -187,6 +189,13 @@ function VirtualizedTimeline({
   useEffect(() => {
     onLiveEdge(pinned)
   }, [pinned, onLiveEdge])
+  useEffect(() => {
+    if (!viewportEl) return
+    const report = (): void => onTop(viewportEl.scrollTop < 1)
+    report()
+    viewportEl.addEventListener('scroll', report, { passive: true })
+    return () => viewportEl.removeEventListener('scroll', report)
+  }, [viewportEl, onTop])
   const estimateItemsRef = useRef(groupedItems)
   estimateItemsRef.current = groupedItems
   const estimateSize = useCallback(
@@ -539,6 +548,7 @@ export function ChatMessageList({
   const itemIds = useMemo(() => items.map(timelineItemId), [items])
   const enter = useEnterTracker(sessionId, itemIds)
   const [atLiveEdge, setAtLiveEdge] = useState(true)
+  const [atTop, setAtTop] = useState(false)
   const { phase: olderPhase, setPhase: setOlderPhase } = useOlderHistoryPhase(sessionId)
   const atHistoryHead = useAcpStore((s) => isHistoryHeadLoaded(sessionId, s.messages[sessionId]))
   const retryOlder = useCallback(() => {
@@ -569,6 +579,7 @@ export function ChatMessageList({
         phase={olderPhase}
         atHead={atHistoryHead}
         atLiveEdge={atLiveEdge}
+        atTop={atTop}
         onRetry={retryOlder}
       />
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-terminal-bg to-transparent" />
@@ -593,6 +604,7 @@ export function ChatMessageList({
                 railBridge={railBridge}
                 onOlderPhase={setOlderPhase}
                 onLiveEdge={setAtLiveEdge}
+                onTop={setAtTop}
               />
             </MessageScrollerViewport>
             <MessageScrollerButton />

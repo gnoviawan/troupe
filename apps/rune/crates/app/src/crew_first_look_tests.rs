@@ -141,6 +141,20 @@ fn the_letter_on_every_known_apps_colour_can_be_read() {
     assert_eq!(colors("Airtable").1, rune::Color::BLACK, "white can't be read on yellow");
 }
 
+/// Not the settings of Troupe, which speak of servers.
+#[test]
+fn all_apps_leads_from_the_last_step_to_crews_own_page() {
+    let cases: [(fn(&mut State), &str); 2] = [(crew::first_apps_offers_scene, "crew-apps-all"), (crew::first_apps_empty_scene, "crew-apps-add")];
+    for (first, key) in cases {
+        let mut rt = runtime_with(scene(first), DESKTOP);
+        tap(&mut rt, key);
+        rt.settle_all();
+        assert!(present(&rt, "crew-apps-page"), "{key}");
+        assert!(rt.state.in_crew() && !rt.state.onboarding_shown(), "{key} ends the first run");
+        assert_eq!(rt.state.settings_ui.page, None, "{key}");
+    }
+}
+
 /// With no app in, the last step offers the ones that suit the people just hired.
 #[test]
 fn the_apps_step_offers_up_to_four_apps_and_says_for_whom() {

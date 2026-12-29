@@ -192,7 +192,7 @@ impl OrchestratorEngine {
     }
 
     /// Nothing is owed any more for the wakes `pick` names.
-    fn forget_owed(&self, pick: impl Fn(&LedgerEntry, &OwedWake) -> bool) {
+    pub(super) fn forget_owed(&self, pick: impl Fn(&LedgerEntry, &OwedWake) -> bool) {
         if let Some(write) = self.durable.stage_owed(pick, None) {
             self.durable.commit_logged(write);
         }
@@ -432,10 +432,11 @@ fn is_one_of(ends: &[(String, u64)], entry: &LedgerEntry, owed: &OwedWake) -> bo
 }
 
 /// Whether the parent chat of `run` is woken for its end `end`: a stop the
-/// parent or the user asked for is no news, nor is one of a closed chat.
+/// parent or the user asked for is no news, nor is one of a closed chat or of a
+/// stopped job.
 pub(super) fn wakes_parent(run: &ChildRun, end: &RunEnd) -> bool {
     let is_news = match (end, run.stop_origin) {
-        (_, Some(StopOrigin::ChatClosed)) => false,
+        (_, Some(StopOrigin::ChatClosed | StopOrigin::JobStopped)) => false,
         (RunEnd::Completed | RunEnd::Failed(_) | RunEnd::Interrupted, _) => true,
         (RunEnd::Cancelled, None) => true,
         (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,

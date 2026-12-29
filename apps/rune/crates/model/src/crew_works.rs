@@ -388,6 +388,22 @@ fn rounds_now(work: &CrewWork, now: i64, short: bool) -> String {
     round.into_iter().chain(minutes(work, now).filter(|_| !short)).collect::<Vec<_>>().join(" · ")
 }
 
+/// "round 3 of 10", for the answer of the chat's turn `turn`. None when it is no round of `work`, and
+/// while the card says the same: it names the round that runs.
+#[must_use]
+pub fn round_words(work: &CrewWork, turn: &str) -> Option<String> {
+    let at = work.round_turns.iter().position(|round| round == turn)?;
+    let round = u32::try_from(at + 1).ok()?;
+    let runs = work.state == Is::Working && matches!(work.phase, Some(Phase::Round | Phase::Unknown) | None);
+    // In the first round the card has the words of the person that began the job instead.
+    let has_words = work.rounds <= 1 && work.words.as_deref().is_some_and(|words| !words.is_empty());
+    if runs && round == work.rounds && !has_words {
+        return None;
+    }
+    // The last look may be one more than was allowed.
+    Some(if round > work.rounds_max { "last check".to_owned() } else { format!("round {round} of {}", work.rounds_max) })
+}
+
 /// The time at work, once it is a minute.
 fn minutes(work: &CrewWork, now: i64) -> Option<String> {
     let ms = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);

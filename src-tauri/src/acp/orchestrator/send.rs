@@ -445,6 +445,7 @@ impl OrchestratorEngine {
                 root: meta.root.clone(),
                 parent_agent: meta.parent_agent.clone(),
                 parent_run: meta.parent_run.clone(),
+                work: meta.work.clone(),
                 cancel: cancel.clone(),
             },
         );

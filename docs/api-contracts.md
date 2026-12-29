@@ -2102,6 +2102,11 @@ that does shows only the files.
 - `saidRev` is set once a turn has something to read: `text` of a `done` turn, or that it
   `failed`. A person has read it when the group is read up to there, see
   [Reading a group](#reading-a-group). It is left out on every other turn, and by older hosts.
+- `ranOn: { "agentId": "acp-registry:…", "model": "…" }` is the AI and the model the member's chat
+  ran on when it took the turn. It stays when the member gets another AI later. `model` is left
+  out when the agent does not say it, and `ranOn` before the chat took the turn, when the AI is
+  not known, and by older hosts. A client then names none: what the member runs on now may not be
+  what gave the answer.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):
@@ -2585,6 +2590,11 @@ connection without write access may watch and does not count, because it cannot 
   own idea is `not_here`, and until a client has watched `works` it is `not_shown`, and no member is
   told to use it. Only a session that runs in a member's home has the tool, as with
   `crew_skill_save`.
+- **A stop by the person**, with `stop`, in words, or with the chat's own Stop while a round runs,
+  also stops the sub-agents that `turnId` and the rounds started: started with `subagent_start`,
+  waiting as a task, or inside the member's own agent where that one lets the host stop them. What
+  they reported and nobody read, and what they still report, starts no turn. A sub-agent of
+  another turn of the chat works on.
 - **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
   says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
 - **Push and unread:** while another round follows, the end of a turn of the work sends no push and
