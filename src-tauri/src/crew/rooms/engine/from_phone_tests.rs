@@ -2,9 +2,13 @@
 //! who works on it and when, what stops it, and what the person is told. The
 //! messenger is the stand-in, and the members run on scripted agents.
 
+#[path = "to_phone_tests.rs"]
+mod to_phone_tests;
+
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals;
-use crate::crew::messenger::test_host::{buttons, until, TestHost};
+use crate::crew::messenger::test_host::{until, TestHost};
+use crate::crew::messenger::test_install as messenger_install;
 use crate::crew::messenger::test_server::{Fault, StandIn, DINA};
 use crate::crew::rooms::{test_install, turn_asks_for, AsksFor};
 use crate::web::host_policy::RemotePolicy;
@@ -22,6 +26,7 @@ struct Shop {
     mia: Prompts,
     leo: Prompts,
     _installed: test_install::Installed,
+    phone_is_on: messenger_install::Installed,
 }
 
 impl Shop {
@@ -34,20 +39,29 @@ impl Shop {
 
     /// The crew is not ready yet, as right after a start.
     async fn closed(turns: Vec<FakeTurn>) -> Self {
+        Self::made(turns, false).await
+    }
+
+    /// One that `keeps` its chats knows what the members say.
+    async fn made(turns: Vec<FakeTurn>, keeps: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        let history = if keeps {
+            Some(history(dir.path(), &["mia", "leo"]).await)
+        } else {
+            None
+        };
         let crew = crew(dir.path(), &["mia", "leo"], Some("mia"));
         for (id, name) in [("mia", "Mia"), ("leo", "Leo")] {
             let mut member = crew.state().member(id).cloned().unwrap();
             member.name = name.to_string();
             crew.upsert_member(member, None).unwrap();
         }
-        let host = with_closed_queue(dir, crew, None, Box::new(|_| None));
+        let host = with_closed_queue(dir, crew, history, Box::new(|_| None));
         let installed = test_install::install(Arc::clone(&host.engine));
         let (mia, leo) = (host.agent("mia", turns), host.agent("leo", vec![]));
         let telegram = StandIn::start().await;
         let dina = TestHost::with_dina(&telegram).await;
-        // The greeting.
-        dina.says();
+        let phone_is_on = messenger_install::install(Arc::clone(&dina.messenger));
         Self {
             host,
             dina,
@@ -55,6 +69,7 @@ impl Shop {
             mia,
             leo,
             _installed: installed,
+            phone_is_on,
         }
     }
 
@@ -65,8 +80,19 @@ impl Shop {
 
     /// The computer with the messenger starts again.
     async fn starts_again(self, policy: RemotePolicy) -> Self {
-        let dina = self.dina.starts_again(&self.telegram, policy).await;
-        Self { dina, ..self }
+        self.was_off_for(0, policy).await
+    }
+
+    /// [`Self::starts_again`] after `ms`.
+    async fn was_off_for(self, ms: i64, policy: RemotePolicy) -> Self {
+        drop(self.phone_is_on);
+        let dina = self.dina.was_off_for(ms, &self.telegram, policy).await;
+        let phone_is_on = messenger_install::install(Arc::clone(&dina.messenger));
+        Self {
+            dina,
+            phone_is_on,
+            ..self
+        }
     }
 
     /// Dina writes `text`, and it is saved here.
@@ -261,17 +287,16 @@ async fn a_voice_message_is_answered_and_costs_no_turn() {
 async fn a_message_nobody_is_named_in_is_asked_about_once() {
     let shop = Shop::open(vec![]).await;
     shop.hears("What came in today?").await;
-    until(|| shop.dina.store().next_out().unwrap().is_some()).await;
-    let question = shop.dina.sends().remove(0);
-    let buttons = buttons(&question);
+    let question = shop.dina.sees().await.remove(0);
+    let buttons = &question.buttons;
     let names: Vec<&str> = buttons.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["Mia", "Leo"]);
     a_moment().await;
     assert!(shop.dina.says().is_empty() && shop.mia.lock().is_empty());
 
-    shop.telegram.presses(&buttons[1].1, 77);
+    shop.telegram.presses(&buttons[1].1, question.id);
     // Twice, as with a slow line.
-    shop.telegram.presses(&buttons[1].1, 77);
+    shop.telegram.presses(&buttons[1].1, question.id);
     gets(&shop.leo, 1).await;
     shop.has_read().await;
     a_moment().await;
@@ -467,6 +492,8 @@ async fn nothing_begins_after_the_connection_was_ended() {
     shop.hears("And the price?").await;
     shop.waits_for_mia(1).await;
     shop.dina.messenger.disconnect().await.unwrap();
+    // The farewell.
+    shop.dina.hears().await;
     release.send(()).unwrap();
     a_moment().await;
     assert_eq!(shop.mia.lock().len(), 1);

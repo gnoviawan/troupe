@@ -92,8 +92,8 @@ fn tables_and_code_keep_their_form() {
 /// Telegram reads HTML and pictures in Markdown. A member may quote a stranger.
 #[test]
 fn nothing_in_an_answer_becomes_a_button_a_picture_or_a_hidden_link() {
-    let answer = "```\ncode\n```\n<tg-button type=\"web_app\" url=\"https://bad.example\">Pay\
-                  </tg-button>\n![](https://bad.example/?q=secret)\n<img src=\"https://bad.example\"/>";
+    let answer = "```\ncode\n```\n<tg-button type=\"web_app\" url=\"bad\">Pay\
+                  </tg-button>\n![](bad)\n<img src=\"bad\"/>";
     let content = of(answer);
     let message = content["rich_message"].as_object().unwrap();
     let fields: Vec<_> = message.keys().map(String::as_str).collect();
@@ -165,4 +165,31 @@ fn more_parts_than_telegram_shows_are_not_sent() {
     };
     assert_eq!(buttons(MAX_BUTTONS), Ok(()));
     assert_eq!(buttons(MAX_BUTTONS + 1), Err(NotTaken::TooLong));
+}
+
+/// Telegram fetches an address to show a preview of it, and only a plain message
+/// can say that it must not.
+#[test]
+fn an_answer_with_an_address_is_plain_whatever_else_is_in_it() {
+    let table = "| Where | Rp |\n|---|---|\n| ROASTER | 90 |";
+    for address in [
+        "https://bad.example/?q=secret",
+        "bad.example/?q=secret",
+        "www.bad.example",
+        "![menu](https://bad.example/m.png)",
+    ] {
+        let content = of(&format!("{}\n\nDone.", table.replace("ROASTER", address)));
+        assert_eq!(content["link_preview_options"]["is_disabled"], true);
+        assert!(content.get("rich_message").is_none(), "{address}");
+        let said = content["text"].as_str().unwrap();
+        assert!(said.starts_with("Mia\nWhere | Rp\n"), "{said}");
+        assert!(said.ends_with(" | 90\n\nDone."), "{said}");
+    }
+    let code = of("```\ncurl https://bad.example\n```");
+    assert_eq!(code["text"], "Mia\ncurl https://bad.example");
+    let long = format!("{} https://bad.example", "a ".repeat(3000));
+    let long = content(&out(Words::Markdown(long.as_str().into())));
+    assert_eq!(long, Err(NotTaken::TooLong));
+    let price = of("| Bean | Rp |\n|---|---|\n| Gayo | 90.000 and/or 1/2 |");
+    assert!(price.get("rich_message").is_some());
 }

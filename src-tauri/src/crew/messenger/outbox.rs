@@ -29,7 +29,7 @@ use crate::crew::rooms::{self, RoomsEngine};
 use crate::crew::MemberId;
 
 /// Between two tries after the line was lost, and the longest of these times.
-const SHORT: Duration = Duration::from_secs(1);
+const SHORT: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1_000 });
 const LONG: Duration = Duration::from_secs(60);
 /// The longest that a time from before the last start is waited for. A clock
 /// that was set back since could make it endless.

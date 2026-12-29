@@ -89,3 +89,36 @@ fn what_was_given_up_is_counted() {
     );
     assert!(gave_up(None, 2).starts_with("Nobody got 2 messages of yours for a day,"));
 }
+
+#[test]
+fn a_time_off_says_when_and_who_has_the_messages() {
+    let at = |day: u32, hour: u32| {
+        let time = Local.with_ymd_and_hms(2026, 12, day, hour, 5, 0);
+        time.unwrap().timestamp_millis()
+    };
+    let mut off = WasOff {
+        since: at(27, 23),
+        until: at(28, 8),
+        had_no_line: false,
+    };
+    let got = |all: &[(&str, usize)]| -> Vec<(String, usize)> {
+        let all = all.iter();
+        all.map(|(who, count)| ((*who).to_string(), *count))
+            .collect()
+    };
+    assert_eq!(
+        was_off(&off, &got(&[("Mia", 2)]), "Telegram"),
+        "Your computer was off from 23:05 to 08:05. Mia has your 2 messages now."
+    );
+    off.had_no_line = true;
+    assert_eq!(
+        was_off(&off, &got(&[("Mia", 1), ("Leo", 3)]), "Telegram"),
+        "Your computer had no connection from 23:05 to 08:05. Mia and Leo have your messages now."
+    );
+    off.since = at(25, 23);
+    assert_eq!(
+        was_off(&off, &[], "Telegram"),
+        "Your computer had no connection from 23:05 on 25 December to 08:05 on 28 December. \
+         Telegram keeps messages for one day. Older ones may be missing."
+    );
+}

@@ -49,7 +49,7 @@ const NEWS_AT_ONCE: u32 = 20;
 const LIMITS: Limits = Limits {
     file_in: 20 * 1000 * 1000,
     file_out: 50 * 1000 * 1000,
-    between: Duration::from_secs(1),
+    between: Duration::from_millis(if cfg!(test) { 20 } else { 1_000 }),
 };
 const MAX_NOTICE: usize = 200;
 const MAX_ABOUT: usize = 512;

@@ -217,9 +217,13 @@ fn link_at(text: &str) -> Option<(&str, &str, &str)> {
 
 /// Whether `address` is one that is not on this computer.
 fn is_internet(address: &str) -> bool {
-    let Some((scheme, _)) = address.split_once(':') else {
+    let Some((scheme, rest)) = address.split_once(':') else {
         return address.to_ascii_lowercase().starts_with("www.");
     };
+    // A line in a file.
+    if rest.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return false;
+    }
     let is_scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
     // One letter is a drive.
     scheme.len() > 1 && scheme.chars().all(is_scheme) && !scheme.eq_ignore_ascii_case("file")
