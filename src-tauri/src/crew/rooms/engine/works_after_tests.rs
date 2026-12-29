@@ -5,11 +5,13 @@
 use std::path::Path;
 
 use super::*;
+use crate::acp::codex_limit::CodexLimitHandle;
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::rooms::works::tests::{part, seen};
 use crate::crew::rooms::works::TurnEnd;
 use crate::web::push::events::{register, Event, Kind, Listener};
 use crate::web::push::test_phone;
+use crate::web::sink::{AcpEvent, EventSink};
 
 /// What a person's devices are sent of one host. Other tests push too.
 struct Pushes {
@@ -65,6 +67,22 @@ impl Room {
         let history = history(dir.path(), &["ana"]).await;
         let crew = crew(dir.path(), &["ana"], Some("ana"));
         Self::on(dir, crew, history, turns, ends)
+    }
+
+    /// Ana has one of three, and her first round reached the limit of her AI.
+    /// One more turn is left.
+    async fn at_limit() -> Self {
+        let (mut turns, mut ends) = holds(1);
+        turns.push(FakeTurn::AtLimit);
+        let (turn, end, _) = hold();
+        turns.push(turn);
+        ends.push_back(end);
+        let mut room = Self::new(turns, ends).await;
+        room.host.begins_job("ana", &mut room.ends).await;
+        let (sink, chat) = (&room.host.engine.sink, chat_of("ana"));
+        let reached = || room.ana.lock().len() == 2 && sink.has_unheard(&chat);
+        room.host.wait("the limit", reached).await;
+        room
     }
 
     /// Ana has one of three, and `rounds` turns are left.
@@ -558,13 +576,7 @@ async fn a_limit_with_a_known_time_is_waited_for_over_a_restart() {
 
 #[tokio::test]
 async fn a_limit_nobody_knows_the_end_of_asks_and_the_job_goes_on_with_its_chat() {
-    let (mut turns, mut ends) = holds(1);
-    turns.push(FakeTurn::AtLimit);
-    let (turn, end, _) = hold();
-    turns.push(turn);
-    ends.push_back(end);
-    let mut room = Room::new(turns, ends).await;
-    room.host.begins_job("ana", &mut room.ends).await;
+    let mut room = Room::at_limit().await;
     let job = room.halts(CrewWorkWhy::AiLimit).await;
     assert_eq!(job.answers(), [CrewWorkAnswer::GoOn, CrewWorkAnswer::Stop]);
     room.host
@@ -586,6 +598,57 @@ async fn a_limit_nobody_knows_the_end_of_asks_and_the_job_goes_on_with_its_chat(
     let shown = pushes.on_a_phone().await;
     assert_eq!(shown.len(), 2);
     assert_ne!(shown[0], shown[1], "a phone replaces one of the same id");
+}
+
+/// Longer than a job waits when nothing of the host works on its limit.
+const TOO_LONG: Duration = Duration::from_millis(800);
+
+/// The host reads the accounts for that, which can take a while.
+#[tokio::test]
+async fn nothing_is_told_while_the_host_decides_what_follows_a_limit() {
+    for decides in [true, false] {
+        let room = Room::at_limit().await;
+        let (limits, inbox) = CodexLimitHandle::channel();
+        limits.sink().emit(&AcpEvent {
+            sid: Some(chat_of("ana")),
+            type_: events::EVENT_AGENT_ERROR,
+            payload: json!({
+                "agentId": "ana-agent", "sessionId": chat_of("ana"),
+                "data": { "errorKind": "rate_limited" }
+            }),
+        });
+        room.host.acp.set_codex_limit(limits);
+        tokio::time::sleep(TOO_LONG).await;
+        assert!(room.pushes.kinds().is_empty());
+        assert_eq!(room.job().state, CrewWorkState::Working);
+
+        // It leaves the chat as it is, or never comes back to it.
+        let _stuck = (!decides).then_some(inbox);
+        room.halts(CrewWorkWhy::AiLimit).await;
+        let told = || room.pushes.kinds() == [Kind::QuestionWaiting];
+        room.host.wait("the push", told).await;
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_told_while_the_chat_moves_after_a_limit() {
+    let mut room = Room::at_limit().await;
+    let chat = chat_of("ana");
+    let moving = room
+        .host
+        .acp
+        .begin_host_move(&SessionId(chat.clone()))
+        .await;
+    tokio::time::sleep(TOO_LONG).await;
+    assert!(room.pushes.kinds().is_empty());
+    assert_eq!(room.job().state, CrewWorkState::Working);
+
+    room.host.goes_on_in(&chat, "ana", "claude-limit-1").await;
+    drop(moving);
+    room.until("the round", is_in(CrewWorkPhase::Round)).await;
+    let job = room.ends_well().await;
+    assert_eq!(job.rounds, 1);
+    assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
 }
 
 /// The limit was of the AI that the member had before.

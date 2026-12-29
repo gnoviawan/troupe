@@ -5,6 +5,7 @@
 //! own decision.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::acp::claude_limit::decide::{first_with_room, rank_alternatives, Candidate};
@@ -89,6 +90,58 @@ pub(crate) fn roomiest_account(
     now: SystemTime,
 ) -> Option<String> {
     first_with_room(&rank_alternatives(candidates), limited_until, now).cloned()
+}
+
+/// The chats whose limit a supervisor was told of and still works on: it reads
+/// the accounts, or moves the chat. A chat counts from the moment the limit is
+/// noticed, so also while the supervisor is busy with another one.
+#[derive(Default)]
+pub(crate) struct Deciding(parking_lot::Mutex<HashMap<String, usize>>);
+
+impl Deciding {
+    /// The limit of `chat` waits for a decision until the answer is dropped,
+    /// also when no supervisor ever takes it.
+    pub(crate) fn begin(self: &Arc<Self>, chat: &str) -> Undecided {
+        *self.0.lock().entry(chat.to_string()).or_default() += 1;
+        Undecided {
+            chats: Arc::clone(self),
+            chat: chat.to_string(),
+        }
+    }
+
+    pub(crate) fn is_on(&self, chat: &str) -> bool {
+        self.0.lock().contains_key(chat)
+    }
+}
+
+/// See [`Deciding::begin`].
+pub(crate) struct Undecided {
+    chats: Arc<Deciding>,
+    chat: String,
+}
+
+impl Drop for Undecided {
+    fn drop(&mut self) {
+        let mut chats = self.chats.0.lock();
+        if let Some(limits) = chats.get_mut(&self.chat) {
+            *limits -= 1;
+            if *limits == 0 {
+                chats.remove(&self.chat);
+            }
+        }
+    }
+}
+
+impl AcpManager {
+    /// Whether a supervisor has yet to say what happens with `chat`, which
+    /// reached the limit of its account.
+    pub(crate) fn decides_on_limit(&self, chat: &str) -> bool {
+        self.claude_limit().is_some_and(|it| it.is_deciding(chat))
+            || self.codex_limit().is_some_and(|it| it.is_deciding(chat))
+            || self
+                .antigravity_limit()
+                .is_some_and(|it| it.is_deciding(chat))
+    }
 }
 
 pub(crate) enum Relaunch {

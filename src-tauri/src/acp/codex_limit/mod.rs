@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-pub(crate) use crate::acp::limit_runtime::{LimitedAccounts, TurnClock};
+pub(crate) use crate::acp::limit_runtime::{Deciding, LimitedAccounts, TurnClock, Undecided};
 
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
@@ -36,6 +36,7 @@ enum Input {
         agent_id: AgentId,
         session_id: SessionId,
         kind: String,
+        undecided: Undecided,
     },
     SetResume {
         session_id: SessionId,
@@ -60,6 +61,7 @@ pub struct CodexLimitHandle {
     tx: mpsc::UnboundedSender<Input>,
     clock: Arc<TurnClock>,
     limited: Arc<LimitedAccounts>,
+    deciding: Arc<Deciding>,
 }
 
 pub struct CodexLimitInbox {
@@ -79,6 +81,7 @@ impl CodexLimitHandle {
                 tx,
                 clock: Arc::clone(&clock),
                 limited: Arc::clone(&limited),
+                deciding: Arc::default(),
             },
             CodexLimitInbox { rx, clock, limited },
         )
@@ -88,6 +91,7 @@ impl CodexLimitHandle {
     pub fn sink(&self) -> Arc<dyn EventSink> {
         Arc::new(LimitSignalSink {
             tx: self.tx.clone(),
+            deciding: Arc::clone(&self.deciding),
         })
     }
 
@@ -108,6 +112,13 @@ impl CodexLimitHandle {
         answer
             .await
             .map_err(|_| "the Codex limit supervisor stopped".to_string())?
+    }
+
+    /// The supervisor was told that the chat reached a limit, and is not done
+    /// with it.
+    #[must_use]
+    pub(crate) fn is_deciding(&self, chat: &str) -> bool {
+        self.deciding.is_on(chat)
     }
 
     /// The Accounts the supervisor saw reach a limit, and when each resets.
@@ -133,6 +144,7 @@ impl CodexLimitHandle {
 
 struct LimitSignalSink {
     tx: mpsc::UnboundedSender<Input>,
+    deciding: Arc<Deciding>,
 }
 
 impl EventSink for LimitSignalSink {
@@ -165,10 +177,12 @@ impl EventSink for LimitSignalSink {
         let (Some(agent_id), Some(session_id)) = (text("agentId"), text("sessionId")) else {
             return;
         };
+        let undecided = self.deciding.begin(&session_id);
         let _ = self.tx.send(Input::Limit {
             agent_id: AgentId(agent_id),
             session_id: SessionId(session_id),
             kind: kind.to_string(),
+            undecided,
         });
     }
 }

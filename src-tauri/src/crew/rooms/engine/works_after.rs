@@ -38,12 +38,19 @@ const PUSH_WAITS_MS: u64 = 60 * 1000;
 /// The time between two looks for that.
 const PUSH_LOOKS: Duration = Duration::from_secs(2);
 
-/// How long the host takes at most to say whether a chat goes on by itself after
-/// the limit of its AI. Until then the job waits.
+/// How long a job waits to hear whether its chat goes on by itself after the
+/// limit of its AI, when nothing of the host works on that.
 pub(super) const LIMIT_IS_TOLD: Duration = if cfg!(test) {
     Duration::from_millis(300)
 } else {
     Duration::from_secs(20)
+};
+/// How long a job waits at most for a host that still works on that limit: it
+/// reads the accounts, or moves the chat to another one.
+const LIMIT_IS_DECIDED: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(10 * 60)
 };
 /// How long after the limit of its AI a job begins a round of its own. That is
 /// only after a restart, when the chat does not go on by itself any more.
@@ -179,8 +186,14 @@ impl RoomsEngine {
         let Some(reached) = ended.at_limit else {
             return Some(how);
         };
+        let chat = ended.chat.as_str();
+        let at_most = if self.acp.decides_on_limit(chat) || self.is_moving(chat) {
+            LIMIT_IS_DECIDED
+        } else {
+            LIMIT_IS_TOLD
+        };
         let waited = Duration::from_millis(now_ms().saturating_sub(reached));
-        (waited >= LIMIT_IS_TOLD).then_some(TurnEnd::AiLimit { until: None })
+        (waited >= at_most).then_some(TurnEnd::AiLimit { until: None })
     }
 
     /// The chat of `work` reached the limit of its AI and goes on by itself at
