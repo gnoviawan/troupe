@@ -15,9 +15,10 @@ type Scene = fn(&mut State);
 const DESKTOP: (f32, f32) = (1440.0, 1600.0);
 const PHONE: (f32, f32) = (390.0, 1600.0);
 
-const PAGES: [(Scene, &str); 16] = [
+const PAGES: [(Scene, &str); 17] = [
     (crew::about_scene, "job"),
     (crew::about_job_full_scene, "a full job"),
+    (crew::about_job_shared_scene, "a shared folder"),
     (crew::about_brain_scene, "brain"),
     (crew::about_brain_none_scene, "no AI"),
     (crew::about_brain_other_ai_scene, "another AI"),
@@ -90,6 +91,30 @@ fn a_finger_reaches_every_control() {
 }
 
 #[test]
+fn a_switch_is_small_for_a_pointer_and_a_fingers_on_a_phone() {
+    for (size, track) in [(DESKTOP, (28.0, 16.0)), (PHONE, (36.0, 20.0))] {
+        for (scene, name) in [(crew::about_scene as Scene, "job"), (crew::about_abilities_scene, "abilities")] {
+            let rt = show(scene, size);
+            let switches: Vec<_> = on_page(&rt).into_iter().filter(|e| e.role == "switch").collect();
+            assert!(!switches.is_empty(), "{name} has switches");
+            for e in switches {
+                assert_eq!((e.rect[2], e.rect[3]), track, "{name} at {size:?}: {:?}", e.label);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_job_speaks_of_shared_folders_only_when_there_is_one() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::about_job_saved_scene, size);
+        assert!(says(&rt, "Mia's own folder.") && !present(&rt, "crew-about-work-shop"), "{size:?}");
+        let rt = show(crew::about_job_shared_scene, size);
+        assert!(says(&rt, "Mia's own folder, plus folders you share.") && present(&rt, "crew-about-work-shop"), "{size:?}");
+    }
+}
+
+#[test]
 fn the_brain_names_the_ai_its_model_and_the_sign_in() {
     for size in [DESKTOP, PHONE] {
         let rt = show(crew::about_brain_scene, size);
@@ -100,6 +125,16 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
             assert!(says(&rt, "Assistant · its usual model (Large)"));
         }
         assert!(!present(&rt, "crew-brain-signed-out"), "nothing is known about the sign-in of this one");
+    }
+}
+
+#[test]
+fn the_brain_says_which_sign_in_and_nothing_of_a_limit() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::about_brain_account_scene, size);
+        assert!(present(&rt, "crew-brain-account-card") && says(&rt, "Kopi Arunika"), "{size:?}");
+        assert!(says(&rt, "Which sign-in Mia uses."), "{size:?}");
+        assert!(!on_page(&rt).iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("limit"))), "{size:?}");
     }
 }
 
@@ -352,14 +387,36 @@ fn a_phone_stacks_the_ways_out_of_letting_go() {
 
 /// As the shared question of a phone.
 #[test]
-fn letting_go_on_a_phone_has_two_buttons_of_one_width_and_a_red_one() {
+fn letting_go_on_a_phone_has_two_buttons_of_one_width() {
     let rt = show(crew::let_go_scene, (390.0, 844.0));
     let (cancel, confirm) = (rect(&rt, "crew-let-go-cancel"), rect(&rt, "crew-let-go-confirm"));
     assert!((cancel[2] - confirm[2]).abs() < 1.0 && cancel[1] == confirm[1], "{cancel:?}, {confirm:?}");
     assert!(cancel[0] + cancel[2] <= confirm[0]);
-    let fill = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect("it is drawn").fill;
-    let c = &rt.state.tokens().colors;
-    assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (c.destructive, c.popover));
+}
+
+#[test]
+fn letting_go_stands_on_the_ground_of_crews_other_dialogs_with_their_red() {
+    for (size, high) in [((1440.0, 900.0), 36.0), ((390.0, 844.0), 44.0)] {
+        for scene in [crew::let_go_scene as Scene, crew::let_go_since_scene] {
+            let rt = show(scene, size);
+            let fill = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect("it is drawn").fill;
+            let c = &rt.state.tokens().colors;
+            assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (c.destructive, c.popover), "{size:?}");
+            assert_eq!(rect(&rt, "crew-let-go-confirm")[3], high, "{size:?}");
+        }
+    }
+}
+
+#[test]
+fn letting_go_has_the_job_under_the_question_and_no_day_that_nobody_knows() {
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        let rt = show(crew::let_go_scene, size);
+        assert_eq!(text_of(&rt, "crew-let-go-since").as_deref(), Some("Customer chat"), "{size:?}");
+        let rt = show(crew::let_go_since_scene, size);
+        let since = text_of(&rt, "crew-let-go-since").expect("the line under the question");
+        assert!(since.starts_with("Customer chat · on your crew since "), "{since}");
+        assert!(!present(&rt, "crew-let-go-pause"), "one who is paused needs no other pause");
+    }
 }
 
 /// Mia's Abilities on a host that says this about one thing at a time.

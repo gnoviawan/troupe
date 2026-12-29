@@ -39,6 +39,22 @@ fn mia(s: &mut State, tab: AboutTab) {
     s.show_folder(HOME, &files());
 }
 
+/// `--scene crew-let-go-since`: "Let Mia go?" where the record has the day Mia was hired, and Mia is
+/// paused already.
+pub fn let_go_since_scene(s: &mut State) {
+    super::let_go_scene(s);
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.paused = true;
+        mia.rest.insert("createdAt".into(), json!(crate::ids::now_ms() - 20.0 * DAY));
+    }
+}
+
+/// `--scene code-crew-about-from-home`: Mia's page in Code, opened from Crew's page and not from her chat.
+pub fn from_code_home_scene(s: &mut State) {
+    super::code_scenes::code_home_scene(s);
+    s.open_about_here("mia");
+}
+
 fn files() -> Value {
     let now = crate::ids::now_ms();
     let file = |name: &str, ago: f64| {
@@ -48,7 +64,10 @@ fn files() -> Value {
         file("ROLE.md", 9.0),
         file("MEMORY.md", 0.0),
         file("Customers who asked for wholesale prices in December.csv", 0.0),
+        file("December invoices.pdf", 0.0),
+        file("Price list.xlsx", 1.0),
         file("Reply templates.md", 1.0),
+        file("Storefront.png", 1.0),
         {"name": "Photos", "path": format!("{HOME}/Photos"), "type": "directory", "modifiedAt": now - 12.0 * DAY},
     ])
 }
@@ -91,6 +110,15 @@ pub fn brain_signed_out_scene(s: &mut State) {
     if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
         mia.rest.insert("brain".into(), json!({"agentId": "acp-registry:claude-acp"}));
     }
+}
+
+/// `--scene crew-about-brain-account`: the sign-in of Mia's chat, on a computer that has two.
+pub fn brain_account_scene(s: &mut State) {
+    brain_signed_out_scene(s);
+    s.session.composer.namespaces.insert("crew-mia".into(), "config:acp-registry:claude-acp".into());
+    s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = Some(json!({"defaultAccountId": "shop", "accounts": [
+        {"id": "shop", "name": "Kopi Arunika", "signedIn": true}, {"id": "home", "name": "Home", "signedIn": true},
+    ]}));
 }
 
 /// `--scene crew-about-brain-none`: no AI on this computer yet.
@@ -139,6 +167,16 @@ pub fn job_saved_scene(s: &mut State) {
     super::about_saved::saved_for_scene(s, "mia", true);
 }
 
+/// `--scene crew-about-job-shared`: a job in a folder that was shared, beside Mia's own.
+pub fn job_shared_scene(s: &mut State) {
+    mia(s, AboutTab::Job);
+    let shop = json!({"id": "shop", "name": "Kopi Arunika website", "color": "blue", "isArchived": false, "path": "/data/kopi-arunika"});
+    s.session.projects.store.projects = vec![serde_json::from_value(shop).expect("scene project")];
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.rest.insert("worksIn".into(), json!(["__unassigned__", "shop"]));
+    }
+}
+
 fn remembers(s: &mut State, notes: &[(&str, f64)]) {
     let now = crate::ids::now_ms();
     let notes = notes.iter().enumerate().map(|(n, (text, ago))| MemoryNote {
@@ -155,7 +193,7 @@ fn remembers(s: &mut State, notes: &[(&str, f64)]) {
     memory.stale = false;
 }
 
-/// `--scene crew-about-memory`: three notes and three things Mia made.
+/// `--scene crew-about-memory`: three notes, and what Mia made: a file of each kind and a folder.
 pub fn memory_scene(s: &mut State) {
     mia(s, AboutTab::Memory);
     remembers(
@@ -166,6 +204,12 @@ pub fn memory_scene(s: &mut State) {
             ("Refunds over 200 thousand rupiah are for you to decide.", 20.0),
         ],
     );
+}
+
+/// `--scene crew-about-memory-menu`: what there is to do with a file.
+pub fn memory_menu_scene(s: &mut State) {
+    memory_scene(s);
+    s.overlays.open("crew-memory-file-menu-0");
 }
 
 /// `--scene crew-about-memory-light`: the same in the light theme.

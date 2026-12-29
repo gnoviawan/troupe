@@ -200,6 +200,10 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_files_tests;
+#[cfg(test)]
+mod crew_about_head_tests;
+#[cfg(test)]
 mod crew_about_pages_tests;
 #[cfg(test)]
 mod crew_role_saves_tests;
@@ -1706,19 +1710,23 @@ fn window_spec() -> AppSpec<State> {
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
+            ("crew-let-go-since", crew::let_go_since_scene),
             ("crew-about", crew::about_scene),
             ("crew-about-abilities", crew::about_abilities_scene),
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
+            ("crew-about-brain-account", crew::about_brain_account_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
             ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
             ("crew-about-job-full", crew::about_job_full_scene),
             ("crew-about-job-saved", crew::about_job_saved_scene),
+            ("crew-about-job-shared", crew::about_job_shared_scene),
             ("crew-about-memory", crew::about_memory_scene),
             ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
             ("crew-about-memory-empty", crew::about_memory_empty_scene),
             ("crew-about-memory-light", crew::about_memory_light_scene),
+            ("crew-about-memory-menu", crew::about_memory_menu_scene),
             ("crew-about-older", crew::about_older_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
@@ -2164,6 +2172,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),
+            ("code-crew-about-from-home", crew::code_about_from_home_scene),
             ("code-crew-about-initiative", crew::code_initiative_scene),
             ("code-crew-routine", crew::code_routine_scene),
             ("crew-apps-from-code", crew::apps_from_code_scene),
