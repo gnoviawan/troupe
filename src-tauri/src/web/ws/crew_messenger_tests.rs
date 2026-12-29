@@ -3,6 +3,7 @@
 //! the code are told nowhere else.
 
 use super::*;
+use crate::crew::messenger::store::{MessengerStore, DB_FILE_NAME};
 use crate::crew::messenger::test_host::{until, TestHost};
 use crate::crew::messenger::test_install;
 use crate::crew::messenger::test_server::{StandIn, KEY};
@@ -133,10 +134,8 @@ async fn each_refusal_has_its_code() {
 async fn records_that_cannot_be_read_are_told_and_not_shown_as_nothing() {
     let telegram = StandIn::start().await;
     let host = TestHost::new(&telegram);
-    let file = host
-        .dir
-        .path()
-        .join(crate::crew::messenger::store::DB_FILE_NAME);
+    drop(MessengerStore::open(host.dir.path()).unwrap());
+    let file = host.dir.path().join(DB_FILE_NAME);
     let db = rusqlite::Connection::open(file).unwrap();
     db.pragma_update(None, "user_version", 99).unwrap();
     let host = host

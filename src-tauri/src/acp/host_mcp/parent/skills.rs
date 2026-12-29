@@ -12,7 +12,7 @@ use crate::crew::skills::{Learned, NotDone, Wish};
 use troupe_protocol::ws::CrewSkillFields;
 
 const SAVED: &str = "saved";
-const WAITS: &str = "waits for the user's yes; go on without it";
+const WAITS: &str = "waits for the user's yes at a screen of Troupe; go on without it";
 
 impl HostPlanServer {
     /// `crew_skill_read` or `crew_skill_save` from the chat `session_id`.

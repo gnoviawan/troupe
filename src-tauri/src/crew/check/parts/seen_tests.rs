@@ -31,6 +31,7 @@ fn a_name_or_an_address_shows_who_gets_it_and_an_id_does_not() {
         json!({ "to": "", "text": "We are open" }),
         json!({ "channel_id": "C1", "text": "Write to sari@shop.example" }),
         json!({ "from": "sari@shop.example", "text": "Yes" }),
+        json!({ "userId": "orders@shop.example", "messageId": "18c2f", "body": { "comment": "Yes" } }),
     ] {
         assert!(!shows_who(map(&hides)), "{hides}");
     }

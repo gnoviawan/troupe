@@ -17,11 +17,19 @@ use ui::chat::tool_names::troupe_tool_name;
 use super::group_transcript::Page;
 use super::remembered::{entry, steered};
 use super::talk::{self, Look, Went};
-use super::transcript::tool_at;
+use super::transcript::{came_after, tool_at};
 use crate::State;
 
 /// The field of a step that has the name of a skill.
 const FOLLOWED: &str = "crewSkill";
+
+/// Far less than what is between two numbers of a chat, so that more than one step has room there.
+const BETWEEN: f64 = 0.001;
+
+/// The number a step got as it arrived. The messages are numbered with them.
+fn number(tool: &Object) -> Option<f64> {
+    tool.get("seq").and_then(Value::as_f64)
+}
 
 fn opens_skill(tool: &Object) -> bool {
     troupe_tool_name(tool).as_deref() == Some("crew_skill_read")
@@ -32,8 +40,8 @@ pub(super) fn followed(tool: &Object) -> Option<&str> {
     tool.get(FOLLOWED).and_then(Value::as_str)
 }
 
-fn step(id: &str, at: f64, used: &CrewSkillUse) -> Object {
-    let step = json!({"toolCallId": id, "timestamp": at, "status": "completed", FOLLOWED: used.name});
+fn step(id: &str, at: f64, seq: Option<f64>, used: &CrewSkillUse) -> Object {
+    let step = json!({"toolCallId": id, "timestamp": at, "seq": seq, "status": "completed", FOLLOWED: used.name});
     step.as_object().cloned().unwrap_or_default()
 }
 
@@ -44,30 +52,35 @@ pub(super) fn in_chat<'a>(s: &State, session: &str, messages: &[ChatMessage], to
         return out;
     }
     let begin = messages.iter().filter(|message| message.role == Role::User && !steered(message));
-    let turns: Vec<(String, f64)> = begin.filter_map(|message| Some((turn_id(&message.id)?, message.timestamp))).collect();
-    for (n, (turn, begins)) in turns.iter().enumerate() {
+    let turns: Vec<(String, &ChatMessage)> = begin.filter_map(|message| Some((turn_id(&message.id)?, message))).collect();
+    for (n, (turn, asked)) in turns.iter().enumerate() {
         let uses = s.crew_ui.skills.list.uses_of(session, turn, |id| turns.iter().any(|(turn, _)| turn == id));
         if uses.is_empty() {
             continue;
         }
-        let ends = turns.get(n + 1).map_or(f64::INFINITY, |(_, at)| *at);
+        let next = turns.get(n + 1).map(|(_, next)| *next);
+        let of_turn = |tool: &Object| came_after(tool, asked) && next.is_none_or(|next| !came_after(tool, next));
         let mut uses = uses.into_iter();
         out.retain_mut(|tool| {
-            let at = tool_at(tool);
             let done = tool.get("status").and_then(Value::as_str) == Some("completed");
-            if at <= *begins || at > ends || !done || !opens_skill(tool) {
+            if !of_turn(tool) || !done || !opens_skill(tool) {
                 return true;
             }
             // A skill that is opened twice for one answer was followed once.
             let Some(used) = uses.next() else { return false };
-            let step = step(tool_id(tool), at, used);
+            let step = step(tool_id(tool), tool_at(tool), number(tool), used);
             *tool = Cow::Owned(step);
             true
         });
         for used in uses {
             let at = used.from.at as f64;
-            let place = out.partition_point(|tool| tool_at(tool) <= at);
-            out.insert(place, Cow::Owned(step(&format!("skill-{turn}-{}", used.skill_id), at, used)));
+            // The host's clock can be behind this one, and the skill was opened in this turn.
+            let begins = out.partition_point(|tool| !came_after(tool, asked));
+            let there = out[begins..].iter().take_while(|tool| of_turn(tool) && tool_at(tool) <= at).count();
+            let place = begins + there;
+            let after = if there == 0 { asked.seq } else { number(&out[place - 1]) };
+            let step = step(&format!("skill-{turn}-{}", used.skill_id), at, after.map(|seq| seq + BETWEEN), used);
+            out.insert(place, Cow::Owned(step));
         }
     }
     out

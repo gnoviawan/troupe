@@ -881,7 +881,7 @@ async fn deleting_a_group_stops_its_work_and_drops_its_transcript() {
     );
     assert_eq!(
         last("groups"),
-        Some(&json!({ "groups": [], "handoffsRev": 0 }))
+        Some(&json!({ "groups": [], "handoffsRev": 0, "unseen": [] }))
     );
     let scope = watch::group_scope(GROUP);
     assert_eq!(watches.subscriber_count(WatchKind::Crew, &scope), 0);

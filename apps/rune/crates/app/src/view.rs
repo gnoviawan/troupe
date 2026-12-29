@@ -57,6 +57,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.push(crate::window_caption::drawn(t));
     }
     let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
+    let root = crate::crew::unseen::watched(s, root);
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
     if s.session.terms.editor.has_focus.is_some() { root.on_paste(window_paste) } else { root }

@@ -154,6 +154,7 @@ crew-approval-picture-unreadable
 crew-approval-sent
 crew-approval-shape
 crew-approval-two
+crew-approval-unread 1440x900 390x844 320x640
 crew-approval-unseen
 crew-apps
 crew-apps-all

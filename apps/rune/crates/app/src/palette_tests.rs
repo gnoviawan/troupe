@@ -340,3 +340,55 @@ fn the_palette_agent_commands_use_sentence_case_and_the_bot_glyph() {
         assert_eq!(glyph(id).name, "Bot", "{id} wears the plain Bot glyph, as React's CommandPalette does");
     }
 }
+
+/// A quick chat has one home, wherever it is opened from.
+#[test]
+fn a_quick_chat_opens_in_the_quick_chat_view_and_never_as_a_tab_of_the_project() {
+    let mut rt = desktop();
+    with_chats(&mut rt);
+    let tabs = |s: &State| model::workspace::leaves(s.session.workspace.root()).iter().map(|leaf| leaf.tabs.len()).sum::<usize>();
+    let open: [fn(&mut State); 3] = [
+        |s| {
+            s.run_command("quick-chat:q-1");
+        },
+        |s| s.open_chat("q-1"),
+        |s| s.notification_clicked(&model::notify::Target::Chat("q-1".into()).encode()),
+    ];
+    for open in open {
+        rt.update_if(|s, _| {
+            s.new_chat.quick = None;
+            s.route = crate::Route::Snapshots;
+            s.open_new_chat(Some("p-b"), None, "test");
+            s.session.worktrees.switcher.terminal_when_shown = Some(("p-b".into(), "/w/beta".into()));
+            s.route = crate::Route::Snapshots;
+            true
+        });
+        let before = tabs(&rt.state);
+        rt.update_if(|s, _| {
+            open(s);
+            true
+        });
+        assert_eq!(rt.state.new_chat.quick, Some(crate::new_chat::QuickView::Chat("q-1".into())));
+        assert_eq!(rt.state.route, crate::Route::Workspace, "from another page too");
+        assert_eq!(rt.state.new_chat.when_shown, None, "the older pick that still waits is dropped");
+        assert_eq!(rt.state.session.worktrees.switcher.terminal_when_shown, None, "a terminal too");
+        assert_eq!(tabs(&rt.state), before);
+    }
+    rt.update_if(|s, _| {
+        s.select_project("p-a");
+        s.open_chat("c-old");
+        true
+    });
+    assert_eq!(rt.state.new_chat.quick, None, "a project's chat is a tab");
+}
+
+#[test]
+fn the_palette_offers_no_archived_project() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("a project").is_archived = Some(true);
+        true
+    });
+    let projects: Vec<String> = rows(&rt.state, false).into_iter().map(|r| r.id).filter(|id| id.starts_with("project-")).collect();
+    assert_eq!(projects, ["project-p-a", "project-p-c"]);
+}

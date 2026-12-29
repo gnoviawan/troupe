@@ -275,7 +275,7 @@ fn is_new(from: Heard) -> bool {
     match from {
         Heard::Known | Heard::Party => false,
         Heard::Stood { is_quiet, .. } => !is_quiet,
-        Heard::Nowhere | Heard::CannotTell => true,
+        Heard::OnPhone | Heard::Nowhere | Heard::CannotTell => true,
     }
 }
 

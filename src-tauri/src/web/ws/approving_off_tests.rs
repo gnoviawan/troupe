@@ -212,6 +212,7 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         rule_id: None,
         beyond_offer: false,
         found: Default::default(),
+        unseen: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
@@ -597,4 +598,22 @@ async fn a_messenger_can_be_ended_and_made_quiet_but_not_connected() {
     assert!(!host.messenger.view().unwrap().tells);
     assert_eq!(send(env, "crew_messenger_disconnect", "phone-end", json!({})).await, None);
     assert!(host.messenger.view().unwrap().contact.is_none());
+}
+
+/// With a look a member works without asking again, so it takes a device that
+/// may approve.
+#[tokio::test]
+async fn a_look_from_here_does_not_count() {
+    let phone = phone();
+    let _groups = groups(&phone);
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let talk = troupe_crew_words::talks::Talk::Member("gate-member".into());
+    rooms.store().wrote_for_test(&talk);
+    let unseen = rooms.store().unseen().unwrap();
+    let look = json!(unseen[0]);
+    assert!(refused(send(&phone.env, "crew_talk_seen", "look-1", look.clone()).await));
+    assert_eq!(rooms.store().unseen().unwrap(), unseen);
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    assert_eq!(send(&phone.env, "crew_talk_seen", "look-2", look).await, None);
+    assert!(rooms.store().unseen().unwrap().is_empty());
 }

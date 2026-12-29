@@ -827,6 +827,75 @@ fn a_failed_snapshot_ignores_an_incremental_cache_and_keeps_a_full_one() {
     assert!(waiting.source.updated_at.is_none());
 }
 
+/// Loads from `dir` over `snapshot`, and says whether that parsed the snapshot.
+fn load_over(dir: &Path, snapshot: &LoadedCatalog) -> (LoadedCatalog, bool) {
+    let mut parsed = false;
+    let catalog = super::load_from(Some(dir), snapshot.source.clone(), || {
+        parsed = true;
+        snapshot.clone()
+    });
+    (catalog, parsed)
+}
+
+fn assert_same_catalog(got: &LoadedCatalog, expected: &LoadedCatalog, when: &str) {
+    assert_eq!(got.source, expected.source, "{when}");
+    assert_eq!(
+        format!("{:?}", got.items),
+        format!("{:?}", expected.items),
+        "{when}"
+    );
+}
+
+#[test]
+fn a_load_parses_the_snapshot_only_without_a_usable_full_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = base(&["io.example/alpha", "io.example/stale"], false);
+    let commit_beta = |plan| {
+        let mut delta = Delta::default();
+        delta.rows.insert(
+            "io.example/beta".to_string(),
+            Some(raw_row("io.example/beta")),
+        );
+        let synced_at = "2026-10-28T00:00:00Z".parse().unwrap();
+        commit(
+            dir.path(),
+            &snapshot,
+            &snapshot.source,
+            plan,
+            delta,
+            synced_at,
+        )
+        .unwrap();
+        let cache = read_cache(dir.path(), &snapshot.source).unwrap();
+        super::fold_cache(snapshot.clone(), Some(cache))
+    };
+
+    let merged = commit_beta(SyncPlan::Since(SNAPSHOT_AT.parse().unwrap()));
+    assert_eq!(merged.items.len(), 3);
+    let (catalog, parsed) = load_over(dir.path(), &snapshot);
+    assert_same_catalog(&catalog, &merged, "a delta cache");
+    assert!(parsed, "a delta cache needs the snapshot's rows");
+
+    let replaced = commit_beta(SyncPlan::Full);
+    assert_eq!(replaced.items.len(), 1);
+    let (catalog, parsed) = load_over(dir.path(), &snapshot);
+    assert_same_catalog(&catalog, &replaced, "a full cache");
+    assert!(!parsed, "a full cache replaces the snapshot's rows");
+
+    let mut newer = snapshot.clone();
+    newer.source.updated_at = Some("2026-10-29T00:00:00Z".to_string());
+    let (catalog, parsed) = load_over(dir.path(), &newer);
+    assert_same_catalog(&catalog, &newer, "a full cache older than the snapshot");
+    assert!(parsed);
+
+    let cache = dir.path().join("registry-cache.json.gz");
+    let bytes = std::fs::read(&cache).unwrap();
+    std::fs::write(&cache, &bytes[..bytes.len() / 2]).unwrap();
+    let (catalog, parsed) = load_over(dir.path(), &snapshot);
+    assert_same_catalog(&catalog, &snapshot, "a damaged full cache");
+    assert!(parsed);
+}
+
 /// Commits an incremental sync from `from` with no cache on disk. The loaded
 /// catalog's cursor is `from`, as `SyncPlan::for_catalog` plans it.
 fn commit_beta_over_stamp(

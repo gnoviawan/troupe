@@ -7,7 +7,9 @@ use troupe_crew_words::request_words::{Missing, Verb, Words as CardWords};
 use super::{file_change, Ask, Asks, Card, Cut, Wait};
 use crate::crew::addresses::is_unseen;
 use crate::crew::approvals::{fired_guard, runs_commands};
-use crate::crew::check::{has_more_than_words, shows_who};
+use crate::crew::check::{
+    has_more_than_words, has_plain_labels, ids_in, shows_who, sounds_like_troupe, Ids,
+};
 use crate::crew::messenger::store::{self, PressFor};
 use crate::crew::messenger::{link::plain, words, Out};
 use crate::crew::secrets::{contains_secret, names_secret};
@@ -35,7 +37,8 @@ impl Asks<'_> {
         }
         let of_file = file_change::told_of(card, &wait.member.name, &call);
         let card_words = of_file.unwrap_or(card_words);
-        let takes_yes = self.takes_yes(wait, card, &card_words, &call);
+        let takes_yes = self.takes_yes(wait, card, &card_words, &call)
+            && !speaks_for_troupe(&wait.member.name, &card_words);
         let hides_who = hides_who(card, &call);
         Some(self.as_much_as_fits(|cut| {
             let mut cuts = false;
@@ -126,6 +129,9 @@ impl Asks<'_> {
         if is_guarded || is_strange || !checks.known || !card_words.tell_all() {
             return false;
         }
+        if !has_plain_labels(raw) {
+            return false;
+        }
         if runs_commands(request) || card.is_command() || checks.names_action() {
             return false;
         }
@@ -134,7 +140,8 @@ impl Asks<'_> {
         let is_of_a_kind = match card.verb() {
             Verb::Send => {
                 let is_send = request.kind.as_deref() == Some("other") && sends_message(tool);
-                is_of_app && is_send && shows_who(raw) && !has_more_than_words(raw)
+                let shows_all = !has_more_than_words(raw) && ids_in(tool, raw) == Ids::default();
+                is_of_app && is_send && shows_who(raw) && shows_all
             }
             Verb::Allow if is_of_app => checks.is_harmless(request) || checks.only_reads(request),
             Verb::Allow => checks.only_reads(request) && is_open_file(raw),
@@ -147,10 +154,23 @@ impl Asks<'_> {
 }
 
 /// Whether `card` sends something and nobody can tell to whom: it goes to the id
-/// of a channel or a talk, and the host found no address either.
+/// of a channel or a talk, whoever is named next to that, or nobody is named and
+/// the host found no address either.
 fn hides_who(card: &Card, call: &Map<String, Value>) -> bool {
     let raw = call.get("rawInput").and_then(Value::as_object);
-    card.verb() == Verb::Send && card.people.is_none() && !raw.is_some_and(shows_who)
+    let tool = card.tool_name.as_deref().unwrap_or_default();
+    let goes_to_talk = raw.is_some_and(|raw| ids_in(tool, raw).to_talk);
+    let names_nobody = card.people.is_none() && !raw.is_some_and(shows_who);
+    card.verb() == Verb::Send && (goes_to_talk || names_nobody)
+}
+
+/// Whether what the member `name` wrote for itself, or how its app is called,
+/// has the name of Troupe in it: "Raka wants to send. Checked by Troupe".
+fn speaks_for_troupe(name: &str, card_words: &CardWords) -> bool {
+    let title = &card_words.title;
+    let title = title.strip_prefix(name).unwrap_or(title);
+    let uses = card_words.uses.as_deref();
+    sounds_like_troupe(title) || uses.is_some_and(sounds_like_troupe)
 }
 
 /// The call that the request is for, as the agent sent it. Without its title:

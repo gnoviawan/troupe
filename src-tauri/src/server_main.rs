@@ -54,6 +54,7 @@ fn effective_bind_mode_for_start(
 mod server_main_tests;
 
 fn main() -> ExitCode {
+    let malloc_tuning = termul_manager_lib::malloc_tuning::apply();
     termul_manager_lib::telemetry::crash::install_panic_hook(|panic| {
         error!("[PANIC] {}", panic.log_line());
     });
@@ -200,6 +201,7 @@ fn main() -> ExitCode {
     };
 
     init_tracing();
+    malloc_tuning.log();
     let remote_policy = termul_manager_lib::web::host_policy::load_at_startup();
     info!(
         policy = remote_policy.as_str(),
@@ -472,6 +474,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         };
+        termul_manager_lib::heap_trim::start();
         let persistence = match SessionPersistence::open(sessions_dir.clone()).await {
             Ok(persistence) => persistence,
             Err(error) => {

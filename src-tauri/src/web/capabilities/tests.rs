@@ -292,6 +292,7 @@ fn view_only_may_read_but_not_mutate() {
     }
     for mutation in [
         "store_migrate_legacy_device",
+        "crew_talk_seen",
         "spawn_agent",
         "kill_agent",
         "create_session",
