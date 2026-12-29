@@ -73,7 +73,12 @@ fn told(text: &str) -> String {
 
 impl Asking {
     async fn open() -> Self {
-        let shop = Shop::open(vec![]).await;
+        Self::with(vec![]).await
+    }
+
+    /// Mia's next turns go like `turns`.
+    async fn with(turns: Vec<FakeTurn>) -> Self {
+        let shop = Shop::open(turns).await;
         let mut mia = shop.host.crew.state().member("mia").cloned().unwrap();
         mia.mcp_servers = ["gmail", "instagram", "bank", "notes", "terminal"]
             .map(str::to_string)
@@ -520,6 +525,28 @@ async fn her_next_words_answer_what_mia_asks_and_begin_no_turn() {
     // The next one is a message again.
     mia.hears("Mia, thank you").await;
     gets(&mia.shop.mia, 1).await;
+}
+
+/// The turn she began there runs on while Mia waits for her words.
+#[tokio::test]
+async fn her_words_also_answer_what_mia_asks_in_the_middle_of_that_work() {
+    let (turn, release, runs) = hold();
+    let mia = Asking::with(vec![turn]).await;
+    mia.hears("Mia, take a plan for us").await;
+    runs.await.unwrap();
+    let chat = chat_of("mia");
+    mia.asks("q-1", &chat, "Which plan?", &["Basic", "Pro"], true);
+    let open =
+        format!("Mia asks:\nWhich plan?\n\nOr just write your answer.\n[Basic]\n[Pro]{OPEN}");
+    mia.shows(1, &open).await;
+    mia.hears("The one for a year").await;
+    let ended = "Mia asks:\nWhich plan?\n\nYou answered: The one for a year";
+    mia.shows(1, ended).await;
+    let got = [json!({ "answer": ["The one for a year"] })];
+    assert_eq!(*mia.got.lock(), got);
+    release.send(()).unwrap();
+    a_moment().await;
+    assert_eq!(mia.shop.mia.lock().len(), 1, "it is no message of its own");
 }
 
 #[tokio::test]

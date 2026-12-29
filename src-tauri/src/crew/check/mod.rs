@@ -102,10 +102,11 @@ mod says;
 mod words;
 
 pub(super) use again::{Again, OPENS as CHECK_OPENS};
+pub(super) use alike::sounds_like_troupe;
 pub(super) use around::Around;
 pub(super) use known::Known;
 pub(super) use look::Looks;
-pub(super) use parts::{has_more_than_words, shows_who};
+pub(super) use parts::{has_more_than_words, has_plain_labels, ids_in, shows_who, Ids};
 pub use saved_talks::read_saved_talks;
 
 /// Whether a call of `tool_name` sends or posts something, or lets somebody in.
@@ -202,8 +203,8 @@ struct Amount {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 enum Heard {
-    /// The user wrote it, or something was let through to it. Of a site also
-    /// when another address there is known.
+    /// The user wrote it in Troupe, or something was let through to it. Of a
+    /// site also when another address there is known.
     Known,
     /// A tool gave it at a place for people, such as the "From:" of a mail.
     /// Never the answer for an [`AddressKind::Account`].
@@ -215,6 +216,8 @@ enum Heard {
         /// one is not strange for being new. It says nothing for an account.
         is_quiet: bool,
     },
+    /// The user typed it on their phone, in this chat ([`known::on_phone`]).
+    OnPhone,
     /// In nothing the user wrote and nothing the member read.
     Nowhere,
     /// Not heard, and the host has not heard all: it started after the chat did

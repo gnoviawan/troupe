@@ -70,8 +70,8 @@ const IS_OFFERED: bool = true;
 
 static INSTALLED: OnceLock<Arc<Messenger>> = OnceLock::new();
 
-/// Opens the records in `data_dir` and reads again what the connected person
-/// writes. Both hosts call it once the crew can work. One process has a data
+/// Opens the records in `data_dir`, if somebody connected before, and reads again
+/// what the connected person writes. Both hosts call it once the crew can work. One process has a data
 /// directory for itself, so nobody else reads with the same records.
 pub fn start(data_dir: &Path, relay: Arc<WsRelaySink>, runtime: &tokio::runtime::Handle) {
     if !IS_OFFERED || INSTALLED.get().is_some() {
@@ -110,6 +110,13 @@ pub(crate) fn installed() -> Option<Arc<Messenger>> {
         return Some(messenger);
     }
     INSTALLED.get().cloned()
+}
+
+/// Whether anybody ever connected a messenger with this host, so that something
+/// may be for it.
+#[must_use]
+pub(crate) fn is_used() -> bool {
+    installed().is_some_and(|messenger| messenger.has_store())
 }
 
 /// An installed messenger for one test, seen only on the test's own thread. Use

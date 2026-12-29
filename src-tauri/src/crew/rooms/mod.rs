@@ -35,6 +35,7 @@ pub(crate) mod who_first;
 pub mod works;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 pub use engine::{
@@ -47,10 +48,11 @@ pub use sink::RoomsSink;
 pub(crate) use engine::{
     asks_first, at_work_in, began_alone, began_on_phone, cannot_tell_work, chat_turn_of,
     goes_on_with, helper_works, installed_work_for, is_for_a_group, job_in, may_be_alone,
-    member_turn_of, news_for, news_of_cut_off, open_work_asks_for, own_work_in, place_for,
-    place_for_turn_in, reported_in, reports_to, shown_in, tells_later, turn_asks_for, wakes_for,
-    will_not_resume, work_turn, AsksFor, InGroup, Limit, News, Own, PhoneEnd, Said, Taken, ToGroup,
-    WhyNot, WorkFor,
+    may_be_unseen, member_turn_of, must_ask, news_for, news_of_cut_off, open_work_asks_for,
+    own_work_in, place_for, place_for_turn_in, reported_in, reports_to, shown_in, tells_later,
+    turn_asks_for, turn_begins, unseen_in, unseen_without_a_turn, wakes_for, will_not_resume,
+    work_turn, AsksFor, InGroup, Limit, News, Own, PhoneEnd, Said, Starting, Taken, ToGroup,
+    Unseen, WhyNot, WorkFor,
 };
 
 use crate::acp::AcpManager;
@@ -58,6 +60,8 @@ use crate::automation::service::AutomationService;
 use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<RoomsEngine>> = OnceLock::new();
+/// The transcripts are there and cannot be read.
+static DID_NOT_OPEN: AtomicBool = AtomicBool::new(false);
 
 /// Opens the transcripts in `data_dir` for the installed crew. Their queue
 /// waits for [`start_queue`]. `sink` is one of the sinks `acp` was made with. When the
@@ -80,6 +84,7 @@ pub fn install(
         Ok(store) => store,
         Err(error) => {
             log::error!("[crew-rooms] unavailable: {error}");
+            DID_NOT_OPEN.store(true, Ordering::Release);
             return;
         }
     };
@@ -109,6 +114,12 @@ pub fn start_queue(automations: Option<Arc<AutomationService>>, runtime: &tokio:
     } else {
         log::error!("[crew-rooms] the queue stays closed: this host saves no chat history");
     }
+}
+
+/// Whether this host has transcripts that did not open, so that nobody knows
+/// what they say.
+pub(crate) fn did_not_open() -> bool {
+    DID_NOT_OPEN.load(Ordering::Acquire)
 }
 
 /// The host's group conversations, when their store opened.

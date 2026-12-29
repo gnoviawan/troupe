@@ -10,7 +10,8 @@
 //! What comes in is read by the [`reader`](super::reader), one at a time, and
 //! goes to whom it is for by the [`inbox`](super::inbox).
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -187,7 +188,10 @@ struct Checked {
 
 pub(crate) struct Messenger {
     pub(super) host: Host,
-    store: store::Result<MessengerStore>,
+    data_dir: PathBuf,
+    /// Empty until somebody connects for the first time: before that there is no
+    /// file, and nothing to ask one.
+    store: OnceLock<store::Result<MessengerStore>>,
     keys: Arc<KeyPlace>,
     hello: Mutex<Option<Hello>>,
     trouble: Mutex<Option<Trouble>>,
@@ -203,11 +207,16 @@ pub(crate) struct Messenger {
 impl Messenger {
     /// Nothing is read before [`Self::go_on`].
     pub(crate) fn open(data_dir: &std::path::Path, host: Host) -> Arc<Self> {
-        let store = MessengerStore::open(data_dir);
-        if let Err(error) = &store {
-            log::error!("[crew-messenger] unavailable: {error:?}");
+        let store = OnceLock::new();
+        if MessengerStore::is_in(data_dir) {
+            let found = MessengerStore::open(data_dir);
+            if let Err(error) = &found {
+                log::error!("[crew-messenger] unavailable: {error:?}");
+            }
+            let _ = store.set(found);
         }
         Arc::new(Self {
+            data_dir: data_dir.to_path_buf(),
             keys: Arc::new(KeyPlace::new(data_dir, Arc::clone(&host.keychain))),
             host,
             store,
@@ -220,8 +229,26 @@ impl Messenger {
         })
     }
 
+    /// [`Refused::NotConnected`] as long as nobody ever connected.
     pub(super) fn store(&self) -> Result<&MessengerStore, Refused> {
-        self.store.as_ref().map_err(|_| Refused::Unavailable)
+        let store = self.store.get().ok_or(Refused::NotConnected)?;
+        store.as_ref().map_err(|_| Refused::Unavailable)
+    }
+
+    /// [`Self::store`], which is made when there is none. Only whoever holds
+    /// `reading` calls it.
+    fn store_to_connect(&self) -> Result<&MessengerStore, Refused> {
+        if self.store.get().is_none() {
+            // One that cannot be made is tried again the next time.
+            let made = MessengerStore::open(&self.data_dir).map_err(unsaved)?;
+            let _ = self.store.set(Ok(made));
+        }
+        self.store()
+    }
+
+    /// Whether anybody ever connected here. Asks no file.
+    pub(super) fn has_store(&self) -> bool {
+        self.store.get().is_some()
     }
 
     /// Reads again what the person writes, after this host was started.
@@ -252,10 +279,14 @@ impl Messenger {
         if self.host.policy.forces_view_only() {
             return Err(Refused::Policy(self.host.policy));
         }
-        let store = self.store()?;
+        let store = match self.store() {
+            Err(Refused::NotConnected) => None,
+            store => Some(store?),
+        };
         let key = match pasted {
             Some(pasted) => kind.find_key(pasted).ok_or(Refused::NotAKey)?,
             None => {
+                let store = store.ok_or(Refused::NotConnected)?;
                 let link = store.link().map_err(unread)?;
                 let link = link.ok_or(Refused::NotConnected)?;
                 let key = self.kept_key(&link.contact).await;
@@ -288,7 +319,7 @@ impl Messenger {
         checked: Checked,
     ) -> Result<(CrewMessenger, Option<CrewMessengerCode>), Refused> {
         let mut reading = self.reading.lock().await;
-        let store = self.store()?;
+        let store = self.store_to_connect()?;
         let before = store.link().map_err(unread)?;
         let is_same = |link: &Link| link.contact.id == checked.contact.id;
         if !checked.is_new && !before.as_ref().is_some_and(is_same) {
@@ -347,7 +378,16 @@ impl Messenger {
 
     async fn let_go(self: Arc<Self>) -> Result<LetGo, Refused> {
         let mut reading = self.reading.lock().await;
-        let store = self.store()?;
+        let store = match self.store() {
+            Err(Refused::NotConnected) => {
+                return Ok(LetGo {
+                    view: self.view()?,
+                    is_key_left: false,
+                    goes_on: false,
+                })
+            }
+            store => store?,
+        };
         stop(&mut reading).await;
         self.rings.release();
         *self.hello.lock() = None;
@@ -457,11 +497,13 @@ impl Messenger {
 
     /// The connection as it is now. A later one has a higher `rev`.
     pub(crate) fn view(&self) -> Result<CrewMessenger, Refused> {
-        let store = self.store()?;
         // Held while the rest is read, so that a higher one is never older.
         let mut rev = self.rev.lock();
+        let link = match self.store() {
+            Err(Refused::NotConnected) => None,
+            store => store?.link().map_err(unread)?,
+        };
         *rev = unsigned(now()).max(*rev + 1);
-        let link = store.link().map_err(unread)?;
         let trouble = *self.trouble.lock();
         let state = match &link {
             _ if self.host.policy.is_off() => CrewMessengerState::TurnedOff,

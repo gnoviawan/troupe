@@ -1589,6 +1589,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
     changed |= read_changed;
+    let next_look = state.crew_unseen_tick(now);
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_talk_end_tick(tx);
@@ -1612,6 +1613,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_file_line,
         next_made,
         next_group_read,
+        next_look,
         next_html_preview,
         next_worktrees,
         next_prefs,
@@ -1961,6 +1963,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-command", crew::approval_command_scene),
             ("crew-approval-many", crew::approval_many_scene),
+            ("crew-approval-unread", crew::approval_unread_scene),
             ("crew-approval-unseen", crew::approval_unseen_scene),
             ("crew-approval-command-today", crew::approval_command_today_scene),
             ("crew-approval-comment", crew::approval_comment_scene),
@@ -2341,7 +2344,8 @@ fn window_spec() -> AppSpec<State> {
 }
 
 pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
-    // Chromium's text on Linux: the autohinted outline on whole-pixel pens.
+    // Chromium's weight and gamma over the outline as it was drawn. The light autohint sets the dot of
+    // "i" and "j" right on the stem at 100 % scale, so "Brain" reads "BraIn".
     rune::App::new(spec)
         // A panic while building a frame or running a handler shows the crash screen, not a
         // closed window (React's `ErrorBoundary`).
@@ -2349,7 +2353,7 @@ pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
         .on_panic(crash_screen::caught)
         // Only a picture taken with `--settle` asks.
         .settle_ready(std::time::Duration::from_secs(5), |s: &State| s.crew_faces.settled())
-        .font_smoothing(FontSmoothing::HintedGpu)
+        .font_smoothing(FontSmoothing::WindfoilChromium)
         .on_ime(editor_host::on_ime)
         .on_focus(notify::on_focus)
         // A hidden window hears it at once; sonner pauses its toast timers the same way.

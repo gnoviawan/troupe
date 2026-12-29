@@ -207,6 +207,12 @@ pub struct MessengerStore {
 }
 
 impl MessengerStore {
+    /// Whether there is one in `data_dir`. In doubt there is: then opening it
+    /// says what is wrong.
+    pub fn is_in(data_dir: &Path) -> bool {
+        data_dir.join(DB_FILE_NAME).try_exists().unwrap_or(true)
+    }
+
     /// Opens the store in `data_dir`, or makes it, for this user alone. The
     /// file routes never serve it.
     pub fn open(data_dir: &Path) -> Result<Self> {

@@ -202,6 +202,7 @@ fn alike(address: &Address, almost: &Almost, about: FindingAbout) -> Finding {
 fn stood(from: Heard, who: &str) -> String {
     match from {
         Heard::Stood { source, .. } => format!(" It stood {} {who} read.", place(source.place)),
+        Heard::OnPhone => " You wrote it in Telegram.".to_string(),
         Heard::Nowhere => format!(" Troupe didn't see where {who} got it."),
         Heard::Known | Heard::Party | Heard::CannotTell => String::new(),
     }
@@ -238,6 +239,7 @@ fn several(new: &[(&Address, &Heard)], about: FindingAbout, who: &str) -> Findin
             Heard::Stood { source, .. } => {
                 format!(" They stood {} {who} read.", place(source.place))
             }
+            Heard::OnPhone => " You wrote them in Telegram.".to_string(),
             Heard::Nowhere => format!(" Troupe didn't see where {who} got them."),
             Heard::Known | Heard::Party | Heard::CannotTell => String::new(),
         }

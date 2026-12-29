@@ -54,6 +54,11 @@ impl Follows {
         self.here.contains_key(session_id)
     }
 
+    /// The log of `session` the client reads events from.
+    pub(crate) fn log_epoch(&self, session: &str) -> Option<&str> {
+        self.here.get(session)?.log_epoch.as_deref()
+    }
+
     /// Reads what a command to the client changes in its map.
     pub(crate) fn sent(&mut self, command: &Command) {
         match command {

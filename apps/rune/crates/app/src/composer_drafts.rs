@@ -159,7 +159,7 @@ impl State {
 
     /// The host's list, else the session index (a launched chat's own row), says `session`
     /// is a quick chat.
-    fn is_quick_chat(&self, session: &str) -> bool {
+    pub(crate) fn is_quick_chat(&self, session: &str) -> bool {
         self.session.chats.get(session).is_some_and(model::chats::Chat::is_quick)
             || self
                 .session.chat

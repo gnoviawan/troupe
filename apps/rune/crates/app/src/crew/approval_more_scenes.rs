@@ -50,6 +50,15 @@ pub fn two_scene(s: &mut State) {
     s.session.chat.acp.pending_permissions.insert("perm-invoice".into(), pending);
 }
 
+/// `--scene crew-approval-unread`: Leo sends mail without asking, but not before the person saw what
+/// was written to him in Telegram.
+pub fn unread_scene(s: &mut State) {
+    today_waiting_scene(s);
+    let mut entry = request("perm-leo", "leo", "crew-leo", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some("Halo Pak Budi, pesanan 1204 sudah dikirim ulang hari ini."), None);
+    entry["unseen"] = json!({"memberId": "leo"});
+    s.crew_ui.approvals.apply(&json!({"requests": [entry]})).expect("scene requests");
+}
+
 /// `--scene crew-approval-long`: the letter that is folded.
 pub fn long_scene(s: &mut State) {
     let mut entry = request("perm-mia", "mia", "crew-mia", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some(LETTER), None);

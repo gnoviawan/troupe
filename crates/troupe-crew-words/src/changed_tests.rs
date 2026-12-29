@@ -6,7 +6,7 @@ use super::*;
 use crate::requests::ApprovalRequest;
 
 /// The words on the marked places and the line over the text.
-fn marked<'a>(before: &str, now: &'a str) -> (Vec<&'a str>, Option<String>) {
+fn marked<'a>(before: &str, now: &'a str) -> (Vec<&'a str>, String) {
     let changed = changed(before, now).expect("not too long");
     let marks = match &changed {
         Changed::Words(words) => words.marks.iter().map(|mark| &now[mark.clone()]).collect(),

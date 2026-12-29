@@ -333,6 +333,8 @@ wire_enum! {
         // `crew_group_send` `{ groupId, text, mentions,
         // files? }` → `{ entries }` (the message and its turns),
         // `crew_group_mark_read` `{ groupId, rev }` → `{ groupId, readRev }`,
+        // `crew_talk_seen` `{ memberId, rev }` or `{ groupId, rev }` → `{ seen }`
+        // (a person looked at a talk of `unseen` in the `groups` scope),
         // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,
         // readBy }` (who has read it, and then it stays),
         // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
@@ -347,6 +349,7 @@ wire_enum! {
         CrewGroupFile = "crew_group_file",
         CrewGroupSend = "crew_group_send",
         CrewGroupMarkRead = "crew_group_mark_read",
+        CrewTalkSeen = "crew_talk_seen",
         CrewMessageTakeBack = "crew_message_take_back",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",

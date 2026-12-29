@@ -1,6 +1,8 @@
 //! Work outside a group runs in chats of its own: which one, who has the member
 //! ask first there, and what its own chat hears of it.
 
+use troupe_crew_words::talks::Talk;
+
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals::{self, AllowAll, Ask as AsksFirst};
 use crate::acp::session::DriverState;
@@ -252,4 +254,37 @@ async fn a_member_hears_in_its_own_chat_what_came_of_its_own_idea() {
         let told = format!("you began this by yourself. You said: \"{said}\"");
         assert_eq!(times(&nina, &told), 1, "{idea}");
     }
+}
+
+/// Nina knows of what the user wrote on the phone and has not seen. Raka does
+/// what she began in Troupe, and knows of it from then on.
+#[tokio::test]
+async fn work_from_a_teammate_that_knows_unseen_words_asks_too() {
+    let host = chain();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    for member in ["nina", "raka"] {
+        host.set_approvals(member, AllowAll);
+    }
+    let talk = Talk::Member("nina".to_string());
+    let store = host.engine.store();
+    store.note_unseen("nina", None, Some(&talk)).unwrap();
+    let nina = chat_of("nina");
+    let (turns, mut nina_ends) = holds(1);
+    host.agent("nina", turns);
+    let (turns, mut raka_ends) = holds(1);
+    host.agent("raka", turns);
+    let own = host.own_turn("nina");
+    host.wait("nina's own turn", || {
+        host.engine.sink.running_turn(&nina).is_some()
+    })
+    .await;
+    assert_eq!(store.unseen_by("raka", None).unwrap(), []);
+    let to_raka = host.asked_in(&nina, "raka");
+    host.runs_in(&to_raka, &teammates_chat_of("raka")).await;
+    let unseen = AsksFor::Unseen(Some(talk.clone()));
+    assert_eq!(host.why(&to_raka), Some(unseen));
+    assert_eq!(store.unseen_by("raka", None).unwrap(), [talk]);
+    release(&mut raka_ends);
+    release(&mut nina_ends);
+    assert!(own.await.unwrap());
 }

@@ -97,6 +97,14 @@ impl CannotAsk {
             Some(AsksFor::Phone) => format!(
                 "{member} asks first in work that you wrote on your phone, so this was not sent"
             ),
+            Some(AsksFor::Unseen(Some(_))) => format!(
+                "You haven't seen what was written in Telegram, so {member} has to ask first, and \
+                 this was not sent"
+            ),
+            Some(AsksFor::Unseen(None)) => format!(
+                "Troupe cannot tell whether you have seen what was written in Telegram, so \
+                 {member} has to ask first, and this was not sent"
+            ),
             Some(AsksFor::Unknown) => format!(
                 "Troupe cannot tell which work this goes on with, so {member} has to ask first, \
                  and this was not sent"
@@ -166,6 +174,8 @@ impl CannotAsk {
             Some(AsksFor::Teammate(name)) => format!("set {name} to \"Just do it\""),
             Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
             Some(AsksFor::Phone) => format!("write to {member} in Troupe"),
+            Some(AsksFor::Unseen(Some(_))) => "read that in Troupe first".to_string(),
+            Some(AsksFor::Unseen(None)) => "restart Troupe".to_string(),
             Some(AsksFor::Alone | AsksFor::Unknown) => format!("send {member} a new message"),
         }
     }

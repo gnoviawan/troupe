@@ -1,6 +1,6 @@
 //! Mia acts without asking. An answer to her question would then be a yes that
 //! nobody asks about again, so on the phone it counts only in work that asks
-//! anyway.
+//! anyway. The same is so when one of her rules lets commands through.
 
 use troupe_protocol::ws::CrewWorkState;
 
@@ -25,6 +25,33 @@ impl Asking {
         let mut mia = crew.state().member("mia").cloned().unwrap();
         mia.approvals = approvals;
         crew.upsert_member(mia, None).unwrap();
+    }
+
+    /// `member` has a rule for `tool` from here on. Answers its id.
+    fn has_rule(&self, member: &str, tool: &str, kind: &str) -> String {
+        let request: ApprovalRequest = serde_json::from_value(json!({
+            "requestId": "r-rule", "agentId": ASKS, "sessionId": chat_of(member),
+            "turnId": null, "memberId": member, "createdAt": now(), "toolCallId": "call-rule",
+            "kind": kind, "title": "npm test", "toolName": tool, "mcpServer": mcp_server(tool),
+            "options": once(), "preview": "", "state": "pending", "answer": null
+        }))
+        .unwrap();
+        let crew = &self.shop.host.crew;
+        crew.rule_from_request(&request, None, None).unwrap().id
+    }
+
+    /// Mia asks something in work that was typed in Troupe. Answers what stands
+    /// on the phone, which is over after that.
+    async fn told_of(&self, id: &str) -> String {
+        let count = self.phone.shows(&self.shop.dina, |_| true).await.len();
+        let chat = chat_of("mia");
+        self.asks(id, &chat, "Send it to all?", &TWO, true);
+        let is_more = |talk: &[String]| talk.len() > count;
+        let told = self.phone.shows(&self.shop.dina, is_more).await;
+        let gone = json!({ "agentId": ASKS, "sessionId": chat, "questionId": id });
+        let host = &self.shop.host;
+        host.chat_event(events::EVENT_QUESTION_CANCELLED, gone);
+        told[count].clone()
     }
 
     /// Mia's own chat runs `turn` from here on.
@@ -132,6 +159,72 @@ async fn a_press_and_words_do_not_count_once_she_just_does_it() {
     mia.hears("Mia, pro").await;
     a_moment().await;
     assert!(mia.got.lock().is_empty());
+}
+
+/// Her rule says "npm test" and covers every command, so a "Basic" from the phone
+/// could be what she runs next.
+#[tokio::test]
+async fn a_rule_for_commands_takes_the_buttons_and_the_words() {
+    let mia = Asking::open().await;
+    mia.runs("typed-1", TurnOrigin::User);
+    let rule = mia.has_rule("mia", "Bash", "execute");
+    let crew = &mia.shop.host.crew;
+    let closed = format!("Mia asks:\nSend it to all?\n\n{ONLY_IN_TROUPE}");
+    assert_eq!(mia.told_of("q-1").await, closed);
+    crew.change_rule(&rule, Some(false)).unwrap();
+    let told = mia.told_of("q-2").await;
+    assert!(told.contains("\n[Basic]\n[Pro]"), "{told}");
+    crew.change_rule(&rule, Some(true)).unwrap();
+    assert_eq!(mia.told_of("q-3").await, closed);
+
+    mia.asks("q-4", &chat_of("mia"), "Send it to all?", &TWO, true);
+    mia.shows(4, &closed).await;
+    mia.hears("Mia, pro").await;
+    let waits = "Mia waits for your answer above. This comes after it.";
+    mia.shows(5, waits).await;
+    a_moment().await;
+    assert!(mia.got.lock().is_empty());
+}
+
+#[tokio::test]
+async fn only_a_rule_of_hers_that_can_let_a_command_through_does() {
+    let mia = Asking::open().await;
+    mia.runs("typed-1", TurnOrigin::User);
+    mia.has_rule("leo", "Bash", "execute");
+    mia.has_rule("mia", "mcp__gmail__send_email", "other");
+    mia.has_rule("mia", "Read", "read");
+    let told = mia.told_of("q-1").await;
+    assert!(told.contains("\n[Basic]\n[Pro]"), "{told}");
+    mia.has_rule("mia", "mcp__terminal__run_command", "other");
+    let told = mia.told_of("q-2").await;
+    assert!(told.ends_with(ONLY_IN_TROUPE), "{told}");
+}
+
+#[tokio::test]
+async fn a_press_and_words_do_not_count_once_she_has_such_a_rule() {
+    let mia = Asking::open().await;
+    mia.runs("typed-1", TurnOrigin::User);
+    mia.asks("q-1", &chat_of("mia"), "Which plan?", &TWO, true);
+    mia.phone
+        .shows(&mia.shop.dina, |talk| talk.len() == 1)
+        .await;
+    let pro = mia.phone.button(0, "Pro");
+    mia.has_rule("mia", "Bash", "execute");
+    mia.presses(&pro);
+    assert_eq!(mia.notices(1).await, ["To answer, open Troupe."]);
+    mia.hears("Mia, pro").await;
+    a_moment().await;
+    assert!(mia.got.lock().is_empty());
+}
+
+/// There the rule does not count: every command is asked about.
+#[tokio::test]
+async fn in_work_from_the_phone_such_a_rule_takes_nothing() {
+    let mia = Asking::open().await;
+    mia.has_rule("mia", "Bash", "execute");
+    mia.runs(&from_phone_turn(), TurnOrigin::Host);
+    let told = mia.told_of("q-1").await;
+    assert!(told.contains("\n[Basic]\n[Pro]"), "{told}");
 }
 
 #[tokio::test]
