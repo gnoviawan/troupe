@@ -54,16 +54,25 @@ fn many_users_are_a_number() {
 
 #[test]
 fn the_number_says_which_limit_it_is_of() {
-    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+    for size in [(1440.0, 900.0), (390.0, 844.0), (320.0, 640.0)] {
         let rt = runtime_with(scene(), size);
         let all = rt.elements();
         let word = |words: &str| all.iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).expect(words).rect;
-        let (limit, number) = (word("5 hours"), word("96%"));
+        let (limit, number) = (word("5-hour limit"), word("96%"));
         assert!(limit[0] + limit[2] <= number[0] && number[0] + number[2] <= size.0, "{limit:?} {number:?} at {size:?}");
         assert!((limit[1] - number[1]).abs() < 0.5, "on one line");
     }
+    // The longest there is has room too: the words are 86 px wide on a phone and 69 on a desktop.
+    for (size, wide) in [((1440.0, 900.0), 68.0), ((390.0, 844.0), 85.0), ((320.0, 640.0), 85.0)] {
+        let mut s = scene();
+        let full = json!({"status": "ok", "windows": [{"kind": "session", "percent": 3}, {"kind": "weekly_all", "group": "weekly", "percent": 100}]});
+        s.account_group_mut(Provider::Claude).usage.insert("a1".into(), full);
+        let rt = runtime_with(s, size);
+        let weekly = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Weekly limit")).expect("the limit").rect;
+        assert!(weekly[2] >= wide, "{size:?}: {weekly:?} is cut");
+    }
     let of = |label: &str| limit(&Reading { short: String::new(), label: label.into(), percent: 1, tone: model::settings::accounts::UsageTone::Normal });
-    assert_eq!(of("Weekly · Opus"), "Weekly");
+    assert_eq!((of("5-hour"), of("Weekly"), of("Weekly · Opus")), ("5-hour limit".into(), "Weekly limit".into(), "Weekly limit".into()));
     assert_eq!(of("Gemini 3 Pro"), "Gemini 3 Pro");
 }
 

@@ -18,9 +18,9 @@ use crate::State;
 use crate::composer::Host;
 use crate::settings_accounts::{USAGE_POLL, bar, provider_data};
 
-/// "5 hours 96%" over the bar.
+/// "Weekly limit 100%" over the bar.
 fn level_width(phone: bool) -> f32 {
-    if phone { 104.0 } else { 84.0 }
+    if phone { 132.0 } else { 108.0 }
 }
 
 /// More teammates than this on one account are a number.
@@ -88,11 +88,12 @@ fn accounts(s: &State) -> Vec<Account<'_>> {
     out
 }
 
-/// The limit a number is of, as short as a phone needs it. The help has it whole.
+/// The limit a number is of, in the words of the page with the accounts. "Weekly · Opus" has no room
+/// for its model: the help has it whole.
 fn limit(reading: &Reading) -> String {
-    match reading.label.as_str() {
-        "5-hour" => "5 hours".to_owned(),
-        whole => whole.split(" · ").next().unwrap_or(whole).to_owned(),
+    match reading.label.split(" · ").next().unwrap_or_default() {
+        window @ ("5-hour" | "Weekly") => format!("{window} limit"),
+        other => other.to_owned(),
     }
 }
 

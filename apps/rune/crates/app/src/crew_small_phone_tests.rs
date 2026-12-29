@@ -148,3 +148,14 @@ fn a_sheet_that_changes_a_teammate_looks_like_every_other_sheet() {
     assert!(present(&rt, "crew-hire-cancel") && side[1] == 0.0 && side[0] + side[2] == 1440.0, "a desktop keeps its side sheet: {side:?}");
     assert!(save[2] < side[2] / 2.0, "{save:?}");
 }
+
+/// "On  For Leo, Mia" read as one sentence.
+#[test]
+fn the_state_of_an_app_and_who_has_it_are_two_things() {
+    for size in PHONES {
+        let rt = runtime_with(scene(crew::apps_waiting_scene), size);
+        let (state, who) = (words(&rt, "On"), words(&rt, "· For Leo, Mia"));
+        assert!((who[0] - state[0] - state[2] - 4.0).abs() < 0.5 && (who[1] - state[1]).abs() < 1.0, "{size:?}: {state:?} {who:?}");
+        assert!(keeps_the_margin(who, size.0), "{size:?}: {who:?}");
+    }
+}

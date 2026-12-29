@@ -29,7 +29,7 @@ code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
 code-crew-hire-profile
-code-crew-home
+code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
 code-crew-home-light
 code-crew-menu
@@ -181,7 +181,7 @@ crew-check-command
 crew-check-edit
 crew-check-group
 crew-check-link
-crew-check-many
+crew-check-many 1440x900 390x844 320x640
 crew-check-many-open
 crew-check-older-host
 crew-check-rtl

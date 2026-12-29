@@ -208,8 +208,9 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
 /// A person's message: its pictures and files, and under them the words in their bubble. Without
 /// words there is no bubble. `via` is where it was written, when that was not here.
 pub(super) fn written(look: Look, column: f32, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
+    let under = if via.is_some() { UNDER_VIA } else { 0.0 };
     let via = via.map(|via| from_there(look, via));
-    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)).children(via) };
+    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)).children(via).pb(under) };
     // Three squares on a phone, four on a desktop. The narrowest phone has two on a line.
     let files = files.shrink().min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
     col()
@@ -218,13 +219,18 @@ pub(super) fn written(look: Look, column: f32, via: Option<&'static str>, files:
         .child(row().w_full().justify_end().child(files))
         .children(words.map(|words| bubble(look, column, copy, words)))
         .children(via)
+        .pb(under)
 }
 
-/// "from Telegram", small, under a person's message. It stands in the space that is before the next
-/// row anyway, so nothing moves for it.
+/// What a message with "from Telegram" under it keeps free besides, so that the words are not on the
+/// next name.
+const UNDER_VIA: f32 = 8.0;
+
+/// "from Telegram", small, close under a person's message. It is as high as the space before the next
+/// row, and that begins below [`UNDER_VIA`].
 fn from_there(look: Look, via: &'static str) -> El {
     let font = if look.phone { sans(13.0, 400.0, look.gap()) } else { sans(12.0, 400.0, look.gap()) };
-    text(via).key("via").font(font).color(look.t.colors.muted_foreground).single_line().pin(None, None, Some(14.0), Some(-look.gap()))
+    text(via).key("via").font(font).color(look.t.colors.muted_foreground).single_line().pin(None, None, Some(14.0), Some(UNDER_VIA - look.gap()))
 }
 
 /// "Yesterday", between two days.
