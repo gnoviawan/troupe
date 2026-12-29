@@ -84,6 +84,24 @@ fn several_say_how_many_were_seen() {
     assert_eq!(seen(json!([pdf(), picture()]), 2), "2 files. You have seen 2.");
 }
 
+/// No frame says it, and without a word the yes that did not count would seem lost.
+#[test]
+fn a_changed_file_that_the_card_only_names_is_told_over_the_buttons() {
+    let new = |state: &str| {
+        let mut file = file("file", state, None);
+        file["changed"] = json!(true);
+        file
+    };
+    let name = post(json!([new("nameOnly")])).files[0].name.clone();
+    let says = format!("{name} was changed after it came here. Look at it and answer again.");
+    for state in ["nameOnly", "tooBig"] {
+        assert_eq!(post(json!([new(state)])).seen_words(0), Some(says.clone()), "{state}");
+    }
+    let several = post(json!([new("nameOnly"), new("tooBig")])).seen_words(0).expect("words");
+    assert!(several.starts_with("2 files were changed after they came here. "), "{several}");
+    assert_eq!(post(json!([new("unreadable")])).seen_words(0), None);
+}
+
 #[test]
 fn files_past_the_ones_that_came_are_counted_and_ask_for_care() {
     let mut r = post(json!([file("picture", "ready", None)]));

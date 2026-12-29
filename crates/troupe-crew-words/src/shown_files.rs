@@ -152,7 +152,9 @@ impl ApprovalRequest {
         self.more_files > 0 || self.files.iter().any(RequestFile::is_out_of_sight)
     }
 
-    /// Over the buttons, where there is more than one frame can show: "4 pictures. You have seen 1."
+    /// Over the buttons, what no frame can say: "4 pictures. You have seen 1.", and that a file whose
+    /// contents the card doesn't show is another one now, or a yes that didn't count for it would seem
+    /// lost.
     #[must_use]
     pub fn seen_words(&self, seen: usize) -> Option<String> {
         let framed: Vec<&RequestFile> = self.framed().collect();
@@ -166,9 +168,17 @@ impl ApprovalRequest {
             1 => Some("One more file is not shown here.".to_owned()),
             more => Some(format!("{more} more files are not shown here.")),
         };
-        match (several, rest) {
-            (Some(several), Some(rest)) => Some(format!("{several} {rest}")),
-            (several, rest) => several.or(rest),
+        let said: Vec<String> = [self.changed_unseen(), several, rest].into_iter().flatten().collect();
+        (!said.is_empty()).then(|| said.join(" "))
+    }
+
+    fn changed_unseen(&self) -> Option<String> {
+        let is_one = |file: &&RequestFile| file.changed && matches!(file.state, FileState::NameOnly | FileState::TooBig);
+        let changed: Vec<&RequestFile> = self.files.iter().filter(is_one).collect();
+        match changed[..] {
+            [] => None,
+            [file] => Some(format!("{} was changed after it came here. Look at it and answer again.", file.name)),
+            _ => Some(format!("{} files were changed after they came here. Look at them and answer again.", changed.len())),
         }
     }
 
