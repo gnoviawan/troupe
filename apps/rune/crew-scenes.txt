@@ -40,8 +40,8 @@ code-crew-until-rounds
 code-crew-work
 code-crew-working
 crew-about
-crew-about-abilities
-crew-about-abilities-empty
+crew-about-abilities 1440x1100 390x1900
+crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain
 crew-about-brain-none
 crew-about-brain-other-ai

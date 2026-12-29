@@ -96,6 +96,25 @@ fn told(s: &mut State, skills: &[Value], offers: &[Value]) {
     s.crew_skills_watched(&frame(skills, offers));
 }
 
+/// Mia's skills, for the picture of the whole tab.
+pub(super) fn of_mia(s: &mut State, skills: &[Value]) {
+    let mut list = frame(skills, &[]);
+    list["members"][0]["memberId"] = json!("mia");
+    s.crew_skills_watched(&list);
+}
+
+/// Three that Mia follows, one of them a copy of Bima's and one switched off.
+pub(super) fn three_of_mia(s: &mut State) {
+    of_mia(
+        s,
+        &[
+            skill("complaints", "Answer a complaint", "A customer is unhappy with an order", &json!({})),
+            skill("packing", "Packing list for wholesale orders", "A cafe orders more than ten bags", &json!({"givenBy": "bima", "uses": 1})),
+            skill("late", "Late payers", "An invoice is a week late", &json!({"on": false})),
+        ],
+    );
+}
+
 /// `--scene crew-about-skills`: one of each: used, from Mia, for one group, forgotten, changed on the
 /// computer, with a change that waits, and a new one that Bima suggests.
 pub fn list_scene(s: &mut State) {

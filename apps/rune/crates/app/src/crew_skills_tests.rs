@@ -190,3 +190,14 @@ fn an_open_skill_is_not_called_deleted_when_the_list_cannot_be_read() {
     assert_eq!(rt.state.crew_ui.skill_work.sheets.len(), 1);
     assert!(!tells(&rt, "is deleted"));
 }
+
+/// The picture of the whole tab has skills in it too, and not a page that still loads.
+#[test]
+fn the_tab_of_abilities_shows_the_skills_between_apps_and_teammates() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::about_abilities_scene, size);
+        assert!(says(&rt, "Answer a complaint") && tells(&rt, "From Bima") && !tells(&rt, "Loading the skills"));
+    }
+    let rt = drawn(crew::about_abilities_empty_scene, DESKTOP);
+    assert!(says(&rt, "No skills yet. Correct Mia in a chat, or teach a skill here."));
+}
