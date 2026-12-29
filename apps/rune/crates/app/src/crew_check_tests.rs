@@ -98,6 +98,21 @@ fn the_sentence_stands_whole_over_the_answers_in_every_place() {
     }
 }
 
+/// The letter has a ground of its own, so that nothing the card says is taken for a part of it.
+#[test]
+fn the_letter_then_what_is_wrong_then_the_answers() {
+    for size in [DESKTOP, PHONE, SMALL] {
+        let rt = draw(crew::check_alike_scene, size);
+        let (letter, card) = (at(&rt, "crew-approval-letter-perm-mia"), at(&rt, "crew-approval-perm-mia"));
+        assert!(letter.fill != card.fill, "{size:?}: its own ground");
+        let words = at(&rt, "crew-approval-preview-perm-mia").rect;
+        assert!(words[0] >= letter.rect[0] + 12.0 && words[1] >= letter.rect[1] + 10.0, "{size:?}");
+        assert!(words[0] + words[2] <= letter.rect[0] + letter.rect[2] - 11.5, "{size:?}: nothing hangs over its edge");
+        let (line, yes) = (at(&rt, &line(0)).rect, at(&rt, YES).rect);
+        assert!(letter.rect[1] + letter.rect[3] < line[1] && line[1] + line[3] <= yes[1], "{size:?}");
+    }
+}
+
 #[test]
 fn the_yes_loses_its_fill_and_keeps_its_place() {
     for size in [DESKTOP, PHONE] {

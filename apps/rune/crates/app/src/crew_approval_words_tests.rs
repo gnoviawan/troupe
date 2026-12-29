@@ -124,8 +124,9 @@ fn a_phone_shows_eight_lines_of_a_letter() {
     let letter = |rt: &Runtime<State>| at(rt, "crew-approval-preview-perm-mia").rect;
     let more = |rt: &Runtime<State>| at(rt, "crew-approval-more-perm-mia").rect;
     let shown = more(&rt)[1] - letter(&rt)[1];
-    assert!((176.0..190.0).contains(&shown), "eight lines of 22 and the gap: {shown}");
-    assert!((more(&rt)[0] + 16.0 - letter(&rt)[0]).abs() < 0.5, "the words of the button start where the letter does");
+    assert!((206.0..216.0).contains(&shown), "eight lines of 24, the edge of the tile and the gap: {shown}");
+    let tile = at(&rt, "crew-approval-letter-perm-mia").rect;
+    assert!((more(&rt)[0] + 16.0 - tile[0]).abs() < 0.5, "the words of the button start where the tile does");
     tap(&mut rt, "crew-approval-more-perm-mia");
     rt.settle_all();
     assert!(more(&rt)[1] - letter(&rt)[1] > shown + 44.0, "there was more of it");
