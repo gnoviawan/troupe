@@ -87,6 +87,8 @@ pub(crate) struct Open {
     owner_connected: bool,
     /// The agent configs were read again for this open.
     configs_read: bool,
+    /// The turn that began in the chat's log while the open ran, unless it is over.
+    begun: Option<String>,
     live_agent: String,
     /// `hostReportSeq()` when the agent was looked for.
     report_seq: u64,
@@ -119,6 +121,19 @@ pub(crate) struct HistoryBook {
 }
 
 impl HistoryBook {
+    /// A prompt of turn `turn_id` came in the log of `session_id`, which may be opening.
+    pub(crate) fn turn_began(&mut self, session_id: &str, turn_id: &str) {
+        if let Some(open) = self.by_session.get(session_id).and_then(|id| self.opens.get_mut(id)) {
+            open.begun = Some(turn_id.to_owned());
+        }
+    }
+
+    pub(crate) fn turn_ended(&mut self, session_id: &str) {
+        if let Some(open) = self.by_session.get(session_id).and_then(|id| self.opens.get_mut(id)) {
+            open.begun = None;
+        }
+    }
+
     /// `openingHistoryIds`: an open of the session is in flight.
     pub(crate) fn opening(&self, session_id: &str) -> bool {
         self.by_session.contains_key(session_id)
@@ -271,6 +286,7 @@ impl State {
                 keep_error: false,
                 owner_connected: false,
                 configs_read: false,
+                begun: None,
                 live_agent: String::new(),
                 report_seq: 0,
                 capabilities: Value::Null,
@@ -874,7 +890,11 @@ impl State {
             }
             // The host refuses while it still gets the turn ready, too, and that turn can be
             // stopped before the agent has it: only its prompt in the log shows a turn.
-            return self.attach_live_turn(id, open.turn_live, fx);
+            // The prompt can have come while the resume was out.
+            if let (Some(turn_id), Some(session)) = (&open.begun, self.sessions.get_mut(&open.session_id)) {
+                session.open_turn_id = Some(format!("turn:{turn_id}"));
+            }
+            return self.attach_live_turn(id, open.turn_live || open.begun.is_some(), fx);
         }
         let session_id = open.session_id.clone();
         if let Effect::ResumeSession {

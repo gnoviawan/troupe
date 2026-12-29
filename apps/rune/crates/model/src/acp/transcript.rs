@@ -476,8 +476,11 @@ impl State {
             rest: Object::new(),
         };
         super::turn::keep_wire_skills(&mut message.rest, wire_skills);
-        if let Some(turn_id) = turn_id.as_deref().filter(|_| live) {
-            self.note_other_turn(&session_id, turn_id);
+        if let Some(turn_id) = turn_id.as_deref() {
+            if live {
+                self.note_other_turn(&session_id, turn_id);
+            }
+            self.book.history.turn_began(&session_id, turn_id);
         }
         if duplicate {
             return;

@@ -174,6 +174,7 @@ impl State {
                         ..
                     }
                 ),
+                Pending::ReadAgents(open) => open.is_some(),
                 _ => false,
             })
             .map(|(call, _)| *call)
@@ -190,10 +191,15 @@ impl State {
             log::warn!("[chat] the link was replaced; asking again for {} read(s) a chat waits on", reads.len());
         }
         for call in reads {
-            let Some(Pending::Payload(effect) | Pending::PagePayload(effect)) = self.session.sync.pending.remove(&call) else {
-                continue;
-            };
-            self.run_history_effect(*effect);
+            match self.session.sync.pending.remove(&call) {
+                Some(Pending::Payload(effect) | Pending::PagePayload(effect)) => {
+                    self.run_history_effect(*effect);
+                }
+                Some(Pending::ReadAgents(Some(open))) => {
+                    self.run_history_effect(Effect::ReadAgentConfigs { open });
+                }
+                _ => {}
+            }
         }
     }
 
