@@ -43,12 +43,12 @@ pub struct Words {
 }
 
 impl Changed {
-    /// The line over the text. None when it has nothing to say.
+    /// The line over the text.
     #[must_use]
-    pub fn says(&self) -> Option<String> {
+    pub fn says(&self) -> String {
         let words = match self {
-            Self::Nothing => return None,
-            Self::NewText => return Some("This is a new text.".to_owned()),
+            Self::Nothing => return "The same words as before.".to_owned(),
+            Self::NewText => return "This is a new text.".to_owned(),
             Self::Words(words) => words,
         };
         let count = |many: usize| {
@@ -66,7 +66,7 @@ impl Changed {
             (0, _) => gone,
             (new, _) => format!("{}, and {gone}", count(new)),
         };
-        Some(format!("Changed since you looked: {what}."))
+        format!("Changed since you looked: {what}.")
     }
 }
 

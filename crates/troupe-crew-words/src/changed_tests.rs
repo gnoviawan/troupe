@@ -15,8 +15,8 @@ fn marked<'a>(before: &str, now: &'a str) -> (Vec<&'a str>, Option<String>) {
     (marks, changed.says())
 }
 
-fn says(line: &str) -> Option<String> {
-    Some(line.to_owned())
+fn says(line: &str) -> String {
+    line.to_owned()
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn a_word_that_is_gone_is_told_also_beside_new_ones() {
 fn the_same_words_and_other_spaces_are_no_change() {
     assert_eq!(
         marked("Hi Budi,\nsee you  Friday.", " Hi Budi, see you Friday.\n"),
-        (vec![], None)
+        (vec![], says("The same words as before."))
     );
 }
 

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+pub use troupe_crew_words::changed::Changed;
 pub use troupe_crew_words::requests::{
     AlwaysAsk, ApprovalRequest, CHECK_FIRST, Finding, FindingAbout, FindingKind, MAX_EDIT_BYTES, Offer, RequestAnswer,
     RequestOption, RequestState, Support,
@@ -148,6 +149,9 @@ pub struct Approvals {
     pub view_only: bool,
     /// Per-request errors: on the card while it waits, on its result line once answered.
     pub errors: BTreeMap<String, String>,
+    /// What is different in the draft of each waiting request that has an earlier one. It is worked
+    /// out here, because that takes too long for a frame.
+    changes: BTreeMap<String, Changed>,
 }
 
 impl Approvals {
@@ -182,6 +186,15 @@ impl Approvals {
             })
             .collect();
         self.errors.retain(|id, _| requests.iter().any(|r| r.is_pending() && &r.request_id == id));
+        let changes = requests.iter().filter(|r| r.is_pending()).filter_map(|r| {
+            let known = self.get(&r.request_id).filter(|had| had.is_pending() && had.before == r.before && had.draft == r.draft);
+            let changed = match known {
+                Some(_) => self.changed(&r.request_id).cloned(),
+                None => r.changed(),
+            };
+            Some((r.request_id.clone(), changed?))
+        });
+        self.changes = changes.collect();
         self.requests = requests;
         self.loaded = true;
         self.unsupported = false;
@@ -202,6 +215,13 @@ impl Approvals {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&ApprovalRequest> {
         self.requests.iter().find(|r| r.request_id == id)
+    }
+
+    /// What is different in the draft of the request `id` since the person last had it before them.
+    /// None when that is not known, as from an older host.
+    #[must_use]
+    pub fn changed(&self, id: &str) -> Option<&Changed> {
+        self.changes.get(id)
     }
 
     /// Why an answered request's outcome did not reach the member: its edit or its check was
