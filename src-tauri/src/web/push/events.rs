@@ -231,7 +231,7 @@ fn agent_event_lazy(
             .and_then(serde_json::Value::as_str);
         let tool_title = written.and_then(super::payload::sanitize_title);
         PermissionDetails {
-            is_as_written: tool_title.as_deref() == written.map(str::trim),
+            is_as_written: written.is_some() && tool_title.as_deref() == written.map(str::trim),
             tool_title,
             allow_once: option_id("allow_once"),
             reject_once: option_id("reject_once"),

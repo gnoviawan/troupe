@@ -238,6 +238,16 @@ fn two_commands_that_read_as_one_get_no_yes() {
     };
     assert_eq!(buttons("one", "npm test rm -rf build"), BOTH);
     assert_eq!(buttons("two", "npm test\nrm -rf build"), REJECT);
+
+    // The list of requests has it in one line, and the call says no title.
+    asks(&crew, "three", "ls reboot", runs("ls\nreboot".len()));
+    let payload = json!({ "requestId": "three" });
+    let nameless = agent_event(Some(CHAT), "acp:permission_request", &payload, None).unwrap();
+    let details = nameless.permission.as_ref().unwrap();
+    assert!(!details.is_as_written, "nobody knows how it was written");
+    let [(_, body, buttons), _] = crew.shows(&nameless);
+    assert!(body.ends_with("computer: ls reboot"), "{body}");
+    assert_eq!(buttons, REJECT);
 }
 
 /// Some agents ask with empty arguments after they told of the real ones.
