@@ -33,10 +33,11 @@ const LOOKED: f64 = 0.25;
 const GONE: f64 = 10.0;
 /// The answers to a device that may not say it. It gets the same one each time.
 const REFUSED: [&str; 4] = [APPROVE_NOT_ALLOWED, "forbidden", "REMOTE_POLICY_VIEW_ONLY", "REMOTE_POLICY_OFF"];
-/// So much of a message is its beginning: a line of it.
-const LINE: f32 = 20.0;
+/// So much of a message has its beginning: the room over its words, a line of them, and what fades at
+/// the edge of the talk.
+const LINE: f32 = 66.0;
 /// And so much its end. Under its last line stand where it came from and what can be done with it.
-const END: f32 = 64.0;
+const END: f32 = 114.0;
 /// How far a line can stand out of the talk and still be in view.
 const SLACK: f32 = 2.0;
 /// How long a talk is waited for that opens to show them, in seconds.
@@ -134,12 +135,12 @@ struct Places {
 }
 
 impl Places {
-    /// Whether the beginning of a message is in view, and its end.
+    /// Whether the beginning of a message is in view, and its end. A very low talk has room for less.
     fn edges(&self, talk: &str, id: &str) -> [bool; 2] {
         let rect = self.messages.get(&(talk.to_owned(), id.to_owned()));
         let Some(([_, top, _, height], [_, y, _, high])) = self.talks.get(talk).zip(rect) else { return [false; 2] };
-        let end = high.min(END);
-        [(*y, high.min(LINE)), (y + high - end, end)].map(|(at, high)| at >= top - SLACK && at + high <= top + height + SLACK)
+        let [start, end] = [LINE, END].map(|most| high.min(most).min(height / 2.0));
+        [(*y, start), (y + high - end, end)].map(|(at, high)| at >= top - SLACK && at + high <= top + height + SLACK)
     }
 }
 

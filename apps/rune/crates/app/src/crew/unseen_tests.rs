@@ -9,7 +9,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 
-use super::{AGAIN, GONE, LOOKED, TOP};
+use super::{AGAIN, END, GONE, LINE, LOOKED, TOP};
 use crate::crew_rooms_tests::{at_end, rect, rest, says, scene, update, update_in_place};
 use crate::crew_routines_tests::{answer, calls};
 use crate::tests::{present, runtime_with, tap_settled};
@@ -493,4 +493,23 @@ fn a_teammates_chat_is_looked_at_in_code_as_well() {
     presses(&mut rt, DESKTOP);
     stands_open(&mut rt, 2.0);
     assert_eq!(told(&rt), [raka]);
+}
+
+/// A row has room and buttons around its words. With those alone in view nobody read a line.
+#[test]
+fn the_beginning_and_the_end_have_a_line_of_the_words() {
+    let raka = json!({"memberId": "raka", "rev": 7});
+    for scene_of in [crew::chat_via_scene as fn(&mut State), crew::code_chat_via_scene] {
+        for size in [DESKTOP, PHONES[0]] {
+            let mut rt = live(scene_of, size);
+            hears(&mut rt, &[with(raka.clone(), &["turn:u3"])]);
+            rest(&mut rt);
+            let all = rt.elements();
+            let words = all.iter().find(|e| e.text.as_deref() == Some("Good. Post it at ten.")).expect("the words").rect;
+            let row = *rt.state.crew_ui.rooms.looks.places.messages.values().next().expect("the row");
+            let over = words[1] - row[1];
+            let under = row[1] + row[3] - words[1] - words[3];
+            assert!(over + words[3] <= LINE && under + words[3] <= END, "{size:?}: {over} over it, {under} under it");
+        }
+    }
 }
