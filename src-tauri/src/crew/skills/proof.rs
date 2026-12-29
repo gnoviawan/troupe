@@ -6,7 +6,7 @@
 //! match. Which words of a message are the user's is in [`super::words`]. They
 //! are only ever in memory, and never in a log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 use super::sentence::sentence_with;
 use super::words::{own_words, says_something, typed, CUT};
 use super::CrewStore;
+use crate::crew::follow_up::EDIT_TURN;
 
 /// The messages of one turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -271,9 +272,10 @@ impl CrewStore {
     ) -> Answering {
         let number = self.skills.answers.begun.fetch_add(1, Ordering::Relaxed);
         let mut chats = self.skills.answers.chats.lock();
-        let before = chats.remove(chat);
-        let goes_on = |before: &Answer| cut_off.is_some() && before.turn.as_deref() == cut_off;
-        let mut answer = before.filter(goes_on).unwrap_or_else(|| Answer {
+        let is_same = |before: &Answer| cut_off.is_some() && before.turn.as_deref() == cut_off;
+        let before = chats.remove(chat).filter(is_same);
+        let goes_on = before.is_some();
+        let mut answer = before.unwrap_or_else(|| Answer {
             number,
             turn: turn.map(str::to_string),
             said: Said::default(),
@@ -288,6 +290,12 @@ impl CrewStore {
         }
         chats.insert(chat.to_string(), answer);
         drop(chats);
+        // The turn of an edited draft says that nobody wrote for it: half of it
+        // are words of the host.
+        let edited = turn.and_then(|turn| turn.strip_prefix(EDIT_TURN));
+        let edit = edited.and_then(|request| self.requests.edit_of(request));
+        let edit = edit.map(|edit| own_words(&edit));
+        self.known.begins(chat, goes_on, said.or(edit.as_deref()));
         Answering {
             store: Arc::clone(self),
             chat: chat.to_string(),
@@ -322,6 +330,17 @@ impl CrewStore {
             answer.said.add(words);
             answer.has_saved = false;
         }
+        drop(chats);
+        self.known.adds(chat, words);
+    }
+
+    /// The user wrote `text` where no chat is: a role or a routine. What stood
+    /// in it `before` may be the words of a member.
+    pub(crate) fn user_wrote(&self, text: &str, before: &str) {
+        let before: HashSet<&str> = before.lines().collect();
+        let new = text.lines().filter(|line| !before.contains(line));
+        let new = new.collect::<Vec<_>>().join("\n");
+        self.known.wrote(None, &own_words(&new));
     }
 }
 

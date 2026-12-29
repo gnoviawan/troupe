@@ -5,8 +5,9 @@
 //! A finding can only make a request ask. Nothing may read "no finding" as a
 //! reason to let one pass, and nothing says that a request was checked.
 //!
-//! No value of a type in here may reach a log or a file. So those that hold one
-//! can only be printed in tests, and [`Finding`] prints its kind alone.
+//! No value of a type in here may reach a log, and none a file but the one of
+//! [`known`]. So those that hold one can only be printed in tests, and
+//! [`Finding`] prints its kind alone.
 //!
 //! What goes out is read once ([`parts`]), what is known is looked up
 //! ([`known`]), and only then is anything compared. No step reads the text of
@@ -67,7 +68,7 @@
 // this line out.
 #![allow(dead_code)]
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 mod alike;
@@ -75,6 +76,11 @@ mod amounts;
 mod heard;
 mod known;
 mod parts;
+mod saved_talks;
+mod words;
+
+pub(super) use known::Known;
+pub use saved_talks::read_saved_talks;
 
 /// Where something can go.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -89,7 +95,8 @@ struct Address {
     shown: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 enum AddressKind {
     /// "anna@shop.example", as `addresses` in `crew/addresses.rs` finds it.
     Mail,
@@ -181,14 +188,15 @@ enum Heard {
 }
 
 /// What a tool gave. `id` is the same for the same sender or site.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
 struct Source {
     place: SourcePlace,
     id: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 enum SourcePlace {
     /// "in a mail Mia read"
     Mail,
