@@ -68,6 +68,9 @@ pub(crate) struct LoadedCatalog {
     /// pointers instead of every row of a release catalog.
     pub items: Vec<Arc<CatalogItem>>,
     pub source: McpCatalogSource,
+    /// Registry JSON this catalog was loaded from. An incremental sync does
+    /// not add to it. Sizes the heap trims.
+    pub json_bytes: usize,
 }
 
 impl LoadedCatalog {
@@ -99,6 +102,7 @@ impl LoadedCatalog {
         Self {
             items: items.into_values().collect(),
             source,
+            json_bytes: self.json_bytes,
         }
     }
 }
@@ -217,6 +221,7 @@ pub(crate) fn load(gz: &[u8], meta: &str) -> Result<LoadedCatalog, SnapshotError
             updated_at: Some(meta.fetched_at),
             sample: meta.sample,
         },
+        json_bytes: json.len(),
     })
 }
 

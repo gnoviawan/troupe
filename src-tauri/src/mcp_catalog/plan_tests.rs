@@ -131,6 +131,7 @@ fn catalog(rows: Vec<Value>) -> LoadedCatalog {
             updated_at: Some("2026-10-27T00:00:00Z".to_string()),
             sample: false,
         },
+        json_bytes: 0,
     }
 }
 

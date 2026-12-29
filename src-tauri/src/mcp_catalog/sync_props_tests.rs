@@ -2,10 +2,11 @@
 //! after an upgrade to a release with a newer built-in snapshot, the first sync threw its
 //! changes away and crawled the whole registry, and the user kept a full-size cache from then on.
 //!
-//! A registry changes over time while a host syncs, loads its catalog, restarts, upgrades to
+//! A registry changes over time while a host syncs, loads and unloads its catalog, restarts, upgrades to
 //! later snapshots, and finds its files missing, cut short or out of date. What the registry
 //! sends for a plan is worked out from its history; the crawl itself has its own tests.
 //! - Every catalog shown is the registry exactly as it was at the catalog's own cursor.
+//! - An idle host drops its catalog only when a reload shows the same one.
 //! - After a sync that cursor is now, and a restart shows the same catalog.
 //! - A full crawl is left for a sample snapshot and for damaged files.
 
@@ -18,7 +19,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use serde_json::json;
 
-use super::super::{fold_cache, snapshot::OFFICIAL_META};
+use super::super::{fold_cache, idle::survives_reload, snapshot::OFFICIAL_META};
 use super::*;
 
 const NAMES: [&str; 5] = ["a", "b", "c", "d", "e"];
@@ -141,7 +142,7 @@ impl Host {
             let delta = registry.crawl(plan, now);
             let stored = match &self.loaded {
                 Some(loaded) => {
-                    commit(dir, loaded, &snapshot, plan, delta, at(now)).map(|catalog| {
+                    commit(dir, loaded, &snapshot, plan, delta, at(now)).map(|(catalog, _)| {
                         self.cursor = Some(catalog.source.clone());
                         self.loaded = Some(catalog);
                     })
@@ -178,6 +179,8 @@ enum Step {
     /// A sync whose crawl fails or is stopped.
     FailedSync,
     Load,
+    /// The catalog was not used for a while. The cursor stays.
+    Idle,
     Restart,
     /// To a release whose snapshot is from this share of the time since the current one.
     Upgrade(f64),
@@ -204,7 +207,8 @@ fn step() -> impl Strategy<Value = Step> {
         6 => change(),
         5 => Just(Step::Sync),
         1 => Just(Step::FailedSync),
-        1 => Just(Step::Load),
+        2 => Just(Step::Load),
+        2 => Just(Step::Idle),
         2 => Just(Step::Restart),
         2 => share.prop_map(Step::Upgrade),
         1 => damage(),
@@ -333,6 +337,19 @@ proptest! {
                         check(&catalog, &registry, "when loaded")?;
                         host.cursor = Some(catalog.source.clone());
                         host.loaded = Some(catalog);
+                    }
+                }
+                Step::Idle => {
+                    let snapshot = host.snapshot.catalog(&registry).source;
+                    let survives = |catalog: &mut LoadedCatalog| {
+                        survives_reload(Some(dir), &snapshot, &catalog.source)
+                    };
+                    if let Some(unloaded) = host.loaded.take_if(survives) {
+                        let reloaded = host.load(dir, &registry);
+                        prop_assert_eq!(&reloaded.source, &unloaded.source);
+                        prop_assert_eq!(shown(&reloaded), shown(&unloaded), "in {:?}", steps);
+                    } else if !damaged {
+                        prop_assert!(host.loaded.is_none(), "kept, in {:?}", steps);
                     }
                 }
                 Step::Restart => host = Host::started(host.snapshot),

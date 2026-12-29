@@ -23,12 +23,12 @@ const PAGE_LIMIT: usize = 100;
 const MAX_PAGES: usize = 5000;
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SERVER_BYTES: usize = 1024 * 1024;
-const MAX_CACHE_JSON_BYTES: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_CACHE_JSON_BYTES: u64 = 512 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_ATTEMPTS: u32 = 3;
 const CACHE_FORMAT_VERSION: u32 = 2;
 const CONFIG_SCHEMA_VERSION: u32 = 1;
-const CACHE_FILE: &str = "registry-cache.json.gz";
+pub(super) const CACHE_FILE: &str = "registry-cache.json.gz";
 /// `update_cache` returns this when `Since` has no extendable cache and a stamp
 /// at or after the snapshot, so the cache that stamp describes went missing.
 const CACHE_UNAVAILABLE: &str = "registry cache missing or invalid";
@@ -364,6 +364,14 @@ impl RegistryCache {
         }
     }
 
+    fn json_bytes(&self) -> usize {
+        self.servers
+            .values()
+            .flatten()
+            .map(|row| row.get().len())
+            .sum()
+    }
+
     fn changes(&self) -> impl Iterator<Item = (String, Option<CatalogItem>)> + '_ {
         self.servers
             .iter()
@@ -402,6 +410,14 @@ pub(crate) fn read_cache(dir: &Path, snapshot: &McpCatalogSource) -> Option<Regi
             return None;
         }
     };
+    usable_cache(cache, snapshot)
+}
+
+/// The cache, unless its format or its age rules it out for this snapshot.
+pub(super) fn usable_cache(
+    cache: RegistryCache,
+    snapshot: &McpCatalogSource,
+) -> Option<RegistryCache> {
     if cache.format_version != CACHE_FORMAT_VERSION {
         log::warn!(
             "[mcp-catalog] sync cache format {} ignored",
@@ -426,7 +442,7 @@ fn write_cache(dir: &Path, cache: &RegistryCache) -> io::Result<()> {
     crate::acp::atomic_file::replace(&dir.join(CACHE_FILE), &encoder.finish()?)
 }
 
-fn published_source(base: &McpCatalogSource, cache: &RegistryCache) -> McpCatalogSource {
+pub(super) fn published_source(base: &McpCatalogSource, cache: &RegistryCache) -> McpCatalogSource {
     McpCatalogSource {
         updated_at: Some(rfc3339(cache.cursor)),
         sample: base.sample && !cache.full,
@@ -451,14 +467,16 @@ fn source_after_sync(
 
 pub(crate) fn merge(base: &LoadedCatalog, cache: &RegistryCache) -> LoadedCatalog {
     let source = published_source(&base.source, cache);
-    if cache.full {
+    let mut catalog = if cache.full {
         LoadedCatalog::from_items(
             cache.changes().filter_map(|(_, item)| item).collect(),
             source,
         )
     } else {
         base.with_changes(cache.changes(), source)
-    }
+    };
+    catalog.json_bytes += cache.json_bytes();
+    catalog
 }
 
 #[derive(Serialize, Deserialize)]
@@ -604,6 +622,7 @@ fn update_cache(
     Ok(cache)
 }
 
+/// The catalog after the sync, and the bytes of registry JSON its cache holds.
 pub(crate) fn commit(
     dir: &Path,
     current: &LoadedCatalog,
@@ -611,7 +630,7 @@ pub(crate) fn commit(
     plan: SyncPlan,
     delta: Delta,
     started_at: DateTime<Utc>,
-) -> io::Result<LoadedCatalog> {
+) -> io::Result<(LoadedCatalog, usize)> {
     let changes: Vec<_> = if plan.is_full() {
         Vec::new()
     } else {
@@ -623,12 +642,13 @@ pub(crate) fn commit(
     };
     let cache = update_cache(dir, &current.source, snapshot, plan, delta, started_at)?;
     if plan.is_full() {
-        return Ok(merge(&LoadedCatalog::default(), &cache));
+        return Ok((merge(&LoadedCatalog::default(), &cache), cache.json_bytes()));
     }
-    Ok(current.with_changes(
+    let catalog = current.with_changes(
         changes,
         source_after_sync(&current.source, plan, started_at),
-    ))
+    );
+    Ok((catalog, cache.json_bytes()))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -768,7 +788,7 @@ impl McpCatalogService {
 
     /// Cursor for the next crawl. Uses the embedded metadata, or the on-disk
     /// cache when one exists. Does not parse the snapshot's rows.
-    async fn sync_source(&self) -> McpCatalogSource {
+    pub(super) async fn sync_source(&self) -> McpCatalogSource {
         if let Some(catalog) = self.loaded() {
             return catalog.source.clone();
         }
@@ -793,7 +813,7 @@ impl McpCatalogService {
         source
     }
 
-    async fn apply_cached_catalog(&self, dir: &Path) {
+    pub(super) async fn apply_cached_catalog(&self, dir: &Path) {
         let gate = Arc::clone(&self.load_gate);
         let catalog_slot = Arc::clone(&self.catalog);
         let cursor = Arc::clone(&self.sync_cursor);
@@ -804,7 +824,8 @@ impl McpCatalogService {
             let cache = read_cache(&dir, &base.source)?;
             // fold_cache refuses an incomplete overlay on a failed snapshot.
             let catalog = super::fold_cache((*base).clone(), Some(cache));
-            super::publish(&catalog_slot, &cursor, catalog);
+            let catalog = super::publish(&catalog_slot, &cursor, catalog);
+            crate::heap_trim::note_read(catalog.json_bytes);
             Some(())
         })
         .await
@@ -829,7 +850,7 @@ impl McpCatalogService {
         }
     }
 
-    async fn store(
+    pub(super) async fn store(
         &self,
         host: &SyncHost,
         plan: SyncPlan,
@@ -850,13 +871,18 @@ impl McpCatalogService {
             // Drop the read guard before `publish` takes the write lock.
             let current = catalog_slot.read().as_ref().map(Arc::clone);
             if let Some(current) = current {
-                let catalog = commit(&dir, &current, &snapshot, plan, delta, started_at)?;
+                let (catalog, json_bytes) =
+                    commit(&dir, &current, &snapshot, plan, delta, started_at)?;
                 let count = catalog.items.len();
                 super::publish(&catalog_slot, &cursor_slot, catalog);
+                crate::heap_trim::note_read(json_bytes);
                 Ok(Some(count))
             } else {
-                update_cache(&dir, &source_for_cache, &snapshot, plan, delta, started_at)?;
+                let json_bytes =
+                    update_cache(&dir, &source_for_cache, &snapshot, plan, delta, started_at)?
+                        .json_bytes();
                 *cursor_slot.lock() = Some(source_after_sync(&source_for_cache, plan, started_at));
+                crate::heap_trim::note_read(json_bytes);
                 Ok(None)
             }
         })

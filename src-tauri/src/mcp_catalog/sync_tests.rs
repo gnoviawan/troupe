@@ -851,7 +851,8 @@ fn commit_beta_over_stamp(
         SyncPlan::Since(from),
         delta,
         "2026-10-28T00:00:00Z".parse().unwrap(),
-    );
+    )
+    .map(|(catalog, _)| catalog);
     (dir, outcome)
 }
 
