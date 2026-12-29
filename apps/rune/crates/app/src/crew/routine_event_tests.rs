@@ -379,9 +379,13 @@ fn an_older_host_keeps_routines_at_a_time() {
     s.crew_source_tick();
     answer(&mut s, "crew_app_checks", Err(("not_implemented", "`crew_app_checks` is not implemented by this server")));
     draft(&mut s).when_open = true;
+    let mut host = crate::push_tests::saved_host("studio", "https://studio.example");
+    host.display_name = "Studio PC".into();
+    s.session.remote_host = Some(host);
     let rt = runtime_with(s, DESKTOP);
-    let said = "Your computer has an older Troupe. Update it to use apps here.";
+    let said = "Studio PC has an older Troupe. Update it to use apps here.";
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
+    assert!(present(&rt, "crew-how-to-update") && present(&rt, "crew-source-again"));
     let mut s = rt.state;
     draft(&mut s).set_from_app(false);
     s.submit_routine(Then::Close);

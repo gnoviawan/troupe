@@ -14,12 +14,13 @@ use ui::overlay::{FieldMenu, Menu, MenuItem};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant, Textarea};
 
-use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, UNSUPPORTED, WATCHES, edit};
+use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, WATCHES, edit};
 use super::app_source_words::looks_for;
 use super::form_rows::{
     FADE, choices_for, error, note, part, picker as value_picker, pressed, ringed, small_button, under,
 };
 use super::local_time;
+use super::member_view::{older_ways, older_words};
 use crate::State;
 
 const APP: &str = "crew-source-app";
@@ -176,8 +177,8 @@ impl Draw<'_> {
     /// Why the app can't be used, or why there is none to pick.
     fn app_note(&self) -> Option<El> {
         let (host, picker, name) = (self.host, self.picker, self.name);
-        let again = || {
-            self.button("crew-source-again", "Try again", move |s: &mut State| {
+        let again = |label: &str| {
+            self.button("crew-source-again", label, move |s: &mut State| {
                 if let Some(picker) = (host.get)(s) {
                     picker.ask_again();
                 }
@@ -195,8 +196,12 @@ impl Draw<'_> {
             return Some(self.helped(if watches { WATCHES } else { why }, None));
         }
         match &picker.checks {
-            Checks::Unsupported => return Some(self.helped(UNSUPPORTED, None)),
-            Checks::Failed(why) => return Some(self.helped(why, Some(again()))),
+            // Two buttons have no room beside the words.
+            Checks::Unsupported => {
+                let words = note(self.t, &older_words(self.s, "use apps here"), self.touch).role("status");
+                return Some(under(col().w_full().gap(8.0).child(words).child(older_ways(self.t, again("Check again"), self.touch))));
+            }
+            Checks::Failed(why) => return Some(self.helped(why, Some(again("Try again")))),
             Checks::Ready => {}
             Checks::Unread | Checks::Wanted | Checks::Asking(_) if self.live() => return None,
             Checks::Unread | Checks::Wanted | Checks::Asking(_) => {
@@ -226,7 +231,7 @@ impl Draw<'_> {
                 });
                 Some(self.helped(&format!("{called} needs you to sign in."), Some(sign_in)))
             }
-            AppStatus::Unavailable => Some(self.helped(&format!("{called} didn't answer."), Some(again()))),
+            AppStatus::Unavailable => Some(self.helped(&format!("{called} didn't answer."), Some(again("Try again")))),
             AppStatus::Ready if app.tools.is_empty() => {
                 Some(self.helped(&format!("This app has nothing that {name} can look at without changing it."), None))
             }
