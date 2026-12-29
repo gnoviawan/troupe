@@ -54,9 +54,28 @@ const TURN: &str = "routine-";
 /// Starts the id of the turn in which a person asked for a routine.
 const ASK_TURN: &str = "routine-ask-";
 
+/// The id of the turn of `run` in a member's own chat. In a group the turn has
+/// another one, and this is what the news of its end are known by: the app makes
+/// the same of the run it reads.
+pub(super) fn turn_of_run(run: &str) -> String {
+    format!("{TURN}{run}")
+}
+
+/// The run whose [`turn_of_run`] `turn` is. A person's sentence about a routine
+/// is none.
+pub(super) fn run_of(turn: &str) -> Option<&str> {
+    let run = turn.strip_prefix(TURN)?;
+    (!turn.starts_with(ASK_TURN)).then_some(run)
+}
+
 /// Whether `turn` is a run of a routine, and not a person's sentence about one.
 pub(super) fn is_routine_turn(turn: &str) -> bool {
-    turn.starts_with(TURN) && !turn.starts_with(ASK_TURN)
+    run_of(turn).is_some()
+}
+
+/// The line over what the routine `name` brought.
+pub(super) fn routine_title(name: &str) -> String {
+    format!("{MARKER}{name}")
 }
 
 /// The first line of [`routine_text`] when `asked` is one: "Routine · Prices".
@@ -145,7 +164,7 @@ impl HostMemberChats {
     ) -> Result<RoutineTurn, RoutinePostError> {
         let store = super::installed().ok_or(RoutinePostError::Unavailable("crew_unavailable"))?;
         let text = routine_text(&post.routine_name, &post.text);
-        let turn_id = format!("{TURN}{}", post.run_id);
+        let turn_id = turn_of_run(post.run_id.as_str());
         let turn = Turn {
             content: text.clone(),
             pictures: Vec::new(),

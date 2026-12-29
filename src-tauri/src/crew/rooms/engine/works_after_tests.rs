@@ -12,6 +12,8 @@ use crate::crew::rooms::works::tests::{part, seen};
 use crate::web::push::events::{register, Event, Kind, Listener};
 use crate::web::push::test_phone;
 
+#[path = "runs_told_tests.rs"]
+mod runs_told_tests;
 #[path = "works_limit_tests.rs"]
 mod works_limit_tests;
 

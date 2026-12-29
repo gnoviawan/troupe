@@ -743,6 +743,7 @@ impl RoomsEngine {
             watch::send_entries(&self.relay, &self.store, group, &ids);
         }
         self.groups_changed();
+        self.tell_runs(turns);
     }
 
     /// The list of groups shows something new. While the queue is closed no

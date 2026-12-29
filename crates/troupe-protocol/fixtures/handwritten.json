@@ -5266,7 +5266,14 @@
             },
             "unread": true,
             "readRev": 1,
-            "saidRev": 5
+            "saidRev": 5,
+            "routineEnded": {
+              "runId": "run-7",
+              "id": "plan",
+              "name": "Plan for the week",
+              "at": 1766102460000,
+              "how": "done"
+            }
           },
           {
             "groupId": "support",

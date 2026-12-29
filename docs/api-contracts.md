@@ -1603,6 +1603,23 @@ a message a person typed there without a mention.
   posted. Saved by a person, it is what that person wrote for this group alone.
 - **A host that stops** in the middle ends the run, and its next start the turn, with
   `host_stopped`. Neither is tried again by itself.
+- **Told once.** When a run's turn is done or failed, the host sends one push, titled
+  with the group's name: "Plan for the week: " and how the answer begins, or without
+  the contents "Nina answered.". Its `eventId` is `routine-<runId>`, so a client that
+  shows a notice of its own makes the same id of `routineEnded` in the `groups` scope of
+  the `crew` watch. There is none for a group that keeps to itself, for a run that was
+  stopped, that no member began or that ended with the host, or for a turn that a
+  person tried again. The messenger on the phone tells it as it tells any routine.
+- **A member may suggest one** with `for_group: true` in `crew_routine_propose`. In a
+  group's chat it is for that group, which the host reads from the chat. In the
+  member's own chat it is for the group that a person picked with `forGroup` in the
+  last `crew_routine_ask`, until the host restarts. Anywhere else it is refused with
+  `no_group`, and with `app_items` as `invalid_input`. No other group can be named. The
+  member who suggests it is its `answers`, unless that member leads the group.
+- **`forGroup`** of `crew_routine_ask` is the id of a group. It has to be there
+  (`not_found`), `memberId` has to be in it, and it must not keep to itself, because the
+  sentence stands in the member's own chat (both `VALIDATION_ERROR`). For a group that
+  keeps to itself, send `crew_routine_save`.
 - **Deleting the group** deletes its routines and cancels their runs. One a crash left is
   deleted at the next start, when `crew.json` was read whole, and then also before a
   new group of the same id is made. Runs that ended stay listed until they are pruned.
@@ -2474,7 +2491,11 @@ replacement delta:
     {
       "groupId": "launch", "running": 1, "lastAt": 1766102400000,
       "last": { "memberId": null, "line": "Draft the launch post, please." },
-      "unread": false, "readRev": 6, "saidRev": 5
+      "unread": false, "readRev": 6, "saidRev": 5,
+      "routineEnded": {
+        "runId": "run-7", "id": "plan", "name": "Plan for the week", "at": 1766102300000,
+        "how": "done"
+      }
     }
   ],
   "handoffsRev": 0,
@@ -2488,10 +2509,12 @@ replacement delta:
 read `crew_handoffs` again then. A burst of changes is one delta, at most one every 500 ms.
 
 `running` counts the turns that run. `last` is the newest message or reply, one line of at
-most 160 characters, with `memberId: null` for a person. A group with no messages has no
+most 160 characters, with `memberId: null` for a person and for a routine. A group with no messages has no
 `last` and `lastAt: 0`. `unread`, `readRev` and `saidRev` are how far the group was read, see
 [Reading a group](#reading-a-group). An older host leaves them out, and so does one that could
-not read its mark: say nothing about a group then.
+not read its mark: say nothing about a group then. `routineEnded` is the run of a routine of
+the group that ended last, with `how` one of `done`, `failed` and `stopped`. A group that keeps
+to itself has none, and one in which no run ended yet has none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
 `{groupId, entries, hasMore, canTakeBack, takesFiles, live}`. A delta is `{groupId, entries}` with only new and

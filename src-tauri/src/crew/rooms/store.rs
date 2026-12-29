@@ -39,7 +39,9 @@ mod outside;
 mod ran_on;
 use ran_on::json;
 mod read_mark;
+mod runs;
 pub use read_mark::ReadMark;
+pub use runs::command_of_run;
 mod take_back;
 pub use take_back::TakeBack;
 mod unseen;
@@ -274,6 +276,7 @@ CREATE TABLE unseen_by (
     // answers it. A column and no new word, as above.
     r#"
 ALTER TABLE entry ADD COLUMN routine_json TEXT;
+CREATE INDEX idx_entry_routine ON entry(group_id, finished_at) WHERE routine_json IS NOT NULL;
 "#,
 ];
 

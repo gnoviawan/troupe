@@ -26,6 +26,7 @@ use super::text::Answer;
 use super::{installed, now, words, MessageRef};
 use crate::crew::from_phone::is_from_phone;
 use crate::crew::made::TurnsOf;
+use crate::crew::rooms::model::chat_turn_id;
 use crate::crew::rooms::works::Work;
 use crate::crew::rooms::{self, began_on_phone, chat_turn_of, Limit, RoomsEngine};
 use crate::crew::routine_chat::is_routine_turn;
@@ -100,6 +101,11 @@ fn hears(messenger: &Messenger, event: &Event) -> store::Result<()> {
         store.none_sent_of(&format!("{NEWS}:{}:", job.id))?;
         let (id, rev) = (job.id, job.rev);
         (Happening::Job { id, rev }, is_from_there)
+    } else if let Some(run) = rooms.run_told(&event.id) {
+        // In a group the chat has another id for it, and nothing goes on with it.
+        let turn = chat_turn_id(&run.id);
+        let root = turn.clone();
+        (Happening::Routine { turn, root }, false)
     } else if event.kind == Kind::TurnFinished {
         let turn = event.id.clone();
         let root = if is_routine_turn(&turn) {
@@ -341,8 +347,12 @@ async fn routine(
         return Err(Why::Newer);
     }
     let who = &whom.name;
+    let limit = || match whom.group {
+        Some(_) => rooms.limit_of(&happened.chat),
+        None => rooms.own_limit(whom.id),
+    };
     let end = match (&ran.text, ran.has_failed) {
-        (_, true) => Some(match rooms.own_limit(whom.id) {
+        (_, true) => Some(match limit() {
             Limit::Until(until) => words::can_go_on(who, until, at),
             Limit::Reached => words::reached_limit(who),
             Limit::No => words::did_not_work(who),

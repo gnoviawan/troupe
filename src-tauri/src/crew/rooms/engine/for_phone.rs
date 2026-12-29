@@ -223,7 +223,8 @@ impl RoomsEngine {
         chat.map_or(Limit::No, |chat| self.limit_of(chat))
     }
 
-    fn limit_of(&self, chat: &str) -> Limit {
+    /// Whether `chat` waits for the limit of its AI.
+    pub(crate) fn limit_of(&self, chat: &str) -> Limit {
         match self.sink.resumes_at(chat) {
             Some(at) => Limit::Until(at),
             None if self.sink.is_limited(chat) => Limit::Reached,

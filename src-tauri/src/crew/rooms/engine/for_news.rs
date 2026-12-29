@@ -2,12 +2,14 @@
 //! work that the person did not ask for there: how a job stands, what a routine
 //! brought, and whether they have read it in Troupe since.
 
+use super::routine::is_of_a_run;
 use super::RoomsEngine;
 use crate::acp::host_mcp::chat_reader::{talks, turn_records};
 use crate::acp::session_persistence::PersistedEventRecord;
 use crate::crew::messenger::store::ReadUpTo;
+use crate::crew::rooms::model::{Turn, TurnState};
 use crate::crew::rooms::works::Work;
-use crate::crew::routine_chat::{is_routine_turn, routine_line};
+use crate::crew::routine_chat::{is_routine_turn, routine_line, routine_title};
 
 /// What a turn of a routine brought.
 pub(crate) struct RoutineSaid {
@@ -85,13 +87,18 @@ impl RoomsEngine {
     }
 
     /// What `turn` of `chat` brought, which goes on with the turn `root` that a
-    /// routine began. `None` when the chat has no such turn or cannot be read.
+    /// routine began. `None` when the chat has no such turn or cannot be read. Of a
+    /// routine in a group the queue knows it.
     pub(crate) async fn routine_said(
         &self,
         chat: &str,
         turn: &str,
         root: &str,
     ) -> Option<RoutineSaid> {
+        let row = self.turn_of(chat, turn).ok().flatten();
+        if let Some(row) = row.filter(is_of_a_run) {
+            return self.said_in_group(row);
+        }
         let history = self.acp.persistence()?;
         let all = talks(&history, chat).await.ok()?;
         let find = |id: &str| {
@@ -111,6 +118,18 @@ impl RoomsEngine {
             title: title.map(str::to_string),
             text: all[at].said.clone(),
             has_failed: has_failed(&records),
+            has_newer,
+        })
+    }
+}
+
+impl RoomsEngine {
+    fn said_in_group(&self, turn: Turn) -> Option<RoutineSaid> {
+        let has_newer = self.store.ran_since(&turn).ok()?;
+        Some(RoutineSaid {
+            title: turn.routine.map(|by| routine_title(&by.name)),
+            has_failed: turn.state == TurnState::Failed,
+            text: turn.text.filter(|text| !text.trim().is_empty()),
             has_newer,
         })
     }
