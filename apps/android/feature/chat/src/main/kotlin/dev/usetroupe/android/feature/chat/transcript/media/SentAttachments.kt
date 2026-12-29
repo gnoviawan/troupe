@@ -34,9 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -210,7 +208,7 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
     ) {
         when {
             bitmap != null -> Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            away && lone -> MediaFailedChip(attachment.name, MediaFailure.Away, Modifier.clearAndSetSemantics {}.padding(8.dp), tight = LocalDensity.current.fontScale > 1.3f)
+            away && lone -> MediaFailedWords(attachment.name, MediaFailure.Away)
             !video -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(20.dp))
         }
         if (video) PlayDisc()

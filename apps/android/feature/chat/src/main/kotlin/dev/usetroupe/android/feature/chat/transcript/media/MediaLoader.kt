@@ -95,6 +95,8 @@ class Retries(private val works: Boolean) {
 
     /** [retryPause] after one more try that ended with [why]. */
     fun pause(why: MediaFailure): Long? {
+        // The computer was not asked, so it is no try.
+        if (why == MediaFailure.Away) return retryPause(why, count, works)
         locked = if (why == MediaFailure.Locked) locked + 1 else 0
         return if (locked >= LOCKED_TRIES) null else retryPause(why, count++, works)
     }

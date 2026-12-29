@@ -121,11 +121,13 @@ class ReplyMediaLoader(
         return shown(url, maxPx) ?: addressed(url, maxPx) {}
     }
 
-    /** [file] as the computer has it, or as the phone kept it while that is not there. */
+    /** [file] as the computer has it, or as the phone kept it while that is not there or the file is being written. */
     private suspend fun bytesOf(file: ComputerFile, onRead: (Long, Long) -> Unit = { _, _ -> }): ComputerFiles.Answer {
         val link = reach(file.hostId)
         if (link.first() != Reach.Here) files.stored(file)?.let { return it }
-        return if (link.first { it != Reach.Quiet } == Reach.Here) files.get(file, onRead = onRead) else ComputerFiles.Answer.Missing(MediaFailure.Away)
+        if (link.first { it != Reach.Quiet } != Reach.Here) return ComputerFiles.Answer.Missing(MediaFailure.Away)
+        val answer = files.get(file, onRead = onRead)
+        return if (answer == ComputerFiles.Answer.Missing(MediaFailure.Locked)) files.stored(file) ?: answer else answer
     }
 
     override fun follow(url: String, maxPx: Int, works: Boolean): Flow<MediaImageState> {
@@ -187,6 +189,13 @@ class ReplyMediaLoader(
                         continue
                     }
                     MediaFailure.Broken
+                }
+            }
+            // What it was shows while it is written again.
+            if (drawn == null && why == MediaFailure.Locked) {
+                files.stored(file)?.let { decoded(url, maxPx, it) }?.let {
+                    drawn = it
+                    send(MediaImageState.Ready(it))
                 }
             }
             // A picture that was here stays, also when the agent has tidied its file away.

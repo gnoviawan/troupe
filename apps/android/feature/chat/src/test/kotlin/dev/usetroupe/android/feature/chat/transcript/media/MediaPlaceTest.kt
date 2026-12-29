@@ -124,4 +124,11 @@ class MediaPlaceTest {
         val answers = listOf(MediaFailure.Locked, MediaFailure.Locked, MediaFailure.NotFound, MediaFailure.Locked, MediaFailure.Locked, MediaFailure.Locked)
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L, null), answers.map(retries::pause))
     }
+
+    @Test
+    fun `a look while the computer is away is no try`() {
+        val retries = Retries(works = false)
+        repeat(20) { assertEquals(1_000L, retries.pause(MediaFailure.Away)) }
+        assertEquals(listOf(1_000L, 3_000L), List(2) { retries.pause(MediaFailure.NotFound) })
+    }
 }

@@ -259,6 +259,20 @@ class ReplyMediaLoaderTest {
     }
 
     @Test
+    fun `the copy on the phone shows while the file is written again`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        untilShown(works = false)
+        host.locked = sales.path
+        val next = linked(MutableStateFlow(Reach.Here))
+        assertEquals(40, next.image(sales.address, 512)?.width)
+        val states = next.follow(sales.address, 1024, works = false).onEach {
+            host.files[sales.path] = png(80, 20)
+            host.locked = null
+        }.toList()
+        assertEquals(listOf(40 to 20, 80 to 20), states.map(::size))
+    }
+
+    @Test
     fun `a picture of a computer that was removed is forgotten`() = runTest {
         host.files[sales.path] = png(40, 40)
         untilShown(works = false)
