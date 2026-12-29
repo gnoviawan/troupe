@@ -57,9 +57,10 @@ impl MadePictures {
         asked
     }
 
-    /// Keeps the first page of each PDF that is open, and lets go of the PDF. True when there is one
-    /// more to show.
-    fn land(&mut self) -> bool {
+    /// Keeps the first page of each PDF that is open, and lets go of the PDF. Whether there is one more
+    /// to show, and when to come again where pages take turns.
+    fn land(&mut self, now: f64) -> (bool, Option<f64>) {
+        let next = self.pdfs.take_turn(now);
         self.pdfs.pump();
         for effect in std::mem::take(&mut self.pdfs.effects) {
             if let Effect::Log { message, .. } = effect {
@@ -88,7 +89,7 @@ impl MadePictures {
             self.pdfs.close(&key);
             self.pages.insert(key, page);
         }
-        landed
+        (landed, next)
     }
 }
 
@@ -134,7 +135,7 @@ impl State {
             pictures.pdfs.images = Some(ImageCache::new(waker.clone()));
             pictures.pdfs.waker = Some(waker);
         }
-        let landed = pictures.land();
+        let (landed, turn) = pictures.land(now);
         pictures.reading.retain(|key| store.is_reading(key) || !store.has_failed(key) && store.kept(key).is_none());
         let light = cfg!(target_arch = "wasm32") || pictures.phone.get();
         if pictures.fresh.replace(false) && light {
@@ -142,10 +143,10 @@ impl State {
         }
         let wanted = pictures.wanted.get_mut();
         if wanted.is_empty() {
-            return (landed, None);
+            return (landed, turn);
         }
         if now < pictures.still {
-            return (landed, Some(pictures.still));
+            return (landed, Some(turn.map_or(pictures.still, |turn| turn.min(pictures.still))));
         }
         let busy = pictures.reading.len() + pictures.pdfs.files.len();
         let most = if light { 1 } else { AT_ONCE };
@@ -163,11 +164,11 @@ impl State {
             }
         }
         // The chats' store sends for what it was asked in the next look.
-        (landed, asked.then_some(now))
+        (landed, if asked { Some(now) } else { turn })
     }
 
     /// The first page of a PDF that is here, for a scene.
-    pub(super) fn show_made_page(&mut self, id: &str, page: Image) {
+    pub(in crate::crew) fn show_made_page(&mut self, id: &str, page: Image) {
         let Some(key) = self.crew_ui.made.list.get(id).map(|file| made::source(file, None).key()) else { return };
         self.crew_ui.made.pictures.pages.insert(key, Some(page));
     }

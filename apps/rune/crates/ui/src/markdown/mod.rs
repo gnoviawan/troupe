@@ -182,6 +182,9 @@ pub struct Hooks<S> {
     pub speaker: Option<Speaker<S>>,
     /// What stands under each answer once its turn left something. A member's chat sets it.
     pub noted: Option<Noted<S>>,
+    /// What stands under the last answer is not known yet, so its actions wait and come in one frame
+    /// with that.
+    pub end_open: bool,
     /// A press beside Copy of the last answer; a phone has it in the message's sheet. The chat a
     /// member has with the person sets it.
     pub taught: Option<Taught<S>>,
@@ -278,6 +281,7 @@ impl<S> Clone for Hooks<S> {
             hired: self.hired.clone(),
             speaker: self.speaker.clone(),
             noted: self.noted.clone(),
+            end_open: self.end_open,
             taught: self.taught.clone(),
             worker: self.worker.clone(),
             folds: self.folds.clone(),
@@ -313,6 +317,7 @@ impl<S> Default for Hooks<S> {
             hired: None,
             speaker: None,
             noted: None,
+            end_open: false,
             taught: None,
             worker: None,
             folds: None,

@@ -265,7 +265,7 @@ impl State {
     }
 
     /// The files of a list, for a scene.
-    pub(super) fn show_made_list(&mut self, id: &str, items: &Value) {
+    pub(in crate::crew) fn show_made_list(&mut self, id: &str, items: &Value) {
         let Some(file) = self.crew_ui.made.list.get(id).cloned() else { return };
         let items = serde_json::from_value(items.clone()).expect("scene files");
         self.crew_ui.made.handing.list = Some(Listed { held: Held { file, item: None, group: None }, files: Files::Here(items) });

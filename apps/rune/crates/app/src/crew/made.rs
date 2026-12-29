@@ -186,7 +186,7 @@ pub(super) fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_
     if rows.is_empty() {
         return None;
     }
-    let from = view::Under { s, look, chat, spot };
+    let from = view::Under::answer(s, look, chat, spot);
     let key = format!("crew-made-{chat}-{turn}");
     let (first, rest) = made::first(&rows);
     let open = s.session.chat.reader.is_tool_open(&key);

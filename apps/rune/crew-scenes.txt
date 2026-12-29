@@ -340,6 +340,19 @@ crew-initiative-unasked
 crew-let-go
 crew-let-go-since
 crew-looking-around
+crew-made-changed 1440x900 390x844 320x640
+crew-made-code
+crew-made-folder 1440x900 390x844 320x640
+crew-made-gone 1440x900 390x844 320x640
+crew-made-group-detailed
+crew-made-group-simple 1440x900 390x844 320x640
+crew-made-job
+crew-made-list
+crew-made-one 1440x900 390x844 320x640
+crew-made-one-indonesian 1440x900 390x844 320x640
+crew-made-one-light
+crew-made-picture-coming
+crew-made-three 1440x900 390x844 320x640
 crew-member-app-sign-in
 crew-member-app-signing-in
 crew-member-arrived
