@@ -32,8 +32,7 @@ impl OrchestratorEngine {
         if let Some(graph) = self.task_graphs.lock().get_mut(root) {
             graph.cancel_unstarted_for(is_its, now_millis());
         }
-        self.wake
-            .drop_notices(root, |notice| is_its(notice.work()));
+        self.wake.drop_notices(root, |notice| is_its(notice.work()));
         // One whose report just goes out would keep it when the chat refuses.
         for run in &runs {
             self.wake.acknowledge(root, run);

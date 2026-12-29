@@ -442,9 +442,10 @@ impl RoomsEngine {
         };
         let (acp, chat) = (self.acp.clone(), SessionId(work.chat_id.clone()));
         runtime.spawn(async move {
-            if let Some(agent) = live_owner(&acp, &chat).await {
-                acp.stop_subagents_in(&agent, chat.0, turns);
-            }
+            let Some(agent) = live_owner(&acp, &chat).await else {
+                return;
+            };
+            acp.stop_subagents_in(&agent, chat.0, turns);
         });
     }
 
