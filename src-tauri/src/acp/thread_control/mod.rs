@@ -630,7 +630,10 @@ impl ThreadControl {
                 .relay
                 .rendezvous()
                 .ok_or(ThreadControlError::Unavailable)?;
-            if PermissionRendezvous::is_host_ticket(&request_id) {
+            // Another program knows the title of a request, not what its card shows.
+            let is_blind = crate::crew::installed()
+                .is_some_and(|crew| crew.requests.is_blind_yes(&request_id, &option_id));
+            if is_blind || PermissionRendezvous::is_host_ticket(&request_id) {
                 return Err(ThreadControlError::AnswerInTroupe(request_id));
             }
             match rendezvous
