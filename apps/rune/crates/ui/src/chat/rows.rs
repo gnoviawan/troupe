@@ -476,7 +476,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
             .key(format!("activity-body-{key}"))
             .w_full()
             .min_w(0.0)
-            .pl(16.0)
+            .pl(if words_at_edge(ctx) { 0.0 } else { STEP_INSET })
             .pb(4.0)
             .gap(if ctx.phone { 0.0 } else { 4.0 })
             .transition(turn::fold_body(still))
@@ -567,6 +567,15 @@ pub(super) fn hidden_steps(count: usize, limit: usize) -> usize {
     count.saturating_sub(limit)
 }
 
+/// How far what a turn did stands in from its line.
+const STEP_INSET: f32 = 16.0;
+
+/// A crew member's chat has one edge for all its words, so an answer stays where it is when the turn
+/// ends and it leaves the turn's body. Elsewhere all that a running turn says is a step of it.
+fn words_at_edge<S>(ctx: &Ctx<S>) -> bool {
+    ctx.hooks.worker.is_some()
+}
+
 /// The turn's steps (`TurnSteps`), in `layout`'s order: the newest `step_limit` of them under
 /// "Show N earlier steps". Thoughts and subagent groups that arrived live rise in
 /// (`RowReveal`); the rest mount in place.
@@ -574,8 +583,10 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity, units: Vec<Sl
     let last = a.items.last();
     let hidden = hidden_steps(units.len(), (ctx.lenses.reader)(s).step_limit(key));
     let mut out = Vec::with_capacity(units.len() - hidden + 1);
+    let at_edge = words_at_edge(ctx);
+    let inset = |body: El| if at_edge { col().w_full().min_w(0.0).pl(STEP_INSET).child(body) } else { body };
     if hidden > 0 {
-        out.push(show_earlier(ctx, key, hidden));
+        out.push(inset(show_earlier(ctx, key, hidden)));
     }
     let reader = (ctx.lenses.reader)(s);
     for slot in units.into_iter().skip(hidden) {
@@ -583,17 +594,17 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity, units: Vec<Sl
         out.push(match slot {
             Slot::Run(items) => {
                 let live = a.active && items.last().copied() == last;
-                match items.as_slice() {
+                inset(match items.as_slice() {
                     [Item::Thoughts(run)] => {
                         let id = ctx.messages(s).get(run[0]).map_or_else(String::new, |m| m.id.clone());
                         reveal(&id, work_run(ctx, s, &items, live))
                     }
                     _ => work_run(ctx, s, &items, live),
-                }
+                })
             }
             Slot::Group(calls) => {
                 let id = ctx.tools(s).get(calls[0]).map_or("", |t| tool_id(t));
-                reveal(id, super::past_agents::group(ctx, s, id, &calls, a.parent_turn))
+                inset(reveal(id, super::past_agents::group(ctx, s, id, &calls, a.parent_turn)))
             }
             // The phone's lines stand apart by their own height; narration has none to spare.
             Slot::Step(item) if ctx.phone => step(ctx, s, item, a.active, false).py(2.0),
