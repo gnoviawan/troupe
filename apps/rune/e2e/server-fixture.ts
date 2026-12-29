@@ -11,7 +11,8 @@
  *
  * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8288), E2E_OUT (required),
  * E2E_FIRST_RUN=1 leaves onboarding undone and seeds no project and no
- * sub-agent profile, so the app opens on its first run.
+ * sub-agent profile, so the app opens on its first run. E2E_SECOND_AGENT=1
+ * registers the same fake a second time, as another AI to change to.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -29,6 +30,7 @@ const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
 const PORT = Number(process.env.E2E_PORT ?? 8288)
 const OUT = resolve(required('E2E_OUT'))
 const FIRST_RUN = process.env.E2E_FIRST_RUN === '1'
+const SECOND_AGENT = process.env.E2E_SECOND_AGENT === '1'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
 
 export const SEED = {
@@ -47,6 +49,8 @@ export const SEED = {
     } as Record<string, string>,
     allowTerminal: false
   },
+  /** The other AI of E2E_SECOND_AGENT=1. */
+  second: { configId: 'fake-second', name: 'Fake Second' },
   // Code opens a chat as a tab only in a project.
   project: { id: 'e2e-shop', name: 'shop-site', color: 'blue' },
   /** A sub-agent profile with a mode that a hire must not copy. */
@@ -172,15 +176,20 @@ class Fixture {
     try {
       const key = 'shared/lww/acp/agents'
       const current = await ws.request<{ revision?: number }>('store_read', { key })
+      const agents = [SEED.agent, ...(SECOND_AGENT ? [{ ...SEED.agent, ...SEED.second }] : [])]
       await ws.request('store_write', {
         key,
         value: {
           _version: 1,
-          data: [{ id: SEED.agent.configId, templateId: SEED.agent.configId, ...SEED.agent }]
+          data: agents.map((agent) => ({
+            id: agent.configId,
+            templateId: agent.configId,
+            ...agent
+          }))
         },
         baseRevision: current.revision ?? 0
       })
-      console.log(`[fixture] registered ${SEED.agent.configId}`)
+      console.log(`[fixture] registered ${agents.map((agent) => agent.configId).join(', ')}`)
     } finally {
       ws.close()
     }
