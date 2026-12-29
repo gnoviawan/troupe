@@ -21,6 +21,7 @@ import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
 import dev.usetroupe.android.core.data.session.DataStoreConnectionSettings
 import dev.usetroupe.android.core.data.session.DataStoreDictationSettings
 import dev.usetroupe.android.core.data.session.DataStoreLaunchPicksStore
+import dev.usetroupe.android.core.data.session.DataStoreModelUsesStore
 import dev.usetroupe.android.core.data.session.HostConnectionFactory
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
@@ -55,6 +56,7 @@ import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.replyMediaLoader
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -105,6 +107,7 @@ class AppContainer(context: Context) : AppGraph {
     override val settings = runBlocking(Dispatchers.IO) { DataStoreConnectionSettings.create(app) }
     override val dictation = runBlocking(Dispatchers.IO) { DataStoreDictationSettings.create(app) }
     override val launchPicks = runBlocking(Dispatchers.IO) { DataStoreLaunchPicksStore.create(app) }
+    override val modelUses = runBlocking(Dispatchers.IO) { DataStoreModelUsesStore.create(app) }
 
     private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
     val enrollments = PendingEnrollments()
@@ -159,6 +162,8 @@ class AppContainer(context: Context) : AppGraph {
         scope = appScope,
     )
 
+    override val media = replyMediaLoader(sessions)
+
     override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope, drop = manager::drop).also { it.follow(sessions.workspace) }
 
     override val hosts = HostsController(
@@ -193,6 +198,8 @@ class AppContainer(context: Context) : AppGraph {
                 snapshots.keepOnly(it)
                 projectIcons.keepOnly(it)
                 launchPicks.keepOnly(it)
+                modelUses.keepOnly(it)
+                media.keepOnly(it)
             }
         }
         appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }

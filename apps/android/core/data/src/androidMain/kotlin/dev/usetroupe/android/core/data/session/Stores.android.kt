@@ -34,3 +34,7 @@ suspend fun DataStorePushSettings.Companion.create(context: Context): DataStoreP
 /** [LaunchPicksStore] in `files/datastore/settings.preferences_pb`. */
 suspend fun DataStoreLaunchPicksStore.Companion.create(context: Context): DataStoreLaunchPicksStore =
     load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
+
+/** [ModelUsesStore] in `files/datastore/settings.preferences_pb`. */
+suspend fun DataStoreModelUsesStore.Companion.create(context: Context): DataStoreModelUsesStore =
+    load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))

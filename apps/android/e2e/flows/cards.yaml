@@ -25,7 +25,7 @@ appId: ${APP_ID}
 - tapOn: "Cards in replies.*"
 - waitForAnimationToEnd
 - takeScreenshot: cards-setting
-- assertNotVisible: "The computer did not save this.*"
+- assertNotVisible: "Not saved on the computer.*"
 
 - tapOn: "Back"
 - startRecording: R9-cards

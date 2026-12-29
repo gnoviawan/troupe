@@ -99,7 +99,8 @@ class SettingsViewModel(
                 val link = links[shown.id] as? LinkState.Connected
                 val phone = devices[shown.id]?.firstOrNull { it.id.value == link?.deviceId }
                 shown.copy(
-                    watch = if (link?.write == false) SettingsMapping.watchOnly(changes[shown.id], shown.name) else null,
+                    // A drop does not take the card away, which would move every row twice.
+                    watch = if (links[shown.id]?.mayWrite == false) SettingsMapping.watchOnly(changes[shown.id], shown.name) else null,
                     mayApprove = phone?.mayApprove != false,
                 )
             }

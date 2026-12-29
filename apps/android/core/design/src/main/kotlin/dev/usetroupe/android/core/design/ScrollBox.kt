@@ -16,15 +16,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 
 /**
  * The one part of a card that scrolls. It is as tall as its content, up to [maxHeight], and the bottom
@@ -81,21 +84,34 @@ fun CommandBox(
 val SoftEdge = 34.dp
 
 /** Fades the last 34dp, less and less as the end comes near, so the edge follows the finger. */
-fun Modifier.softEnd(state: ScrollState): Modifier =
-    graphicsLayer { compositingStrategy = if (state.value < state.maxValue) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
-        .drawWithContent {
-            drawContent()
-            val left = (state.maxValue - state.value).toFloat()
-            if (left <= 0f) return@drawWithContent
-            val edge = SoftEdge.toPx().coerceAtMost(size.height / 2f)
-            val top = size.height - edge
-            drawRect(
-                brush = Brush.verticalGradient(
-                    listOf(Color.Black, Color.Black.copy(alpha = 1f - (left / edge).coerceAtMost(1f))),
-                    startY = top,
-                    endY = size.height,
-                ),
-                topLeft = Offset(0f, top),
-                blendMode = BlendMode.DstIn,
-            )
-        }
+fun Modifier.softEnd(state: ScrollState): Modifier = soft(state, start = false)
+
+/** [softEnd], and the same at the top for what went out of it, under something that stands still. */
+fun Modifier.softEdges(state: ScrollState): Modifier = soft(state, start = true)
+
+private fun Modifier.soft(state: ScrollState, start: Boolean): Modifier =
+    graphicsLayer {
+        val cut = state.value < state.maxValue || (start && state.value > 0)
+        compositingStrategy = if (cut) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }.drawWithContent {
+        drawContent()
+        val edge = SoftEdge.toPx().coerceAtMost(size.height / 2f)
+        if (start) fade(state.value.toFloat(), from = edge, to = 0f)
+        fade((state.maxValue - state.value).toFloat(), from = size.height - edge, to = size.height)
+    }
+
+/** Takes what is drawn away towards [to]; all of it there once [hidden] is as long as the edge. */
+private fun DrawScope.fade(hidden: Float, from: Float, to: Float) {
+    val edge = abs(to - from)
+    if (hidden <= 0f || edge <= 0f) return
+    drawRect(
+        brush = Brush.verticalGradient(
+            listOf(Color.Black, Color.Black.copy(alpha = 1f - (hidden / edge).coerceAtMost(1f))),
+            startY = from,
+            endY = to,
+        ),
+        topLeft = Offset(0f, minOf(from, to)),
+        size = Size(size.width, edge),
+        blendMode = BlendMode.DstIn,
+    )
+}

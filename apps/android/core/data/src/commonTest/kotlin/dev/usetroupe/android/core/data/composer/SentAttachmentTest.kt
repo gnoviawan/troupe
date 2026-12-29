@@ -55,13 +55,20 @@ class SentAttachmentTest {
         assertEquals(
             listOf(
                 SentAttachment.File("q3 report.pdf", "application/pdf"),
-                SentAttachment.File("shot.png", "image/png"),
                 SentAttachment.File("talk.mp3", null),
             ),
             sentAttachments(
-                listOf(link("file:///w/q3%20report.pdf", "", "application/pdf"), link("file:///w/shot.png", "shot.png"), link("https://example.test/talk.mp3", "talk.mp3")),
+                listOf(link("file:///w/q3%20report.pdf", "", "application/pdf"), link("https://example.test/talk.mp3", "talk.mp3")),
             ),
         )
+    }
+
+    @Test
+    fun `a picture or video on the computer keeps its address`() {
+        val (shot, clip) = sentAttachments(listOf(link("file:///w/my%20shot.png", "shot.png"), link("file:///w/run.mp4", "")))
+        assertEquals(SentAttachment.Image("shot.png", SentMedia.url("file:///w/my%20shot.png")), shot)
+        assertEquals("file:///w/run.mp4", (clip as SentAttachment.Video).media.address)
+        assertEquals(null, SentMedia.bytes("image/png", "aGk=").address)
     }
 
     @Test

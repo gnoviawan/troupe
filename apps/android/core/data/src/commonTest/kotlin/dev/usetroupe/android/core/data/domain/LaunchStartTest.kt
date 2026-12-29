@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** What a new chat sends for its folder and mode, and how the phone learns what an agent offers before its first chat. */
@@ -185,7 +186,7 @@ class LaunchStartTest : PlatformTest() {
     fun `the session an agent was asked with goes even when nobody waits any more`() = runTest(UnconfinedTestDispatcher()) {
         val link = host()
         link.hold(WsRequestType.StoreWrite)
-        val asked = backgroundScope.launch { domain(link, backgroundScope).actions.askControls(project, entry) }
+        val asked = backgroundScope.launch { domain(link, backgroundScope).asker.ask(project, entry, modelId = null) }
         asked.cancel()
         runCurrent()
         assertEquals(AgentSessionPayload(agent, SessionId("s1")), link.callsOf(WsRequestType.DisposeEphemeralSession).single().payload)
@@ -207,7 +208,7 @@ class LaunchStartTest : PlatformTest() {
         val link = host()
         val domain = domain(link, backgroundScope)
 
-        val offered = assertIs<AskResult.Offered>(domain.actions.askControls(project, entry)).controls
+        val offered = assertIs<AskResult.Offered>(domain.asker.ask(project, entry, modelId = null)).controls
 
         assertEquals(listOf("opus" to "Opus 5.6"), offered.modelChoices)
         assertEquals(
@@ -215,15 +216,16 @@ class LaunchStartTest : PlatformTest() {
             link.created(),
         )
         assertEquals(AgentSessionPayload(agent, SessionId("s1")), link.callsOf(WsRequestType.DisposeEphemeralSession).single().payload)
-        assertEquals("opus", domain.catalogs.catalogs.value["fake"]?.currentModelId)
+        assertEquals("opus", domain.catalogs.catalogs.value["fake"]?.controls?.currentModelId)
     }
 
     @Test
     fun `a chat that starts while the agent is asked shares its agent`() = runTest(UnconfinedTestDispatcher()) {
         val link = host()
         val spawned = link.hold(WsRequestType.SpawnAgent)
-        val actions = domain(link, backgroundScope).actions
-        val asked = async { actions.askControls(project, entry) }
+        val domain = domain(link, backgroundScope)
+        val actions = domain.actions
+        val asked = async { domain.asker.ask(project, entry, modelId = null) }
         val chat = async { actions.newChat(project, entry, draft = "go") }
         spawned.complete(Unit)
         assertIs<AskResult.Offered>(asked.await())
@@ -248,7 +250,7 @@ class LaunchStartTest : PlatformTest() {
         assertEquals(
             StoreWritePayload(
                 "device/phone-1/agents/model-catalog/fake",
-                Fixtures.json("""{"_version":1,"data":{"models":$models,"modes":$modes,"updatedAt":1700000000000}}"""),
+                Fixtures.json("""{"_version":1,"data":{"models":$models,"modes":$modes,"settings":{"":{"options":[],"at":1700000000000}},"updatedAt":1700000000000}}"""),
             ),
             link.callsOf(WsRequestType.StoreWrite).single().payload,
         )
@@ -264,10 +266,13 @@ class LaunchStartTest : PlatformTest() {
 
         assertEquals(StoreReadPayload("device/phone-1/agents/model-catalog/fake"), link.callsOf(WsRequestType.StoreRead).single().payload)
         val held = catalogs.catalogs.value.getValue("fake")
-        assertEquals(listOf("gpt" to "GPT"), held.modelChoices)
-        assertEquals("gpt", held.currentModelId)
-        assertEquals("reasoning", held.thoughtLevelOption?.id)
-        assertEquals("default", held.currentModeId)
+        assertEquals(listOf("gpt" to "GPT"), held.controls.modelChoices)
+        assertEquals("gpt", held.controls.currentModelId)
+        assertEquals("default", held.controls.currentModeId)
+        val effort = held.settingsOf("gpt")
+        assertEquals("reasoning", effort?.options?.single()?.id)
+        assertEquals(0, effort?.at, "an older app kept only the effort, so the agent is asked again")
+        assertNull(held.settingsOf("gpt-mini"), "and only that of one model")
 
         catalogs.load("fake")
         assertEquals(1, link.callsOf(WsRequestType.StoreRead).size, "it is read once")

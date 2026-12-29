@@ -5,15 +5,18 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -144,6 +148,11 @@ internal fun AskWords(card: AskCardUi, modifier: Modifier, commandLines: Int, te
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     Column(modifier) {
+        if (card.coming) {
+            Box(Modifier.fillMaxWidth(0.6f).height(with(LocalDensity.current) { type.command.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.fillMaxWidth().height(12.dp).background(colors.muted, RoundedCornerShape(6.dp)))
+            }
+        }
         card.command?.let { command ->
             val whole = card.button is CardButton.Allow
             Text(command, style = type.command, color = colors.foreground, maxLines = if (whole) Int.MAX_VALUE else commandLines, overflow = TextOverflow.Ellipsis)

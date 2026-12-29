@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
                         c.sessions,
                         computerName = computerName,
                         lastPicks = c.launchPicks,
+                        modelUses = c.modelUses,
                         drafts = c.drafts,
                         connectors = connectorsVm,
                     )
@@ -109,7 +110,7 @@ class MainActivity : ComponentActivity() {
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = shellVm,
-                    home = viewModel { HomeViewModel(c.sessions, shellVm.state, shellVm.projectChanges, shellVm.failures) },
+                    home = viewModel { HomeViewModel(c.sessions, shellVm.state, shellVm.projectChanges, shellVm.failures, shellVm.seen) },
                     chat = viewModel {
                         ChatViewModel(
                             c.sessions,
@@ -118,6 +119,8 @@ class MainActivity : ComponentActivity() {
                             drafts = c.drafts,
                             computerName = computerName,
                             connectors = connectorsVm,
+                            modelUses = c.modelUses,
+                            media = c.media,
                         )
                     },
                     launcher = launcherVm,

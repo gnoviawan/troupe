@@ -46,6 +46,8 @@ data class LauncherProject(
     val name: String,
     /** What its folder has checked out; null off a repository, and until the computer has said. */
     val branch: String? = null,
+    /** Its folder can have a [branch], so there is a line for one, also when there is none. */
+    val hasFolder: Boolean = false,
 )
 
 /** Sheets the composer opens. */

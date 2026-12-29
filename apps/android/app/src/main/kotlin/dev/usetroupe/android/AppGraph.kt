@@ -9,7 +9,9 @@ import dev.usetroupe.android.core.data.session.DictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
 import dev.usetroupe.android.core.data.session.LaunchPicksStore
+import dev.usetroupe.android.core.data.session.ModelUsesStore
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
@@ -18,6 +20,7 @@ import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.ReplyMediaLoader
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -47,6 +50,9 @@ interface AppGraph {
     /** Keeps unsent messages while the app is closed; the benchmark graphs keep none. */
     val drafts: DraftKeeper? get() = null
 
+    /** Pictures and videos of the chats; without it each window has its own. */
+    val media: ReplyMediaLoader? get() = null
+
     /** Light or dark, from Preferences. */
     val appearance: AppearanceSettings get() = DefaultAppearance
 
@@ -58,6 +64,9 @@ interface AppGraph {
 
     /** The agent, model, effort and mode last picked in each project. */
     val launchPicks: LaunchPicksStore get() = InMemoryLaunchPicksStore()
+
+    /** The models chats last ran with, and what they were set to. */
+    val modelUses: ModelUsesStore get() = InMemoryModelUsesStore()
 
     /** The name this phone gives a computer when it pairs (connect-relay §1.3), at most 80 characters. */
     val deviceName: String get() = (Build.MODEL ?: "Android").take(80)

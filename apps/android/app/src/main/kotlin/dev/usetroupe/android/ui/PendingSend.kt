@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.RefusedPick
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.PersistedSessionStatus
@@ -66,6 +67,8 @@ data class ChatStart(
     val hostId: String,
     /** The host's chat, once there is one. */
     val startedAs: SessionId? = null,
+    /** What it was sent with that its agent did not take. */
+    val refused: RefusedPick? = null,
 ) {
     val id: String get() = chat.id.value
 

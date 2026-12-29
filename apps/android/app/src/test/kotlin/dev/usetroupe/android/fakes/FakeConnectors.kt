@@ -30,6 +30,7 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
     override val list = MutableStateFlow<ConnectorsState>(ConnectorsState.Ready(connectors.toList()))
     override val statuses = MutableStateFlow<Map<String, ConnectorStatus>>(emptyMap())
     override val logos = MutableStateFlow<Map<String, ConnectorIcon>>(emptyMap())
+    override val tells = MutableStateFlow<Boolean?>(true)
     override val restarting = MutableStateFlow<Set<SessionId>>(emptySet())
     override val holdsStart = MutableStateFlow(false)
     val capabilities = MutableStateFlow<AgentCapabilities?>(null)

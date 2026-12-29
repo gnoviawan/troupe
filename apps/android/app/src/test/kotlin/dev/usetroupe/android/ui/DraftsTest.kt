@@ -67,7 +67,7 @@ class DraftsTest {
         val sessions = FakeSessions(ws, link)
         val computers = MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B))
         val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { written++ }, io = main.dispatcher), process)
-        val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper)
+        val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper, compute = main.dispatcher)
         val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
 
         init {
@@ -845,7 +845,7 @@ class DraftsTest {
         app.passes()
         app.then { app.launcher.viewModelScope.cancel() }
 
-        val reopened = LauncherViewModel(app.sessions, clock = { Fixtures.NOW }, drafts = app.keeper)
+        val reopened = LauncherViewModel(app.sessions, clock = { Fixtures.NOW }, drafts = app.keeper, compute = main.dispatcher)
         backgroundScope.launch { reopened.state.collect {} }
         app.then { reopened.open("p-web") }
         assertEquals("write the release notes", reopened.state.value.draft.text)
