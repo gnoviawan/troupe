@@ -58,6 +58,8 @@ pub struct HostSession {
     pub busy: project_busy::BusyUi,
     /// Keychain calls for project environment secrets.
     pub(crate) secrets: project_secrets::Gate,
+    /// The project prefs that still have to reach the host.
+    pub(crate) prefs_save: prefs_save::PrefsSave,
     /// The project settings window's draft and its own fields.
     pub project_ui: project_settings::ProjectSettingsUi,
     /// The snapshots page, its dialogs and `model::snapshots`.
