@@ -245,6 +245,9 @@ mod ask_rules_tests;
 #[path = "ask_options_tests.rs"]
 mod ask_options_tests;
 #[cfg(test)]
+#[path = "request_words_tests.rs"]
+mod request_words_tests;
+#[cfg(test)]
 #[path = "reopen_order_tests.rs"]
 mod reopen_order_tests;
 #[cfg(test)]

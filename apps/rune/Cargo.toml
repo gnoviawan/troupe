@@ -38,6 +38,8 @@ debug = "line-tables-only"
 debug = false
 
 # Ours, but outside this workspace, so "*" matches them.
+[profile.dev.package.troupe-crew-words]
+debug = "line-tables-only"
 [profile.dev.package.troupe-fuzzy]
 debug = "line-tables-only"
 [profile.dev.package.troupe-protocol]

@@ -132,6 +132,12 @@ impl State {
         self.mcp_page_opened();
     }
 
+    /// Opens the page on what there is to add, for somebody who has nothing there yet.
+    pub(super) fn browse_crew_apps(&mut self) {
+        self.open_crew_apps(None);
+        self.crew_apps.tab = Tab::All;
+    }
+
     /// Opens an app one of the members has: its own sheet, or the member's Abilities when the
     /// registry here has no such app. `server` is its id, and `app` its name, which goes first.
     pub(crate) fn open_member_app(&mut self, member: &str, app: Option<&str>, server: Option<&str>) {

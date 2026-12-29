@@ -96,6 +96,9 @@ troupe-protocol = { path = "../crates/troupe-protocol" }
 troupe-update = { path = "../crates/troupe-update" }
 # cmdk's command-score, so file name search ranks as the client menus do.
 troupe-fuzzy = { path = "../crates/troupe-fuzzy" }
+# The words on an approval card, so that the host and the app judge alike whether all of a
+# request is shown.
+troupe-crew-words = { path = "../crates/troupe-crew-words" }
 # Derives JSON Schemas from the serde types for the OpenAPI spec (web::openapi);
 # already in the tree via rmcp.
 schemars = "1"
@@ -413,6 +416,8 @@ debug = "line-tables-only"
 debug = false
 
 # Ours, but outside this workspace, so "*" matches them.
+[profile.dev.package.troupe-crew-words]
+debug = "line-tables-only"
 [profile.dev.package.troupe-fuzzy]
 debug = "line-tables-only"
 [profile.dev.package.troupe-protocol]
