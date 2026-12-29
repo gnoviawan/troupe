@@ -2,7 +2,8 @@
 //! what they take out of it, and what they put back.
 //!
 //! What was taken out stays in memory for a while ([`BACK_FOR_MS`]), so that it
-//! goes back as it was. It is never in the file, in a log or in an error.
+//! goes back as it was. It is never in a log or in an error, and in the file is
+//! only its hash: no mail makes it a party again.
 
 use std::sync::atomic::Ordering;
 
