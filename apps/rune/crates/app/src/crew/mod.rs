@@ -240,6 +240,7 @@ pub(crate) mod palette_rows;
 mod phone_lists;
 pub(crate) mod pause;
 mod paused_strip;
+mod pausing;
 mod places;
 mod question;
 mod rail;
