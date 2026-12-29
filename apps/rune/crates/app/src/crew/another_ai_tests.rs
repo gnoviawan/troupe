@@ -481,3 +481,23 @@ fn brain_offers_the_same_for_the_own_chat() {
         assert!(!disabled(&rt, "crew-brain-go-on"));
     }
 }
+
+/// On a phone the button stands under the words. Its lower half was cut off by the card's edge.
+#[test]
+fn the_button_for_the_own_chat_lies_whole_in_its_card() {
+    for size in [(390.0, 844.0), (320.0, 640.0), (1440.0, 900.0)] {
+        let mut s = State::default();
+        crew::about_brain_go_on_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key}")).rect;
+        let words = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("own chat stays with")));
+        let (words, button, row) = (words.expect("the words").rect, rect("crew-brain-go-on"), rect("crew-brain-own-chat"));
+        let card = rect("crew-brain-runs-card");
+        assert!(words[1] >= row[1] + 7.5 && button[1] + button[3] <= row[1] + row[3] - 7.5, "{size:?}: {words:?} {button:?} in {row:?}");
+        assert!(row[1] + row[3] <= card[1] + card[3], "{size:?}: {row:?} in {card:?}");
+        assert!(button[0] >= row[0] && button[0] + button[2] <= row[0] + row[2], "{size:?}: {button:?} in {row:?}");
+        if size.0 < 400.0 {
+            assert!(button[1] >= words[1] + words[3] + 7.5, "{size:?}: the button is under the words");
+        }
+    }
+}
