@@ -249,6 +249,20 @@ fn what_she_learned_in_a_group_that_keeps_to_itself_is_told_only_there() {
 }
 
 #[test]
+fn a_use_in_a_deleted_group_is_none_in_a_later_one() {
+    let ana = ana();
+    let answering = ana.answers(SHOP);
+    ana.learns(SHOP, &wish(NAME)).unwrap();
+    ana.opens(SHOP, Some(NAME)).unwrap();
+    answering.end();
+    let used_in = || ana.skills().last_uses[0].from.place.clone().unwrap();
+    assert_eq!(used_in().group(), Some("shop"));
+    ana.store.delete_group("shop").unwrap();
+    ana.group(false);
+    assert!(used_in().group().is_some_and(|group| group != "shop"));
+}
+
+#[test]
 fn a_change_from_there_of_a_skill_of_all_chats_asks() {
     let ana = ana();
     let answering = ana.answers(OWN);
