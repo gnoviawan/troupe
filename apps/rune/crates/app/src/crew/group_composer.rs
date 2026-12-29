@@ -16,7 +16,7 @@ use ui::ThinBar as _;
 use ui::base::bubble::BUBBLE_TEXT;
 use ui::composer::attach::is_image_mime;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
-use ui::composer::talk::{MessageBox, Strip, message_box};
+use ui::composer::talk::{MessageBox, RADIUS, Strip, message_box, page_box};
 use ui::composer::view::{history_hint, phone_newline};
 use ui::composer::guess_mime_type;
 use ui::overlay::FieldMenu;
@@ -29,8 +29,9 @@ use super::group_file_view;
 use super::group_transcript::portrait;
 use super::rooms::GroupRoom;
 use super::take_back::{self, LastMessage};
-use super::talk::COLUMN;
+use super::talk::Look;
 use crate::State;
+use crate::chat_docks;
 use crate::composer::Host;
 
 /// How many chats besides their own a teammate works in at once (`who_first` on the host).
@@ -139,29 +140,37 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     s.session.composer.attach.shown.borrow_mut().push(host.clone());
     let nothing = room.draft.text.trim().is_empty() && s.group_attachments(&group.id).is_empty();
     let (files, mut layer) = group_file_view::staged(s, t, room, &host, phone);
-    let boxed = message_box(
-        t,
-        MessageBox {
-            key: "crew-group-composer".to_owned(),
-            field_key: s.group_field(&group.id),
-            phone,
-            one_row: phone && room.draft.text.is_empty() && !room.has_offer() && files.is_none(),
-            busy: room.last_message() == Some(LastMessage::Stop),
-            files,
-            above: above(t, group, room, phone),
-            field: field(s, t, group, room, phone),
-            start: Some(add(s, t, group, phone, &mut layer)),
-            end: buttons(s, t, group, room, blocked.as_deref(), nothing, phone),
-            strip: strip(s, group, room, &message, &mentions, blocked),
-        },
-    );
-    let boxed = group_file_view::drop_target(s, t, room.room.takes_files, &host, boxed, layer);
+    let look = Look::of(s, t, phone);
+    // A desktop in Code has the box of its other chats, and a phone the tray of Crew.
+    let on_page = look.code && !phone;
+    let parts = MessageBox {
+        key: "crew-group-composer".to_owned(),
+        field_key: s.group_field(&group.id),
+        phone,
+        one_row: (phone || on_page && !look.narrow) && room.draft.text.is_empty() && !room.has_offer() && files.is_none(),
+        busy: room.last_message() == Some(LastMessage::Stop),
+        files,
+        above: above(t, group, room, phone),
+        field: field(s, t, group, room, phone),
+        start: Some(add(s, t, group, phone, &mut layer)),
+        end: buttons(s, t, group, room, blocked.as_deref(), nothing, phone),
+        strip: strip(s, group, room, &message, &mentions, blocked),
+    };
+    let (boxed, corner) = if on_page { (page_box(t, parts, look.narrow), ui::composer::view::RADIUS) } else { (message_box(t, parts), RADIUS) };
+    let boxed = group_file_view::drop_target(s, t, room.room.takes_files, &host, boxed, corner, layer);
+    let (over, under) = match phone {
+        _ if on_page => chat_docks::EDGES,
+        true => (0.0, 12.0),
+        false => (0.0, 18.0),
+    };
+    let menu = menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone));
     col()
         .w_full()
         .items_center()
-        .px(if phone { 16.0 } else { 24.0 })
-        .pb(if phone { 12.0 } else { 18.0 })
-        .child(col().w_full().max_w(COLUMN).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(boxed))
+        .px(look.box_side())
+        .pt(over)
+        .pb(under)
+        .child(col().w_full().max_w(look.column()).children(menu).child(boxed))
 }
 
 /// Which earlier message shows, or else the words that are offered.

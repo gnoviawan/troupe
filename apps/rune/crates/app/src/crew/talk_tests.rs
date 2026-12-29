@@ -1,0 +1,141 @@
+//! Code has one look for every talk: a teammate's chat and a group side by side, with the same words
+//! in both.
+
+use rune::{ElementInfo, Runtime, TextEdit};
+use serde_json::json;
+
+use crate::composer::Host;
+use crate::crew::code_scenes::group_tab;
+use crate::crew_rooms_tests::{rect, scene, update};
+use crate::tests::runtime_with;
+use crate::{State, crew};
+
+/// High enough for all of both talks, since Code draws only the rows on screen. In the second both
+/// message boxes are narrow.
+const WIDE: (f32, f32) = (1440.0, 1800.0);
+const NARROW: (f32, f32) = (1024.0, 1800.0);
+const PHONE: (f32, f32) = (390.0, 1800.0);
+const ASKS: &str = "Which photo goes";
+const SAYS: &str = "The one with the Gayo Wine";
+const GO: &str = "Good. Post it.";
+
+fn beside(size: (f32, f32)) -> Runtime<State> {
+    let mut s = scene(crew::code_group_beside_scene);
+    // The fields take words once there is a host.
+    s.session.host = Some(crate::host::Host::quiet());
+    let mut rt = runtime_with(s, size);
+    update(&mut rt, |_| {});
+    rt
+}
+
+fn scroller(talk: &str) -> String {
+    ui::chat::scroll_key(talk)
+}
+
+fn group() -> String {
+    scroller(&model::crew_rooms::scope("shop-team"))
+}
+
+/// What of the talk that `scroller` holds has these words.
+fn find(rt: &Runtime<State>, scroller: &str, words: &str) -> ElementInfo {
+    let all = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(scroller));
+    let mut fits = all.filter(|e| e.text.as_deref().is_some_and(|text| text.contains(words)));
+    fits.next().unwrap_or_else(|| panic!("no {words:?} in {scroller}"))
+}
+
+/// The same from the left edge of its pane.
+fn at(rt: &Runtime<State>, scroller: &str, words: &str) -> [f32; 4] {
+    let [x, y, w, h] = find(rt, scroller, words).rect;
+    [x - rect(rt, scroller)[0], y, w, h]
+}
+
+fn near(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.5)
+}
+
+#[test]
+fn a_group_in_code_reads_as_a_teammates_chat_beside_it() {
+    for size in [WIDE, NARROW] {
+        let rt = beside(size);
+        let (mia, shop) = (scroller("crew-mia"), group());
+        // The card of the teammate over one of them moves all its rows by as much.
+        let down = at(&rt, &shop, ASKS)[1] - at(&rt, &mia, ASKS)[1];
+        for (hers, theirs) in [(ASKS, ASKS), ("Mia", "Raka"), (SAYS, SAYS), (GO, GO)] {
+            let ([x, y, w, h], there) = (at(&rt, &mia, hers), at(&rt, &shop, theirs));
+            let w = if hers == theirs { w } else { there[2] };
+            assert!(near([x, y + down, w, h], there), "{size:?} {theirs}: {:?} {there:?}", [x, y + down, w, h]);
+            let type_ = |scroller: &str, words: &str| find(&rt, scroller, words).text_style.map(|style| (style.size, style.line_height));
+            assert_eq!(type_(&mia, hers), type_(&shop, theirs), "{size:?} {theirs}");
+        }
+    }
+}
+
+#[test]
+fn a_card_that_waits_is_as_wide_in_both() {
+    for size in [WIDE, NARROW] {
+        let rt = beside(size);
+        let card = |scroller: &str, key: &str| {
+            let [x, _, w, _] = rect(&rt, key);
+            [x - rect(&rt, scroller)[0], 0.0, w, 0.0]
+        };
+        let (hers, theirs) = (card(&scroller("crew-mia"), "crew-approval-perm-mia"), card(&group(), "crew-approval-perm-raka"));
+        assert!(near(hers, theirs), "{size:?}: {hers:?} {theirs:?}");
+    }
+}
+
+#[test]
+fn the_box_of_a_group_in_code_stands_where_a_teammates_does() {
+    const SHORT: &str = "Take the other one.";
+    const LONG: &str = "Take the other one, please, the one with the two cups on the bench by the window, and say in the first line that we stand in the square this week and that the shop is closed until noon.";
+    for size in [WIDE, NARROW] {
+        for words in ["", SHORT, LONG] {
+            let mut rt = beside(size);
+            update(&mut rt, |s| {
+                s.draft_mut(&Host::Chat("crew-mia".into())).edit = TextEdit::new(words);
+                s.crew_ui.rooms.group_mut("shop-team").draft.insert(words);
+            });
+            let from_pane = |scroller: &str, key: &str| {
+                let [x, y, w, h] = rect(&rt, key);
+                [x - rect(&rt, scroller)[0], y, w, h]
+            };
+            for part in ["tray", "card"] {
+                let hers = from_pane(&scroller("crew-mia"), &format!("composer-chat-crew-mia-{part}"));
+                let theirs = from_pane(&group(), if part == "tray" { "crew-group-composer" } else { "crew-group-composer-card" });
+                assert!(near(hers, theirs), "{size:?} {words:?} {part}: {hers:?} {theirs:?}");
+            }
+            // Who gets it stands where hers says her folder.
+            let line = |words: &str| {
+                let all = rt.elements().into_iter();
+                let mut lines = all.filter(|e| !e.exiting && e.text.as_deref() == Some(words) && e.rect[1] > size.1 - 80.0);
+                lines.next().unwrap_or_else(|| panic!("no {words:?} at the bottom"))
+            };
+            let (hers, theirs) = (line("Mia's folder"), line("Nina picks who answers"));
+            assert!((hers.rect[1] - theirs.rect[1]).abs() < 1.5 && (hers.rect[3] - theirs.rect[3]).abs() < 0.5, "{:?} {:?}", hers.rect, theirs.rect);
+        }
+    }
+}
+
+#[test]
+fn nothing_moves_when_the_first_word_comes() {
+    for size in [WIDE, PHONE] {
+        let mut s = State::default();
+        group_tab(&mut s, crew::group_writing_two_scene);
+        s.session.host = Some(crate::host::Host::quiet());
+        let mut rt = runtime_with(s, size);
+        update(&mut rt, |_| {});
+        let row = "crew-group-turn-t-mia";
+        let name = |rt: &Runtime<State>| find(rt, row, "Mia").rect;
+        let before = name(&rt);
+        let waits = find(&rt, row, "Mia is ").rect;
+        update(&mut rt, |s| {
+            let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
+            s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
+        });
+        assert_eq!(name(&rt), before, "{size:?}");
+        let words = find(&rt, row, "The first two chats").rect;
+        assert!((words[1] - waits[1]).abs() < 3.0, "{size:?}: {waits:?} {words:?}");
+        // The words begin under the face, at the edge of the column.
+        let edge = rect(&rt, crate::crew::group_transcript::ENTRIES)[0];
+        assert!((words[0] - edge).abs() < 1.0 && before[0] > edge + 20.0, "{size:?}: {edge} {words:?} {before:?}");
+    }
+}

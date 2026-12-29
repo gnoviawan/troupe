@@ -29,25 +29,21 @@ pub(super) struct Look {
     pub phone: bool,
     /// The talk stands in Code.
     pub code: bool,
-    /// How far a card that waits for the person goes out over the words at each side. Code's other
-    /// talks have it over the message box, which is a little wider than the words of a narrow one.
-    out: f32,
+    /// It stands in Code in a pane that is narrow for a message box.
+    pub narrow: bool,
 }
 
 impl Look {
     /// The look of Crew, and of what is the same in both.
     pub fn new(t: &'static Tokens, phone: bool) -> Self {
-        Self { t, phone, code: false, out: 0.0 }
+        Self { t, phone, code: false, narrow: false }
     }
 
     /// The look of a talk that can stand in either. No other place asks where it stands.
     pub fn of(s: &State, t: &'static Tokens, phone: bool) -> Self {
-        if s.in_crew() {
-            return Self::new(t, phone);
-        }
-        let narrow = s.crew_ui.pane_width.get() - 2.0 * sizes::SIDE < NARROW_PX;
-        let box_side = if phone { 16.0 } else { chat_gutter(narrow) };
-        Self { t, phone, code: true, out: sizes::SIDE - box_side }
+        let code = !s.in_crew();
+        let narrow = code && !phone && s.crew_ui.pane_width.get() - 2.0 * chat_gutter(false) < NARROW_PX;
+        Self { t, phone, code, narrow }
     }
 
     /// What somebody said: in Crew 16 px on a desktop and 15 px on a phone.
@@ -111,9 +107,20 @@ impl Look {
         }
     }
 
-    /// `card`, which waits for the person, as wide as in the other talks. `key` is the card's own.
+    /// What the message box keeps free at each side.
+    pub fn box_side(self) -> f32 {
+        match self.phone {
+            true => 16.0,
+            false if self.code => chat_gutter(self.narrow),
+            false => 24.0,
+        }
+    }
+
+    /// `card`, which waits for the person. Code's other talks have it over the message box, which goes
+    /// out a little over the words of a narrow one, so here it is as wide. `key` is the card's own.
     pub fn docked(self, key: &str, card: El) -> El {
-        if self.out == 0.0 { card } else { col().key(format!("docked-{key}")).mx(-self.out).child(card) }
+        let out = self.side() - self.box_side();
+        if self.code && out > 0.0 { col().key(format!("docked-{key}")).mx(-out).child(card) } else { card }
     }
 
     /// The face of who speaks in a group. In Code it stands in the line with the name.
@@ -490,3 +497,7 @@ pub(super) fn nothing_yet(key: &'static str, faces: El, parts: impl IntoIterator
         .child(faces)
         .children(parts)
 }
+
+#[cfg(test)]
+#[path = "talk_tests.rs"]
+mod tests;

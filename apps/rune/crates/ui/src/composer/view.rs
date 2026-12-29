@@ -282,7 +282,16 @@ pub fn tool_icon(id: &str) -> &'static rune::Icon {
 
 /// The card's corner. Its buttons are 8 points in from the edge with 8-point corners, so the two
 /// curves share a centre.
-const RADIUS: f32 = 16.0;
+pub const RADIUS: f32 = 16.0;
+/// Between a desktop's card and the row under it.
+pub(super) const OVER_FOOT: f32 = 6.0;
+/// How high that row is.
+pub(super) const FOOT: f32 = 32.0;
+
+/// What it keeps free at each side.
+pub(super) fn foot_side(narrow: bool) -> f32 {
+    if narrow { 2.0 } else { 6.0 }
+}
 
 fn corner(spec: &Spec) -> f32 {
     if spec.talk.is_some() { talk::RADIUS } else { RADIUS }
@@ -464,8 +473,8 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
     let foot_key = format!("{}-foot", spec.key);
     let (height, px, gap, chip_gap) = match (phone, spec.narrow) {
         (true, _) => (36.0, 2.0, 4.0, 4.0),
-        (_, true) => (32.0, 2.0, 8.0, 2.0),
-        _ => (32.0, 6.0, 16.0, 2.0),
+        (_, true) => (FOOT, foot_side(true), 8.0, 2.0),
+        _ => (FOOT, foot_side(false), 16.0, 2.0),
     };
     let copy = working_copy(t, &spec.key, &spec.foot, spec.narrow, phone, spec.locked, &hooks.workspace);
     let ring = spec.usage.as_ref().filter(|u| u.shown());
@@ -557,7 +566,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             // On a phone a teammate's row has only the context ring.
             let empty = phone && matches!(spec.foot, Foot::Member { .. }) && !spec.usage.as_ref().is_some_and(|u| u.shown());
             let foot = (!empty).then(|| foot(t, &spec, hooks, &mut layer));
-            col().key(tray).w_full().gap(if phone { 4.0 } else { 6.0 }).child(card).children(foot)
+            col().key(tray).w_full().gap(if phone { 4.0 } else { OVER_FOOT }).child(card).children(foot)
         }
     };
     // `useAttachmentDropZone`: files dragged from another app attach to this composer.

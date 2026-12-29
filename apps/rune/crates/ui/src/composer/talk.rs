@@ -1,18 +1,20 @@
 //! The message box a person writes to teammates in: a card with the words over its buttons, on a
 //! strip that always says who gets them. A teammate's chat draws it through [`super::view`], which
 //! adds what only a chat has (`/`, waiting messages); a group and Today call
-//! [`message_box`].
+//! [`message_box`]. A group in Code has the box of Code's own chats ([`page_box`]).
 
 use rune::{col, row, text, El};
 use theme::Tokens;
 
-use super::view::{card_surface, rows, Rows};
+use super::foot::LABEL;
+use super::view::{self, card_surface, foot_side, rows, Rows, FOOT, OVER_FOOT};
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 /// The box's corner, on the card and on the strip under it.
 pub const RADIUS: f32 = 20.0;
 
 /// The line under the words.
+#[derive(Default)]
 pub struct Strip {
     pub key: String,
     /// The faces of who gets the message, 16 points each.
@@ -35,7 +37,7 @@ pub struct MessageBox {
     /// The field's own key: its focus shows on the card's edge.
     pub field_key: String,
     pub phone: bool,
-    /// Nothing is written and the phone has no line to spare: the field sits between the buttons.
+    /// Nothing is written, so the field sits between the buttons: on a phone, and in Code.
     pub one_row: bool,
     /// Somebody works on the last message.
     pub busy: bool,
@@ -52,16 +54,16 @@ pub struct MessageBox {
 }
 
 pub(super) fn strip(t: &Tokens, strip: Strip, phone: bool) -> El {
+    let line = row().w_full().min_h(36.0).px(16.0).py(6.0).gap(6.0);
+    says(t, line, strip, phone)
+}
+
+/// `line` with who gets the message.
+fn says(t: &Tokens, line: El, strip: Strip, phone: bool) -> El {
     let c = &t.colors;
     let faces =
         (!strip.faces.is_empty()).then(|| row().gap(2.0).items_center().children(strip.faces));
-    row()
-        .key(strip.key)
-        .w_full()
-        .min_h(36.0)
-        .px(16.0)
-        .py(6.0)
-        .gap(6.0)
+    line.key(strip.key)
         .items_center()
         .children(faces)
         .child(
@@ -93,7 +95,23 @@ pub(super) fn tray(t: &Tokens, key: String, card: El, strip: El) -> El {
 }
 
 /// The whole box, as wide as the column it is put in.
-pub fn message_box(t: &Tokens, parts: MessageBox) -> El {
+pub fn message_box(t: &Tokens, mut parts: MessageBox) -> El {
+    let (key, phone) = (parts.key.clone(), parts.phone);
+    let line = strip(t, std::mem::take(&mut parts.strip), phone);
+    tray(t, key, words(t, parts, RADIUS), line)
+}
+
+/// The box on a desktop in Code, which has the shape of the composer there: the card alone, and
+/// under it on the page the line, where a chat says its folder. `narrow` is the pane.
+pub fn page_box(t: &Tokens, mut parts: MessageBox, narrow: bool) -> El {
+    let line = row().w_full().min_h(FOOT).px(foot_side(narrow) + LABEL).gap(LABEL);
+    let line = says(t, line, std::mem::take(&mut parts.strip), false);
+    let out = col().key(parts.key.clone()).w_full().gap(OVER_FOOT);
+    out.child(words(t, parts, view::RADIUS)).child(line)
+}
+
+/// The card with the words and the buttons.
+fn words(t: &Tokens, parts: MessageBox, corner: f32) -> El {
     let phone = parts.phone;
     let card = rows(
         col().key(format!("{}-card", parts.key)).w_full(),
@@ -113,8 +131,7 @@ pub fn message_box(t: &Tokens, parts: MessageBox) -> El {
             end: parts.end,
         },
     );
-    let card = card_surface(t, parts.field_key, parts.busy, RADIUS, card);
-    tray(t, parts.key, card, strip(t, parts.strip, phone))
+    card_surface(t, parts.field_key, parts.busy, corner, card)
 }
 
 #[cfg(test)]

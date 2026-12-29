@@ -29,6 +29,7 @@ code-crew-expanded
 code-crew-first-chat
 code-crew-folded
 code-crew-group
+code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
 code-crew-group-settings
 code-crew-group-until-away
