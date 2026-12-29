@@ -204,7 +204,10 @@ fn choice(t: &Tokens, key: &str, name: &str, under: &str, phone: bool, control: 
     } else {
         title(t, name, phone).shrink_by(0.0).grow(1.0)
     };
-    shell(key, phone).role("group").label(name.to_owned()).child(words).child(control)
+    let line = shell(key, phone).role("group").label(name.to_owned());
+    // A small phone puts a long value under the name. Words under a name give way by themselves.
+    let line = if phone && under.is_empty() { line.flex_wrap() } else { line };
+    line.child(words).child(control)
 }
 
 /// The AI and its model, then its thinking level where it has any to pick from.
@@ -414,7 +417,8 @@ fn account_menu(t: &'static Tokens, host: &Host, view: &AccountChipView, phone: 
         let item = MenuItem::new(r.title.clone()).description(r.detail.clone()).picked(r.checked).disabled(r.disabled);
         menu = menu.item(if r.disabled { item } else { item.on_select(act(AccountAct::Choose(r.id.clone()))) });
     }
-    menu.separator().item(MenuItem::new("Manage accounts").on_select(act(AccountAct::Manage))).build(t, layer, trigger)
+    let manage = MenuItem::new("Manage accounts").on_select(act(AccountAct::Manage));
+    menu.separator().item(manage).build(t, layer, trigger.shrink()).shrink()
 }
 
 /// Whether what a member wants to do waits for the person (`approvals`).

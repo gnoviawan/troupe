@@ -44,7 +44,7 @@ impl RoomsEngine {
         chat: &str,
         mut end: oneshot::Receiver<Over>,
         cancel: &CancellationToken,
-    ) -> Option<End> {
+    ) -> Option<(End, String)> {
         let over = match end.try_recv() {
             Ok(over) => over,
             Err(oneshot::error::TryRecvError::Closed) => return None,
@@ -73,13 +73,14 @@ impl RoomsEngine {
         if over.turn == root && over.how != How::MoveFailed {
             return None;
         }
-        Some(match over.how {
-            How::Done => End::Done(self.reply(chat, over.turn).await),
+        let end = match over.how {
+            How::Done => End::Done(self.reply(chat, over.turn.clone()).await),
             How::Cancelled => End::Stopped,
             How::MoveFailed => End::Failed(MOVE_FAILED),
             How::Failed if self.is_shutting_down() => End::Failed("host_stopped"),
             How::Failed => End::Failed("turn_failed"),
-        })
+        };
+        Some((end, over.turn))
     }
 
     /// Cancels what goes on with the turn `root` in `chat`: the turn that

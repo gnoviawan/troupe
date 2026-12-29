@@ -90,6 +90,8 @@ pub(super) fn frame(t: &'static Tokens, key: &'static str, title: &str, side: Op
             .grow(1.0)
             .min_h(0.0)
             .scroll(rune::ScrollSpec { stick_bottom: false })
+            // What comes in above does not move what somebody reads further down.
+            .scroll_anchor()
             .child(content.pb(24.0).children(body))
             .thin_bar(t),
     )

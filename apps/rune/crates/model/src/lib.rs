@@ -27,6 +27,7 @@ pub mod connect;
 pub mod consent_arm;
 pub mod crew;
 pub mod crew_activity;
+pub mod crew_activity_told;
 pub mod crew_addresses;
 pub mod crew_apart;
 pub mod crew_app_source;

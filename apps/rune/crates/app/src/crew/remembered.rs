@@ -36,6 +36,8 @@ const IN_NOTES: &str = "What changed in the notes";
 #[derive(Default)]
 pub(crate) struct RememberedUi {
     pub list: Remembered,
+    /// The host answered once, also that it has none of this.
+    pub heard: bool,
     /// This link was asked for the scope.
     watched: bool,
     /// The changes the host was asked to turn round, until it answers.
@@ -58,7 +60,7 @@ impl State {
         if self.crew_ui.remembered.watched || self.session.status != client::link::Status::Live || !self.crew.loaded {
             return;
         }
-        if !self.crew_talk_on() && self.about_member_id().is_none() {
+        if !self.crew_talk_on() && !self.activity_on_screen() && self.about_member_id().is_none() {
             return;
         }
         self.crew_ui.remembered.watched = true;
@@ -67,6 +69,7 @@ impl State {
 
     /// A frame of the scope. An older host answers with its Crew view, which has none of this.
     pub(crate) fn crew_remembered_watched(&mut self, value: &Value, delta: bool) {
+        self.crew_ui.remembered.heard = true;
         if delta {
             for member in self.crew_ui.remembered.list.add(value) {
                 self.notes_changed(&member);
@@ -339,14 +342,34 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     }))
 }
 
-/// The answer a note comes from, as far as its page still exists.
-enum Way {
+/// The answer a note or a skill comes from, as far as its page still exists.
+pub(super) enum Way {
     Group(String, Option<String>),
     Own(String, Option<String>),
     Work(String),
 }
 
-fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
+impl Way {
+    pub fn go(&self, s: &mut State) {
+        match self {
+            Way::Group(id, turn) => {
+                s.open_group_here(id);
+                if let Some(turn) = turn {
+                    s.jump_to_group_turn(id, turn.clone());
+                }
+            }
+            Way::Own(id, turn) => {
+                s.open_member_here(id);
+                s.jump_to_turn(turn.clone());
+            }
+            Way::Work(chat) => {
+                s.open_chat_in_place(chat);
+            }
+        }
+    }
+}
+
+pub(super) fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
     let chat = from.chat_id.as_deref()?;
     let seat = s.crew.seat(chat)?;
     let turn = from.turn_id.clone();
@@ -402,21 +425,7 @@ pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, mo
         .on_press(move |s: &mut State| {
             // The sheet of a skill can stand over the very answer that this leads to.
             s.close_unchanged_skill_sheet();
-            match &way {
-                Way::Group(id, turn) => {
-                    s.open_group_here(id);
-                    if let Some(turn) = turn {
-                        s.jump_to_group_turn(id, turn.clone());
-                    }
-                }
-                Way::Own(id, turn) => {
-                    s.open_member_here(id);
-                    s.jump_to_turn(turn.clone());
-                }
-                Way::Work(chat) => {
-                    s.open_chat_in_place(chat);
-                }
-            }
+            way.go(s);
         });
     around(line)
 }
