@@ -227,6 +227,10 @@ wire_enum! {
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",
+        // `{ requestId }` → `{ requests }`: answers no and asks the member to
+        // look again at what was found, once however often it comes. Of one
+        // whose member could not be asked it tries that again.
+        CrewRequestCheck = "crew_request_check",
         CrewRules = "crew_rules",
         CrewRuleSetEnabled = "crew_rule_set_enabled",
         CrewRuleDelete = "crew_rule_delete",

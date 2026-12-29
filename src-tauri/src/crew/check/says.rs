@@ -137,6 +137,12 @@ pub(super) fn look_first(
     format!("{who} wants to {does} something. Check {check}.")
 }
 
+/// `who` was asked to look at these `things` again, and asks with the same.
+pub(super) fn looked_again(who: &str, things: usize) -> String {
+    let them = if things == 1 { "it" } else { "them" };
+    format!("{who} looked again and still uses {them}.")
+}
+
 /// "New here: a link to shop.example", or the address alone when it is who gets
 /// it or a person.
 fn new(address: &Address, about: FindingAbout) -> String {

@@ -12,7 +12,7 @@ use crate::acp::host_mcp::chat_reader::{turn_records, ReadChatError};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::initiative::is_begun_alone;
-use crate::crew::follow_up::EDIT_TURN;
+use crate::crew::follow_up::{request_of, EDIT_TURN};
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::{chat_turn_id, turn_of_chat_turn, TurnState};
 use crate::crew::rooms::sink::goes_on;
@@ -40,8 +40,9 @@ pub(super) fn work_for(
     crew: Option<&CrewStore>,
     turn_id: &str,
 ) -> WorkFor {
-    // An edited draft goes on with the work whose request the user edited.
-    if let Some(request) = turn_id.strip_prefix(EDIT_TURN) {
+    // An edited draft goes on with the work whose request the user edited, and
+    // so does a member that looks again.
+    if let Some(request) = request_of(turn_id) {
         return match crew.and_then(|crew| crew.requests.turn_of(request)) {
             Some(Some(turn)) => work_for(rooms, crew, &turn),
             Some(None) => WorkFor::NoGroup,
@@ -228,10 +229,10 @@ pub fn member_turn_of(chat: &str) -> Option<String> {
     rooms.sink.work_of_member(chat).map(before_edit)
 }
 
-/// The turn whose request the user edited when `turn` hands the edit over.
+/// The turn whose request the user edited, or wants looked at again, when
+/// `turn` tells the member so.
 pub(super) fn before_edit(turn: String) -> String {
-    let request = turn.strip_prefix(EDIT_TURN);
-    let edited = request.and_then(|request| {
+    let edited = request_of(&turn).and_then(|request| {
         let rooms = installed().map(|rooms| Arc::clone(&rooms.crew));
         let crew = rooms.or_else(crate::crew::installed)?;
         crew.requests.turn_of(request)?

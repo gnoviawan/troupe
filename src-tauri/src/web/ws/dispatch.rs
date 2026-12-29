@@ -33,6 +33,7 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
     match request.type_.as_str() {
         "respond_permission"
         | "crew_request_edit"
+        | "crew_request_check"
         | "crew_rule_from_request"
         | "answer_mcp_install" => approve_capability_refusal(&request.id, env),
         // Turning a rule off, or deleting it, only makes approval stricter.
@@ -459,7 +460,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_always_asks" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
-        "crew_request_edit" => {
+        "crew_request_edit" | "crew_request_check" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
         "crew_rule_set_enabled" => {

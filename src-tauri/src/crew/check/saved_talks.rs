@@ -18,6 +18,7 @@ use tokio::runtime::Handle;
 use super::known::KEEP_MS;
 use crate::acp::session_persistence::SessionPersistence;
 use crate::acp::AcpManager;
+use crate::crew::follow_up::is_check;
 use crate::crew::rooms::{self, RoomsEngine};
 use crate::crew::skills::{own_words, typed};
 use crate::crew::store::now_ms;
@@ -119,6 +120,7 @@ fn is_of_person(prompt: &Value) -> bool {
     let turn = prompt["turnId"].as_str().unwrap_or_default();
     prompt["origin"].is_null()
         && !rooms::goes_on(turn)
+        && !is_check(turn)
         && !OF_AN_AI.iter().any(|start| turn.starts_with(start))
 }
 

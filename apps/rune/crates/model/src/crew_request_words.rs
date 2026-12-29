@@ -620,13 +620,15 @@ impl ApprovalRequest {
                     _ => format!("{}. Your version went to {name}", self.verb().refused()),
                 }
             }
+            // Always a no: a yes that came first is the answer.
+            _ if self.is_check() => format!("{}. {name} checks it.", self.verb().refused()),
             _ if self.allowed() => self.verb().allowed().to_owned(),
             _ => self.verb().refused().to_owned(),
         };
         match answer
             .and_then(|a| answered_on(a.device_id.as_deref(), a.device_name.as_deref(), this))
         {
-            Some(device) => format!("{base} · from {device}"),
+            Some(device) => format!("{} · from {device}", base.trim_end_matches('.')),
             None => base,
         }
     }

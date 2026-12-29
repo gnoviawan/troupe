@@ -20,7 +20,7 @@ async fn approval_reads_round_trip_and_mutations_require_command_ids() {
         assert!(reply.payload.is_some());
         assert!(matches!(ws_requirement(request), Requirement::View));
     }
-    for request in ["crew_request_edit", "crew_rule_from_request", "crew_rule_set_enabled", "crew_rule_delete"] {
+    for request in ["crew_request_edit", "crew_request_check", "crew_rule_from_request", "crew_rule_set_enabled", "crew_rule_delete"] {
         assert!(matches!(ws_requirement(request), Requirement::Write));
         let parsed = serde_json::from_value(json!({"id":"write", "type":request,"payload":{}})).unwrap();
         let reply = super::super::commands::execute_request(parsed, &env).await;
@@ -359,6 +359,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
     }).unwrap();
     for (command, request_id, payload) in [
         ("crew_request_edit", "off-edit-request", json!({"requestId":"off-edit-request", "text":"Replacement"})),
+        ("crew_request_check", "off-check-request", json!({"requestId":"off-check-request"})),
         ("crew_rule_from_request", "off-rule-request", json!({"requestId":"off-rule-request", "label":"Allow replies"})),
     ] {
         let entry = ApprovalRequest {
@@ -377,7 +378,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
         assert_eq!(reply.err.unwrap().code, crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE, "{command}");
         assert!(store.requests.pending(request_id).is_ok(), "{command} must leave the request pending");
     }
-    assert!(capture.lock().is_empty(), "neither command may answer the permission");
+    assert!(capture.lock().is_empty(), "no command may answer the permission");
     assert!(
         store.state().rules.iter().all(|rule| rule.member_id != "off-member"),
         "a refused rule command saves nothing"

@@ -31,6 +31,15 @@ fn a_started_idea_is_the_hosts_post() {
 }
 
 #[test]
+fn a_check_is_the_persons_message_and_never_goes_again_as_typed() {
+    for id in ["turn:crew-edit-r1~17", "switch-splice:old:turn:crew-edit-r1~17"] {
+        assert!(not_typed(id, false) && not_typed(id, true), "{id}");
+        assert!(!by_host(id), "{id}: it stands on their side");
+    }
+    assert!(!not_typed("turn:crew-edit-r1", true), "their own version can go again");
+}
+
+#[test]
 fn what_a_person_wrote_is_never_a_post() {
     let texts = ["From Nina\n\nHe says thanks.", "From the shop · today\n\nHello", "Replies · x\n\nHello", "Group · Shop team\n\nHello", "Routine · Sweep\nHello", "Idea · Sweep\n\nHello"];
     let ids = ["turn:2f1c", "msg-3", "user:seq-4", "turn:crew-edit-r1", "turn:routine-ask-2f1c"];

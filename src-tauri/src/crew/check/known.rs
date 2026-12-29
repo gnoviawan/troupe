@@ -115,6 +115,8 @@ struct Chat {
     /// does not make it a party.
     own: HashSet<u64>,
     talk: ChatTalk,
+    /// What the member was asked to look at again: `Again::ids`.
+    looked_at: HashSet<u64>,
     /// By [`Held::clock`].
     heard_at: u64,
 }
@@ -407,6 +409,19 @@ impl Known {
         chat.map_or_else(Talk::default, |chat| {
             chat.talk.now(chat.is_whole && held.talks_read)
         })
+    }
+
+    /// The member of `chat` looks again at the things with these `ids`.
+    pub(in crate::crew) fn looks_again(&self, chat: &str, ids: &[u64]) {
+        if let Some(chat) = self.held.lock().chats.get_mut(chat) {
+            chat.looked_at.extend(ids);
+        }
+    }
+
+    pub(super) fn looked_at(&self, chat: &str) -> HashSet<u64> {
+        let held = self.held.lock();
+        let chat = held.chats.get(chat);
+        chat.map(|chat| chat.looked_at.clone()).unwrap_or_default()
     }
 
     pub(super) fn asks_for(&self, chat: &str, to: &[Address]) {

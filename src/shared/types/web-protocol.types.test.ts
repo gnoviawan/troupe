@@ -96,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 218 request types, including Crew approvals, known addresses, routines, skills, group chats and taking a message back, hand-offs, initiative and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(218)
+  it('exports exactly 219 request types, including Crew approvals, known addresses, routines, skills, group chats and taking a message back, hand-offs, initiative and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(219)
     const expected = [
       'connect.status',
       'connect.link',
@@ -215,6 +215,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_list',
       'crew_requests',
       'crew_request_edit',
+      'crew_request_check',
       'crew_rules',
       'crew_rule_set_enabled',
       'crew_rule_delete',
@@ -631,7 +632,8 @@ describe('web-protocol.types — command classes (AD-5)', () => {
       'authenticate_agent',
       'respond_elicitation',
       'acp_deliver_auth_redirect',
-      'crew_request_edit'
+      'crew_request_edit',
+      'crew_request_check'
     ] as const) {
       expect(WS_COMMAND_CLASSES[type]).toEqual(['command', 'receipt-only'])
     }

@@ -348,6 +348,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_rules: ['read', null],
   crew_always_asks: ['read', null],
   crew_request_edit: ['command', 'receipt-only'],
+  crew_request_check: ['command', 'receipt-only'],
   crew_rule_set_enabled: ['command', 'payload'],
   crew_rule_delete: ['command', 'payload'],
   crew_rule_from_request: ['command', 'payload'],

@@ -2672,6 +2672,7 @@ export type WsRequestType =
   | 'crew_list'
   | 'crew_requests'
   | 'crew_request_edit'
+  | 'crew_request_check'
   | 'crew_rules'
   | 'crew_rule_set_enabled'
   | 'crew_rule_delete'
@@ -2892,6 +2893,7 @@ export const WsRequestTypeValues = [
   'crew_list',
   'crew_requests',
   'crew_request_edit',
+  'crew_request_check',
   'crew_rules',
   'crew_rule_set_enabled',
   'crew_rule_delete',
