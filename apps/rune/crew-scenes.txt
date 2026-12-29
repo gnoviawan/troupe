@@ -190,6 +190,7 @@ crew-check-today
 crew-computer-off
 crew-computer-off-chat
 crew-computer-off-light
+crew-computer-off-other 390x844 320x640
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page

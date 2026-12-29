@@ -103,3 +103,18 @@ fn a_name_over_an_answer_is_cut_last() {
         assert!(time[2] > 25.0 && time[0] >= name[0] + name[2], "{size:?}: {name:?} {time:?}");
     }
 }
+
+/// "Switch" beside a computer that is off read as switching it on.
+#[test]
+fn over_a_talk_the_way_to_another_computer_is_named_and_the_words_are_whole() {
+    for size in PHONES {
+        let rt = runtime_with(scene(crew::computer_off_other_scene), size);
+        let (line, open) = (rect(&rt, "crew-computer-off"), rect(&rt, "crew-computer-open"));
+        let (said, button) = (words(&rt, "Can't reach Shop Mac mini"), words(&rt, "Other computer"));
+        assert!((line[3] - 44.0).abs() < 0.5, "{size:?}: as tall as every line in its place");
+        assert!(said[3] <= 40.5 && (size.0 > 320.0 || said[3] > 30.0), "{size:?}: two lines where one is too short: {said:?}");
+        assert!(said[1] >= line[1] && said[1] + said[3] <= line[1] + line[3], "{size:?}: {said:?} in {line:?}");
+        assert!(said[0] + said[2] <= open[0] && open[0] + open[2] <= size.0, "{size:?}: {said:?} beside {open:?}");
+        assert!(button[0] >= open[0] && button[0] + button[2] <= open[0] + open[2], "{size:?}: {button:?} in {open:?}");
+    }
+}

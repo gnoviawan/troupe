@@ -285,7 +285,7 @@ mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
+    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_other_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
     rail_light_scene, rail_scene, switch_computers_scene,
 };
 mod ran_on;

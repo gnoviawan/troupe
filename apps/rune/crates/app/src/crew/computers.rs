@@ -94,7 +94,8 @@ fn cannot_reach(s: &State) -> String {
     format!("Can't reach {}", named(s.active_display_host().as_ref()))
 }
 
-/// The same over a talk, in one line with one button. A phone has no room for a computer's name in it.
+/// The same over a talk, in one line with one button. A phone has no room for a computer's name in
+/// the button.
 pub(super) fn off_line(s: &State, t: &'static Tokens, phone: bool) -> El {
     let button = if s.session.status == Status::HostOffline {
         let trying = s.session.connection.probing();
@@ -103,7 +104,7 @@ pub(super) fn off_line(s: &State, t: &'static Tokens, phone: bool) -> El {
     } else {
         elsewhere(s).map(|host| {
             let whole = format!("Open {}", named(Some(&host)));
-            let open = paused_strip::button(t, if phone { "Switch" } else { whole.as_str() }, false, phone).label(whole);
+            let open = paused_strip::button(t, if phone { "Other computer" } else { whole.as_str() }, false, phone).label(whole);
             open.key("crew-computer-open").on_press(move |s: &mut State| s.show_computer(&host.id))
         })
     };
