@@ -117,6 +117,36 @@ pub fn goes_on(work: &CrewWork) -> bool {
     matches!(work.state, Is::Working | Is::Waiting)
 }
 
+/// Whether the answer to a message of the person can say how a job goes on: it waits for something,
+/// or it asked them.
+#[must_use]
+pub fn hears_answers(work: &CrewWork) -> bool {
+    work.state == Is::Waiting || (work.state == Is::Halted && work.why == Some(Why::Asks))
+}
+
+/// What the person hears of a job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum News {
+    Done,
+    /// It stands still until the person does something.
+    Asks,
+}
+
+/// What is new for the person since the job stood as `was`. Nothing while it goes on, nothing when
+/// they ended it themselves or it went with its chat, and nothing of one that never began.
+#[must_use]
+pub fn news(was: &CrewWork, is: &CrewWork) -> Option<News> {
+    if is.rev <= was.rev || !is_begun(was) {
+        return None;
+    }
+    match is.state {
+        Is::Ended if is.why == Some(Why::Done) => Some(News::Done),
+        // Of one that stood still already only another question is new.
+        Is::Halted if was.state != Is::Halted || (was.why, &was.said) != (is.why, &is.said) => Some(News::Asks),
+        _ => None,
+    }
+}
+
 /// Whether a job began and is not over. An offer is only a question, which may never be answered.
 #[must_use]
 pub fn is_begun(work: &CrewWork) -> bool {

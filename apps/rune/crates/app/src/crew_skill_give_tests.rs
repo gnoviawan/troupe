@@ -85,6 +85,36 @@ fn a_skill_with_that_name_is_a_question_and_the_person_picks() {
 }
 
 #[test]
+fn what_gave_way_to_a_gift_comes_back_with_undo() {
+    const UNDO: &str = "crew_skill_undo";
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, GO);
+    reply(&mut rt, Ok(gifts(&[("mia", "given"), ("raka", "sameName")])));
+    tap(&mut rt, "crew-skill-give-replace-raka");
+    let gift = json!({"memberId": "raka", "state": "given", "skillId": "skill-8", "on": false, "changeId": "change-8"});
+    reply(&mut rt, Ok(json!({"gifts": [gift]})));
+    let title = "Raka has “Monthly invoices” too, in place of the old one.";
+    assert!(says(&rt, title) && says(&rt, "It is switched off.") && says(&rt, "Mia has it too."), "each is named once");
+    let notice = |rt: &Runtime<State>| rt.state.toasts.visible().iter().find(|t| t.title == title).map(|t| (t.id, t.action.clone()));
+    let (toast, action) = notice(&rt).expect("the notice");
+    assert_eq!(action.as_deref(), Some("Undo"));
+
+    update(&mut rt, |s| s.run_replaced_undo(toast));
+    assert_eq!(calls(&rt.state, UNDO)[0].1, json!({"changeId": "change-8", "undone": true}));
+    update(&mut rt, |s| answer(s, UNDO, Err((CLOSED, ""))));
+    assert!(says(&rt, "Could not bring Raka's old “Monthly invoices” back"));
+    let (toast, _) = notice(&rt).expect("the way back is still there");
+    update(&mut rt, |s| s.run_replaced_undo(toast));
+    let sent = calls(&rt.state, UNDO);
+    assert_eq!(sent[0].2, sent[1].2, "the host does it once");
+    let from = json!({"by": "user", "at": 1});
+    let change = json!({"id": "change-8", "rev": 2, "memberId": "raka", "skillId": "skill-8", "name": "Monthly invoices", "kind": "changed",
+                        "added": [], "removed": [], "from": from, "undone": true, "canUndo": true});
+    update(&mut rt, |s| answer(s, UNDO, Ok(change)));
+    assert!(says(&rt, "Raka has the old “Monthly invoices” again.") && notice(&rt).is_none());
+}
+
+#[test]
 fn one_who_cannot_have_it_says_why_and_can_be_asked_again() {
     let mut rt = drawn(crew::skill_give_scene, PHONE);
     tap(&mut rt, GO);
@@ -95,6 +125,89 @@ fn one_who_cannot_have_it_says_why_and_can_be_asked_again() {
     assert!(says(&rt, "Raka has no room for another skill. Delete one first.") && says(&rt, "Has it too"));
     tap(&mut rt, GO);
     assert_eq!(sent(&rt)["to"], json!(["raka"]), "Mia is not asked twice");
+}
+
+#[test]
+fn who_has_one_with_this_name_is_said_before_the_press() {
+    const HAS_ONE: &str = "Has one with this name";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::skill_give_has_one_scene, size);
+        let said = |rt: &Runtime<State>| rt.elements().iter().filter(|e| e.text.as_deref() == Some(HAS_ONE)).count();
+        assert_eq!(said(&rt), 1, "Raka, and nobody else");
+        let raka = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-skill-give-to-raka")).and_then(|e| e.label);
+        assert!(raka.is_some_and(|label| label.ends_with(HAS_ONE)), "a screen reader hears it too");
+        tap(&mut rt, GO);
+        reply(&mut rt, Ok(gifts(&[("mia", "given"), ("raka", "sameName")])));
+        assert_eq!(said(&rt), 0, "the question stands there now");
+    }
+}
+
+#[test]
+fn a_tick_outlives_the_answer_to_a_question() {
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, GO);
+    reply(&mut rt, Ok(gifts(&[("mia", "given"), ("raka", "sameName")])));
+    tap(&mut rt, "crew-skill-give-to-leo");
+    tap(&mut rt, "crew-skill-give-both-raka");
+    reply(&mut rt, Ok(gifts(&[("raka", "given")])));
+    assert!(present(&rt, PAGE) && !disabled(&rt, GO), "Leo has a tick and nothing yet");
+    tap(&mut rt, GO);
+    assert_eq!(sent(&rt)["to"], json!(["leo"]));
+    reply(&mut rt, Ok(gifts(&[("leo", "given")])));
+    assert!(!present(&rt, PAGE) && says(&rt, "Leo, Mia and Raka have it too."));
+}
+
+#[test]
+fn who_has_it_switched_off_is_told_as_such() {
+    let off = || json!({"gifts": [
+        {"memberId": "mia", "state": "given", "skillId": "skill-9", "on": true},
+        {"memberId": "raka", "state": "given", "skillId": "skill-8", "on": false},
+    ]});
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, GO);
+    reply(&mut rt, Ok(off()));
+    assert!(says(&rt, "Mia and Raka have it too.") && says(&rt, "Raka has it switched off."));
+
+    // Somebody else has no room, so the page stays.
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, "crew-skill-give-to-leo");
+    tap(&mut rt, GO);
+    let mut came = off();
+    came["gifts"].as_array_mut().expect("a list").push(json!({"memberId": "leo", "state": "refused", "reason": "full"}));
+    reply(&mut rt, Ok(came));
+    assert!(says(&rt, "Has it too") && says(&rt, "Has it, switched off"));
+}
+
+/// Leo is let go: the host says so in the answer, or the crew does before it.
+#[test]
+fn one_who_was_let_go_has_no_tick_and_the_page_says_so() {
+    let let_go = |s: &mut State| {
+        s.crew.members.retain(|m| m.id != "leo");
+        s.skill_giving_tick();
+    };
+    for is_known in [false, true] {
+        let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+        update(&mut rt, |s| s.crew.loaded = true);
+        tap(&mut rt, "crew-skill-give-to-leo");
+        tap(&mut rt, GO);
+        if is_known {
+            update(&mut rt, let_go);
+        }
+        let mut came = gifts(&[("mia", "given"), ("raka", "given")]);
+        came["gifts"].as_array_mut().expect("a list").push(json!({"memberId": "leo", "state": "refused", "reason": "memberIsGone"}));
+        reply(&mut rt, Ok(came));
+        update(&mut rt, let_go);
+        assert!(present(&rt, PAGE) && says(&rt, "One of them isn't in your crew any more."), "known first: {is_known}");
+        assert!(!present(&rt, "crew-skill-give-to-leo") && disabled(&rt, GO), "nobody has a tick that nobody sees");
+    }
+
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    update(&mut rt, |s| {
+        s.crew.loaded = true;
+        s.crew.members.retain(|m| m.id != "mia" && m.id != "raka");
+        s.skill_giving_tick();
+    });
+    assert!(disabled(&rt, GO), "both that had a tick are gone before the press");
 }
 
 #[test]

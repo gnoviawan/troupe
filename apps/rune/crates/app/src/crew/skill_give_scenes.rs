@@ -2,11 +2,11 @@
 
 use model::crew::CrewMemberView;
 use serde_json::{Value, json};
-use troupe_protocol::ws::WsError;
+use troupe_protocol::ws::{CrewSkillOnSame, WsError};
 
 use super::skill_calls::MENU;
 use super::skill_give::Came;
-use super::skill_scenes::{frame, invoices, sheet_scene};
+use super::skill_scenes::{frame, invoices, sheet_scene, skill};
 use crate::State;
 
 /// "Monthly invoices" of Bima's, for whom the others are picked.
@@ -28,6 +28,13 @@ pub fn give_light_scene(s: &mut State) {
     s.dark = false;
 }
 
+/// `--scene crew-skill-give-has-one`: Raka has another skill with this name, and nobody pressed Give yet.
+pub fn give_has_one_scene(s: &mut State) {
+    let theirs = skill("invoices-2", "Monthly Invoices", "The shop closes the month", &json!({}));
+    give_scene(s);
+    s.crew_ui.skills.list.put_skill("raka", serde_json::from_value(theirs).expect("a skill"));
+}
+
 /// `--scene crew-skill-give-waits`: the computer has not said yet.
 pub fn give_waits_scene(s: &mut State) {
     give_scene(s);
@@ -39,8 +46,24 @@ pub fn give_waits_scene(s: &mut State) {
 pub fn give_same_name_scene(s: &mut State) {
     giving(s, &["leo"]);
     let full = "Leo has no room for another skill. Delete one first.";
-    let came = [("leo", Came::Not(full.to_owned())), ("mia", Came::Has), ("raka", Came::Same)];
+    let came = [("leo", Came::Not(full.to_owned())), ("mia", Came::Has { on: true, told: false }), ("raka", Came::Same)];
     s.show_given(came.map(|(id, came)| (id.to_owned(), came)).into());
+}
+
+/// `--scene crew-skill-give-off`: Raka had it before and has it switched off, and Leo is next.
+pub fn give_off_scene(s: &mut State) {
+    giving(s, &["leo"]);
+    let came = [("mia", Came::Has { on: true, told: false }), ("raka", Came::Has { on: false, told: false })];
+    s.show_given(came.map(|(id, came)| (id.to_owned(), came)).into());
+}
+
+/// `--scene crew-skill-give-replaced`: Raka's own one gave way, which can be taken back.
+pub fn give_replaced_scene(s: &mut State) {
+    give_same_name_scene(s);
+    s.give_skill(Some(("raka".to_owned(), CrewSkillOnSame::Replace)));
+    let gift = json!({"memberId": "raka", "state": "given", "skillId": "skill-8", "on": true, "changeId": "change-8"});
+    let call = s.session.sync.last_call();
+    s.apply(client::ws::Output::Reply { call, result: Ok(Some(json!({"gifts": [gift]}))) });
 }
 
 /// `--scene crew-skill-give-failed`: nobody knows whether they got it.

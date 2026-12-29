@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
-use super::{About, Press, Proof, Reader, Rows, Works, count, earlier, is_line, line, part_word, presses, proof, rows, words};
+use super::{About, News, Press, Proof, Reader, Rows, Works, count, earlier, is_line, line, news, part_word, presses, proof, rows, words};
 
 const MINUTE: i64 = 60_000;
 const NOW: i64 = 1_766_966_460_000;
@@ -288,8 +288,8 @@ fn a_part_says_when_nobody_checked_it() {
 
 #[test]
 fn more_than_were_asked_for_is_not_more_than_all() {
-    assert_eq!(count(&read(json!({"total": 1}))).as_deref(), Some("1 of 1"));
-    assert_eq!(count(&read(json!({"total": null}))).as_deref(), Some("2 of 3"));
+    assert_eq!(count(&read(json!({"total": 1}))), "1 of 1");
+    assert_eq!(count(&read(json!({"total": null}))), "2 of 3");
 }
 
 #[test]
@@ -320,4 +320,26 @@ fn the_last_answer_there_is_never_stands_behind_the_row() {
     assert_eq!(of(json!({"state": "ended", "why": "done"})), ["r1", "r2"]);
     assert!(of(json!({"phase": "round", "roundTurns": ["r1", "r2"]})).is_empty());
     assert!(of(json!({"roundTurns": []})).is_empty());
+}
+
+#[test]
+fn the_person_hears_once_that_a_job_is_done_or_needs_them() {
+    let job = |rev: u64, state: &str, why: Option<&str>| read(json!({"rev": rev, "state": state, "why": why}));
+    let working = job(6, "working", None);
+    assert_eq!(news(&working, &job(7, "ended", Some("done"))), Some(News::Done));
+    assert_eq!(news(&working, &job(7, "halted", Some("asks"))), Some(News::Asks));
+    assert_eq!(news(&job(6, "waiting", None), &job(7, "halted", Some("ai_limit"))), Some(News::Asks));
+    assert_eq!(news(&working, &job(7, "waiting", None)), None, "it goes on by itself");
+    assert_eq!(news(&job(6, "halted", Some("asks")), &job(7, "working", None)), None);
+    for why in ["stopped", "declined", "left", "replaced", "chat_gone"] {
+        assert_eq!(news(&working, &job(7, "ended", Some(why))), None, "{why} is no news of the teammate");
+    }
+    assert_eq!(news(&working, &job(6, "ended", Some("done"))), None, "the same word again");
+    assert_eq!(news(&job(1, "offered", None), &job(7, "ended", Some("done"))), None, "the answer itself is told");
+
+    let asked = |rev: u64, said: &str| read(json!({"rev": rev, "state": "halted", "why": "asks", "said": said}));
+    let first = asked(6, "Which size?");
+    assert_eq!(news(&first, &asked(7, "Which colour?")), Some(News::Asks), "another question");
+    assert_eq!(news(&first, &asked(7, "Which size?")), None);
+    assert_eq!(news(&first, &job(7, "ended", Some("done"))), Some(News::Done), "the answer was all it needed");
 }

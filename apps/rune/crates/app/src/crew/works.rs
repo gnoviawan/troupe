@@ -57,6 +57,7 @@ pub(crate) struct WorksUi {
     picked: BTreeMap<String, u32>,
     menu: Option<RoundsMenu>,
     pub(super) row: super::works_group::RowUi,
+    pub(super) ends: super::works_notices::Ends,
 }
 
 impl WorksUi {
@@ -120,6 +121,7 @@ impl State {
     /// A frame of the scope. An older host answers with its Crew view, which has none of this.
     pub(crate) fn crew_works_watched(&mut self, value: &Value, delta: bool) {
         let ui = &mut self.crew_ui.works;
+        let before = ui.list.known().then(|| ui.list.clone());
         if delta {
             ui.list.change(value);
         } else if ui.list.replace(value) {
@@ -131,6 +133,7 @@ impl State {
         let WorksUi { list, trouble, picked, .. } = ui;
         trouble.retain(|id, (rev, _)| list.get(id).is_some_and(|work| work.rev == *rev));
         picked.retain(|id, _| list.get(id).is_some());
+        self.crew_tell_works(before);
     }
 
     /// The jobs whose card stands under an answer in `chat`, on a page of `group` or on none of any

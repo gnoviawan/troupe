@@ -14,13 +14,23 @@
 //! read, or a Troupe with another version of it wrote it. Then [`can_be_of`]
 //! says of which groups each thing is until somebody knows better. That is the
 //! person, with "Use everywhere".
+//!
+//! A client makes the id of a group from its name, so a later group can have the
+//! id of a deleted one. What is left of the deleted one gets another id then
+//! ([`Retired`]), wherever it is kept: when the group is deleted, and again
+//! before a group with its id is made. The second finds what the first missed: a
+//! group that an older Troupe deleted, one that was lost with the record, and
+//! what a host left that stopped in between. The transcripts of a group have no
+//! need of it, because `rooms` deletes them at both moments.
 
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
+use troupe_protocol::ws::CrewNoteFrom;
 
-use super::model::CrewState;
+use super::model::{CrewError, CrewState, MAX_ID_CHARS};
 use super::place::Place;
+use super::store::{io_error, CrewStore};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +81,111 @@ pub(super) fn can_be_of(crew: &CrewState, member: &str, hire: u64) -> Vec<String
     groups
 }
 
+/// How much of the new id nobody can guess.
+const UNIQUE_CHARS: usize = 16;
+
+/// A group that is gone, and the id that what is left of it gets. That is an id
+/// as any other, because an older Troupe reads it too: to that one it is a
+/// deleted group.
+pub(super) struct Retired {
+    pub(super) id: String,
+    now: String,
+}
+
+impl Retired {
+    pub(super) fn new(id: &str) -> Self {
+        let unique = uuid::Uuid::new_v4().simple().to_string();
+        let head: String = id.chars().take(MAX_ID_CHARS - UNIQUE_CHARS - 1).collect();
+        let head = head.trim_end_matches('-');
+        Self {
+            id: id.to_string(),
+            now: format!("{head}-{}", &unique[..UNIQUE_CHARS]),
+        }
+    }
+
+    /// Each of these answers whether it was the group's.
+    pub(super) fn rename(&self, id: &mut String) -> bool {
+        let is_its = *id == self.id;
+        if is_its {
+            id.clone_from(&self.now);
+        }
+        is_its
+    }
+
+    pub(super) fn rename_in(&self, ids: &mut BTreeSet<String>) -> bool {
+        let is_its = ids.remove(&self.id);
+        if is_its {
+            ids.insert(self.now.clone());
+        }
+        is_its
+    }
+
+    pub(super) fn rename_place(&self, place: &mut Place) -> bool {
+        if let Place::Group { id } = place {
+            self.rename(id)
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn rename_origin(&self, from: &mut CrewNoteFrom) -> bool {
+        let place = from.place.as_mut();
+        place.is_some_and(|place| self.rename_place(place))
+    }
+}
+
+impl CrewStore {
+    /// What was learned in the group `gone` gets its new id. The notes come
+    /// first: with them is whether the group was open. Call it with the writer
+    /// locked.
+    pub(super) fn retire(&self, gone: &Retired) -> Result<(), CrewError> {
+        self.remembered
+            .retire(gone)
+            .map_err(|error| io_error("saving where notes were learned", &error))?;
+        self.retire_skills(gone)
+    }
+
+    /// A Troupe from before this one left what is kept of a deleted group under
+    /// its id, and another group can have that by now. Nobody can say of which
+    /// of the two something is, so all of it is of the deleted one. Call it
+    /// before anybody works.
+    pub(super) fn retire_older(&self) {
+        if self.writable().is_err() {
+            return;
+        }
+        let _writer = self.writer.lock();
+        let mut next = self.state();
+        let ids: BTreeSet<String> = next
+            .private_work
+            .iter()
+            .filter(|work| next.group(&work.group).is_some())
+            .map(|work| work.group.clone())
+            .collect();
+        for id in ids {
+            let gone = Retired::new(&id);
+            // The record goes last: it is why the next start tries again.
+            if self.retire(&gone).is_err() {
+                return;
+            }
+            next.retire(&gone);
+        }
+        if let Err(error) = self.finish(next) {
+            log::warn!("[crew] a deleted group keeps its id ({})", error.code());
+        }
+    }
+}
+
 impl Groups {
+    /// What is left of `gone` is as open as it was. The old id stays until a
+    /// group has it: a host that stops now may not have renamed all of it.
+    pub(super) fn retire(&mut self, gone: &Retired) -> bool {
+        let was_open = self.open_when_gone.contains(&gone.id);
+        if was_open {
+            self.open_when_gone.insert(gone.now.clone());
+        }
+        was_open
+    }
+
     /// Whether these are the groups of `crew`, as they are there.
     pub(super) fn are_of(&self, crew: &CrewState) -> bool {
         self.now == groups_of(crew)
