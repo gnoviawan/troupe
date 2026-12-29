@@ -499,14 +499,20 @@ fn status(t: &Tokens, m: &CrewMemberView, doing: Doing, phone: bool) -> Option<E
                     .build(c.muted_foreground, false),
             )
             .child(word("Working", c.muted_foreground, 400.0)),
-        Doing::NeedsYou => row()
-            .h(if phone { 24.0 } else { 18.0 })
-            .px(6.0)
-            .gap(4.0)
-            .items_center()
-            .radius(6.0)
-            .fill(c.warning.alpha(0.10))
-            .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
-            .child(word("Needs you", c.warning, 500.0)),
+        Doing::NeedsYou => amber_mark(t, "Needs you", phone),
     })
+}
+
+/// The one amber mark of the crew: "Needs you", and "Always asks" on a request.
+pub(super) fn amber_mark(t: &Tokens, words: &str, phone: bool) -> El {
+    let ink = t.colors.warning;
+    row()
+        .h(if phone { 24.0 } else { 18.0 })
+        .px(6.0)
+        .gap(4.0)
+        .items_center()
+        .radius(6.0)
+        .fill(ink.alpha(0.10))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(ink))
+        .child(text(words.to_owned()).font(sans(small(phone), 500.0, 16.0)).color(ink).single_line())
 }

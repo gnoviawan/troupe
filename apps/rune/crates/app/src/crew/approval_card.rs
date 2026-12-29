@@ -312,18 +312,10 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
 }
 
 fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
-    row()
+    super::code_home_view::amber_mark(t, "Always asks", phone)
         .key(format!("crew-approval-always-{id}"))
         .label(format!("Always asks: {label}"))
         .help(label.to_owned())
-        .h(if phone { 26.0 } else { 22.0 })
-        .px(8.0)
-        .gap(4.0)
-        .items_center()
-        .radius(13.0)
-        .fill(t.colors.warning.alpha(0.16))
-        .child(el().size(5.0, 5.0).radius(2.5).fill(t.colors.warning))
-        .child(text("Always asks").font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.warning).single_line())
 }
 
 /// Yes, Edit and no, and in a talk the "without asking" switch under them. What the card can't
