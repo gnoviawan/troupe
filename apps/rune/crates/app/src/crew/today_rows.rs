@@ -119,7 +119,8 @@ impl<'a> Entry<'a> {
             .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
             .color(c.foreground)
             .wrap()
-            .max_lines(2);
+            // The group stands after the title, and two lines of a phone end before it.
+            .max_lines(if phone { 3 } else { 2 });
         let under = self.under.clone().map(|under| {
             text(under)
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))

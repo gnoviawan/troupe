@@ -66,6 +66,8 @@ fn a_job_of_a_group_stands_once_while_a_teammate_does_a_part_of_it() {
         let rt = drawn(s, size);
         assert!(says(&rt, &format!("Mia is working on “{CAFES}” in Shop team")) && says(&rt, "3 of 6"), "{size:?}");
         assert_eq!(times(&rt, CAFES), 1, "{size:?}");
+        let line = rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|text| text.contains(CAFES))).expect("her line");
+        assert!(size == DESKTOP || line.rect[3] > 50.0, "a phone has room for the group after a long title: {:?}", line.rect);
         assert!(!present(&rt, "crew-today-row-shop-raka"), "Raka's part is Mia's job");
         assert!(present(&rt, "crew-today-row-crew-leo") && !present(&rt, "crew-today-row-crew-bima"));
         assert!(date(&rt).contains("3 working · 1 done today"), "{size:?}: {}", date(&rt));
