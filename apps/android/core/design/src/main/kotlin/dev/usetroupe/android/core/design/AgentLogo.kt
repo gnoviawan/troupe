@@ -203,16 +203,16 @@ fun AgentLogo(
 private data class LogoKey(val spec: AgentLogoSpec, val dark: Boolean, val ink: Color, val px: Int)
 
 /** [image] is null when there is no logo or it cannot be drawn. */
-private class DrawnLogo(val image: ImageBitmap?, val tinted: Boolean)
+private class AgentPicture(val image: ImageBitmap?, val tinted: Boolean)
 
 /**
  * Every row of a chat list has a logo, and a list has few agents: each one is drawn once. As shapes they would
- * be drawn again in each frame of a moving page, and [tinted][DrawnLogo.tinted] ones, whose shapes can overlap,
+ * be drawn again in each frame of a moving page, and [tinted][AgentPicture.tinted] ones, whose shapes can overlap,
  * in a layer for each row. Only the main thread asks.
  */
-private val drawnLogos = LruCache<LogoKey, DrawnLogo>(64)
+private val drawnLogos = LruCache<LogoKey, AgentPicture>(64)
 
-private fun drawLogo(context: Context, key: LogoKey): DrawnLogo {
-    val (text, brand) = AgentLogoCatalog.get(context).resolve(key.spec) ?: return DrawnLogo(null, tinted = false)
-    return DrawnLogo(render(paint(text, brand, key.dark, key.ink), key.px), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
+private fun drawLogo(context: Context, key: LogoKey): AgentPicture {
+    val (text, brand) = AgentLogoCatalog.get(context).resolve(key.spec) ?: return AgentPicture(null, tinted = false)
+    return AgentPicture(render(paint(text, brand, key.dark, key.ink), key.px), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
 }
