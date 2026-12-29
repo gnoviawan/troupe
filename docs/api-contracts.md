@@ -2605,7 +2605,10 @@ connection without write access may watch and does not count, because it cannot 
   also stops the sub-agents that `turnId` and the rounds started: started with `subagent_start`,
   waiting as a task, or inside the member's own agent where that one lets the host stop them. What
   they reported and nobody read, and what they still report, starts no turn. A sub-agent of
-  another turn of the chat works on.
+  another turn of the chat works on. The same goes for each teammate the work was handed to, at any
+  depth and also when its turn ended: its turn, its sub-agents and what it does late for that turn
+  stop, and it posts nothing more of it. What a person asked that teammate beside the work goes on,
+  also a work of its own. A stop of one turn that ends no work leaves the sub-agents alone.
 - **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
   says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
 - **Push and unread:** while another round follows, the end of a turn of the work sends no push and

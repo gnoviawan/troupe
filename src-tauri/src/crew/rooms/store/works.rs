@@ -18,6 +18,17 @@ use crate::crew::rooms::works::Work;
 const KEPT: i64 = 200;
 const SHOWN: i64 = 50;
 
+/// The turns of the job `?2` that the chat turn `?1` told of: that one, its
+/// rounds, and all that they led to, what a chat did late for one of them too.
+/// Another job that a person let begin there is not of it.
+const JOB: &str = "WITH RECURSIVE job(id, request_id) AS (
+     SELECT id, request_id FROM entry
+         WHERE (chat_turn_id = ?1 AND follows IS NULL) OR work_id = ?2
+     UNION SELECT entry.id, entry.request_id FROM job JOIN entry
+         ON entry.request_id = job.request_id
+         AND (entry.from_turn_id = job.id OR entry.follows = job.id)
+         WHERE entry.work_id IS NULL OR entry.work_id = ?2)";
+
 /// Which jobs a change is about.
 #[derive(Debug, Clone, Copy)]
 pub enum Works<'a> {
@@ -187,6 +198,51 @@ impl RoomStore {
             params![request, more, REQUEST_HAND_OFFS],
         )?;
         Ok(lifted > 0)
+    }
+
+    /// Every turn that `work` led to so far, also those that ended: its own and
+    /// those of the teammates it handed work to, at any depth.
+    pub fn turns_of_job(&self, work: &Work) -> Result<Vec<Turn>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(&format!(
+            "{JOB} SELECT * FROM entry WHERE id IN (SELECT id FROM job) ORDER BY seq"
+        ))?;
+        let turns = query
+            .query_map(params![work.turn_id, work.id], read_turn_row)?
+            .collect();
+        turns
+    }
+
+    /// The queued and running ones of [`Self::turns_of_job`], but not what its
+    /// own chat runs while that `answers_on`.
+    pub(super) fn open_turns_of_job(&self, work: &Work, answers_on: bool) -> Result<Vec<Turn>> {
+        let mut turns = self.turns_of_job(work)?;
+        turns.retain(|turn| {
+            let is_open = matches!(turn.state, TurnState::Queued | TurnState::Running);
+            is_open && !(answers_on && turn.chat_id.as_ref() == Some(&work.chat_id))
+        });
+        Ok(turns)
+    }
+
+    /// Nobody is told how the hand-offs of `work` end, nor of a limit that only
+    /// it still waits at.
+    pub(super) fn forget_job(&self, work: &Work) -> Result<()> {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction()?;
+        for sql in [
+            "UPDATE entry SET reported_to = ''
+             WHERE cause = 'handoff' AND reported_to IS NULL
+             AND from_turn_id IN (SELECT id FROM job)",
+            "UPDATE request SET cap_turn = ''
+             WHERE id IN (SELECT request_id FROM job)
+             AND capped IS NOT NULL AND cap_turn IS NULL
+             AND NOT EXISTS (
+                 SELECT 1 FROM entry WHERE request_id = request.id
+                 AND state IN ('queued', 'running') AND id NOT IN (SELECT id FROM job))",
+        ] {
+            tx.execute(&format!("{JOB} {sql}"), params![work.turn_id, work.id])?;
+        }
+        tx.commit()
     }
 
     /// `group` is gone. Answers the jobs that went with it.

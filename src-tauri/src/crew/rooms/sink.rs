@@ -76,6 +76,8 @@ struct Late {
     entry: Option<String>,
     /// The agent went on by itself, without a turn.
     unprompted: bool,
+    /// It is of a job that a person stopped, and nobody hears its words.
+    is_stopped: bool,
 }
 
 /// [`Late`] work as the engine needs it to make its entry.
@@ -253,13 +255,15 @@ impl Chats {
             return;
         };
         let late = work.late_work(chat);
-        work.late = None;
+        let is_stopped = work.late.take().is_some_and(|late| late.is_stopped);
         self.ended
             .extend(work.end(chat, how).map(|ended| EndedWork {
                 // What an agent does without a turn says nothing of a job.
                 heard: late.as_ref().is_some_and(|late| late.unprompted),
                 ..ended
             }));
+        // An agent that went on by itself says "over" also when it was stopped.
+        let how = if is_stopped { How::Cancelled } else { how };
         self.ended_late
             .extend(late.map(|work| EndedLate { work, how }));
     }
@@ -622,6 +626,17 @@ impl RoomsSink {
         .flatten()
     }
 
+    /// [`Self::stop`] of the work `root` with the job it is for: what `chat`
+    /// says late in it is not shown either.
+    pub(super) fn stop_with_job(&self, chat: &str, root: &str) {
+        self.with_open(chat, root, |work| {
+            work.stopping = true;
+            if let Some(late) = &mut work.late {
+                late.is_stopped = true;
+            }
+        });
+    }
+
     /// The move that cut off `turn` is over. When no turn followed, its work
     /// has ended.
     pub(super) fn move_over(&self, chat: &str, turn: &str) {
@@ -770,6 +785,7 @@ impl RoomsSink {
             work.late = Some(Late {
                 entry: None,
                 unprompted: true,
+                is_stopped: false,
             });
         }
     }
