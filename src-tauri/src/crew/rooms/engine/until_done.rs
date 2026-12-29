@@ -396,7 +396,7 @@ impl UntilDone {
 /// Whether `message` says no other number than `number`, in digits or as an
 /// English word. Not "one", which mostly counts nothing: "good one". One that
 /// may be a time, a price or a number to add does not count, nor any in doubt.
-fn holds_number(message: &str, number: u32) -> bool {
+pub(super) fn holds_number(message: &str, number: u32) -> bool {
     const FROM_TWO: [&str; 19] = [
         "two",
         "three",
