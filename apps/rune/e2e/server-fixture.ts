@@ -9,6 +9,9 @@
  * kills it. Nothing here touches the developer's real Troupe state or GitHub
  * login.
  *
+ * SIGUSR2 takes the server off, and the next one starts it again on the same
+ * state dir and port; `server-is` says `off` or `on` once that is done.
+ *
  * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8288), E2E_OUT (required),
  * E2E_FIRST_RUN=1 leaves onboarding undone and seeds no project and no
  * sub-agent profile, so the app opens on its first run. E2E_SECOND_AGENT=1
@@ -245,6 +248,19 @@ class Fixture {
     }
   }
 
+  /** Takes the server off, or starts it again. */
+  async switch(): Promise<void> {
+    const isOn = this.child !== null
+    if (isOn) {
+      await this.stop()
+      this.child = null
+    } else {
+      await this.start()
+    }
+    await writeFile(join(OUT, 'server-is'), isOn ? 'off' : 'on')
+    console.log(`[fixture] server ${isOn ? 'off' : 'on again'}`)
+  }
+
   async stop(): Promise<void> {
     const child = this.child
     if (!child || child.exitCode !== null || child.signalCode !== null) return
@@ -273,6 +289,12 @@ async function main(): Promise<void> {
   }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
+  process.on('SIGUSR2', () => {
+    fixture.switch().catch((error) => {
+      console.error(error)
+      process.exit(1)
+    })
+  })
   // Keep the fixture process alive; the runner owns its lifetime.
   await new Promise<void>(() => {})
 }

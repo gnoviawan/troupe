@@ -13,6 +13,7 @@ on:
       - 'tests/e2e/fake-longrun-agent.ts'
       - 'tests/e2e/fake-crew-turns.ts'
       - 'tests/e2e/fake-check-turns.ts'
+      - 'tests/e2e/fake-phone-turns.ts'
       - 'tests/e2e/seeded-server-args.ts'
   workflow_dispatch:
     inputs:
@@ -23,7 +24,7 @@ on:
       journey:
         description: Which journey to drive
         type: choice
-        options: [all, crew, first-run, until-done, check]
+        options: [all, crew, first-run, until-done, check, phone]
         default: all
 
 permissions:
@@ -185,7 +186,7 @@ jobs:
     name: Drive Crew live
     needs: [server, app]
     runs-on: ubuntu-22.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -256,6 +257,7 @@ jobs:
             ${{ runner.temp }}/rune-crew-e2e-artifacts/*.log
             ${{ runner.temp }}/rune-crew-e2e-artifacts/failure-*
             ${{ runner.temp }}/rune-crew-e2e-artifacts/check/sent/*.jsonl
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/phone/sent/*.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/app-logs/
             ${{ runner.temp }}/rune-crew-e2e-artifacts/server/server.log
           retention-days: 14

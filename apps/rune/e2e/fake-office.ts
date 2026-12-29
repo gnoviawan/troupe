@@ -42,6 +42,16 @@ const TOOLS = {
       }
     },
     {
+      // It goes to an id, so nobody sees in the call who gets it.
+      name: 'reply_in_thread',
+      description: 'Answer in a thread.',
+      inputSchema: {
+        type: 'object',
+        properties: { thread_id: text, body: text },
+        required: ['thread_id', 'body']
+      }
+    },
+    {
       name: 'read_email',
       description: 'Read a mail.',
       inputSchema: { type: 'object', properties: { subject: text }, required: ['subject'] },

@@ -30,6 +30,10 @@ export type CheckStep =
   | { host: string; args: Fields }
   /** The plan of the AI is used up here. */
   | { usedUp: true }
+  /** Does something that needs a yes. After a no it says `no` and ends. */
+  | { by: (wire: CheckWire, say: (text: string) => void) => Promise<Came>; no: string }
+
+type Came = 'yes' | 'no' | 'over'
 
 /** What a turn needs of the agent that runs it. */
 export interface CheckWire {
@@ -40,6 +44,8 @@ export interface CheckWire {
   update: (update: Fields) => void
   /** Sends `session/request_permission` and gives the option that was picked. */
   ask: (params: Fields) => Promise<string | null>
+  /** Sends `_session/question` and gives the answers, null when there are none. */
+  question: (params: Fields) => Promise<string[] | null>
   callApp: (app: string, tool: string, args: Fields) => Promise<JsonValue>
   callHost: (tool: string, args: Fields) => Promise<JsonValue>
 }
@@ -278,6 +284,13 @@ export async function runCheckTurn(steps: CheckStep[], wire: CheckWire): Promise
     else if ('host' in step) {
       const answer = answerOf(await wire.callHost(step.host, step.args))
       if (answer.failed) say(`CALL_FAILED=${step.host} ${answer.words}`)
+    } else if ('by' in step) {
+      const came = await step.by(wire, say)
+      if (came === 'over') return 'over'
+      if (came === 'no') {
+        say(step.no)
+        return 'end'
+      }
     } else {
       const call = wire.asksLike === 'codex' ? callLikeCodex : callLikeClaude
       const came = await call(wire, step)

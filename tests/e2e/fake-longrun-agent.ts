@@ -166,7 +166,8 @@
  * A crew member with the apps Mail and Bank (Crew live E2E, journey `check`) sends
  * mails and money with them after words of the message, without a marker, and asks
  * for each call as Claude's adapter does, or as Codex's with ASKS_LIKE=codex. See
- * `fake-check-turns.ts`.
+ * `fake-check-turns.ts`. What a person writes from the phone (journey `phone`) is
+ * found by its words too, see `fake-phone-turns.ts`.
  *
  * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
  * those, and they quote what others wrote, with the markers of earlier prompts.
@@ -178,6 +179,7 @@ import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
 import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
+import { phoneTurn } from './fake-phone-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -1135,8 +1137,8 @@ async function runCrewTurn(id: number | string, sessionId: string, turn: CrewTur
 }
 
 const ASKS_LIKE: AsksLike = process.env.ASKS_LIKE === 'codex' ? 'codex' : 'claude'
-/** Who waits for the answer to a permission request of `fake-check-turns.ts`, by its id. */
-const appAnswers = new Map<string, (picked: string | null) => void>()
+/** Who waits for the answer to a request of `fake-check-turns.ts`, by its id. */
+const appAnswers = new Map<string, (answer: JsonRpcMessage) => void>()
 let nextAppAsk = 1
 
 /** A turn of `fake-check-turns.ts`: asks for what it does with an app, does it and answers. */
@@ -1153,18 +1155,23 @@ async function runAppTurn(
     tool: string,
     args: Record<string, JsonValue>
   ) => (server ? callTroupeMcp(server, tool, args) : Promise.resolve('the session has no such app'))
+  const request = (method: string, params: JsonValue): Promise<JsonRpcMessage> =>
+    new Promise((done) => {
+      const ask = `fake-app-ask-${nextAppAsk++}`
+      appAnswers.set(ask, done)
+      write(JSON.stringify({ jsonrpc: '2.0', id: ask, method, params }))
+    })
   const end = await runCheckTurn(steps, {
     asksLike: ASKS_LIKE,
     sessionId,
     isOver,
     update: (update) => notify('session/update', { sessionId, update }),
-    ask: (params) =>
-      new Promise((done) => {
-        const ask = `fake-app-ask-${nextAppAsk++}`
-        appAnswers.set(ask, done)
-        const method = 'session/request_permission'
-        write(JSON.stringify({ jsonrpc: '2.0', id: ask, method, params }))
-      }),
+    ask: async (params) => pickedOption(await request('session/request_permission', params)),
+    question: async (params) => {
+      const { result } = await request('_session/question', params)
+      const values = (result as Record<string, JsonValue> | undefined)?.values
+      return Array.isArray(values) ? values.map(String) : null
+    },
     callApp: (app, tool, args) => call(appsBySession.get(sessionId)?.get(app), tool, args),
     callHost: (tool, args) => call(troupeMcpBySession.get(sessionId), tool, args)
   })
@@ -1549,7 +1556,7 @@ function handle(msg: JsonRpcMessage): void {
     const answered = appAnswers.get(String(id))
     if (answered) {
       appAnswers.delete(String(id))
-      answered(pickedOption(msg))
+      answered(msg)
       return
     }
     if (typeof id === 'string' && pendingAsks.has(id)) {
@@ -1650,6 +1657,12 @@ function handle(msg: JsonRpcMessage): void {
       const crew = crewTurn(promptText(p.prompt), whole)
       if (crew && id !== undefined) {
         void runCrewTurn(id, sessionId, crew)
+        return
+      }
+      // After the rounds of a job, which may quote what began it.
+      const fromPhone = phoneTurn(promptText(p.prompt))
+      if (fromPhone && id !== undefined) {
+        void runAppTurn(id, sessionId, fromPhone)
         return
       }
       const toldAnswer = toldOf(promptText(p.prompt), told)
