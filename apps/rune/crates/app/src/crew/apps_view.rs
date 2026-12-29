@@ -108,6 +108,9 @@ pub(super) fn button(t: &Tokens, key: &str, label: &str, variant: ButtonVariant,
 
 /// "Finish in your browser", while the sign-in page is open there.
 pub(super) fn waiting(t: &Tokens, phone: bool) -> El {
+    let words = quiet(t, phone, "Finish in your browser");
+    // Under a name with a button beside it, a small phone has room for a word or two on a line.
+    let words = if phone { words.wrap().max_lines(3).shrink() } else { words.single_line().truncate() };
     row()
         .key("sign-in-waiting")
         .role("status")
@@ -115,7 +118,7 @@ pub(super) fn waiting(t: &Tokens, phone: bool) -> El {
         .gap(6.0)
         .items_center()
         .child(Spinner::new().size(12.0).decorative().build(t.colors.muted_foreground, false))
-        .child(quiet(t, phone, "Finish in your browser").single_line().truncate().min_w(0.0))
+        .child(words.min_w(0.0))
 }
 
 /// Starts a sign-in, or starts it over after a failure.

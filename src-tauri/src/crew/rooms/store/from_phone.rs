@@ -2,7 +2,8 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use super::{Result, RoomStore};
+use super::{read_turn_row, Result, RoomStore};
+use crate::crew::rooms::model::Turn;
 
 impl RoomStore {
     /// The messenger that the message `id` was written in, when that was, and
@@ -17,6 +18,16 @@ impl RoomStore {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         );
         written.optional()
+    }
+
+    /// All turns that the message `id` led to, the oldest first.
+    pub fn turns_for(&self, id: &str) -> Result<Vec<Turn>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(
+            "SELECT * FROM entry WHERE request_id = ?1 AND kind = 'turn' ORDER BY seq",
+        )?;
+        let turns = query.query_map(params![id], read_turn_row)?;
+        turns.collect()
     }
 
     /// The newest message of `group` that came from there.

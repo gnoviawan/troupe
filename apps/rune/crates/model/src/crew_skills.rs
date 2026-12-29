@@ -122,6 +122,12 @@ impl Skills {
         self.of(member)?.offers.iter().find(|offer| offer.id == id)
     }
 
+    /// Every change the host still has, the oldest first.
+    #[must_use]
+    pub fn changes(&self) -> &[CrewSkillChange] {
+        &self.changes
+    }
+
     #[must_use]
     pub fn change(&self, id: &str) -> Option<&CrewSkillChange> {
         self.changes.iter().find(|change| change.id == id)

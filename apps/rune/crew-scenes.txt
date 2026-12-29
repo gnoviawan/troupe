@@ -6,11 +6,13 @@ code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
 code-crew-about-skills
 code-crew-activity
+code-crew-activity-told
 code-crew-apart
 code-crew-apart-open
 code-crew-approval
 code-crew-approval-own-answers
 code-crew-box-skills
+code-crew-chat-apps 1440x900 1024x768
 code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-learned
@@ -49,15 +51,16 @@ code-crew-working
 crew-about
 crew-about-abilities 1440x1100 390x1900
 crew-about-abilities-empty 1440x900 390x1100
-crew-about-brain
-crew-about-brain-account
+crew-about-brain 1440x900 390x844 320x640
+crew-about-brain-account 1440x900 390x844 320x640
+crew-about-brain-account-used 1440x900 390x844 320x640
 crew-about-brain-go-on
 crew-about-brain-none
-crew-about-brain-other-ai
-crew-about-brain-signed-out
-crew-about-job-full
-crew-about-job-saved
-crew-about-job-shared
+crew-about-brain-other-ai 1440x900 390x844 320x640
+crew-about-brain-signed-out 1440x900 390x844 320x640
+crew-about-job-full 1440x900 390x844 320x640
+crew-about-job-saved 1440x900 390x844 320x640
+crew-about-job-shared 1440x900 390x844 320x640
 crew-about-memory 1440x1100 390x1400
 crew-about-memory-alike
 crew-about-memory-detailed
@@ -88,6 +91,7 @@ crew-activity-no-match
 crew-activity-requests-refused
 crew-activity-search
 crew-activity-times
+crew-activity-told 1440x900 390x844 320x640
 crew-activity-unread
 crew-apart
 crew-apart-asks
@@ -98,7 +102,7 @@ crew-apart-open
 crew-apart-waiting
 crew-approval-answered-there 1440x900 390x844 320x640
 crew-approval-answered-there-light
-crew-approval-chat
+crew-approval-chat 1440x900 390x844 320x640
 crew-approval-command
 crew-approval-command-today
 crew-approval-comment
@@ -198,13 +202,13 @@ crew-edit-name
 crew-faces-done
 crew-faces-idle
 crew-faces-working
-crew-first-ai
-crew-first-ai-failed
-crew-first-ai-installing
+crew-first-ai 1440x900 390x844 320x640
+crew-first-ai-failed 1440x900 390x844 320x640
+crew-first-ai-installing 1440x900 390x844 320x640
 crew-first-ai-other
-crew-first-ai-sign-in
+crew-first-ai-sign-in 1440x900 390x844 320x640
 crew-first-ai-why
-crew-first-apps
+crew-first-apps 1440x900 390x844 320x640
 crew-first-apps-added
 crew-first-apps-connect
 crew-first-apps-empty
@@ -215,10 +219,10 @@ crew-first-apps-offers-light
 crew-first-apps-waiting 1440x900 390x844 320x640
 crew-first-chat
 crew-first-hiring
-crew-first-meet
-crew-first-refused
+crew-first-meet 1440x900 390x844 320x640
+crew-first-refused 1440x900 390x844 320x640
 crew-first-refused-all
-crew-first-suggested
+crew-first-suggested 1440x900 390x844 320x640
 crew-first-suggested-light
 crew-from-code 1440x900
 crew-group
@@ -302,9 +306,9 @@ crew-group-words-back
 crew-group-writing
 crew-group-writing-held
 crew-group-writing-two
-crew-hire
-crew-hire-apps
-crew-hire-form
+crew-hire 1440x900 390x844 320x640
+crew-hire-apps 1440x900 390x844 320x640
+crew-hire-form 1440x900 390x844 320x640
 crew-hire-instead
 crew-hire-jobs
 crew-hire-light
@@ -312,7 +316,7 @@ crew-hire-no-agent
 crew-hire-no-apps
 crew-hire-reconnected
 crew-hire-refused
-crew-hire-signed-out
+crew-hire-signed-out 1440x900 390x844 320x640
 crew-hire-throw-away
 crew-idea-marker
 crew-ideas
@@ -464,7 +468,7 @@ crew-switch-computers
 crew-today-ask 1440x900
 crew-today-ask-drop 1440x900
 crew-today-ask-files 1440x900
-crew-today-busy 1440x900 390x844 1024x768
+crew-today-busy 1440x900 390x844 1024x768 320x640
 crew-today-busy-light
 crew-today-checking
 crew-today-first
@@ -488,7 +492,7 @@ crew-today-skill-offer
 crew-today-until
 crew-today-until-light
 crew-today-until-needs
-crew-today-waiting
+crew-today-waiting 1440x900 390x844 320x640
 crew-unavailable
 crew-until-ai-limit
 crew-until-asks

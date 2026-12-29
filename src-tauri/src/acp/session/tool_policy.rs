@@ -492,7 +492,7 @@ fn path_permitted(root: &Path, path: &Path) -> bool {
 /// Whether `path` is one of [`PROTECTED_FILES`], an env file or in one of
 /// [`PROTECTED_DIRS`]. Give a path in the root without the root, which may be
 /// in such a folder itself.
-fn is_protected(path: &Path) -> bool {
+pub(crate) fn is_protected(path: &Path) -> bool {
     path.components().any(|component| {
         let Component::Normal(name) = component else {
             return false;

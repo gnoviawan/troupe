@@ -1335,7 +1335,7 @@ impl State {
                         model::crew_skills::SCOPE => self.crew_skills_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // An older host has none of this, and nothing is shown.
-                        model::crew_remembered::SCOPE => {}
+                        model::crew_remembered::SCOPE => self.crew_ui.remembered.heard = true,
                         model::crew_works::SCOPE => self.crew_works_refused(&error),
                         model::crew_messenger::SCOPE => self.crew_phone_refused(&error),
                         // Only the crew's own watch says that there is no crew.

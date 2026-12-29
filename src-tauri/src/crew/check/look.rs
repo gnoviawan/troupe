@@ -13,7 +13,7 @@ use super::{
     again, amounts, parts, says, Address, AddressKind, Again, Almost, FindingAbout, FindingKind,
     Found, Heard, Likeness, Link, Parts, Strange, Taught, MAX_FINDINGS,
 };
-use crate::crew::requests::ApprovalRequest;
+use crate::crew::requests::{ApprovalRequest, Files};
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewStore};
 use crate::telemetry::crash;
@@ -66,6 +66,7 @@ impl CrewStore {
     /// known what was in it, a no teaches nothing.
     pub fn answered(&self, id: &str, option: Option<String>) -> Result<(), CrewError> {
         let taught = self.requests.taught_by(id, option.as_deref());
+        self.requests.note_given(id, option.as_deref());
         let saved = self.requests.answer(id, option, None, None);
         if let Some((chat, taught)) = taught {
             self.let_through(&chat, &taught);
@@ -84,21 +85,20 @@ impl CrewStore {
     /// screen. No address and no amount.
     pub fn look_first(&self, id: &str) -> Option<String> {
         let read = |request: &ApprovalRequest| {
-            let first = request.found.findings.first()?;
-            let (kind, about) = (first.kind, first.about);
+            let first = request.found.findings.first();
+            let check = first.map(|first| says::to_check(first.kind, first.about));
             Some((
-                kind,
-                about,
+                check.or_else(|| request.found.files.to_check())?,
                 request.member_id.clone()?,
                 request.always_asks.clone(),
             ))
         };
-        let (kind, about, member, guard) = self.requests.read_waiting(id, read).flatten()?;
+        let (check, member, guard) = self.requests.read_waiting(id, read).flatten()?;
         let crew = self.state();
         let who = crew
             .member(&member)
             .map_or("A teammate", |member| member.name.as_str());
-        Some(says::look_first(who, guard.as_deref(), kind, about))
+        Some(says::look_first(who, guard.as_deref(), check))
     }
 }
 
@@ -150,6 +150,7 @@ fn find(
         taught: Arc::new(Taught { addresses, sources }),
         again,
         looked_again: has_looked.then(|| says::looked_again(who, strange.len())),
+        files: Files::default(),
     })
 }
 

@@ -5,6 +5,8 @@ use serde_json::Value;
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewRemembered, CrewRememberedKind as Kind};
 
 pub const SCOPE: &str = "remembered";
+/// The most changes the host lists at first.
+pub const LISTED: usize = 300;
 /// How much of a note one line shows.
 const SHOWN: usize = 80;
 const SECRET: &str = "a note that looks like a password";
@@ -51,6 +53,20 @@ impl Remembered {
             None => self.changes.push(change),
         }
         true
+    }
+
+    /// Every change the host still has, the oldest first.
+    #[must_use]
+    pub fn all(&self) -> &[CrewRemembered] {
+        &self.changes
+    }
+
+    /// Whether the host may have left out changes made at `since` or later: it listed as many as it
+    /// can, and none is older.
+    #[must_use]
+    pub fn cut(&self, since: i64) -> bool {
+        let is_since = |change: &CrewRemembered| i64::try_from(change.from.at).is_ok_and(|at| at >= since);
+        self.changes.len() >= LISTED && self.changes.iter().all(is_since)
     }
 
     #[must_use]
