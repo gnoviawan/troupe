@@ -143,6 +143,7 @@ crew-chat-routine-on
 crew-chat-skill-kept
 crew-chat-skill-offer
 crew-chat-skill-offer-light
+crew-chat-teach
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page

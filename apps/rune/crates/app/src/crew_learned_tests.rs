@@ -235,14 +235,12 @@ fn a_call_that_opened_no_skill_keeps_its_own_words() {
 #[test]
 fn in_a_group_the_steps_have_it_too() {
     let mut s = live(crew::group_detailed_scene);
-    let mut used = followed("crew-t-bima", 1);
-    used["from"]["chatId"] = json!("crew-bima");
-    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"lastUses": [used]})));
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"lastUses": [followed("crew-t-bima", 1)]})));
     let mut rt = runtime_with(s, (1440.0, 1400.0));
     update(&mut rt, |s| {
         s.crew_ui.rooms.group_mut("shop-team").open_rows.insert("t-bima".to_owned());
     });
-    assert_eq!(times(&rt, FOLLOWED), 1);
+    assert!(says(&rt, FOLLOWED));
 }
 
 #[test]

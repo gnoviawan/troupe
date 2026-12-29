@@ -213,7 +213,7 @@ pub use learned_scenes::{
     answered_scene as group_skill_answered_scene, changed_scene as chat_learned_changed_scene, code_scene as code_chat_learned_scene, group_scene as group_learned_scene,
     followed_scene as chat_followed_scene, kept_scene as chat_skill_kept_scene, learned_scene as chat_learned_scene,
     learning_scene as chat_learning_scene, offer_light_scene as chat_skill_offer_light_scene,
-    offer_scene as chat_skill_offer_scene, open_scene as chat_learned_open_scene, today_scene as today_skill_offer_scene,
+    offer_scene as chat_skill_offer_scene, open_scene as chat_learned_open_scene, teach_scene as chat_teach_scene, today_scene as today_skill_offer_scene,
     undone_scene as chat_learned_undone_scene,
 };
 #[cfg(test)]
@@ -316,6 +316,7 @@ mod skills;
 mod skill_calls;
 mod skill_form;
 mod skill_offer;
+pub(crate) mod skill_press;
 mod skill_scenes;
 pub use skill_scenes::{
     code_scene as code_about_skills_scene,

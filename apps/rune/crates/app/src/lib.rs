@@ -264,6 +264,8 @@ mod crew_learned_tests;
 #[cfg(test)]
 mod crew_skill_offer_tests;
 #[cfg(test)]
+mod crew_skill_press_tests;
+#[cfg(test)]
 mod crew_skill_sheet_tests;
 #[cfg(test)]
 mod crew_skills_tests;
@@ -1988,6 +1990,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-skill-kept", crew::chat_skill_kept_scene),
             ("crew-chat-skill-offer", crew::chat_skill_offer_scene),
             ("crew-chat-skill-offer-light", crew::chat_skill_offer_light_scene),
+            ("crew-chat-teach", crew::chat_teach_scene),
             ("crew-group-skill-answered", crew::group_skill_answered_scene),
             ("crew-today-skill-offer", crew::today_skill_offer_scene),
             ("crew-chat-remembered", crew::chat_remembered_scene),

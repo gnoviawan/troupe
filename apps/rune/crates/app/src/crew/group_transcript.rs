@@ -309,7 +309,7 @@ fn earlier(p: &Page) -> El {
 
 /// The turn with the last answer there is, once nobody works any more, or the one that is still
 /// being written and will be that.
-fn last_answer(room: &GroupRoom) -> Option<String> {
+pub(super) fn last_answer(room: &GroupRoom) -> Option<String> {
     let turns = || room.room.turns();
     let writing = |turn: &Turn| room.room.writing(turn).is_some();
     let is_busy = turns().any(|turn| turn.state == TurnState::Running);

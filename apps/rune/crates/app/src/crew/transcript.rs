@@ -205,7 +205,7 @@ pub fn view(
         let key = format!("crew-message-{}", message.id);
         let own = Said { session, id: &message.id, words: &words };
         let can_copy = !message.streaming && !words.trim().is_empty();
-        let copy = (can_copy && !phone).then(|| talk::copy(s, look, own));
+        let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
             let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
             let written = talk::written(look, COLUMN, media, copy, body);

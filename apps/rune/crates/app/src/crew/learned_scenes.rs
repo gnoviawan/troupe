@@ -103,6 +103,22 @@ pub fn undone_scene(s: &mut State) {
     s.crew_skills_watched(&known(&[invoices(&json!({}))], &changes, &json!({})));
 }
 
+/// `--scene crew-chat-teach`: the sheet a long press opens on Bima's last answer, with the press that
+/// asks him to do it like this from now on.
+pub fn teach_scene(s: &mut State) {
+    asked_twice(s);
+    s.crew_skills_watched(&known(&[], &[], &json!({})));
+    s.open_message_sheet(ui::chat::MessageSheet {
+        session: CHAT.to_owned(),
+        message_id: "a2".to_owned(),
+        reply: true,
+        text: "They are on their way. Each one has its number in the first line.".to_owned(),
+        excerpt: ui::markdown::Rendered::default(),
+        edit: None,
+        retry: false,
+    });
+}
+
 /// `--scene code-crew-chat-learned`: the open line in a Code tab.
 pub fn code_scene(s: &mut State) {
     super::code_scenes::with_project(s);
