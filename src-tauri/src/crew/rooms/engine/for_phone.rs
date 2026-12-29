@@ -128,13 +128,18 @@ impl RoomsEngine {
 
     async fn tell_later(self: Arc<Self>, later: SaidLater) {
         let SaidLater { chat, turn, of } = later;
-        let (asked_in, before) = match of {
+        let (root, before) = match of {
             Later::GoesOn(root) => (before_edit(root), None),
             Later::Alone(root) => (before_edit(root), self.sink.told(&chat, &turn)),
-            Later::ByPerson => match self.answers_for_phone(&chat, &turn).await {
-                Some(root) => (root, None),
+            Later::ByPerson => (before_edit(turn.clone()), None),
+        };
+        let asked_in = if is_from_phone(&root) {
+            root
+        } else {
+            match self.answers_for_phone(&chat, &turn).await {
+                Some(root) => root,
                 None => return,
-            },
+            }
         };
         let Some(mut said) = self.said_in(&chat, &turn, true).await else {
             return;
@@ -223,7 +228,10 @@ impl RoomsEngine {
                 continue;
             }
             // It may have said something, and then failed in what came of it.
-            let answer = [last].into_iter().chain(of_member).find(|turn| has_words(turn));
+            let answer = [last]
+                .into_iter()
+                .chain(of_member)
+                .find(|turn| has_words(turn));
             match answer {
                 Some(turn) => found.said.push(self.said_there(group, turn)),
                 None if last.state == TurnState::Done && self.can_read_replies() => {

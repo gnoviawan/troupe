@@ -266,7 +266,12 @@ impl MessengerStore {
             "SELECT goes_to, message FROM inbox WHERE turn_id = ?1 AND goes_to IS NOT NULL
              ORDER BY message IS NULL, seq DESC LIMIT 1",
             [turn_id],
-            |row| Ok((row.get(0)?, row.get::<_, Option<String>>(1)?.map(MessageRef))),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, Option<String>>(1)?.map(MessageRef),
+                ))
+            },
         );
         Ok(asked.optional()?)
     }

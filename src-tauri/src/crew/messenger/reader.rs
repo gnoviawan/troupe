@@ -16,9 +16,12 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use super::at_work::Shows;
 use super::inbox::Inbox;
 use super::link::{plain, Messenger, Trouble};
-use super::store::{self, About, LinkState, Parcel};
+use super::outbox::Sender;
+use super::store::{self, About, Link, LinkState, Parcel};
+use super::words::WasOff;
 use super::{now, words, Address, Came, Courier, Failed, News, Reader as By, What};
 
 /// So long the computer that was connected last goes on when it is sent away.
@@ -27,6 +30,9 @@ const INSISTS_FOR_MS: i64 = 5 * 60 * 1000;
 const TWICE_WITHIN_MS: i64 = 2 * 60 * 1000;
 /// A lost connection is told after this time. Most come back before.
 const LINE_IS_LOST_AFTER_MS: i64 = 10 * 60 * 1000;
+/// When the messenger was not asked for so long, the person is told that this
+/// computer was off.
+pub(super) const OFF_FROM_MS: i64 = 10 * 60 * 1000;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const TIDY_EVERY_MS: i64 = HOUR_MS;
 /// Between two tries, and the least between two looks that brought nothing.
@@ -40,6 +46,10 @@ pub(super) struct Reader {
     /// Until then it does not give up when it is sent away.
     insists_until: i64,
     sent_away_at: Option<i64>,
+    /// The contact has just been connected.
+    is_new: bool,
+    /// When the messenger answered last, since this began.
+    heard_at: Option<i64>,
     /// The first try of those that failed since the last good one.
     line_lost_at: Option<i64>,
     failed_tries: u32,
@@ -55,12 +65,15 @@ impl Reader {
         courier: Option<Arc<dyn Courier>>,
         now: i64,
     ) -> Self {
-        let insists_for = if courier.is_some() { INSISTS_FOR_MS } else { 0 };
+        let is_new = courier.is_some();
+        let insists_for = if is_new { INSISTS_FOR_MS } else { 0 };
         Self {
             messenger,
             courier,
             insists_until: now + insists_for,
             sent_away_at: None,
+            heard_at: None,
+            is_new,
             line_lost_at: None,
             failed_tries: 0,
             is_introduced: false,
@@ -68,14 +81,17 @@ impl Reader {
         }
     }
 
-    /// Reads, and brings what came in to whom it is for. The second goes on when
-    /// nothing more is read, until somebody ends both.
+    /// Reads, brings what came in to whom it is for, sends what they say to it
+    /// and shows that they work. The last three go on when nothing more is read,
+    /// until somebody ends all of it.
     pub(super) async fn run(mut self) {
         let Some(courier) = self.find_courier().await else {
             return;
         };
         let inbox = Inbox::new(Arc::clone(&self.messenger), Arc::clone(&courier));
-        tokio::join!(self.read(&*courier), inbox.run());
+        let sender = Sender::new(Arc::clone(&self.messenger), Arc::clone(&courier));
+        let shows = Shows::new(Arc::clone(&self.messenger), Arc::clone(&courier));
+        tokio::join!(self.read(&*courier), inbox.run(), sender.run(), shows.run());
     }
 
     /// Ends when nobody may write any more, or the messenger does not let it
@@ -166,7 +182,8 @@ impl Reader {
         let Ok(store) = messenger.store() else {
             return Ok(Vec::new());
         };
-        let had_person = store.link()?.is_some_and(|link| link.person.is_some());
+        let before = store.link()?;
+        let had_person = before.as_ref().is_some_and(|link| link.person.is_some());
         let came = if had_person {
             &news.came[..]
         } else {
@@ -206,7 +223,12 @@ impl Reader {
                 kept.too_many
             );
         }
-        if kept.new > 0 {
+        let off = before.as_ref().filter(|_| had_person && may_write);
+        let off = off.and_then(|link| self.was_off(link, now));
+        if let Some(off) = off {
+            messenger.queue.set_off(off);
+        }
+        if kept.new > 0 || off.is_some() {
             messenger.queue.look();
         }
         if kept.too_many > 0 {
@@ -216,6 +238,7 @@ impl Reader {
             store.post(&id, &words, &About::default(), now)?;
         }
         store.heard(now)?;
+        self.heard_at = Some(now);
         if self.tidied_at.is_none_or(|at| now - at >= TIDY_EVERY_MS) {
             store.tidy(now)?;
             self.tidied_at = Some(now);
@@ -231,6 +254,22 @@ impl Reader {
             }
         }
         Ok(groups)
+    }
+
+    /// How long the messenger was not asked, when that was long. The person may
+    /// have written into nothing then.
+    fn was_off(&self, before: &Link, now: i64) -> Option<WasOff> {
+        let last = self.heard_at.or(before.heard_at.filter(|_| !self.is_new));
+        let since = last.filter(|at| now - at >= OFF_FROM_MS)?;
+        // It tried most of that time.
+        let had_no_line = self
+            .line_lost_at
+            .is_some_and(|at| (now - at) * 2 > now - since);
+        Some(WasOff {
+            since,
+            until: now,
+            had_no_line,
+        })
     }
 
     /// Looks for the hello with the code, and answers what came after it. The

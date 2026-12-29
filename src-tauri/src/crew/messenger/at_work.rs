@@ -55,10 +55,9 @@ impl AtWork {
         self.turns.lock().remove(turn_id);
     }
 
-    /// For whom the turn is, while somebody works on it.
-    pub(super) fn whose(&self, turn_id: &str) -> Option<To> {
-        let turns = self.turns.lock();
-        turns.get(turn_id).map(|turn| turn.to.clone())
+    /// Forgets all that `is_known` does not know.
+    pub(super) fn keep(&self, is_known: impl Fn(&str) -> bool) {
+        self.turns.lock().retain(|turn, _| is_known(turn));
     }
 
     fn all(&self) -> Vec<(String, To)> {
@@ -154,12 +153,7 @@ impl Shows {
         })
     }
 
-    fn says_it_takes_long(
-        &self,
-        rooms: &RoomsEngine,
-        turn_id: &str,
-        to: &To,
-    ) -> store::Result<()> {
+    fn says_it_takes_long(&self, rooms: &RoomsEngine, turn_id: &str, to: &To) -> store::Result<()> {
         let id = line_of(turn_id);
         let Ok(store) = self.messenger.store() else {
             return Ok(());

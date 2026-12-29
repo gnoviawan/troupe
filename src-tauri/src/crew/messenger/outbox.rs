@@ -20,6 +20,7 @@ use tokio::time::Instant;
 
 use super::files_out;
 use super::link::{plain, Messenger};
+use super::reader::OFF_FROM_MS;
 use super::routing::To;
 use super::store::{self, About, LinkState, MessengerStore, Outbound, Parcel, WAITS_FOR_MS};
 use super::text::beginning;
@@ -33,7 +34,7 @@ const LONG: Duration = Duration::from_secs(60);
 /// The longest that a time from before the last start is waited for. A clock
 /// that was set back since could make it endless.
 const LONGEST: Duration = Duration::from_secs(60 * 60);
-/// How long the news that the computer was off may hold up the rest.
+/// How long the news that the computer was off holds up the rest, at most.
 const HOLDS_FOR: Duration = Duration::from_secs(60);
 /// So often a message may have arrived without anybody knowing.
 const MOST_IN_DOUBT: u32 = 5;
@@ -45,7 +46,8 @@ pub(super) struct Sender {
     free_at: Option<Instant>,
     /// The id of the last one that may have arrived, and how often that was.
     in_doubt: Option<(String, u32)>,
-    began: Instant,
+    /// Since then something has to be told first.
+    held_at: Option<Instant>,
 }
 
 /// What became of one.
@@ -65,7 +67,7 @@ impl Sender {
             courier,
             free_at: None,
             in_doubt: None,
-            began: Instant::now(),
+            held_at: None,
         }
     }
 
@@ -96,8 +98,7 @@ impl Sender {
         let Some(talk) = self.messenger.talk_now()? else {
             return Ok(LONG);
         };
-        let holds = self.messenger.queue.was_off().is_some();
-        if holds && self.began.elapsed() < HOLDS_FOR {
+        if self.is_held(store)? {
             return Ok(SHORT);
         }
         let Some(next) = store.next_out()? else {
@@ -133,6 +134,20 @@ impl Sender {
             Err(failed) => return self.failed(store, &next, failed),
         }
         Ok(Duration::ZERO)
+    }
+
+    /// Whether the person has to hear first that this computer was off. That is
+    /// known once the messenger has answered the reader, and who has their
+    /// messages a moment later.
+    fn is_held(&mut self, store: &MessengerStore) -> store::Result<bool> {
+        let heard_at = store.link()?.and_then(|link| link.heard_at);
+        let is_back = heard_at.is_none_or(|at| now() - at < OFF_FROM_MS);
+        if is_back && self.messenger.queue.was_off().is_none() {
+            self.held_at = None;
+            return Ok(false);
+        }
+        let held_at = *self.held_at.get_or_insert_with(Instant::now);
+        Ok(held_at.elapsed() < HOLDS_FOR)
     }
 
     fn is_done(

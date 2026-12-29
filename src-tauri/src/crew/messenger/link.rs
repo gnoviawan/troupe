@@ -27,7 +27,8 @@ use super::key::{KeyError, KeyPlace};
 use super::reader::Reader;
 use super::store::{self, Link, LinkState, MessengerStore, StoreError};
 use super::{
-    now, random_code, words, Address, Contact, Courier, Failed, Key, Kind, Mark, Out, Reader as By, Words,
+    now, random_code, words, Address, Contact, Courier, Failed, Key, Kind, Mark, Out, Reader as By,
+    Words,
 };
 use crate::secrets::ProjectSecretStore;
 use crate::web::host_policy::RemotePolicy;
