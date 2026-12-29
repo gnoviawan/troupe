@@ -43,10 +43,11 @@ pub(super) fn block(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     }
     let routines = &s.crew_ui.routines;
     let skips = skipped_by_the_pause(&routines.runs(&RunsOf::Today)?.rows);
-    // One that is gone, or whose teammate left, has nothing to open.
+    // One that is gone, or whose teammate left, has nothing to open. The host gives the same reason
+    // for a teammate who is paused for themselves, and those did not wait for the crew.
     let row = |skipped: &Skipped<'_>| {
         let routine = routines.list.get(skipped.routine)?;
-        let member = s.crew.members.iter().find(|m| m.id == skipped.member)?;
+        let member = s.crew.members.iter().find(|m| m.id == skipped.member && !m.paused)?;
         let id = routine.id.clone();
         let latest = *skipped.at.first()?;
         let said = Line { words: routine.name.clone(), under: when(&skipped.at, now), at: clock(latest) };

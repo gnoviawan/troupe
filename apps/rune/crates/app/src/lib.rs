@@ -1495,6 +1495,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
+    let next_plans = state.plan_usage_tick(now, tx.window_visible());
     let next_limits = state.limits_tick(now);
     let (target_ended, next_target) = state.settings_target_tick(now);
     changed |= target_ended;
@@ -1616,6 +1617,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_accounts,
         next_codex_auth,
         next_chips,
+        next_plans,
         next_limits,
         next_target,
         next_clock,
@@ -1735,6 +1737,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-switch", crew::switch_scene),
             ("crew-switch-computers", crew::switch_computers_scene),
             ("crew-computer-off", crew::computer_off_scene),
+            ("crew-computer-off-chat", crew::computer_off_chat_scene),
             ("crew-computer-off-light", crew::computer_off_light_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-light", crew::rail_light_scene),
@@ -1821,6 +1824,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-ask", crew::today_ask_scene),
             ("crew-today-ask-files", crew::today_ask_files_scene),
+            ("crew-today-ask-drop", crew::today_ask_drop_scene),
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-busy-light", crew::today_busy_light_scene),
             ("crew-today-checking", crew::today_checking_scene),
@@ -2044,6 +2048,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-member-limit-told", crew::member_limit_told_scene),
             ("crew-member-limit-wait", crew::member_limit_wait_scene),
             ("crew-member-app-sign-in", crew::member_app_sign_in_scene),
+            ("crew-member-app-signing-in", crew::member_app_signing_in_scene),
             ("crew-member-arrived", crew::member_arrived_scene),
             ("crew-group-long-words", crew::group_long_words_scene),
             ("crew-group-left", crew::group_left_scene),

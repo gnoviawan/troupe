@@ -103,6 +103,11 @@ fn a_paused_crew_has_what_the_pause_skipped_and_nothing_to_try() {
         tap(&mut rt, "crew-today-skipped-sweep");
         assert_eq!(rt.state.crew_ui.routines.panel.as_deref(), Some("sweep"), "a press opens the routine");
     }
+    let mut s = open(crew::today_paused_scene, DESKTOP).state;
+    s.crew.members.iter_mut().find(|m| m.id == "leo").expect("Leo").paused = true;
+    let rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-today-skipped-sweep"), "Leo is paused for himself");
+    assert!(present(&rt, "crew-today-skipped-promo") && !present(&rt, "crew-today-skipped-more"));
     let rt = open(crew::today_paused_light_scene, DESKTOP);
     assert!(rect(&rt, "crew-today-skipped")[1] < rect(&rt, "crew-today-done")[1]);
     let mut s = rt.state;

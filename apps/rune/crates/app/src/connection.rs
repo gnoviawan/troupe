@@ -14,6 +14,9 @@ use crate::State;
 const GRACE_S: f64 = 1.0;
 /// How often an offline host is asked `GET /health` (`HOST_OFFLINE_PROBE_INTERVAL_MS`).
 const PROBE_S: f64 = 15.0;
+/// How long a host is away before a page of Crew says so. A link that fails three times in a row
+/// has tried for about as long.
+const AWAY_S: f64 = 7.0;
 
 /// One channel's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +139,10 @@ pub(crate) struct Book {
     terminal_known: bool,
     probe_due: Option<f64>,
     probing: bool,
+    /// Since when the host of the control link is offline.
+    away_since: Option<f64>,
+    /// For [`AWAY_S`] at least.
+    away: bool,
     logged: String,
 }
 
@@ -153,6 +160,8 @@ impl Default for Book {
             terminal_known: false,
             probe_due: None,
             probing: false,
+            away_since: None,
+            away: false,
             logged: String::new(),
         }
     }
@@ -162,6 +171,8 @@ impl Book {
     pub(crate) fn note_control(&mut self, status: &Status, now: f64) {
         self.control.note(Channel::from_link(status), now);
         self.arm_probe(now);
+        self.away_since = (self.control.raw == Channel::HostOffline).then(|| self.away_since.unwrap_or(now));
+        self.away &= self.away_since.is_some();
     }
 
     pub(crate) fn note_terminal(&mut self, status: &Status, now: f64) {
@@ -191,6 +202,23 @@ impl Book {
         self.probing
     }
 
+    /// The host stopped on purpose and has been away for a while.
+    pub(crate) fn away(&self) -> bool {
+        self.away
+    }
+
+    /// Whether that came true since it was looked at last.
+    fn note_away(&mut self, now: f64) -> bool {
+        let away = self.away_since.is_some_and(|since| now - since >= AWAY_S);
+        std::mem::replace(&mut self.away, away) != away
+    }
+
+    /// For a scene, whose host went away long ago.
+    pub(crate) fn long_away(&mut self) {
+        self.away_since = Some(f64::NEG_INFINITY);
+        self.away = true;
+    }
+
     pub(crate) fn next_wake(&self, now: f64) -> Option<f64> {
         let grace = [self.control.hold, self.terminal.hold]
             .into_iter()
@@ -198,10 +226,8 @@ impl Book {
             .map(|(_, until)| until)
             .filter(|until| *until > now)
             .reduce(f64::min);
-        match (grace, self.probe_due.filter(|due| *due > now)) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let away = self.away_since.map(|since| since + AWAY_S);
+        [grace, self.probe_due, away].into_iter().flatten().filter(|due| *due > now).reduce(f64::min)
     }
 }
 
@@ -226,7 +252,8 @@ impl State {
         if self.session.connection.probe_due.is_some_and(|due| now >= due) && !self.session.connection.probing {
             self.probe_host();
         }
-        (changed, self.session.connection.next_wake(now))
+        let away = self.session.connection.note_away(now);
+        (changed || away, self.session.connection.next_wake(now))
     }
 
     /// A replaced link drops the previous probe. The new link arms its own.

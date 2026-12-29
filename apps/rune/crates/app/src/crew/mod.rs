@@ -24,6 +24,8 @@ pub use apart_scenes::{
 };
 pub(crate) mod apps;
 mod app_notice;
+mod app_notice_scenes;
+pub use app_notice_scenes::signing_in_scene as member_app_signing_in_scene;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;
 pub(crate) mod app_shelf;
@@ -217,7 +219,7 @@ pub(crate) mod intro;
 mod today_files;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_files_scene, today_ask_scene, today_first_day_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_drop_scene, today_ask_files_scene, today_ask_scene, today_first_day_scene,
     today_hello_scene, today_ideas_scene,
 };
 mod keep_draft;
@@ -270,7 +272,7 @@ mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
+    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
     rail_light_scene, rail_scene, switch_computers_scene,
 };
 mod refusals;

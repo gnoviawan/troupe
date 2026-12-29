@@ -179,6 +179,7 @@ crew-check-rtl
 crew-check-several 1440x900 390x844 320x640
 crew-check-today
 crew-computer-off
+crew-computer-off-chat
 crew-computer-off-light
 crew-done-alone
 crew-done-alone-menu
@@ -202,7 +203,7 @@ crew-first-apps-loading
 crew-first-apps-offer
 crew-first-apps-offers
 crew-first-apps-offers-light
-crew-first-apps-waiting
+crew-first-apps-waiting 1440x900 390x844 320x640
 crew-first-chat
 crew-first-hiring
 crew-first-meet
@@ -325,6 +326,7 @@ crew-let-go
 crew-let-go-since
 crew-looking-around
 crew-member-app-sign-in
+crew-member-app-signing-in
 crew-member-arrived
 crew-member-days
 crew-member-detailed
@@ -436,6 +438,7 @@ crew-stopped-signed-out
 crew-switch
 crew-switch-computers
 crew-today-ask 1440x900
+crew-today-ask-drop 1440x900
 crew-today-ask-files 1440x900
 crew-today-busy 1440x900 390x844 1024x768
 crew-today-busy-light

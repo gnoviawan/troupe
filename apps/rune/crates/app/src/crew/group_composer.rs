@@ -155,7 +155,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             strip: strip(s, group, room, &message, &mentions, blocked),
         },
     );
-    let boxed = group_file_view::drop_target(s, t, room, &host, boxed, layer);
+    let boxed = group_file_view::drop_target(s, t, room.room.takes_files, &host, boxed, layer);
     col()
         .w_full()
         .items_center()

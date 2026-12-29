@@ -24,7 +24,7 @@ use crate::sync::Pending;
 pub const PAGE: &str = "provider";
 const MENU: &str = "account-menu";
 /// `CLAUDE_USAGE_POLL_MS`, in seconds.
-const USAGE_POLL: f64 = 300.0;
+pub(crate) const USAGE_POLL: f64 = 300.0;
 
 /// One provider's group: its snapshot, its usage reads, and what is in flight.
 #[derive(Default)]

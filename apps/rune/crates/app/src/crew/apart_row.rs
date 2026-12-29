@@ -25,6 +25,7 @@ use theme::icons as i;
 
 use super::handoffs::own_room;
 use super::local_time::{days_from, weekday};
+use super::paused_strip;
 use super::talk::{self, Look};
 use super::works_group;
 use crate::{Route, State};
@@ -57,28 +58,42 @@ fn button_key(chat: &str) -> String {
 }
 
 impl State {
-    /// A talk that is read further up stays where it is when the row comes over it, or goes: it
-    /// begins that much lower or higher, and scrolls by as much. One at its end is held there.
+    /// A talk that is read further up stays where it is when something comes over it, or goes: the
+    /// row, or the line of a crew that is paused and of a computer that does not answer. It begins
+    /// that much lower or higher, and scrolls by as much. One at its end is held there.
     pub(crate) fn crew_apart_tick(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.crew_works_away(tx);
-        let viewing = self.viewing();
-        let own = self.crew.members.iter().filter_map(|m| Some((m.chat_id.as_ref().filter(|chat| viewing.contains(*chat))?, m)));
-        let jobs = |talk: &str| works_group::away(self, talk).next().is_some();
-        let own = own.map(|(chat, m)| (chat.clone(), !chats(self, m).is_empty() || jobs(chat)));
-        let groups = self.groups_on_screen().into_iter().map(|id| crew_rooms::scope(&id));
-        let rows: BTreeMap<String, bool> = own.chain(groups.map(|talk| (talk.clone(), jobs(&talk)))).collect();
-        let before = std::mem::replace(&mut self.crew_ui.apart_rows, rows);
-        let height = height(self.session.chat.motion.phone());
-        for (chat, has) in &self.crew_ui.apart_rows {
-            let row = height + if self.in_crew() || crew_rooms::scope_group(chat).is_some() { 0.0 } else { OVER };
-            let changed = before.get(chat).is_some_and(|had| had != has);
-            if changed && self.session.chat.reader.is_away(chat) {
-                let by = f64::from(if *has { row } else { -row });
+        let over = self.over_the_talks();
+        for (talk, room) in &over {
+            let more = self.crew_ui.over_talks.get(talk).map_or(0.0, |before| room - before);
+            if more.abs() > 0.5 && self.session.chat.reader.is_away(talk) {
                 tx.instant();
-                tx.scroll_by_f64(ui::chat::scroll_key(chat), None, Some(by));
+                tx.scroll_by_f64(ui::chat::scroll_key(talk), None, Some(f64::from(more)));
             }
         }
+        self.crew_ui.over_talks = over;
         changed
+    }
+
+    /// How much stands between the bar and each talk on screen.
+    fn over_the_talks(&self) -> BTreeMap<String, f32> {
+        let phone = self.session.chat.motion.phone();
+        let jobs = |talk: &str| works_group::away(self, talk).next().is_some();
+        let row = |has: bool, over: f32| if has { height(phone) + over } else { 0.0 };
+        // Code draws the chat of a teammate in its own tab, which has the row and not the line.
+        let (line, over) = if self.in_crew() { (paused_strip::height(self, phone), 0.0) } else { (0.0, OVER) };
+        let own = self.viewing().into_iter().map(|chat| {
+            let member = self.crew.members.iter().find(|m| m.chat_id.as_ref() == Some(&chat));
+            let has = member.is_some_and(|m| !chats(self, m).is_empty() || jobs(&chat));
+            (chat, row(has, over) + line)
+        });
+        let groups = self.groups_on_screen().into_iter().map(|id| {
+            let talk = crew_rooms::scope(&id);
+            let has = jobs(&talk);
+            (talk, row(has, 0.0) + paused_strip::height(self, phone))
+        });
+        let work = self.work_on_screen().map(|chat| (chat.to_owned(), paused_strip::height(self, phone)));
+        own.chain(groups).chain(work).collect()
     }
 }
 

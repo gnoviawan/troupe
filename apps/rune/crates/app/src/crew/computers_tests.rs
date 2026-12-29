@@ -26,8 +26,15 @@ fn the_switch_lists_the_computers_and_opens_one_in_crew() {
         // Code, Crew, a line and the title of the group come first, then this computer.
         tap_settled(&mut rt, "workspace-switch-item5");
         assert_eq!(rt.state.host_switcher.switched_hosts, ["shop-mac"], "{size:?}");
-        assert_eq!(rt.state.crew.mode, WorkspaceMode::Crew);
         assert!(!present(&rt, "workspace-switch-menu"), "the menu is gone");
+
+        // The shop's computer remembers Code for this device. The person came from Crew.
+        let s = &mut rt.state;
+        let code = serde_json::to_value(State::default().crew.record()).expect("a place");
+        s.crew_place_read(Ok(Some(json!({ "value": code.clone() }))));
+        assert_eq!(s.crew.mode, WorkspaceMode::Crew, "{size:?}");
+        s.crew_place_read(Ok(Some(json!({ "value": code }))));
+        assert_eq!(s.crew.mode, WorkspaceMode::Code, "only the once");
     }
 }
 
@@ -36,20 +43,6 @@ fn one_computer_is_no_group() {
     let mut s = scene(crew::switch_scene);
     s.remote_hosts = Default::default();
     assert!(!says(&runtime_with(s, DESKTOP), "Computers"));
-}
-
-/// The other computer remembers Code for this device. The person came from Crew.
-#[test]
-fn a_computer_opened_from_crew_opens_in_crew() {
-    let mut s = State::default();
-    let code = serde_json::to_value(s.crew.record()).expect("a place");
-    assert_eq!(s.crew.mode, WorkspaceMode::Code);
-    s.arrive_in(WorkspaceMode::Crew);
-    assert_eq!(s.crew.mode, WorkspaceMode::Crew, "at once");
-    s.crew_place_read(Ok(Some(json!({ "value": code.clone() }))));
-    assert_eq!(s.crew.mode, WorkspaceMode::Crew, "and after its place was read");
-    s.crew_place_read(Ok(Some(json!({ "value": code }))));
-    assert_eq!(s.crew.mode, WorkspaceMode::Code, "only the once");
 }
 
 #[test]
@@ -72,4 +65,42 @@ fn a_link_that_blinks_says_nothing() {
     // It tries again by itself, so there is no button for that.
     let rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-computer-off") && !present(&rt, "crew-computer-try"));
+}
+
+/// An update stops the computer on purpose, and it is back soon.
+#[test]
+fn a_computer_that_stopped_on_purpose_has_a_few_seconds_to_come_back() {
+    let mut s = scene(crew::computer_off_scene);
+    s.session.connection = Default::default();
+    s.now = 100.0;
+    s.session.connection.note_control(&Status::HostOffline, s.now);
+    let (_, wake) = s.connection_tick();
+    assert!(!is_off(&s));
+    s.now = wake.expect("the time to say it");
+    assert!(s.now > 103.0 && s.now < 110.0, "{}", s.now);
+    let (changed, _) = s.connection_tick();
+    assert!(changed && is_off(&s));
+    s.session.connection.note_control(&Status::Live, s.now);
+    s.session.connection.note_control(&Status::HostOffline, s.now);
+    assert!(!is_off(&s), "the next time it has them again");
+}
+
+#[test]
+fn over_a_talk_it_is_one_line_with_one_button() {
+    for (size, tall) in [(DESKTOP, 36.0), (PHONE, 44.0)] {
+        let mut s = scene(crew::computer_off_chat_scene);
+        let line = |s: State| {
+            let rt = runtime_with(s, size);
+            let row = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-computer-off")).expect("the line");
+            assert!((row.rect[3] - tall).abs() < 0.5, "{:?} at {size:?}", row.rect);
+            assert!(says(&rt, "Can't reach Shop Mac mini"));
+            (present(&rt, "crew-computer-try"), present(&rt, "crew-computer-open"), rt.state)
+        };
+        let (again, other, state) = line(s);
+        assert!(again && !other, "{size:?}");
+        s = state;
+        s.session.status = Status::Reconnecting { tries: 3, delay_s: 1.0 };
+        let (again, other, _) = line(s);
+        assert!(!again && other, "{size:?}");
+    }
 }

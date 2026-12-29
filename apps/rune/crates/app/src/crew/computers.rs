@@ -12,13 +12,15 @@ use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::paused_strip::{self, Said};
 use super::SWITCH_MENU;
 use super::rail::glyph;
 use super::today::{counted_waiting, link_live};
 use crate::State;
 use crate::host_switcher::{DisplayHost, HostReachability, HostTag};
 
-/// So many tries in a row have failed: about seven seconds. A link that only blinks says nothing.
+/// So many tries in a row have failed: about seven seconds, as long as a computer that stopped on
+/// purpose has. A link that only blinks says nothing.
 const TRIES: u32 = 3;
 
 /// The computers this app knows, or none while it knows only one.
@@ -62,7 +64,7 @@ fn waiting(s: &State, host: &str) -> Option<usize> {
 /// The computer on screen does not answer.
 pub(super) fn is_off(s: &State) -> bool {
     match s.session.status {
-        Status::HostOffline => true,
+        Status::HostOffline => s.session.connection.away(),
         Status::Reconnecting { tries, .. } => tries >= TRIES,
         _ => false,
     }
@@ -74,6 +76,33 @@ fn named(host: Option<&DisplayHost>) -> String {
         Some(host) if host.display_name != LOCAL_HOST_LABEL => host.display_name.clone(),
         _ => "this computer".to_owned(),
     }
+}
+
+/// The first of the other computers that is on.
+fn elsewhere(s: &State) -> Option<DisplayHost> {
+    let active = &s.host_switcher.active_host_id;
+    known(s).into_iter().find(|host| host.id != *active && host.status == HostReachability::Online)
+}
+
+fn cannot_reach(s: &State) -> String {
+    format!("Can't reach {}", named(s.active_display_host().as_ref()))
+}
+
+/// The same over a talk, in one line with one button. A phone has no room for a computer's name in it.
+pub(super) fn off_line(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let button = if s.session.status == Status::HostOffline {
+        let trying = s.session.connection.probing();
+        let again = paused_strip::button(t, if trying { "Trying…" } else { "Try now" }, trying, phone);
+        Some(again.key("crew-computer-try").on_press(|s: &mut State| s.probe_host()))
+    } else {
+        elsewhere(s).map(|host| {
+            let whole = format!("Open {}", named(Some(&host)));
+            let open = paused_strip::button(t, if phone { "Switch" } else { whole.as_str() }, false, phone).label(whole);
+            open.key("crew-computer-open").on_press(move |s: &mut State| s.show_computer(&host.id))
+        })
+    };
+    let said = Said { key: "crew-computer-off", glyph: glyph("WifiOff"), title: cannot_reach(s), detail: "This is the chat as it was before." };
+    paused_strip::line(t, said, button, phone)
 }
 
 /// Over the page while its computer does not answer: what that means, and the way on.
@@ -92,7 +121,7 @@ pub(super) fn off_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
         .grow(1.0)
         .min_w(0.0)
         .child(
-            text(format!("Can't reach {}", named(s.active_display_host().as_ref())))
+            text(cannot_reach(s))
                 .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
                 .color(c.foreground)
                 .wrap(),
@@ -111,9 +140,7 @@ pub(super) fn off_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
             .key("crew-computer-try")
             .on_press(|s: &mut State| s.probe_host())
     });
-    let active = &s.host_switcher.active_host_id;
-    let other = known(s).into_iter().find(|host| host.id != *active && host.status == HostReachability::Online);
-    let other = other.map(|host| {
+    let other = elsewhere(s).map(|host| {
         let words = format!("Open {}", named(Some(&host)));
         button(words, ButtonVariant::Default)
             .build(t)
