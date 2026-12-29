@@ -148,7 +148,7 @@ pub fn view(
         }
         if let Some(run) = runs.get(&n) {
             folded = Some(run.last);
-            content = content.child(group_runs::line(look, &message.id, run));
+            content = content.child(group_runs::line(look, &message.id, run, marks.say_the_day_of(run.at)));
         }
         if folded.is_some() {
             continue;

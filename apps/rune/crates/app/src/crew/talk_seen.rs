@@ -170,6 +170,11 @@ impl Marks {
         Self { look, now: crate::ids::now_ms() as i64, day: None, after }
     }
 
+    /// Whether the last line of a day says the day of `at` (ms). Of today it is the clock that counts.
+    pub fn say_the_day_of(&self, at: f64) -> bool {
+        self.day.is_some_and(|day| day != 0 && day == local_time::days_from(at as i64, self.now))
+    }
+
     /// What stands before a row from `at` (ms). `said` is when somebody other than the person
     /// said it, for a row that has words of theirs.
     pub fn before(&mut self, at: f64, said: Option<f64>) -> Vec<El> {

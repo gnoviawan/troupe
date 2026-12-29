@@ -350,7 +350,8 @@ fn what_was_said_in_a_group_is_one_line_in_the_members_own_chat() {
         for words in IN_THE_GROUP {
             assert!(!says(&rt, words), "{words} is in the group already");
         }
-        assert!(says(&rt, "Shop team · 3 answers · 19 December"));
+        assert!(says(&rt, "Shop team · 3 answers") && says(&rt, "Sat 19 Dec"));
+        assert!(!says(&rt, "19 December"), "the line of the day says it");
         assert!(says(&rt, "Did Toko Rasa pay invoice 0412?") && says(&rt, "Bima keeps the books"), "their own talk stays");
         assert!(top(&rt, "crew-group-run-turn:crew-t-price") < top(&rt, "crew-message-turn:invoice"));
         update(&mut rt, |s| s.crew.detailed = true);
@@ -395,7 +396,7 @@ fn a_run_of_group_turns_ends_with_the_next_word_said_here() {
     s.session.chat.acp.sessions.insert("crew-nina".into(), serde_json::from_value(nina).expect("a session"));
     let rt = runtime_with(s, TALL);
     assert!(present(&rt, "crew-group-run-turn:crew-t-price") && present(&rt, "crew-group-run-turn:crew-t-more"));
-    assert!(says(&rt, "Shop team · 1 answer · 19 December"), "a limit in the middle of a turn does not end it");
+    assert!(says(&rt, "Shop team · 1 answer") && !says(&rt, "2 answers"), "a limit in the middle of a turn does not end it");
     assert!(!says(&rt, "poster") && !says(&rt, "Troupe moved this chat"));
     assert!(present(&rt, "crew-group-run-turn:crew-t-end"), "another group has its own line");
     assert!(!says(&rt, "What I did"), "the steps of a group turn are the group's");
@@ -474,7 +475,7 @@ fn a_renamed_group_keeps_what_was_said_in_it() {
     let state = json!({"groupId": "shop-team", "entries": entries, "hasMore": false});
     s.crew_room_watched("group:shop-team", &state, false);
     let rt = runtime_with(s, TALL);
-    assert!(says(&rt, "Toko · 3 answers · "), "the turns say which group it was");
+    assert!(says(&rt, "Toko · 3 answers"), "the turns say which group it was");
 }
 
 #[test]
