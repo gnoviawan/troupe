@@ -15,6 +15,9 @@ pub const MAX_WHEN: usize = 120;
 pub const MAX_LINE: usize = 240;
 pub const MAX_STEPS: usize = 12;
 pub const MAX_LOOK_OUT: usize = 6;
+/// The host keeps the words of the newest changes of each teammate, so many of them. An older one
+/// cannot be taken back whatever happened since.
+const TAKES_BACK: usize = 20;
 /// How many skills a teammate can have.
 pub const MAX_SKILLS: usize = 60;
 /// How many skills a teammate can have switched on.
@@ -121,6 +124,13 @@ impl Skills {
     #[must_use]
     pub fn change(&self, id: &str) -> Option<&CrewSkillChange> {
         self.changes.iter().find(|change| change.id == id)
+    }
+
+    /// Whether `change` cannot be taken back because the skill was changed after it.
+    #[must_use]
+    pub fn changed_since(&self, change: &CrewSkillChange) -> bool {
+        let mut newer = self.changes.iter().filter(|other| other.member_id == change.member_id && other.rev > change.rev);
+        !change.can_undo && newer.clone().any(|other| other.skill_id == change.skill_id) && newer.nth(TAKES_BACK - 1).is_none()
     }
 
     /// What the turn with the chat's own id `turn` changed, or work that went on after it and has no
