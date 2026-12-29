@@ -159,15 +159,14 @@ fn note_row(
         _ => None,
     };
     let (member, id) = (m.id.clone(), note.id.clone());
-    let side = if phone { 44.0 } else { 28.0 };
-    let remove = Button::icon_only(&i::X, format!("Remove \u{201c}{}\u{201d}", note.text), ButtonSize::IconXs)
+    let size = if phone { ButtonSize::IconLg } else { ButtonSize::IconXs };
+    let remove = Button::icon_only(&i::X, format!("Remove \u{201c}{}\u{201d}", note.text), size)
         .variant(ButtonVariant::Ghost)
         .rest_ink(c.muted_foreground)
         .disabled(pending)
         .build(t)
-        .key(format!("crew-memory-remove-{}", note.id))
-        .min_w(side)
-        .min_h(side);
+        .key(format!("crew-memory-remove-{}", note.id));
+    let remove = if phone { remove } else { remove.min_w(28.0).min_h(28.0) };
     shell(format!("crew-memory-note-{}", note.id), phone)
         .child(
             col()
@@ -199,6 +198,8 @@ fn use_everywhere(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNot
         .label(format!("Use everywhere: \u{201c}{}\u{201d}", note.text))
         .shrink_by(0.0)
         .key(format!("crew-memory-everywhere-{}", note.id));
+    // On a phone it stands under the words, and begins where they do.
+    let button = if phone { button.ml(-16.0) } else { button };
     pressed(button, pending, move |s| s.use_note_everywhere(&member, &note_seen))
 }
 

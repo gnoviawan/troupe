@@ -166,6 +166,11 @@ pub(super) fn weekday(ms: i64) -> &'static str {
     local(ms).map_or("", |(_, day)| model::crew_routine_when::WEEKDAYS[day % 7])
 }
 
+/// "19 Dec", or "19 Dec 2027" in another year, for a day of today and yesterday too.
+pub(super) fn day_and_year(ms: i64, now: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| dated(at, now))
+}
+
 /// "19 Dec".
 pub(super) fn day_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, _)| date(at))

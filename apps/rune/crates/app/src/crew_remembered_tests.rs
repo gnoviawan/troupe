@@ -284,7 +284,7 @@ fn memory_says_where_a_note_counts_and_can_let_it_count_everywhere() {
         assert!(!present(&rt, "crew-memory-everywhere-note-1"), "the person's own note counts everywhere");
         assert!(present(&rt, "crew-memory-everywhere-note-2") && present(&rt, "crew-memory-remove-note-2"));
         let button = rect(&rt, "crew-memory-everywhere-note-0");
-        assert!(button[0] + button[2] <= rect(&rt, "crew-memory-remove-note-0")[0], "beside the cross");
+        assert!(button[0] + button[2] <= rect(&rt, "crew-memory-remove-note-0")[0], "clear of the cross");
 
         tap(&mut rt, "crew-memory-everywhere-note-0");
         tap(&mut rt, "crew-memory-everywhere-note-0");
@@ -303,6 +303,25 @@ fn memory_says_where_a_note_counts_and_can_let_it_count_everywhere() {
         redraw(&mut rt);
         assert!(says(&rt, "From Shop team, yesterday") && !present(&rt, "crew-memory-everywhere-note-0"));
     }
+}
+
+/// Beside the words there is no room for them on a phone.
+#[test]
+fn on_a_phone_use_everywhere_stands_under_the_words() {
+    for width in [320.0, 390.0] {
+        let rt = drawn(crew::memory_kept_scene, (width, PHONE.1));
+        for note in ["note-0", "note-2"] {
+            let words = rect(&rt, &format!("crew-memory-from-{note}"));
+            let button = rect(&rt, &format!("crew-memory-everywhere-{note}"));
+            assert!(button[1] >= words[1] + words[3], "{note} at {width}");
+            assert!((button[0] + 16.0 - words[0]).abs() < 1.0, "it begins where the words do");
+            assert!(button[3] >= 44.0 && words[0] + words[2] <= rect(&rt, &format!("crew-memory-remove-{note}"))[0]);
+        }
+        assert!(rect(&rt, "crew-memory-from-note-2")[3] <= 60.0, "no column of four lines");
+    }
+    let rt = drawn(crew::memory_kept_scene, DESKTOP);
+    let (words, button) = (rect(&rt, "crew-memory-from-note-0"), rect(&rt, "crew-memory-everywhere-note-0"));
+    assert!(button[0] >= words[0] + words[2], "a desktop has room for both");
 }
 
 #[test]
