@@ -33,6 +33,7 @@ code-crew-rail 1440x900
 code-crew-rail-folded 1440x900
 code-crew-routine
 code-crew-settings
+code-crew-skill-give
 code-crew-unasked
 code-crew-until
 code-crew-until-away
@@ -346,6 +347,14 @@ crew-settings-approvals-waiting
 crew-settings-initiative
 crew-settings-list 390x844 320x640
 crew-shell
+crew-skill-give 1440x900 390x844 320x640
+crew-skill-give-failed
+crew-skill-give-light
+crew-skill-give-nobody
+crew-skill-give-older
+crew-skill-give-only-in-group
+crew-skill-give-same-name 1440x900 390x844 320x640
+crew-skill-give-waits
 crew-skill-sheet 1440x900 390x844 320x640
 crew-skill-sheet-change
 crew-skill-sheet-conflict 1440x900 390x844 320x640

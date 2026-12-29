@@ -1,0 +1,367 @@
+//! "Give to a teammate…": who else gets a copy of the skill in the sheet, and what came of it for
+//! each. It stands in the place of that sheet, and the way back leads to it. The copy is made by the
+//! host, so nobody has it here before the host says so.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use model::crew::CrewMemberView;
+use rune::{El, col, row, text};
+use serde_json::{Value, json};
+use theme::Tokens;
+use troupe_protocol::ws::{CrewSkill, CrewSkillGift, CrewSkillGiftState, CrewSkillGiven, CrewSkillGivePayload, CrewSkillOnSame, CrewSkillRefusal, WsError};
+use ui::overlay::{MenuItem, Sheet, ToastKind};
+use ui::{ButtonVariant, git::checkbox};
+
+use super::apps_view::{button, quiet, words};
+use super::form_rows::{error, pressed};
+use super::initiative_settings::Request;
+use super::rule_sheet::{WIDTH, part};
+use super::skill_calls::{MENU, SkillCall, leave, read};
+use super::skill_form::{Of, SkillSheet};
+use super::skill_sheet::FOOT;
+use crate::State;
+use crate::sync::CLOSED;
+
+const FACE: f32 = 28.0;
+
+/// What came of it for one teammate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Came {
+    Has,
+    /// They have another skill with this name, and the person picks.
+    Same,
+    /// Why they did not get it.
+    Not(String),
+}
+
+pub(crate) struct Giving {
+    /// The sheet of the skill it is about.
+    sheet: u64,
+    /// Not any more once the page is left while the answer is on its way.
+    open: bool,
+    pub(super) picked: BTreeSet<String>,
+    came: BTreeMap<String, Came>,
+    sent: Option<Request>,
+    busy: bool,
+    fault: Option<String>,
+}
+
+/// What the answer is about, also when nobody looks at the page any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Gift {
+    sheet: u64,
+    member: String,
+    skill: String,
+}
+
+impl Giving {
+    fn new(sheet: u64) -> Giving {
+        let (picked, came) = (BTreeSet::new(), BTreeMap::new());
+        Giving { sheet, open: true, picked, came, sent: None, busy: false, fault: None }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+}
+
+/// The row of the skill's menu.
+pub(super) fn item(s: &State, sheet: &SkillSheet) -> MenuItem {
+    let item = MenuItem::new("Give to a teammate\u{2026}");
+    let item = if sheet.filled() {
+        item.disabled(true).description("Save your changes first")
+    } else if s.skill_of(sheet).is_some_and(|skill| skill.only_in.is_some()) {
+        item.disabled(true).description("Press \u{201c}Use everywhere\u{201d} first")
+    } else {
+        item
+    };
+    item.on_select(|s: &mut State| {
+        s.close(MENU);
+        s.open_skill_giving();
+    })
+}
+
+/// "Raka", "Raka and Mia", "Raka, Mia and Leo".
+fn listed(names: &[String]) -> String {
+    match names {
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
+    }
+}
+
+impl State {
+    /// The skill of a sheet, as the list has it.
+    fn skill_of(&self, sheet: &SkillSheet) -> Option<&CrewSkill> {
+        let Of::Skill(skill) = &sheet.of else { return None };
+        self.crew_ui.skills.list.skill(&sheet.member, skill)
+    }
+
+    /// "Give to a teammate…" about the skill on screen.
+    pub(super) fn open_skill_giving(&mut self) {
+        let Some(sheet) = self.shown_skill_sheet().map(|sheet| sheet.id) else { return };
+        match &mut self.crew_ui.skill_work.giving {
+            Some(giving) if giving.busy && giving.sheet == sheet => giving.open = true,
+            giving => *giving = Some(Giving::new(sheet)),
+        }
+    }
+
+    /// Who the skill on screen is given to, while that is asked.
+    fn shown_giving(&self) -> Option<(&SkillSheet, &Giving)> {
+        let sheet = self.shown_skill_sheet().filter(|_| !self.skills_locked())?;
+        let giving = self.crew_ui.skill_work.giving.as_ref()?;
+        (giving.open && giving.sheet == sheet.id).then_some((sheet, giving))
+    }
+
+    /// Back to the skill. Whether there was a way back to go.
+    pub(super) fn leave_skill_giving(&mut self) -> bool {
+        if self.shown_giving().is_none() {
+            return false;
+        }
+        let giving = &mut self.crew_ui.skill_work.giving;
+        match giving {
+            Some(waits) if waits.busy => waits.open = false,
+            _ => *giving = None,
+        }
+        true
+    }
+
+    /// Gives it to everybody with a tick, or to `one` about whom the person picked.
+    pub(super) fn give_skill(&mut self, one: Option<(String, CrewSkillOnSame)>) {
+        let Some((sheet, giving)) = self.shown_giving().filter(|(_, giving)| !giving.busy) else { return };
+        let Some(skill) = self.skill_of(sheet) else { return };
+        let (to, on_same) = match one {
+            Some((id, on_same)) => (vec![id], Some(on_same)),
+            None => (giving.picked.iter().cloned().collect(), None),
+        };
+        let gift = Gift { sheet: sheet.id, member: sheet.member.clone(), skill: skill.name.clone() };
+        let payload = json!(CrewSkillGivePayload { member_id: sheet.member.clone(), skill_id: skill.id.clone(), to, on_same });
+        let Some(giving) = &mut self.crew_ui.skill_work.giving else { return };
+        let request = Request::new(payload.clone(), giving.sent.take());
+        let command = request.command.clone();
+        (giving.sent, giving.busy, giving.fault) = (Some(request), true, None);
+        self.send_skill("crew_skill_give", payload, command, SkillCall::Give(gift));
+    }
+
+    pub(super) fn skill_given(&mut self, gift: &Gift, result: Result<Option<Value>, WsError>) {
+        let shown = self.shown_giving().is_some_and(|(sheet, _)| sheet.id == gift.sheet);
+        let giving = &mut self.crew_ui.skill_work.giving;
+        if !shown && giving.as_ref().is_some_and(|giving| giving.sheet == gift.sheet) {
+            *giving = None;
+        }
+        match read::<CrewSkillGiven>(result) {
+            Ok(CrewSkillGiven { gifts }) => {
+                let came: Vec<_> = gifts.into_iter().map(|one| self.what_came(one)).collect();
+                if shown { self.show_given(came) } else { self.tell_given(gift, &came) }
+            }
+            Err(error) => {
+                log::warn!("[crew.skills] not given: {}", error.code);
+                let why = if error.code == "not_implemented" {
+                    "Your computer has an older Troupe. Update it to give skills.".to_owned()
+                } else {
+                    self.skill_fault(&gift.member, "Could not give it.", &error).words
+                };
+                let giving = self.crew_ui.skill_work.giving.as_mut().filter(|_| shown);
+                let Some(giving) = giving else {
+                    self.toast_error(&format!("\u{201c}{}\u{201d} was not given", gift.skill), &why);
+                    return;
+                };
+                // The same request goes again under the same id only when nobody knows what became of it.
+                let lost = error.code == CLOSED;
+                giving.sent = giving.sent.take().filter(|_| lost).map(|sent| Request { lost, ..sent });
+                (giving.busy, giving.fault) = (false, Some(why));
+            }
+        }
+    }
+
+    fn what_came(&self, gift: CrewSkillGift) -> (String, Came) {
+        let came = match gift.state {
+            CrewSkillGiftState::Given => Came::Has,
+            CrewSkillGiftState::SameName => Came::Same,
+            CrewSkillGiftState::Refused => {
+                Came::Not(self.skill_refusal(&gift.member_id, gift.reason.unwrap_or(CrewSkillRefusal::Unknown)))
+            }
+        };
+        (gift.member_id, came)
+    }
+
+    pub(super) fn show_given(&mut self, came: Vec<(String, Came)>) {
+        let Some(giving) = &mut self.crew_ui.skill_work.giving else { return };
+        (giving.busy, giving.sent) = (false, None);
+        for (id, came) in came {
+            if !matches!(came, Came::Not(_)) {
+                giving.picked.remove(&id);
+            }
+            giving.came.insert(id, came);
+        }
+        if giving.came.values().any(|came| *came != Came::Has) {
+            return;
+        }
+        let have: Vec<String> = giving.came.keys().cloned().collect();
+        self.crew_ui.skill_work.giving = None;
+        self.say_who_has("it", &have);
+    }
+
+    /// The answer came after the page was left.
+    fn tell_given(&mut self, gift: &Gift, came: &[(String, Came)]) {
+        let skill = format!("\u{201c}{}\u{201d}", gift.skill);
+        let have: Vec<String> = came.iter().filter(|(_, came)| *came == Came::Has).map(|(id, _)| id.clone()).collect();
+        self.say_who_has(&skill, &have);
+        let not = came.iter().filter_map(|(id, came)| match came {
+            Came::Has => None,
+            Came::Same => Some(self.skill_refusal(id, CrewSkillRefusal::NameTaken)),
+            Came::Not(why) => Some(why.clone()),
+        });
+        let not: Vec<String> = not.collect();
+        if !not.is_empty() {
+            self.toast_error(&format!("Not everyone got {skill}"), &not.join(" "));
+        }
+    }
+
+    fn say_who_has(&mut self, what: &str, have: &[String]) {
+        if have.is_empty() {
+            return;
+        }
+        let names: Vec<String> = have.iter().map(|id| self.crew_name(id)).collect();
+        let has = if names.len() == 1 { "has" } else { "have" };
+        let title = format!("{} {has} {what} too.", listed(&names));
+        self.toasts.push(self.now, ToastKind::Message, title, None);
+    }
+}
+
+/// Draws the page while it is asked who gets the skill, in the same sheet as the skill, so nothing
+/// slides. Whether it did.
+pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &mut Vec<El>) -> bool {
+    let Some((sheet, giving)) = s.shown_giving() else { return false };
+    let Some(skill) = s.skill_of(sheet) else { return false };
+    let touch = phone.is_some();
+    let page = Page { s, t, giving, skill, giver: s.crew_name(&sheet.member), touch };
+    let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
+    let others: Vec<&CrewMemberView> = s.crew.members.iter().filter(|m| m.id != sheet.member).collect();
+    let (body, can) = page.body(&others);
+    Sheet::new("crew-skill-sheet", "Give to a teammate")
+        .pane(phone.unwrap_or(WIDTH))
+        .touch(touch)
+        .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
+        .child(body)
+        .footer(page.foot(can))
+        .open(true)
+        .on_close(leave)
+        .build(t, layer);
+    true
+}
+
+struct Page<'a> {
+    s: &'a State,
+    t: &'static Tokens,
+    giving: &'a Giving,
+    skill: &'a CrewSkill,
+    giver: String,
+    touch: bool,
+}
+
+impl Page<'_> {
+    fn quiet(&self, line: impl Into<String>) -> El {
+        quiet(self.t, self.touch, line).wrap_anywhere()
+    }
+
+    /// What is given and to whom, and whether it can be.
+    fn body(&self, others: &[&CrewMemberView]) -> (El, bool) {
+        let name = text(self.skill.name.clone()).font(words(self.touch, 500.0)).color(self.t.colors.foreground).wrap_anywhere();
+        let out = part(self.t, "crew-skill-give-who").child(name);
+        // Another device can have changed the group while this was open.
+        if let Some(group) = &self.skill.only_in {
+            let giver = &self.giver;
+            let why = match self.s.group_named(group) {
+                Some(group) => format!("{giver} uses this only for {}, which keeps to itself, so nobody else can have it.", group.name),
+                None => format!("It was learned in a group that is gone. Press \u{201c}Use everywhere\u{201d} in {giver}'s skill first."),
+            };
+            return (out.child(self.quiet(why).key("crew-skill-give-not").role("status")), false);
+        }
+        if others.is_empty() {
+            return (out.child(self.quiet(format!("{} is the only one in your crew.", self.giver)).key("crew-skill-give-nobody")), false);
+        }
+        let about = self.quiet("Each gets a copy of their own. What changes in one later does not change the others.");
+        let rows = col().w_full().role("list").children(others.iter().map(|m| self.person(m)).collect::<Vec<_>>());
+        (out.child(about).child(rows), true)
+    }
+
+    /// A teammate with a tick, and under it what came of the gift.
+    fn person(&self, m: &CrewMemberView) -> El {
+        let (t, touch) = (self.t, self.touch);
+        let c = &t.colors;
+        let came = self.giving.came.get(&m.id);
+        let picked = self.giving.picked.contains(&m.id);
+        let line = |line: El| line.single_line().truncate();
+        let who = col()
+            .key("words")
+            .grow(1.0)
+            .min_w(0.0)
+            .child(line(text(m.name.clone()).font(words(touch, 500.0)).color(c.foreground)))
+            .children((!m.job.is_empty()).then(|| line(quiet(t, touch, m.job.clone()))));
+        let label = if m.job.is_empty() { m.name.clone() } else { format!("{}, {}", m.name, m.job) };
+        let out = row()
+            .key(format!("crew-skill-give-to-{}", m.id))
+            .w_full()
+            .min_h(if touch { 56.0 } else { 44.0 })
+            .py(6.0)
+            .gap(10.0)
+            .items_center()
+            .child(super::member_view::avatar_on_page(self.s, m, FACE, ui::crew_face::Motion::Still))
+            .child(who);
+        let out = match came {
+            Some(Came::Has) => out.child(quiet(t, touch, "Has it too").shrink_by(0.0)),
+            Some(Came::Same) => out,
+            Some(Came::Not(_)) | None => {
+                let out = out.role("checkbox").label(label).checked(picked).child(checkbox(t, picked, self.giving.busy).a11y_hidden());
+                let id = m.id.clone();
+                let out = if self.giving.busy { out.disabled(true) } else { out.focusable(true).focus_ring(2.0, 2.0, c.focus_ring) };
+                pressed(out, self.giving.busy, move |s| {
+                    let Some(giving) = &mut s.crew_ui.skill_work.giving else { return };
+                    if !giving.picked.remove(&id) {
+                        giving.picked.insert(id.clone());
+                    }
+                })
+            }
+        };
+        let under = match came {
+            Some(Came::Same) => Some(self.question(m)),
+            Some(Came::Not(why)) => Some(error(t, why, touch).key(format!("crew-skill-give-why-{}", m.id))),
+            _ => None,
+        };
+        let under = under.map(|under| row().w_full().pl(FACE + 10.0).pb(10.0).child(under.w_full()));
+        col().key(format!("crew-skill-give-row-{}", m.id)).role("listitem").w_full().child(out).children(under)
+    }
+
+    /// "Raka already has Monthly invoices. Replace it?"
+    fn question(&self, m: &CrewMemberView) -> El {
+        let theirs = self.s.crew_ui.skills.list.list(&m.id).iter().find(|skill| skill.name.to_lowercase() == self.skill.name.to_lowercase());
+        // One that counts in a single group stays that group's.
+        let only = theirs.is_some_and(|skill| skill.only_in.is_some());
+        let has = format!("{} already has {}", m.name, self.skill.name);
+        let ask = if only { format!("{has}, only for one group.") } else { format!("{has}. Replace it?") };
+        let answer = |key: &str, label: &str, on_same: CrewSkillOnSame| {
+            let id = m.id.clone();
+            let out = button(self.t, &format!("crew-skill-give-{key}-{id}"), label, ButtonVariant::Secondary, self.giving.busy, self.touch);
+            pressed(out, self.giving.busy, move |s| s.give_skill(Some((id.clone(), on_same))))
+        };
+        let replace = (!only).then(|| answer("replace", "Replace", CrewSkillOnSame::Replace));
+        let both = answer("both", "Keep both", CrewSkillOnSame::Both);
+        col()
+            .gap(8.0)
+            .child(text(ask).font(words(self.touch, 400.0)).color(self.t.colors.foreground).wrap_anywhere().role("status"))
+            .child(row().w_full().gap(8.0).flex_wrap().children(replace).child(both))
+    }
+
+    fn foot(&self, can: bool) -> El {
+        let Giving { picked, busy, fault, .. } = self.giving;
+        let give = can.then(|| {
+            let off = *busy || picked.is_empty();
+            let label = if *busy { "Giving\u{2026}" } else { "Give" };
+            pressed(button(self.t, "crew-skill-give-go", label, ButtonVariant::Default, off, self.touch), off, |s| s.give_skill(None))
+        });
+        let back = pressed(button(self.t, "crew-skill-give-back", "Back to the skill", ButtonVariant::Ghost, false, self.touch), false, leave);
+        let fault = fault.as_ref().map(|why| error(self.t, why, self.touch).key("crew-skill-give-fault"));
+        col().key(FOOT).w_full().gap(8.0).children(fault).child(row().w_full().gap(8.0).items_center().children(give).child(back))
+    }
+}

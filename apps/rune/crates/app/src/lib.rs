@@ -262,6 +262,8 @@ mod crew_remembered_tests;
 #[cfg(test)]
 mod crew_learned_tests;
 #[cfg(test)]
+mod crew_skill_give_tests;
+#[cfg(test)]
 mod crew_skill_offer_tests;
 #[cfg(test)]
 mod crew_skill_press_tests;
@@ -2014,6 +2016,15 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-older", crew::about_skills_older_scene),
             ("crew-about-skills-unreadable", crew::about_skills_unreadable_scene),
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
+            ("code-crew-skill-give", crew::code_skill_give_scene),
+            ("crew-skill-give", crew::skill_give_scene),
+            ("crew-skill-give-failed", crew::skill_give_failed_scene),
+            ("crew-skill-give-light", crew::skill_give_light_scene),
+            ("crew-skill-give-nobody", crew::skill_give_nobody_scene),
+            ("crew-skill-give-older", crew::skill_give_older_scene),
+            ("crew-skill-give-only-in-group", crew::skill_give_only_in_group_scene),
+            ("crew-skill-give-same-name", crew::skill_give_same_name_scene),
+            ("crew-skill-give-waits", crew::skill_give_waits_scene),
             ("crew-skill-sheet", crew::skill_sheet_scene),
             ("crew-skill-sheet-change", crew::skill_sheet_change_scene),
             ("crew-skill-sheet-conflict", crew::skill_sheet_conflict_scene),

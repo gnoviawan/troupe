@@ -22,7 +22,7 @@ use super::talk::Look;
 use crate::State;
 
 /// What keeps the buttons in sight. A notice stays over it (`toast_corner`).
-const FOOT: &str = "crew-skill-foot";
+pub(super) const FOOT: &str = "crew-skill-foot";
 /// The place left of a line, for its number and "You".
 const LEAD: f32 = 28.0;
 /// How much of a changed file shows before it scrolls.
@@ -41,6 +41,9 @@ struct Page<'a> {
 
 /// Draws the sheet on screen. `phone` is a phone's width.
 pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &mut Vec<El>) {
+    if super::skill_give::layer(s, t, phone, layer) {
+        return;
+    }
     let Some(sheet) = s.shown_skill_sheet() else { return };
     let Some(m) = s.crew.members.iter().find(|m| m.id == sheet.member) else { return };
     let touch = phone.is_some();
@@ -530,7 +533,7 @@ impl Page<'_> {
                 }
             }));
         }
-        menu.item(MenuItem::new("Delete").destructive().on_select(|s: &mut State| {
+        menu.item(super::skill_give::item(self.s, self.sheet)).item(MenuItem::new("Delete").destructive().on_select(|s: &mut State| {
             s.close(MENU);
             s.delete_skill();
         }))

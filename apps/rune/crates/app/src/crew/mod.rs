@@ -314,6 +314,15 @@ mod settings_rail;
 mod skills;
 mod skill_calls;
 mod skill_form;
+mod skill_give;
+mod skill_give_scenes;
+#[cfg(test)]
+pub(crate) use skill_give_scenes::only_in_group as skill_only_in_group;
+pub use skill_give_scenes::{
+    code_give_scene as code_skill_give_scene, give_failed_scene as skill_give_failed_scene, give_light_scene as skill_give_light_scene,
+    give_nobody_scene as skill_give_nobody_scene, give_older_scene as skill_give_older_scene, give_only_in_group_scene as skill_give_only_in_group_scene,
+    give_same_name_scene as skill_give_same_name_scene, give_scene as skill_give_scene, give_waits_scene as skill_give_waits_scene,
+};
 mod skill_offer;
 pub(crate) mod skill_press;
 mod skill_scenes;

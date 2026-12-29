@@ -192,6 +192,11 @@ fn heard(s: &mut State, detail: Value) {
 pub fn sheet_scene(s: &mut State) {
     list_scene(s);
     s.open_skill("bima", "invoices");
+    heard_invoices(s);
+}
+
+/// The computer told all of "Monthly invoices".
+pub(super) fn heard_invoices(s: &mut State) {
     heard(s, detail(&invoices(&json!({})), &words("Put the total on top.")));
 }
 
