@@ -2068,6 +2068,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-until-rounds-open", crew::until_rounds_open_scene),
             ("code-crew-until-rounds", crew::code_until_rounds_scene),
             ("crew-group-until-rounds", crew::group_until_rounds_scene),
+            ("crew-group-until-asks", crew::group_until_asks_scene),
             ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-about-memory-kept", crew::memory_kept_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),

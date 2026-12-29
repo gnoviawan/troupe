@@ -231,6 +231,7 @@ crew-group-unread
 crew-group-unread-long
 crew-group-unsupported
 crew-group-until
+crew-group-until-asks
 crew-group-until-away
 crew-group-until-away-light
 crew-group-until-detailed
@@ -386,9 +387,9 @@ crew-today-until-light
 crew-today-until-needs
 crew-today-waiting
 crew-unavailable
-crew-until-away
 crew-until-ai-limit
 crew-until-asks
+crew-until-away
 crew-until-between
 crew-until-cannot
 crew-until-done

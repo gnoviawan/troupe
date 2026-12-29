@@ -164,8 +164,8 @@ pub fn code_until_rounds_scene(s: &mut State) {
     s.show_home_chat_in_code(CHAT);
 }
 
-/// `--scene crew-group-until-rounds`: the same rounds in Shop team, where Raka helped in the first.
-pub fn group_until_rounds_scene(s: &mut State) {
+/// The three rounds in Shop team, where Raka helped in the first.
+fn in_group() -> Vec<Value> {
     let mut entries = vec![message("@Bima find five suppliers for Gayo beans.", &json!(["bima"])), turn(2, "t-bima", "Bima", &json!({"text": FOUND_TWO}))];
     // The host gives each round the turn before it.
     entries.extend(ROUNDS.iter().zip(["t-bima", "r1", "r2"]).zip(1..).map(|((words, before), n)| {
@@ -177,10 +177,24 @@ pub fn group_until_rounds_scene(s: &mut State) {
         "title": "Raka asks the shops on Instagram", "text": "Two of them answered me with a price.",
     });
     entries.push(turn(6, "t-raka", "Raka", &asked));
+    entries
+}
+
+/// `--scene crew-group-until-rounds`: the same rounds in Shop team, while the fourth runs.
+pub fn group_until_rounds_scene(s: &mut State) {
+    let mut entries = in_group();
     let runs = json!({
         "cause": "replies", "fromTurnId": "r3", "fromMemberId": "bima", "fromMemberName": "Bima", "state": "running", "finishedAt": null,
     });
     entries.push(turn(7, "r4", "Bima", &runs));
     show(s, &entries, 1);
     works(s, &[fourth(&json!({"groupId": "shop-team", "turnId": "crew-t-bima"}))]);
+}
+
+/// `--scene crew-group-until-asks`: Bima asked something in words, and Nina leads the group.
+pub fn group_until_asks_scene(s: &mut State) {
+    let mut entries = in_group();
+    entries[4]["text"] = json!("The last shop sells only by the sack of 50 kg. Does it count?");
+    show(s, &entries, 0);
+    works(s, &[still(&json!({"why": "asks", "answers": ["stop"], "groupId": "shop-team", "turnId": "crew-t-bima"}))]);
 }

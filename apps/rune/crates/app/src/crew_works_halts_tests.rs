@@ -85,6 +85,16 @@ fn each_way_to_stand_still_has_its_words_and_its_buttons() {
     }
 }
 
+/// Words without a name go to Nina there, who leads the group.
+#[test]
+fn a_question_in_a_group_says_whose_name_the_answer_needs() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::group_until_asks_scene, size);
+        assert!(says(&rt, "Bima has a question. Answer with @Bima and the work goes on."), "at {size:?}");
+        assert!(tells(&rt, "Does it count?") && !tells(&rt, "Answer below"));
+    }
+}
+
 #[test]
 fn a_press_asks_for_what_its_words_say() {
     assert_eq!(asks_for(crew::until_limit_scene, GO), json!({"answer": "go_on", "rounds": 10}));

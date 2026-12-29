@@ -316,6 +316,8 @@ fn halted(work: &CrewWork, about: &About<'_>) -> String {
             said(work).map_or_else(|| words.clone(), |said| format!("{words} {said}"))
         }
         Some(Why::Cannot) => so_far(work, &said(work).unwrap_or_else(|| format!("{name} can't do this.").into())),
+        // In a group words without a name go to whoever leads it.
+        Some(Why::Asks) if work.group_id.is_some() => format!("{name} has a question. Answer with @{name} and the work goes on."),
         Some(Why::Asks) => format!("{name} has a question. Answer below and the work goes on."),
         Some(Why::AiLimit) => so_far(work, &limit_reached(about)),
         Some(Why::Failed) => so_far(work, "Two rounds in a row ended with an error."),

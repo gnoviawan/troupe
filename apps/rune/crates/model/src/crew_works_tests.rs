@@ -154,6 +154,8 @@ fn a_card_that_stands_still_says_what_it_wants_and_why() {
     assert_eq!(of("cannot"), pair("# It can't be done", "The other shops have no website. 2 of 5 so far."));
     assert_eq!(of("failed"), pair("# Something went wrong", "Two rounds in a row ended with an error. 2 of 5 so far."));
     assert_eq!(of("asks"), pair("Needs you: 2 of 5 so far", "Bima has a question. Answer below and the work goes on."));
+    let in_group = card(json!({"state": "halted", "why": "asks", "groupId": "shop-team"}), &about(None), true);
+    assert_eq!(in_group.1.as_deref(), Some("Bima has a question. Answer with @Bima and the work goes on."));
     assert_eq!(of("ai_limit"), pair("Stands still at 2 of 5", "ChatGPT's limit is reached."));
     assert_eq!(of("hand_offs"), pair("Stands still at 2 of 5", "They asked each other as often as you allow."));
     assert_eq!(of("restarted").0, "Stands still at 2 of 5");
