@@ -2,35 +2,13 @@
 
 use std::ffi::OsStr;
 
-use serde::Serialize;
-
 use crate::crew::rooms::files::{clean_name, type_of};
+
+/// The word clients get. What they call it is theirs.
+pub use troupe_protocol::ws::CrewMadeKind as Kind;
 
 /// How much of a file's start [`told`] wants.
 pub const HEAD_BYTES: usize = 1_024;
-
-/// The word clients get. What they call it is theirs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Pdf,
-    Picture,
-    /// SVG: a picture for people, and nothing to draw for a client.
-    Drawing,
-    Table,
-    Document,
-    Slides,
-    Text,
-    /// HTML.
-    Page,
-    Video,
-    Sound,
-    /// Files in one file.
-    Packed,
-    /// Opening it would run it.
-    Program,
-    Other,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Told {

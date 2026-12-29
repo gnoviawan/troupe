@@ -388,7 +388,7 @@ pub(super) fn read_start(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
 /// Open `path` for reading without following a link or waiting on a pipe,
 /// and refuse anything but a regular file: the check before the open can be
 /// raced.
-fn open_regular(path: &Path) -> io::Result<std::fs::File> {
+pub(super) fn open_regular(path: &Path) -> io::Result<std::fs::File> {
     open_checked(path, std::fs::OpenOptions::new().read(true))
 }
 
