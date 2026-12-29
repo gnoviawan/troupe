@@ -427,6 +427,23 @@ async fn a_job_asks_when_the_host_was_killed_in_a_round() {
     assert!(room.ana.lock().is_empty());
 }
 
+/// The next host may stop before the job knows it.
+#[tokio::test]
+async fn a_job_asks_when_the_host_was_killed_in_a_round_and_started_twice() {
+    let room = Room::begun(1).await;
+    room.host.in_round("ana", 1).await;
+    room.uses("Read the list", "read");
+    let dir = room.killed().await;
+    let sessions = dir.path().join("sessions");
+    drop(SessionPersistence::open(sessions).await.unwrap());
+    // That start is over before the next one begins.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+
+    let room = Room::again(dir, 1).await;
+    room.halts(CrewWorkWhy::Restarted).await;
+    assert!(room.ana.lock().is_empty());
+}
+
 #[tokio::test]
 async fn a_job_asks_after_a_restart_in_a_round_that_may_have_sent_something() {
     for was_asked in [false, true] {

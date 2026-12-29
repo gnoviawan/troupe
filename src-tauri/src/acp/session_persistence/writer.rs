@@ -135,7 +135,7 @@ fn close_writer(
 ) {
     if mark_interrupted {
         let authority = inner.seq_authority.lock().clone();
-        append_interrupted_marker_if_open(&inner.root, metadata, tails, authority.as_deref());
+        append_interrupted_marker_if_open(&inner.root, metadata, tails, authority.as_deref(), true);
     }
     let snapshot = {
         let mut current = metadata.lock();
@@ -202,11 +202,16 @@ pub(super) fn writer_failure(
 /// collide with a record that was still queued when shutdown began. With no
 /// authority (no relay, hence no second allocator) it is `last_seq + 1`. A
 /// marker failure is logged and skipped.
+///
+/// `at_close` says that the host closes in order, so nothing of the turn is
+/// missing before the marker. A sweep after a crash cannot say that. The marker
+/// keeps it as `atClose`; one without it is of an older host, and nobody knows.
 pub(super) fn append_interrupted_marker_if_open(
     root: &Path,
     metadata: &Arc<Mutex<SessionMetadata>>,
     tails: &mut TailState,
     authority: Option<&dyn SeqAuthority>,
+    at_close: bool,
 ) {
     let (session_id, storage_key) = {
         let current = metadata.lock();
@@ -271,6 +276,7 @@ pub(super) fn append_interrupted_marker_if_open(
     let mut payload = serde_json::json!({
         "sessionId": session_id,
         "stopReason": "interrupted",
+        "atClose": at_close,
     });
     if let Some(turn_id) = turn_id {
         payload["turnId"] = serde_json::Value::String(turn_id);

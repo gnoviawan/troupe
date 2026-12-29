@@ -78,12 +78,10 @@ impl<'a> Call<'a> {
 }
 
 /// The newest work in `records`, all that a chat saved. `asked` is what the
-/// chat asked the person for, and this host opened the records at `opened`. An
-/// error when it cannot be told.
+/// chat asked the person for. An error when it cannot be told.
 pub(in crate::crew::rooms) fn left(
     records: &[PersistedEventRecord],
     asked: &[Asked],
-    opened: u64,
 ) -> Result<Option<Left>, &'static str> {
     let turn_of = |record: &PersistedEventRecord| {
         let turn = record.payload["turnId"].as_str().unwrap_or_default();
@@ -128,7 +126,7 @@ pub(in crate::crew::rooms) fn left(
     let end = work[last_turn..].iter().rfind(ends);
     let stop = end.and_then(|end| end.payload["stopReason"].as_str());
     let was_killed = match (stop, end) {
-        (Some("interrupted"), Some(end)) => end.recorded_at >= opened,
+        (Some("interrupted"), Some(end)) => end.payload["atClose"] != true,
         (stop, _) => stop.is_none(),
     };
     let may_have_acted = was_killed || calls.iter().any(acted) || asked.iter().any(was_let_in_it);

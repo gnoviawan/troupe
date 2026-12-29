@@ -331,7 +331,7 @@ async fn shutdown_marker_follows_a_tool_call_the_bookkeeping_missed() {
     append_record(&store, &shared, &mut tails, prompt(1, "turn-1")).unwrap();
     append_line(&tool_calls, &tool_call(2, 16), false);
 
-    writer::append_interrupted_marker_if_open(&store, &shared, &mut tails, Some(&NextSeq));
+    writer::append_interrupted_marker_if_open(&store, &shared, &mut tails, Some(&NextSeq), true);
     assert_eq!(
         log_records(&messages),
         vec![
@@ -354,7 +354,7 @@ async fn shutdown_marker_is_written_without_a_tool_calls_log() {
     let mut tails = TailState::default();
     append_record(&store, &shared, &mut tails, prompt(1, "turn-1")).unwrap();
 
-    writer::append_interrupted_marker_if_open(&store, &shared, &mut tails, Some(&NextSeq));
+    writer::append_interrupted_marker_if_open(&store, &shared, &mut tails, Some(&NextSeq), true);
     assert_eq!(
         log_records(&messages),
         vec![

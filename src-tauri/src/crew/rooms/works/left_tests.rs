@@ -23,16 +23,19 @@ fn end(turn: &str, stop: &str) -> (&'static str, Value) {
     ("prompt_complete", payload)
 }
 
+/// The host closed in order while `turn` ran.
+fn closed(turn: &str) -> (&'static str, Value) {
+    let payload = json!({ "turnId": turn, "stopReason": "interrupted", "atClose": true });
+    ("prompt_complete", payload)
+}
+
 fn tool(title: &str, kind: &str) -> (&'static str, Value) {
     let call = json!({ "toolCallId": title, "title": title, "kind": kind });
     ("tool_call", json!({ "toolCall": call }))
 }
 
-/// When this host began. The records are older.
-const OPENED: u64 = 2;
-
 fn how(events: &[(&str, Value)], asked: &[Asked]) -> TurnEnd {
-    left(&records(events), asked, OPENED).unwrap().unwrap().how
+    left(&records(events), asked).unwrap().unwrap().how
 }
 
 fn cut_off(may_have_acted: bool) -> TurnEnd {
@@ -41,7 +44,7 @@ fn cut_off(may_have_acted: bool) -> TurnEnd {
 
 #[test]
 fn only_what_is_known_to_read_changed_nothing() {
-    let after = |step| how(&[prompt("one"), step, end("one", "interrupted")], &[]);
+    let after = |step| how(&[prompt("one"), step, closed("one")], &[]);
     for (title, kind) in [
         ("Read a.txt", "read"),
         ("Search", "search"),
@@ -76,15 +79,11 @@ fn a_step_that_was_refused_or_not_answered_did_not_run() {
         call: call.to_string(),
         was_let,
     };
-    let events = [
-        prompt("one"),
-        tool("send", "execute"),
-        end("one", "interrupted"),
-    ];
+    let events = [prompt("one"), tool("send", "execute"), closed("one")];
     assert_eq!(how(&events, &[asked("send", false)]), cut_off(false));
     assert_eq!(how(&events, &[asked("send", true)]), cut_off(true));
     // One that the chat kept nothing of.
-    let events = [prompt("one"), end("one", "interrupted")];
+    let events = [prompt("one"), closed("one")];
     assert_eq!(how(&events, &[asked("send", true)]), cut_off(true));
     let earlier = Asked {
         turn: Some("zero".to_string()),
@@ -115,13 +114,13 @@ fn a_turn_that_the_chat_went_on_with_is_the_newest_until_another_begins() {
         end("one", "cancelled"),
         prompt("claude-limit-1"),
     ];
-    let found = left(&records(&events), &[], OPENED).unwrap().unwrap();
+    let found = left(&records(&events), &[]).unwrap().unwrap();
     assert_eq!((found.root.as_str(), found.how), ("one", cut_off(true)));
     assert!(found.was_running);
 
     events.push(end("claude-limit-1", "end_turn"));
     events.push(prompt("two"));
-    let found = left(&records(&events), &[], OPENED).unwrap().unwrap();
+    let found = left(&records(&events), &[]).unwrap().unwrap();
     assert_eq!((found.root.as_str(), found.how), ("two", cut_off(true)));
 }
 
@@ -129,20 +128,26 @@ fn a_turn_that_the_chat_went_on_with_is_the_newest_until_another_begins() {
 #[test]
 fn a_turn_in_which_the_host_was_killed_may_have_acted() {
     let read = tool("Read a.txt", "read");
-    let events = [prompt("one"), read, end("one", "interrupted")];
+    let events = [prompt("one"), read, closed("one")];
     assert_eq!(how(&events, &[]), cut_off(false));
-    let by_this_host = left(&records(&events), &[], 1).unwrap().unwrap();
-    assert_eq!(by_this_host.how, cut_off(true));
+    // Written by a later start, or by a host that did not say which.
+    let mut swept = end("one", "interrupted");
+    for says in [None, Some(false)] {
+        if let Some(at_close) = says {
+            swept.1["atClose"] = json!(at_close);
+        }
+        let events = [events[0].clone(), events[1].clone(), swept.clone()];
+        assert_eq!(how(&events, &[]), cut_off(true), "{says:?}");
+    }
     assert_eq!(how(&events[..2], &[]), cut_off(true), "it has no end");
     let events = [prompt("one"), end("one", "end_turn")];
-    let ended = left(&records(&events), &[], 1).unwrap().unwrap();
-    assert_eq!(ended.how, TurnEnd::Finished);
+    assert_eq!(how(&events, &[]), TurnEnd::Finished);
 }
 
 #[test]
 fn what_nobody_can_tell_is_no_answer() {
-    assert_eq!(left(&[], &[], OPENED), Ok(None));
+    assert_eq!(left(&[], &[]), Ok(None));
     let nameless = ("user_prompt", json!({}));
-    assert!(left(&records(&[nameless]), &[], OPENED).is_err());
-    assert!(left(&records(&[prompt("claude-limit-1")]), &[], OPENED).is_err());
+    assert!(left(&records(&[nameless]), &[]).is_err());
+    assert!(left(&records(&[prompt("claude-limit-1")]), &[]).is_err());
 }
