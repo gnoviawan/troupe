@@ -1546,12 +1546,12 @@ class ChatViewModel(
         chatOf(ws, id)?.agentConfigId?.let { key -> ws.agentEntries.value.firstOrNull { it.configId == key || it.id == key }?.configId ?: key }
 
     /** The next chat on this model starts with what this one shows. */
-    private fun remember(ws: HostWorkspace, id: SessionId) {
+    private suspend fun remember(ws: HostWorkspace, id: SessionId) {
         val config = configOf(ws, id) ?: return
         ws.controls(id).value.use(ws.hostId, config, ws.agentCatalogs.value[config])?.let { modelUses.used(it) }
     }
 
-    private fun onRefusedSetting(ws: HostWorkspace, setting: RefusedSetting) {
+    private suspend fun onRefusedSetting(ws: HostWorkspace, setting: RefusedSetting) {
         giveBack(setting.chatId.value, Returned(notChanged(setting.refused.pick), setting.refused.message))
         // Else the level it was refused comes along with the model again. One without an answer is still the one the reader likes.
         if (setting.refused.byAgent) remember(ws, setting.chatId)
