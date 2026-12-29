@@ -101,7 +101,7 @@ impl State {
 
     /// The picture of a file, once it is here. A row that is `near` the window asks for it.
     pub(super) fn made_picture(&self, file: &CrewMadeFile, item: Option<u32>, near: impl Fn() -> bool) -> Option<Image> {
-        let (key, pictures, is_pdf) = (made::key(file, item), &self.crew_ui.made.pictures, file.kind == Kind::Pdf);
+        let (key, pictures, is_pdf) = (made::source(file, item).key(), &self.crew_ui.made.pictures, file.kind == Kind::Pdf);
         let store = self.session.chat.images.as_ref();
         let known = if is_pdf {
             pictures.pages.get(&key).cloned()
@@ -168,7 +168,7 @@ impl State {
 
     /// The first page of a PDF that is here, for a scene.
     pub(super) fn show_made_page(&mut self, id: &str, page: Image) {
-        let Some(key) = self.crew_ui.made.list.get(id).map(|file| made::key(file, None)) else { return };
+        let Some(key) = self.crew_ui.made.list.get(id).map(|file| made::source(file, None).key()) else { return };
         self.crew_ui.made.pictures.pages.insert(key, Some(page));
     }
 }

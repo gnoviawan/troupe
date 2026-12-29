@@ -5,20 +5,20 @@
 use std::collections::BTreeSet;
 
 use client::http::HttpError;
-use model::chat_media::{ChatImage, ImageSource};
 use model::crew_made::{self as made, More, Press, Row};
 use model::editor::media::mime_for_path;
 use rune::{El, Tx, col, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems, CrewMadeKind as Kind};
+use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems, CrewMadeState as Is};
 use ui::overlay::{Dialog, Menu, MenuItem, MobileSheet, Placement};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::crew::about::{ask_about, folder_actions_offered, folder_label, member_chat_id, open_path_in_code};
 use super::view::{self, HIGH, Under, WIDEST};
 use crate::crew::talk::Look;
+use crate::crew::viewer::Handed;
 use crate::State;
 use crate::composer::Host;
 use crate::explorer_host;
@@ -44,7 +44,7 @@ pub(super) struct Held {
 
 impl Held {
     fn key(&self) -> String {
-        made::key(&self.file, self.item)
+        made::source(&self.file, self.item).key()
     }
 }
 
@@ -158,17 +158,28 @@ impl State {
     fn show_made(&mut self, held: &Held) {
         match &held.file.path {
             Some(path) if !self.in_crew() => open_path_in_code(self, path),
-            _ => self.view_made(held),
+            _ => self.view_file(self.handed(&held.file, held.item)),
         }
     }
 
-    /// The one way from a row into the viewer over the talk.
-    fn view_made(&mut self, held: &Held) {
-        if held.file.kind == Kind::Picture {
-            self.open_lightbox(vec![ChatImage { name: held.file.name.clone(), source: ImageSource::File(held.key()) }], 0);
-        } else if let Some(path) = &held.file.path {
-            open_path_in_code(self, path);
+    /// What the viewer over the talk is told of it.
+    fn handed(&self, file: &CrewMadeFile, item: Option<u32>) -> Handed {
+        Handed {
+            by: Some(self.maker_name(file)),
+            // When somebody changed it later is not known.
+            at: (file.state == Is::Here).then_some(file.from.at as f64),
+            kind: Some(made::shown_as(file)),
+            path: file.path.clone(),
+            size: Some(file.size),
+            ..Handed::of(&made::source(file, item), &file.name)
         }
+    }
+
+    /// Tells the viewer that a file which was `was` is gone or another one by now.
+    pub(super) fn made_became_other(&mut self, was: &CrewMadeFile) {
+        let now = self.crew_ui.made.list.get(&was.id).filter(|file| file.state != Is::Gone);
+        let now = now.map(|file| self.handed(file, None));
+        self.viewed_file_changed(&made::source(was, None), now);
     }
 
     fn save_made(&mut self, held: &Held) {
@@ -184,9 +195,8 @@ impl State {
 
     /// Hands the bytes under `key` to whoever of the rows asked for them. True when it was one.
     pub(crate) fn crew_made_read(&mut self, key: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
-        let Some(named) = made::of_key(key) else { return false };
         let handing = &mut self.crew_ui.made.handing;
-        if named.looks {
+        if made::looks_for(key).is_some() {
             // How the file fares comes as a frame of the scope.
             handing.looks.remove(key);
             return true;
@@ -195,7 +205,7 @@ impl State {
             match result {
                 Ok(bytes) => handing.copy = Some(Kept { name, bytes: bytes.clone() }),
                 Err((code, _)) => {
-                    log::warn!("[crew.made] a copy of {} was refused ({code})", named.id);
+                    log::warn!("[crew.made] a copy was refused ({code})");
                     self.toast_error(NOT_SAVED, why(code));
                 }
             }

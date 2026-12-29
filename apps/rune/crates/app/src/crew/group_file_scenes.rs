@@ -7,7 +7,6 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use ui::composer::{Attachment, base64};
 
-use super::group_files::Opened;
 use super::room_scenes::{message, show, turn};
 use crate::State;
 use crate::chat_images::ChatImages;
@@ -63,10 +62,6 @@ pub(super) fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
     }
 }
 
-fn opened(s: &mut State, state: Opened) {
-    s.crew_ui.rooms.group_mut(GROUP).opened.insert("orders".into(), state);
-}
-
 /// The same with its pictures here.
 fn talked(s: &mut State) {
     conversation(s);
@@ -75,20 +70,17 @@ fn talked(s: &mut State) {
     }
 }
 
-/// `--scene crew-group-files`: pictures and a file under a message, the file open, and a picture
-/// without words.
+/// `--scene crew-group-files`: pictures and a file under a message, and a picture without words.
 pub fn group_files_scene(s: &mut State) {
     talked(s);
-    opened(s, Opened::Here(ORDERS.as_bytes().to_vec()));
 }
 
-/// `--scene crew-group-files-missing`: none of them can be read.
+/// `--scene crew-group-files-missing`: none of the pictures can be read.
 pub fn group_files_missing_scene(s: &mut State) {
     conversation(s);
     for id in ["label-front", "label-back", "shelf"] {
         picture(s, id, None);
     }
-    opened(s, Opened::Failed);
 }
 
 /// `--scene crew-group-files-box`: what waits in the box to go with the words.

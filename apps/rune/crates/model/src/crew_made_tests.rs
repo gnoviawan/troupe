@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems};
 
-use super::{Made, More, Press, Row, Who, first, has_picture, icon_name, key, look_key, more, of_item, of_key, parts, press, press_words, title, words};
+use super::{Made, More, Press, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, press, press_words, shown_as, source, title, words};
+use crate::crew_viewer::Shown;
 
 const FIXTURE: &str = include_str!("../../../../../crates/troupe-protocol/fixtures/crew-made.json");
 
@@ -13,7 +14,7 @@ fn fixture(at: &str) -> Value {
 /// What the host has at first, and then what it tells.
 fn after(deltas: &[&str]) -> Made {
     let mut made = Made::default();
-    assert!(made.replace(&fixture("/watch/state/state")));
+    assert!(made.replace(&fixture("/watch/state/state")).is_some());
     for delta in deltas {
         made.add(&fixture(&format!("/watch/{delta}/delta")));
     }
@@ -54,7 +55,7 @@ fn under(made: &Made, turn: &str) -> Vec<Row> {
 #[test]
 fn an_older_host_has_none_and_nobody_waits_for_it() {
     let mut made = Made::default();
-    assert!(!made.replace(&json!({"members": [], "groups": []})));
+    assert_eq!(made.replace(&json!({"members": [], "groups": []})), None);
     assert!(!made.known());
     assert!(after(&[]).known());
 }
@@ -81,7 +82,7 @@ fn the_host_says_which_turns_it_looked_at_also_when_there_is_nothing() {
 #[test]
 fn a_look_at_a_turn_without_an_id_is_told_with_its_chat() {
     let mut made = after(&[]);
-    assert_eq!(made.add(&json!({"files": [], "looked": [{"chatId": "chat-raka"}]})), ["chat-raka"]);
+    assert_eq!(made.add(&json!({"files": [], "looked": [{"chatId": "chat-raka"}]})).chats, ["chat-raka"]);
     assert!(!made.has_looked("chat-raka", "turn-1"));
 }
 
@@ -108,6 +109,18 @@ fn a_row_goes_only_with_its_group() {
     let mut again = after(&[]);
     again.replace(&json!({"files": [], "looked": []}));
     assert!(again.get("made-1").is_some(), "one that is older than what the host sends stays");
+}
+
+#[test]
+fn what_became_another_file_is_told_as_it_was() {
+    let was = |made: &mut Made, frame: &str| made.add(&fixture(&format!("/watch/{frame}/delta"))).others;
+    let mut made = after(&[]);
+    let first = made.get("made-1").expect("a row").clone();
+    assert_eq!(was(&mut made, "delta.changed_by_the_member"), [first]);
+    assert_eq!(was(&mut made, "delta.gone").len(), 1);
+    assert_eq!(was(&mut made, "delta.gone"), [], "told once");
+    assert_eq!(was(&mut made, "delta.away"), [], "nobody knows that it is another one");
+    assert_eq!(was(&mut made, "delta.group_deleted").len(), 1);
 }
 
 #[test]
@@ -250,16 +263,20 @@ fn only_a_light_file_that_is_what_it_is_called_shows_itself() {
 }
 
 #[test]
-fn a_key_names_a_file_and_the_state_it_was_seen_in() {
+fn a_look_asks_for_the_file_and_is_no_key_of_its_bytes() {
     let file = file(json!({}));
-    assert_eq!(key(&file, None), "crew-made:f/m1");
-    let named = key(&file, Some(3));
-    let named = of_key(&named).expect("a key");
-    assert_eq!((named.id, named.mark, named.item, named.looks), ("f", "m1", Some("3"), false));
-    assert!(of_key(&look_key(&file)).is_some_and(|named| named.looks));
-    for other in ["/home/dina/Invoice.pdf", "crew-made:", "crew-made:f", "crew-made:/m1", "crew-file:shop/f1"] {
-        assert_eq!(of_key(other), None, "{other}");
-    }
+    let look = look_key(&file);
+    assert_eq!(looks_for(&look), Some(source(&file, None)));
+    assert_ne!(look, source(&file, None).key());
+    assert_eq!(looks_for(&source(&file, None).key()), None);
+}
+
+#[test]
+fn the_viewer_shows_what_the_host_found_and_not_what_the_name_says() {
+    assert_eq!(shown_as(&file(json!({}))), Shown::Pdf);
+    assert_eq!(shown_as(&file(json!({"kind": "program", "fits": false}))), Shown::Program);
+    assert_eq!(shown_as(&file(json!({"kind": "text", "name": "Notes.md"}))), Shown::Markdown);
+    assert_eq!(shown_as(&file(json!({"kind": "table", "name": "Prices.csv"}))), Shown::Text);
 }
 
 #[test]
@@ -271,15 +288,5 @@ fn a_file_of_a_folder_has_a_row_like_any_other() {
     let says = |file: &CrewMadeFile| words(&Row { edited: false, file: file.clone() }, BIMA, false);
     let said: Vec<_> = rows.iter().filter_map(says).collect();
     assert_eq!(said, ["PDF", "Changed since then.", "It is not in Bima's folder any more."]);
-    assert_eq!(key(&rows[0], Some(0)), "crew-made:made-3/2b7de1409c5fa836/0");
-}
-
-#[test]
-fn a_name_is_cut_in_the_middle_so_that_its_ending_stays() {
-    assert_eq!(parts("Flyer.png"), ("", "Flyer.png"));
-    let (head, tail) = parts("Invoice for the whole year.pdf.exe");
-    assert_eq!((head, tail), ("Invoice for the whole year", ".pdf.exe"));
-    let (head, tail) = parts("Laporan bulan Desember 2026.xlsx");
-    assert_eq!(format!("{head}{tail}"), "Laporan bulan Desember 2026.xlsx");
-    assert_eq!(tail, "026.xlsx", "no space at the cut, where it would be lost");
+    assert_eq!(source(&rows[0], Some(0)).key(), "crew-made:made-3/0/2b7de1409c5fa836");
 }

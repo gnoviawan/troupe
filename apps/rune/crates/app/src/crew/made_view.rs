@@ -113,7 +113,7 @@ pub(super) fn row_key(file: &CrewMadeFile, item: Option<u32>) -> String {
 /// The name in one line, cut in the middle.
 fn name(look: Look, whole: &str, ink: rune::Color) -> El {
     let part = |words: &str| text(words.to_owned()).font(look.body(500.0)).color(ink).single_line();
-    let (head, tail) = made::parts(whole);
+    let (head, tail) = model::crew_viewer::parts(whole);
     if head.is_empty() {
         return part(tail).truncate().min_w(0.0);
     }

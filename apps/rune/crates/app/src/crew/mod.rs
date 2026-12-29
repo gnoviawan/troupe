@@ -454,6 +454,15 @@ pub use use_skill_scenes::{
     box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
     group_box_ask_scene, group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
 };
+pub(crate) mod viewer;
+mod viewer_file;
+mod viewer_scenes;
+pub use viewer_scenes::{
+    cannot_scene as viewer_cannot_scene, changed_scene as viewer_changed_scene, coming_scene as viewer_coming_scene, failed_scene as viewer_failed_scene,
+    pdf_light_scene as viewer_pdf_light_scene, pdf_scene as viewer_pdf_scene, text_scene as viewer_text_scene, too_big_scene as viewer_too_big_scene,
+};
+mod viewer_view;
+pub(crate) use viewer_view::{layer as viewer_layer, picture_coming as viewer_picture_coming};
 mod via_scenes;
 #[cfg(test)]
 pub(crate) use via_scenes::FORWARDED;

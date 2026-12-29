@@ -7,12 +7,11 @@ use serde_json::Value;
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
 
 use crate::crew_remembered::stands_under;
+use crate::crew_sources::Source;
+use crate::crew_viewer::Shown;
 
 pub const SCOPE: &str = "made";
-/// Starts what a file's bytes are read and kept under on this device, so that it is no path of
-/// anybody's computer.
-const SCHEME: &str = "crew-made:";
-/// The same for a question whether the file can be reached now, which keeps nothing.
+/// Stands before the key of a file when the question is only whether it can be reached now.
 const LOOK: &str = "crew-made-look:";
 /// Rows of one answer before the rest waits behind a press.
 pub const ROWS: usize = 3;
@@ -40,6 +39,15 @@ pub struct Made {
     known: bool,
 }
 
+/// What a frame brought besides its rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    /// What is gone or another file by now, as it was.
+    pub others: Vec<CrewMadeFile>,
+    /// The chats in which the host looked at a turn whose id it did not know.
+    pub chats: Vec<String>,
+}
+
 /// The entries of `frame` under `name`, without those that this client cannot read.
 fn read<T: serde::de::DeserializeOwned>(frame: &Value, name: &str) -> Option<Vec<T>> {
     let rows = frame.get(name)?.as_array()?;
@@ -47,11 +55,12 @@ fn read<T: serde::de::DeserializeOwned>(frame: &Value, name: &str) -> Option<Vec
 }
 
 impl Made {
-    /// The newest rows there are. False when the host does not know this: an older one answers with
-    /// its Crew view. A row that is known already and not among them is only older, so it stays: none
-    /// is taken away while its talk is open.
-    pub fn replace(&mut self, frame: &Value) -> bool {
-        let Some(files) = read::<CrewMadeFile>(frame, "files") else { return false };
+    /// The newest rows there are, and what is another file by now, as it was. None when the host does
+    /// not know this: an older one answers with its Crew view. A row that is known already and not
+    /// among them is only older, so it stays: none is taken away while its talk is open.
+    pub fn replace(&mut self, frame: &Value) -> Option<Vec<CrewMadeFile>> {
+        let files = read::<CrewMadeFile>(frame, "files")?;
+        let others = self.others(&files);
         self.known = true;
         self.files.retain(|had| files.iter().all(|file| file.id != had.id));
         let newer = files.iter().map(|file| file.from.at).min();
@@ -59,13 +68,14 @@ impl Made {
         let at = newer.map_or(self.files.len(), |at| self.files.partition_point(|had| had.from.at <= at));
         self.files.splice(at..at, files);
         self.look(frame);
-        true
+        Some(others)
     }
 
-    /// What is new or fares otherwise. The chats in which the host looked at a turn whose id it did not
-    /// know.
-    pub fn add(&mut self, frame: &Value) -> Vec<String> {
-        for file in read::<CrewMadeFile>(frame, "files").unwrap_or_default() {
+    /// What is new or fares otherwise.
+    pub fn add(&mut self, frame: &Value) -> Told {
+        let files = read::<CrewMadeFile>(frame, "files").unwrap_or_default();
+        let mut others = self.others(&files);
+        for file in files {
             match self.files.iter_mut().find(|had| had.id == file.id) {
                 Some(had) if had.rev >= file.rev => {}
                 Some(had) => *had = file,
@@ -73,8 +83,17 @@ impl Made {
             }
         }
         let removed = read::<String>(frame, "removed").unwrap_or_default();
-        self.files.retain(|file| !removed.contains(&file.id));
-        self.look(frame)
+        others.extend(self.files.extract_if(.., |file| removed.contains(&file.id)));
+        Told { others, chats: self.look(frame) }
+    }
+
+    /// The rows that are gone or have other bytes in `files`, as they were.
+    fn others(&self, files: &[CrewMadeFile]) -> Vec<CrewMadeFile> {
+        let is_other = |had: &&CrewMadeFile| {
+            let now = files.iter().find(|file| file.id == had.id && file.rev > had.rev);
+            now.is_some_and(|now| now.mark != had.mark || (now.state == Is::Gone && had.state != Is::Gone))
+        };
+        self.files.iter().filter(is_other).cloned().collect()
     }
 
     fn look(&mut self, frame: &Value) -> Vec<String> {
@@ -157,43 +176,31 @@ pub fn first(rows: &[Row]) -> (usize, usize) {
     (ROWS, files - ROWS + listed)
 }
 
-/// What the bytes of a file are read and kept under on this device: they are always those of `mark`.
-/// `item` is the number of one in a folder or a list.
+/// What a file is asked for by: its bytes are always those of `mark`. `item` is the number of one in a
+/// folder or a list.
 #[must_use]
-pub fn key(file: &CrewMadeFile, item: Option<u32>) -> String {
-    format!("{SCHEME}{}", tail(file, item))
+pub fn source(file: &CrewMadeFile, item: Option<u32>) -> Source {
+    Source::Made { id: file.id.clone(), mark: file.mark.clone(), item }
 }
 
-/// What asks whether the file can be reached now.
+/// What asks whether the file can be reached now. It keeps nothing.
 #[must_use]
 pub fn look_key(file: &CrewMadeFile) -> String {
-    format!("{LOOK}{}", tail(file, None))
+    format!("{LOOK}{}", source(file, None).key())
 }
 
-fn tail(file: &CrewMadeFile, item: Option<u32>) -> String {
-    let item = item.map(|item| format!("/{item}")).unwrap_or_default();
-    format!("{}/{}{item}", file.id, file.mark)
-}
-
-/// The file a [`key`] or a [`look_key`] names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Named<'a> {
-    pub id: &'a str,
-    pub mark: &'a str,
-    pub item: Option<&'a str>,
-    /// Only whether it can be reached.
-    pub looks: bool,
-}
-
+/// The file that a [`look_key`] asks for.
 #[must_use]
-pub fn of_key(key: &str) -> Option<Named<'_>> {
-    let (rest, looks) = match key.strip_prefix(SCHEME) {
-        Some(rest) => (rest, false),
-        None => (key.strip_prefix(LOOK)?, true),
-    };
-    let mut parts = rest.splitn(3, '/');
-    let (id, mark, item) = (parts.next()?, parts.next()?, parts.next());
-    (!id.is_empty() && !mark.is_empty()).then_some(Named { id, mark, item, looks })
+pub fn looks_for(key: &str) -> Option<Source> {
+    Source::of_key(key.strip_prefix(LOOK)?)
+}
+
+/// What the viewer makes of it. The host looked into it, so what is only called PDF is not shown as
+/// one.
+#[must_use]
+pub fn shown_as(file: &CrewMadeFile) -> Shown {
+    let kind = serde_json::to_value(file.kind).unwrap_or_default();
+    Shown::told(kind.as_str().unwrap_or_default(), &file.name)
 }
 
 /// One file of a folder or a list, as a row has it.
@@ -412,30 +419,6 @@ pub fn has_picture(file: &CrewMadeFile, light: bool) -> bool {
 #[must_use]
 pub fn icon_name(file: &CrewMadeFile) -> &str {
     if file.fits && file.kind != Kind::Program { &file.name } else { "" }
-}
-
-/// The most letters of a name that always show.
-const TAIL: usize = 14;
-/// How many letters before the ending stay with it.
-const BEFORE: usize = 4;
-
-/// A name in two parts: the first may be cut, the second always shows, so the true ending is seen
-/// however little room there is.
-#[must_use]
-pub fn parts(name: &str) -> (&str, &str) {
-    let letters: Vec<usize> = name.char_indices().map(|(at, _)| at).collect();
-    if letters.len() <= TAIL {
-        return ("", name);
-    }
-    let ending = name.rfind('.').filter(|dot| *dot > 0).map_or(0, |dot| name[dot..].chars().count());
-    let mut keep = (ending + BEFORE).min(TAIL);
-    // A space on either side of the cut would be lost.
-    let is_open = |(head, tail): (&str, &str)| head.ends_with(char::is_whitespace) || tail.starts_with(char::is_whitespace);
-    let cut = |keep: usize| name.split_at(letters[letters.len() - keep]);
-    while keep > 1 && is_open(cut(keep)) {
-        keep -= 1;
-    }
-    cut(keep)
 }
 
 #[cfg(test)]

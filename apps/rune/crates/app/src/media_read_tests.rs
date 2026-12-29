@@ -110,15 +110,15 @@ fn a_file_of_a_group_is_read_by_its_id() {
 
 #[test]
 fn a_file_a_teammate_made_is_read_by_its_id_and_never_by_a_path() {
-    let (asked, _) = read("crew-made:made-1/5f1c2a90b7d34e68", vec![Ok(RawWindow::Whole(vec![1]))]);
+    let (asked, _) = read("crew-made:made-1/-/5f1c2a90b7d34e68", vec![Ok(RawWindow::Whole(vec![1]))]);
     assert_eq!(asked, ["/fs/made-file?id=made-1&mark=5f1c2a90b7d34e68&offset=0&length=2097152"]);
-    let (asked, _) = read("crew-made:made-3/2b7de1409c5fa836/12", vec![Ok(RawWindow::Whole(vec![1]))]);
-    assert_eq!(asked, ["/fs/made-file?id=made-3&mark=2b7de1409c5fa836&item=12&offset=0&length=2097152"]);
+    let (asked, _) = read("crew-made:made-3/12/2b7de1409c5fa836", vec![Ok(RawWindow::Whole(vec![1]))]);
+    assert_eq!(asked, ["/fs/made-file?id=made-3&item=12&mark=2b7de1409c5fa836&offset=0&length=2097152"]);
 }
 
 #[test]
 fn whether_a_made_file_can_be_reached_takes_one_byte() {
-    let (asked, (_, bytes)) = read("crew-made-look:made-5/4bd2170e6fa5c983", vec![Ok(RawWindow::Part(vec![7]))]);
+    let (asked, (_, bytes)) = read("crew-made-look:crew-made:made-5/-/4bd2170e6fa5c983", vec![Ok(RawWindow::Part(vec![7]))]);
     assert_eq!(asked, ["/fs/made-file?id=made-5&mark=4bd2170e6fa5c983&offset=0&length=1"]);
     assert_eq!(bytes, Ok(vec![7]));
 }

@@ -96,15 +96,19 @@ impl State {
     /// A frame of the scope. An older host answers with its Crew view, which has none of this.
     pub(crate) fn crew_made_watched(&mut self, value: &Value, delta: bool) {
         let ui = &mut self.crew_ui.made;
-        if !delta {
-            if !ui.list.replace(value) {
-                log::info!("[crew.made] this host does not tell what teammates make");
-            }
-            return;
+        let others = if delta {
+            let told = ui.list.add(value);
+            // It looked at a turn there whose id it does not know, so nobody waits for one that is over.
+            ui.ends.borrow_mut().retain(|(chat, _), until| until.is_none() || !told.chats.contains(chat));
+            told.others
+        } else if let Some(others) = ui.list.replace(value) {
+            others
+        } else {
+            return log::info!("[crew.made] this host does not tell what teammates make");
+        };
+        for was in &others {
+            self.made_became_other(was);
         }
-        let chats = ui.list.add(value);
-        // It looked at a turn there whose id it does not know, so nobody waits for one that is over.
-        ui.ends.borrow_mut().retain(|(chat, _), until| until.is_none() || !chats.contains(chat));
     }
 
     /// Whether the turn `turn` of `chat` is still at work, as far as this window knows.
