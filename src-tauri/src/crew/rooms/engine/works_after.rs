@@ -247,6 +247,11 @@ impl RoomsEngine {
     }
 
     fn will_not_resume(&self, chat: &str) {
+        // An agent that holds the turn open is still at it, and the job hears
+        // how that ends.
+        if self.sink.open_root(chat).is_some() {
+            return;
+        }
         let asks = self.store.open_works().map_err(WorkError::from);
         let asks = asks.and_then(|works| {
             let mut works = works.iter().filter(|work| work.chat_id == chat);

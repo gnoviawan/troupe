@@ -161,8 +161,7 @@ async fn nothing_is_told_while_the_chat_moves_after_a_limit() {
 /// Who does not want the chat to go on does not want a round of the job either.
 #[tokio::test]
 async fn a_job_asks_once_the_person_cancels_that_the_chat_goes_on() {
-    let room = Room::begun(1).await;
-    room.host.in_round("ana", 1).await;
+    let room = Room::at_limit().await;
     let at = now_ms() + 60 * 1000;
     room.resumes_at(at);
     room.until("the wait", waits_until(at)).await;
