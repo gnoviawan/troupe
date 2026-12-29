@@ -267,12 +267,15 @@ fn an_address_nobody_wrote_is_said_whatever_the_reason_to_ask_is() {
     let mut rt = runtime_with(s, DESKTOP);
     assert!(tells(&rt, "which keeps to itself"));
     assert!(present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"));
-    write(&mut rt, "crew-skill-when", "!");
+    let writes = |rt: &mut Runtime<State>, words: &str| {
+        update(rt, |s| {
+            let sheet = s.crew_ui.skill_work.sheets.last_mut().expect("the sheet");
+            sheet.when.replace_text(words);
+        });
+    };
+    writes(&mut rt, &format!("{when} or calls"));
     assert!(present(&rt, "crew-skill-when-stranger"), "the address is still in it");
-    update(&mut rt, |s| {
-        let sheet = s.crew_ui.skill_work.sheets.last_mut().expect("the sheet");
-        sheet.when.replace_text("Eve writes");
-    });
+    writes(&mut rt, "Eve writes");
     assert!(!present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"));
 }
 
@@ -341,16 +344,20 @@ fn a_deleted_skill_goes_at_once_and_comes_back() {
     let toast = rt.state.toasts.visible().iter().find(|t| t.title == "“Monthly invoices” is deleted").map(|t| t.id).expect("the notice");
     update(&mut rt, |s| s.run_skill_undo(toast));
     assert_eq!(calls(&rt.state, "crew_skill_undo")[0].1, json!({"changeId": "gone-1", "undone": true}));
+    let failed = |rt: &Runtime<State>| {
+        let shown = rt.state.toasts.visible();
+        assert_eq!(shown.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Could not bring “Monthly invoices” back"], "one notice says it all");
+        (shown[0].id, shown[0].description.clone().unwrap_or_default(), shown[0].action.clone())
+    };
     reply(&mut rt, "crew_skill_undo", Err((CLOSED, "")));
-    let again = rt.state.toasts.visible().iter().find(|t| t.title == "“Monthly invoices” is deleted").map(|t| t.id).expect("the way back is still there");
+    let (again, why, action) = failed(&rt);
+    assert_eq!((why.as_str(), action.as_deref()), ("Your computer did not answer.", Some("Try again")));
     update(&mut rt, |s| s.run_skill_undo(again));
     let sent = calls(&rt.state, "crew_skill_undo");
     assert_eq!(sent[0].2, sent[1].2, "the host does it once");
     reply(&mut rt, "crew_skill_undo", Err(("not_found", "")));
-    let shown = rt.state.toasts.visible();
-    let why = shown.iter().find(|t| t.title == "Could not bring “Monthly invoices” back").and_then(|t| t.description.clone());
-    assert_eq!(why.as_deref(), Some("It isn't there any more. A deleted skill is kept for a day."));
-    assert!(!shown.iter().any(|t| t.title == "“Monthly invoices” is deleted"), "there is no way back any more");
+    let (_, why, action) = failed(&rt);
+    assert_eq!((why.as_str(), action), ("It isn't there any more. A deleted skill is kept for a day.", None), "there is no way back any more");
 }
 
 /// With 20 others on there is room for it only when it is off.
