@@ -9,7 +9,7 @@ use rune::{Direction, El, ScrollPos, TextEdit, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ButtonVariant;
-use ui::overlay::Sheet;
+use ui::overlay::{FieldMenu as _, Sheet};
 use ui::settings::{card, filter_tall};
 
 use super::approval_settings_view::{line, retry};
