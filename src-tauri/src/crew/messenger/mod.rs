@@ -11,20 +11,76 @@
 #![allow(dead_code)]
 
 pub mod courier;
+pub mod key;
+pub mod store;
+mod telegram;
+#[cfg(test)]
+pub(crate) mod test_server;
 
 use std::fmt;
 use std::ops::Deref;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 pub use courier::Courier;
+pub use key::Key;
 
 /// The messengers there are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Telegram,
+}
+
+impl Kind {
+    /// The name that the person knows it by.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Telegram => telegram::NAME,
+        }
+    }
+
+    /// Where the person makes a contact for their crew.
+    #[must_use]
+    pub fn contact_maker(self) -> &'static str {
+        match self {
+            Self::Telegram => telegram::CONTACT_MAKER,
+        }
+    }
+
+    /// The key in what the person pasted, which may be a whole message with the
+    /// key in it. `None` when there is none, or only a part of one. The
+    /// messenger is not asked.
+    #[must_use]
+    pub fn find_key(self, pasted: &str) -> Option<Key> {
+        match self {
+            Self::Telegram => telegram::find_key(pasted),
+        }
+    }
+
+    /// The courier that uses `key`. No call is made yet. It fails only when
+    /// this computer cannot make secure connections at all.
+    pub fn courier(self, key: Key) -> Result<Arc<dyn Courier>, Failed> {
+        match self {
+            Self::Telegram => Ok(Arc::new(telegram::Telegram::new(key)?)),
+        }
+    }
+}
+
+/// Letters and digits that nobody mixes up when they type them.
+const CODE_LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// `length` random letters and digits, five bits in each, that no one can
+/// guess. `None` when this computer gives no random numbers.
+#[must_use]
+pub fn random_code(length: usize) -> Option<String> {
+    let mut bytes = vec![0_u8; length];
+    getrandom::getrandom(&mut bytes).ok()?;
+    let letter = |byte: u8| char::from(CODE_LETTERS[usize::from(byte % 32)]);
+    Some(bytes.into_iter().map(letter).collect())
 }
 
 /// Text of a person or a member, a name, or an address with either in it. Its
@@ -116,6 +172,7 @@ pub struct News {
 
 /// One thing that came in, from anybody at all. Whether it is the person who
 /// connected the messenger is for the caller to find out.
+/// [`What::InAGroup`] does not say who: [`Self::from`] is nobody there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Came {
     pub mark: Mark,
@@ -252,15 +309,17 @@ pub struct Out {
 }
 
 /// The words of an [`Out`]. No link in them is opened by anybody but the
-/// person: there is no preview of it, and no picture is fetched from it.
+/// person: the courier asks for no preview and has no picture fetched.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Words {
     /// Shown letter for letter: whatever looks like Markdown in it stays as it
     /// is. For all that a yes depends on.
     Exact(Quiet),
-    /// What a member wrote, as Markdown. The courier shows as much of it as the
-    /// messenger can, and turns pictures from the internet into links.
+    /// What a member wrote, as Markdown. The courier shows tables and code as
+    /// well as the messenger can and leaves out the other marks. Nothing in it
+    /// can become a button, a picture or a hidden link: an address stands there
+    /// in full.
     Markdown(Quiet),
 }
 
@@ -349,6 +408,8 @@ pub enum Reader {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotTaken {
+    /// There are no words.
+    Empty,
     /// Too many words, parts or buttons.
     TooLong,
     /// The file is too big.

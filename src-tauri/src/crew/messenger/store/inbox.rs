@@ -1,0 +1,259 @@
+//! What came in, from the moment it was fetched to the end of its turn.
+//!
+//! | State | It |
+//! |---|---|
+//! | `new` | was kept, and nobody looked at it |
+//! | `waits` | is a message, and it is known for whom |
+//! | `begun` | is in a turn that may have started |
+//! | `taken` | is in a turn that has it. The text is gone from here. |
+//! | `done` | is over. Only its mark is left, so it is known when it comes again. |
+
+use super::*;
+
+/// So many messages wait at once.
+const MAX_WAITING: i64 = 200;
+
+/// Something that came in and is not over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inbound {
+    pub mark: Mark,
+    /// When it was written.
+    pub at: i64,
+    /// When this computer got it.
+    pub kept_at: i64,
+    pub what: What,
+    /// Whom it is for, in the words of [`MessengerStore::assign`].
+    pub to: Option<String>,
+}
+
+/// What [`MessengerStore::keep`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// So many are new.
+    pub new: usize,
+    /// So many messages were not kept, since enough wait already.
+    pub too_many: usize,
+}
+
+/// A turn whose messages are not over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Begun {
+    pub turn_id: String,
+    pub to: String,
+    /// In the order they came. Empty once the turn has them.
+    pub messages: Vec<Inbound>,
+}
+
+impl MessengerStore {
+    /// Keeps what a look for news brought, and up to where it read. Only after
+    /// this may the messenger be asked for more. What is known already and what
+    /// is not from the connected person is left out.
+    pub fn keep(&self, came: &[Came], up_to: Option<Mark>, now: i64) -> Result<Kept> {
+        self.in_one_step(|tx| {
+            let mut kept = Kept::default();
+            let Some(link) = read_link(tx)? else {
+                return Ok(kept);
+            };
+            let mut waiting: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM inbox WHERE message IS NOT NULL
+                 AND state IN ('new', 'waits')",
+                [],
+                |row| row.get(0),
+            )?;
+            for one in came {
+                let is_theirs = link
+                    .person
+                    .as_ref()
+                    .is_some_and(|(person, talk)| person.id == one.from.id && *talk == one.talk);
+                if !is_theirs {
+                    continue;
+                }
+                let message = match &one.what {
+                    What::Message(written) => Some(&written.message.0),
+                    _ => None,
+                };
+                let is_too_many = message.is_some() && waiting >= MAX_WAITING;
+                let (state, what) = if is_too_many {
+                    ("done", None)
+                } else {
+                    ("new", Some(json(&one.what)?))
+                };
+                let added = tx.execute(
+                    "INSERT OR IGNORE INTO inbox (mark, at, kept_at, state, message, what)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![one.mark.0, one.at, now, state, message, what],
+                )?;
+                if added == 0 {
+                    continue;
+                }
+                if is_too_many {
+                    kept.too_many += 1;
+                } else {
+                    kept.new += 1;
+                    waiting += i64::from(message.is_some());
+                }
+            }
+            if let Some(Mark(up_to)) = up_to {
+                tx.execute("UPDATE link SET after = ?1", [up_to])?;
+            }
+            Ok(kept)
+        })
+    }
+
+    /// What nobody looked at yet, in the order it came.
+    pub fn new_ones(&self) -> Result<Vec<Inbound>> {
+        self.read_inbox("state = 'new'", &[])
+    }
+
+    /// The messages that wait for a turn with `to`, in the order they came.
+    pub fn waiting_for(&self, to: &str) -> Result<Vec<Inbound>> {
+        self.read_inbox("state = 'waits' AND goes_to = ?1", &[&to])
+    }
+
+    /// Everybody for whom a message waits, who waited longest first.
+    pub fn awaited(&self) -> Result<Vec<String>> {
+        let db = self.db.lock();
+        let mut query = db.prepare(
+            "SELECT goes_to FROM inbox WHERE state = 'waits' GROUP BY goes_to ORDER BY MIN(seq)",
+        )?;
+        let all = query.query_map([], |row| row.get(0))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// It is known for whom the new one `mark` is. What stands in `to` is the
+    /// caller's business. `false` when it is no new one any more.
+    pub fn assign(&self, mark: Mark, to: &str) -> Result<bool> {
+        let changed = self.db.lock().execute(
+            "UPDATE inbox SET state = 'waits', goes_to = ?2 WHERE mark = ?1 AND state = 'new'",
+            params![mark.0, to],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// `mark` needs nothing more: a press or a command that was done, or a
+    /// message that gets no turn. `false` when it is in a turn, or was over.
+    pub fn finish(&self, mark: Mark) -> Result<bool> {
+        let changed = self.db.lock().execute(
+            "UPDATE inbox SET state = 'done', what = NULL
+             WHERE mark = ?1 AND state IN ('new', 'waits')",
+            [mark.0],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// The person changed a message: `changed` is all of the new one. `false`
+    /// when it is too late, since a turn has the first one.
+    pub fn change(&self, changed: &super::super::Written) -> Result<bool> {
+        let what = json(&What::Message(changed.clone()))?;
+        let changed = self.db.lock().execute(
+            "UPDATE inbox SET what = ?2 WHERE message = ?1 AND state IN ('new', 'waits')",
+            params![changed.message.0, what],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Puts the waiting messages `marks` into the turn `turn_id`, all or none.
+    /// Do this before the turn starts: after a restart [`Self::begun`] has the
+    /// same messages under the same id, and a turn's id starts one only once.
+    pub fn begin(&self, marks: &[Mark], turn_id: &str) -> Result<bool> {
+        let mut db = self.db.lock();
+        let tx = db.transaction()?;
+        for mark in marks {
+            let changed = tx.execute(
+                "UPDATE inbox SET state = 'begun', turn_id = ?2
+                 WHERE mark = ?1 AND state = 'waits'",
+                params![mark.0, turn_id],
+            )?;
+            if changed == 0 {
+                // Dropped without a commit, which undoes the others.
+                return Ok(false);
+            }
+        }
+        tx.commit()?;
+        Ok(!marks.is_empty())
+    }
+
+    /// The turn has its messages, and keeps them itself.
+    pub fn taken(&self, turn_id: &str) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE inbox SET state = 'taken', what = NULL WHERE turn_id = ?1 AND state = 'begun'",
+            [turn_id],
+        )?;
+        Ok(())
+    }
+
+    /// The turn ended, or could not start and never will. `true` only the first
+    /// time.
+    pub fn turn_over(&self, turn_id: &str) -> Result<bool> {
+        let changed = self.db.lock().execute(
+            "UPDATE inbox SET state = 'done', what = NULL
+             WHERE turn_id = ?1 AND state IN ('begun', 'taken')",
+            [turn_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// The turns that are not over, the oldest first. After a restart: one with
+    /// messages may not have started, one without had them and was cut off.
+    pub fn begun(&self) -> Result<Vec<Begun>> {
+        let turns: Vec<(String, Option<String>)> = {
+            let db = self.db.lock();
+            let mut query = db.prepare(
+                "SELECT turn_id, goes_to FROM inbox WHERE state IN ('begun', 'taken')
+                 GROUP BY turn_id ORDER BY MIN(seq)",
+            )?;
+            let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut begun = Vec::with_capacity(turns.len());
+        for (turn_id, to) in turns {
+            begun.push(Begun {
+                messages: self.read_inbox("state = 'begun' AND turn_id = ?1", &[&turn_id])?,
+                turn_id,
+                to: to.unwrap_or_default(),
+            });
+        }
+        Ok(begun)
+    }
+
+    /// Ends what came in more than a day ago and got no turn, and answers it,
+    /// so that the person can be told.
+    pub fn given_up(&self, now: i64) -> Result<Vec<Inbound>> {
+        let all = self.read_inbox(
+            "state IN ('new', 'waits') AND kept_at < ?1",
+            &[&(now - WAITS_FOR_MS)],
+        )?;
+        let mut ended = Vec::with_capacity(all.len());
+        for one in all {
+            if self.finish(one.mark)? {
+                ended.push(one);
+            }
+        }
+        Ok(ended)
+    }
+
+    /// One that cannot be read is left out: it must not stop the others.
+    fn read_inbox(&self, when: &str, values: &[&dyn rusqlite::ToSql]) -> Result<Vec<Inbound>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(&format!(
+            "SELECT mark, at, kept_at, what, goes_to FROM inbox
+             WHERE {when} AND what IS NOT NULL ORDER BY seq"
+        ))?;
+        let mut rows = query.query(values)?;
+        let mut all = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Ok(what) = from_json(&row.get::<_, String>(3)?) else {
+                log::warn!("[crew-messenger] one that came in cannot be read any more");
+                continue;
+            };
+            all.push(Inbound {
+                mark: Mark(row.get(0)?),
+                at: row.get(1)?,
+                kept_at: row.get(2)?,
+                what,
+                to: row.get(4)?,
+            });
+        }
+        Ok(all)
+    }
+}
