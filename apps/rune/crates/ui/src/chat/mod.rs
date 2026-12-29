@@ -1028,9 +1028,10 @@ pub fn transcript_mode_on<S: 'static>(
         });
     let fade = |top: bool| {
         let e = el()
+            .key(if top { "chat-fade-top" } else { "chat-fade-bottom" })
             .w_full()
             .h(LIST_PADDING_Y)
-            .linear_gradient(if top { 180.0 } else { 0.0 }, [(0.0, t.colors.terminal_bg), (1.0, t.colors.terminal_bg.alpha(0.0))])
+            .linear_gradient(if top { std::f32::consts::PI } else { 0.0 }, [(0.0, t.colors.terminal_bg), (1.0, t.colors.terminal_bg.alpha(0.0))])
             .a11y_hidden();
         if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
     };
