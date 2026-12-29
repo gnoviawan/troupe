@@ -63,6 +63,14 @@ enum Files {
 struct Listed {
     held: Held,
     files: Files,
+    /// They are asked for. What is here stays on screen until they come.
+    reads: bool,
+}
+
+impl Listed {
+    fn new(held: Held, files: Files) -> Self {
+        Self { held, files, reads: false }
+    }
 }
 
 #[derive(Default)]
@@ -83,15 +91,21 @@ impl Handing {
     pub fn relink(&mut self) {
         self.lost |= self.saving.take().is_some();
         self.looks.clear();
-        if let Some(list) = &mut self.list
-            && matches!(list.files, Files::Coming)
-        {
-            list.files = Files::Failed(why("NETWORK_ERROR"));
+        if let Some(list) = &mut self.list {
+            list.reads = false;
+            if matches!(list.files, Files::Coming) {
+                list.files = Files::Failed(why("NETWORK_ERROR"));
+            }
         }
     }
 
     pub fn is_busy(&self, held: &Held) -> bool {
-        self.saving.as_ref().is_some_and(|(key, _)| *key == held.key()) || self.looks.contains(&made::look_key(&held.file))
+        let is_read = || self.list.as_ref().is_some_and(|list| list.reads && list.held.file.id == held.file.id);
+        let is_looked_for = match held.item {
+            Some(_) => held.file.state == Is::Away && is_read(),
+            None => self.looks.contains(&made::look_key(&held.file)),
+        };
+        is_looked_for || self.saving.as_ref().is_some_and(|(key, _)| *key == held.key())
     }
 }
 
@@ -143,6 +157,8 @@ impl State {
             Press::Show => path.iter().for_each(|path| explorer_host::reveal(self, path)),
             Press::List => self.list_made(held),
             Press::Copy => self.save_made(held),
+            // No frame of the scope tells how a file of a folder fares.
+            Press::Again if held.item.is_some() => self.read_made_list(),
             Press::Again => {
                 let key = made::look_key(&held.file);
                 if let Some(host) = &mut self.session.host
@@ -238,27 +254,34 @@ impl State {
 
     /// The files of a folder or a list, each with a row of its own.
     fn list_made(&mut self, held: &Held) {
-        self.crew_ui.made.handing.list = Some(Listed { held: held.clone(), files: Files::Coming });
+        self.crew_ui.made.handing.list = Some(Listed::new(held.clone(), Files::Coming));
         self.overlays.open(LIST);
         self.read_made_list();
     }
 
     fn read_made_list(&mut self) {
         let Some(list) = &mut self.crew_ui.made.handing.list else { return };
-        let id = list.held.file.id.clone();
+        if list.reads {
+            return;
+        }
+        let (id, is_here) = (list.held.file.id.clone(), matches!(list.files, Files::Here(_)));
         match &mut self.session.host {
             Some(host) => {
-                list.files = Files::Coming;
+                list.reads = true;
+                if !is_here {
+                    list.files = Files::Coming;
+                }
                 host.fetch(format!("/fs/made-file?id={}", ui::composer::encode_query(&id)), Fetch::CrewMade(id));
             }
+            None if is_here => {}
             None => list.files = Files::Failed(why("NO_SERVER")),
         }
     }
 
     pub(crate) fn crew_made_listed(&mut self, id: &str, result: Result<Value, HttpError>) {
         let Some(list) = self.crew_ui.made.handing.list.as_mut().filter(|list| list.held.file.id == id) else { return };
-        let files = result.map(serde_json::from_value::<CrewMadeItems>);
-        list.files = match files {
+        list.reads = false;
+        let files = match result.map(serde_json::from_value::<CrewMadeItems>) {
             Ok(Ok(items)) => Files::Here(items),
             Ok(Err(_)) => Files::Failed(why("")),
             Err(error) => {
@@ -266,13 +289,17 @@ impl State {
                 Files::Failed(why(code(&error)))
             }
         };
+        // Rows that are here say more than why nobody could look again.
+        if matches!(files, Files::Here(_)) || !matches!(list.files, Files::Here(_)) {
+            list.files = files;
+        }
     }
 
     /// The files of a list, for a scene.
     pub(crate) fn show_made_list(&mut self, id: &str, items: &Value) {
         let Some(file) = self.crew_ui.made.list.get(id).cloned() else { return };
         let items = serde_json::from_value(items.clone()).expect("scene files");
-        self.crew_ui.made.handing.list = Some(Listed { held: Held { file, item: None, group: None }, files: Files::Here(items) });
+        self.crew_ui.made.handing.list = Some(Listed::new(Held { file, item: None, group: None }, Files::Here(items)));
         self.overlays.open(LIST);
     }
 
@@ -336,7 +363,7 @@ pub(in crate::crew) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, 
 }
 
 fn list(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
-    let Some(Listed { held, files }) = s.crew_ui.made.handing.list.as_ref().filter(|_| s.overlays.is_open(LIST)) else { return };
+    let Some(Listed { held, files, .. }) = s.crew_ui.made.handing.list.as_ref().filter(|_| s.overlays.is_open(LIST)) else { return };
     let look = Look { t, phone: phone.is_some() };
     let quiet = |words: String| text(words).role("status").font(look.small(400.0)).color(t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     // As high as what comes, so that it does not grow under the pointer.

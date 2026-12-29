@@ -314,6 +314,36 @@ fn in_code_a_file_of_the_list_opens_in_a_tab_and_the_list_goes() {
     }
 }
 
+/// How often the files of the list were asked for.
+fn read_lists(rt: &Runtime<State>) -> usize {
+    fetched(rt, &format!("/fs/made-file?id={INVOICE}"))
+}
+
+/// The computer answers with the files of the list.
+fn hands(rt: &mut Runtime<State>, items: &[Value]) {
+    update(rt, |s| s.crew_made_listed(INVOICE, Ok(json!({"count": items.len(), "items": items}))));
+}
+
+#[test]
+fn try_again_on_a_file_of_the_list_reads_the_list_again() {
+    for size in [DESKTOP, PHONE] {
+        let away = item(&json!({"state": "away"}));
+        let mut rt = listed(scenes::one_scene, std::slice::from_ref(&away), size);
+        tap_settled(&mut rt, LISTED);
+        tap_settled(&mut rt, LISTED);
+        assert_eq!(read_lists(&rt), 1, "one press, one question at {size:?}");
+        assert!(says(&rt, "Your computer can't reach this file right now."), "the rows stay at {size:?}");
+        update(&mut rt, |s| s.crew_made_listed(INVOICE, Err(client::http::HttpError::Network(String::new()))));
+        assert!(present(&rt, LISTED), "and also when that fails at {size:?}");
+        tap_settled(&mut rt, LISTED);
+        assert_eq!(read_lists(&rt), 2);
+        hands(&mut rt, &[item(&json!({}))]);
+        assert!(!says(&rt, "Your computer can't reach this file right now."));
+        tap_settled(&mut rt, LISTED);
+        assert_eq!(fetched(&rt, &format!("crew-made:{INVOICE}/0/i0")), 1, "it opens at {size:?}");
+    }
+}
+
 #[test]
 fn the_menu_keeps_a_copy_and_asks_the_teammate() {
     for size in [DESKTOP, PHONE] {
