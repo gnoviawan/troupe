@@ -3,10 +3,10 @@
 //! dialog's last step.
 
 use model::crew::CrewMemberView;
-use model::crew_apps::{self, ShelfApp, hidden_line, plain_name};
+use model::crew_apps::{self, ShelfApp, Tint, hidden_line, plain_name};
 use model::settings::mcp::{self as servers, Object, Tone};
 use model::settings::mcp_catalog::{self as catalog, Block, More, Row, Search};
-use rune::{El, TextEdit, col, el, icon, row, text, text_input};
+use rune::{Color, El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
@@ -54,20 +54,39 @@ pub(super) fn said(status: &servers::Status) -> &'static str {
 pub(super) fn tile(s: &State, t: &Tokens, name: &str, id: Option<&str>, side: f32) -> El {
     let image = id.and_then(|id| s.mcp_icon_image(id));
     ui::composer::connectors::server_logo(t, name, image.as_ref(), side).unwrap_or_else(|| {
-        let tint = crew_apps::tint(name);
-        let fill = ui::shell::project_avatar_fill(t, tint);
-        let ink = if fill.is_some() { t.colors.project_avatar_foreground } else { t.colors.primary_foreground };
-        let letter = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
+        let (fill, ink) = tile_colors(t, crew_apps::tint(name));
+        let (radius, size) = if side >= 32.0 {
+            (9.0, 15.0)
+        } else if side >= 28.0 {
+            (8.0, 13.0)
+        } else {
+            (5.0, if side >= 24.0 { 12.0 } else { 10.0 })
+        };
         row()
             .key("tile")
             .size(side, side)
             .center()
-            .radius(6.0)
-            .fill(fill.unwrap_or(t.colors.primary_fill))
+            .radius(radius)
+            .fill(fill)
             .shrink_by(0.0)
             .a11y_hidden()
-            .child(text(letter).font(sans(if side >= 32.0 { 14.0 } else { 12.0 }, 600.0, 20.0)).color(ink))
+            .child(text(crew_apps::tile_letter(name)).font(sans(size, 700.0, 20.0)).color(ink))
     })
+}
+
+/// A letter tile's fill and its letter: white, or black where white can't be read (3:1).
+pub(crate) fn tile_colors(t: &Tokens, tint: Tint) -> (Color, Color) {
+    let quiet = |name| match ui::shell::project_avatar_fill(t, name) {
+        Some(fill) => (fill, t.colors.project_avatar_foreground),
+        None => (t.colors.primary_fill, t.colors.primary_foreground),
+    };
+    match tint {
+        Tint::Own(hex) => rune::color::hex(hex).map_or_else(
+            || quiet(""),
+            |fill| (fill, if ui::paint::contrast(fill, Color::WHITE) >= 3.0 { Color::WHITE } else { Color::BLACK }),
+        ),
+        Tint::Quiet(name) => quiet(name),
+    }
 }
 
 pub(super) fn quiet(t: &Tokens, phone: bool, line: impl Into<String>) -> El {

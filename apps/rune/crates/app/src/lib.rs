@@ -236,6 +236,8 @@ mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_notices_tests;
 #[cfg(test)]
+mod crew_first_look_tests;
+#[cfg(test)]
 mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
@@ -1804,6 +1806,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-ask", crew::today_ask_scene),
+            ("crew-today-ask-files", crew::today_ask_files_scene),
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-busy-light", crew::today_busy_light_scene),
             ("crew-today-checking", crew::today_checking_scene),
@@ -1906,6 +1909,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-ai-failed", crew::ai_failed_scene),
             ("crew-first-ai-installing", crew::ai_installing_scene),
             ("crew-first-ai-other", crew::ai_other_scene),
+            ("crew-first-ai-sign-in", crew::ai_sign_in_scene),
             ("crew-first-ai-why", crew::ai_why_scene),
             ("crew-first-meet", crew::meet_scene),
             ("crew-first-suggested", crew::suggested_scene),
@@ -1914,7 +1918,14 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-refused", crew::refused_scene),
             ("crew-first-refused-all", crew::refused_all_scene),
             ("crew-first-apps", crew::apps_step_scene),
+            ("crew-first-apps-added", crew::first_apps_added_scene),
+            ("crew-first-apps-connect", crew::first_apps_connect_scene),
             ("crew-first-apps-empty", crew::first_apps_empty_scene),
+            ("crew-first-apps-loading", crew::first_apps_loading_scene),
+            ("crew-first-apps-offer", crew::first_apps_offer_scene),
+            ("crew-first-apps-offers", crew::first_apps_offers_scene),
+            ("crew-first-apps-offers-light", crew::first_apps_offers_light_scene),
+            ("crew-first-apps-waiting", crew::apps_waiting_scene),
             ("crew-zero", crew::zero_scene),
             ("crew-apps", crew::apps_scene),
             ("crew-apps-all", crew::apps_all_scene),

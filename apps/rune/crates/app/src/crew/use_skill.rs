@@ -50,7 +50,7 @@ impl State {
     fn usable_in<'a>(&'a self, host: &Host) -> impl Iterator<Item = (&'a CrewMemberView, &'a CrewSkill)> + use<'a> {
         let list = &self.crew_ui.skills.list;
         let (people, group) = match host {
-            Host::Launcher(_) => (Vec::new(), None),
+            Host::Launcher(_) | Host::Today => (Vec::new(), None),
             Host::Chat(chat) => (self.crew_chat_member(chat).into_iter().collect(), self.chat_group(chat)),
             Host::Group(id) => {
                 let group = self.group_named(id);

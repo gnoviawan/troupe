@@ -202,7 +202,7 @@ impl State {
         let modes = &match host {
             Host::Chat(id) => self.chat_modes(id)?,
             Host::Launcher(_) => self.launcher_modes(host)?,
-            Host::Group(_) => return None,
+            Host::Group(_) | Host::Today => return None,
         };
         let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
         let rows: Vec<ModeRow> = modes

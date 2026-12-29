@@ -132,6 +132,7 @@ impl State {
         match host {
             Host::Launcher(id) => self.session.composer.launching.is_none() && self.launcher_ready(id),
             Host::Group(id) => !self.group_box_locked(id),
+            Host::Today => !self.routines_locked(),
             Host::Chat(id) => {
                 if self.restart_pending(id) {
                     return false;

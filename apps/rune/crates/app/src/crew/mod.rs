@@ -38,7 +38,7 @@ pub use apps_scenes::{
 };
 #[cfg(test)]
 pub(crate) use apps_scenes::checks_gmail;
-mod apps_view;
+pub(crate) mod apps_view;
 pub(crate) mod app_source;
 mod app_source_calls;
 mod app_source_view;
@@ -137,9 +137,11 @@ mod form_rows;
 pub(crate) mod first_run;
 mod first_run_ai;
 mod first_run_apps;
+mod first_run_offers;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_why_scene, first_apps_empty_scene, apps_step_scene, hiring_scene,
+    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_sign_in_scene, ai_why_scene, first_apps_added_scene, first_apps_connect_scene, first_apps_empty_scene,
+    first_apps_loading_scene, first_apps_offer_scene, first_apps_offers_light_scene, first_apps_offers_scene, apps_step_scene, apps_waiting_scene, hiring_scene,
     meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
@@ -203,9 +205,10 @@ pub use initiative_scenes::{
 };
 pub(crate) mod initiative_settings;
 pub(crate) mod intro;
+mod today_files;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_scene, today_first_day_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_files_scene, today_ask_scene, today_first_day_scene,
     today_hello_scene, today_ideas_scene,
 };
 mod keep_draft;

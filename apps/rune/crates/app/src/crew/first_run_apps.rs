@@ -2,20 +2,20 @@
 //! only shows what the host and this device can do.
 
 use model::crew::member_string_list;
-use model::settings::mcp::{self, Tone};
-use rune::{El, col, icon, row};
+use model::settings::mcp;
+use rune::{El, col, el, icon, row};
 use serde_json::Value;
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem};
 use ui::settings::{StatusTone, card};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::apps_view::{said, tile};
+use super::apps_view::{cancel_sign_in, said, sign_in, sign_in_error, tile, tone_of, waiting};
 use super::first_run_view::{button_size, footer, heading, named, note, phone_foot, state_word};
 use crate::State;
 use crate::notify::Permission;
 use crate::push_state::PushStatus;
-use crate::settings_mcp::{enabled, id_of, name_of};
+use crate::settings_mcp::{enabled, id_of};
 
 /// Overlay key of the "who may use it" menu.
 const WHO_MENU: &str = "crew-first-run-who";
@@ -34,6 +34,9 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     who_menu(s, t, phone, layer);
     // Moving push from another computer asks first; the settings page that asks is not here.
     crate::push_view::move_confirm(s, t, layer);
+    // Adding an app and signing in to one, as on the Apps page.
+    crate::settings_mcp_dialog::paste_dialog(s, t, layer);
+    crate::mcp_install_view::install_dialog(s, t, phone, s.rail.window_height.get(), layer);
     let head = heading(
         t,
         "Give your crew their apps",
@@ -88,23 +91,26 @@ fn app_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         }
         return vec![row().key("crew-apps-loading").w_full().min_h(52.0).px(14.0).items_center().child(note(t, "Loading the apps…", phone))];
     }
-    if acp.mcp_servers.is_empty() {
-        return vec![line(
-            "crew-apps-empty",
-            None,
-            named(t, "No apps yet", phone).wrap(),
-            Some(note(t, "Add email, chat or a sheet, then choose who may use it.", phone)),
-            Some(small_button(t, "crew-apps-add", "Add apps", phone, |s| s.finish_crew_for_apps())),
-            phone,
-        )];
+    if let Some(rows) = super::first_run_offers::rows(s, t, phone) {
+        return rows;
     }
     acp.mcp_servers.iter().map(|server| app_row(s, t, server, phone)).collect()
 }
 
-fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> El {
+/// Nothing is in. `compact` under the place of the list, where the row is as tall as the one to
+/// all apps that takes its place.
+pub(super) fn nothing_yet(t: &'static Tokens, phone: bool, compact: bool) -> El {
+    let beside = phone && compact;
+    let detail = (!beside).then(|| note(t, "Add email, chat or a sheet, then choose who may use it.", phone));
+    let add = small_button(t, "crew-apps-add", "Add apps", phone, |s| s.finish_crew_for_apps());
+    let out = line("crew-apps-empty", None, named(t, "No apps yet", phone).wrap(), detail, Some(add), phone && !beside);
+    if beside { out.min_h(64.0) } else { out }
+}
+
+pub(super) fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> El {
     let acp = &s.session.chat.acp;
     let id = id_of(server).to_owned();
-    let name = name_of(server).to_owned();
+    let name = s.app_title(server);
     let users: Vec<&str> = s
         .crew
         .members
@@ -116,22 +122,25 @@ fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> 
     let on = enabled(server);
     let probe = acp.mcp_probe_status.get(&id).and_then(Value::as_str);
     let status = mcp::status(on, s.mcp_flag(&acp.mcp_probing, &id), probe);
-    let tone = match status.tone {
-        Tone::Success => StatusTone::Success,
-        Tone::Warning => StatusTone::Warning,
-        Tone::Danger => StatusTone::Danger,
-        Tone::Muted => StatusTone::Muted,
-    };
-    let word = state_word(t, tone, said(&status), status.pending, phone);
-    let mut end = row().key("end").gap(12.0).items_center().child(if phone { word.grow(1.0) } else { word });
-    if on && probe == Some("authRequired") {
-        let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, &id);
-        let server = id.clone();
-        end = end.child(small_button(t, "sign-in", if connecting { "Connecting…" } else { "Sign in" }, phone, move |s| {
-            if !s.mcp_flag(&s.session.chat.acp.mcp_oauth_connecting, &server) {
-                s.connect_mcp(&server);
-            }
-        }));
+    let tone = tone_of(status.tone);
+    let mut end = row().key("end").gap(12.0).items_center();
+    let mut under = note(t, who, phone).key("who");
+    if on && s.mcp_flag(&acp.mcp_oauth_connecting, &id) {
+        // A phone's line of buttons has no room for these words, so they stand under the name.
+        if phone {
+            under = waiting(t, phone);
+            end = end.child(el().grow(1.0));
+        } else {
+            end = end.child(waiting(t, phone));
+        }
+        end = end.child(cancel_sign_in(t, &id, phone));
+    } else {
+        let word = state_word(t, tone, said(&status), status.pending, phone);
+        end = end.child(if phone { word.grow(1.0) } else { word });
+        if on && probe == Some("authRequired") {
+            under = sign_in_error(s, t, &id, phone).unwrap_or(under);
+            end = end.child(sign_in(s, t, &id, phone));
+        }
     }
     let open = id.clone();
     let pick = small_button(t, &format!("crew-apps-who-{id}"), "Choose who", phone, move |s| {
@@ -143,7 +152,7 @@ fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> 
         &format!("crew-apps-{id}"),
         Some(tile(s, t, &name, Some(&id), 24.0)),
         named(t, name, phone).single_line().truncate(),
-        Some(note(t, who, phone).key("who")),
+        Some(under),
         Some(end.child(pick)),
         phone,
     )

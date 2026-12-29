@@ -185,9 +185,17 @@ crew-first-ai
 crew-first-ai-failed
 crew-first-ai-installing
 crew-first-ai-other
+crew-first-ai-sign-in
 crew-first-ai-why
 crew-first-apps
+crew-first-apps-added
+crew-first-apps-connect
 crew-first-apps-empty
+crew-first-apps-loading
+crew-first-apps-offer
+crew-first-apps-offers
+crew-first-apps-offers-light
+crew-first-apps-waiting
 crew-first-chat
 crew-first-hiring
 crew-first-meet
@@ -410,6 +418,7 @@ crew-stopped-model-gone
 crew-stopped-signed-out
 crew-switch
 crew-today-ask 1440x900
+crew-today-ask-files 1440x900
 crew-today-busy 1440x900 390x844 1024x768
 crew-today-busy-light
 crew-today-checking
