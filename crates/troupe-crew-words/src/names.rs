@@ -65,8 +65,15 @@ pub fn runs_commands(tool: &str) -> bool {
     matches!(tool.to_lowercase().as_str(), "bash" | "shell" | "terminal" | "powershell" | "exec" | "exec_command")
 }
 
-/// "Changing files" for the agent's own `Edit`; every other label as it is.
+/// The label of a rule as a person reads it: "Changing files" for the agent's own `Edit`, "Send reply"
+/// for "Gmail: send_reply". A rule made with the switch on a card is called what that request was
+/// called, and for some AIs that is only the tool's name. Every other label stays as it is.
 #[must_use]
 pub fn plain_label(label: &str) -> String {
-    file_work(label).map_or_else(|| label.to_owned(), humanize)
+    if let Some(work) = file_work(label) {
+        return humanize(work);
+    }
+    let tool = label.split_once(": ").map_or(label, |(_, tool)| tool);
+    let is_name = tool.contains('_') && !tool.contains(char::is_whitespace);
+    if is_name { plain_tool(tool) } else { label.to_owned() }
 }
