@@ -155,6 +155,8 @@ pub trait SeqAuthority: Send + Sync {
 
 struct Inner {
     root: PathBuf,
+    /// When this host began to read what the one before it left (epoch ms).
+    opened_at: u64,
     /// Active writer tasks only. Finalized sessions are removed from this map.
     sessions: Mutex<HashMap<String, SessionRuntime>>,
     /// Unhealthy writers that were finalized. Host sends stay refused until a
@@ -397,6 +399,7 @@ impl SessionPersistence {
         let service = Arc::new(Self {
             inner: Arc::new(Inner {
                 root,
+                opened_at: now_millis(),
                 sessions: Mutex::new(HashMap::new()),
                 finalized_unhealthy: Mutex::new(HashMap::new()),
                 unsaved_marks: Mutex::new(HashSet::new()),
@@ -435,6 +438,15 @@ impl SessionPersistence {
     /// frontier.
     pub fn set_seq_authority(&self, authority: Arc<dyn SeqAuthority>) {
         *self.inner.seq_authority.lock() = Some(authority);
+    }
+
+    /// When this host opened the history (epoch ms). An `interrupted` end that
+    /// is older was written by a host that closed in order, with every record
+    /// before it. A newer one is from the sweep after a kill or a crash, and
+    /// the last records may be lost.
+    #[must_use]
+    pub fn opened_at(&self) -> u64 {
+        self.inner.opened_at
     }
 
     #[must_use]

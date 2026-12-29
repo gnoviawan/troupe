@@ -2569,9 +2569,10 @@ draws the card: the host remembers for good that somebody did, and offers from t
   each round is sent as ever: a client that notifies on its own has to leave out the turns of a work
   that is `working` or `waiting`.
 - **A restart of the host:** the work reads first what its chat saved. A turn that ended before the
-  host did counts as it ended. One that was cut off is never sent again: when all its steps only read
-  or searched, or were refused, the next round goes on and the member is told of the break. After any
-  other step, and when that cannot be told, the work is `halted` with `restarted`.
+  host did counts as it ended. One that was cut off is never sent again: when the host closed in
+  order and all steps of that turn only read or searched, or were refused, the next round goes on and
+  the member is told of the break. After any other step, and when that cannot be told, for example
+  after a crash, the work is `halted` with `restarted`.
 - **The AI's limit:** when the host knows when the chat goes on by itself, the work is `waiting` until
   then with `why: "ai_limit"`, and what the chat goes on with is the same round. Otherwise it is
   `halted` with `ai_limit`, and goes on when its chat does or the person presses `go_on`.

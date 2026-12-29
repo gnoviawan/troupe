@@ -1,6 +1,7 @@
 //! What a host that starts finds of the turn the one before it stopped in,
 //! from what the chat saved. A step that may have changed something is never
-//! done twice, so whatever is not known to only read counts as one.
+//! done twice, so whatever is not known to only read counts as one. So does a
+//! turn in which the host was killed: what it saved last may be lost.
 
 use std::collections::HashMap;
 
@@ -77,10 +78,12 @@ impl<'a> Call<'a> {
 }
 
 /// The newest work in `records`, all that a chat saved. `asked` is what the
-/// chat asked the person for. An error when it cannot be told.
+/// chat asked the person for, and this host opened the records at `opened`. An
+/// error when it cannot be told.
 pub(in crate::crew::rooms) fn left(
     records: &[PersistedEventRecord],
     asked: &[Asked],
+    opened: u64,
 ) -> Result<Option<Left>, &'static str> {
     let turn_of = |record: &PersistedEventRecord| {
         let turn = record.payload["turnId"].as_str().unwrap_or_default();
@@ -119,12 +122,16 @@ pub(in crate::crew::rooms) fn left(
     };
     let acted = |(id, call): (&&str, &Call<'_>)| was_let(id).unwrap_or(!call.only_reads());
     let was_let_in_it = |asked: &Asked| asked.was_let && asked.turn.as_deref() == Some(&*root);
-    let may_have_acted = calls.iter().any(acted) || asked.iter().any(was_let_in_it);
     let had_helpers = calls.values().any(Call::has_helper_at_work);
     let ends = |record: &&PersistedEventRecord| record.type_ == "prompt_complete";
     let last_turn = work.iter().rposition(is_prompt).unwrap_or(0);
     let end = work[last_turn..].iter().rfind(ends);
     let stop = end.and_then(|end| end.payload["stopReason"].as_str());
+    let was_killed = match (stop, end) {
+        (Some("interrupted"), Some(end)) => end.recorded_at >= opened,
+        (stop, _) => stop.is_none(),
+    };
+    let may_have_acted = was_killed || calls.iter().any(acted) || asked.iter().any(was_let_in_it);
     let how = match stop {
         Some("cancelled") => TurnEnd::Stopped,
         None | Some("interrupted" | "error" | "timeout" | "crashed") => {

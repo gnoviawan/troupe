@@ -94,6 +94,19 @@ impl Room {
     /// What the disk has when the host is killed now.
     async fn killed(self) -> tempfile::TempDir {
         self.history.flush_all().await.unwrap();
+        self.disk()
+    }
+
+    /// What the disk has when the host closes in order.
+    async fn closed(self) -> tempfile::TempDir {
+        self.history.begin_process_shutdown();
+        self.history.shutdown().await.unwrap();
+        // The next host begins later.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        self.disk()
+    }
+
+    fn disk(&self) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let from = self.host.dir.path();
         copy(from, dir.path());
@@ -119,7 +132,7 @@ impl Room {
     }
 
     async fn restarted(self, turns: usize) -> Self {
-        Self::again(self.killed().await, turns).await
+        Self::again(self.closed().await, turns).await
     }
 
     fn job(&self) -> Work {
@@ -373,6 +386,18 @@ async fn a_job_goes_on_after_a_restart_in_a_round_that_only_read() {
     assert!(room.pushes.kinds().is_empty());
     room.ends_well().await;
     assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
+}
+
+/// What it did last may not be on the disk.
+#[tokio::test]
+async fn a_job_asks_when_the_host_was_killed_in_a_round() {
+    let room = Room::begun(1).await;
+    room.host.in_round("ana", 1).await;
+    room.uses("Read the list", "read");
+
+    let room = Room::again(room.killed().await, 1).await;
+    room.halts(CrewWorkWhy::Restarted).await;
+    assert!(room.ana.lock().is_empty());
 }
 
 #[tokio::test]

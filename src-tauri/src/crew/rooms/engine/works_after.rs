@@ -368,7 +368,7 @@ async fn find_what_was_left(
     let newest = match saved_records(persistence, chat).await {
         Ok(mut records) => {
             records.retain(|record| record.recorded_at <= started);
-            left(&records, asked).map_err(str::to_string)
+            left(&records, asked, persistence.opened_at()).map_err(str::to_string)
         }
         Err(ReadChatError::NotFound) => Err("it is gone".to_string()),
         Err(ReadChatError::Failed(error)) => Err(error),
