@@ -639,12 +639,26 @@ fn an_edited_message_survives_its_tab_closing_as_the_switch_fails() {
     remove_the_tab(&mut rt);
     answer(&mut rt, WsRequestType::KillAgent, Value::Null);
     assert!(rt.state.session.composer.switch_sends.is_empty(), "the switch is over");
-    rt.state.composer_drafts_tick();
-    rt.state.composer_drafts_tick();
-    assert_eq!(typed(&rt), "carry on");
-    assert!(path.exists());
-    delete_the_chat(&mut rt);
-    assert!(!path.exists() && rt.state.draft(&host()).is_none(), "a deleted chat keeps nothing");
+    // The restores and the drafts each see the chat leave, and it can open and close again.
+    for _ in 0..2 {
+        rt.state.composer_unmount_seeded(&host());
+        rt.state.composer_drafts_tick();
+        assert_eq!(typed(&rt), "carry on");
+        assert!(path.exists());
+        rt.state.session.composer.saved.mounted.insert(host());
+    }
+    let resent = rt.state.draft(&host()).expect("a draft").attachments.clone();
+    rt.state.draft_mut(&host()).edit.clear();
+    rt.state.draft_mut(&host()).attachments.clear();
+    rt.state.composer_unmount_seeded(&host());
+    assert!(rt.state.draft(&host()).is_none(), "without the message, closing starts afresh");
+
+    // Edit on another message replaces the one that came back.
+    rt.state.session.composer.saved.by_host.entry(host()).or_default().returned = true;
+    rt.state.composer_draft_seeded(&host());
+    rt.state.draft_mut(&host()).attachments = resent;
+    rt.state.composer_unmount_seeded(&host());
+    assert!(!path.exists(), "a new edit that was never sent goes with its chat");
 }
 
 #[test]

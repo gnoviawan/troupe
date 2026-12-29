@@ -1048,10 +1048,8 @@ impl State {
             } else if let Some((_, sent)) = self.session.composer.switch_sends.remove(&session) {
                 log::info!("[composer] an agent switch failed; {session} keeps its message");
                 self.unregister_sent_temps(&session, &sent);
-                // Its tab went in this same poll, before the composer was seen to leave.
-                let host = Host::Chat(session.clone());
-                if self.session.composer.saved.mounted.contains(&host) && !self.chats_open_anywhere().contains(&session) {
-                    self.session.composer.saved.returned.insert(host);
+                if let Some(saved) = self.session.composer.saved.by_host.get_mut(&Host::Chat(session)) {
+                    saved.returned = true;
                 }
             }
         }
