@@ -329,7 +329,6 @@ fn one_that_waits_on_purpose_holds_up_nobody() {
         .unwrap();
     let next = |now: i64| store.next_out(now).unwrap().map(|next| next.id);
     assert_eq!(next(NOW).as_deref(), Some("answer:1"));
-    // The line was lost: those behind this one go after it.
     store.try_later("answer:1", NOW + 5000).unwrap();
     assert_eq!(next(half_a_minute).as_deref(), Some("news:1"));
     store.sent("answer:1", None, NOW).unwrap();

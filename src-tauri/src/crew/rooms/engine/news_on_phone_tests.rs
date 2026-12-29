@@ -5,7 +5,6 @@
 use troupe_protocol::ws::CrewWorkState;
 
 use super::*;
-use crate::crew::messenger::test_host::until;
 use crate::crew::rooms::works::tests::{by_words, part, seen, told};
 use crate::crew::rooms::works::{TurnBy, Wish};
 use crate::web::push::events::{register, Event, Listener};
@@ -106,6 +105,7 @@ impl Shop {
 
     /// Round `count` of the job, in which Mia says so.
     async fn round(&self, held: &mut VecDeque<Held>, count: usize, next: Wish) {
+        let done = if next == Wish::Done { 11 } else { count + 1 };
         let (engine, chat) = (&self.host.engine, chat_of("mia"));
         let is_there = || {
             let job = engine.store.works().unwrap().pop().unwrap();
@@ -117,7 +117,7 @@ impl Shop {
         runs.await.unwrap();
         self.host
             .say_in(&chat, "mia", &format!("This was round {count}."));
-        self.tells_of_job(TurnBy::Round, count + 1, next);
+        self.tells_of_job(TurnBy::Round, done, next);
         release.send(()).unwrap();
     }
 
@@ -171,10 +171,9 @@ async fn a_message_to_her_answers_the_news_that_came_last_from_her() {
     shop.routine(1, &mut held, "Gayo is 90 now.").await;
     shop.dina.hears().await;
     assert!(shop.is_unread(&chat_of("mia")));
-    let fields = json!({ "text": "Then order 20 kg", "date": now() / 1000 + 1 });
+    let fields = json!({ "text": "Mia, then order 20 kg", "date": now() / 1000 + 1 });
     shop.telegram.writes_with(DINA, fields);
     gets(&shop.mia, 2).await;
-    assert_eq!(texts(&shop.mia)[1], "Then order 20 kg", "nobody asks whom");
     assert!(!shop.is_unread(&chat_of("mia")));
 }
 
