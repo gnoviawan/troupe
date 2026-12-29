@@ -76,7 +76,8 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
     let from = match e.start {
         Start::Blank => "Blank",
         Start::Job => e.job.unwrap_or("Pick a job"),
-        Start::Profile => e.profile.as_ref().map_or("Pick a profile", |p| p.id.as_str()),
+        // Which one is marked in the list under it.
+        Start::Profile => "a profile",
     };
     let words = format!("Start from: {from}");
     let start = editor::picker_button(s, t, "crew-start", START_MENU, false)
@@ -87,7 +88,7 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .key("code-hire-bar")
         .w_full()
         .h(52.0)
-        .px(super::page::side(s, false, 24.0))
+        .px(super::page::side(s, false, PAD))
         .gap(10.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
