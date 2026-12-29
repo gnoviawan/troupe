@@ -358,7 +358,7 @@ pub fn words(row: &Row, who: Who<'_>, room: Room) -> Option<String> {
     let called = ending(&file.name).filter(|_| !file.fits);
     match (file.kind, called) {
         (Kind::Program, Some(called)) => return Some(format!("It is called {called}, but it is a program.")),
-        (Kind::Program, None) => return Some("A program. Troupe doesn't open it.".to_owned()),
+        (Kind::Program, None) => return Some("Troupe doesn't open programs.".to_owned()),
         (_, Some(called)) if narrow => return Some(format!("It is called {called}, but isn't one.")),
         (_, Some(called)) => return Some(format!("It is called {called}, but it is something else.")),
         (_, None) if !file.fits => return Some("It is something else than its name says.".to_owned()),

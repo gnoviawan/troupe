@@ -232,7 +232,7 @@ fn each_state_says_what_is_so() {
         (json!({"state": "of a newer host"}), BIMA, "Your computer can't reach this file right now."),
         (json!({"fits": false, "kind": "other"}), BIMA, "It is called PDF, but it is something else."),
         (json!({"fits": false, "kind": "program"}), BIMA, "It is called PDF, but it is a program."),
-        (json!({"name": "setup.exe", "kind": "program"}), BIMA, "A program. Troupe doesn't open it."),
+        (json!({"name": "setup.exe", "kind": "program"}), BIMA, "Troupe doesn't open programs."),
     ];
     for (fields, who, expected) in table {
         assert_eq!(says(fields, who), expected);

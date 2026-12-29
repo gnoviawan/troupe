@@ -302,7 +302,7 @@ fn open_shows_the_file_over_the_talk() {
 fn a_program_is_only_kept_on_every_device_and_the_viewer_offers_the_same() {
     for (size, at_home) in [(DESKTOP, true), (DESKTOP, false), (PHONE, false)] {
         let mut rt = row_of(&json!({"name": "start.fish", "kind": "program"}), at_home, size);
-        assert!(says(&rt, "A program. Troupe doesn't open it.") && !says(&rt, "Open"));
+        assert!(says(&rt, "Troupe doesn't open programs.") && !says(&rt, "Open"));
         tap_settled(&mut rt, OPEN);
         assert_eq!(fetched(&rt, &invoice_key()), 1, "a copy of it is fetched");
 
