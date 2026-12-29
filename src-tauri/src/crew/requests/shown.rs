@@ -194,7 +194,7 @@ impl ShownFile {
             return None;
         };
         let is_plain = !contains_secret(at) && !at.chars().any(|c| c.is_control() || is_unseen(c));
-        is_plain.then_some(at)
+        is_plain.then_some(at.as_str())
     }
 }
 

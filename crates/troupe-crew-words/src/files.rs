@@ -119,9 +119,9 @@ pub fn holds_bytes(key: &str, value: &Value) -> bool {
     match value {
         Value::String(words) => {
             let words = words.trim_start();
-            let starts = |start: &&str| words.get(..start.len()).is_some_and(|words| words.eq_ignore_ascii_case(start));
+            let starts = |start: &str| words.get(..start.len()).is_some_and(|words| words.eq_ignore_ascii_case(start));
             let is_base64 = |b: u8| b.is_ascii_alphanumeric() || b"+/=-_\r\n".contains(&b);
-            ["data:image/", "data:video/", "data:application/pdf"].iter().any(|start| starts(&start))
+            ["data:image/", "data:video/", "data:application/pdf"].into_iter().any(starts)
                 || (holds_media(key) && words.len() > LONGEST && words.bytes().all(is_base64))
         }
         Value::Object(map) => holds_media(key) && BYTES.iter().any(|key| map.get(*key).is_some_and(|bytes| !bytes.is_null())),

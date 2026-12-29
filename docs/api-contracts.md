@@ -3113,49 +3113,6 @@ and asks no service. Commands, reads and calls that go to nobody are not looked 
 looking fails, the request goes on as if nothing was found, and every other guard still counts.
 A yes makes known what was in the request, also one that a rule or the member's setting gave.
 A no teaches nothing.
-
-#### The files a request would send
-
-A pending request whose call sends or posts may have `files`, at most 10 of
-`{id, name, kind, state, size?, changed?, at?}`, and `moreFiles` for how many had no room. They are
-never saved and never logged, and gone with the answer. An older host sends neither.
-
-- `kind` is `picture | pdf | file`. `name` is a label without folders.
-- `state` is `reading` (the host still looks), `ready` (there is a copy to show), `unreadable` (it
-  is missing, closed to clients, no picture although the call says so, given as a number from an
-  earlier upload, or there was no room for a copy), `online` (its address is on the internet, where
-  the host does not look), `tooBig` (over 10 MB) or `nameOnly` (no picture and no PDF, or not known
-  to be one).
-- `at` is the path or address as the call has it, for `unreadable`, `online` and `tooBig`. It is
-  absent when it may hold a secret. Show it; never send it to the host.
-- `changed: true` means that it is not the file that was shown first.
-
-`GET /fs/request-file?request=<requestId>&file=<fileId>` answers the bytes of one that is `ready`,
-with `offset` and `length` as in `GET /fs/raw`, behind the same sign-in, for view-only devices too.
-What is served is the host's own copy, and only while the request waits. A PDF comes with
-`Content-Disposition: attachment`. The copies hold 40 MB together, and none outlives the host.
-
-A yes counts for the files that were shown. The host reads those that are `ready` again before it
-takes the answer:
-
-- Another file: `CREW_FILE_CHANGED`. The request still waits and shows the new file under a new
-  `id`. The third time the file is `unreadable`.
-- A file that cannot be read any more, or not within 3 seconds: `CREW_FILE_UNREADABLE`. The request
-  still waits and the file is `unreadable`.
-- The next yes to an `unreadable`, `online` or `tooBig` file counts. While a file is `reading` a
-  yes counts too.
-
-`seenFiles` has the ids of all `files` on the card that was answered. When the request has others by
-now, because another device's yes brought them, the yes is `CREW_FILE_CHANGED`. Without `seenFiles`
-the host cannot tell that. A no always counts. A yes that a rule gives reads no file.
-
-A yes from where no card is seen, to a request with `needsScreen`, is `CREW_NEEDS_SCREEN` inside the
-host: a notification answers `PUSH_ANSWER_INVALID_ACTION`, and the tool of an MCP client
-`answer_in_troupe`.
-
-When the call is done the host looks once more. If a file is another one by then, the answered
-request has `changedAfterYes`, a whole sentence to show unchanged ("The picture was changed after
-you said yes. Check the post."). The host knows that until it stops.
 `title` is redacted before it is stored and capped at 200 characters: a
 command (`Bash` or kind `execute`) keeps only its leading command words
 (`git push …`); elsewhere URL credentials, URL query strings, token-like
@@ -3473,6 +3430,49 @@ The public-posting category is role guidance; its general semantics cannot be
 recognized reliably by the host. `crew_always_asks` exposes the seven fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
+
+#### The files a request would send
+
+A pending request whose call sends or posts may have `files`, at most 10 of
+`{id, name, kind, state, size?, changed?, at?}`, and `moreFiles` for how many had no room. They are
+never saved and never logged, and gone with the answer. An older host sends neither.
+
+- `kind` is `picture | pdf | file`. `name` is a label without folders.
+- `state` is `reading` (the host still looks), `ready` (there is a copy to show), `unreadable` (it
+  is missing, closed to clients, no picture although the call says so, given as a number from an
+  earlier upload, or there was no room for a copy), `online` (its address is on the internet, where
+  the host does not look), `tooBig` (over 10 MB) or `nameOnly` (no picture and no PDF, or not known
+  to be one).
+- `at` is the path or address as the call has it, for `unreadable`, `online` and `tooBig`. It is
+  absent when it may hold a secret. Show it; never send it to the host.
+- `changed: true` means that it is not the file that was shown first.
+
+`GET /fs/request-file?request=<requestId>&file=<fileId>` answers the bytes of one that is `ready`,
+with `offset` and `length` as in `GET /fs/raw`, behind the same sign-in, for view-only devices too.
+What is served is the host's own copy, and only while the request waits. A PDF comes with
+`Content-Disposition: attachment`. The copies hold 40 MB together, and none outlives the host.
+
+A yes counts for the files that were shown. The host reads those that are `ready` again before it
+takes the answer:
+
+- Another file: `CREW_FILE_CHANGED`. The request still waits and shows the new file under a new
+  `id`. The third time the file is `unreadable`.
+- A file that cannot be read any more, or not within 3 seconds: `CREW_FILE_UNREADABLE`. The request
+  still waits and the file is `unreadable`.
+- The next yes to an `unreadable`, `online` or `tooBig` file counts. While a file is `reading` a
+  yes counts too.
+
+`seenFiles` has the ids of all `files` on the card that was answered. When the request has others by
+now, because another device's yes brought them, the yes is `CREW_FILE_CHANGED`. Without `seenFiles`
+the host cannot tell that. A no always counts. A yes that a rule gives reads no file.
+
+A yes from where no card is seen, to a request with `needsScreen`, is `CREW_NEEDS_SCREEN` inside the
+host: a notification answers `PUSH_ANSWER_INVALID_ACTION`, and the tool of an MCP client
+`answer_in_troupe`.
+
+When the call is done the host looks once more. If a file is another one by then, the answered
+request has `changedAfterYes`, a whole sentence to show unchanged ("The picture was changed after
+you said yes. Check the post."). The host knows that until it stops.
 
 #### The addresses Troupe knows
 
