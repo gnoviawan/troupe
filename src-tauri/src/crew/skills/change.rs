@@ -8,6 +8,7 @@ use troupe_protocol::ws::{
 };
 
 use super::book::{Book, Skill, MAX_ON, MAX_SKILLS};
+use super::similar::TakenBack;
 use super::SkillError;
 use crate::crew::remembered::WAY_BACK_MS;
 
@@ -227,6 +228,12 @@ impl Book {
         change.undone = undone;
         change.undone_at = undone.then_some(now);
         change.gone_at = is_gone.then_some(now);
+        self.taken_back.retain(|taken| taken.change_id != id);
+        if undone && change.kind == CrewSkillChangeKind::Learned {
+            let after = change.words.as_ref().and_then(|words| words.after.as_ref());
+            let taken = after.map(|after| TakenBack::new(id, after, now));
+            self.taken_back.extend(taken);
+        }
         if change.is_members_idea {
             if undone {
                 self.said_no(now);

@@ -124,7 +124,7 @@ fn what_she_learned_says_where_and_from_which_words() {
     assert_eq!(ana.learns(OWN, &wish(NAME)), Ok(Learned::Saved));
     answering.end();
     let learned = ana.all().changes.remove(0);
-    assert_eq!(learned.because.as_deref(), Some("put the total on top"));
+    assert_eq!(learned.because.as_deref(), Some(SAID));
     assert_eq!(learned.from.chat_id.as_deref(), Some(OWN));
     assert_eq!(learned.from.place, Some(CrewPlace::Personal));
     assert_eq!(ana.skills().skills[0].name, NAME);
@@ -281,7 +281,8 @@ fn the_words_of_a_skill_that_a_person_took_out_go_after_a_day() {
         };
         ana.store.delete_skill(&asked).unwrap();
     };
-    for is_undo in [true, false] {
+    // What was taken back is not learned again without a question.
+    for is_undo in [false, true] {
         let answering = ana.answers(OWN);
         ana.learns(OWN, &wish(NAME)).unwrap();
         ana.opens(OWN, Some(NAME)).unwrap();
@@ -321,4 +322,36 @@ fn a_skill_that_is_back_keeps_its_words() {
     assert!(!ana.store.skills.has_past(later));
     ana.store.drop_past_skills(later);
     assert!(ana.is_saved("Take the list"));
+}
+
+#[test]
+fn what_cannot_be_dropped_is_tried_again_an_hour_later() {
+    let ana = ana();
+    let answering = ana.answers(OWN);
+    ana.learns(OWN, &wish(NAME)).unwrap();
+    answering.end();
+    let change_id = ana.all().changes.remove(0).id;
+    let asked = CrewSkillUndoPayload {
+        change_id,
+        undone: true,
+    };
+    ana.store.undo_skill(&asked).unwrap();
+    let past = now_ms() + WAY_BACK_MS;
+    let has_past = || ana.store.skills.has_past(past);
+
+    // Nothing can be saved where a file has the name of the folder.
+    let (dir, aside) = (
+        ana.dir.path().join("crew-skills"),
+        ana.dir.path().join("aside"),
+    );
+    std::fs::rename(&dir, &aside).unwrap();
+    std::fs::write(&dir, "").unwrap();
+    ana.store.drop_past_skills(past);
+    assert!(has_past());
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::rename(&aside, &dir).unwrap();
+    ana.store.drop_past_skills(past + 30_000);
+    assert!(has_past(), "not every time the counts are saved");
+    ana.store.drop_past_skills(past + 60 * 60 * 1000);
+    assert!(!has_past());
 }

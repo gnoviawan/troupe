@@ -6,7 +6,7 @@
 //! address nobody wrote, a skill the user took back. Everything else asks.
 //! This decides from what it is given and changes nothing.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use troupe_protocol::ws::{
     CrewNoteBy, CrewNoteFrom, CrewSkillChangeKind, CrewSkillFields, CrewSkillLine, CrewSkillLineBy,
@@ -17,6 +17,8 @@ use super::addresses::addresses;
 use super::book::{checked, A_WHILE_MS, MAX_ON, MAX_SKILLS};
 use super::change::lines;
 use super::proof::Said;
+use super::sentence::shortened;
+use super::similar::{is_like, long_words};
 use super::tell::opened;
 use super::{Book, Draft, Lesson, Skill, SkillError};
 use crate::crew::secrets::contains_secret;
@@ -110,7 +112,8 @@ pub(super) fn decide(book: &Book, wish: &Wish, moment: &Moment<'_>) -> Result<Le
     }
     let because = proof(wish.because.as_deref(), moment.said)?;
     let is_own_idea = because.is_none();
-    let why = why_ask(book, old, &text, moment, is_own_idea);
+    let strange = strange_lines(old, &text, moment.said);
+    let why = why_ask(book, old, &text, moment, is_own_idea, !strange.is_empty());
     if is_own_idea && !may_suggest(book, old, &text, moment) {
         return not_done(
             "not_now",
@@ -124,7 +127,7 @@ pub(super) fn decide(book: &Book, wish: &Wish, moment: &Moment<'_>) -> Result<Le
         from: moment.from.clone(),
     };
     Ok(match why {
-        Some(why) => Lesson::Ask(draft, why),
+        Some(why) => Lesson::Ask(draft, why, strange),
         None => Lesson::Save(draft),
     })
 }
@@ -267,32 +270,20 @@ fn is_within(at: u64, time: u64, moment: &Moment<'_>) -> bool {
     at.saturating_add(time) > moment.from.at
 }
 
-/// The user's words that led to it, when they are the user's.
+/// The whole sentence of the user that led to it, when the user wrote it.
 fn proof(because: Option<&str>, said: &Said) -> Result<Option<String>, NotDone> {
-    let Some(because) = because.filter(|because| said.proves(because)) else {
+    let quote = because.unwrap_or_default();
+    let Some(sentence) = said.sentence_with(quote) else {
         return Ok(None);
     };
-    if contains_secret(because) {
+    if contains_secret(&sentence) {
         return not_done(
             "may_hold_secret",
-            "`because` may hold a password or a key. Copy other words of the user.",
+            "`because` stands beside what may be a password or a key. Copy other words of the \
+             user.",
         );
     }
-    let mut kept = String::new();
-    for word in because.split_whitespace() {
-        if kept.chars().count() + word.chars().count() + 2 > MAX_BECAUSE {
-            if kept.is_empty() {
-                kept = word.chars().take(MAX_BECAUSE - 1).collect();
-            }
-            kept.push('…');
-            break;
-        }
-        if !kept.is_empty() {
-            kept.push(' ');
-        }
-        kept.push_str(word);
-    }
-    Ok(Some(kept))
+    Ok(Some(shortened(sentence, quote, MAX_BECAUSE)))
 }
 
 /// Why the user is asked first; `None` when it is saved at once.
@@ -302,14 +293,16 @@ fn why_ask(
     text: &CrewSkillText,
     moment: &Moment<'_>,
     is_own_idea: bool,
+    is_strange: bool,
 ) -> Option<CrewSkillWhy> {
     let is_elsewhere_too = |skill: &Skill| moment.is_private && skill.only_in.is_none();
-    if has_new_address(old, text, moment.said) {
+    // First, because a yes takes the words of the group everywhere.
+    if old.is_some_and(is_elsewhere_too) {
+        Some(CrewSkillWhy::PrivateGroup)
+    } else if is_strange {
         Some(CrewSkillWhy::NewAddress)
     } else if old.is_some_and(|skill| touches_the_users(skill, text, moment.said)) {
         Some(CrewSkillWhy::YourLine)
-    } else if old.is_some_and(is_elsewhere_too) {
-        Some(CrewSkillWhy::PrivateGroup)
     } else if was_taken_back(book, old, text, moment) || is_careful(book, moment) {
         Some(CrewSkillWhy::AfterUndo)
     } else if is_own_idea {
@@ -342,18 +335,13 @@ fn was_taken_back(
     text: &CrewSkillText,
     moment: &Moment<'_>,
 ) -> bool {
-    book.changes.iter().any(|change| {
-        let is_recent = |at| is_within(at, A_WHILE_MS, moment);
-        let after = change.words.as_ref().and_then(|words| words.after.as_ref());
-        let is_it = match old {
-            Some(skill) => change.skill_id == skill.id,
-            None => {
-                change.kind == CrewSkillChangeKind::Learned
-                    && after.is_some_and(|after| is_like(after, text))
-            }
-        };
-        change.undone && is_it && change.undone_at.is_some_and(is_recent)
-    })
+    let is_recent = |at| is_within(at, A_WHILE_MS, moment);
+    let Some(skill) = old else {
+        let mut taken = book.taken_back.iter();
+        return taken.any(|taken| is_recent(taken.at) && taken.is_like(text));
+    };
+    let mut changes = book.changes.iter();
+    changes.any(|change| change.skill_id == skill.id && change.undone_at.is_some_and(is_recent))
 }
 
 /// Whether the member may suggest what the user said nothing of.
@@ -381,69 +369,67 @@ fn may_suggest(
         && !is_careful(book, moment)
 }
 
-/// Whether two skills are nearly the same: half or more of the words of the
-/// one with fewer are in both. Short words say nothing.
-fn is_like(one: &CrewSkillText, other: &CrewSkillText) -> bool {
-    let words = |text: &CrewSkillText| -> HashSet<String> {
-        let all = format!("{} {}", text.name, text.when).to_lowercase();
-        let words = all.split(|c: char| !c.is_alphanumeric());
-        let long = words.filter(|word| word.chars().count() > 3);
-        long.map(str::to_string).collect()
-    };
-    let (one, other) = (words(one), words(other));
-    let fewest = one.len().min(other.len());
-    fewest > 0 && one.intersection(&other).count() * 2 >= fewest
-}
-
-/// Whether `text` brings in an address that is neither in the user's message
+/// The lines of `text` with an address that is neither in the user's message
 /// nor in the skill as it was.
-fn has_new_address(old: Option<&Skill>, text: &CrewSkillText, said: &Said) -> bool {
-    let all_of = |text: &CrewSkillText| -> BTreeSet<String> {
-        let mut all = lines(text);
-        all.extend([text.name.clone(), text.when.clone()]);
-        all.iter().flat_map(|line| addresses(line)).collect()
+fn strange_lines(old: Option<&Skill>, text: &CrewSkillText, said: &Said) -> Vec<String> {
+    let all_of = |text: &CrewSkillText| {
+        let mut all = vec![text.name.clone(), text.when.clone()];
+        all.extend(lines(text));
+        all
     };
-    let mut known = old.map_or_else(BTreeSet::new, |skill| all_of(&skill.text));
-    known.extend(said.messages().iter().flat_map(|said| addresses(said)));
-    !all_of(text).is_subset(&known)
+    let known = old.map_or_else(Vec::new, |skill| all_of(&skill.text));
+    let known = known.iter().map(String::as_str).chain(said.messages());
+    let known: BTreeSet<String> = known.flat_map(addresses).collect();
+    let mut all = all_of(text);
+    all.retain(|line| !addresses(line).is_subset(&known));
+    all
 }
 
 /// Whether `text` changes what the user wrote in `skill`, and not to other
 /// words of the user's.
 fn touches_the_users(skill: &Skill, text: &CrewSkillText, said: &Said) -> bool {
     let old = &skill.text;
-    let is_renamed = skill.from.by == CrewNoteBy::User
-        && ((old.name != text.name && !said.proves(&text.name))
-            || (old.when != text.when && !said.proves(&text.when)));
-    is_renamed
+    let is_theirs = skill.from.by == CrewNoteBy::User;
+    let changes = |old: &str, new: &str| old != new && !said.proves(new);
+    ((is_theirs || skill.named_by_user) && changes(&old.name, &text.name))
+        || ((is_theirs || skill.when_by_user) && changes(&old.when, &text.when))
         || !keeps_the_users(&old.steps, &text.steps)
         || !keeps_the_users(&old.look_out, &text.look_out)
 }
 
 /// Whether each of the user's lines in `old` is in `new`, in the same order. In
 /// the place of one, between the lines that stay, there may be another of the
-/// user's own.
+/// user's own about the same.
 fn keeps_the_users(old: &[CrewSkillLine], new: &[CrewSkillLine]) -> bool {
-    let is_new = |line: &&CrewSkillLine| {
-        line.by == CrewSkillLineBy::User && !old.iter().any(|old| old.text == line.text)
+    let replaces = |new: &[CrewSkillLine], missing: &[&str]| {
+        let is_new = |line: &&CrewSkillLine| {
+            line.by == CrewSkillLineBy::User && !old.iter().any(|old| old.text == line.text)
+        };
+        let mut new: Vec<_> = new.iter().filter(is_new).collect();
+        missing.iter().all(|missing| {
+            let words = long_words(missing);
+            let is_about_it = |line: &&CrewSkillLine| !words.is_disjoint(&long_words(&line.text));
+            let found = new.iter().position(is_about_it);
+            found.map(|at| new.remove(at)).is_some()
+        })
     };
-    let (mut at, mut missing) = (0, 0);
+    let (mut at, mut missing) = (0, Vec::new());
     for line in old {
         let is_it = |new: &CrewSkillLine| new.text == line.text;
         match new[at..].iter().position(is_it) {
             Some(next) => {
-                if new[at..at + next].iter().filter(is_new).count() < missing {
+                if !replaces(&new[at..at + next], &missing) {
                     return false;
                 }
-                missing = 0;
+                missing.clear();
                 at += next + 1;
             }
             None if line.by == CrewSkillLineBy::Member => {}
             None if new.iter().any(is_it) => return false,
-            None => missing += 1,
+            None => missing.push(line.text.as_str()),
         }
     }
-    new[at..].iter().filter(is_new).count() >= missing
+    replaces(&new[at..], &missing)
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -42,7 +43,10 @@ mod file;
 mod give;
 mod own;
 mod proof;
+mod sentence;
+mod similar;
 mod tell;
+mod words;
 
 pub use book::{Book, Draft, Skill, MAX_ON, MAX_SKILLS};
 pub use change::{Change, Words};
@@ -50,12 +54,15 @@ pub use decide::{NotDone, Wish};
 use file::OnDisk;
 pub use own::Learned;
 pub(crate) use proof::Answering;
-pub use proof::{own_words, typed, Said};
-pub(super) use tell::NONE_ANY_MORE;
+pub use proof::Said;
+pub(super) use tell::told_again;
+pub use words::{own_words, typed};
 
 /// The watch scope, next to `""` and `"remembered"`.
 pub const SKILLS_SCOPE: &str = "skills";
 const DIR_NAME: &str = "crew-skills";
+/// How long the host waits to drop past skills when it could not save that.
+const HOUR_MS: u64 = 60 * 60 * 1000;
 
 /// Why a skill was not changed.
 #[derive(Debug)]
@@ -145,7 +152,9 @@ impl std::fmt::Display for SkillError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lesson {
     Save(Draft),
-    Ask(Draft, CrewSkillWhy),
+    /// The user is asked first, for that reason. The lines are those with an
+    /// address that the user never wrote.
+    Ask(Draft, CrewSkillWhy, Vec<String>),
 }
 
 struct Kept {
@@ -166,6 +175,8 @@ pub struct Skills {
     listeners: Mutex<Vec<Listener>>,
     /// What the user wrote for the turns that run.
     answers: proof::Answers,
+    /// Before that time nothing past is dropped, because it could not be saved.
+    drops_from: AtomicU64,
 }
 
 impl Skills {
@@ -186,6 +197,7 @@ impl Skills {
             groups: Mutex::new(crew.groups.clone()),
             listeners: Mutex::default(),
             answers: proof::Answers::default(),
+            drops_from: AtomicU64::new(0),
         };
         for member in &crew.members {
             let Ok(id) = MemberId::parse(&member.id) else {
@@ -351,7 +363,8 @@ impl Skills {
 
     fn with_past(&self, now: u64) -> Vec<String> {
         let books = self.books.lock();
-        let past = books.iter().filter(|(_, kept)| kept.book.has_past(now));
+        let past = books.iter();
+        let past = past.filter(|(_, kept)| kept.read_only.is_none() && kept.book.has_past(now));
         past.map(|(member, _)| member.clone()).collect()
     }
 
@@ -495,12 +508,17 @@ impl CrewStore {
     /// Drops the skills that a person took out a day before `now`, with all that
     /// was told of them. Blocking.
     pub(super) fn drop_past_skills(&self, now: u64) {
+        if self.writable().is_err() || now < self.skills.drops_from.load(Ordering::Relaxed) {
+            return;
+        }
         for member in self.skills.with_past(now) {
             let dropped = self.change_skills(&member, |book| {
                 book.drop_past(now);
                 Ok::<(), SkillError>(())
             });
             if let Err(error) = dropped {
+                let again = now.saturating_add(HOUR_MS);
+                self.skills.drops_from.store(again, Ordering::Relaxed);
                 log::warn!(
                     "[crew] the skills taken out by {member} stay ({})",
                     error.code()
@@ -528,7 +546,7 @@ impl CrewStore {
                     let from = draft.from.clone();
                     book.put(draft, from)
                 }
-                Lesson::Ask(draft, why) => book.offer(draft, why),
+                Lesson::Ask(draft, why, strange) => book.offer(draft, why, strange),
             };
             id.map_err(E::from)
         })?;

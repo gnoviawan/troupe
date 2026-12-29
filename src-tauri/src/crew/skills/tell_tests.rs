@@ -52,7 +52,7 @@ fn a_session_hears_that_there_are_skills_and_not_what_they_say() {
 #[test]
 fn how_to_learn_is_told_only_to_a_member_that_learns() {
     let learns = told(&book(&[], true)).unwrap();
-    assert!(learns.contains("You have no skills yet.") && learns.contains("crew_skill_save"));
+    assert!(learns.contains("You have no skills now.") && learns.contains("crew_skill_save"));
     assert_eq!(told(&book(&[], false)), None);
     let follows = told(&book(&["Tea"], false)).unwrap();
     assert!(follows.contains("- Tea.") && !follows.contains("crew_skill_save"));

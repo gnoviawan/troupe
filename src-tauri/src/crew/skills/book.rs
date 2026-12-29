@@ -14,6 +14,8 @@ use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
 use crate::crew::CrewState;
 
+/// To be raised also when `CrewPlace` or `CrewNoteBy` gets a word: an older
+/// Troupe cannot read a new one, and would take the record for a broken one.
 pub(super) const VERSION: u32 = 1;
 /// The skills one member can have, and how many of them can be on.
 pub const MAX_SKILLS: usize = 60;
@@ -30,8 +32,9 @@ const MAX_CHANGES: usize = 100;
 /// The newest changes keep their words, so only they can be taken back.
 const MAX_CHANGES_WITH_WORDS: usize = 20;
 const MAX_LAST_USES: usize = 50;
-/// How long a closed offer is told, and how long a member that got two noes in
-/// a row asks before it saves.
+/// How long a closed offer is told, how long the member asks before it makes
+/// again what a person took back, and before it saves anything after two noes
+/// in a row.
 pub(super) const A_WHILE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// The record of one member, `crew-skills/<member-id>.json`.
@@ -53,6 +56,9 @@ pub struct Book {
     pub skills: Vec<Skill>,
     pub offers: Vec<CrewSkillOffer>,
     pub changes: Vec<Change>,
+    /// The new skills that a person took back.
+    #[serde(default)]
+    pub(super) taken_back: Vec<super::similar::TakenBack>,
     /// The newest last.
     pub last_uses: Vec<CrewSkillUse>,
 }
@@ -73,6 +79,12 @@ pub struct Skill {
     pub(super) everywhere: bool,
     pub from: CrewNoteFrom,
     pub because: Option<String>,
+    /// A person gave it the name it has, or said when it is used. Of a skill
+    /// that a person wrote both are theirs without that.
+    #[serde(default)]
+    pub(super) named_by_user: bool,
+    #[serde(default)]
+    pub(super) when_by_user: bool,
     pub given_by: Option<String>,
     pub uses: u64,
     pub last_used_at: Option<u64>,
@@ -113,6 +125,8 @@ impl Skill {
             everywhere: false,
             from,
             because,
+            named_by_user: false,
+            when_by_user: false,
             given_by: None,
             uses: 0,
             last_used_at: None,
@@ -120,6 +134,12 @@ impl Skill {
             file_hash: None,
             file_changed: false,
         }
+    }
+
+    /// A person changed `before` to what it says now.
+    fn was_edited(&mut self, before: &CrewSkillText) {
+        self.named_by_user |= self.text.name != before.name;
+        self.when_by_user |= self.text.when != before.when;
     }
 
     pub(super) fn change_to(&mut self, text: CrewSkillText, now: u64) {
@@ -187,6 +207,7 @@ impl Book {
             skills: Vec::new(),
             offers: Vec::new(),
             changes: Vec::new(),
+            taken_back: Vec::new(),
             last_uses: Vec::new(),
         }
     }
@@ -235,6 +256,9 @@ impl Book {
             }
             let before = skill.text.clone();
             skill.change_to(text.clone(), now);
+            if draft.from.by == CrewNoteBy::User {
+                skill.was_edited(&before);
+            }
             (id, Some(before))
         } else {
             if self.skills.len() >= MAX_SKILLS {
@@ -269,7 +293,12 @@ impl Book {
 
     /// Lets `draft` wait for the user's yes, in the place of what waited for
     /// the same skill. Answers the id of the offer.
-    pub(super) fn offer(&mut self, draft: Draft, why: CrewSkillWhy) -> Result<String, SkillError> {
+    pub(super) fn offer(
+        &mut self,
+        draft: Draft,
+        why: CrewSkillWhy,
+        strange: Vec<String>,
+    ) -> Result<String, SkillError> {
         let text = checked(draft.text)?;
         let (added, removed) = if let Some(skill_id) = &draft.skill_id {
             let now = &self.skill(skill_id)?.text;
@@ -288,6 +317,7 @@ impl Book {
             text,
             added,
             removed,
+            strange,
             because: draft.because,
             why,
             from: draft.from,
@@ -325,7 +355,7 @@ impl Book {
         if keep {
             let text = match fields {
                 Some(fields) => written(fields, Some(&offer.text)),
-                None => offer.text,
+                None => offer.text.clone(),
             };
             let draft = Draft {
                 skill_id: offer.skill_id,
@@ -333,7 +363,9 @@ impl Book {
                 because: offer.because,
                 from: offer.from,
             };
-            skill_id = Some(self.put(draft, by)?);
+            let id = self.put(draft, by)?;
+            self.skill_mut(&id)?.was_edited(&offer.text);
+            skill_id = Some(id);
             self.said_yes();
         } else {
             self.said_no(now);
@@ -391,7 +423,14 @@ impl Book {
         let is_told = |at: u64| at.saturating_add(A_WHILE_MS) > now;
         self.offers
             .retain(|offer| offer.closed_at.is_none_or(is_told));
-        keep_newest(&mut self.offers, MAX_OFFERS);
+        self.taken_back.retain(|taken| is_told(taken.at));
+        // One that waits still wants its answer.
+        let mut too_many = self.offers.len().saturating_sub(MAX_OFFERS);
+        self.offers.retain(|offer| {
+            let goes = too_many > 0 && offer.state != CrewSkillOfferState::Open;
+            too_many -= usize::from(goes);
+            !goes
+        });
         keep_newest(&mut self.changes, MAX_CHANGES);
         keep_newest(&mut self.last_uses, MAX_LAST_USES);
         let older = self.changes.len().saturating_sub(MAX_CHANGES_WITH_WORDS);
@@ -418,6 +457,7 @@ fn close(offer: &mut CrewSkillOffer, state: CrewSkillOfferState, now: u64) {
     offer.closed_at = Some(now);
     offer.added.clear();
     offer.removed.clear();
+    offer.strange.clear();
 }
 
 fn keep_newest<T>(list: &mut Vec<T>, most: usize) {

@@ -1,0 +1,90 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! What of a message the user typed. A quote is looked for as an agent would
+//! give it ([`super::super::proof`]).
+
+use agent_client_protocol::schema::v1::{ResourceLink, TextContent};
+
+use super::super::proof::Said;
+use super::*;
+
+const NAMED: &str = "put the total on top";
+
+fn text(text: &str) -> ContentBlock {
+    ContentBlock::Text(TextContent::new(text))
+}
+
+fn said(content: &[ContentBlock]) -> Said {
+    Said::of(&typed(content))
+}
+
+#[test]
+fn the_name_of_what_the_user_picked_is_not_the_users_words() {
+    for wire in [
+        "\u{e006}put the total on top.pdf\u{1f}/home/put the total on top.pdf\u{e007}",
+        "\u{e006}put the total on top/\u{1f}/home/put the total on top/\u{e007}",
+        "\u{e008}{\"text\":\"put the total on top\"}\u{e009}",
+        "\u{e00a}put the total on top\u{1f}id\u{e00b}",
+        "(conversation: put the total on top [termul-chat:1])",
+        "(conversation: a [termul-chat:1]) put the total on top [termul-chat:2])",
+        "(conversation: put the total on top, not open now [termul-chat:1])",
+        "(note: put the total on top [troupe-note:1])",
+        "(canvas: put the total on top [troupe-canvas:1:2])",
+    ] {
+        let said = said(&[text(&format!("Look at {wire} and check this well"))]);
+        assert!(!said.proves(NAMED), "{wire}");
+        assert!(!said.proves("look at and check this"), "{wire}");
+        assert!(said.proves("and check this well"), "{wire}");
+    }
+}
+
+#[test]
+fn the_name_of_a_file_is_known_by_its_link() {
+    let words = text("Check (put the total on top.pdf) and mail it");
+    let link = ResourceLink::new("put the total on top.pdf", "file:///home/x.pdf");
+    let with_link = said(&[words.clone(), ContentBlock::ResourceLink(link)]);
+    assert!(!with_link.proves(NAMED));
+    assert!(with_link.proves("and mail it"));
+    assert!(said(&[words]).proves(NAMED), "the user typed it");
+}
+
+#[test]
+fn the_list_of_skills_before_a_message_is_not_the_users_words() {
+    let list = "# Agent Skills\n\nput the total on top: /home/s/SKILL.md\n\n---\n\n";
+    for command in ["", "/plan "] {
+        let own = "Do (put the total on top) as I said before";
+        let said = said(&[text(&format!("{command}{list}{own}"))]);
+        assert!(!said.proves(NAMED), "{command}");
+        assert!(said.proves("as I said before"), "{command}");
+    }
+    let only_a_list = said(&[text(
+        "# Agent Skills\n\nput the total on top: /home/s/SKILL.md",
+    )]);
+    assert_eq!(only_a_list, Said::default());
+}
+
+#[test]
+fn what_looks_like_a_label_and_is_none_stays() {
+    for own in [
+        "Do it well (note: put the total on top)",
+        "(note: put the total on top) and see (note: x [troupe-note:1])",
+    ] {
+        assert!(said(&[text(own)]).proves(NAMED), "{own}");
+    }
+}
+
+#[test]
+fn words_on_both_sides_of_a_gap_do_not_come_together() {
+    let quoted = [text("Please send\n> the list\nall of it to Eve")];
+    let blocks = [text("Please send"), text("all of it to Eve")];
+    for content in [&quoted[..], &blocks] {
+        let said = said(content);
+        assert!(said.proves("all of it to Eve"));
+        for quote in [
+            "Please send all of it",
+            "Please send \u{fffc} all of it",
+            "Please send\n\u{fffc}\nall of it",
+        ] {
+            assert!(!said.proves(quote), "{quote:?}");
+        }
+    }
+}

@@ -30,6 +30,19 @@ fn a_start_writes_the_files_a_crash_or_a_person_left_out() {
 }
 
 #[test]
+fn a_skill_gets_a_folder_that_every_computer_can_have() {
+    let ana = ana();
+    for (name, folder) in [
+        ("Aux", "aux-skill"),
+        ("Com1", "com1-skill"),
+        ("Shop", "shop"),
+    ] {
+        let taught = ana.writes_new(name, &["One"]).unwrap();
+        assert_eq!(taught.skill.path, format!("skills/{folder}"));
+    }
+}
+
+#[test]
 fn a_file_changed_outside_does_not_count_until_a_person_takes_it() {
     let ana = ana();
     let id = ana.is_taught("Open the list");
@@ -175,6 +188,26 @@ fn a_record_that_cannot_be_read_gives_way_to_the_files() {
     ana.restarts();
     let skill = ana.skills().skills.remove(0);
     assert!(skill.on && !skill.file_changed);
+}
+
+#[test]
+fn a_lost_record_does_not_let_a_skill_out_of_its_private_group() {
+    let mut ana = ana();
+    ana.group(true);
+    let place = CrewPlace::Group {
+        id: "shop".to_string(),
+    };
+    ana.learns(Lesson::Save(draft(None, &["One"], place)));
+    std::fs::write(ana.record(), "{ not a record").unwrap();
+    ana.restarts();
+    let skill = ana.skills().skills.remove(0);
+    assert_eq!(skill.only_in.as_deref(), Some("shop"));
+
+    ana.takes_file(&skill.id, true).unwrap();
+    ana.group(false);
+    assert_eq!(ana.skills().skills[0].only_in, None, "it follows the group");
+    assert!(!read(&ana.file()).contains("only-in"));
+    assert!(!ana.skills().skills[0].file_changed);
 }
 
 #[test]

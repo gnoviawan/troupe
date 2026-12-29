@@ -11,13 +11,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use troupe_protocol::ws::{CrewNoteBy, CrewSkillFields, CrewSkillText};
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkillFields, CrewSkillText};
 
 use super::book::{checked, written, Book, Skill, MAX_SKILLS};
 use crate::acp::atomic_file;
 use crate::crew::home::{contained, read_start, CrewHomes};
 use crate::crew::model::{validate_slug, MemberId, MAX_ID_CHARS};
 use crate::crew::remembered::plain;
+use crate::path_validation::is_windows_device_name;
 use crate::skills::parse_skill_md;
 
 pub(super) const SKILLS_DIR: &str = "skills";
@@ -27,6 +28,9 @@ const MAX_FILE_BYTES: usize = 64 * 1024;
 const USE_WHEN: &str = "Use when: ";
 const STEPS: &str = "Steps";
 const LOOK_OUT: &str = "Look out for";
+/// Says of a skill that a group keeps to itself which group that is, for when
+/// the record is lost.
+const ONLY_IN: &str = "troupe-only-in";
 
 /// What stands where the file of a skill belongs.
 pub(super) enum OnDisk {
@@ -40,12 +44,16 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn render(slug: &str, text: &CrewSkillText) -> String {
+fn render(slug: &str, skill: &Skill) -> String {
+    let text = &skill.text;
     let CrewSkillText { name, when, .. } = text;
     // Between single quotes only a single quote means something in YAML.
     let description = format!("{name}. {USE_WHEN}{when}").replace('\'', "\u{2019}");
+    let only_in = skill.only_in.as_ref().map_or_else(String::new, |group| {
+        format!("metadata:\n  {ONLY_IN}: {group}\n")
+    });
     let mut out = format!(
-        "---\nname: {slug}\ndescription: '{description}'\n---\n\n# {name}\n\n{USE_WHEN}{when}\n\n## {STEPS}\n\n"
+        "---\nname: {slug}\ndescription: '{description}'\n{only_in}---\n\n# {name}\n\n{USE_WHEN}{when}\n\n## {STEPS}\n\n"
     );
     for (at, step) in text.steps.iter().enumerate() {
         out.push_str(&format!("{}. {}\n", at + 1, step.text));
@@ -136,6 +144,15 @@ pub(super) fn read(bytes: &[u8]) -> Option<CrewSkillFields> {
     parse(content)
 }
 
+/// The group that the skill in what a file holds was kept to.
+fn kept_to(bytes: &[u8]) -> Option<CrewPlace> {
+    let content = std::str::from_utf8(bytes).ok()?;
+    let (mut said, _) = parse_skill_md(content).ok()?;
+    let id = said.remove(ONLY_IN)?;
+    let is_group = validate_slug("group", &id).is_ok();
+    is_group.then_some(CrewPlace::Group { id })
+}
+
 /// A folder name for a skill called `name`. The open format allows only these
 /// letters.
 fn slug_of(name: &str) -> String {
@@ -148,11 +165,11 @@ fn slug_of(name: &str) -> String {
             slug.push('-');
         }
     }
-    let slug = slug.trim_end_matches('-');
-    if slug.is_empty() {
-        "skill".to_string()
-    } else {
-        slug.to_string()
+    match slug.trim_end_matches('-') {
+        "" => "skill".to_string(),
+        // Windows has no folder with such a name.
+        slug if is_windows_device_name(slug) => format!("{slug}-skill"),
+        slug => slug.to_string(),
     }
 }
 
@@ -228,7 +245,7 @@ impl CrewHomes {
                 wanted
             };
             // The record is saved first, so it says what will be written.
-            skill.file_hash = Some(hash(render(&slug, &skill.text).as_bytes()));
+            skill.file_hash = Some(hash(render(&slug, skill).as_bytes()));
             skill.slug = slug;
         }
     }
@@ -261,7 +278,7 @@ impl CrewHomes {
         };
         let found = hash(&bytes);
         // The host may have stopped before it saved what it wrote last.
-        let last = hash(render(&gone.slug, &gone.text).as_bytes());
+        let last = hash(render(&gone.slug, gone).as_bytes());
         if !gone
             .file_hash
             .as_ref()
@@ -279,7 +296,7 @@ impl CrewHomes {
     }
 
     fn settle(&self, id: &MemberId, skill: &mut Skill) {
-        let ours = render(&skill.slug, &skill.text);
+        let ours = render(&skill.slug, skill);
         let wanted = hash(ours.as_bytes());
         let is_written = match self.skill_on_disk(id, &skill.slug) {
             OnDisk::Missing => false,
@@ -329,7 +346,11 @@ impl CrewHomes {
                 continue;
             };
             if book.skills.len() < MAX_SKILLS && book.named(&text.name, None).is_none() {
-                let mut skill = Skill::new(text, plain(CrewNoteBy::Unclear, now), None);
+                let from = CrewNoteFrom {
+                    place: kept_to(&bytes),
+                    ..plain(CrewNoteBy::Unclear, now)
+                };
+                let mut skill = Skill::new(text, from, None);
                 skill.on = false;
                 skill.slug = slug;
                 book.skills.push(skill);

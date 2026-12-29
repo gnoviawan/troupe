@@ -1,0 +1,128 @@
+//! The words of a message that the user typed: without what an app put around
+//! them, without the name of what the user only picked, and without the lines
+//! the user quotes. Where something was cut stands [`CUT`], so that no words
+//! come together over the gap.
+
+use agent_client_protocol::schema::v1::ContentBlock;
+
+/// Stands where something was cut. It is part of no word.
+pub(super) const CUT: char = '\u{fffc}';
+const TAGS: [&str; 2] = ["<troupe-", "<termul-"];
+/// A chat, a note or a canvas in a message: how it begins, and what stands
+/// behind its name.
+const LABELS: [(&str, &str); 3] = [
+    ("(conversation: ", " [termul-chat:"),
+    ("(note: ", " [troupe-note:"),
+    ("(canvas: ", " [troupe-canvas:"),
+];
+const SKILLS: &str = "# Agent Skills\n\n";
+
+/// What the blocks of one message say in the user's own words.
+#[must_use]
+pub fn typed(content: &[ContentBlock]) -> String {
+    let picked: Vec<&str> = content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ResourceLink(file) => Some(file.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let texts = content.iter().filter_map(|block| match block {
+        ContentBlock::Text(text) => Some(own_words(&without_names(&text.text, &picked))),
+        _ => None,
+    });
+    texts.collect::<Vec<_>>().join(&format!("\n{CUT}\n"))
+}
+
+/// [`typed`] of one text.
+#[must_use]
+pub fn own_words(text: &str) -> String {
+    if TAGS.iter().any(|tag| text.trim_start().starts_with(tag)) {
+        return String::new();
+    }
+    let text = without_labels(&without_pills(&without_skills(text)));
+    let cut = CUT.to_string();
+    let own = |line| if is_quoted(line) { cut.as_str() } else { line };
+    text.lines().map(own).collect::<Vec<_>>().join("\n")
+}
+
+fn is_quoted(line: &str) -> bool {
+    line.trim_start().starts_with('>')
+}
+
+/// Whether there is a word in `text`, and not only what [`typed`] left there.
+pub(super) fn says_something(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
+}
+
+/// `text` without each "(name)" of `names`.
+fn without_names(text: &str, names: &[&str]) -> String {
+    let cut = CUT.to_string();
+    names.iter().fold(text.to_string(), |text, name| {
+        text.replace(&format!("({name})"), &cut)
+    })
+}
+
+/// `text` without the list of the skills that were picked for it, which a
+/// command may stand before, and without their names.
+fn without_skills(text: &str) -> String {
+    let start = text.trim_start();
+    let list = match start.split_once(' ') {
+        Some((command, list)) if command.starts_with('/') => list,
+        _ => start,
+    };
+    let Some(list) = list.strip_prefix(SKILLS) else {
+        return text.to_string();
+    };
+    let (list, own) = list.split_once("\n---\n").unwrap_or((list, ""));
+    let names = list.lines().filter_map(|line| line.split_once(": "));
+    let names: Vec<&str> = names.map(|(name, _)| name).collect();
+    without_names(own, &names)
+}
+
+/// `text` without what the app writes between two private characters, such as a
+/// file or a chosen piece of a chat. The first of each two has an even number.
+fn without_pills(text: &str) -> String {
+    let mut own = String::with_capacity(text.len());
+    let mut last: Option<char> = None;
+    for c in text.chars() {
+        if last.is_some() {
+            last = last.filter(|last| *last != c);
+        } else if matches!(c, '\u{e000}'..='\u{e01f}') {
+            own.push(CUT);
+            let c = u32::from(c);
+            last = char::from_u32(c + 1).filter(|_| c % 2 == 0);
+        } else {
+            own.push(c);
+        }
+    }
+    own
+}
+
+fn without_labels(text: &str) -> String {
+    let mut text = text.to_string();
+    for (opening, tag) in LABELS {
+        let mut parts = text.split(opening);
+        let mut own = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            // The last tag is its own: one before it is part of the name.
+            match part.rfind(tag) {
+                Some(at) => {
+                    let end = part[at..].find("])").map(|end| at + end + 2);
+                    own.push(CUT);
+                    own.push_str(&part[end.unwrap_or(part.len())..]);
+                }
+                None => {
+                    own.push_str(opening);
+                    own.push_str(part);
+                }
+            }
+        }
+        text = own;
+    }
+    text
+}
+
+#[cfg(test)]
+#[path = "words_tests.rs"]
+mod tests;

@@ -23,11 +23,22 @@ const LEARN: &str = "When the user tells you how to do a kind of work from now o
 
 const KEEPS_TO_ITSELF: &str = "This group keeps to itself: what you learn here you use only here.";
 
-/// What a session is told whose member has no skill any more and may learn
-/// none.
-pub(in crate::crew) const NONE_ANY_MORE: &str =
+const NONE_ANY_MORE: &str =
     "<troupe-skills>\nYou have no skills any more. What you were told of them no longer \
      counts.\n</troupe-skills>";
+
+const OPENING: &str = "<troupe-skills>\n";
+const AGAIN: &str = "What you were told of your skills before no longer counts. This is how they \
+                     are now.";
+
+/// What a session is told that was told another [`block`] before.
+pub(in crate::crew) fn told_again(block: Option<&str>) -> String {
+    let now = block.map(|block| block.strip_prefix(OPENING).unwrap_or(block));
+    now.map_or_else(
+        || NONE_ANY_MORE.to_string(),
+        |now| format!("{OPENING}{AGAIN}\n{now}"),
+    )
+}
 
 /// The skills in `book` that count where `may_tell` allows them. `None` when
 /// there are none and the member may not learn any. `is_private` when the chat
@@ -44,7 +55,7 @@ pub(super) fn block(
     }
     let mut lines = vec![FOLLOW.to_string()];
     if told.peek().is_none() {
-        lines.push("You have no skills yet.".to_string());
+        lines.push("You have no skills now.".to_string());
     }
     lines.extend(told.map(line));
     if book.learns {
@@ -54,7 +65,7 @@ pub(super) fn block(
         }
     }
     let lines = lines.join("\n");
-    Some(format!("<troupe-skills>\n{lines}\n</troupe-skills>"))
+    Some(format!("{OPENING}{lines}\n</troupe-skills>"))
 }
 
 /// One skill in the list a member reads.

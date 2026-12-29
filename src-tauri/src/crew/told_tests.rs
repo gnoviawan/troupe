@@ -78,10 +78,18 @@ fn the_skills_are_told_once_and_again_when_they_changed() {
         now.skills = skills.map(str::to_string);
         now
     };
-    let (none, one, two) = (with(None), with(Some("<one>")), with(Some("<two>")));
-    assert!(one.whole().contains("<one>"));
+    let block = |words: &str| format!("<troupe-skills>\n{words}\n</troupe-skills>");
+    let (one, two) = (block("one"), block("two"));
+    let (none, one, two) = (
+        with(None),
+        with(Some(one.as_str())),
+        with(Some(two.as_str())),
+    );
+    assert!(one.whole().contains("<troupe-skills>\none\n"));
     assert_eq!(then(&one, &one), "");
-    assert_eq!(then(&one, &two), "<two>");
+    let changed = then(&one, &two);
+    assert!(changed.contains("before no longer counts"), "{changed}");
+    assert!(changed.ends_with("two\n</troupe-skills>"), "{changed}");
     assert_eq!(then(&none, &none), "");
     assert!(!none.whole().contains("skills"), "nothing to say");
     let gone = then(&one, &none);

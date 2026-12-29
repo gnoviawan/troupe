@@ -346,14 +346,14 @@ fn an_undo_after_a_later_change_does_nothing() {
 fn two_noes_in_a_row_make_the_member_ask_for_a_while() {
     let ana = ana();
     let own = || draft(None, &["Old"], CrewPlace::Personal);
-    let offer = ana.learns(Lesson::Ask(own(), CrewSkillWhy::OwnIdea));
+    let offer = ana.learns(Lesson::Ask(own(), CrewSkillWhy::OwnIdea, Vec::new()));
     ana.answers(&offer, false).unwrap();
     assert_eq!((ana.book().noes, ana.book().asks_until), (1, None));
     ana.learns(Lesson::Save(own()));
     ana.undoes(&ana.newest_change().id, true).unwrap();
     assert!(ana.book().asks_until.unwrap() > now_ms());
 
-    let offer = ana.learns(Lesson::Ask(own(), CrewSkillWhy::AfterUndo));
+    let offer = ana.learns(Lesson::Ask(own(), CrewSkillWhy::AfterUndo, Vec::new()));
     ana.answers(&offer, true).unwrap();
     assert_eq!((ana.book().noes, ana.book().asks_until), (0, None));
 
@@ -460,7 +460,7 @@ fn an_offer_from_a_private_group_that_is_gone_is_kept_off() {
         id: "shop".to_string(),
     };
     let own = draft(None, &["One"], place);
-    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::PrivateGroup));
+    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::PrivateGroup, Vec::new()));
     ana.store.delete_group("shop").unwrap();
     ana.answers(&offer, true).unwrap();
     let skill = ana.skills().skills.remove(0);
@@ -488,7 +488,7 @@ fn a_group_that_closes_leaves_a_skill_that_counts_everywhere() {
 fn an_offer_is_kept_once() {
     let ana = ana();
     let own = draft(None, &["One"], CrewPlace::Personal);
-    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::OwnIdea));
+    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::OwnIdea, Vec::new()));
     let open = ana.skills().offers.remove(0);
     assert_eq!(open.state, CrewSkillOfferState::Open);
     assert_eq!(open.added, ["One"]);
@@ -512,7 +512,7 @@ fn an_offer_is_kept_once() {
 fn an_offer_is_kept_as_the_person_changed_it() {
     let ana = ana();
     let own = draft(None, &["One", "Two"], CrewPlace::Personal);
-    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::OwnIdea));
+    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::OwnIdea, Vec::new()));
     let changed = fields("Invoices", &["One", "Three"]);
     let kept = ana.answers_with(&offer, true, Some(changed)).unwrap();
     let text = ana.reads(&kept.skill_id.unwrap()).text;
@@ -523,11 +523,29 @@ fn an_offer_is_kept_as_the_person_changed_it() {
 }
 
 #[test]
+fn an_offer_that_waits_stays_however_many_come_after_it() {
+    let mut book = Book::new(1);
+    let offers = |book: &mut Book, name: &str| {
+        let mut own = draft(None, &["One"], CrewPlace::Personal);
+        own.text.name = name.to_string();
+        let why = CrewSkillWhy::OwnIdea;
+        book.offer(own, why, Vec::new()).unwrap()
+    };
+    let waits = offers(&mut book, "Friday invoices");
+    for n in 0..60 {
+        let closed = offers(&mut book, &format!("Work {n}"));
+        book.answer(&closed, false, None, by_user()).unwrap();
+        book.prune(now_ms());
+    }
+    assert_eq!((book.offers.len(), &book.offers[0].id), (50, &waits));
+}
+
+#[test]
 fn an_offer_goes_when_its_skill_changes() {
     let ana = ana();
     let id = ana.is_taught("One");
     let over = draft(Some(&id), &["Two"], CrewPlace::Personal);
-    let offer = ana.learns(Lesson::Ask(over, CrewSkillWhy::YourLine));
+    let offer = ana.learns(Lesson::Ask(over, CrewSkillWhy::YourLine, Vec::new()));
     let open = ana.skills().offers.remove(0);
     assert_eq!((open.added.len(), open.removed.len()), (1, 2));
     ana.writes_over(&id, 1, &["Three"]).unwrap();
