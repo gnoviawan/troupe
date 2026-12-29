@@ -202,13 +202,11 @@ fn locked(s: &State) -> bool {
 
 /// A row with its name on the left and a picker on the right.
 fn choice(t: &Tokens, key: &str, name: &str, under: &str, phone: bool, control: El) -> El {
-    // One word has nowhere to give way: the value beside it does.
-    let words = if name.contains(' ') || !under.is_empty() {
-        words(t, name, under, phone)
-    } else {
-        title(t, name, phone).shrink_by(0.0).grow(1.0)
-    };
-    let line = shell(key, phone).role("group").label(name.to_owned());
+    // One word has nowhere to give way, and a small phone wraps the row instead. Then the name keeps
+    // its width and takes no more, or the row sees that both fit when they don't.
+    let is_whole = under.is_empty() && (phone || !name.contains(' '));
+    let words = if is_whole { title(t, name, phone).shrink_by(0.0) } else { words(t, name, under, phone) };
+    let line = shell(key, phone).justify_between().role("group").label(name.to_owned());
     // A small phone puts a long value under the name. Words under a name give way by themselves.
     let line = if phone && under.is_empty() { line.flex_wrap() } else { line };
     line.child(words).child(control)

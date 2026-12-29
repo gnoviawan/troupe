@@ -309,8 +309,9 @@ fn tell_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
         let open = s.overlays.is_open(NOTIFY);
         let control = picker(t, anchor, "Notifications", labels[chosen], open, locked, true, |s| s.overlays.open(NOTIFY));
         // "Only when Mia needs me" goes under the word when both have no room on one line.
-        let word = title(t, "Notifications", true).shrink_by(0.0).grow(1.0);
-        shell("crew-about-notify", true).flex_wrap().child(word).child(control)
+        // The word keeps its width and takes no more, or the row sees that they fit when they don't.
+        let word = title(t, "Notifications", true).shrink_by(0.0);
+        shell("crew-about-notify", true).flex_wrap().justify_between().child(word).child(control)
     } else {
         let options: Vec<(&str, Option<usize>)> = labels.iter().map(|l| (*l, None)).collect();
         let control = settings::segmented(t, "crew-about-notify-segmented", "Notifications", &options, chosen, false, move |n, e| {

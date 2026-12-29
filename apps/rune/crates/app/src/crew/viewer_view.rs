@@ -95,7 +95,7 @@ pub(crate) fn picture_note(s: &State, t: &'static Tokens, phone: bool) -> Option
     };
     // A press beside the picture closes it. One on these words does nothing.
     let card = by_now(look, words, new).py(0.0).on_background_press(|_: &mut State| {});
-    Some(row().pin(Some(8.0), Some(2.0), Some(8.0), None).justify_center().child(card))
+    Some(row().pin(Some(8.0), Some(8.0), Some(8.0), None).justify_center().child(card))
 }
 
 fn show_new(look: Look) -> El {

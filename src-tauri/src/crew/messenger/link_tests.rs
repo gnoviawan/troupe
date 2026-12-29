@@ -251,6 +251,8 @@ async fn every_change_is_told_with_a_higher_number() {
     assert!(!newer(host.messenger.set_tells(false).unwrap()).tells);
     let policy = host.messenger.host.policy;
     let host = host.starts_again(&telegram, policy).await;
+    // The number is the time, and nothing starts again within a millisecond.
+    tokio::time::sleep(Duration::from_millis(5)).await;
     assert!(!newer(host.messenger.view().unwrap()).tells);
     newer(host.messenger.disconnect().await.unwrap().view);
     let refused = host.messenger.set_tells(true).unwrap_err();
