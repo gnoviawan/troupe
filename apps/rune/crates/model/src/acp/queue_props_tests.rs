@@ -539,3 +539,15 @@ fn a_late_reply_leaves_a_later_refused_prompt_in_the_queue() {
     assert!(world.prompts.is_empty(), "third waits");
     assert_eq!(world.state.prompt_queues["s1"].len(), 1);
 }
+
+#[test]
+fn a_queue_that_moves_to_another_chat_goes_ahead_of_what_waits_there() {
+    let mut world = World::new(false);
+    let item = |text: &str| json!({ "id": text });
+    world.state.prompt_queues.insert("failed".into(), vec![item("one"), item("two")]);
+    world.state.prompt_queues.insert("s1".into(), vec![item("three")]);
+    world.state.move_prompt_queue("failed", "s1");
+    world.state.move_prompt_queue("gone", "s1");
+    assert_eq!(world.state.prompt_queues["s1"], [item("one"), item("two"), item("three")]);
+    assert!(!world.state.prompt_queues.contains_key("failed"));
+}
