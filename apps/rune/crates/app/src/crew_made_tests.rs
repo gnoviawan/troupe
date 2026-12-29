@@ -136,6 +136,10 @@ fn on_a_phone_what_a_file_is_has_one_line() {
     }
     let small = drawn(scenes::group_simple_scene, SMALL_PHONE);
     assert!(place(&small, "Picture \u{b7} from Raka")[3] <= 40.5);
+    for name in ["Label Gayo Wine front.png", "Menu for print.pdf"] {
+        let room = place(&drawn(scenes::three_scene, SMALL_PHONE), name)[2];
+        assert!(room >= 110.0, "{name} has {room}, the room of twelve letters");
+    }
 }
 
 #[test]

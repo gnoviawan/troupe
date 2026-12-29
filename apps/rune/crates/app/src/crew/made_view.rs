@@ -79,8 +79,8 @@ pub(super) fn card(under: &Under, row: &Row, item: Option<u32>) -> El {
     let title = made::title(file);
     let held = Held { file: file.clone(), item, group: under.group.map(str::to_owned) };
     let room = room(look);
-    // Beside "Open" the narrowest phone has 89 px, which is nine letters and the "…".
-    let last_word = if room == Room::Narrow { 9 } else { LAST_WORD };
+    // The narrowest phone has 117 px for the name, which is twelve letters and the "…".
+    let last_word = if room == Room::Narrow { 12 } else { LAST_WORD };
     // Where the line breaks, the dot between two facts stays with the first.
     let said = under.words(row, room).map(|words| words.replace(" \u{b7}", "\u{a0}\u{b7}"));
     let said = said.map(|words| text(words).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().max_lines(2));
@@ -92,7 +92,7 @@ pub(super) fn card(under: &Under, row: &Row, item: Option<u32>) -> El {
         .children(said);
     let press = made::press(file, folder_actions_offered(under.s));
     let busy = under.s.crew_ui.made.handing.is_busy(&held);
-    let open = press.map(|press| button(under, &key, &held, press, busy));
+    let open = press.map(|press| button(under, &key, &held, press, busy, room));
     let more = (!made::more(file, folder_actions_offered(under.s), under.s.can_ask_about(&held)).is_empty()).then(|| more(look, &key, &title, &held));
     let ends: Vec<El> = [open, more].into_iter().flatten().collect();
     // As wide as the row is without its buttons. A screen reader and the keyboard have the button.
@@ -176,12 +176,16 @@ fn covers(size: [u32; 2], page: bool) -> [f32; 4] {
     [((SIDE - w) / 2.0).round(), top.round(), w, h]
 }
 
-fn button(under: &Under, key: &str, held: &Held, press: Press, busy: bool) -> El {
+fn button(under: &Under, key: &str, held: &Held, press: Press, busy: bool, room: Room) -> El {
     let look = under.look;
     let words = made::press_words(press, &held.file);
     let glyph = match press {
         Press::Again if look.phone => Some(&i::REFRESH_CW),
         Press::Copy if look.phone => Some(&i::DOWNLOAD),
+        // A word would leave the name three letters there.
+        Press::Open if room == Room::Narrow => Some(&i::EYE),
+        Press::OwnApp if room == Room::Narrow => Some(&i::EXTERNAL_LINK),
+        Press::Show | Press::List if room == Room::Narrow => Some(&i::FOLDER_OPEN),
         _ => None,
     };
     let button = match glyph {

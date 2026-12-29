@@ -2,6 +2,7 @@
 //! stand under which answer, what each says, and what can be done with it.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
@@ -31,12 +32,19 @@ const PICTURE_LIGHT: u64 = 2 * 1024 * 1024;
 pub const SAVE: &str = "Save a copy";
 pub const TRY_AGAIN: &str = "Try again";
 
+/// Where a row stands among the others: the smallest is first.
+type Place = (u32, Reverse<u64>, usize);
+
 /// The rows the host still has, and the turns it looked at.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Made {
     files: Vec<CrewMadeFile>,
     looked: Vec<CrewMadeLooked>,
     known: bool,
+    /// The rows that came after the first frame, by the frame that brought them.
+    late: BTreeMap<String, u32>,
+    /// How many frames came.
+    frames: u32,
 }
 
 /// What a frame brought besides its rows.
@@ -61,6 +69,7 @@ impl Made {
     pub fn replace(&mut self, frame: &Value) -> Option<Vec<CrewMadeFile>> {
         let files = read::<CrewMadeFile>(frame, "files")?;
         let others = self.others(&files);
+        self.came(&files);
         self.known = true;
         self.files.retain(|had| files.iter().all(|file| file.id != had.id));
         let newer = files.iter().map(|file| file.from.at).min();
@@ -75,6 +84,7 @@ impl Made {
     pub fn add(&mut self, frame: &Value) -> Told {
         let files = read::<CrewMadeFile>(frame, "files").unwrap_or_default();
         let mut others = self.others(&files);
+        self.came(&files);
         for file in files {
             match self.files.iter_mut().find(|had| had.id == file.id) {
                 Some(had) if had.rev >= file.rev => {}
@@ -83,8 +93,19 @@ impl Made {
             }
         }
         let removed = read::<String>(frame, "removed").unwrap_or_default();
+        self.late.retain(|id, _| !removed.contains(id));
         others.extend(self.files.extract_if(.., |file| removed.contains(&file.id)));
         Told { others, chats: self.look(frame) }
+    }
+
+    /// Notes which of `files` are new here, before they are taken in.
+    fn came(&mut self, files: &[CrewMadeFile]) {
+        self.frames = self.frames.saturating_add(1);
+        for file in files.iter().filter(|_| self.known) {
+            if self.get(&file.id).is_none() {
+                self.late.insert(file.id.clone(), self.frames);
+            }
+        }
     }
 
     /// The rows that are gone or have other bytes in `files`, as they were.
@@ -134,6 +155,9 @@ impl Made {
     /// what went on after it without a place of its own (`placed`, as for the notes), and of the turns
     /// `folded` into it. Each file is there once, as the newest of them has it. `group` is the group
     /// on whose page this is: a file that groups keep to themselves is shown there and nowhere else.
+    ///
+    /// The newest of the first frame come first. One that came later stands behind all that were there,
+    /// so that no row moves away from under a finger, and it keeps that place.
     #[must_use]
     pub fn under(&self, at: (&str, &str), placed: impl Fn(&str) -> bool, folded: &[(String, String)], group: Option<&str>) -> Vec<Row> {
         let here = |file: &&CrewMadeFile| {
@@ -141,21 +165,27 @@ impl Made {
             stands_under(&file.from, at.0, at.1, &placed) || theirs()
         };
         let shown = |file: &&CrewMadeFile| file.only_in.is_empty() || group.is_some_and(|group| file.only_in.iter().any(|id| id == group));
-        // Each with its place in the host's list, whose order holds for all that were made at one time.
-        let mut rows: Vec<(usize, Row)> = Vec::new();
-        for (at, file) in self.files.iter().enumerate().filter(|(_, file)| here(file) && shown(file)) {
-            let same = |(_, row): &&mut (usize, Row)| file.path.is_some() && row.file.path == file.path;
-            match rows.iter_mut().find(same) {
-                // What was new to the first of them is new to all of them.
-                Some((was_at, row)) if row.file.from.at <= file.from.at => {
-                    *was_at = at;
-                    *row = Row { edited: row.edited && file.edited, file: file.clone() };
-                }
-                Some((_, row)) => row.edited &= file.edited,
-                None => rows.push((at, Row { edited: file.edited, file: file.clone() })),
+        // Each with its place: the frame it came with, then the newest first, then the host's order, which
+        // holds for all that were made at one time.
+        let mut rows: Vec<(Place, Row)> = Vec::new();
+        for (n, file) in self.files.iter().enumerate().filter(|(_, file)| here(file) && shown(file)) {
+            let place = (self.late.get(&file.id).copied().unwrap_or(0), Reverse(file.from.at), n);
+            let same = |(_, row): &&mut (Place, Row)| file.path.is_some() && row.file.path == file.path;
+            let Some((stands, row)) = rows.iter_mut().find(same) else {
+                rows.push((place, Row { edited: file.edited, file: file.clone() }));
+                continue;
+            };
+            // It keeps the place it had when a later answer makes it again.
+            if (place.0, place.1) <= (stands.0, stands.1) {
+                *stands = place;
+            }
+            // What was new to the first of them is new to all of them.
+            row.edited &= file.edited;
+            if row.file.from.at <= file.from.at {
+                row.file = file.clone();
             }
         }
-        rows.sort_by_key(|(at, row)| (row.file.kind == Kind::List, Reverse(row.file.from.at), *at));
+        rows.sort_by_key(|(place, row)| (row.file.kind == Kind::List, *place));
         rows.into_iter().map(|(_, row)| row).collect()
     }
 }

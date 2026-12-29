@@ -71,7 +71,7 @@ fn an_answer_has_the_files_of_its_own_turn_and_the_rest_comes_last() {
 }
 
 #[test]
-fn files_of_one_time_stand_as_the_host_has_them_also_when_one_comes_again() {
+fn a_file_keeps_its_place_whatever_comes_later() {
     let of = |id: &str, turn: &str, at: i64, rev: i64| {
         json!({
             "id": id, "rev": rev, "memberId": "bima", "from": {"by": "member", "at": at, "chatId": "chat", "turnId": turn}, "name": format!("{}.pdf", &id[..1]),
@@ -87,6 +87,17 @@ fn files_of_one_time_stand_as_the_host_has_them_also_when_one_comes_again() {
     assert_eq!(order(&made), ["c", "b", "a2"]);
     made.add(&json!({"files": [of("c", "t2", 2, 9)]}));
     assert_eq!(order(&made), ["c", "b", "a2"]);
+
+    // What comes while the talk is open stands behind, also on a new link, and moves nothing.
+    made.add(&json!({"files": [of("d", "t2", 3, 10), of("b2", "t2", 3, 11)]}));
+    assert_eq!(order(&made), ["c", "b2", "a2", "d"], "the new `b` has the place of the old one");
+    let again = json!({"files": [of("a1", "t1", 1, 1), of("c", "t2", 2, 9), of("b", "t2", 2, 3), of("a2", "t2", 2, 4), of("d", "t2", 3, 10), of("b2", "t2", 3, 11), of("e", "t2", 4, 12)], "looked": []});
+    assert!(made.replace(&again).is_some());
+    assert_eq!(order(&made), ["c", "b2", "a2", "d", "e"]);
+    // Opened anew the newest is first.
+    let mut anew = Made::default();
+    assert!(anew.replace(&again).is_some());
+    assert_eq!(order(&anew)[0], "e");
 }
 
 #[test]
