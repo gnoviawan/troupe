@@ -42,6 +42,8 @@ onFlowComplete:
 - launchApp:
     appId: ${APP_ID}
     stopApp: true
+# The app comes back on a chat when the flow before this one ended on it.
+- runFlow: common/home.yaml
 - extendedWaitUntil:
     visible: "(?s).*V60 waits, Needs you, .*"
     timeout: 30000

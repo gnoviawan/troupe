@@ -40,7 +40,8 @@ appId: ${APP_ID}
 - assertVisible: "Fake Longrun"
 - assertVisible: "More agents"
 - assertVisible: "Sonnet 5.5"
-- assertVisible: "High"
+# The list shows the level each model is on; the others stand on the page of the model.
+- assertVisible: "Medium"
 - takeScreenshot: b1-agent-sheet
 # The plus leads to the Agents page, where one is installed or signed in, and Back to the chat.
 - tapOn: "More agents"
