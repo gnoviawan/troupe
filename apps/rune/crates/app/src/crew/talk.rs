@@ -196,9 +196,10 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
 }
 
 /// A person's message: its pictures and files, and under them the words in their bubble. Without
-/// words there is no bubble.
-pub(super) fn written(look: Look, column: f32, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
-    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)) };
+/// words there is no bubble. `via` is where it was written, when that was not here.
+pub(super) fn written(look: Look, column: f32, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
+    let via = via.map(|via| from_there(look, via));
+    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)).children(via) };
     // Three squares on a phone, four on a desktop.
     let files = files.min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
     col()
@@ -206,6 +207,14 @@ pub(super) fn written(look: Look, column: f32, files: Option<El>, copy: Option<E
         .gap(8.0)
         .child(row().w_full().justify_end().child(files))
         .children(words.map(|words| bubble(look, column, copy, words)))
+        .children(via)
+}
+
+/// "from Telegram", small, under a person's message. It stands in the space that is before the next
+/// row anyway, so nothing moves for it.
+fn from_there(look: Look, via: &'static str) -> El {
+    let font = if look.phone { sans(13.0, 400.0, look.gap()) } else { sans(12.0, 400.0, look.gap()) };
+    text(via).key("via").font(font).color(look.t.colors.muted_foreground).single_line().pin(None, None, Some(14.0), Some(-look.gap()))
 }
 
 /// "Yesterday", between two days.

@@ -45,6 +45,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: error.to_owned(),
             agent_dead: false,
+            code: None,
         }
     } else if let Some(code) = outcome.get("uncertain").and_then(Value::as_str) {
         DispatchOutcome::Uncertain {
@@ -55,6 +56,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: "agent thread is no longer running".into(),
             agent_dead: true,
+            code: None,
         }
     } else {
         DispatchOutcome::Answered(outcome)

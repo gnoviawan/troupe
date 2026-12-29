@@ -41,10 +41,10 @@ fn chat() -> State {
 }
 
 fn echo(state: &mut State, turn: &str, blocks: Vec<Value>) {
-    echo_with(state, turn, blocks, None);
+    echo_with(state, turn, blocks, None, None);
 }
 
-fn echo_with(state: &mut State, turn: &str, blocks: Vec<Value>, knows: Option<Value>) {
+fn echo_with(state: &mut State, turn: &str, blocks: Vec<Value>, knows: Option<Value>, via: Option<Value>) {
     let mut ids = Counter(0);
     let mut env = Env {
         now: 1_000.0,
@@ -56,6 +56,7 @@ fn echo_with(state: &mut State, turn: &str, blocks: Vec<Value>, knows: Option<Va
         turn_id: Some(turn.into()),
         content: Some(blocks),
         knows,
+        via,
     };
     step(state, Event::UserPrompt(event, Some(3.0)), &mut env);
 }
@@ -198,7 +199,7 @@ fn the_bubble_a_client_sent_itself_gets_what_the_teammate_was_told() {
     let shop = json!({ "groupId": "shop", "name": "Shop team", "count": 1, "since": 5 });
     let knows = json!({ "places": [shop], "text": "- Shop team" });
     echo(&mut state, "t1", blocks());
-    echo_with(&mut state, "t1", blocks(), Some(knows.clone()));
+    echo_with(&mut state, "t1", blocks(), Some(knows.clone()), None);
     let rows = &state.messages["s1"];
     assert_eq!(rows.len(), 1);
     assert_eq!(crate::crew_knows::news(&rows[0]).expect("news").places[0].count, 1);
@@ -206,4 +207,15 @@ fn the_bubble_a_client_sent_itself_gets_what_the_teammate_was_told() {
     let rows = &state.messages["s1"];
     assert_eq!(rows.len(), 2);
     assert_eq!(crate::crew_knows::news(&rows[1]), None);
+}
+
+#[test]
+fn a_message_from_the_phone_says_so_while_it_arrives() {
+    let mut state = chat();
+    let blocks = || vec![json!({ "type": "text", "text": "Ship it" })];
+    echo_with(&mut state, "t1", blocks(), None, Some(json!("telegram")));
+    echo_with(&mut state, "t2", blocks(), None, Some(json!({ "newer": true })));
+    echo(&mut state, "t3", blocks());
+    let from: Vec<_> = state.messages["s1"].iter().map(crate::crew_via::of).collect();
+    assert_eq!(from, [Some("from Telegram"), None, None]);
 }

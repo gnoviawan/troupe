@@ -6,10 +6,13 @@ use serde_json::Value;
 use crate::acp::agents::{describe_provider_failure, AUTH_REQUIRED_RPC_CODE};
 use crate::acp::host_error::HostError;
 use crate::acp::setup_error::{setup_category, SetupCategory};
+use crate::acp::SIGNED_IN_AGAIN;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
     SignedOut,
+    /// It was, and Troupe signed in again. The message was not sent a second time.
+    SignedInAgain,
     ModelGone,
     /// The plan is used up until it resets.
     Limit,
@@ -42,6 +45,9 @@ const NO_MODEL: [&str; 2] = ["modelcontextprotocol", "method not found"];
 /// error itself often says no more than "Internal error".
 #[must_use]
 pub fn trouble(raw: &str, code: Option<f64>, data: Option<&Value>) -> Option<Trouble> {
+    if raw == SIGNED_IN_AGAIN {
+        return Some(Trouble::SignedInAgain);
+    }
     if is_model_gone(raw) || data.is_some_and(says_model_gone) {
         return Some(Trouble::ModelGone);
     }

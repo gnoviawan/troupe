@@ -22,6 +22,11 @@ fn a_teammate_who_is_not_signed_in_is_told_from_one_who_failed() {
 }
 
 #[test]
+fn an_ai_that_is_signed_in_again_is_not_told_to_be_signed_out() {
+    assert_eq!(trouble(SIGNED_IN_AGAIN, None, None), Some(Trouble::SignedInAgain));
+}
+
+#[test]
 fn a_model_that_is_gone_is_told_apart() {
     let gone = [
         "The model `gpt-9` does not exist or you do not have access to it.",

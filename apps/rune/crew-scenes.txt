@@ -16,6 +16,8 @@ code-crew-chat-knows
 code-crew-chat-learned
 code-crew-chat-remembered
 code-crew-chat-routine
+code-crew-chat-via 1440x900 390x844 320x640
+code-crew-chat-via-light
 code-crew-check
 code-crew-collapsed
 code-crew-expanded
@@ -94,6 +96,8 @@ crew-apart-ideas
 crew-apart-left
 crew-apart-open
 crew-apart-waiting
+crew-approval-answered-there 1440x900 390x844 320x640
+crew-approval-answered-there-light
 crew-approval-chat
 crew-approval-command
 crew-approval-command-today
@@ -165,6 +169,8 @@ crew-chat-skill-kept
 crew-chat-skill-offer
 crew-chat-skill-offer-light
 crew-chat-teach
+crew-chat-via 1440x900 390x844 320x640
+crew-chat-via-light
 crew-check-account
 crew-check-again 1440x900 390x844 320x640
 crew-check-alike 1440x900 390x844 320x640
@@ -286,6 +292,8 @@ crew-group-until-away-light
 crew-group-until-detailed
 crew-group-until-hand-offs
 crew-group-until-rounds 1440x900 390x844 320x640
+crew-group-via 1440x900 390x844 320x640
+crew-group-via-light
 crew-group-waiting
 crew-group-waiting-answer
 crew-group-waiting-apps
@@ -468,6 +476,7 @@ crew-today-menu 390x844
 crew-today-paused
 crew-today-paused-light
 crew-today-phone-broken
+crew-today-phone-broken-light
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines

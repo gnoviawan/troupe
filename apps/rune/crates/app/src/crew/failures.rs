@@ -20,6 +20,8 @@ pub(crate) enum Failure {
     SignedOut,
     /// Not signed in to an AI whose sign-in Troupe does not have.
     SignedOutElsewhere,
+    /// Not signed in when the message went, and signed in again since.
+    SignedInAgain,
     ModelGone,
     Dropped,
     Other,
@@ -39,6 +41,9 @@ impl Failure {
             Failure::SignedOutElsewhere => {
                 format!("{name}'s AI is not signed in. Sign in to it on your computer or pick another AI, then {then}.")
             }
+            Failure::SignedInAgain => {
+                format!("{name}'s AI was signed out and is signed in again. {next}.")
+            }
             Failure::ModelGone => {
                 format!("The model {name} thinks with is not there any more. Pick another one, then {then}.")
             }
@@ -55,7 +60,7 @@ impl Failure {
             Failure::SignedOut => Some("Sign in"),
             Failure::SignedOutElsewhere | Failure::AiLimit => Some("Pick another AI"),
             Failure::ModelGone => Some("Pick a model"),
-            Failure::TooMany | Failure::Dropped | Failure::Other => None,
+            Failure::TooMany | Failure::SignedInAgain | Failure::Dropped | Failure::Other => None,
         }
     }
 }
@@ -121,6 +126,7 @@ impl State {
         let known = format_agent_error(raw);
         match trouble(raw, code, data) {
             Some(Trouble::Limit) => Failure::AiLimit,
+            Some(Trouble::SignedInAgain) => Failure::SignedInAgain,
             _ if known == RATE_LIMIT_MESSAGE => Failure::TooMany,
             Some(Trouble::ModelGone) => Failure::ModelGone,
             Some(Trouble::SignedOut)

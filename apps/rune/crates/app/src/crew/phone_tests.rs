@@ -409,3 +409,26 @@ fn todays_line_is_put_away_for_one_reason_and_comes_back_for_another() {
         assert!(present(&rt, "crew-your-phone-page"));
     }
 }
+
+#[test]
+fn todays_line_stays_away_after_a_restart() {
+    let mut rt = on(crew::today_phone_broken_scene, DESKTOP);
+    tap(&mut rt, "crew-today-phone-hide");
+    let saved = rt.state.crew.record();
+    let mut s = live(crew::today_phone_broken_scene);
+    s.crew.hydrate(saved);
+    let mut rt = runtime_with(s, DESKTOP);
+    tick(&mut rt);
+    assert!(!present(&rt, "crew-today-phone"), "the same reason");
+    update(&mut rt, |s| s.crew_phone_watched(&told(2, "elsewhere", &dina()), true));
+    assert!(says(&rt, "Telegram goes to another computer now."));
+}
+
+#[test]
+fn todays_line_stands_between_a_pause_and_the_headline() {
+    let mut s = live(crew::today_phone_broken_scene);
+    s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 86_400_000);
+    let rt = runtime_with(s, DESKTOP);
+    let tops = ["crew-record-banner", "crew-today-phone", "crew-today-headline"].map(|key| top(&rt, key));
+    assert!(tops.is_sorted(), "{tops:?}");
+}

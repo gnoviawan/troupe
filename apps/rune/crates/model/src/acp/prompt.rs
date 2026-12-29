@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::host_error::HostError;
 use super::types::{ChatMessage, Object, Role, SessionStatus};
 use super::{Effect, Env, State};
 
@@ -28,7 +29,13 @@ pub enum DispatchOutcome {
     Busy,
     /// A definite rejection with the error's message. `agent_dead` when the
     /// agent process went away, whose own crash event reports it.
-    Failed { message: String, agent_dead: bool },
+    /// `code` is the host's own name for the error, when it gave one.
+    Failed {
+        message: String,
+        agent_dead: bool,
+        #[serde(default)]
+        code: Option<String>,
+    },
     /// Nobody knows whether the host took the command: the socket dropped,
     /// timed out or halted before the reply (`isOutcomeUncertainError`).
     /// `outcome_unknown` when the host said so itself: it will not run the
@@ -90,6 +97,8 @@ enum Caller {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dispatch {
     caller: Caller,
+    /// The agent it went to.
+    agent_id: String,
     pub(crate) session_id: String,
     user_blocks: Vec<Value>,
     display_blocks: Option<Vec<Value>>,
@@ -376,6 +385,7 @@ impl State {
             self.book.handoff_only_turns.insert(turn_id.clone());
         }
         let wire = (blocks.clone(), display_blocks.clone());
+        let sent_to = agent_id.clone();
         fx.push(Effect::DispatchPrompt {
             agent_id,
             session_id: session_id.to_owned(),
@@ -387,6 +397,7 @@ impl State {
             turn_id,
             Dispatch {
                 caller: turn.caller,
+                agent_id: sent_to,
                 session_id: session_id.to_owned(),
                 user_blocks: turn.blocks,
                 display_blocks: turn.display,
@@ -451,15 +462,18 @@ impl State {
             DispatchOutcome::Failed {
                 message,
                 agent_dead,
+                code,
             } => {
                 let raw = message.clone();
+                let expired = !agent_dead && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
                 // `String(error)`, as the store keeps and shows it.
                 let message = format!("Error: {message}");
                 self.reset_busy_retry(&session_id);
                 self.fail_prompt_turn(&session_id, message.clone(), agent_dead);
+                let mut rejection = None;
                 match dispatch.caller {
                     Caller::Switch(_) => failure = Some(raw),
-                    Caller::User | Caller::Launch | Caller::Resend => fx.push(Effect::ActionRejected { message, request: None }),
+                    Caller::User | Caller::Launch | Caller::Resend => rejection = Some(Effect::ActionRejected { message, request: None }),
                     Caller::SendNow => {
                         self.book.reconcile.send_now_refused.insert(session_id.clone());
                         if let Some(origin) = dispatch.queued_origin.clone() {
@@ -468,7 +482,7 @@ impl State {
                                 .or_default()
                                 .insert(0, origin);
                         }
-                        fx.push(Effect::ActionRejected { message, request: None });
+                        rejection = Some(Effect::ActionRejected { message, request: None });
                     }
                     Caller::QueueFlush if !agent_dead => {
                         fx.push(Effect::warn(
@@ -484,6 +498,11 @@ impl State {
                         });
                     }
                     Caller::QueueFlush => {}
+                }
+                if expired {
+                    self.reauthenticate_for_prompt(&dispatch.agent_id, &session_id, &settled.turn_id, rejection, fx);
+                } else {
+                    fx.extend(rejection);
                 }
             }
         }
