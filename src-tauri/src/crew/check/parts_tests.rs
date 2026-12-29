@@ -289,6 +289,7 @@ fn a_mail_address_has_all_signs_of_its_name() {
         "x=sari@tokosari.example",
         "x/sari@tokosari.example",
         "x#sari@tokosari.example",
+        "_sari@tokosari.example",
     ] {
         for to in [address.to_string(), format!("Sari <{address}>")] {
             let lines = found(MAIL, &json!({ "to": to }));

@@ -173,7 +173,8 @@ fn with_front(word: &str, person: Address) -> Address {
     let front = at.and_then(|at| word.get(..at)).unwrap_or_default();
     let is_in_name = |c: char| c.is_alphanumeric() || "!#$%&'’*+-/=?^_`{|}~.".contains(c);
     let before = front.trim_end_matches(is_in_name);
-    let front = front[before.len()..].trim_start_matches(|c: char| !c.is_alphanumeric());
+    let is_quote = |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_');
+    let front = front[before.len()..].trim_start_matches(is_quote);
     // "sari@shop.example|budi@shop.example" are two.
     if front.is_empty() || before.ends_with('@') {
         return person;
