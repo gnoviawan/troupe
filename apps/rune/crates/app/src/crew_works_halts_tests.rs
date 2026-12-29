@@ -328,6 +328,21 @@ fn the_newest_answer_stays_while_the_next_round_waits_for_its_turn() {
     }
 }
 
+/// The card is on an older page, or in the job's own group: nothing here would say what is gone.
+#[test]
+fn rounds_without_their_card_on_the_page_all_show() {
+    for scene in [crew::until_rounds_scene as Scene, crew::code_until_rounds_scene, crew::group_until_rounds_scene] {
+        for (rev, away) in [(20, json!({"turnId": "crew-t-older"})), (21, json!({"groupId": "launch"}))] {
+            let mut rt = drawn(scene, DESKTOP);
+            assert!(!tells(&rt, SECOND));
+            let mut job = json!(rt.state.crew_ui.works.list.all()[0]);
+            job["rev"] = json!(rev);
+            hears(&mut rt, &[with(job, &away)]);
+            assert!(!present(&rt, CARD) && tells(&rt, SECOND) && tells(&rt, LAST), "{away}");
+        }
+    }
+}
+
 #[test]
 fn what_a_teammate_was_asked_in_a_folded_round_is_folded_with_it() {
     let mut rt = drawn(crew::group_until_rounds_scene, DESKTOP);

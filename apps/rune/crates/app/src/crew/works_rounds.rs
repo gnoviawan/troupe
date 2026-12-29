@@ -17,7 +17,9 @@ use troupe_protocol::ws::CrewWork;
 use ui::chat::folds::Folds;
 
 use super::group_runs;
+use super::remembered::has_turn;
 use super::works_card::{Card, MARK};
+use super::works_group::Spot;
 use crate::State;
 
 fn key(id: &str) -> String {
@@ -42,11 +44,10 @@ impl Card<'_> {
     }
 }
 
-/// The rounds that the cards of `chat` fold away now, by the chat's own ids of their turns.
-fn folded<'a>(s: &'a State, chat: &str) -> BTreeSet<&'a str> {
-    let closed = |id: &str| !s.session.chat.reader.is_tool_open(&key(id));
-    let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat && closed(&work.id));
-    works.flat_map(works::earlier).map(String::as_str).collect()
+/// The rounds that the cards of `works` fold away now, by the chat's own ids of their turns.
+fn folded<'a>(s: &State, works: impl Iterator<Item = &'a CrewWork>) -> BTreeSet<&'a str> {
+    let closed = works.filter(|work| !s.session.chat.reader.is_tool_open(&key(&work.id)));
+    closed.flat_map(works::earlier).map(String::as_str).collect()
 }
 
 /// What gives the cards of jobs, and the talk under them, another height.
@@ -70,13 +71,17 @@ pub(super) struct Rounds {
 
 impl Rounds {
     pub fn of(s: &State, chat: &str, shown: &[&ChatMessage]) -> Self {
-        let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat);
-        let all: BTreeSet<&str> = works.flat_map(|work| &work.round_turns).map(String::as_str).collect();
+        // A job of a group is told of in that group alone.
+        let group = Spot::chat(s, chat).group();
+        let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat && work.group_id.as_deref() == group);
+        let all: BTreeSet<&str> = works.clone().flat_map(|work| &work.round_turns).map(String::as_str).collect();
         let mut out = Self::default();
         if all.is_empty() {
             return out;
         }
-        let folded = folded(s, chat);
+        // While the answer with the card is on an older page, nothing would say what is gone.
+        let read = s.session.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
+        let folded = folded(s, works.filter(|work| has_turn(read, &work.turn_id)));
         let mut open = None;
         for (n, message) in shown.iter().enumerate() {
             // A notice after a limit goes on with the round it interrupted.
@@ -132,10 +137,15 @@ pub(crate) fn chat_folds(s: &State, session: &str) -> Option<Folds<State>> {
 }
 
 /// Leave the rounds that a card folds away out of a group's conversation, and what was handed on in
-/// them. Work that still goes on or waits for the person stays.
+/// them. Work that still goes on or waits for the person stays, and so does all of a job whose answer
+/// with the card is not read yet.
 pub(super) fn leave_out(s: &State, room: &Room, reading: &mut Reading<'_>) {
-    let chats: BTreeSet<&str> = room.turns().filter_map(|turn| turn.chat_id.as_deref()).collect();
-    let folded: BTreeSet<&str> = chats.iter().flat_map(|chat| folded(s, chat)).collect();
+    let began = |work: &CrewWork, turn: &Turn| {
+        let ids = (turn.chat_id.as_deref(), turn.chat_turn_id.as_deref());
+        turn.group_id == work.group_id && ids == (Some(work.chat_id.as_str()), Some(work.turn_id.as_str()))
+    };
+    let works = s.crew_ui.works.list.all().iter().filter(|work| !works::earlier(work).is_empty());
+    let folded = folded(s, works.filter(|work| room.turns().any(|turn| began(work, turn))));
     if folded.is_empty() {
         return;
     }
