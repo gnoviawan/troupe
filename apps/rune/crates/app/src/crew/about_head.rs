@@ -17,6 +17,7 @@ const WORDS_FROM: f32 = 480.0;
 
 pub(super) fn head(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let face = crate::crew::member_view::avatar(s, m, if phone { 48.0 } else { 56.0 }, ui::crew_face::Motion::Ambient);
+    let job = super::does::job_line(&m.name, &m.job, s.crew.roles.get(&m.id).map_or("", String::as_str));
     let words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -28,13 +29,14 @@ pub(super) fn head(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: boo
                 .single_line()
                 .truncate(),
         )
-        .children((!m.job.is_empty()).then(|| {
-            text(m.job.clone())
+        .children((!job.is_empty()).then(|| {
+            text(job.clone())
                 .key("crew-about-title")
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 18.0 }))
                 .color(t.colors.muted_foreground)
                 .single_line()
                 .truncate()
+                .help_when_truncated(job)
         }));
     let who = row().key("crew-about-head").w_full().gap(14.0).items_center().child(face).child(words);
     let edit = edit(s, t, m, phone);

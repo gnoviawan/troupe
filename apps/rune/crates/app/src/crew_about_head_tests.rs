@@ -5,7 +5,7 @@ use model::crew::{CrewPage, WorkspaceMode};
 use rune::Runtime;
 use troupe_protocol::ws::WsRequestType;
 
-use crate::crew_initiative_tests::rect;
+use crate::crew_initiative_tests::{rect, text_of};
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
@@ -19,6 +19,27 @@ fn show(scene: Scene, size: (f32, f32)) -> Runtime<State> {
     let mut s = State::default();
     scene(&mut s);
     runtime_with(s, size)
+}
+
+#[test]
+fn the_head_says_on_one_line_what_the_teammate_does() {
+    for size in [DESKTOP, PHONE, (320.0, 640.0)] {
+        let rt = show(crew::about_job_saved_scene, size);
+        let job = rt.state.crew.members.iter().find(|m| m.id == "mia").expect("Mia").job.clone();
+        assert_eq!(text_of(&rt, "crew-about-title"), Some(format!("{job} · answers customers on WhatsApp")), "{size:?}");
+        let (head, title) = (rect(&rt, "crew-about-head"), rect(&rt, "crew-about-title"));
+        assert!(title[3] < 24.0 && title[0] + title[2] <= head[0] + head[2] + 0.5, "one line in {head:?}: {title:?}");
+    }
+}
+
+#[test]
+fn the_head_has_only_the_job_while_nothing_is_written_under_it() {
+    let mut s = State::default();
+    crew::about_job_saved_scene(&mut s);
+    s.crew.roles.clear();
+    let job = s.crew.members.iter().find(|m| m.id == "mia").expect("Mia").job.clone();
+    let rt = runtime_with(s, DESKTOP);
+    assert_eq!(text_of(&rt, "crew-about-title"), Some(job));
 }
 
 #[test]

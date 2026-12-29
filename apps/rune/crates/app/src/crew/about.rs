@@ -5,6 +5,8 @@
 mod rows;
 pub(super) use rows::{button, part};
 
+#[path = "about_does.rs"]
+mod does;
 #[path = "about_head.rs"]
 mod head;
 #[path = "about_job.rs"]
