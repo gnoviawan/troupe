@@ -85,7 +85,7 @@ pub(super) fn says(t: &Tokens, key: impl Into<String>, words: &str, phone: bool)
 }
 
 /// A row that leads somewhere: a mark at its end, and the whole of it presses.
-pub(super) fn leads(t: &'static Tokens, out: El, label: &str, locked: bool, press: impl Fn(&mut State) + 'static) -> El {
+pub(in crate::crew) fn leads(t: &'static Tokens, out: El, label: &str, locked: bool, press: impl Fn(&mut State) + 'static) -> El {
     let c = &t.colors;
     let out = out
         .role("button")
