@@ -280,9 +280,12 @@ impl Page<'_> {
         let name = &self.m.name;
         let title = text("Its file was changed on your computer").font(words(self.touch, 500.0)).color(c.foreground).wrap();
         let mut out = self.part("crew-skill-file").items_start().child(title);
+        // One that is off is followed nowhere.
+        let follows = self.skill().is_none_or(|skill| skill.on);
+        let below = if follows { format!("{name} still follows the words below.") } else { "The skill still has the words below.".to_owned() };
         out = match &detail.file_text {
             Some(now) => out
-                .child(self.quiet(format!("{name} still follows the words below. The file says this now:")))
+                .child(self.quiet(format!("{below} The file says this now:")))
                 .child(
                     col()
                         .key("crew-skill-file-text")
@@ -296,7 +299,7 @@ impl Page<'_> {
                         .child(text(now.trim().to_owned()).font(words_of(self.touch)).color(c.foreground).wrap_anywhere())
                         .thin_bar(self.t),
                 ),
-            None => out.child(self.quiet(format!("{name} still follows the words below. The file can't be read."))),
+            None => out.child(self.quiet(format!("{below} The file can't be read."))),
         };
         if self.locked {
             return Some(out);

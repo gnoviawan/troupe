@@ -3,8 +3,8 @@
 
 use serde_json::json;
 
-use crate::crew::{skill_frame as frame, skill_late as late};
-use crate::crew_groups_tests::says;
+use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late};
+use crate::crew_groups_tests::{says, tells};
 use crate::crew_skill_sheet_tests::{drawn, rect, update};
 use crate::tests::present;
 use crate::crew;
@@ -23,4 +23,15 @@ fn a_skill_that_is_off_says_so_before_anything_else() {
         assert!(!says(&rt, OFF), "it goes when the switch moves");
     }
     assert!(!present(&drawn(crew::skill_sheet_scene, DESKTOP), "crew-skill-off"));
+}
+
+/// After the computer lost its record it made the skills anew from their files, every one of them off.
+#[test]
+fn nobody_is_said_to_follow_a_skill_that_is_off() {
+    let mut rt = drawn(crew::skill_sheet_file_scene, DESKTOP);
+    assert!(says(&rt, "Bima still follows the words below. The file says this now:"));
+    let off = invoices(&json!({"fileChanged": true, "on": false}));
+    update(&mut rt, |s| s.crew_skills_watched(&frame(&[off], &[])));
+    assert!(says(&rt, "The skill still has the words below. The file says this now:") && says(&rt, OFF));
+    assert!(!tells(&rt, "still follows"));
 }
