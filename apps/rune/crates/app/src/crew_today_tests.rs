@@ -49,6 +49,15 @@ fn each_row_says_who_and_what_and_never_a_chats_title() {
 }
 
 #[test]
+fn no_line_under_the_headline_begins_with_a_mark() {
+    let rt = open(crew::today_busy_scene, (320.0, 640.0));
+    let all = rt.elements();
+    let date = all.iter().find(|e| e.key.as_deref() == Some("crew-today-date")).and_then(|e| e.text.as_deref()).expect("the date");
+    // A line breaks at a plain space, and none stands before a mark.
+    assert!(date.contains('\u{b7}') && !date.contains(" \u{b7}"), "{date:?}");
+}
+
+#[test]
 fn answer_opens_the_chat_that_asks() {
     let mut rt = open(crew::today_busy_scene, DESKTOP);
     tap(&mut rt, "crew-today-answer-crew-sari");
