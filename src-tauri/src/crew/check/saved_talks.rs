@@ -18,7 +18,7 @@ use tokio::runtime::Handle;
 use super::known::KEEP_MS;
 use crate::acp::session_persistence::SessionPersistence;
 use crate::acp::AcpManager;
-use crate::crew::follow_up::is_check;
+use crate::crew::follow_up::request_of;
 use crate::crew::rooms::{self, RoomsEngine};
 use crate::crew::skills::{own_words, typed};
 use crate::crew::store::now_ms;
@@ -115,12 +115,13 @@ fn read_chat(store: &CrewStore, saved: &SessionPersistence, chat: &str) -> u64 {
     bytes
 }
 
-/// Whether a person sent the prompt, and not the host or another AI.
+/// Whether a person sent the prompt, and not the host or another AI. An edited
+/// draft has the member's words too, and which ones is not known any more.
 fn is_of_person(prompt: &Value) -> bool {
     let turn = prompt["turnId"].as_str().unwrap_or_default();
     prompt["origin"].is_null()
         && !rooms::goes_on(turn)
-        && !is_check(turn)
+        && request_of(turn).is_none()
         && !OF_AN_AI.iter().any(|start| turn.starts_with(start))
 }
 
