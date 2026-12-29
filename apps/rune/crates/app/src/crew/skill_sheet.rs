@@ -6,7 +6,7 @@ use model::crew::{CrewMemberView, MemoryNote};
 use rune::{El, TextEdit, Tx, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteFrom, CrewSkill, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText, CrewSkillWhy};
+use troupe_protocol::ws::{CrewNoteFrom, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText, CrewSkillWhy};
 use ui::ThinBar as _;
 use ui::overlay::{FieldMenu, Menu, MenuItem, Placement, Sheet};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
@@ -17,6 +17,7 @@ use super::keep_draft::question;
 use super::local_time;
 use super::rule_sheet::{WIDTH, part};
 use super::skill_calls::{FORM, MENU, SkillWork, leave};
+use super::skill_words;
 use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet};
 use super::talk::Look;
 use crate::State;
@@ -78,28 +79,6 @@ fn save(s: &mut State, tx: &mut Tx) {
 /// Whether a line has an address or a long number in it.
 fn strange(line: &str) -> bool {
     ["@", "://", "www."].iter().any(|mark| line.contains(mark)) || line.chars().filter(char::is_ascii_digit).count() >= 6
-}
-
-/// A day inside a sentence: "today", "yesterday", "on 2 Dec".
-fn day(ms: u64, now: i64) -> String {
-    let ms = i64::try_from(ms).unwrap_or(i64::MAX);
-    match local_time::days_from(ms, now) {
-        0 => "today".to_owned(),
-        -1 => "yesterday".to_owned(),
-        _ => format!("on {}", local_time::ended(ms, now)),
-    }
-}
-
-/// "Used 4 times, last on 2 Dec".
-fn used(skill: &CrewSkill, now: i64) -> String {
-    let last = skill.last_used_at.map(|at| day(at, now));
-    match (skill.uses, last) {
-        (0, _) => "Not used yet".to_owned(),
-        (1, None) => "Used once".to_owned(),
-        (1, Some(last)) => format!("Used once, {last}"),
-        (n, None) => format!("Used {n} times"),
-        (n, Some(last)) => format!("Used {n} times, last {last}"),
-    }
 }
 
 impl Page<'_> {
@@ -375,7 +354,7 @@ impl Page<'_> {
             }
             None => self.origin(&skill.id, &skill.from),
         };
-        let out = part(self.t, "crew-skill-about").children(from).child(self.quiet(used(skill, now)).key("crew-skill-used"));
+        let out = part(self.t, "crew-skill-about").children(from).child(self.quiet(skill_words::first_big(&skill_words::used(skill, now))).key("crew-skill-used"));
         Some(out.children(self.because(detail.because.as_deref())))
     }
 

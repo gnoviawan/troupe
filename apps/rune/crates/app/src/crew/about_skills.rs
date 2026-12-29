@@ -6,17 +6,14 @@ use model::crew_skills::Status;
 use rune::{El, col, icon, row};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillOffer};
+use troupe_protocol::ws::{CrewSkill, CrewSkillOffer};
 use ui::settings::card;
 use ui::{Switch, SwitchSize};
 
 use super::rows::{button, detail, leads, part, says, shell, title, words};
 use crate::State;
 use crate::crew::form_rows::pressed;
-use crate::crew::local_time;
-
-/// A skill that was not used for so long says so.
-const LONG_UNUSED: i64 = 90 * 86_400_000;
+use crate::crew::skill_words;
 
 pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let list = &s.crew_ui.skills.list;
@@ -92,7 +89,7 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
     let of = (m.id.clone(), Some(skill.id.clone()));
     // Code has the line of Detailed: who works there wants to know where it comes from.
     let whole = s.crew.detailed || s.crew.mode == WorkspaceMode::Code;
-    let meta = meta(s, skill, whole, crate::ids::now_ms() as i64);
+    let meta = skill_words::under(s, skill, whole, crate::ids::now_ms() as i64);
     let fault = work.fault(&of).map(|why| detail(t, why, phone).role("alert").color(t.colors.destructive).max_lines(4));
     let said = col()
         .key("words")
@@ -171,54 +168,4 @@ pub(in crate::crew) fn when_line(when: &str) -> String {
     }
     let Some(start) = STARTS.iter().find(|start| when.starts_with(**start)) else { return when.to_owned() };
     format!("When {}{}", start.to_lowercase(), &when[start.len()..])
-}
-
-/// What stands under a skill: what a person has to know of it always, and with `whole` where it was
-/// learned, how often it was used and its folder too.
-fn meta(s: &State, skill: &CrewSkill, whole: bool, now: i64) -> String {
-    let at = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
-    let day = |ms: u64| local_time::day_date(at(ms));
-    let mut out = Vec::new();
-    if skill.file_changed {
-        out.push("Its file was changed on your computer".to_owned());
-    }
-    if let Some(giver) = &skill.given_by {
-        out.push(format!("From {} \u{b7} {}", s.skill_giver(giver), day(skill.from.at)));
-    } else if whole && skill.only_in.is_none() {
-        out.extend(learned(s, &skill.from).map(|place| format!("{place} \u{b7} {}", day(skill.from.at))));
-    }
-    if let Some(group) = &skill.only_in {
-        out.push(s.group_named(group).map_or_else(|| "Learned in a group that is gone".to_owned(), |group| format!("Only for {}", group.name)));
-    }
-    let last = skill.last_used_at.unwrap_or(skill.from.at);
-    if skill.on && now - at(last) > LONG_UNUSED {
-        out.push(format!("Not used since {}", local_time::ended(at(last), now)));
-    }
-    if whole {
-        out.push(match skill.uses {
-            0 => "not used yet".to_owned(),
-            1 => "used once".to_owned(),
-            n => format!("used {n} times"),
-        });
-        out.push(skill.path.clone());
-    }
-    out.join(" \u{b7} ")
-}
-
-/// Where a skill was learned. None when nobody knows.
-fn learned(s: &State, from: &CrewNoteFrom) -> Option<String> {
-    match from.by {
-        CrewNoteBy::Unclear => return None,
-        CrewNoteBy::User => return Some("Added by you".to_owned()),
-        CrewNoteBy::Member => {}
-    }
-    let place = from.place.as_ref()?;
-    Some(match place {
-        CrewPlace::Personal => "Taught in chat".to_owned(),
-        CrewPlace::Group { .. } => {
-            let group = place.group().and_then(|id| s.group_named(id));
-            group.map_or_else(|| "Learned in a group".to_owned(), |group| format!("Learned in {}", group.name))
-        }
-        CrewPlace::Teammates | CrewPlace::Initiative => "Learned at work".to_owned(),
-    })
 }

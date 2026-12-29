@@ -1,0 +1,92 @@
+use serde_json::{Value, json};
+use troupe_protocol::ws::CrewSkill;
+
+use super::{first_big, under, used};
+use crate::State;
+use crate::crew::local_time::day_and_year;
+use crate::crew::{about_skills_scene, skill_row};
+use crate::crew_groups_tests::live;
+
+const DAY: i64 = 86_400_000;
+const NEW: i64 = 5;
+const OLD: i64 = 140;
+
+fn now() -> i64 {
+    crate::ids::now_ms() as i64
+}
+
+/// A skill of the person's from `added` days ago, used `uses` times, and last `last` days ago.
+fn skill(added: i64, uses: u64, last: Option<i64>, fields: &Value) -> CrewSkill {
+    let ago = |days: i64| now() - days * DAY;
+    let mut all = json!({"from": {"by": "user", "at": ago(added)}, "uses": uses, "lastUsedAt": last.map(ago)});
+    for (key, field) in fields.as_object().expect("fields") {
+        all[key] = field.clone();
+    }
+    serde_json::from_value(skill_row("prices", "New price list", "The price changes", &all)).expect("a skill")
+}
+
+/// The day so many days ago, as the line has it.
+fn on(days: i64) -> String {
+    day_and_year(now() - days * DAY, now())
+}
+
+#[test]
+fn the_line_says_who_made_it_and_one_thing_about_its_use() {
+    let s = live(about_skills_scene);
+    let (new, old, two) = (on(NEW), on(OLD), on(2));
+    // Added, uses, last use, on: what Simple says, and what Detailed says about the use.
+    let cases = [
+        (NEW, 0, None, true, String::new(), "not used yet".to_owned()),
+        (OLD, 0, None, true, "Not used yet".to_owned(), "not used yet".to_owned()),
+        (OLD, 0, None, false, String::new(), "not used yet".to_owned()),
+        (OLD, 1, Some(2), true, String::new(), "used once".to_owned()),
+        (OLD, 4, Some(2), true, String::new(), "used 4 times".to_owned()),
+        (OLD, 4, Some(OLD - 1), true, format!("Not used since {}", on(OLD - 1)), format!("used 4 times, last on {}", on(OLD - 1))),
+        (OLD, 1, Some(OLD - 1), true, format!("Not used since {}", on(OLD - 1)), format!("used once, on {}", on(OLD - 1))),
+        (OLD, 4, Some(OLD - 1), false, String::new(), "used 4 times".to_owned()),
+        (OLD, 4, None, true, String::new(), "used 4 times".to_owned()),
+    ];
+    for (added, uses, last, is_on, simple, detailed) in cases {
+        let skill = skill(added, uses, last, &json!({"on": is_on}));
+        let made = if added == NEW { &new } else { &old };
+        assert_eq!(under(&s, &skill, false, now()), simple, "{uses} uses, last {last:?}, on {is_on}");
+        assert_eq!(
+            under(&s, &skill, true, now()),
+            format!("Added by you \u{b7} {made} \u{b7} {detailed} \u{b7} skills/new-price-list"),
+            "{uses} uses, last {last:?}, on {is_on}"
+        );
+    }
+    let recent = skill(OLD, 4, Some(2), &json!({}));
+    assert_eq!(first_big(&used(&recent, now())), format!("Used 4 times, last on {two}"));
+}
+
+/// Whatever stands first has the capital, and nothing after it but a name.
+#[test]
+fn only_the_first_word_of_the_line_is_big() {
+    let s = live(about_skills_scene);
+    let mia = skill(NEW, 0, None, &json!({"givenBy": "mia"}));
+    assert_eq!(under(&s, &mia, false, now()), format!("From Mia \u{b7} {}", on(NEW)));
+    let board = |uses: u64, last: Option<i64>| skill(OLD, uses, last, &json!({"onlyIn": "board-team"}));
+    assert_eq!(under(&s, &board(0, None), false, now()), "Only for Board team \u{b7} not used yet");
+    assert_eq!(under(&s, &board(2, Some(1)), true, now()), "Only for Board team \u{b7} used 2 times \u{b7} skills/new-price-list");
+    let gone = skill(NEW, 0, None, &json!({"onlyIn": "gone"}));
+    assert_eq!(under(&s, &gone, false, now()), "Learned in a group that is gone");
+}
+
+/// The host lists the newest uses of everybody too. They are for the answers they were in, and the row
+/// says the same with them.
+#[test]
+fn the_list_of_last_uses_changes_nothing_in_the_row() {
+    let line = |uses: Value| {
+        let mut s: State = live(about_skills_scene);
+        let skill = skill(OLD, 1, Some(2), &json!({}));
+        let mut frame = crate::crew::skill_frame(&[serde_json::to_value(&skill).expect("a skill")], &[]);
+        frame["members"][0]["lastUses"] = uses;
+        s.crew_skills_watched(&frame);
+        under(&s, s.crew_ui.skills.list.skill("bima", "prices").expect("the skill"), true, now())
+    };
+    let from = json!({"by": "member", "at": now() - 2 * DAY, "chatId": "crew-bima", "turnId": "u1", "place": {"kind": "personal"}});
+    let filled = line(json!([{"skillId": "prices", "name": "New price list", "from": from}]));
+    assert_eq!(filled, line(json!([])));
+    assert!(filled.contains("used once"));
+}

@@ -343,6 +343,7 @@ pub use skill_scenes::{
 #[cfg(test)]
 pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
 mod skill_sheet;
+mod skill_words;
 mod skill_steps;
 mod shell;
 mod suggested;
