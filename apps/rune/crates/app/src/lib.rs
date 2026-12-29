@@ -320,7 +320,7 @@ mod crew_group_read_tests;
 #[cfg(test)]
 mod crew_talk_tests;
 #[cfg(test)]
-mod crew_small_phone_tests;
+mod crew_phone_room_tests;
 #[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
