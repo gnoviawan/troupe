@@ -306,4 +306,4 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 
 #[cfg(test)]
 #[path = "rail_peek_view_tests.rs"]
-mod tests;
+pub(crate) mod tests;
