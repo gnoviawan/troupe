@@ -6,7 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
- * Every colour token of the PWA theme (101 tokens), as the running
+ * Every colour token of the PWA theme (109 tokens), as the running
  * `applyColorTheme('termul')` (dark) and `applyColorTheme('termul-light')` (light)
  * resolve them. Alpha modifiers (`bg-foreground/10`) stay at the call site:
  * `colors.foreground.copy(alpha = 0.10f)`.
@@ -216,7 +216,7 @@ data class TroupeColors(
     val projectOrange: Color,
     /** `--project-gray` */
     val projectGray: Color,
-    /** `--project-avatar-foreground`: the letter on a tile in one of the colours below. */
+    /** `--project-avatar-foreground` */
     val projectAvatarForeground: Color,
     /** `--project-avatar-purple` */
     val projectAvatarPurple: Color,
