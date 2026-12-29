@@ -168,8 +168,8 @@ impl Field {
         }
         let is_talk = has(&TALKS);
         let is_shared = has(&["share", "shared"]) && has(&["with"]);
-        let is_sure = is_talk || is_shared || has(&TO);
-        let is_somebody = is_sure || recipient_key(key) || has(&SOMEBODY) || is(&["number"]);
+        let is_to = is_talk || is_shared || has(&TO);
+        let is_somebody = is_to || recipient_key(key) || has(&SOMEBODY) || is(&["number"]);
         if is(&PASSED_OVER) || (is_id && !is_somebody) {
             return Self::Nothing;
         }
@@ -183,6 +183,8 @@ impl Field {
             Self::Amount
         } else if is_somebody && !not_to {
             let by_id = is_id || is_talk || has(&["member", "user"]);
+            // `attendees: [{email}]`
+            let is_sure = is_to || matches!(outer, Self::To { is_sure: true, .. });
             Self::To { by_id, is_sure }
         } else {
             Self::Words
@@ -296,7 +298,7 @@ impl Reader {
             Value::String(text) => text.as_str(),
             _ => {
                 number = value.to_string();
-                &number
+                number.as_str()
             }
         };
         match field {
@@ -367,7 +369,7 @@ impl Reader {
         let path = forms::clean(path);
         let path = match path.split_once("://") {
             Some((_, address)) => address.split(['?', '#']).next().unwrap_or(address),
-            None => &path,
+            None => path.as_str(),
         };
         let name = path.trim_end_matches('/').rsplit(['/', '\\']).next();
         let name = name.unwrap_or(path).trim();
@@ -398,7 +400,11 @@ impl Reader {
     fn goes_to_somebody(&self, tool_name: &str) -> bool {
         let tool = split(tool_name).1;
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-        let says: &[&str] = if names.is_empty() { &[tool] } else { &names };
+        let says = if names.is_empty() {
+            vec![tool]
+        } else {
+            names.clone()
+        };
         if says.iter().all(|name| goes_nowhere(name)) {
             return false;
         }
