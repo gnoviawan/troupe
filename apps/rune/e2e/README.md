@@ -24,6 +24,22 @@ A third server and app (two ports up) run `drive-crew-until-done.mjs`. The fixtu
 
 The journey has five parts: a job until it is done (with a message in between and an app restart between two rounds), a job that is stuck, Stop in the chat while a sub-agent of the round works, the skills of an own chat, and a group that keeps to itself. A part that fails is told of in `summary.md` and the next one still runs. The rounds of a job have 5 s between them, so a step that needs that gap must not take a slow picture first: `snapSettled`, not `snapStill`.
 
+## Before a mail or money goes out
+
+A fourth server and app (three ports up) run `drive-crew-check.mjs`. `check-apps.ts` installs two apps there as the app's own settings do: Mail and Bank, both `fake-office.ts`, a small MCP server that notes what it really sent in `check/sent/mail.jsonl` and `bank.jsonl`. That is how the drive tells "sent" from "not sent". Ana gets both on the page Apps.
+
+What the AI does is in `tests/e2e/fake-check-turns.ts`. A turn goes by words of the message and needs no marker, and a wrong address must not stand in a message of the drive, because what a person writes is known from then on. The first AI asks for permission as Claude's adapter does, Fake Second as Codex's does (`ASKS_LIKE=codex` in `server-fixture.ts`).
+
+The journey has nine parts: an address with one letter more, Ask Ana to check, a saved rule, another account and ten times the sum, the same card in a group, on Today and in Code, the list of known addresses with Undo, an address that is new again after Remove, a chat that goes on with another AI, and Stop that reaches the teammate who was asked. The later ones need what the first one sent. A part that fails is told of in `summary.md`, its open requests are refused, and the next one still runs.
+
+## Write with the crew from Telegram
+
+A fifth server and app (four ports up) run `drive-crew-phone.mjs`. `fake-messenger.ts` stands in for the messenger: it speaks the methods of the Telegram Bot API that the host uses, keeps what comes in until the host confirms it, notes every call, and can answer 401, 409 or 429, break the line before or after it did something, or say nothing. The host does not know that it is a stand-in. It gets the address from `TROUPE_TELEGRAM_STAND_IN`, which only a debug build reads and which only takes an address on this computer; `scripts/check-release-has-no-stand-in.sh` looks into each release for the name. The key is made up, and the real messenger is never asked.
+
+`phone-lib.mjs` is the person with the phone: she writes and presses, and reads what stands in her talk. `phone-app.mjs` is the app and the server, and `phone-late-orders.mjs` has two of the parts. What a teammate does goes by words of the message (`tests/e2e/fake-phone-turns.ts`, and the mails of `fake-check-turns.ts`). SIGUSR2 to `server-fixture.ts` takes the server off and starts it again, and `age-messenger.ts` moves back what the host wrote down about the time, so no part waits ten minutes or a week.
+
+The journey connects the phone and then has these parts: a message without a name, a question, a mail that is allowed on the phone (also when the line breaks right after the request and in the moment of Send), what has no yes there, a teammate who acts without asking, groups, a job and a routine, a server that was off with messages waiting, a contact that goes to another computer and a key that is refused, a quiet week after which the numbers begin anew, what is typed there and may decide nothing by itself (a new address, a template, a skill, a question of a teammate with a rule for commands), an order left there for a later routine until somebody saw it in Troupe, Stop and Disconnect, and a stranger who writes all the way through and gets nothing. `summary.md` has what stood on the phone under the pictures of each step.
+
 ## Artifacts
 
 The workflow always uploads `rune-crew-e2e-artifacts`:
@@ -35,6 +51,8 @@ The workflow always uploads `rune-crew-e2e-artifacts`:
 - `fixture.log` and `server/server.log` with the isolated server logs.
 - `first-run-NN-*.png`, `first-run-drive.log`, `first-run-app-stdout.log`, `first-run-fixture.log` and `first-run-server.log` from the first-run drive; its steps are appended to `summary.md`.
 - `until-done-NN-*.png` and the same logs with `until-done-` before their names, from the third drive; its steps are appended to `summary.md` too.
+- `check-NN-*.png` and the same logs with `check-` before their names, from the fourth drive, and `check/sent/` with what the apps sent.
+- `phone-NN-*.png` and the same logs with `phone-` before their names, from the fifth drive, `phone-messenger.log`, and `phone/sent/`. A part that fails leaves `failure-phone-part-N-talk.json`, with all that the stand-in saw.
 - `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails (`failure-until-done-tree.json` and so on from the third drive).
 
 The app's data dir is not uploaded: it holds the run's throwaway device key.
@@ -46,7 +64,7 @@ CI is the supported gate. On a Linux checkout with the two binaries already buil
 ```bash
 sudo apt-get install xvfb xdotool xclip mesa-vulkan-drivers
 icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24' \
+VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1500x1200x24' \
   apps/rune/e2e/run-crew-e2e.sh \
   src-tauri/target/debug/troupe-server \
   apps/rune/target/debug/troupe-rune \
@@ -57,7 +75,7 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24
 
 ## How to add a flow
 
-Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order. The helpers are in `drive-lib.mjs`, which the until-done journey uses too:
+Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order. The helpers are in `drive-lib.mjs`, which the until-done, check and phone journeys use too:
 
 1. Drive with the helpers: `clickKey` for a keyed control (it clicks again while a row that is still moving covers the control), `typeInto` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
 2. Assert on stable keys and labels, never pixel positions. Crew keys are in `apps/rune/crates/app/src/crew/` (`crew-member-{id}`, `crew-hire-save`, `crew-mode-Simple`, ...); a chat composer's field and send are `composer-chat-{sessionId}-field`/`-send`.

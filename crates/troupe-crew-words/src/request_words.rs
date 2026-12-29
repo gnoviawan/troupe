@@ -604,7 +604,12 @@ impl ApprovalRequest {
 
     /// The member's own words for it. None when they are only the tool's name, or none.
     fn sentence(&self, name: &str, title: &str) -> Option<String> {
-        let same = |tool: &str| title == tool || humanize(title) == plain_tool(tool);
+        // "Gmail: send_reply", as some AIs name a call.
+        let of_app = title
+            .split_once(": ")
+            .filter(|(app, _)| self.app() == Some(humanize(app)));
+        let own = of_app.map_or(title, |(_, tool)| tool);
+        let same = |tool: &str| title == tool || humanize(own) == plain_tool(tool);
         if title.is_empty()
             || title.contains("__")
             || known(self.tool_name.as_ref()).is_some_and(same)

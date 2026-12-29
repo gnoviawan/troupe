@@ -2766,7 +2766,7 @@ A group's turn that is a round has `workId`.
 
 A person can write with the crew from Telegram on the phone. The host reads there itself; no server of Troupe is in between. One contact, one messenger and one person for each host.
 
-**Not offered yet.** Every host answers the three requests and the watch scope with `unsupported` until the last part of the feature is in. An older host does the same, so a client shows then that the computer needs an update.
+An older host answers the three requests and the watch scope with `unsupported`. A client shows then that the computer needs an update.
 
 `watch {watch: "crew", scope: "messenger"}` sends `{messenger}` as its state and with every delta. View-only connections may watch it.
 
