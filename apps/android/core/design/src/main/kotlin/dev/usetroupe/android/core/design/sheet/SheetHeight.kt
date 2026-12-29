@@ -21,9 +21,10 @@ sealed interface SheetHeight {
 
 /**
  * A sheet that keeps its height is this tall, so what stands at its top is in reach of a thumb: 72% of
- * the [screen], at most 600dp, and never more than 90% of the [room] over the keyboard.
+ * the [screen], at most 600dp, and never more than 90% of the [room] over the keyboard. On a [screen]
+ * lower than 500dp, a phone on its side or half of one, all of it is in reach, so it takes the 90%.
  */
-fun sheetFrameHeight(room: Dp, screen: Dp): Dp = minOf(screen * 0.72f, 600.dp, room * MAX_HEIGHT)
+fun sheetFrameHeight(room: Dp, screen: Dp): Dp = minOf(if (screen < 500.dp) screen else screen * 0.72f, 600.dp, room * MAX_HEIGHT)
 
 /** All the height there is but for [spare], and no more than it [needs]. */
 internal fun Modifier.fillHeightBut(spare: Dp, needs: Dp): Modifier = layout { measurable, constraints ->

@@ -83,7 +83,7 @@ class ProjectsStillTest {
 
     /** The quick chats are the last row, after the projects of whichever computer it is. */
     private fun show(from: ShellUiState, to: ShellUiState, textScale: Float = 1f, stats: (ShellUiState) -> Boolean = { true }) =
-        composeRule.shiftsBetween(from, to, textScale, except = { it == "Quick chats" || it == "1 chat" }) { state ->
+        composeRule.shiftsBetween(from, to, textScale, except = { it == "Quick chats" || it == "1 chat" }, stays = "Close") { state ->
             Box(Modifier.fillMaxSize()) {
                 ShellOverlays(state, {}, changes = { if (stats(state)) mapOf("p-web" to DiffStat(214, 38)) else emptyMap() })
             }
@@ -105,7 +105,7 @@ class ProjectsStillTest {
     fun theSheetOpensTheSameForAComputerWithTwoProjectsAndForOneWithFourteen() {
         var state by mutableStateOf(studio2)
         composeRule.setContent { TroupeTheme(reducedMotion = true) { Box(Modifier.fillMaxSize()) { ShellOverlays(state, {}) } } }
-        val moved = composeRule.shiftsWhen(except = { it == "Quick chats" || it == "1 chat" || it == "View" || it in listOf("Inbox", "By project", "Focus") }) {
+        val moved = composeRule.shiftsWhen(except = { it == "Quick chats" || it == "1 chat" || it == "View" || it in listOf("Inbox", "By project", "Focus") }, stays = "Close") {
             state = laptop14.copy(sheet = null)
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Show").assertDoesNotExist()
@@ -236,8 +236,8 @@ class ProjectsStillTest {
     @Composable
     private fun Files(state: FilesUiState) = FilesScreen(state = state, scope = studio, onEvent = {}, tabBar = {})
 
-    private fun files(from: FilesUiState, to: FilesUiState, except: (String) -> Boolean = { false }, open: () -> Unit = {}) =
-        composeRule.shiftsBetween(from, to, except = except, open = open) { Files(it) }
+    private fun files(from: FilesUiState, to: FilesUiState, except: (String) -> Boolean = { false }, stays: String? = null, open: () -> Unit = {}) =
+        composeRule.shiftsBetween(from, to, except = except, stays = stays, open = open) { Files(it) }
 
     @Test
     fun theFilesStayWhenTheComputerGoes() = assertEquals(none, files(FilesSamples.changes(), FilesSamples.away()))
@@ -261,13 +261,13 @@ class ProjectsStillTest {
     @Test
     fun theFilesMenuIsWholeBeforeGitAnswers() = assertEquals(
         none,
-        files(FilesSamples.files().copy(changes = ChangesUiState()), FilesSamples.files()) { composeRule.onNodeWithContentDescription("More for files").performClick() },
+        files(FilesSamples.files().copy(changes = ChangesUiState()), FilesSamples.files(), stays = "Close") { composeRule.onNodeWithContentDescription("More for files").performClick() },
     )
 
     private fun branches(from: BranchSheetUi, to: BranchSheetUi): List<String> {
         val files = FilesSamples.changes()
         // A search leaves fewer rows, so the ones it finds come up to the field.
-        return files(files.copy(changes = files.changes.copy(branchSheet = from)), files.copy(changes = files.changes.copy(branchSheet = to)), except = { from.query != to.query && (it == "main" || it.contains("remote branches")) })
+        return files(files.copy(changes = files.changes.copy(branchSheet = from)), files.copy(changes = files.changes.copy(branchSheet = to)), except = { from.query != to.query && (it == "main" || it.contains("remote branches")) }, stays = "Close")
     }
 
     private val branches = FilesSamples.branchSheet().changes.branchSheet!!.copy(local = listOf("main", "feat/settings-layout", "release/0.7") + (1..12).map { "fix/$it" })
@@ -292,7 +292,7 @@ class ProjectsStillTest {
     @Test
     fun theLabelsArriveUnderTheirTitle() {
         fun menu(labels: GithubFilterUi) = GithubHomeSamples.pulls().let { it.copy(filters = it.filters!!.copy(labels = labels)) }
-        val moved = composeRule.shiftsBetween(menu(GithubFilterUi("Any", emptyList(), loading = true)), menu(GithubFilterUi("Any", List(30) { GithubPick("l$it", "label $it", selected = false) }))) {
+        val moved = composeRule.shiftsBetween(menu(GithubFilterUi("Any", emptyList(), loading = true)), menu(GithubFilterUi("Any", List(30) { GithubPick("l$it", "label $it", selected = false) })), stays = "Close") {
             GithubHomeScreen(it, studio, onEvent = {}, tabBar = {}, menuOn = GithubFilterKind.Label)
         }
         assertEquals(none, moved)

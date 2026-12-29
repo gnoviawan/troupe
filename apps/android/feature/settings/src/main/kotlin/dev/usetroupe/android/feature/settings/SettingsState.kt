@@ -71,11 +71,16 @@ enum class SettingsLink(
 /**
  * What stands at the end of a [SettingsLink]'s row.
  *
- * @param value null while it is not known: an empty place, never a guess
+ * @param value null while it is not known, an empty place and never a guess, or when there is nothing to say
  * @param needsYou the value asks for something, in amber
+ * @param known whether the computer has said it; without a [value] that is [Nothing]
  */
 @Immutable
-data class SettingsRow(val value: String? = null, val needsYou: Boolean = false)
+data class SettingsRow(val value: String? = null, val needsYou: Boolean = false, val known: Boolean = value != null) {
+    companion object {
+        val Nothing = SettingsRow(known = true)
+    }
+}
 
 /**
  * Report a bug (`components/bug-report/ReportBugDialog.tsx`): the title and description, then the

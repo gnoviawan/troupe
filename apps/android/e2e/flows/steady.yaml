@@ -11,6 +11,16 @@ onFlowComplete:
       file: scripts/control.js
       env:
         PATH_AND_QUERY: /device?animations=0
+  # Also when a step fails: a chat that waits for ever stays under "Needs you" of every flow after this one.
+  - runScript:
+      file: scripts/chats.js
+      env:
+        ACTION: find
+        MATCH: V60 waits
+  - runScript:
+      file: scripts/chats.js
+      env:
+        ACTION: archive
 ---
 - runFlow: common/workspace.yaml
 - runFlow:
@@ -86,6 +96,10 @@ onFlowComplete:
 - takeScreenshot: steady-branches-none
 - hideKeyboard
 - back
+- extendedWaitUntil:
+    notVisible: "Find a branch"
+    timeout: 10000
+- tapOn: "Chats.*"
 - runFlow: common/home.yaml
 
 # A search in the Add sheet.

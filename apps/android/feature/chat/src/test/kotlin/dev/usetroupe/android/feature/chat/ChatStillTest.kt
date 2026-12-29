@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -15,6 +17,7 @@ import dev.usetroupe.android.core.design.shiftsBetween
 import dev.usetroupe.android.core.design.shiftsWhen
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AddToChatSheet
+import dev.usetroupe.android.feature.chat.composer.AssistFailure
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerScreen
@@ -61,7 +64,7 @@ class ChatStillTest {
 
     private data class Add(val assist: ComposerAssist, val photos: RecentPhotos, val attached: Set<String> = emptySet())
 
-    private fun add(from: Add, to: Add) = composeRule.shiftsBetween(from, to) {
+    private fun add(from: Add, to: Add, except: (String) -> Boolean = { false }) = composeRule.shiftsBetween(from, to, except = except, stays = "Close") {
         Box(Modifier.fillMaxSize()) {
             AddToChatSheet(
                 visible = true,
@@ -76,7 +79,7 @@ class ChatStillTest {
         }
     }
 
-    private fun page(from: ComposerAssist, to: ComposerAssist) = add(Add(from, photos), Add(to, photos))
+    private fun page(from: ComposerAssist, to: ComposerAssist, except: (String) -> Boolean = { false }) = add(Add(from, photos), Add(to, photos), except)
 
     private val whole = Add(ConnectorFakes.add, photos)
 
@@ -86,15 +89,38 @@ class ChatStillTest {
     @Test
     fun theSkillsArriveInTheAddSheet() = assertEquals(none, add(whole.copy(assist = whole.assist.copy(skills = emptyList(), commands = emptyList())), whole))
 
+    /** The chats that match come up at once; the files wait for the computer. */
     @Test
-    fun aSearchForAFileKeepsItsField() = assertEquals(none, page(MenuFakes.page(AddPage.Mention), MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Loading("login"))))
+    fun aSearchForAFileKeepsItsFieldAndSaysThatItRuns() {
+        val typed = MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Loading("login"))
+        assertEquals(none, page(MenuFakes.page(AddPage.Mention), typed, except = { it.startsWith("mention-chat") || it in listOf("Chats", "Fix the flaky login test", "troupe-web") }))
+        composeRule.onNodeWithContentDescription("Searching").assertIsDisplayed()
+        composeRule.onNodeWithText("Fix the flaky login test").assertIsDisplayed()
+        listOf("Rate limit the upload route", "settings.tsx").forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
+    }
+
+    @Test
+    fun aChangedFileStaysWhileItsNameIsTyped() {
+        val typed = MenuFakes.page(AddPage.Mention, "sett").copy(files = FileSearch.Loading("sett"))
+        assertEquals(none, page(MenuFakes.page(AddPage.Mention), typed, except = { it !in listOf("Changed", "settings.tsx", "Close") }))
+        composeRule.onNodeWithText("theme.css").assertDoesNotExist()
+    }
 
     @Test
     fun theFilesFoundStayWhileTheNextLetterIsSearched() {
         val found = MenuFakes.addMentionFound
-        assertEquals(none, page(found, found.copy(files = FileSearch.Loading("login-f"), local = found.local.copy(sheetQuery = "login-f"))))
+        assertEquals(none, page(found, found.copy(files = FileSearch.Loading("logi"), local = found.local.copy(sheetQuery = "logi"))))
         composeRule.onNodeWithText("login-form.tsx").assertIsDisplayed()
         composeRule.onNodeWithText("Fix the flaky login test").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Searching").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSearchThatIsTriedAgainSaysSoAndMovesNothing() {
+        val failed = MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Failed("login", AssistFailure.Failed))
+        assertEquals(none, page(failed, failed.copy(files = FileSearch.Loading("login"))))
+        composeRule.onNodeWithContentDescription("Searching").assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").assertIsNotEnabled()
     }
 
     @Test
@@ -123,7 +149,12 @@ class ChatStillTest {
 
     private val start = PickerFakes.newChat.copy(
         computerName = "Studio",
-        projects = listOf(LauncherProject("p1", "troupe-web", branch = "main"), LauncherProject("p2", "billing-api", branch = "feat/invoices"), LauncherProject("p3", "notes")),
+        // "notes" is a folder without Git.
+        projects = listOf(
+            LauncherProject("p1", "troupe-web", branch = "main", hasFolder = true),
+            LauncherProject("p2", "billing-api", branch = "feat/invoices", hasFolder = true),
+            LauncherProject("p3", "notes", hasFolder = true),
+        ),
         workspace = LauncherWorkspace(
             branch = "main",
             bases = listOf("main", "dev", "feat/login"),
@@ -132,16 +163,17 @@ class ChatStillTest {
         ),
     )
 
-    private fun home(from: LauncherUiState, to: LauncherUiState, textScale: Float = 1f) = composeRule.shiftsBetween(from, to, textScale) { HomePage(it) }
+    private fun home(from: LauncherUiState, to: LauncherUiState, textScale: Float = 1f) =
+        composeRule.shiftsBetween(from, to, textScale, stays = "Close".takeIf { to.sheet != null }) { HomePage(it) }
 
     @Test
     fun theBranchesOfTheProjectsArriveInTheirRows() = start.copy(sheet = LauncherSheet.Projects).let { open ->
-        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null, branchComing = it.branch != null) }), open))
+        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null) }), open))
     }
 
     @Test
     fun theBranchesOfTheProjectsArriveInTheirRowsInLargeText() = start.copy(sheet = LauncherSheet.Projects).let { open ->
-        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null, branchComing = it.branch != null) }), open, textScale = 2f))
+        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null) }), open, textScale = 2f))
     }
 
     @Test
@@ -165,7 +197,7 @@ class ChatStillTest {
     @Test
     fun anotherTabOfTheWorkSheetLeavesTheTabsUnderTheFinger() {
         composeRule.setContent { TroupeTheme(reducedMotion = true) { ChatWorkScreen(WorkFakes.chatWorking.state, onEvent = {}, initialSheet = WorkTab.Changes) {} } }
-        assertEquals(none, composeRule.shiftsWhen { composeRule.onNode(hasText("Background", substring = true) and hasClickAction()).performClick() })
-        assertEquals(none, composeRule.shiftsWhen { composeRule.onNode(hasText("Subagents", substring = true) and hasClickAction()).performClick() })
+        assertEquals(none, composeRule.shiftsWhen(stays = "Close") { composeRule.onNode(hasText("Background", substring = true) and hasClickAction()).performClick() })
+        assertEquals(none, composeRule.shiftsWhen(stays = "Close") { composeRule.onNode(hasText("Subagents", substring = true) and hasClickAction()).performClick() })
     }
 }

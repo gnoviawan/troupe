@@ -117,6 +117,9 @@ data class ComposerAssist(
     /** The sheet's files for its search field. */
     val sheetFiles: FileSearch get() = searchFor(local.sheetQuery.trim())
 
+    /** The changed files for its search field, until the answer for all of the project is there. */
+    val sheetChanged: List<FileMention> get() = local.sheetQuery.trim().let { query -> changed.filter { it.path.contains(query, ignoreCase = true) } }
+
     /** The sheet's chats for its search field. */
     val sheetChats: List<ChatMention> get() = chatItems(chats, local.sheetQuery)
 

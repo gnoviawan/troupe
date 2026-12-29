@@ -1,8 +1,16 @@
 package dev.usetroupe.android.feature.settings
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.height
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.shiftsBetween
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.feature.settings.accounts.AccountsList
@@ -27,6 +35,7 @@ import dev.usetroupe.android.feature.settings.skills.SkillsList
 import dev.usetroupe.android.feature.settings.skills.SkillsScreen
 import dev.usetroupe.android.feature.settings.skills.SkillsUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,8 +74,22 @@ class SettingsStillTest {
     @Test
     fun theValuesArriveInTheirRows() = assertEquals(none, root(ready, fromRows = unread))
 
+    /** The agents mostly have nothing to say, so their row waits for nothing. */
     @Test
-    fun theValuesArriveInTheirRowsInLargeText() = assertEquals(none, root(ready, fromRows = unread, textScale = 2f))
+    fun theValuesArriveInTheirRowsInLargeText() = assertEquals(none, root(ready, fromRows = unread + (SettingsLink.Agents to read.getValue(SettingsLink.Agents)), textScale = 2f))
+
+    @Test
+    fun aRowWithNothingToSayKeepsNoEmptyLineInLargeText() {
+        val rows = unread + (SettingsLink.Projects to SettingsRow.Nothing)
+        composeRule.setContent {
+            TroupeTheme(reducedMotion = true) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) { SettingsScreen(ready, rows) {} }
+            }
+        }
+        fun height(row: String) = composeRule.onNode(hasText(row) and hasClickAction()).getUnclippedBoundsInRoot().height.value
+        assertTrue("Skills ${height("Skills")}, Projects ${height("Projects")}", height("Skills") - height("Projects") > 8f)
+        assertEquals("nobody has asked the agents yet", height("Projects"), height("Agents"), 1f)
+    }
 
     @Test
     fun theSwitchForCardsArrivesInItsRow() = assertEquals(none, root(ready.copy(cards = null)))

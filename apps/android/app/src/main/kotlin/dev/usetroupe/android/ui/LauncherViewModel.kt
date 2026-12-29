@@ -821,7 +821,7 @@ class LauncherViewModel(
                 ?.let { places -> places.found?.let { workspaceOf(it, l.place, d.chats, places.canChange) } },
             projects = projects.startable.map { project ->
                 val read = facts.branches?.takeIf { (from) -> from === ws }?.second.orEmpty()
-                LauncherProject(project.id.value, project.name, branch = read[project.path], branchComing = project.path != null && project.path !in read)
+                LauncherProject(project.id.value, project.name, branch = read[project.path], hasFolder = project.path != null)
             },
             projectId = project?.id?.value,
             sheet = l.sheet,

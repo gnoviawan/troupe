@@ -137,7 +137,7 @@ object AccountsMapping {
     val agentsRow: ComputerRowSource = { ws ->
         combine(ws.agentEntries, accountStates(ws)) { entries, accounts ->
             when (val count = agents(entries, accounts).count { it.warns }) {
-                0 -> SettingsRow()
+                0 -> if (entries.isNotEmpty() && accounts.values.all { it == AccountsState.Unsupported || it is AccountsState.Loaded }) SettingsRow.Nothing else SettingsRow()
                 1 -> SettingsRow("1 needs sign-in", needsYou = true)
                 else -> SettingsRow("$count need sign-in", needsYou = true)
             }
@@ -152,8 +152,19 @@ object AccountsMapping {
             val fullest = states.values.filterIsInstance<AccountsState.Loaded>()
                 .mapNotNull { it.value.default?.fullest(now) }
                 .maxByOrNull { it.percentUsed }
-            SettingsRow(fullest?.let { "${it.percentUsed.roundToInt()}% used" }, needsYou = fullest != null && fullest.level != UsageLevel.Normal)
+            when {
+                fullest != null -> SettingsRow("${fullest.percentUsed.roundToInt()}% used", needsYou = fullest.level != UsageLevel.Normal)
+                states.values.all(::usageIsRead) -> SettingsRow.Nothing
+                else -> SettingsRow()
+            }
         }.distinctUntilChanged()
+    }
+
+    /** The accounts come first and their usage after, so a list alone does not say that there is none. */
+    private fun usageIsRead(state: AccountsState): Boolean = when (state) {
+        AccountsState.Unsupported -> true
+        is AccountsState.Loaded -> state.value.default.let { it == null || it.signIn == SignInState.SignedOut || it.usage != AccountUsageStatus.NotChecked }
+        AccountsState.NotLoaded, is AccountsState.Failed -> false
     }
 
     fun accounts(

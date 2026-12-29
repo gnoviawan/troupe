@@ -106,9 +106,11 @@ private fun LinkRows(rows: Map<SettingsLink, SettingsRow>, onThisPhone: Boolean,
     SettingsLink.entries.forEach { link ->
         val row = rows[link]
         if (row != null && link.onThisPhone == onThisPhone) {
+            // Large text puts the value on a line of its own. It is kept until the value is known, but not
+            // for the agents, which mostly have nothing to say.
             val value = row.value?.let { text ->
                 if (row.needsYou) buildAnnotatedString { withStyle(SpanStyle(color = warning)) { append(text) } } else text
-            } ?: " " // Large text puts the value on a line of its own, which is kept until it is known.
+            } ?: " ".takeUnless { row.known || link == SettingsLink.Agents }
             SheetRow(link.title, icon = link.icon, value = value, chevron = true, onClick = { onEvent(SettingsEvent.Open(link)) })
         }
     }

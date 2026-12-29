@@ -10,8 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.SlashItem
@@ -35,7 +33,7 @@ private const val MOST_ROWS = 40
 internal fun AddPageSearch(page: AddPage?, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit) {
     val query = assist.local.sheetQuery
     when (page) {
-        AddPage.Mention -> PageSearch(query, "Search ${if (assist.canMention) assist.projectName ?: "this project" else "chats"}", onAssist)
+        AddPage.Mention -> PageSearch(query, "Search ${if (assist.canMention) assist.projectName ?: "this project" else "chats"}", onAssist, busy = assist.sheetFiles is FileSearch.Loading)
         AddPage.Skills -> if (assist.itemCount > SEARCH_FROM) PageSearch(query, "Search skills and commands", onAssist)
         AddPage.Connectors, AddPage.Tools, null -> Unit
     }
@@ -44,21 +42,24 @@ internal fun AddPageSearch(page: AddPage?, assist: ComposerAssist, onAssist: (As
 /** The files the project changed and the other chats; a search looks in all of its files. */
 @Composable
 internal fun MentionPage(assist: ComposerAssist, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
-    // Each letter is a new search. What the last one found stays, files and chats, until the next has its answer.
-    val found = remember { mutableStateOf(assist) }.apply { if (assist.sheetFiles !is FileSearch.Loading) value = assist }.value
-    val query = found.local.sheetQuery
-    val chats = found.sheetChats
-    when (val files = found.sheetFiles) {
+    val now = assist.sheetFiles
+    val searching = now is FileSearch.Loading
+    // Each letter is a new search. The files the last one found stay until the next has its answer; the
+    // search field says that it is on its way. The phone knows the chats, so they follow every letter.
+    val files = remember { mutableStateOf(now) }.apply { if (!searching) value = now }.value
+    val query = assist.local.sheetQuery
+    val chats = assist.sheetChats
+    when (files) {
         FileSearch.NoProject ->
             if (assist.canPickProject) NoteWithAction("No project folder to search", "Pick a project") { onAssist(AssistEvent.PickProject) }
         FileSearch.Idle -> {
-            FileRows("Changed", found.changed, enabled, onAssist)
-            if (found.changed.isEmpty() && chats.isEmpty()) RowNote("Type a name to find a file.")
+            FileRows("Changed", assist.sheetChanged, enabled, onAssist)
+            if (!searching && assist.changed.isEmpty() && chats.isEmpty()) RowNote("Type a name to find a file.")
         }
-        is FileSearch.Loading -> RowNote("Searching…", Modifier.semantics { contentDescription = "Searching files" })
+        is FileSearch.Loading -> RowNote("Searching…")
         is FileSearch.Failed -> when (files.failure) {
             AssistFailure.HostTooOld -> RowNote("Update Troupe on this computer to search files here")
-            AssistFailure.Failed -> NoteWithAction("Couldn't search files", "Try again") { onAssist(AssistEvent.RetrySearch) }
+            AssistFailure.Failed -> NoteWithAction("Couldn't search files", "Try again", enabled = !searching) { onAssist(AssistEvent.RetrySearch) }
         }
         is FileSearch.Done -> {
             FileRows("Files", files.files, enabled, onAssist)
@@ -155,12 +156,13 @@ internal fun ToolsPage(enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
 }
 
 @Composable
-private fun PageSearch(query: String, placeholder: String, onAssist: (AssistEvent) -> Unit) = SheetSearchField(
+private fun PageSearch(query: String, placeholder: String, onAssist: (AssistEvent) -> Unit, busy: Boolean = false) = SheetSearchField(
     value = query,
     onValueChange = { onAssist(AssistEvent.SheetQuery(it)) },
     placeholder = placeholder,
     label = placeholder,
     modifier = Modifier.padding(start = LocalTextEdge.current, end = LocalTextEdge.current, bottom = 8.dp).testTag("attach-search"),
+    busy = busy,
 )
 
 /** Said when a list is cut, so nobody reads it as the whole one. */
@@ -170,9 +172,9 @@ private fun MoreNote(all: Int) {
 }
 
 @Composable
-private fun NoteWithAction(text: String, action: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun NoteWithAction(text: String, action: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Row(modifier.fillMaxWidth().padding(end = LocalRowEnd.current), verticalAlignment = Alignment.CenterVertically) {
         RowNote(text, Modifier.weight(1f))
-        TroupeButton(action, onClick, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall)
+        TroupeButton(action, onClick, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall, enabled = enabled)
     }
 }
