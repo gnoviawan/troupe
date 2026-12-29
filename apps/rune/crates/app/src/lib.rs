@@ -1569,6 +1569,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.skill_giving_tick();
     state.crew_works_tick();
     changed |= state.crew_phone_tick(now, tx);
+    let (viewer_changed, next_viewer) = state.viewer_tick(now, tx);
+    changed |= viewer_changed;
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
@@ -1649,6 +1651,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_connection,
         next_parked,
         next_shell,
+        next_viewer,
     ];
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);
@@ -2222,6 +2225,14 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-about-memory-kept", crew::memory_kept_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),
+            ("crew-viewer-cannot", crew::viewer_cannot_scene),
+            ("crew-viewer-changed", crew::viewer_changed_scene),
+            ("crew-viewer-coming", crew::viewer_coming_scene),
+            ("crew-viewer-failed", crew::viewer_failed_scene),
+            ("crew-viewer-pdf", crew::viewer_pdf_scene),
+            ("crew-viewer-pdf-light", crew::viewer_pdf_light_scene),
+            ("crew-viewer-text", crew::viewer_text_scene),
+            ("crew-viewer-too-big", crew::viewer_too_big_scene),
             ("crew-group-kept", crew::group_kept_scene),
             ("crew-group-looked", crew::group_looked_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),

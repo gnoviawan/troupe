@@ -346,8 +346,7 @@ fn a_picture_has_its_place_before_it_is_here_and_when_it_never_comes() {
         }
         assert_eq!((rect(&here, "crew-file-shelf")[3], rect(&never, "crew-file-shelf")[3]), (168.0, 168.0), "alone it is larger, and a photo fills its place");
         assert!(!says(&here, "1 picture"), "a picture alone needs no words");
-        assert!(says(&here, "orders-this-week.csv") && says(&here, "Pak Budi,4,Gayo Wine"));
-        assert!(says(&never, files::NOT_READ) && says(&never, ui::chat::picture::NOT_READ));
+        assert!(says(&here, "orders-this-week.csv") && says(&never, ui::chat::picture::NOT_READ));
         assert!(labelled(&never, "label-front.png. This picture can't be read right now. Try again").is_some());
 
         let at = decoded(&mut here, "Open image: label-back.png");
@@ -474,8 +473,10 @@ fn only_a_picture_near_the_screen_is_asked_for() {
 }
 
 #[test]
-fn a_file_opens_under_its_message_and_closes() {
-    let mut s = open();
+fn in_code_a_file_opens_under_its_message_and_closes() {
+    let mut s = State::default();
+    crew::code_scenes::group_tab(&mut s, crew::group_empty_scene);
+    s.session.host = Some(crate::host::Host::quiet());
     let file = json!({"id": "f1", "name": "orders.csv", "mimeType": "text/csv", "size": 3});
     let entry = json!({"kind": "message", "id": "m1", "seq": 1, "rev": 1, "at": 1, "text": "Hi", "mentions": [], "files": [file]});
     s.crew_room_watched("group:shop-team", &page(&json!([entry]), true), false);

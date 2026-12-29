@@ -243,6 +243,15 @@ impl ChatImages {
         self.bytes.borrow_mut().remove(key);
     }
 
+    /// Somebody opens the file of `key`, which may have changed since it was read: it is asked for
+    /// when it is drawn next.
+    pub fn read_anew(&self, key: &str) {
+        if !self.is_reading(key) {
+            self.seen.borrow_mut().remove(key);
+            self.bytes.borrow_mut().remove(key);
+        }
+    }
+
     /// Whether a read or fetch of `key` is on its way.
     pub fn is_reading(&self, key: &str) -> bool {
         self.reading.borrow().contains(key)

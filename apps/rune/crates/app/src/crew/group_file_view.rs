@@ -125,12 +125,10 @@ fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>) -> El {
         .child(text(file.name.clone()).font(p.small(500.0)).color(c.foreground).single_line().truncate())
         .child(text(size.clone()).font(p.small(400.0)).color(c.muted_foreground).single_line());
     let (group, id) = (p.group.id.clone(), file.id.clone());
-    row()
-        .key(format!("crew-file-{}", file.id))
-        .role("button")
-        .label(format!("{}, {size}", file.name))
-        .help(file.name.clone())
-        .expanded(matches!(opened, Some(Opened::Here(_))))
+    let chip = row().key(format!("crew-file-{}", file.id)).role("button").label(format!("{}, {size}", file.name)).help(file.name.clone());
+    // In Crew it opens over the conversation (`viewer`), so there is nothing under it to open.
+    let chip = if p.s.in_crew() { chip } else { chip.expanded(matches!(opened, Some(Opened::Here(_)))) };
+    chip
         .focusable(true)
         .focus_ring(2.0, 2.0, c.focus_ring)
         .max_w(260.0)

@@ -129,6 +129,7 @@ pub enum Trouble {
 
 /// Said under what is cut.
 pub const REST: &str = "This is the beginning. Save a copy to see all of it.";
+pub const EMPTY: &str = "This file is empty.";
 pub const CHANGED: &str = "This file has changed since you opened it.";
 pub const SHOW_NEW: &str = "Show the new one";
 pub const GONE_SINCE: &str = "This file is not there any more. You see it as it was.";
@@ -165,15 +166,15 @@ impl Trouble {
     /// What to say. `of` is the teammate in whose folder it is, where that is known.
     #[must_use]
     pub fn words(self, of: Option<&str>) -> String {
-        let place = of.map_or_else(|| "on your computer".to_owned(), |name| format!("in {name}'s folder on your computer"));
+        let place = of.map(|name| format!(" It is in {name}'s folder on your computer.")).unwrap_or_default();
         match self {
             Self::Missing => match of {
                 Some(name) => format!("This file is not in {name}'s folder."),
                 None => "This file is not there.".to_owned(),
             },
             Self::Folder => "This is a folder, not a file.".to_owned(),
-            Self::TooBig => format!("This file is too big to bring here. It is {place}."),
-            Self::Kind => format!("Troupe can't show this kind of file. It is {place}."),
+            Self::TooBig => format!("This file is too big to bring here.{place}"),
+            Self::Kind => format!("Troupe can't show this kind of file.{place}"),
             Self::Program => "This is a program. Troupe doesn't open it.".to_owned(),
             Self::NotPdf => "It is called PDF, but it is something else.".to_owned(),
             Self::Password => "This PDF asks for a password. Troupe can't show it.".to_owned(),

@@ -207,6 +207,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         download: Rc::new(State::download_chat_image),
     };
     lightbox::view(t, viewer, picture, phone, actions, layer);
+    crate::crew::viewer_picture_coming(s, t, phone, layer);
 }
 
 /// The whole-UI zoom shortcut `key` is bound to, which zooms the picture while the viewer is

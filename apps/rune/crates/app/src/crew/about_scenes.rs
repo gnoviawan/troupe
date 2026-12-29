@@ -10,7 +10,7 @@ use super::routine_scenes::{routine, run, show, today};
 use super::routines::RunsOf;
 use crate::State;
 
-const HOME: &str = "/data/crew/mia";
+pub(super) const HOME: &str = "/data/crew/mia";
 const DAY: f64 = 86_400_000.0;
 const MINUTE: i64 = 60_000;
 

@@ -258,6 +258,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::theme_picker::build(s, t, phone, layer);
     crate::host_switcher_view::build(s, t, phone, layer);
     crate::palette::build(s, t, phone, window, layer);
+    // Under the full-window table and the link confirm, which a Markdown file asks for.
+    crate::crew::viewer_layer(s, t, phone, window, layer);
     crate::chat_view::layer(s, t, phone, layer);
     crate::chat_select::selection_layer(s, t, cx, phone, layer);
     crate::composer_attach::layer(s, t, window, layer);
