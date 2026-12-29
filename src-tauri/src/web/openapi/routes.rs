@@ -56,7 +56,8 @@ use crate::web::troupe_mcp::api::ForgetBody;
 use crate::web::troupe_mcp::control::{McpStatus, SettingsChange};
 use crate::web::fs_api::{
     CopyRequest, DeleteRequest, DirectoryEntryDto, FileContentDto, FileInfoDto, GitInitRequest,
-    GroupFileQuery, MkdirRequest, PathQuery, RawQuery, RenameRequest, WriteRequest,
+    GroupFileQuery, MkdirRequest, PathQuery, RawQuery, RenameRequest, RequestFileQuery,
+    WriteRequest,
 };
 use crate::web::git_api::{
     GitBranchNameRequest, GitCheckoutBranchRequest, GitCommitRequest, GitCreateBranchRequest,
@@ -288,6 +289,10 @@ pub static ROUTES: &[ApiRoute] = &[
         .query::<GroupFileQuery>()
         .reply(Reply::ByteWindows(GROUP_FILE))
         .describe("Only a file that a message of the group has. A picture is served as one, anything else as `application/octet-stream` to be saved."),
+    ApiRoute::get("/fs/request-file", Tag::Fs, "Read a picture or PDF that a waiting Crew request would send")
+        .query::<RequestFileQuery>()
+        .reply(Reply::ByteWindows(MEDIA))
+        .describe("Only while the request waits. The bytes are the host's own copy, which it compares with the file when the request is allowed."),
     ApiRoute::get("/fs/info", Tag::Fs, "File metadata")
         .query::<PathQuery>()
         .ipc::<FileInfoDto>(),

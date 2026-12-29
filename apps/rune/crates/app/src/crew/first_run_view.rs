@@ -493,12 +493,15 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, told: boo
         (name, job) => format!("{name} · {job}"),
     };
     let editable = p.person.is_none() && p.to_hire() && !running;
+    // A small phone breaks "Nina · Chief of staff" rather than cutting it.
+    let title = named(t, who.clone(), phone);
+    let title = if phone { title.wrap_anywhere().max_lines(2) } else { title.single_line().truncate() };
     match p.person {
         Some(Person { line, .. }) => {
-            words = words.child(named(t, who.clone(), phone).single_line().truncate()).child(note(t, *line, phone).w_full());
+            words = words.child(title.w_full()).child(note(t, *line, phone).w_full());
         }
         None if editable => words = words.child(new_person(p, t, at, phone)),
-        None => words = words.child(named(t, who.clone(), phone).single_line().truncate()),
+        None => words = words.child(title.w_full()),
     }
     let mut end = row().key("end").gap(12.0).items_center();
     end = match &p.hire {

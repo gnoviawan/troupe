@@ -92,7 +92,7 @@ async fn of_a_stranger_there_is_no_answer_and_no_row() {
     telegram.writes("/crew");
     host.has_read(&telegram).await;
     assert!(matches!(came(&host)[..], [What::Command(..)]));
-    assert_eq!(telegram.calls_of("sendMessage").len(), 0);
+    assert!(host.says().is_empty());
 }
 
 /// The stand-in forgets what is confirmed, as Telegram does.

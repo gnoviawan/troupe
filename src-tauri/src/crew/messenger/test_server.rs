@@ -64,6 +64,8 @@ pub(crate) struct Call {
     pub method: String,
     /// The fields. Of a form with a file in it the whole body, as text.
     pub fields: Value,
+    /// The number of the message that came of it.
+    pub message: Option<i64>,
 }
 
 struct StoredFile {
@@ -229,6 +231,12 @@ impl StandIn {
         self.inner.lock().calls.clone()
     }
 
+    /// [`Self::calls`] for somebody who outlives a restart of the host.
+    pub(super) fn all_calls(&self) -> impl Fn() -> Vec<Call> + Send + Sync + 'static {
+        let inner = Arc::clone(&self.inner);
+        move || inner.lock().calls.clone()
+    }
+
     /// The fields of every call of `method`.
     pub(crate) fn calls_of(&self, method: &str) -> Vec<Value> {
         let calls = self.calls().into_iter();
@@ -364,11 +372,17 @@ async fn method(
 async fn do_method(inner: &Shared, method: &str, body: &[u8]) -> Response {
     let fields = serde_json::from_slice(body)
         .unwrap_or_else(|_| json!(String::from_utf8_lossy(body).into_owned()));
-    let call = Call {
-        method: method.to_string(),
-        fields: fields.clone(),
+    let sends = matches!(method, "sendMessage" | "sendRichMessage" | "sendDocument");
+    let message = {
+        let mut inner = inner.lock();
+        let message = sends.then(|| inner.new_message());
+        inner.calls.push(Call {
+            method: method.to_string(),
+            fields: fields.clone(),
+            message,
+        });
+        message
     };
-    inner.lock().calls.push(call);
     match method {
         "getMe" => {
             let key = inner.lock().key.clone();
@@ -382,7 +396,7 @@ async fn do_method(inner: &Shared, method: &str, body: &[u8]) -> Response {
         }
         "getUpdates" => updates(inner, &fields).await,
         "sendMessage" | "sendRichMessage" | "sendDocument" => {
-            taken(json!({ "message_id": inner.lock().new_message(), "date": 1_800_000_000 }))
+            taken(json!({ "message_id": message, "date": 1_800_000_000 }))
         }
         "editMessageText" => taken(json!({ "message_id": fields["message_id"] })),
         "getFile" => {

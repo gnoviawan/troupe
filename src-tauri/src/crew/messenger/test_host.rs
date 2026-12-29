@@ -14,12 +14,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
+use serde_json::Value;
 use troupe_protocol::ws::{CrewMessengerCode, CrewMessengerState};
 
 use super::link::{Host, Messenger};
-use super::store::{MessengerStore, Parcel};
-use super::test_server::{StandIn, KEY};
-use super::{Does, Kind, Out, Words};
+use super::store::MessengerStore;
+use super::test_server::{Call, StandIn, KEY};
+use super::{words, Kind};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::host_policy::RemotePolicy;
 use crate::web::WsRelaySink;
@@ -59,11 +60,120 @@ impl ProjectSecretStore for Chain {
     }
 }
 
+/// A message on Dina's phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Shown {
+    /// Its number there.
+    pub id: i64,
+    /// What stands over it in bold.
+    pub who: Option<String>,
+    /// Its words, or the name of the file.
+    pub text: String,
+    /// What stands on each button, and what a press on it says.
+    pub buttons: Vec<(String, String)>,
+    /// The number of the message it answers.
+    pub answers: Option<i64>,
+    pub silent: bool,
+    /// It took the place of an earlier one.
+    pub is_changed: bool,
+    /// What is in it, for a file.
+    pub file: Option<String>,
+}
+
+impl Shown {
+    fn of(call: &Call) -> Option<Self> {
+        let fields = &call.fields;
+        let number = |field: &Value| field.as_i64();
+        let is_changed = match call.method.as_str() {
+            "editMessageText" => true,
+            "sendMessage" | "sendRichMessage" => false,
+            "sendDocument" => return Some(Self::file(call)),
+            _ => return None,
+        };
+        let (who, text) = match fields.get("rich_message") {
+            Some(rich) => in_blocks(rich),
+            None => in_text(fields),
+        };
+        let lines = fields["reply_markup"]["inline_keyboard"].as_array();
+        let buttons = lines.into_iter().flatten();
+        let buttons = buttons.filter_map(Value::as_array).flatten();
+        let words = |button: &Value, field: &str| button[field].as_str().map(str::to_string);
+        Some(Self {
+            id: call.message.or_else(|| number(&fields["message_id"]))?,
+            who,
+            text,
+            buttons: buttons
+                .filter_map(|button| {
+                    let does = words(button, "callback_data").or_else(|| words(button, "url"));
+                    words(button, "text").zip(does)
+                })
+                .collect(),
+            answers: number(&fields["reply_parameters"]["message_id"]),
+            silent: fields["disable_notification"] == true,
+            is_changed,
+            file: None,
+        })
+    }
+
+    fn file(call: &Call) -> Self {
+        let body = call.fields.as_str().unwrap();
+        let between = |from: &str, to: &str| {
+            let (_, rest) = body.split_once(from).unwrap();
+            rest.split_once(to).unwrap().0.to_string()
+        };
+        Self {
+            id: call.message.unwrap(),
+            who: None,
+            text: between("filename=\"", "\""),
+            buttons: Vec::new(),
+            answers: None,
+            silent: between("name=\"disable_notification\"\r\n\r\n", "\r\n") == "true",
+            is_changed: false,
+            file: Some(between("octet-stream\r\n\r\n", "\r\n--")),
+        }
+    }
+
+    fn has_stop(&self) -> bool {
+        self.buttons.iter().any(|(on_it, _)| on_it == words::STOP)
+    }
+}
+
+/// The name over a plain message, and its words.
+fn in_text(fields: &Value) -> (Option<String>, String) {
+    let text = fields["text"].as_str().unwrap();
+    if fields["entities"][0]["type"] != "bold" {
+        return (None, text.to_string());
+    }
+    let (who, text) = text.split_once('\n').unwrap();
+    (Some(who.to_string()), text.to_string())
+}
+
+/// The same of one that is made of blocks, with a line for each row.
+fn in_blocks(rich: &Value) -> (Option<String>, String) {
+    let row = |cells: &Value| {
+        let cells = cells.as_array().unwrap().iter();
+        let cells: Vec<&str> = cells.map(|cell| cell["text"].as_str().unwrap()).collect();
+        cells.join(" | ")
+    };
+    let block = |block: &Value| match block["cells"].as_array() {
+        Some(rows) => rows.iter().map(row).collect::<Vec<_>>().join("\n"),
+        None => block["text"].as_str().unwrap().to_string(),
+    };
+    let blocks = rich["blocks"].as_array().unwrap();
+    let who = blocks[0]["text"]["text"].as_str().map(str::to_string);
+    let rest = &blocks[usize::from(who.is_some())..];
+    let text: Vec<String> = rest.iter().map(block).collect();
+    (who, text.join("\n\n"))
+}
+
 pub(crate) struct TestHost {
     pub messenger: Arc<Messenger>,
     pub relay: Arc<WsRelaySink>,
     pub keychain: Arc<Chain>,
     pub dir: tempfile::TempDir,
+    calls: Arc<dyn Fn() -> Vec<Call> + Send + Sync>,
+    /// So many of the calls were looked at.
+    seen: Mutex<usize>,
 }
 
 impl TestHost {
@@ -97,15 +207,18 @@ impl TestHost {
             relay,
             keychain,
             dir,
+            calls: Arc::new(telegram.all_calls()),
+            seen: Mutex::default(),
         }
     }
 
-    /// The contact with [`KEY`] is connected, and Dina said hello.
+    /// The contact with [`KEY`] is connected, Dina said hello, and was greeted.
     pub(crate) async fn with_dina(telegram: &StandIn) -> Self {
         let host = Self::new(telegram);
         let code = host.connects(KEY).await;
         telegram.writes(&format!("/start {}", code.typed));
         host.becomes(CrewMessengerState::On).await;
+        host.hears().await;
         host
     }
 
@@ -118,50 +231,95 @@ impl TestHost {
     /// The same computer, started again under `policy`. What is read is read
     /// from now on.
     pub(crate) async fn starts_again(self, telegram: &StandIn, policy: RemotePolicy) -> Self {
+        self.was_off_for(0, telegram, policy).await
+    }
+
+    /// [`Self::starts_again`] after `ms`. Only the messenger knows of that time.
+    pub(crate) async fn was_off_for(
+        self,
+        ms: i64,
+        telegram: &StandIn,
+        policy: RemotePolicy,
+    ) -> Self {
         self.messenger.stop().await;
+        self.change("UPDATE link SET heard_at = heard_at - ?1", ms);
         let again = Self::made_of(telegram, policy, self.keychain, self.dir);
+        *again.seen.lock() = *self.seen.lock();
         again.messenger.go_on();
         again
+    }
+
+    fn change(&self, how: &str, ms: i64) {
+        let file = self.dir.path().join(super::store::DB_FILE_NAME);
+        let db = rusqlite::Connection::open(file).unwrap();
+        db.execute(how, [ms]).unwrap();
     }
 
     pub(crate) fn store(&self) -> &MessengerStore {
         self.messenger.store().unwrap()
     }
 
-    /// What waits to go out, the oldest first. It counts as sent from then on.
-    pub(crate) fn sends(&self) -> Vec<Out> {
-        let store = self.store();
-        let mut all = Vec::new();
-        while let Some(next) = store.next_out().unwrap() {
-            store.sent(&next.id, None, 0).unwrap();
-            match next.parcel {
-                Parcel::Message(out) | Parcel::Change(_, out) => all.push(out),
-                Parcel::File { .. } => {}
-            }
-        }
-        all
+    /// What came to Dina's phone since the last look, in order. Without the line
+    /// that somebody still works and what it becomes: that is there or not as
+    /// fast as this computer is. See [`Self::line`].
+    fn shows(&self) -> Vec<Shown> {
+        let calls = (self.calls)();
+        let before = std::mem::replace(&mut *self.seen.lock(), calls.len());
+        without_lines(&calls, before)
     }
 
-    /// The words of [`Self::sends`].
+    /// The words of [`Self::shows`], with the name before those of a teammate.
     pub(crate) fn says(&self) -> Vec<String> {
-        let words = self.sends().into_iter().map(|out| match out.words {
-            Words::Exact(words) | Words::Markdown(words) => words.to_string(),
+        let words = self.shows().into_iter().map(|one| match one.who {
+            Some(who) => format!("{who}: {}", one.text),
+            None => one.text,
         });
         words.collect()
     }
 
+    /// Whether something came that nobody looked at, and all went out.
+    fn has_news(&self) -> bool {
+        let new = without_lines(&(self.calls)(), *self.seen.lock());
+        !new.is_empty() && self.store().next_out().unwrap().is_none()
+    }
+
     /// Waits until the crew says something, and answers all of it.
     pub(crate) async fn hears(&self) -> Vec<String> {
-        until(|| self.store().next_out().unwrap().is_some()).await;
+        until(|| self.has_news()).await;
         self.says()
+    }
+
+    /// [`Self::hears`] with all there is to see.
+    pub(crate) async fn sees(&self) -> Vec<Shown> {
+        until(|| self.has_news()).await;
+        self.shows()
+    }
+
+    /// The newest line with a button to stop somebody.
+    pub(crate) async fn line(&self) -> Shown {
+        let newest = || {
+            let calls = (self.calls)();
+            let mut shown = calls.iter().rev().filter_map(Shown::of);
+            shown.find(Shown::has_stop)
+        };
+        until(|| newest().is_some()).await;
+        newest().unwrap()
+    }
+
+    /// Waits until the message `id` was changed, and answers what it says now.
+    pub(crate) async fn turns_into(&self, id: i64) -> Shown {
+        let changed = || {
+            let calls = (self.calls)();
+            let mut shown = calls.iter().rev().filter_map(Shown::of);
+            shown.find(|one| one.is_changed && one.id == id)
+        };
+        until(|| changed().is_some()).await;
+        changed().unwrap()
     }
 
     /// As if everything that came in had come `ms` earlier.
     pub(crate) fn has_waited(&self, ms: i64) {
-        let file = self.dir.path().join(super::store::DB_FILE_NAME);
-        let db = rusqlite::Connection::open(file).unwrap();
-        let older = "UPDATE inbox SET kept_at = kept_at - ?1";
-        db.execute(older, [ms]).unwrap();
+        self.change("UPDATE inbox SET kept_at = kept_at - ?1", ms);
     }
 
     pub(crate) fn state(&self) -> CrewMessengerState {
@@ -178,12 +336,12 @@ impl TestHost {
     }
 }
 
-/// The buttons of `out`, as what stands on them and what a press on them says.
-pub(crate) fn buttons(out: &Out) -> Vec<(String, String)> {
-    let buttons = out.buttons.iter().map(|button| match &button.does {
-        Does::Press(does) | Does::Open(does) => (button.words.clone(), does.to_string()),
-    });
-    buttons.collect()
+/// What came of the calls behind the first `before`, see [`TestHost::shows`].
+fn without_lines(calls: &[Call], before: usize) -> Vec<Shown> {
+    let all = calls.iter().filter_map(Shown::of);
+    let lines: Vec<i64> = all.filter(Shown::has_stop).map(|one| one.id).collect();
+    let new = calls[before..].iter().filter_map(Shown::of);
+    new.filter(|one| !lines.contains(&one.id)).collect()
 }
 
 /// Waits a few seconds for `is_so`, and fails when it does not come.

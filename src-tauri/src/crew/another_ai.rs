@@ -279,7 +279,7 @@ impl CrewStore {
 
     /// The personal chats the member of `chat` had before that one, the newest
     /// first. None when `chat` is not its personal chat now.
-    fn chats_before(&self, chat: &str) -> Vec<String> {
+    pub(super) fn chats_before(&self, chat: &str) -> Vec<String> {
         let state = self.state.lock();
         let is_its = |member: &&CrewMember| member.chat_id.as_deref() == Some(chat);
         let Some(member) = state.members.iter().find(is_its) else {

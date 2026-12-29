@@ -656,6 +656,7 @@ impl ThreadControl {
                 Err(RespondError::InvalidOption) => {
                     Err(ThreadControlError::ApprovalOption(option_id))
                 }
+                Err(RespondError::Unseen(_)) => Err(ThreadControlError::AnswerInTroupe(request_id)),
                 Err(error) => {
                     log::info!("[thread-control] a permission answer was refused ({error:?})");
                     Err(ThreadControlError::UnknownApproval(request_id))

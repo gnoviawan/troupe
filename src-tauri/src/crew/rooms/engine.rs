@@ -29,8 +29,10 @@ mod deliver;
 mod elsewhere;
 pub(crate) use elsewhere::{news_for, news_of_cut_off, News};
 mod files;
+mod for_phone;
+pub(crate) use for_phone::{InGroup, Limit, PhoneEnd, Said, WhyNot};
 mod from_phone;
-pub(crate) use from_phone::{Own, ToGroup, HOST_STOPPED};
+pub(crate) use from_phone::{Own, ToGroup};
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
@@ -242,7 +244,7 @@ impl RoomsEngine {
         &self.store
     }
 
-    pub(super) fn crew(&self) -> &CrewStore {
+    pub(super) fn crew(&self) -> &Arc<CrewStore> {
         &self.crew
     }
 
@@ -492,6 +494,7 @@ impl RoomsEngine {
         let is_clean = self.clean_up();
         self.save_again();
         self.end_late();
+        self.tell_phone();
         let crew = self.crew.state();
         let followed = self.follow_up(&crew);
         let job_is_due = self.follow_jobs(&crew);
