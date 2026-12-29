@@ -158,7 +158,7 @@ const has = (result: JsonValue, sign: string): boolean => {
 const names = (parts: Part[]): string => parts.map((part) => part.text).join(', ')
 
 /** The call that says how far `job` is, with its first `done` parts done. */
-function report(job: Job, done: number, next: string, why?: string): CrewTurn['args'] {
+function report(job: Job, done: number, next: string): CrewTurn['args'] {
   return {
     goal: job.goal,
     total: job.parts.length,
@@ -167,8 +167,7 @@ function report(job: Job, done: number, next: string, why?: string): CrewTurn['a
       done: n < done,
       ...(n < done ? { proof: part.file ?? part.word ?? '' } : {})
     })),
-    next,
-    ...(why ? { why } : {})
+    next
   }
 }
 
@@ -217,7 +216,7 @@ function round(job: Job, done: number, block: string): CrewTurn {
   if (job.stuck) {
     return {
       tool: 'crew_until_done',
-      args: report(job, done, 'go_on', job.stuck),
+      args: report(job, done, 'go_on'),
       seconds: job.seconds,
       files: [],
       say: (result) => (has(result, 'rounds') ? `Nothing new. ${job.stuck}` : failed(result))

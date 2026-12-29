@@ -52,8 +52,9 @@ function area(el) {
 
 // The accessibility tree reports transcript text with invisible bidi isolates
 // (U+2066..U+2069) around runs such as `chunk-1` or `[DONE`, so matching
-// strips format characters and compares what a person reads.
-export const visible = (value) => (value ?? '').replace(/\p{Cf}/gu, '')
+// strips format characters and compares what a person reads. A space that keeps
+// a number beside its unit is a space too.
+export const visible = (value) => (value ?? '').replace(/\p{Cf}/gu, '').replaceAll('\u{a0}', ' ')
 
 export function findElement(elements, match) {
   const candidates = elements.filter((el) => {
@@ -129,6 +130,38 @@ export async function pollInside(description, match, outer, timeoutMs) {
       if (found) return found
     }
     if (Date.now() >= deadline) throw new Error(`timed out waiting for ${description}`)
+    await sleep(150)
+  }
+}
+
+/** What can be read of `elements`, in the order of the screen and not longer than an error can be. */
+function readable(elements) {
+  const words = elements.map((el) => visible(el.text).trim()).filter(Boolean)
+  const all = words.join(' | ')
+  return all.length > 900 ? `${all.slice(0, 900)}…` : all || 'nothing'
+}
+
+/**
+ * Waits until what `outer` finds has something that one of `matches` finds, and answers that. An
+ * error says what stood there instead. Unlike `pollInside` it goes by what belongs to `outer`, so
+ * also by what is scrolled out of view.
+ */
+export async function pollWithin(description, outer, matches, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const elements = await tree()
+    const around = findElement(elements, outer)
+    const inside = around ? elements.filter((el) => el.path.startsWith(`${around.path}/`)) : []
+    for (const match of [matches].flat()) {
+      const found = findElement(inside, match)
+      if (found) return found
+    }
+    if (Date.now() >= deadline) {
+      const where = around ? 'there stands' : 'its place is not on screen, but'
+      throw new Error(
+        `timed out waiting for ${description}; ${where}: ${readable(around ? inside : elements)}`
+      )
+    }
     await sleep(150)
   }
 }
