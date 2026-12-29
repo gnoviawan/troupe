@@ -1,50 +1,109 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.AgentCatalog
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.askingMode
+import dev.usetroupe.android.core.data.domain.effortNames
+import dev.usetroupe.android.core.data.domain.modeState
+import dev.usetroupe.android.core.data.domain.modelSettings
+import dev.usetroupe.android.core.data.domain.settingsOf
+import dev.usetroupe.android.core.data.domain.switchValues
 import dev.usetroupe.android.core.data.session.LaunchPicks
+import dev.usetroupe.android.core.data.session.ModelUse
+import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
+import dev.usetroupe.android.feature.chat.composer.ModelSettings
+import dev.usetroupe.android.feature.chat.composer.drawnModelNames
 import dev.usetroupe.android.feature.chat.composer.isRiskyMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonPrimitive
 
 /** These say something of the model or the effort. */
 internal val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() || thoughtLevelOption != null
 
 /**
- * What a new chat is offered: the models and efforts of the agent's last chat ([ran]), and what
- * the phone has in the agent's [catalog] for the rest. The modes start on the agent's own one. The
- * last chat's mode is no guide to it, so Bypass is never carried over unseen; without a catalog the
- * chat is put on a mode of [agent] that is known to ask, and on [NO_MODE] when there is none.
+ * What a new chat runs with: the models of the agent's last chat ([ran]), what the phone has in the
+ * agent's [catalog] for the rest, and this launcher's [picks] over them. A pick the agent does not offer
+ * any more is dropped. The settings are those of the model that is picked: [set] on it here or for an
+ * earlier chat, else as the last chat had them, else the model's own.
  */
-internal fun offered(agent: String?, ran: SessionControls?, catalog: SessionControls?): SessionControls {
-    if (ran == null) return catalog ?: SessionControls()
-    val modes = catalog?.modes ?: ran.modes?.let { it.copy(currentModeId = askingMode(agent, it.availableModes)?.id ?: NO_MODE) }
+internal fun launchControls(agent: String?, ran: SessionControls?, catalog: AgentCatalog?, picks: LaunchPicks, set: (modelId: String) -> Map<String, JsonPrimitive>): SessionControls {
+    val from = offered(agent, ran, catalog?.controls)
+    val model = picks.modelId?.takeIf { id -> from.modelChoices.any { it.first == id } } ?: from.currentModelId
+    val mode = picks.modeId?.takeIf { id -> from.modes?.availableModes.orEmpty().any { it.id == id } }
+    val last = ran?.settingsOf(model)
+    // One without a time is only the part of the settings that an older app kept, and what holds for any
+    // model comes from a session that named none: the last chat, which was on this one, knows better.
+    val options = catalog?.settings?.get(model.orEmpty())?.takeIf { it.at > 0 }?.options ?: last ?: catalog?.settingsOf(model)?.options
+    val wanted = model?.let(set).orEmpty()
     return SessionControls(
-        models = if (ran.modelChoices.isEmpty()) catalog?.models else ran.models,
+        models = from.models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
+        modes = from.modes?.let { it.copy(currentModeId = mode ?: it.currentModeId) },
+        configOptions = listOfNotNull(from.modelOption?.let { if (model == null) it else it.copy(currentValue = JsonPrimitive(model)) }) +
+            options.orEmpty().map { option ->
+                option.on(wanted[option.id]) ?: option.on(last?.firstOrNull { it.id == option.id }?.currentValue as? JsonPrimitive) ?: option
+            },
+        settingsUnknown = model != null && options == null,
+    )
+}
+
+/** This option set to [value]; null when it does not have that one. */
+private fun SessionConfigOption.on(value: JsonPrimitive?): SessionConfigOption? =
+    value?.takeIf { if (type == SessionConfigOption.TYPE_BOOLEAN) !it.isString else flatOptions.any { offered -> offered.value == it.content } }
+        ?.let { copy(currentValue = it) }
+
+/**
+ * The models and modes for a new chat. The modes start on the agent's own one. The last chat's mode is no
+ * guide to it, so Bypass is never carried over unseen; without a catalog the chat is put on a mode of
+ * [agent] that is known to ask, and on [NO_MODE] when there is none.
+ */
+private fun offered(agent: String?, ran: SessionControls?, catalog: SessionControls?): SessionControls {
+    val modes = catalog?.modeState ?: ran?.modeState?.let { it.copy(currentModeId = askingMode(agent, it.availableModes)?.id ?: NO_MODE) }
+    return SessionControls(
+        models = if (ran == null || ran.modelChoices.isEmpty()) catalog?.models else ran.models,
         modes = modes,
-        configOptions = listOfNotNull(ran.modelOption ?: catalog?.modelOption, ran.thoughtLevelOption ?: catalog?.thoughtLevelOption),
+        configOptions = listOfNotNull(ran?.modelOption ?: catalog?.modelOption),
     )
 }
 
 /** Nobody knows the mode the agent starts in: no chip names it, and none is sent. */
 private const val NO_MODE = ""
 
-/** These controls with this launcher's picks over them. A pick the agent does not offer any more is dropped. */
-internal fun SessionControls.with(picks: LaunchPicks): SessionControls {
-    val model = picks.modelId?.takeIf { id -> modelChoices.any { it.first == id } }
-    val effortId = thoughtLevelOption?.id
-    val effort = picks.effort?.takeIf { value -> thoughtLevelOption?.flatOptions.orEmpty().any { it.value == value } }
-    val mode = picks.modeId?.takeIf { id -> modes?.availableModes.orEmpty().any { it.id == id } }
-    return SessionControls(
-        models = models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
-        modes = modes?.let { it.copy(currentModeId = mode ?: it.currentModeId) },
-        configOptions = listOfNotNull(modelOption, thoughtLevelOption).map { option ->
-            val pick = if (option.id == effortId) effort else model
-            if (pick == null) option else option.copy(currentValue = JsonPrimitive(pick))
-        },
-    )
+/** The settings [picker] shows, as the agent wants them told; [controls] say what a switch stands for. */
+internal fun settingsShown(picker: ModelPickerState, controls: SessionControls): List<Pair<String, JsonPrimitive>> = picker.settings.options.mapNotNull { option ->
+    val value = when (option) {
+        is AgentOption.Choice -> JsonPrimitive(option.value)
+        is AgentOption.Toggle -> controls.switched(option.id, option.checked)
+    }
+    value?.let { option.id to it }
+}
+
+/** What the switch [optionId] is set to for [on]; null when the agent has no such switch. */
+internal fun SessionControls.switched(optionId: String, on: Boolean): JsonPrimitive? =
+    configOptions.firstOrNull { it.id == optionId }?.switchValues?.let { (yes, no) -> if (on) yes else no }
+
+/** What a chat with these controls runs on, to remember; null while that is not known. [catalog] is what is known of the agent. */
+internal fun SessionControls.use(hostId: String, agentId: String, catalog: AgentCatalog?): ModelUse? {
+    val model = currentModelId?.takeUnless { settingsUnknown } ?: return null
+    val level = thoughtLevelOption
+    val effort = level?.flatOptions?.firstOrNull { it.value == (level.currentValue as? JsonPrimitive)?.content }?.name
+    val name = drawnNames(catalog)[model] ?: model
+    return ModelUse(hostId, agentId, model, name, effort, level?.id, modelSettings.mapNotNull { option -> (option.currentValue as? JsonPrimitive)?.let { option.id to it } }.toMap())
+}
+
+/** The name of each model as it is drawn, by model id. */
+internal fun SessionControls.drawnNames(catalog: AgentCatalog?): Map<String, String> {
+    val models = modelChoices
+    val current = currentModelId
+    val levels = models.map { (id) -> catalog?.effortNames(id).orEmpty() + if (id == current) effortNames else emptyList() }
+    return models.map { it.first }.zip(drawnModelNames(models.map { it.second }, levels)).toMap()
 }
 
 /** A mode that never asks is picked anew for every chat. [entries] say which agent a config the reader made stands for. */
@@ -53,19 +112,67 @@ internal fun LaunchPicks.withoutRisk(entries: List<ComposerAgentEntry>): LaunchP
     return if (isRiskyMode(agent, modeId)) copy(modeId = null) else this
 }
 
-/** What the agent said when it was asked what it offers. */
+/** What came of asking an agent what it offers. */
 internal sealed interface Ask {
-    data object Asking : Ask
+    /** Each question has its own, so an earlier one that ends does not end a later one for the same model. */
+    class Asking : Ask
 
     data class Failed(val message: String?) : Ask
+}
+
+/** What was asked: [modelId] of an agent, or null for the one it starts on. */
+internal data class AskKey(val hostId: String?, val agentId: String, val modelId: String?)
+
+/** What the agents are asked now for one screen, and what they did not answer. What they did answer is in the catalogs. */
+internal class Asks {
+    private val all = MutableStateFlow<Map<AskKey, Ask>>(emptyMap())
+    val now: StateFlow<Map<AskKey, Ask>> = all.asStateFlow()
+    private var newest: AskKey? = null
+
+    /** Asks [question] for [key]; null when that is on its way already. One that others were asked after is not: they go first. */
+    suspend fun ask(key: AskKey, question: suspend () -> AskResult?): AskResult? {
+        if (key == newest && all.value[key] is Ask.Asking) return null
+        newest = key
+        val mine = Ask.Asking()
+        all.update { it + (key to mine) }
+        var answer: AskResult? = null
+        try {
+            answer = question()
+        } finally {
+            val failed = (answer as? AskResult.Failed)?.let { Ask.Failed(it.message) }
+            all.update { if (it[key] !== mine) it else if (failed == null) it - key else it + (key to failed) }
+        }
+        return answer
+    }
 }
 
 /** An agent that does not start often waits for a sign-in, and that is on the Agents page. */
 internal const val OPEN_AGENTS = "Open Agents"
 
-/** The model list while the agent is asked for it, and when it did not answer. */
-internal fun ModelPickerState.asking(ask: Ask?): ModelPickerState = when {
-    ask == null || models is ModelListState.Loaded -> this
-    ask is Ask.Failed -> copy(models = ModelListState.Failed("$agentName did not list its models", ask.message, listOf("Try again", OPEN_AGENTS)))
-    else -> copy(models = ModelListState.Loading())
+/** The list of models, or the settings of the picked one, while the agent is asked for it, and when it did not answer. */
+internal fun ModelPickerState.asking(hostId: String?, asks: Map<AskKey, Ask>): ModelPickerState {
+    val list = models as? ModelListState.Loaded ?: return copy(
+        models = asks.filterKeys { it.hostId == hostId && it.agentId == agentId }.values.let { mine ->
+            val failed = mine.firstNotNullOfOrNull { it as? Ask.Failed }
+            when {
+                mine.any { it is Ask.Asking } -> ModelListState.Loading()
+                failed != null -> ModelListState.Failed("$agentName did not list its models", failed.message, listOf("Try again", OPEN_AGENTS))
+                else -> models
+            }
+        },
+    )
+    return askingSettings(asks[AskKey(hostId, agentId, list.currentModelId)])
+}
+
+/** The settings while the agent is asked for them. What is known already shows meanwhile. */
+internal fun ModelPickerState.askingSettings(ask: Ask?): ModelPickerState = if (settings !is ModelSettings.Unknown) {
+    this
+} else {
+    copy(
+        settings = when (ask) {
+            null -> settings
+            is Ask.Asking -> ModelSettings.Asking
+            is Ask.Failed -> ModelSettings.Unknown(ask.message, canRetry = true)
+        },
+    )
 }

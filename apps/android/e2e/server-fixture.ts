@@ -60,6 +60,9 @@
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
  *                          steer=1: they take a message into a running turn.
+ *                          models=composer: sessions in any folder have the models of a composer-row-e2e one;
+ *                          models=own-settings: three models, each with settings of its own. Sessions read
+ *                          it as they open, also those of a running agent.
  *                          A running agent is not touched, so restart the server first.
  *   POST /touch?x=91&y=58.2   a finger on that percent of the screen for 60 ms, through the emulator's
  *                          touch screen, so `/device?touches=1` draws it in a recording
@@ -1393,7 +1396,8 @@ async function main(): Promise<void> {
             const plan = {
               delayMs: Math.min(Number(url.searchParams.get('delayMs') ?? 0) || 0, 30_000),
               fail: url.searchParams.get('fail') === '1',
-              steer: url.searchParams.get('steer') === '1'
+              steer: url.searchParams.get('steer') === '1',
+              models: url.searchParams.get('models') ?? undefined
             }
             await writeFile(START_PLAN, JSON.stringify(plan))
             note(`agent start ${JSON.stringify(plan)}`)

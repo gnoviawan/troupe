@@ -50,8 +50,6 @@ object ComposerFakes {
         agentId = "claude",
         agentName = "Claude Agent",
         label = "Opus 4.5",
-        effortLabel = "High",
-        modeId = "default",
         agents = manyAgents,
         models = ModelListState.Loaded(
             models = listOf(
@@ -62,17 +60,19 @@ object ComposerFakes {
             ),
             currentModelId = "opus",
         ),
-        options = listOf(
-            AgentOption.Choice(
+        settings = ModelSettings.Offered(
+            effort = AgentOption.Choice(
                 "thinking",
                 "Effort",
                 "high",
                 listOf(OptionChoice("low", "Low"), OptionChoice("medium", "Medium"), OptionChoice("high", "High")),
             ),
-            modeOption,
-            AgentOption.Toggle("fast", "Fast", checked = false),
-            AgentOption.Choice("context", "Context window", "200k", listOf(OptionChoice("200k", "200K"), OptionChoice("1m", "1M"))),
+            others = listOf(
+                AgentOption.Toggle("fast", "Fast", checked = false),
+                AgentOption.Choice("context", "Context window", "200k", listOf(OptionChoice("200k", "200K"), OptionChoice("1m", "1M"))),
+            ),
         ),
+        mode = modeOption,
     )
 
     val composerEmpty = ComposerUiState(picker = fakeLongrun)
@@ -206,7 +206,7 @@ object ComposerFakes {
 
     val launcherInstall = launcher.copy(
         agentReady = false,
-        picker = claude.copy(label = "Gemini CLI", agentName = "Gemini CLI", effortLabel = null, modeId = null),
+        picker = claude.copy(label = "Gemini CLI", agentName = "Gemini CLI", settings = ModelSettings.None, mode = null),
         banner = LauncherBanner.installRequired("Gemini CLI"),
     )
 

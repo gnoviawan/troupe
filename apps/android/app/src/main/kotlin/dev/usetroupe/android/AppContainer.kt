@@ -21,6 +21,7 @@ import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
 import dev.usetroupe.android.core.data.session.DataStoreConnectionSettings
 import dev.usetroupe.android.core.data.session.DataStoreDictationSettings
 import dev.usetroupe.android.core.data.session.DataStoreLaunchPicksStore
+import dev.usetroupe.android.core.data.session.DataStoreModelUsesStore
 import dev.usetroupe.android.core.data.session.HostConnectionFactory
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
@@ -106,6 +107,7 @@ class AppContainer(context: Context) : AppGraph {
     override val settings = runBlocking(Dispatchers.IO) { DataStoreConnectionSettings.create(app) }
     override val dictation = runBlocking(Dispatchers.IO) { DataStoreDictationSettings.create(app) }
     override val launchPicks = runBlocking(Dispatchers.IO) { DataStoreLaunchPicksStore.create(app) }
+    override val modelUses = runBlocking(Dispatchers.IO) { DataStoreModelUsesStore.create(app) }
 
     private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
     val enrollments = PendingEnrollments()
@@ -196,6 +198,7 @@ class AppContainer(context: Context) : AppGraph {
                 snapshots.keepOnly(it)
                 projectIcons.keepOnly(it)
                 launchPicks.keepOnly(it)
+                modelUses.keepOnly(it)
                 media.keepOnly(it)
             }
         }

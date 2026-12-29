@@ -65,7 +65,7 @@ class SendFeedbackTest {
     private inner class Phone(private val scope: TestScope, val ws: FakeWorkspace = FakeWorkspace(), compute: CoroutineDispatcher = main.dispatcher) {
         val sessions = FakeSessions(ws)
         val places = InMemoryLastPlaceStore()
-        val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, compute = main.dispatcher)
         val shell = ShellViewModel(sessions, FakeHostsPort(), places, clock = { Fixtures.NOW }, starts = launcher.starts)
         val chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = compute, starts = launcher.starts)
         val shown = mutableListOf<ChatTranscriptUiState>()

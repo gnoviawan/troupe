@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionId
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,7 +35,17 @@ internal data class PendingPick(
     val unreported: Boolean = false,
     /** A mode that asks less than the one the reader saw when they sent. They have to hear of it first. */
     val unseen: Boolean = false,
-)
+    /** It was set for another model, or goes along with this one. A model that does not have it stays on its own value. */
+    val optional: Boolean = false,
+    /** It was set on the model that runs, before another one was picked. So it stays when the agent refuses that one. */
+    val setBefore: Boolean = false,
+) {
+    /** The reader set this on the model it is for, or on the chat. */
+    val chosen: Boolean get() = own && !optional
+
+    /** A message waits for it. A setting that only came with the model does not hold one back. */
+    val holds: Boolean get() = chosen || pick !is ControlPick.Option
+}
 
 /** What the agent [reported] for one chat, and the picks that are still on their way to it. */
 internal data class ChatControls(
@@ -42,11 +53,51 @@ internal data class ChatControls(
     val pending: List<PendingPick> = emptyList(),
     /** Where in the chat's log [reported] was last changed. */
     val seq: Long? = null,
+    /** What each model can be set to, by its id, as far as the phone knows without the chat. */
+    val offered: Map<String, List<SessionConfigOption>> = emptyMap(),
 ) {
     /** What the next message runs on. */
-    val shown: SessionControls get() = pending.fold(reported) { controls, next -> controls.with(next.pick) }
+    val shown: SessionControls
+        get() = pending.fold(reported) { controls, next -> controls.with(next.pick).let { if (next.pick is ControlPick.Model) it.settingsFrom(next.pick) else it } }
 
-    fun wanting(next: PendingPick): ChatControls =
+    /** Another model than [reported] is on has settings of its own. */
+    private fun SessionControls.settingsFrom(model: ControlPick.Model): SessionControls {
+        if (modelOption == null || currentModelId != model.id || reported.currentModelId == model.id) return this
+        val known = offered[model.id]
+        return copy(configOptions = listOfNotNull(modelOption, modeOption) + known.orEmpty(), settingsUnknown = known == null)
+    }
+
+    /**
+     * The reader wants [next]. When that is another model, what they had set on the one before goes along as far
+     * as the new one has it, and what was only shown there does not.
+     */
+    fun wanting(next: PendingPick): ChatControls {
+        val model = (next.pick as? ControlPick.Model)?.id
+        val before = pending.firstNotNullOfOrNull { (it.pick as? ControlPick.Model)?.id } ?: reported.currentModelId
+        if (model == null || model == before) return with(next)
+        val runs = before == reported.currentModelId
+        return copy(
+            pending = pending.mapNotNull {
+                if (it.pick !is ControlPick.Option) it else if (it.own) it.copy(optional = true, setBefore = it.setBefore || runs) else null
+            },
+        ).with(next)
+    }
+
+    /**
+     * What [shown] says the model that was picked is set to. An agent can stay on the values of the model before,
+     * so it has to be told these as well. Not those the reader set, unless this model does not have what they set.
+     */
+    fun settingsOfPick(): List<PendingPick> {
+        val model = pending.firstOrNull { it.own && it.pick is ControlPick.Model && !reported.runs(it.pick) } ?: return emptyList()
+        val known = SessionControls(configOptions = offered[(model.pick as ControlPick.Model).id].orEmpty())
+        val stands = pending.filter { it.own && (!it.optional || known.offers(it.pick)) }
+        return known.picks()
+            .filterNot { setting -> stands.any { it.pick.replaces(setting) } }
+            .map { PendingPick(it, own = false, unreported = model.unreported) }
+    }
+
+    /** With [next] in place of what it replaces. */
+    fun with(next: PendingPick): ChatControls =
         copy(pending = (pending.filterNot { next.pick.replaces(it.pick) } + next).sortedBy { it.pick.rank })
 }
 
@@ -66,7 +117,7 @@ internal fun SessionControls.runs(pick: ControlPick): Boolean = valueFor(pick) =
 /** Whether the agent takes [pick], as far as it said what it offers. */
 internal fun SessionControls.offers(pick: ControlPick): Boolean = when (pick) {
     is ControlPick.Model -> modelChoices.isEmpty() || modelChoices.any { it.first == pick.id }
-    is ControlPick.Mode -> modes?.availableModes.orEmpty().let { offered -> offered.isEmpty() || offered.any { it.id == pick.id } }
+    is ControlPick.Mode -> modeState?.availableModes.orEmpty().let { offered -> offered.isEmpty() || offered.any { it.id == pick.id } }
     is ControlPick.Option -> configOptions.isEmpty() || configOptions.firstOrNull { it.id == pick.id }
         ?.let { option -> option.flatOptions.isEmpty() || option.flatOptions.any { it.value == pick.value.content } } == true
 }
@@ -78,7 +129,10 @@ internal fun SessionControls.with(pick: ControlPick): SessionControls = when {
         models = models?.copy(currentModelId = pick.id),
         configOptions = configOptions.map { if (it == modelOption) it.copy(currentValue = JsonPrimitive(pick.id)) else it },
     )
-    pick is ControlPick.Mode -> copy(modes = modes?.copy(currentModeId = pick.id))
+    pick is ControlPick.Mode -> when (val option = modeOption) {
+        null -> copy(modes = modes?.copy(currentModeId = pick.id))
+        else -> copy(configOptions = configOptions.map { if (it.id == option.id) it.copy(currentValue = JsonPrimitive(pick.id)) else it })
+    }
     pick is ControlPick.Option -> copy(configOptions = configOptions.map { if (it.id == pick.id) it.copy(currentValue = pick.value) else it })
     else -> this
 }
@@ -92,23 +146,41 @@ internal fun SessionControls.picks(): List<ControlPick> = buildList {
     currentModelId?.takeIf { it.isNotEmpty() }?.let { add(ControlPick.Model(it)) }
     currentModeId?.takeIf { it.isNotEmpty() }?.let { add(ControlPick.Mode(it)) }
     for (option in configOptions) {
-        if (option.category?.value == "model" || option.category?.value == "mode" || option.id == "mode" || decidesApproval(option.id)) continue
+        if (option.category?.value == "model" || option.isMode || option.id == "mode" || decidesApproval(option.id)) continue
         val value = option.currentValue as? JsonPrimitive ?: continue
         if (value !is JsonNull) add(ControlPick.Option(option.id, value))
     }
 }
 
 /** `is_approval_option` in `src-tauri/src/acp/approval_reach.rs`. */
-private fun decidesApproval(optionId: String): Boolean =
+internal fun decidesApproval(optionId: String): Boolean =
     optionId.filterNot { it in "-_ " }.lowercase().let { id -> listOf("permission", "approv", "sandbox").any { it in id } }
 
 /** What the reader has to hear about [pick] before anything is sent: mostly that the agent did not take it. */
-internal class PickProblem(val pick: ControlPick, private val what: String, private val cause: String?) {
+internal class PickProblem(
+    val pick: ControlPick,
+    private val what: String,
+    private val cause: String?,
+    val holds: Boolean = true,
+    /** No answer came: nobody refused it. */
+    val unanswered: Boolean = false,
+) {
     val text: String get() = "$what. ${cause.orEmpty()}".trim()
 
     /** [text] for the reader whose new chat was not started because of it. */
     val nothingSent: String get() = "$what, so nothing was sent. ${cause.orEmpty()}".trim()
 }
+
+private fun ControlPick.words(own: Boolean): String {
+    val what = when (this) {
+        is ControlPick.Model -> "the model"
+        is ControlPick.Mode -> "the mode"
+        is ControlPick.Option -> "the setting"
+    }
+    return if (own) "$what you picked" else "$what shown"
+}
+
+internal fun notOffered(name: String, pick: ControlPick, own: Boolean) = PickProblem(pick, "$name does not offer ${pick.words(own)} any more", null)
 
 /** Mostly by another device: the chat is in a mode that asks less, and this phone did not show it. */
 internal const val MODE_CHANGED = "This chat's mode has changed"
@@ -132,10 +204,11 @@ internal class PickSettler(private val picker: PickerRepository, private val age
             when {
                 now.runs(pick) && !next.unreported -> Unit
                 now.offers(pick) -> {
+                    if (next.own && pick is ControlPick.Model) picker.addSettingsOfPick(chat)
                     val set = picker.set(chat, agent, pick)
                     if (set is ControlResult.Failed && set.code == ControlResult.NO_REPLY) {
                         val waiting = picker.pending(chat)
-                        waiting.filter { it === next || it.own }.mapTo(problems) { PickProblem(it.pick, "$name did not switch to ${it.words}", set.message) }
+                        waiting.filter { it === next || it.own }.mapTo(problems) { PickProblem(it.pick, "$name did not switch to ${it.words}", set.message, it.holds, unanswered = true) }
                         waiting.forEach { picker.settled(chat, it) }
                         return problems
                     }
@@ -143,26 +216,20 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                     // An agent can take a mode and stay in its own.
                     val stayed = pick is ControlPick.Mode && picker.reported(chat).let { it.currentModeId != null && !it.runs(pick) }
                     if (set is ControlResult.Failed || stayed) {
-                        problems += PickProblem(pick, "$name did not switch to ${next.words}", (set as? ControlResult.Failed)?.message)
+                        val failed = set as? ControlResult.Failed
+                        problems += PickProblem(pick, "$name did not switch to ${next.words}", failed?.message, next.holds, unanswered = failed != null && failed.code == null)
                     }
                 }
-                next.own || (pick is ControlPick.Mode && goesPast(configId, now.currentModeId.orEmpty(), pick.id)) ->
-                    problems += PickProblem(pick, "$name does not offer ${next.words} any more", null)
+                next.chosen || (pick is ControlPick.Mode && goesPast(configId, now.currentModeId.orEmpty(), pick.id)) ->
+                    problems += notOffered(name, pick, next.own)
                 // Its options belong to it.
                 pick is ControlPick.Model -> picker.dropShownOptions(chat)
             }
+            if (next.own && pick is ControlPick.Model && problems.size > before) picker.dropSettingsOf(chat, next)
             if (next.unseen && problems.size == before) problems += PickProblem(pick, MODE_CHANGED, LOOK_AT_THE_MODE)
             picker.settled(chat, next)
         }
     }
 
-    private val PendingPick.words: String
-        get() {
-            val what = when (pick) {
-                is ControlPick.Model -> "the model"
-                is ControlPick.Mode -> "the mode"
-                is ControlPick.Option -> "the setting"
-            }
-            return if (own) "$what you picked" else "$what shown"
-        }
+    private val PendingPick.words: String get() = pick.words(chosen)
 }

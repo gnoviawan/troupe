@@ -452,8 +452,8 @@ class ChatActionsTest : PlatformTest() {
         val actions = actions(link)
         runCurrent()
 
-        actions.newChat(project, entry, draft = "a", modelId = "opus-5-5", configOption = "thought_level" to JsonPrimitive("high"))
-        actions.newChat(project, entry, draft = "b", modelId = "retired-model", configOption = "thought_level" to JsonPrimitive("ultra"))
+        actions.newChat(project, entry, draft = "a", modelId = "opus-5-5", settings = listOf("thought_level" to JsonPrimitive("high")))
+        actions.newChat(project, entry, draft = "b", modelId = "retired-model", settings = listOf("thought_level" to JsonPrimitive("ultra")))
         runCurrent()
         assertTrue(link.callsOf(WsRequestType.SetModel).isEmpty())
         assertTrue(link.callsOf(WsRequestType.SetConfigOption).isEmpty())
