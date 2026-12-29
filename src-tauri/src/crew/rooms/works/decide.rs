@@ -57,6 +57,32 @@ pub enum Step {
     End(CrewWorkWhy),
 }
 
+/// What the person hears of a turn that ended, by a push and the unread mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Telling {
+    /// Nothing: another round follows, and the job tells of itself once.
+    Later,
+    /// What the turn of any other chat tells.
+    OfTheTurn,
+    /// The job is over.
+    Over,
+    /// The job stands still until the person does something.
+    Asks,
+}
+
+impl Step {
+    /// What the person hears of the turn that this step follows.
+    #[must_use]
+    pub const fn telling(self) -> Telling {
+        match self {
+            Self::Round | Self::LastLook | Self::Again { .. } | Self::Wait { .. } => Telling::Later,
+            Self::Stay | Self::End(CrewWorkWhy::Stopped) => Telling::OfTheTurn,
+            Self::Halt(_) => Telling::Asks,
+            Self::End(_) => Telling::Over,
+        }
+    }
+}
+
 /// What follows a turn that ended as `how`. The first rule that fits counts.
 #[must_use]
 pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {

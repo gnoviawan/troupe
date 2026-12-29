@@ -210,3 +210,29 @@ fn it_waits_six_times_and_never_too_short_or_too_long() {
 fn else_the_next_round_follows() {
     assert_eq!(after(&says(Wish::GoOn), TurnEnd::Finished), Step::Round);
 }
+
+#[test]
+fn the_person_hears_of_a_turn_once_no_round_follows_it() {
+    let known = TurnEnd::AiLimit { until: Some(HOUR) };
+    let unknown = TurnEnd::AiLimit { until: None };
+    let cut_off = |may_have_acted| TurnEnd::CutOff { may_have_acted };
+    let cases = [
+        (says(Wish::GoOn), TurnEnd::Finished, Telling::Later),
+        (says(Wish::Wait), TurnEnd::Finished, Telling::Later),
+        (says_done(false), TurnEnd::Finished, Telling::Later),
+        (says(Wish::GoOn), TurnEnd::Failed, Telling::Later),
+        (says(Wish::GoOn), known, Telling::Later),
+        (says(Wish::GoOn), cut_off(false), Telling::Later),
+        (says_done(true), TurnEnd::Finished, Telling::Over),
+        (says(Wish::AskUser), TurnEnd::Finished, Telling::Asks),
+        (says(Wish::Cannot), TurnEnd::Finished, Telling::Asks),
+        (says(Wish::GoOn), unknown, Telling::Asks),
+        (says(Wish::GoOn), cut_off(true), Telling::Asks),
+        (says(Wish::GoOn), TurnEnd::Stopped, Telling::OfTheTurn),
+    ];
+    for (mut work, how, telling) in cases {
+        assert_eq!(work.turn_over(how, 0), telling, "{how:?}");
+        let goes_on = work.is_running();
+        assert_eq!(goes_on, telling == Telling::Later, "{how:?}");
+    }
+}

@@ -637,9 +637,12 @@ pub fn fan_out<P: Serialize>(
         }
     };
     // What a crew member does for a group is told in the group, so only what
-    // waits for the user is pushed from its chat there.
+    // waits for the user is pushed from its chat there. A job that it goes on
+    // with by itself tells of all its rounds once.
     let is_told_elsewhere = type_ == crate::acp::events::EVENT_PROMPT_COMPLETE
-        && sid.is_some_and(crate::crew::is_place_chat);
+        && sid.is_some_and(|sid| {
+            crate::crew::is_place_chat(sid) || crate::crew::rooms::tells_later(sid)
+        });
     if crate::web::push::events::is_push_agent_event(type_)
         && crate::web::push::events::has_listeners()
         && !is_told_elsewhere
@@ -648,12 +651,7 @@ pub fn fan_out<P: Serialize>(
         let state_dir = relay.and_then(WsRelaySink::push_state_dir);
         crate::web::push::events::agent(sid, type_, &payload, state_dir, || {
             sid.and_then(|session_id| {
-                let saved = || {
-                    relay
-                        .and_then(WsRelaySink::persistence)
-                        .and_then(|persistence| persistence.metadata(session_id).ok())
-                        .and_then(|metadata| metadata.title)
-                };
+                let saved = || relay.and_then(|relay| relay.saved_title(session_id));
                 crate::crew::place_title(session_id).or_else(saved)
             })
         });

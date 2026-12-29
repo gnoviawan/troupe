@@ -10,6 +10,9 @@ use crate::acp::work_turn::WorkTurn;
 use crate::crew::rooms::works::tests::{by_words, told};
 use crate::crew::rooms::works::{Press, TurnBy, Wish, Work, WorkError};
 
+#[path = "works_after_tests.rs"]
+mod works_after_tests;
+
 type Ends = VecDeque<oneshot::Sender<()>>;
 
 impl Host {

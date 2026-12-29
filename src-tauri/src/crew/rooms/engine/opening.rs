@@ -17,7 +17,8 @@ impl RoomsEngine {
             let began = turn.state == TurnState::Running && turn.started_at.is_some();
             began.then_some(End::Failed("host_stopped"))
         });
-        match cut_off.and_then(|_| self.queue_again()) {
+        let queued = cut_off.and_then(|_| self.queue_again());
+        match queued.and_then(|()| self.note_what_was_left()) {
             Ok(()) => {
                 self.clear_lost_groups();
                 // No file comes before this, so none is just being kept.

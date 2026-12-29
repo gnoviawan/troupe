@@ -55,6 +55,8 @@ mod until_done;
 pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
 mod works;
 pub(crate) use works::job_in;
+mod works_after;
+pub(crate) use works_after::tells_later;
 
 use super::files::stand_in;
 use super::live::{self, Live};
@@ -152,6 +154,7 @@ pub struct RoomsEngine {
     /// The files of which something is still to come.
     arriving: arriving::Arriving,
     cut_off: elsewhere::CutOff,
+    after: works_after::After,
 }
 
 impl RoomsEngine {
@@ -190,6 +193,7 @@ impl RoomsEngine {
             removing: Mutex::default(),
             arriving: Mutex::default(),
             cut_off: elsewhere::CutOff::default(),
+            after: works_after::After::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -538,7 +542,7 @@ impl RoomsEngine {
                 return self.store.finish(&turn.id, queued, End::Stopped, now());
             };
             // A person's turn ended there, and what came of it goes first.
-            if self.sink.has_unheard(&work.chat_id) {
+            if self.sink.has_unheard(&work.chat_id) || self.after.is_open(&work.chat_id) {
                 return Ok(None);
             }
         } else if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {
@@ -713,7 +717,7 @@ impl RoomsEngine {
 
     /// The list of groups shows something new. While the queue is closed no
     /// task sends it.
-    fn groups_changed(&self) {
+    pub(super) fn groups_changed(&self) {
         if self.runtime.get().is_some() {
             self.groups_due.notify_one();
         } else {

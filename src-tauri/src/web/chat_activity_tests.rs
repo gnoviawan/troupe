@@ -406,3 +406,17 @@ fn a_new_agent_opening_a_turn_takes_the_chat_over() {
     assert_eq!(table.agent_ended("a1"), Vec::<String>::new());
     assert_eq!(table.agent_ended("a2"), vec![SID.to_string()]);
 }
+
+#[test]
+fn turns_that_end_quietly_are_one_unread_mark_once_they_are_told() {
+    let table = ChatActivities::default();
+    table.observe(SID, 1, opened(), no_inputs);
+    let quiet = table.observe(SID, 7, ActivityEvent::TurnEndedQuietly, no_inputs);
+    assert!(quiet.expect("changed").is_idle());
+    let told = table.tell_turn_end(SID, 8, no_inputs).expect("changed");
+    assert!(told.unread && !told.busy);
+    assert_eq!(told.turn_end, Some(end(8)));
+
+    table.forget(SID);
+    assert_eq!(table.tell_turn_end(SID, 9, no_inputs), None);
+}

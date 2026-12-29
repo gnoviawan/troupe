@@ -22,11 +22,13 @@ use troupe_protocol::ws::{
 
 mod changes;
 mod decide;
+mod left;
 mod opened;
 mod proofs;
 mod told;
 pub use changes::{Press, WorkError};
-pub use decide::{counts_after, decide, Step, TurnEnd};
+pub use decide::{counts_after, decide, Step, Telling, TurnEnd};
+pub(super) use left::{left, Left};
 pub(super) use opened::Opened;
 pub(super) use proofs::{Judged, Look};
 pub(super) use told::find;
@@ -136,6 +138,9 @@ pub struct Work {
     pub working_since: Option<u64>,
     pub counts: Counts,
     pub last_look: LastLook,
+    /// The host stopped in the middle of the last turn that counted.
+    #[serde(default)]
+    pub was_cut_off: bool,
     /// The last round ended without a word about the job.
     #[serde(default)]
     pub was_silent: bool,
@@ -174,10 +179,24 @@ impl Work {
         self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::HandOffs)
     }
 
+    /// The limit of its AI is reached, and nobody knew until when.
+    #[must_use]
+    pub fn halted_by_limit(&self) -> bool {
+        self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::AiLimit)
+    }
+
     /// The last round of it, or the turn that told of it when there is none.
     #[must_use]
     pub fn last_turn(&self) -> &str {
         self.round_turns.last().unwrap_or(&self.turn_id)
+    }
+
+    /// The turn that the person hears of when the job itself has news.
+    #[must_use]
+    pub fn newest_turn(&self) -> &str {
+        self.ended_turn
+            .as_deref()
+            .unwrap_or_else(|| self.last_turn())
     }
 
     /// Time at work until `now`.
@@ -269,11 +288,24 @@ impl Work {
         }
     }
 
-    /// A turn of the chat ended as `how`: what [`decide`] says happens.
-    pub fn turn_over(&mut self, how: TurnEnd, now: u64) {
+    /// Whether the job hears of the end of the work `root` of its chat, and says
+    /// what follows. `is_by_person` says that a message of a person began it.
+    /// What the member told of the job in it is of that turn, whoever began it.
+    #[must_use]
+    pub fn hears_of(&self, root: &str, is_by_person: bool) -> bool {
+        let is_its = |turn: &Option<String>| turn.as_deref() == Some(root);
+        let is_told = is_by_person || self.wish.is_some();
+        is_its(&self.open_round)
+            || (self.is_running() && self.open_round.is_none() && is_its(&self.ended_turn))
+            || (is_told && (self.is_running() || self.is_asking()))
+    }
+
+    /// A turn of the chat ended as `how`: what [`decide`] says happens. Answers
+    /// what the person hears of it.
+    pub fn turn_over(&mut self, how: TurnEnd, now: u64) -> Telling {
         let step = decide(self, how, now);
         if step == Step::Stay {
-            return;
+            return step.telling();
         }
         self.counts = counts_after(self, how);
         if self.last_look == LastLook::Due && !matches!(step, Step::Again { .. } | Step::LastLook) {
@@ -287,6 +319,7 @@ impl Work {
         if self.open_round.is_some() || self.wish.is_some() {
             self.was_silent = self.wish.is_none() && how == TurnEnd::Finished;
         }
+        self.was_cut_off = matches!(how, TurnEnd::CutOff { .. });
         self.before = self.parts.clone();
         let said = self.said.take();
         self.rest(CrewWorkState::Working, None, now);
@@ -309,6 +342,7 @@ impl Work {
             }
             Step::End(why) => self.end(why, now),
         }
+        step.telling()
     }
 
     pub fn end(&mut self, why: CrewWorkWhy, now: u64) {
