@@ -316,10 +316,15 @@ impl Work {
             self.goal = told.goal;
         }
         let is_report = told.by == TurnBy::Report;
+        let (_, before) = work_progress(&self.before, self.total);
         self.total = told.total.or(self.total);
         let left_out = self.set_parts(told.parts, has_words, now);
         if self.parts.len() > MAX_PARTS {
             return Err(WorkRefused::TooMuch);
+        }
+        if work_progress(&self.parts, self.total).1 > before && self.last_look == LastLook::Made {
+            // It got larger, and nobody looked at what is new.
+            self.last_look = LastLook::No;
         }
         if is_report {
             // It still waits for the person, and hears of no end of this turn.

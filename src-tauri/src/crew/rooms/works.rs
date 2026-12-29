@@ -322,6 +322,8 @@ impl Work {
         self.rest(CrewWorkState::Working, None, now);
         self.worked_max_ms = self.worked_ms.saturating_add(WORK_MS);
         self.counts = Counts::default();
+        // What it does from here on nobody looked at.
+        self.last_look = LastLook::No;
         self.said = None;
         self.ended_at = None;
     }
