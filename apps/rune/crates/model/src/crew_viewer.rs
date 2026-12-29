@@ -178,7 +178,7 @@ impl Trouble {
             Self::Program => "This is a program. Troupe doesn't open it.".to_owned(),
             Self::NotPdf => "It is called PDF, but it is something else.".to_owned(),
             Self::Password => "This PDF asks for a password. Troupe can't show it.".to_owned(),
-            Self::Damaged => "This PDF is damaged. Troupe can't show it.".to_owned(),
+            Self::Damaged => "This file is damaged. Troupe can't show it.".to_owned(),
             Self::Closed => "Your computer doesn't show this file here.".to_owned(),
             Self::Unread => "This file can't be read right now.".to_owned(),
             Self::Offline => "No connection right now. The file comes when it is back.".to_owned(),
