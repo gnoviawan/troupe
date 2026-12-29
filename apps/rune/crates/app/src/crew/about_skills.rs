@@ -96,6 +96,14 @@ fn glyph(t: &Tokens) -> El {
     icon(&i::SPARKLES, 16.0).color(t.colors.muted_foreground).a11y_hidden()
 }
 
+/// The name of a skill over when it is used. Beside a button a phone has room for half of a name, and
+/// two can begin with the same words.
+fn named(t: &Tokens, name: &str, when: &str, phone: bool) -> El {
+    let name = title(t, name, phone);
+    let name = if phone { name.max_lines(2) } else { name };
+    col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(name).child(detail(t, &when_line(when), phone))
+}
+
 fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkill, locked: bool, phone: bool) -> El {
     let work = &s.crew_ui.skill_work;
     let of = (m.id.clone(), Some(skill.id.clone()));
@@ -106,14 +114,7 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
     let waits = waits.map(|(n, why)| detail(t, &why, phone).max_lines(REASON).key(format!("waits-{n}")));
     let meta = skill_words::under(s, skill, whole, crate::ids::now_ms() as i64);
     let fault = work.fault(&of).map(|why| detail(t, why, phone).role("alert").color(t.colors.destructive).max_lines(4));
-    let said = col()
-        .key("words")
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(2.0)
-        // Beside a button a phone has room for half of a name, and two can begin with the same words.
-        .child(if phone { title(t, &skill.name, phone).max_lines(2) } else { title(t, &skill.name, phone) })
-        .child(detail(t, &when_line(&skill.when), phone))
+    let said = named(t, &skill.name, &skill.when, phone)
         .children(waits.collect::<Vec<_>>())
         .children((!meta.is_empty()).then(|| detail(t, &meta, phone).key("meta")))
         .children(fault);
@@ -146,7 +147,7 @@ fn offer_row(s: &State, t: &'static Tokens, m: &CrewMemberView, offer: &CrewSkil
         let (member, id) = (m.id.clone(), offer.id.clone());
         move |s: &mut State| s.open_skill_offer(&member, &id)
     };
-    let said = words(t, &offer.text.name, &when_line(&offer.text.when), phone).child(detail(t, &skill_words::offered(s, &m.id, offer), phone).max_lines(REASON).key("meta"));
+    let said = named(t, &offer.text.name, &offer.text.when, phone).child(detail(t, &skill_words::offered(s, &m.id, offer), phone).max_lines(REASON).key("meta"));
     let out = shell(format!("crew-skill-offer-{}", offer.id), phone).child(glyph(t)).child(said);
     let check = (!locked).then(|| button(t, format!("crew-skill-offer-check-{}", offer.id), "Check it", phone, false, open.clone()));
     opens(t, out.children(check), &format!("Open {}", offer.text.name), open)
@@ -157,11 +158,14 @@ fn teach_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> 
     let member = m.id.clone();
     // Said here, and not after somebody wrote it all.
     let full = skill_words::no_room(s, &m.id).map(|why| s.skill_refusal(&m.id, why));
-    let waits = s.crew_ui.skill_work.waits_for_room(&m.id).then(|| "What you wrote is still here.".to_owned());
-    let under: Vec<String> = full.iter().cloned().chain(waits).collect();
+    let waits = s.crew_ui.skill_work.waits_for_room(&m.id);
+    let here = waits.then(|| "What you wrote is still here.".to_owned());
+    // The words can be read and emptied while there is no room for them.
+    let shut = full.is_some() && !waits;
+    let under: Vec<String> = full.into_iter().chain(here).collect();
     let said = words(t, &label, &under.join(" "), phone);
     let out = shell("crew-skill-teach", phone).child(icon(&i::PLUS, 16.0).color(t.colors.muted_foreground).a11y_hidden()).child(said);
-    if full.is_some() {
+    if shut {
         return out.role("button").label(label).disabled(true);
     }
     leads(t, out, &label, false, move |s| s.teach_skill(&member))

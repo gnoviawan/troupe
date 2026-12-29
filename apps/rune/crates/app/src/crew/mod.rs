@@ -213,7 +213,7 @@ pub use learned_scenes::{
     followed_scene as chat_followed_scene, kept_scene as chat_skill_kept_scene, learned_scene as chat_learned_scene,
     learning_scene as chat_learning_scene, offer_light_scene as chat_skill_offer_light_scene,
     offer_scene as chat_skill_offer_scene, open_scene as chat_learned_open_scene, teach_scene as chat_teach_scene, today_scene as today_skill_offer_scene,
-    undone_scene as chat_learned_undone_scene,
+    since_scene as chat_learned_since_scene, undone_scene as chat_learned_undone_scene,
 };
 #[cfg(test)]
 pub(crate) use learned_scenes::{change as skill_change, followed as skill_followed, known as skills_known, new_offer as new_skill_offer};
@@ -354,6 +354,7 @@ pub use skill_scenes::{
     sheet_off_scene as skill_sheet_off_scene,
     sheet_offer_scene as skill_sheet_offer_scene,
     sheet_offer_closed_scene as skill_sheet_offer_closed_scene,
+    sheet_offer_closed_private_scene as skill_sheet_offer_closed_private_scene,
     sheet_offer_full_scene as skill_sheet_offer_full_scene,
     sheet_versions_scene as skill_sheet_versions_scene,
     sheet_view_only_scene as skill_sheet_view_only_scene,

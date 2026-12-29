@@ -215,17 +215,19 @@ pub fn full_scene(s: &mut State) {
     super::skill_calls::leave(s);
 }
 
-/// `--scene crew-about-skills-long`: names as long as they can be, two of which begin with the same
-/// words, beside a switch and beside a button.
+/// `--scene crew-about-skills-long`: names as long as they can be, which begin with the same words,
+/// beside a switch, beside a button and on a suggestion.
 pub fn long_scene(s: &mut State) {
     bima(s);
+    let mut hotels = words("Put the total on top.");
+    hotels["name"] = json!("Monthly invoices for the hotels in Bandung and Jakarta Barat");
     told(
         s,
         &[
             skill("cafes", "Monthly invoices for the cafes in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({})),
             skill("shops", "Monthly invoices for the shops in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({"fileChanged": true})),
         ],
-        &[],
+        &[offer("offer-3", &json!({"skillId": null, "text": hotels, "removed": [], "because": null, "why": "ownIdea"}))],
     );
 }
 
@@ -373,6 +375,21 @@ pub fn sheet_offer_closed_scene(s: &mut State) {
     told(s, &[invoices(&json!({}))], &[offer("offer-1", &json!({"state": "gone", "added": [], "removed": []}))]);
     s.skill_sheets_tick();
     heard_invoices(s);
+}
+
+/// `--scene crew-skill-sheet-offer-closed-private`: a new skill of a group that keeps to itself closed
+/// while its name was changed, and Save would use it in every chat.
+pub fn sheet_offer_closed_private_scene(s: &mut State) {
+    bima(s);
+    let from = json!({"by": "member", "at": ago(1), "chatId": "board-bima", "turnId": "crew-t2", "place": {"kind": "group", "id": "board-team"}});
+    let new = json!({"skillId": null, "from": from, "why": "ownIdea", "because": null, "removed": []});
+    told(s, &[], &[offer("offer-1", &new)]);
+    s.open_skill_offer("bima", "offer-1");
+    s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").name = TextEdit::new("Invoices for the board");
+    let mut closed = offer("offer-1", &new);
+    (closed["state"], closed["added"]) = (json!("gone"), json!([]));
+    told(s, &[], &[closed]);
+    s.skill_sheets_tick();
 }
 
 /// `--scene crew-skill-sheet-file`: the file says something else than the skill, which is only for one

@@ -232,7 +232,7 @@ fn a_long_name_takes_two_lines_on_a_phone() {
     for width in [320.0, 390.0] {
         let rt = drawn(crew::about_skills_long_scene, (width, 1900.0));
         let names: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| e.text.as_deref().is_some_and(|text| text.starts_with("Monthly invoices for"))).map(|e| e.rect).collect();
-        assert_eq!(names.len(), 2);
+        assert_eq!(names.len(), 3, "two skills, and one that is suggested");
         assert!(names.iter().all(|[x, _, w, h]| *h > 30.0 && x + w <= width), "{names:?} at {width}");
     }
 }

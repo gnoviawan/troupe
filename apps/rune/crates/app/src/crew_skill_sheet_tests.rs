@@ -183,6 +183,9 @@ fn a_row_opens_its_skill_and_reads_it() {
 fn the_sheet_says_whose_a_line_is_and_where_the_skill_comes_from() {
     let rt = drawn(crew::skill_sheet_scene, DESKTOP);
     assert!(says(&rt, "You") && says(&rt, "Bima never changes a line marked You without asking."));
+    // A small remark, as quiet as the number over it.
+    let you = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("you")).and_then(|e| e.text_style).expect("the mark");
+    assert!(you.weight < 500.0, "{}", you.weight);
     assert!(tells(&rt, "From your chat") && tells(&rt, "Used 4 times, last on"));
     assert!(says(&rt, "Because you wrote: “the total has to be on top”"));
 }
@@ -369,9 +372,38 @@ fn a_skill_that_came_back_is_as_the_list_says() {
 fn a_skill_that_could_not_be_deleted_is_back_in_the_list() {
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
     update(&mut rt, State::delete_skill);
-    reply(&mut rt, "crew_skill_delete", Err((CLOSED, "")));
+    reply(&mut rt, "crew_skill_delete", Err(("CREW_READ_ONLY", "")));
     assert!(present(&rt, "crew-skill-invoices"));
     assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Could not delete “Monthly invoices”"));
+}
+
+/// The link broke before the computer could answer, so it can have happened.
+#[test]
+fn after_a_lost_link_the_list_says_whether_a_skill_is_deleted() {
+    let lost = |skills: &[Value], changes: Value| {
+        let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
+        update(&mut rt, State::delete_skill);
+        reply(&mut rt, "crew_skill_delete", Err((CLOSED, "")));
+        assert!(rt.state.toasts.visible().is_empty() && !present(&rt, "crew-skill-invoices"), "nobody knows yet");
+        let mut told = frame(skills, &[]);
+        told["changes"] = changes;
+        update(&mut rt, |s| s.crew_skills_watched(&told));
+        rt
+    };
+    let title = |rt: &Runtime<State>| rt.state.toasts.visible().iter().map(|toast| toast.title.clone()).collect::<Vec<_>>();
+
+    let rt = lost(&[invoices(&json!({}))], json!([]));
+    assert_eq!(title(&rt), ["Could not delete “Monthly invoices”"]);
+    assert!(present(&rt, "crew-skill-invoices"));
+
+    let from = json!({"by": "user", "at": 1});
+    let gone = json!([{"id": "gone-1", "rev": 1, "memberId": "bima", "skillId": "invoices", "name": "Monthly invoices", "kind": "deleted",
+                       "added": [], "removed": [], "from": from, "undone": false, "canUndo": true}]);
+    let mut rt = lost(&[], gone);
+    assert_eq!(title(&rt), ["“Monthly invoices” is deleted"]);
+    let toast = rt.state.toasts.visible().last().map(|toast| toast.id).expect("the notice");
+    update(&mut rt, |s| s.run_skill_undo(toast));
+    assert_eq!(calls(&rt.state, "crew_skill_undo")[0].1, json!({"changeId": "gone-1", "undone": true}));
 }
 
 #[test]
