@@ -114,6 +114,13 @@ impl PhoneUi {
         self.just_done = false;
     }
 
+    /// The computer has none of this: nothing leads to the page, and it has no field.
+    fn not_offered(&mut self) {
+        self.leave();
+        self.support = Support::No;
+        self.now = None;
+    }
+
     /// The request that waits for its answer.
     pub(super) fn asked(&self) -> Option<PhoneCall> {
         self.asked.as_ref().map(|asked| asked.call)
@@ -252,8 +259,7 @@ impl State {
         let ui = &mut self.crew_ui.phone;
         let Some(now) = messenger::watched(value) else {
             if !delta {
-                ui.support = Support::No;
-                ui.now = None;
+                ui.not_offered();
             }
             return;
         };
@@ -270,8 +276,7 @@ impl State {
         log::info!("[crew.phone] the watch was refused: {}", error.code);
         let ui = &mut self.crew_ui.phone;
         if super::rooms::unknown(error) {
-            ui.support = Support::No;
-            ui.now = None;
+            ui.not_offered();
             return;
         }
         let why = Trouble::of(&error.code);
@@ -367,14 +372,15 @@ impl State {
             Err(error) => {
                 log::warn!("[crew.phone] {call:?} was refused: {}", error.code);
                 if super::rooms::unknown(&error) {
-                    ui.support = Support::No;
-                    ui.now = None;
+                    ui.not_offered();
                     return;
                 }
                 let why = Trouble::of(&error.code);
                 ui.trouble = Some(why);
                 ui.after = None;
                 if why == Trouble::MayNot {
+                    // The page has no field any more.
+                    ui.key = TextEdit::default();
                     self.crew_ui.approvals.view_only = true;
                 }
                 return;
