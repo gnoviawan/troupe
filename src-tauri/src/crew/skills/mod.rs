@@ -42,6 +42,7 @@ mod file;
 mod like;
 mod own;
 mod proof;
+mod sentence;
 mod tell;
 mod words;
 

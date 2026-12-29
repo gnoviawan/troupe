@@ -149,7 +149,19 @@ impl Case {
 fn with_the_users_words_a_new_skill_is_saved_at_once() {
     let draft = case().saves();
     assert_eq!(draft.skill_id, None);
-    assert_eq!(draft.because.as_deref(), Some(QUOTE));
+    let whole = "From now on put the total on top.";
+    assert_eq!(draft.because.as_deref(), Some(whole));
+}
+
+#[test]
+fn the_user_sees_the_whole_sentence_that_was_quoted() {
+    let mut case = case();
+    case.said = Said::of("Hi. Don't put the total on top. Mail it");
+    let because = case.saves().because.unwrap();
+    assert_eq!(because, "Don't put the total on top.");
+    let key = format!("sk-ant-{}", "a1B2c3D4".repeat(5));
+    case.said = Said::of(&format!("Use {key} and put the total on top"));
+    assert_eq!(case.refusal(), "may_hold_secret");
 }
 
 #[test]

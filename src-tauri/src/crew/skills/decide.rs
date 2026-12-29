@@ -18,6 +18,7 @@ use super::book::{checked, A_WHILE_MS, MAX_ON, MAX_SKILLS};
 use super::change::lines;
 use super::like::{is_like, long_words};
 use super::proof::Said;
+use super::sentence::shortened;
 use super::tell::opened;
 use super::{Book, Draft, Lesson, Skill, SkillError};
 use crate::crew::secrets::contains_secret;
@@ -268,32 +269,20 @@ fn is_within(at: u64, time: u64, moment: &Moment<'_>) -> bool {
     at.saturating_add(time) > moment.from.at
 }
 
-/// The user's words that led to it, when they are the user's.
+/// The whole sentence of the user that led to it, when the user wrote it.
 fn proof(because: Option<&str>, said: &Said) -> Result<Option<String>, NotDone> {
-    let Some(because) = because.filter(|because| said.proves(because)) else {
+    let quote = because.unwrap_or_default();
+    let Some(sentence) = said.sentence_with(quote) else {
         return Ok(None);
     };
-    if contains_secret(because) {
+    if contains_secret(&sentence) {
         return not_done(
             "may_hold_secret",
-            "`because` may hold a password or a key. Copy other words of the user.",
+            "`because` stands beside what may be a password or a key. Copy other words of the \
+             user.",
         );
     }
-    let mut kept = String::new();
-    for word in because.split_whitespace() {
-        if kept.chars().count() + word.chars().count() + 2 > MAX_BECAUSE {
-            if kept.is_empty() {
-                kept = word.chars().take(MAX_BECAUSE - 1).collect();
-            }
-            kept.push('…');
-            break;
-        }
-        if !kept.is_empty() {
-            kept.push(' ');
-        }
-        kept.push_str(word);
-    }
-    Ok(Some(kept))
+    Ok(Some(shortened(sentence, quote, MAX_BECAUSE)))
 }
 
 /// Why the user is asked first; `None` when it is saved at once.
@@ -392,7 +381,7 @@ fn has_new_address(old: Option<&Skill>, text: &CrewSkillText, said: &Said) -> bo
         all.iter().flat_map(|line| addresses(line)).collect()
     };
     let mut known = old.map_or_else(BTreeSet::new, |skill| all_of(&skill.text));
-    known.extend(said.messages().iter().flat_map(|said| addresses(said)));
+    known.extend(said.messages().flat_map(addresses));
     !all_of(text).is_subset(&known)
 }
 

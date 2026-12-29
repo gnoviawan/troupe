@@ -124,7 +124,7 @@ fn what_she_learned_says_where_and_from_which_words() {
     assert_eq!(ana.learns(OWN, &wish(NAME)), Ok(Learned::Saved));
     answering.end();
     let learned = ana.all().changes.remove(0);
-    assert_eq!(learned.because.as_deref(), Some("put the total on top"));
+    assert_eq!(learned.because.as_deref(), Some(SAID));
     assert_eq!(learned.from.chat_id.as_deref(), Some(OWN));
     assert_eq!(learned.from.place, Some(CrewPlace::Personal));
     assert_eq!(ana.skills().skills[0].name, NAME);

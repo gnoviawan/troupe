@@ -12,12 +12,21 @@ use std::sync::Arc;
 use agent_client_protocol::schema::v1::ContentBlock;
 use parking_lot::Mutex;
 
+use super::sentence::sentence_with;
 use super::words::{says_something, typed, CUT};
 use super::CrewStore;
 
-/// The messages of one turn, as [`plain`] makes them.
+/// The messages of one turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Said(Vec<String>);
+pub struct Said(Vec<Message>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Message {
+    /// As the user wrote it.
+    text: String,
+    /// The same as [`plain`] makes it.
+    plain: String,
+}
 
 impl Said {
     #[cfg(test)]
@@ -28,9 +37,11 @@ impl Said {
     }
 
     fn add(&mut self, message: &str) {
-        let message = plain(message);
-        if says_something(&message) {
-            self.0.push(message);
+        if says_something(message) {
+            self.0.push(Message {
+                text: message.to_string(),
+                plain: plain(message),
+            });
         }
     }
 
@@ -38,43 +49,54 @@ impl Said {
     /// does not: it proves nothing.
     #[must_use]
     pub fn proves(&self, quote: &str) -> bool {
-        self.says(quote, 2)
+        self.message_with(quote, 2).is_some()
+    }
+
+    /// The whole sentence that `quote` was taken from. `None` when it proves
+    /// nothing.
+    pub(super) fn sentence_with(&self, quote: &str) -> Option<String> {
+        let message = self.message_with(quote, 2)?;
+        sentence_with(&message.text, quote)
     }
 
     /// Whether the user wrote this whole line themselves.
     #[must_use]
     pub fn has_line(&self, line: &str) -> bool {
-        self.says(line, 3)
+        self.message_with(line, 3).is_some()
     }
 
-    pub(super) fn messages(&self) -> &[String] {
-        &self.0
+    pub(super) fn messages(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|message| message.text.as_str())
     }
 
     /// Whether `text` is all of one of the messages, however short.
     #[must_use]
     pub fn is_message(&self, text: &str) -> bool {
-        let bare = |text: &str| {
-            let text = plain(text);
-            text.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_string()
-        };
         let text = bare(text);
-        !text.is_empty() && self.0.iter().any(|message| bare(message) == text)
+        !text.is_empty() && self.0.iter().any(|message| bare(&message.plain) == text)
     }
 
-    fn says(&self, words: &str, fewest: usize) -> bool {
-        let words = plain(words);
-        let words = words.trim_matches(|c: char| !c.is_alphanumeric());
-        !words.contains(CUT)
-            && has_words(words, fewest)
-            && self.0.iter().any(|message| stands_in(message, words))
+    /// The first message in which `words`, at least `fewest`, stand.
+    fn message_with(&self, words: &str, fewest: usize) -> Option<&Message> {
+        let words = bare(words);
+        if words.contains(CUT) || !has_words(&words, fewest) {
+            return None;
+        }
+        let mut messages = self.0.iter();
+        messages.find(|message| stands_in(&message.plain, &words))
     }
+}
+
+/// [`plain`] without the signs around it.
+pub(super) fn bare(text: &str) -> String {
+    let text = plain(text);
+    let is_sign = |c: char| !c.is_alphanumeric();
+    text.trim_matches(is_sign).to_string()
 }
 
 /// `text` in small letters, with one space between its words and one kind of
 /// quote marks: an agent copies those as it likes.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut has_gap = false;
     for c in text.chars() {
@@ -124,7 +146,7 @@ fn has_words(text: &str, fewest: usize) -> bool {
 }
 
 /// Whether `words` stand in `text` as whole words.
-fn stands_in(text: &str, words: &str) -> bool {
+pub(super) fn stands_in(text: &str, words: &str) -> bool {
     let is_in_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() && !has_no_spaces(c));
     let goes_on = |left, right| is_in_word(left) && is_in_word(right);
     text.match_indices(words).any(|(at, _)| {
