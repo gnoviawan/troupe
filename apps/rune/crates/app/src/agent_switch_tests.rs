@@ -463,39 +463,58 @@ fn a_message_for_a_switch_that_is_refused_stays_in_the_composer() {
     assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty());
 }
 
-#[test]
-fn a_message_for_a_switch_that_fails_comes_back_ahead_of_what_was_typed_since() {
+/// Gemini armed with no warm session to take over: the switch has to make its own. The composer
+/// holds "carry on" and a file, and sends them.
+fn sending_into_a_switch() -> (Runtime<State>, ui::composer::Attachment) {
     let mut rt = armed_to_gemini();
-    // No warm session to take over: the switch has to make its own.
     if !calls(&rt.state, WsRequestType::CreateSession).is_empty() {
         refuse(&mut rt, WsRequestType::CreateSession);
     }
-    let file = |name: &str| ui::composer::Attachment::FileRef {
-        id: name.into(),
-        name: name.into(),
+    let file = ui::composer::Attachment::FileRef {
+        id: "one.txt".into(),
+        name: "one.txt".into(),
         mime_type: "text/plain".into(),
-        path: format!("/work/{name}"),
+        path: "/work/one.txt".into(),
         preview_url: None,
-        app_owned_temp: false,
+        app_owned_temp: true,
     };
     rt.update_if(|s, _| {
-        s.draft_mut(&host()).attachments.push(file("one.txt"));
+        s.draft_mut(&host()).attachments.push(file.clone());
         true
     });
     send(&mut rt, "carry on");
-    assert_eq!(typed(&rt), "", "it is on its way");
-    rt.update_if(|s, _| {
-        let draft = s.draft_mut(&host());
-        draft.edit.insert("and this");
-        draft.attachments.push(file("two.txt"));
-        true
-    });
+    (rt, file)
+}
+
+#[test]
+fn a_message_for_a_switch_stays_in_the_composer_until_the_switch_fails_and_after() {
+    let (mut rt, file) = sending_into_a_switch();
+    let holds = |rt: &Runtime<State>, what: &str| {
+        let draft = rt.state.draft(&host()).expect("a draft");
+        assert_eq!((draft.edit.text.as_str(), &draft.attachments), ("carry on", &vec![file.clone()]), "{what}");
+    };
+    holds(&rt, "while the new agent starts");
+    assert!(rt.state.composer_locked(&host()), "it can be read, not edited");
     refuse(&mut rt, WsRequestType::CreateSession);
-    // The agent that was started for the switch is stopped first.
+    // The switch is not over: the agent that was started for it is stopped first.
+    send(&mut rt, "");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "the old agent does not get it meanwhile");
     answer(&mut rt, WsRequestType::KillAgent, Value::Null);
-    assert_eq!(typed(&rt), "carry on\n\nand this");
+    holds(&rt, "after the switch failed");
+    assert!(!rt.state.composer_locked(&host()));
+    send(&mut rt, "");
+    let sent = calls(&rt.state, WsRequestType::SendPrompt);
+    assert_eq!(sent.len(), 1, "it can be sent again, to the agent the chat still has");
+    assert_eq!(typed(&rt), "");
+}
+
+#[test]
+fn a_message_whose_switch_worked_leaves_the_old_chats_composer() {
+    let (mut rt, _) = sending_into_a_switch();
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
+    answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
     let draft = rt.state.draft(&host()).expect("a draft");
-    assert_eq!(draft.attachments, [file("one.txt"), file("two.txt")]);
-    assert!(rt.state.session.composer.switch_sends.is_empty());
-    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty());
+    assert!(draft.edit.text.is_empty() && draft.attachments.is_empty());
+    assert!(!rt.state.composer_locked(&host()));
 }

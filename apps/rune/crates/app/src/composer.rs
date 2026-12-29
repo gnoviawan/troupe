@@ -15,7 +15,7 @@ use ui::composer::field::{self, Trigger, TriggerKind};
 use ui::composer::menu::{self, ChatRef, Item, Listing, NoteRef, Panel, Row, Skill};
 
 use ui::composer::view::{Hooks, MenuView, QueueAct, QueueRow};
-use ui::composer::{Attachment, Part, Pill, Send};
+use ui::composer::{Attachment, Pill, Send};
 
 use crate::composer_mention_contexts::MentionContexts;
 use crate::composer_mentions::{MentionRecents, MentionSearch};
@@ -213,8 +213,9 @@ pub struct ComposerUi {
     pub picked_read: bool,
     /// The model refused the send this step (`ActionRejected`): the draft goes back.
     pub(crate) rejected: bool,
-    /// What a chat sent into an agent switch that still runs: it comes back if that fails.
-    pub(crate) switch_sends: BTreeMap<String, (TextEdit, Vec<Attachment>)>,
+    /// Chats whose message went into an agent switch that still runs. It stays in the composer,
+    /// read-only, until the new chat exists; if none comes, nothing was lost.
+    pub(crate) switch_sends: std::collections::BTreeSet<String>,
     /// Per session, the agent namespace its history names.
     pub namespaces: BTreeMap<String, String>,
     /// The project and folder of each chat the launcher started, until the chat list names it.
@@ -951,6 +952,10 @@ impl State {
             self.launch_from(host);
             return;
         };
+        if self.session.composer.switch_sends.contains(session) {
+            log::info!("[composer] send to {session} ignored: its last message is still on the way to another agent");
+            return;
+        }
         if !self.session.chat.loaded.contains(session) {
             log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
             return;
@@ -1021,37 +1026,36 @@ impl State {
         } else {
             // A sent recalled prompt ends its browse.
             self.draft_mut(host).history = Default::default();
+            if self.session.chat.acp.switch_in_flight(session) {
+                let draft = self.draft_mut(host);
+                (draft.edit, draft.attachments) = kept;
+                self.session.composer.switch_sends.insert(session.clone());
+                return;
+            }
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
-            if self.session.chat.acp.switch_in_flight(session) {
-                self.session.composer.switch_sends.insert(session.clone(), kept);
-            }
         }
     }
 
-    /// Gives back what a chat sent into an agent switch that failed, ahead of what was typed
-    /// since, and lets go of it once the switch is through.
+    /// An agent switch that a chat sent its message into is over: with a new chat the message
+    /// leaves the old one's composer, without one it is there to send again.
     pub(crate) fn settle_switch_sends(&mut self) {
         let returned = self.session.chat.acp.take_returned_sends();
-        for session in returned {
-            let Some((edit, mut attachments)) = self.session.composer.switch_sends.remove(&session) else { continue };
-            log::info!("[composer] the message of a failed agent switch goes back into {session}");
-            let host = Host::Chat(session);
-            let draft = self.draft_mut(&host);
-            let mut doc = field::doc_of(&edit);
-            let since = field::doc_of(&draft.edit);
-            if !since.is_blank() {
-                doc.parts.push(Part::Text("\n\n".into()));
-                doc.parts.extend(since.parts);
+        let over: Vec<String> =
+            self.session.composer.switch_sends.iter().filter(|chat| !self.session.chat.acp.switch_in_flight(chat)).cloned().collect();
+        for session in over {
+            self.session.composer.switch_sends.remove(&session);
+            if returned.contains(&session) {
+                log::info!("[composer] an agent switch failed; {session} keeps its message");
+                continue;
             }
-            field::set_doc(&mut draft.edit, &doc);
-            attachments.append(&mut draft.attachments);
-            draft.attachments = attachments;
+            let host = Host::Chat(session.clone());
+            let draft = self.draft_mut(&host);
+            draft.edit.clear();
+            let sent = std::mem::take(&mut draft.attachments);
+            self.register_sent_temps(&session, &sent);
             self.composer_changed(&host);
         }
-        let Self { session, .. } = self;
-        let acp = &session.chat.acp;
-        session.composer.switch_sends.retain(|chat, _| acp.switch_in_flight(chat));
     }
 
     /// The prompt command an `Effect::DispatchPrompt` asked for.

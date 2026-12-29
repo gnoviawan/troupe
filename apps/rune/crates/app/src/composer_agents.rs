@@ -131,7 +131,7 @@ impl State {
     pub(crate) fn composer_locked(&self, host: &Host) -> bool {
         match host {
             Host::Launcher(_) => self.session.composer.launching.is_some(),
-            Host::Chat(session) => self.restart_pending(session),
+            Host::Chat(session) => self.restart_pending(session) || self.session.composer.switch_sends.contains(session),
         }
     }
 

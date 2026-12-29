@@ -52,7 +52,7 @@
         "src/renderer/lib/acp-transport/tauri-verdicts.ts": "2ea6b118cea8cdf7700c162cc74fef4a86f5f11c",
         "src/renderer/lib/agents/acp-registry.ts": "145840484d1acea7d0b4cd8a44b635a3fff83647",
         "src/renderer/stores/acp-store/slices/misc.ts": "6dfd2232c8de812b253b6dbc2785d632c36d607d",
-        "src/renderer/stores/acp-store/slices/switch.ts": "86a6cb47b7021c448b7075141535e4496ab01d32",
+        "src/renderer/stores/acp-store/slices/switch.ts": "efa28b5a697925b949fcaf8da4396bd6e88e9115",
         "src/renderer/stores/acp-store/registry-mcp-fingerprints.ts": "7626335c928a55bab4e0a460f23a8ceaa837a434",
         "src/renderer/stores/acp-store/ephemeral-ids.ts": "dce1b139346a8d86c2538a0a272c64730ef56c2e",
         "src/renderer/stores/acp-store/slices/prompt-reconcile.ts": "30de4b5ce5b622695b7ccc8f002309f77ff81f80"

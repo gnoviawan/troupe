@@ -46,6 +46,7 @@ import {
   nextSeq,
   persistComposerOptions
 } from '../shared-state'
+import { acceptSwitch, forgetSwitchWaiters } from '../switch-accepted'
 import type { AcpState } from '../types'
 import { runPromptTurn } from './prompt'
 import { flushCoalescedSync, trimLiveWindow } from './transcript'
@@ -493,6 +494,7 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
         // user message). Before this a failure gives it back to the composer.
         const draftKey = PersistenceKeys.chatDraft(oldSession.projectId, sessionId)
         void persistenceApi.delete(draftKey).catch(() => {})
+        acceptSwitch(sessionId)
 
         // 2b. Composer picks made while the switch was armed belong to the NEW
         //     session — apply before the handoff prompt so the target agent
@@ -704,6 +706,7 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
       }
     } finally {
       inFlightAgentSwitches.delete(sessionId)
+      forgetSwitchWaiters(sessionId)
     }
   },
 

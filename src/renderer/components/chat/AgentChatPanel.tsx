@@ -162,7 +162,6 @@ export function AgentChatPanel({
   const { skills: availableSkills } = useAgentSkills(skillsProjectRoot)
   const switching = session?.switching ?? null
   const switchToConfigId = switching?.toConfigId ?? null
-  const switchArmed = switching !== null
   const switchPreparedSessionId = useAcpStore((s) =>
     switchToConfigId && session
       ? (s.preparedSessions[prepareChatKey(switchToConfigId, session.cwd, undefined)] ?? null)
@@ -484,9 +483,9 @@ export function AgentChatPanel({
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      return trackComposerSend(switchArmed, () => sendPrompt(sessionId, text))
+      return trackComposerSend(sessionId, () => sendPrompt(sessionId, text))
     },
-    [sendPrompt, sessionId, startAutoResume, switchArmed]
+    [sendPrompt, sessionId, startAutoResume]
   )
 
   const handleSendBlocks = useCallback(
@@ -498,11 +497,11 @@ export function AgentChatPanel({
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      return trackComposerSend(switchArmed, () =>
+      return trackComposerSend(sessionId, () =>
         sendPromptBlocks(sessionId, blocks, { displayBlocks })
       )
     },
-    [sendPromptBlocks, sessionId, startAutoResume, switchArmed]
+    [sendPromptBlocks, sessionId, startAutoResume]
   )
 
   const handleCancel = useCallback(() => {

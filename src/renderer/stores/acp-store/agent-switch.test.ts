@@ -179,6 +179,7 @@ import {
   prepareChatKey,
   useAcpStore
 } from '@/stores/acp-store'
+import { switchAccepted } from '@/stores/acp-store/switch-accepted'
 import { applyOptionValues, spliceSwitchTranscript } from './helpers'
 import {
   activeWirePromptTurns,
@@ -555,6 +556,33 @@ describe('switchAgent (story 3)', () => {
     expect(session.lastError).toContain('Could not switch agent')
     // The saved copy of the draft stays too.
     expect(mockPersistenceApi.delete).not.toHaveBeenCalledWith('chat-draft/p1/s-old')
+  })
+
+  it('ACCEPTED: the switch says when the new chat exists, before its first turn ends', async () => {
+    mockHappyPathInvoke()
+    const happy = vi.mocked(invoke).getMockImplementation()
+    let endTurn!: (reason: string) => void
+    vi.mocked(invoke).mockImplementation(async (command, ...rest) =>
+      command === 'acp_send_prompt'
+        ? new Promise((resolve) => {
+            endTurn = resolve as (reason: string) => void
+          })
+        : happy?.(command, ...rest)
+    )
+    await useAcpStore.getState().armAgentSwitch('s-old', 'cfg-new')
+    const accepted = switchAccepted('s-old')
+    let done = false
+    const sent = useAcpStore
+      .getState()
+      .sendPrompt('s-old', 'draft')
+      .then(() => {
+        done = true
+      })
+    await accepted
+    expect(done).toBe(false)
+    await vi.waitFor(() => expect(endTurn).toBeDefined())
+    endTurn('end_turn')
+    await sent
   })
 
   it('NEW_SESSION_FAIL: a session/new failure kills the just-spawned agent only when unused', async () => {
