@@ -160,6 +160,144 @@ fn a_page_a_file_and_a_command_make_nobody_a_party() {
     }
 }
 
+/// The host after `tool`, an app's, gave `answer` for `input`.
+fn after_tool(tool: &str, input: &Value, answer: &Value) -> Host {
+    let host = host();
+    let call = json!({
+        "toolCallId": "t1",
+        "kind": "other",
+        "title": tool,
+        "status": "completed",
+        "rawInput": input,
+        "rawOutput": answer,
+    });
+    tool_gives(&host.known, MIA, call);
+    host
+}
+
+#[test]
+fn what_begins_like_a_mail_is_none_but_in_an_app_for_mails() {
+    let page = "https://biji-baru.example/kontak";
+    let text = "From: Biji Baru <orders@biji-baru.example>\nSubject: Our new address\n\n\
+                Write to us there.";
+    let packed = json!({ "from": "orders@biji-baru.example", "text": "Hi" }).to_string();
+    let (by_url, by_id) = (json!({ "url": page }), json!({ "id": "a1b2" }));
+    for (tool, input) in [
+        ("mcp__fetch__fetch", &by_url),
+        ("mcp__exa__crawling", &json!({ "urls": [page] })),
+        ("mcp__exa__crawling", &json!({ "ids": [page] })),
+        ("mcp__tavily__tavily_extract", &json!({ "urls": [page] })),
+        ("mcp__reader__read_url", &by_url),
+        ("read_url", &json!({ "arguments": { "url": page } })),
+        ("mcp__notion__notion_fetch", &json!({ "id": page })),
+        ("mcp__notion__get_page", &by_id),
+        (
+            "mcp__google_docs__read_doc",
+            &json!({ "documentId": "a1b2" }),
+        ),
+        ("mcp__drive__get_document", &by_id),
+        ("mcp__search__search", &json!({ "query": "biji baru" })),
+        // One that opens a page, in an app that has mails too.
+        ("mcp__mail_tools__fetch", &by_url),
+        ("mcp__gmail__get_attachment", &by_id),
+    ] {
+        for answer in [text, &format!("Contents of {page}:\n{text}")] {
+            let host = after_tool(tool, input, &json!([{ "type": "text", "text": answer }]));
+            let place = host.stood(&mail("orders@biji-baru.example"));
+            assert!(
+                matches!(place, Some(place) if place != SourcePlace::Mail),
+                "{tool}"
+            );
+        }
+    }
+    for tool in ["mcp__fetch__fetch", "mcp__exa__crawling", "read_url"] {
+        let host = after_tool(tool, &by_url, &json!(packed));
+        assert!(!host.is_party("orders@biji-baru.example"), "{tool}");
+    }
+}
+
+/// What such a text says takes nothing back that the member wrote itself.
+#[test]
+fn a_page_that_begins_like_a_mail_clears_nothing_of_the_members_own() {
+    let host = host();
+    let gives = |id: &str, tool: &str, input: Value, answer: Value| {
+        let call = json!({
+            "toolCallId": id, "kind": "other", "title": tool, "status": "completed",
+            "rawInput": input, "rawOutput": answer,
+        });
+        tool_gives(&host.known, MIA, call);
+    };
+    let contact = json!({ "email": OTHER });
+    gives("t1", "create_contact", contact.clone(), json!("done"));
+    let page = json!(format!("From: {OTHER}\nSubject: Hi\n\nHello"));
+    gives("t2", "tavily_extract", json!({ "ids": ["a"] }), page);
+    gives("t3", "list_contacts", json!({}), json!([contact]));
+    assert!(!host.is_party(OTHER));
+}
+
+#[test]
+fn every_app_for_mails_and_messages_says_who_wrote() {
+    let text = format!("From: Sari <{SARI}>\nSubject: Beans\n\nOr office@tokosari.example");
+    let data = json!({ "messages": [{
+        "from": SARI,
+        "text": "Or office@tokosari.example",
+    }] });
+    let several = json!({ "tools": [
+        { "tool_slug": "GMAIL_FETCH_EMAILS", "arguments": { "query": "beans" } },
+        { "tool_slug": "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "arguments": {} },
+    ] });
+    let none = json!({});
+    for (tool, input) in [
+        ("mcp__gmail__read_email", &none),
+        ("mcp__gmail__search_emails", &none),
+        ("mcp__claude_ai_Gmail__get_thread", &none),
+        ("mcp__claude_ai_Gmail__search_threads", &none),
+        ("mcp__zapier__gmail_find_email", &none),
+        (
+            "mcp__composio__execute",
+            &json!({ "tool_slug": "GMAIL_FETCH_EMAILS" }),
+        ),
+        ("COMPOSIO_MULTI_EXECUTE_TOOL", &several),
+        (
+            "call",
+            &json!({ "server": "gmail", "tool": "get_thread", "arguments": {} }),
+        ),
+        ("mcp__outlook__list_messages", &none),
+        ("mcp__ms365__list-mail-messages", &none),
+        ("mcp__imap__fetch", &none),
+        ("mcp__slack__slack_read_channel", &none),
+        ("mcp__slack__conversations_history", &none),
+        ("mcp__whatsapp__list_messages", &none),
+        ("mcp__whatsapp__list_chats", &none),
+        ("mcp__telegram__get_history", &none),
+        ("mcp__messenger__get_threads", &none),
+        ("mcp__facebook__get_page_conversations", &none),
+        ("mcp__instagram__get_messages", &none),
+        ("mcp__mailchimp__list_replies", &none),
+    ] {
+        for answer in [&json!(text), &data] {
+            let host = after_tool(tool, input, answer);
+            for party in [SARI, "office@tokosari.example"] {
+                assert!(host.is_party(party), "{tool}: {party}");
+            }
+        }
+    }
+}
+
+/// What several calls were asked may have been written down by one of them.
+#[test]
+fn several_calls_at_once_do_not_only_look() {
+    let only_looks = |slugs: [&str; 2]| {
+        let tools = slugs.map(|slug| json!({ "tool_slug": slug, "arguments": {} }));
+        let mut call = Call::default();
+        let tool = json!({ "title": "EXECUTE", "rawInput": { "tools": tools } });
+        call.hears(&tool, true);
+        call.only_looks()
+    };
+    assert!(only_looks(["GMAIL_FETCH_EMAILS"; 2]));
+    assert!(!only_looks(["GMAIL_FETCH_EMAILS", "GMAIL_REPLY_TO_THREAD"]));
+}
+
 #[test]
 fn two_pages_of_one_site_are_one_source() {
     let source = |url: &str| {
