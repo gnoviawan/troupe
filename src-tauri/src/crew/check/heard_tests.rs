@@ -350,6 +350,18 @@ fn what_was_put_into_a_call_is_read_and_a_packed_file_is_not() {
 
     assert!(gave("search_contacts", json!({ "query": SARI })).only_looks);
     assert!(!gave("get_or_create_contact", json!({ "email": SARI })).only_looks);
+    let asks = |sql: &str| gave("mysql_query", json!({ "sql": sql })).only_looks;
+    assert!(asks(
+        "SELECT email, updated FROM contacts WHERE email = 'sari@tokosari.example'"
+    ));
+    for sql in [
+        "INSERT INTO contacts (email) VALUES ('sari@tokosari.example')",
+        "insert or ignore into contacts values ('sari@tokosari.example')",
+        "UPDATE crm.contacts AS c\nSET email = 'sari@tokosari.example'",
+        "DELETE FROM contacts WHERE email = 'sari@tokosari.example'",
+    ] {
+        assert!(!asks(sql), "{sql}");
+    }
     let long = "beans, ".repeat(MAX_READ / 7 + 1);
     assert!(gave("save_note", json!({ "text": long })).is_asked_cut);
 }

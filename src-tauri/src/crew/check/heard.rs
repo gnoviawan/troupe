@@ -157,6 +157,16 @@ const WRITE_WORDS: [&str; 20] = [
     "save", "send", "set", "store", "sync", "then", "update", "upsert", "write",
 ];
 
+/// What a database changes something with: a word, another that stands after it,
+/// and how many words after it at most. A tool "query" takes these too.
+const SQL_WRITES: [(&str, &str, usize); 5] = [
+    ("insert", "into", 3),
+    ("replace", "into", 1),
+    ("merge", "into", 1),
+    ("delete", "from", 1),
+    ("update", "set", 8),
+];
+
 impl Source {
     /// The one of the two that says more.
     pub(super) fn better(self, other: Self) -> Self {
@@ -321,10 +331,12 @@ impl Call {
         self.names.iter().any(|word| word.contains("mail")) || self.is_about(&MAIL_WORDS)
     }
 
-    /// Whether it writes nothing down, by its name.
+    /// Whether it writes nothing down, by its name and what a database is told.
     fn only_looks(&self) -> bool {
         let is_own = !self.is_app && matches!(self.kind.as_str(), "read" | "search" | "fetch");
-        is_own || (self.has_name(&READ_WORDS) && !self.has_name(&WRITE_WORDS) && !self.is_several)
+        let looks = is_own
+            || (self.has_name(&READ_WORDS) && !self.has_name(&WRITE_WORDS) && !self.is_several);
+        looks && !has_sql_that_writes(&self.input)
     }
 
     /// Reads all of it. That can be a whole page, so lock nothing meanwhile.
@@ -682,6 +694,20 @@ fn is_packed(text: &str) -> bool {
     let packed = data.map_or(text, |(_, packed)| packed);
     let is_sign = |c: u8| c.is_ascii_alphanumeric() || b"+/=-_".contains(&c);
     packed.len() > 4_096 && packed.bytes().all(is_sign)
+}
+
+fn has_sql_that_writes(input: &Value) -> bool {
+    let mut writes = false;
+    each_text(input, &mut |text| {
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words = words.filter(|word| !word.is_empty()).map(str::to_lowercase);
+        let words: Vec<String> = words.collect();
+        writes |= words.iter().enumerate().any(|(at, word)| {
+            let mut writes = SQL_WRITES.iter().filter(|(first, ..)| first == word);
+            writes.any(|(_, then, most)| words[at + 1..].iter().take(*most).any(|it| it == then))
+        });
+    });
+    writes
 }
 
 /// Each text in `value`, and each number as one.
