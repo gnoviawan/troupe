@@ -48,7 +48,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         (None, _) => {
             let row = match ui.unread {
                 Some(why) => retry(t, phone, "crew-your-phone-unread", why.words(), State::phone_read_again),
-                None => line(t, phone, "words", "Asking your computer...").role("status"),
+                None => line(t, phone, "words", "Asking your computer…").role("status"),
             };
             page.child(card(t, "crew-your-phone-reading", vec![row]))
         }

@@ -148,7 +148,7 @@ impl Trouble {
     pub fn words(self) -> &'static str {
         match self {
             Trouble::NotAKey => {
-                "That is not the whole key. It looks like 123456789:AAF... and stands in BotFather's last message."
+                "That is not the whole key. It looks like 123456789:AAF… and stands in BotFather's last message."
             }
             Trouble::KeyRefused => "Telegram doesn't know this key. Copy it again, or send BotFather /token for a new one.",
             Trouble::InUse => "Another service already uses this contact. Make a new one with /newbot.",

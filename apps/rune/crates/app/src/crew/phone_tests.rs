@@ -83,7 +83,7 @@ fn of_a_whole_message_only_the_key_is_sent_and_it_is_gone_once_it_was_taken() {
         tap(&mut rt, PRESS);
         assert_eq!(connects(&rt.state), [json!({"kind": "telegram", "key": KEY})]);
         assert_eq!(calls(&rt.state, CONNECT)[0].2, None, "nothing keeps it to send it again");
-        assert!(says(&rt, "Asking Telegram...") && field(&rt) == KEY);
+        assert!(says(&rt, "Asking Telegram…") && field(&rt) == KEY);
 
         update(&mut rt, |s| answer(s, CONNECT, Ok(hello(2, 600_000))));
         assert_eq!(field(&rt), "");
@@ -172,7 +172,7 @@ fn a_code_runs_out_by_itself_and_a_new_one_needs_no_key() {
     tap(&mut rt, PRESS);
     update(&mut rt, |s| answer(s, CONNECT, Ok(hello(2, 400))));
     tick(&mut rt);
-    assert!(says(&rt, "Waiting for your hello...") && tells(&rt, "The code works until "));
+    assert!(says(&rt, "Waiting for your hello…") && tells(&rt, "The code works until "));
     std::thread::sleep(Duration::from_millis(450));
     tick(&mut rt);
     assert!(says(&rt, "The code is too old.") && !says(&rt, "K7QM3XPD"));

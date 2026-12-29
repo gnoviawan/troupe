@@ -33,7 +33,7 @@ const MAKE: [&str; 4] = [
 ];
 const NEW_KEY: &str = "Make a new key: send BotFather /token, then paste the new one.";
 const KEY_LEFT: &str = "Your computer couldn't throw the old key away. Send BotFather /token for a new one, and the old one ends.";
-const ASKING: &str = "Asking Telegram...";
+const ASKING: &str = "Asking Telegram…";
 const FIRST: &str = "The first one to say hello is the one your crew listens to.";
 
 /// Words that tell what to do.
@@ -199,7 +199,7 @@ pub(super) fn hello(s: &State, t: &'static Tokens, now: &CrewMessenger, phone: b
             .child(open)
             .child(write.w_full())
             .child(quiet(t, phone, format!("The code works until {}.", clock(code.ends as i64))).wrap().w_full())
-            .child(say(t, phone, "Waiting for your hello...").role("status").w_full());
+            .child(say(t, phone, "Waiting for your hello…").role("status").w_full());
         let code = (!phone).then(|| qr(t, "crew-your-phone-hello-qr", "QR code that opens your contact in Telegram", code.qr.as_ref()));
         body([beside(left, code)])
     } else if asked == Some(PhoneCall::Connect) {
