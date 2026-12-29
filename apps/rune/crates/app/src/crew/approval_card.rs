@@ -94,6 +94,7 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         s.crew_ui.approvals.view_only,
         // The call shows who gets it, which the ledger does not have.
         s.crew_call(id).is_some(),
+        s.crew_ui.approvals.changed(id).is_some(),
     ];
     let files = (picture::stands_for(s, r), r.changed_after_yes.is_some());
     format!("{id} {parts:?} {} {} {files:?}", r.findings.len(), s.crew_queue(r, false).count())
