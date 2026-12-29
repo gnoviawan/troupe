@@ -697,10 +697,15 @@ class LauncherViewModel(
             val key = AskKey(ws.hostId, entry.configId, model)
             // Something else can be picked and asked by now, and this question would end that one.
             if (!stillPicked() || heard != null && clock() - heard.at < STALE_MS) return@launch
-            val answer = asks.ask(key) {
-                if (justPicked) {
+            val answer = asks.ask(key) { isCurrent ->
+                var seen = turn
+                while (justPicked) {
                     delay(PICK_SETTLES_MS)
-                    if (turn != agentTurn || onSheet && !local.value.pickerOpen) return@ask null
+                    if (!stillPicked() || onSheet && !local.value.pickerOpen) return@ask null
+                    if (seen == agentTurn) break
+                    // Picked again meanwhile. That tap asked nothing when this question was on its way, so this one waits for it.
+                    if (!isCurrent()) return@ask null
+                    seen = agentTurn
                 }
                 if (stillPicked()) ws.askAgent(project, entry, model) else null
             }

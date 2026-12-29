@@ -261,6 +261,25 @@ class ModelSettingsViewModelTest {
     }
 
     @Test
+    fun anAgentPickedAgainAfterOneThatIsKnownIsAskedOnce() = runTest(main.dispatcher) {
+        val third = Fixtures.gemini.copy(id = "third", configId = "acp-registry:third", name = "Third")
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini, third)
+        ws.agentCatalogs.value = mapOf(third.configId to AgentCatalog().startedWith(on("swe"), now))
+        ws.askResult = AskResult.Offered(on("opus"))
+        val vm = launcher()
+        for (tap in listOf(Fixtures.gemini, third, Fixtures.gemini)) {
+            on(vm, ModelPickerEvent.PickAgent(tap.configId))
+            advanceTimeBy(100)
+        }
+        advanceTimeBy(50)
+        assertTrue(ws.asked.isEmpty())
+        assertTrue("it still says that it loads", vm.state.value.picker.models is ModelListState.Loading)
+        advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS)
+        assertEquals(listOf(Fixtures.gemini.configId to null), ws.asked)
+        assertEquals("Opus 5.6. Low. Gemini CLI", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
     fun aSheetThatClosesRightAfterATapStartsNoAgent() = runTest(main.dispatcher) {
         ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
         ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now))

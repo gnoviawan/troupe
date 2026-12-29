@@ -390,14 +390,17 @@ class PickerRepository(
      * An agent starts for [chatId], and may start it on its defaults. What the chat had until now
      * has to be put back. The computer says what that is, in [page], as another device can have
      * changed it; without a page it is what this phone has. The reader's own picks go on top. [seen] is
-     * the mode the chat showed when the reader sent: one that asks less is [PendingPick.unseen].
+     * the mode the chat showed when the reader sent: one that asks less is [PendingPick.unseen]. Of what only the
+     * phone knew ([ChatControls.resting]) the level is set, which the chip shows. The rest can be from another chat.
      */
     internal fun reopening(chatId: SessionId, page: MaterializedSessionPayload?, seen: String?, configId: String?) = held(chatId).update { held ->
         val had = if (page == null) held.reported else held.reported.withPage(null, page)
         val now = ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered, resting = held.resting)
         // The settings of another model are not those of the one the reader picked since.
         val changesModel = held.pending.any { it.own && it.pick is ControlPick.Model && !had.runs(it.pick) }
-        val shown = now.known.picks().filterNot { changesModel && it is ControlPick.Option }.map {
+        val level = now.known.thoughtLevelOption?.id
+        fun isSet(option: ControlPick.Option) = !changesModel && (option.id == level || had.configOptions.any { it.id == option.id })
+        val shown = now.known.picks().filter { it !is ControlPick.Option || isSet(it) }.map {
             PendingPick(it, own = false, unseen = it is ControlPick.Mode && seen != null && goesPast(configId, it.id, shown = seen))
         }
         (shown + held.pending.filter { it.own } + held.settingsOfPick()).fold(now, ChatControls::with)

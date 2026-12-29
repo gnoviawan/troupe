@@ -141,15 +141,18 @@ internal class Asks {
     val now: StateFlow<Map<AskKey, Ask>> = all.asStateFlow()
     private var newest: AskKey? = null
 
-    /** Asks [question] for [key]; null when that is on its way already. One that others were asked after is not: they go first. */
-    suspend fun ask(key: AskKey, question: suspend () -> AskResult?): AskResult? {
+    /**
+     * Asks [question] for [key]; null when that is on its way already. One that others were asked after is not: they go
+     * first. The question is told whether it is still the one for its key.
+     */
+    suspend fun ask(key: AskKey, question: suspend (isCurrent: () -> Boolean) -> AskResult?): AskResult? {
         if (key == newest && all.value[key] is Ask.Asking) return null
         newest = key
         val mine = Ask.Asking()
         all.update { it + (key to mine) }
         var answer: AskResult? = null
         try {
-            answer = question()
+            answer = question { all.value[key] === mine }
         } finally {
             val failed = (answer as? AskResult.Failed)?.let { Ask.Failed(it.message) }
             all.update { if (it[key] !== mine) it else if (failed == null) it - key else it + (key to failed) }

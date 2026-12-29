@@ -661,17 +661,18 @@ class ModelSettingsTest : PlatformTest() {
         assertEquals(listOf("effort=medium of low/medium/high/max", "speed=standard of standard/fast"), computer.known("deep"))
     }
 
-    /** A chat at rest on Opus. Its history has the options [told], and the phone has heard since that Opus has three levels and starts on medium. */
+    /** A chat at rest on Opus. Its history has the options [told], and the phone has heard since that Opus has three levels, on medium, and that it was fast. */
     private suspend fun PicksHost.knowsMoreThanTheHistory(told: List<SessionConfigOption>?) {
         recorded(Running())
         val history = page(Running(), seq = 50).copy(configOptions = told)
         link.respond(WsRequestType.GetSessionPayloadTail, history)
         picker.seedFromHistory(chat, agent, history)
-        domain.catalogs.learn(entry.configId, "opus-5-5", options(Running(effort = "medium")).filter { it.id == "thought_level" })
+        val speed = Fixtures.configOptions("[${select("speed", null, "fast", "standard", "fast")}]")
+        domain.catalogs.learn(entry.configId, "opus-5-5", options(Running(effort = "medium")).filter { it.id == "thought_level" } + speed)
     }
 
     @Test
-    fun `an old chat whose history has no settings shows what the phone knows of its model and runs on it`() = runTest(UnconfinedTestDispatcher()) {
+    fun `an old chat whose history has no settings shows what the phone knows and runs on the level`() = runTest(UnconfinedTestDispatcher()) {
         val onlyModels = PicksHost(backgroundScope).let { host -> host.options(Running()).filter { it.id == "model" } }
         for (history in listOf(null, onlyModels)) {
             val host = PicksHost(backgroundScope).apply { knowsMoreThanTheHistory(history) }
@@ -680,10 +681,11 @@ class ModelSettingsTest : PlatformTest() {
 
             host.domain.showKnown(host.row)
             assertEquals(Running(effort = "medium"), host.shown)
+            assertEquals(listOf("thought_level", "speed"), host.picker.controlsFor(host.chat).value.modelSettings.map { it.id })
 
             host.type("go on")
             runCurrent()
-            assertEquals(listOf("thought_level medium", "say go on"), host.told)
+            assertEquals(listOf("thought_level medium", "say go on"), host.told, "nobody saw on the chip that it is fast")
             assertEquals(host.now, host.shown)
         }
     }
