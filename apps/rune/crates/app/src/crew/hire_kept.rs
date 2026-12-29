@@ -83,6 +83,7 @@ impl Editor {
                 || typed(&self.role.text, &self.role_opened)
                 || !self.apps.is_empty()
                 || !self.can_ask.is_empty()
+                || !self.works.is_empty()
                 || self.allow
                 || self.face_picked
                 || self.agent_picked
@@ -300,5 +301,6 @@ impl State {
         self.hire_is_back();
         let words = format!("{} joined your crew", hired.name.text.trim());
         self.toasts.push(self.now, ToastKind::Success, words, None);
+        self.folders_after_hire(&hired.sent.unwrap_or_default(), hired.works.folders);
     }
 }

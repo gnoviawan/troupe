@@ -188,7 +188,7 @@ fn role(s: &State, t: &'static Tokens) -> El {
 }
 
 /// One named control of a card.
-fn line(t: &Tokens, key: &str, title: &str, control: El) -> El {
+pub(super) fn line(t: &Tokens, key: &str, title: &str, control: El) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -207,11 +207,11 @@ fn line(t: &Tokens, key: &str, title: &str, control: El) -> El {
         .child(control)
 }
 
-/// The apps, and under them who they may ask.
+/// The apps, and under them who they may ask and where they work.
 fn can_use(s: &State, t: &'static Tokens, locked: bool) -> El {
     let asks = code_hire_brain::can_ask(s, t, false)
         .map(|control| ui::settings::card(t, "code-hire-can-ask-card", vec![line(t, "code-hire-can-ask", "Can ask", control)]));
-    col().w_full().gap(8.0).child(super::hire::apps(s, t, false, locked)).children(asks)
+    col().w_full().gap(8.0).child(super::hire::apps(s, t, false, locked)).children(asks).children(super::hire_works::card(s, t))
 }
 
 fn brain(s: &State, t: &'static Tokens) -> El {

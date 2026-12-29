@@ -127,7 +127,7 @@ pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
 mod computers;
-pub(crate) use computers::told_over_talk;
+pub(crate) use computers::{folders_on, told_over_talk};
 pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
@@ -209,6 +209,7 @@ mod hire;
 mod hire_ai;
 mod hire_form;
 mod hire_kept;
+mod hire_works;
 pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{
@@ -259,6 +260,7 @@ mod member_view;
 pub(crate) use member_view::avatar;
 mod made;
 pub mod made_scenes;
+mod member_folders;
 pub(crate) mod members;
 mod memory_undo;
 mod message_box;
@@ -472,6 +474,7 @@ pub use via_scenes::{
     code_chat_via_scene, group_via_light_scene, group_via_scene,
 };
 mod waiting_row;
+pub mod where_scenes;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
 mod work_view;

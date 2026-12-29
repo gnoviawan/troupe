@@ -11,6 +11,10 @@ mod does;
 mod head;
 #[path = "about_job.rs"]
 mod job;
+#[path = "about_where.rs"]
+mod where_;
+#[path = "about_where_rows.rs"]
+pub(super) mod where_rows;
 #[path = "about_brain.rs"]
 mod brain;
 pub(super) use brain::{brain_agent, cached_options, level_name, levels, model_label, runs_on};

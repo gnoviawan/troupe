@@ -15,7 +15,7 @@ const DAY: f64 = 86_400_000.0;
 const MINUTE: i64 = 60_000;
 
 /// Mia, whose chat was opened before, on `tab` of her page.
-fn mia(s: &mut State, tab: AboutTab) {
+pub(super) fn mia(s: &mut State, tab: AboutTab) {
     super::apps_scene(s);
     s.crew_apps.page = SettingsPage::Approvals;
     s.session.composer.agents = ["Assistant", "Second assistant"]

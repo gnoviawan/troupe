@@ -84,7 +84,7 @@ fn crew(s: &mut State) {
 const MINUTE: u64 = 60_000;
 
 /// This desktop, the shop's computer and a laptop that is off, as the app keeps them.
-fn computers(s: &mut State) {
+pub(super) fn computers(s: &mut State) {
     s.host_switcher.is_desktop = true;
     s.host_switcher.active_host_id = LOCAL_HOST_ID.to_owned();
     s.session.projects.store.is_loaded = true;

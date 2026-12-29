@@ -2,6 +2,7 @@
 # Without sizes a scene is drawn at 1440x900 and 390x844. Sizes after the name replace both.
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-crew-about
+code-crew-about-folders 1440x900 390x1400 320x1600
 code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
 code-crew-about-skills
@@ -31,6 +32,7 @@ code-crew-group-box-skills
 code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
+code-crew-hire-folders 1440x1600 390x2000 320x2200
 code-crew-hire-profile
 code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
@@ -59,6 +61,16 @@ crew-about-brain-go-on 1440x900 390x844 320x640
 crew-about-brain-none
 crew-about-brain-other-ai 1440x900 390x844 320x640
 crew-about-brain-signed-out 1440x900 390x844 320x640
+crew-about-folders 1440x900 390x844 390x1400 320x640 320x1600
+crew-about-folders-adding 1440x900 390x1400 320x1600
+crew-about-folders-cannot 1440x900 390x1400 320x1600
+crew-about-folders-full 1440x900 390x1400 320x1600
+crew-about-folders-gone 1440x900 390x1400 320x1600
+crew-about-folders-indonesian 1440x900 390x1400 320x1600
+crew-about-folders-light 1440x900 390x1400 320x1600
+crew-about-folders-none 1440x900 390x1400 320x1600
+crew-about-folders-pick 1440x900 390x844 320x640
+crew-about-folders-refused 1440x900 390x1400 320x1600
 crew-about-job-full 1440x900 390x844 320x640
 crew-about-job-saved 1440x900 390x844 320x640
 crew-about-job-shared 1440x900 390x844 320x640

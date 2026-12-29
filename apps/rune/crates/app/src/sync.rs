@@ -590,6 +590,8 @@ impl State {
         // What is typed in its search stays, and so does what it offers to put back.
         let mut known = if kept { std::mem::take(&mut self.crew_ui.known) } else { Default::default() };
         known.relink();
+        // So do the folders that are on their way, and those of a hire that wait for a link.
+        let folders = if kept { std::mem::take(&mut self.crew_ui.folders) } else { Default::default() };
         // The key that is typed stays in its field.
         let mut phone = if kept { std::mem::take(&mut self.crew_ui.phone) } else { Default::default() };
         phone.relink();
@@ -651,6 +653,7 @@ impl State {
             memory,
             memory_undo,
             known,
+            folders,
             phone,
             remembered,
             made,

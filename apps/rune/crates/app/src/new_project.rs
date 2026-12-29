@@ -35,6 +35,16 @@ pub enum PickFor {
     ProjectSettings,
     /// Import the picked folder straight into this group (`Import project…`).
     GroupImport(String),
+    /// A folder for a teammate, in the place of the one with the id `instead`.
+    TeammateFolder { member: String, instead: Option<String> },
+    /// A folder for the teammate Code's hire form is for.
+    HireFolder,
+}
+
+impl PickFor {
+    pub(crate) fn for_teammate(&self) -> bool {
+        matches!(self, Self::TeammateFolder { .. } | Self::HireFolder)
+    }
 }
 
 /// One creation in flight.
@@ -364,9 +374,15 @@ impl State {
     pub(crate) fn browse_folder(&mut self, pick_for: PickFor, tx: &mut rune::Tx) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.first_run.config.as_ref().is_some_and(|c| c.host_local.is_some()) {
-            let options = rune::FileDialogOptions { title: "Select Project Folder".into(), ..Default::default() };
+            let title = self.folder_picker_title(&pick_for).unwrap_or_else(|| "Select Project Folder".to_owned());
+            let options = rune::FileDialogOptions { title, ..Default::default() };
             let picked_for = pick_for.clone();
+            let computer = self.crew_computer();
             tx.open_folder(options, move |s: &mut State, answer, _tx| match answer {
+                // Another computer was opened behind the dialog, and the folder is not on that one.
+                Ok(Some(_)) if picked_for.for_teammate() && s.crew_computer() != computer => {
+                    log::info!("[new-project] a folder for a teammate was picked for another computer");
+                }
                 Ok(Some(path)) => s.folder_picked(picked_for.clone(), &path.to_string_lossy()),
                 Ok(None) => log::info!("[new-project] folder dialog cancelled"),
                 Err(e) => {
@@ -664,6 +680,8 @@ impl State {
                 self.session.project_ui.path = TextEdit::new(path);
             }
             PickFor::GroupImport(group) => self.import_project_into_group(&group, path),
+            PickFor::TeammateFolder { member, instead } => self.teammate_folder_picked(&member, instead, path),
+            PickFor::HireFolder => self.hire_folder_picked(path),
             _ => log::info!("[new-project] a picked folder found its form closed"),
         }
     }
