@@ -10,7 +10,8 @@
 //! when the member's agent changed since, and the old one stays to be read. Any
 //! chat begins with the account, apps, model, thinking and mode the member has
 //! then, and gets what is changed later before its next turn
-//! ([`super::picks`]).
+//! ([`super::picks`]). The personal chat goes on with another AI only when a
+//! person says so ([`super::another_ai`]).
 //!
 //! From the moment the agent has the chat until the record does, the chat has
 //! a seat in the index ([`super::seats`]), so nothing it asks for meanwhile is
@@ -30,9 +31,10 @@
 use agent_client_protocol::schema::v1::SessionConfigOption;
 
 use super::asking::opening_ask_rules;
-use super::model::{CrewError, CrewMember, MemberId};
+use super::model::{CrewError, CrewMember, CrewState, MemberId};
 use super::place::{Place, Replaced};
-use super::store::CrewStore;
+use super::seats::OpeningSeat;
+use super::store::{CrewStore, CrewView};
 use crate::acp::chat_turn::{live_owner, open_host_chat_resolving, OpenChatError, OpenedChat};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
@@ -57,6 +59,9 @@ pub enum OpenMemberChatError {
     AgentDidNotStart(String),
     /// The agent started but did not open the chat.
     ChatDidNotOpen(String),
+    /// The member still works in the chat that another one is to replace, or
+    /// waits there for an answer.
+    AtWork,
 }
 
 impl OpenMemberChatError {
@@ -67,6 +72,7 @@ impl OpenMemberChatError {
             Self::Crew(error) => error.code(),
             Self::UnknownAgent(_) => "not_found",
             Self::AgentDidNotStart(_) | Self::ChatDidNotOpen(_) => "CREW_CHAT_FAILED",
+            Self::AtWork => "CREW_MEMBER_BUSY",
         }
     }
 }
@@ -78,6 +84,7 @@ impl std::fmt::Display for OpenMemberChatError {
             Self::UnknownAgent(agent) => write!(f, "no installed agent is named {agent}"),
             Self::AgentDidNotStart(error) => write!(f, "the member's agent did not start: {error}"),
             Self::ChatDidNotOpen(error) => write!(f, "the member's chat did not open: {error}"),
+            Self::AtWork => f.write_str("the member is still at work in that chat"),
         }
     }
 }
@@ -165,6 +172,35 @@ async fn open_chat(
         }
         log::info!("[crew] a chat of {id} is gone, lost or on another agent; opening a new one");
     }
+    let new = start_chat(acp, store, &view.state, &member, place, resolve).await?;
+    let recorded = if place.is_personal() {
+        store.set_member_chat(&id, hire, Some(&new.chat.0))
+    } else {
+        store.record_place_chat(&id, hire, place, &new.chat.0, replaced)
+    };
+    let recorded = recorded.map_err(Into::into);
+    keep_chat(acp, store, &member, place, new, recorded).await
+}
+
+/// A chat that an agent has and the record does not have yet.
+pub(super) struct NewChat<'a> {
+    pub(super) chat: SessionId,
+    agent: AgentId,
+    usual_model: Option<String>,
+    _seat: OpeningSeat<'a>,
+}
+
+/// Starts the agent of `member` and a chat for `place` on it, with all that
+/// the member has. Nothing is recorded.
+pub(super) async fn start_chat<'a>(
+    acp: &AcpManager,
+    store: &'a CrewStore,
+    crew: &CrewState,
+    member: &CrewMember,
+    place: &Place,
+    resolve: AgentResolver<'_>,
+) -> Result<NewChat<'a>, OpenMemberChatError> {
+    let id = MemberId::parse(&member.id)?;
     let config = resolve(&member.brain.agent_id)
         .ok_or_else(|| OpenMemberChatError::UnknownAgent(member.brain.agent_id.clone()))?;
     let home = store
@@ -195,7 +231,7 @@ async fn open_chat(
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
-            ask_rules: opening_ask_rules(&view.state, &member, place),
+            ask_rules: opening_ask_rules(crew, member, place),
             ..SessionCreationContext::default()
         },
         "crew",
@@ -208,26 +244,26 @@ async fn open_chat(
     let usual_model = created.models.map(|models| models.current_model_id);
     let chat = created.session_id;
     acp.note_opened_apps(&agent_id, &chat, &member.mcp_servers);
-    let _seat = store.seat_opening(&chat.0, &id, hire, place);
+    let seat = store.seat_opening(&chat.0, &id, member.created_at, place);
     if let Some(personal) = &shares_account {
         acp.claude_agent().share_chat_account(personal, &chat.0);
         acp.codex_agent().share_chat_account(personal, &chat.0);
         acp.antigravity_agent()
             .share_chat_account(personal, &chat.0);
     }
-    save_member_apps(acp, &member, &chat.0).await;
+    save_member_apps(acp, member, &chat.0).await;
     apply_brain(
         acp,
         &agent_id,
         &chat,
-        &member,
+        member,
         created.config_options.as_deref(),
     )
     .await;
     store
         .opened_chat(
             acp,
-            &member,
+            member,
             &agent_id,
             &chat,
             created.modes,
@@ -237,30 +273,41 @@ async fn open_chat(
     let title = store.place_title(&chat.0);
     let title = title.unwrap_or_else(|| member.name.clone());
     name_chat(acp, &agent_id, &chat, title).await;
-    let recorded = if place.is_personal() {
-        store.set_member_chat(&id, hire, Some(&chat.0))
-    } else {
-        store.record_place_chat(&id, hire, place, &chat.0, replaced)
+    Ok(NewChat {
+        chat,
+        agent: agent_id,
+        usual_model,
+        _seat: seat,
+    })
+}
+
+/// Answers the id of `new` once it is `recorded`. One that is not is deleted,
+/// with its agent.
+pub(super) async fn keep_chat(
+    acp: &AcpManager,
+    store: &CrewStore,
+    member: &CrewMember,
+    place: &Place,
+    new: NewChat<'_>,
+    recorded: Result<CrewView, OpenMemberChatError>,
+) -> Result<String, OpenMemberChatError> {
+    let id = &member.id;
+    let chat = redact_session_id(&new.chat.0);
+    let view = match recorded {
+        Ok(view) => view,
+        Err(error) => {
+            log::warn!("[crew] a chat of {id} was not recorded ({error}); deleting chat {chat}");
+            discard(acp, &new.agent, &new.chat).await;
+            store.remove_unowned_empty_home(&MemberId::parse(id)?);
+            return Err(error);
+        }
     };
-    if let Err(error) = recorded {
-        log::warn!(
-            "[crew] a chat of {id} was not recorded ({error}); deleting chat {}",
-            redact_session_id(&chat.0)
-        );
-        discard(acp, &agent_id, &chat).await;
-        store.remove_unowned_empty_home(&id);
-        return Err(error.into());
+    super::picks::opened(store, member, place, &new.chat, new.usual_model);
+    if let Some(current) = view.state.member(id) {
+        save_member_apps(acp, current, &new.chat.0).await;
     }
-    super::picks::opened(store, &member, place, &chat, usual_model);
-    let current = store.state().member(member_id).cloned();
-    if let Some(current) = current {
-        save_member_apps(acp, &current, &chat.0).await;
-    }
-    log::info!(
-        "[crew] opened chat {} of {id} on agent {agent_id}",
-        redact_session_id(&chat.0)
-    );
-    Ok(chat.0)
+    log::info!("[crew] opened chat {chat} of {id} on agent {}", new.agent);
+    Ok(new.chat.0)
 }
 
 /// Save ids only, including missing/disabled entries for a later reopen.

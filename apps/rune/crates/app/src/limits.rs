@@ -238,6 +238,7 @@ impl State {
                 scheduled: None,
                 next: Next::Warning { switch_to, menu },
                 teammate: None,
+                pick_ai: false,
                 phone,
             });
         }
@@ -258,8 +259,11 @@ impl State {
         } else {
             ctx.alternatives.first()
         };
+        let other_ai = self.goes_on_with(session);
         let next = if let Some(name) = ui.switching.get(session) {
             Next::Switching(name.clone())
+        } else if let Some(ai) = other_ai {
+            Next::GoingOn(ai)
         } else if let Some(best) = chosen {
             if claude {
                 Next::Switch {
@@ -299,20 +303,25 @@ impl State {
         } else if scheduled.is_some() {
             Next::None
         } else {
-            Next::NoRoom { add_account: self.writes_admitted(), resume: ctx.limit.resets_at.is_some() }
+            let passed = ctx.limit.resets_at.is_some_and(|at| at * 1000.0 <= crate::ids::now_ms());
+            Next::NoRoom { add_account: self.writes_admitted(), resume: ctx.limit.resets_at.is_some(), passed }
         };
         let (title, body) = match &teammate {
             Some(name) => {
                 let ai = self.chat_ai(session);
                 let at = ctx.limit.resets_at.map(|s| s * 1000.0).filter(|_| scheduled.is_none());
-                (crate::crew::failures::limit_reached(ai.as_deref()), at.map(|at| crate::crew::failures::can_go_on(name, at)))
+                let on = at.map(|at| crate::crew::failures::can_go_on(name, at));
+                let refused = self.another_ai_refused(session).map(str::to_owned);
+                let body = refused.into_iter().chain(on).collect::<Vec<_>>().join(" ");
+                (crate::crew::failures::limit_reached(ai.as_deref()), Some(body).filter(|body| !body.is_empty()))
             }
             None => (
                 lim::notice_title(ctx.provider, &ctx.name, &ctx.limit),
                 Some(lim::notice_body(ctx.provider, ctx.reset.as_deref(), chosen)),
             ),
         };
-        Some(LimitDock { key, at_limit: true, title, body, scheduled, next, teammate, phone })
+        let pick_ai = teammate.is_some() && self.groups_locked().is_none();
+        Some(LimitDock { key, at_limit: true, title, body, scheduled, next, teammate, pick_ai, phone })
     }
 
     /// A press in a chat's limit dock.
@@ -346,11 +355,7 @@ impl State {
             }
             LimitAct::CancelResume => self.limit_resume(ctx.provider, session, None),
             LimitAct::AddAccount => self.open_settings(Some(crate::settings_accounts::PAGE)),
-            LimitAct::PickAi => {
-                if let Some(id) = self.crew_member_for_chat(session).map(|m| m.id.clone()) {
-                    self.open_member_brain(&id);
-                }
-            }
+            LimitAct::PickAi => self.ask_which_ai(session, format!("limit-{}-{session}-pick-ai", ctx.provider.id())),
         }
     }
 

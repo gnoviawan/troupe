@@ -360,10 +360,15 @@ impl RoomsEngine {
                     self.change_work(Works::OfWork(&work.id), |works, _| {
                         let at = position(works, &work.id)?;
                         works[at].chat_id = chat;
-                        let is_at_limit = works[at].why == Some(CrewWorkWhy::AiLimit);
-                        if is_at_limit && works[at].is_running() {
-                            // Of the AI that the member had before.
+                        // Of the AI that the member had before.
+                        if works[at].waits_for_limit() {
                             works[at].next_at = Some(now);
+                        } else if works[at].group_id.is_none()
+                            && works[at].halted_by_limit()
+                            && may_go_on(works, at)
+                        {
+                            // The person picked the other AI to go on here.
+                            works[at].start(None, now);
                         }
                         Ok(Some(at))
                     })?;
@@ -405,18 +410,17 @@ impl RoomsEngine {
         })
     }
 
-    /// The chat in which the member of `work` goes on with it. A group's is a
-    /// new one once the member got another AI, or its agent lost the old one.
+    /// The chat in which the member of `work` goes on with it. It is a new one
+    /// once the member got another AI, or a group's agent lost the old one.
     fn chat_of(&self, work: &Work) -> Option<String> {
         if !self.crew().is_over(&work.chat_id) {
             return Some(work.chat_id.clone());
         }
-        let group = Place::Group {
-            id: work.group_id.clone()?,
-        };
+        let group = work.group_id.clone().map(|id| Place::Group { id });
         let crew = self.crew().state();
         let member = crew.member(&work.member_id)?;
-        crew.chat_in(member, &group).map(str::to_string)
+        let chat = crew.chat_in(member, &group.unwrap_or(Place::Personal));
+        chat.map(str::to_string)
     }
 
     pub(in crate::crew::rooms) fn close_work(

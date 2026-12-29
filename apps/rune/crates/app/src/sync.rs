@@ -615,6 +615,8 @@ impl State {
         skill_work.relink();
         let mut works = if kept { std::mem::take(&mut self.crew_ui.works) } else { Default::default() };
         works.relink();
+        let mut other_ai = if kept { std::mem::take(&mut self.crew_ui.other_ai) } else { Default::default() };
+        other_ai.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -646,6 +648,7 @@ impl State {
             skills,
             skill_work,
             works,
+            other_ai,
             routines,
             initiative,
             offers,

@@ -104,13 +104,16 @@ impl State {
     /// The title of a chat that is in no list: "Raka's work in Shop team".
     pub(crate) fn work_title(&self, chat: &str) -> Option<String> {
         let seat = self.crew.seat(chat)?;
-        let place = self.place_words(&seat)?;
-        Some(format!("{}'s work {place}", seat.name.unwrap_or(PAST)))
+        // Until the chat that takes over is here, this one is still theirs.
+        let place = self.place_words(&seat).filter(|_| !self.goes_on_elsewhere(chat))?;
+        let what = if seat.place == Place::Earlier { "chat" } else { "work" };
+        Some(format!("{}'s {what} {place}", seat.name.unwrap_or(PAST)))
     }
 
     fn place_words(&self, seat: &Seat<'_>) -> Option<String> {
         Some(match seat.place {
             Place::Personal => return None,
+            Place::Earlier => "from before".to_owned(),
             Place::Group(id) => {
                 let name = self.group_named(id).map(|group| group.name.as_str());
                 format!("in {}", name.unwrap_or("a deleted group"))

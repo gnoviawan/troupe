@@ -174,6 +174,8 @@ pub struct State {
     pub read_only_reason: Option<String>,
     /// How much each member asks, by the host's word. None from a host that does not say.
     pub asks: Option<AsksView>,
+    /// Whether a teammate can go on with another AI in their own chat. An older host cannot.
+    pub takes_another_ai: bool,
     /// What each chat of the crew is for ([`crate::crew_places`]).
     pub(crate) seats: Seats,
     pub loaded: bool,
@@ -207,6 +209,7 @@ impl Default for State {
             read_only: false,
             read_only_reason: None,
             asks: None,
+            takes_another_ai: false,
             seats: Seats::default(),
             loaded: false,
             unavailable: None,
@@ -378,6 +381,8 @@ impl State {
             asks: Option<Value>,
             #[serde(default)]
             retained_chats: Option<Value>,
+            #[serde(default)]
+            takes_another_ai: bool,
         }
         let v: View = serde_json::from_value(value)?;
         self.seats = Seats::read(&v.members, v.retained_chats.as_ref());
@@ -389,6 +394,7 @@ impl State {
         self.read_only = v.read_only;
         self.read_only_reason = v.read_only_reason;
         self.asks = AsksView::read(v.asks.as_ref());
+        self.takes_another_ai = v.takes_another_ai;
         self.loaded = true;
         self.unavailable = None;
         Ok(())

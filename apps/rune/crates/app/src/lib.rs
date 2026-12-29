@@ -1570,6 +1570,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_talk_end_tick(tx);
     changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
+    changed |= state.crew_other_ai_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
     changed |= state.crew_apps_tick();
@@ -1722,6 +1723,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
             ("crew-about-brain-account", crew::about_brain_account_scene),
+            ("crew-about-brain-go-on", crew::about_brain_go_on_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
             ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
@@ -2048,6 +2050,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-member-doing", crew::member_doing_scene),
             ("crew-member-days", crew::member_days_scene),
             ("crew-member-limit", crew::member_limit_scene),
+            ("crew-member-limit-pick", crew::member_limit_pick_scene),
+            ("crew-member-went-over", crew::member_went_over_scene),
             ("crew-member-limit-told", crew::member_limit_told_scene),
             ("crew-member-limit-wait", crew::member_limit_wait_scene),
             ("crew-member-app-sign-in", crew::member_app_sign_in_scene),
