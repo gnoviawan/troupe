@@ -146,7 +146,8 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     let (tall, hidden_waits) = if narrow { folded_band(s) } else { (band(phone), false) };
     let head = if narrow {
         let home = home_button(s, t, true, phone, collapsed || hidden_waits);
-        col().items_center().child(toggle(s, t, size)).child(home).child(add_button(s, t, size))
+        let line = ui::shell::section_divider(t).key("rail-section-crew");
+        col().items_center().child(line).child(home).child(toggle(s, t, size)).child(add_button(s, t, size))
     } else {
         // Its "+" stands over the ones of Projects and Quick chats.
         row()
