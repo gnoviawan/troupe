@@ -261,3 +261,19 @@ fn the_snapshots_page_and_create_dialog_are_sentence_case() {
     assert!(says(&rt, "Create snapshot"), "the dialog title");
     assert!(says(&rt, "Snapshot name"), "the name field's label");
 }
+
+/// On the phone, Files and New terminal are reachable from the Snapshots page.
+#[test]
+fn a_file_or_a_terminal_opened_from_the_snapshots_page_is_on_screen() {
+    let open: [fn(&mut State); 2] = [|s| s.open_file("/w/alpha/a.md"), |s| s.new_terminal(None)];
+    for open in open {
+        let mut s = crate::tests::showing_alpha();
+        s.route = Route::Snapshots;
+        open(&mut s);
+        assert_eq!(s.route, Route::Workspace);
+    }
+    let mut own = crate::tests::showing_alpha();
+    own.route = Route::ThreadWindow("chat-1".into());
+    own.open_file("/w/alpha/a.md");
+    assert_eq!(own.route, Route::ThreadWindow("chat-1".into()), "a chat's own window stays what it is");
+}

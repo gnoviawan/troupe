@@ -111,6 +111,7 @@ impl State {
         if !self.admit_editor_file(path) {
             return;
         }
+        self.show_workspace();
         self.session.workspace.step(model::workspace::Event::AddEditorTab(path.to_owned(), None));
         self.sync_editors();
     }

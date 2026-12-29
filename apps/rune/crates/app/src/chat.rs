@@ -228,7 +228,10 @@ impl State {
     /// route the page or the browser's history names, a chat that just started.
     pub(crate) fn show_chat(&mut self, session_id: &str) {
         self.open_stopped_chat(session_id);
-        self.leave_ssh_workspace_if_open();
+        self.show_workspace();
+        if self.lives_in_quick_view(session_id) {
+            return self.show_quick_chat(session_id);
+        }
         // The chat opens as a tab: the quick chat view covering the panes closes
         // (`useMobileTabActions.selectTab`).
         self.leave_quick_view("open-chat");
@@ -245,6 +248,30 @@ impl State {
                 self.select_project(&project);
             }
             _ => self.add_chat_tab(session_id),
+        }
+    }
+
+    /// A quick chat and a crew's chat belong to no project: their one home is the quick chat view.
+    fn lives_in_quick_view(&self, session_id: &str) -> bool {
+        self.is_quick_chat(session_id) || self.session.chats.get(session_id).is_some_and(model::chats::Chat::is_crew)
+    }
+
+    fn show_quick_chat(&mut self, session_id: &str) {
+        log::info!("[chat] open quick chat {session_id}");
+        // The newest pick wins over a chat or a launcher that waits for its project.
+        self.session.chat.open_when_shown = None;
+        self.new_chat.when_shown = None;
+        self.leave_quick_view("open-quick-chat");
+        self.hide_workspace_launcher();
+        self.new_chat.quick = Some(crate::new_chat::QuickView::Chat(session_id.to_owned()));
+    }
+
+    /// Back from another page or the SSH workspace, so what opens next is seen
+    /// (`returnToWorkspaceRoute`). A chat's own window has no other page.
+    pub(crate) fn show_workspace(&mut self) {
+        self.leave_ssh_workspace_if_open();
+        if !matches!(self.route, crate::Route::ThreadWindow(_)) {
+            self.route = crate::Route::Workspace;
         }
     }
 
