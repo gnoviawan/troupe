@@ -880,3 +880,26 @@ fn on_a_short_phone_the_git_sheet_scrolls_to_commit() {
     assert!(commit[1] >= 0.0 && commit[1] + commit[3] <= 400.5, "{commit:?}");
     assert!(commit[3] >= 40.0, "the whole button: {commit:?}");
 }
+
+#[test]
+fn a_hidden_window_polls_no_git_and_catches_up_when_it_shows() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.session.git.hidden = true;
+    s.now = 100.0;
+    assert_eq!(s.git_tick(), None, "nothing to wake for");
+    assert!(sent(&mut s).is_empty());
+    s.session.git.hidden = false;
+    assert!(s.git_tick().is_some());
+    assert!(sent(&mut s).iter().any(|path| path == "/git/status"), "the poll was due");
+}
+
+#[test]
+fn the_apps_poll_tells_git_whether_the_window_shows() {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for visible in [false, true] {
+        rt.set_live_visible(visible);
+        crate::tests::polled(&mut rt);
+        assert_eq!(rt.state.session.git.hidden, !visible);
+    }
+}

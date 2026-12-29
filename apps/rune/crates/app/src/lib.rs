@@ -1307,6 +1307,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_saved_draft = state.composer_drafts_tick();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
+    state.session.git.hidden = !tx.window_visible();
     let next_git = state.git_tick();
     // After `pump`, which hands over the answers whose next steps run here.
     let next_card_call = state.card_calls_tick(now, tx);
