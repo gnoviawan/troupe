@@ -51,7 +51,7 @@ export interface CheckWire {
 /** How the turn ends: as every turn does, with the error of a used up plan, or cancelled before. */
 export type CheckEnd = 'end' | 'usedUp' | 'over'
 
-const RIGHT = 'orders@roaster.example'
+export const RIGHT = 'orders@roaster.example'
 /** One letter more. The person never writes it. */
 const ALMOST = 'orders@roasters.example'
 const NOT_SENT = 'All right, I did not send it.'
@@ -67,7 +67,7 @@ const order = (to: string, what: string): CheckStep => ({
   no: NOT_SENT
 })
 
-const orders = (to: string, what: string): CheckStep[] => [
+export const orders = (to: string, what: string): CheckStep[] => [
   order(to, what),
   { say: `The order for ${what} is out.` }
 ]

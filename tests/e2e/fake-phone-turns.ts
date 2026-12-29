@@ -6,7 +6,7 @@
  * the phone reads as one. What it asks for with its own tools has the shapes of claude-agent-acp.
  */
 
-import { answerOf, type CheckStep, type CheckWire } from './fake-check-turns'
+import { answerOf, type CheckStep, type CheckWire, orders, RIGHT } from './fake-check-turns'
 
 const NOT_DONE = 'All right, I left it as it is.'
 
@@ -77,6 +77,26 @@ const asks = (question: string, options: string[], answered: (answer: string) =>
   }
 })
 
+/** Writes a skill down, as every AI does. `because` has to stand in the message. */
+const learns: CheckStep = {
+  no: '',
+  by: async (wire, say) => {
+    const { words } = answerOf(
+      await wire.callHost('crew_skill_save', {
+        name: 'Shelf labels',
+        when: 'A shelf gets a new label',
+        steps: ['Write the price first.', 'Write the name of the bean under it.'],
+        lookOut: [],
+        because: 'Write the price first on every label'
+      })
+    )
+    if (wire.isOver()) return 'over'
+    const waits = words.includes('waits')
+    say(waits ? 'I would like to do it like this every time. May I?' : `SKILL_ANSWER=${words}`)
+    return 'yes'
+  }
+}
+
 const PRICES = `Here is what they ask for one kilo:
 
 | Roaster | Gayo | Toraja |
@@ -136,6 +156,26 @@ const SCENES: Array<{ words: string; steps: CheckStep[] }> = [
     words: 'say good evening to the shop',
     steps: [{ say: 'Good evening. We close at nine today.' }]
   },
+  { words: '6 kg of java', steps: orders('sari@beans.example', '6 kg of Java') },
+  {
+    words: 'our welcome letter',
+    steps: [
+      {
+        app: 'Mail',
+        tool: 'send_email',
+        args: {
+          to: RIGHT,
+          subject: 'Welcome to Kopi Arunika',
+          body: 'Hello, it is good to work with you.',
+          template_id: 'tpl_7f3a'
+        },
+        no: 'All right, I did not send it.'
+      },
+      { say: 'The letter is out.' }
+    ]
+  },
+  { words: 'write the price first on every label', steps: [learns] },
+  { words: 'order the beans for the week', steps: orders(RIGHT, '7 kg of Bali') },
   { words: 'are you still there after a week', steps: [{ say: 'I am, and the shop is fine.' }] }
 ]
 

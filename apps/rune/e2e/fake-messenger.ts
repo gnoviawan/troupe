@@ -462,6 +462,8 @@ function does(body: Buffer): { status: number; body: unknown } {
       return { status: 200, body: {} }
     }
     case 'numbers':
+      // They do so after a week. By then it has thrown away what nobody fetched.
+      updates = []
       nextUpdate = it.from ?? nextUpdate
       return { status: 200, body: {} }
     case 'away':
