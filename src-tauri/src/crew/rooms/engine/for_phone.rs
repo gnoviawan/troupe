@@ -210,7 +210,7 @@ impl RoomsEngine {
         let Some(message) = message else {
             return Ok(found);
         };
-        let turns = self.store.turns_of(&message)?;
+        let turns = self.store.turns_for(&message)?;
         // The rounds of a job are not waited for: the job says when it is over.
         let (later, turns): (Vec<Turn>, Vec<Turn>) = turns
             .into_iter()

@@ -21,7 +21,7 @@ impl RoomStore {
     }
 
     /// All turns that the message `id` led to, the oldest first.
-    pub fn turns_of(&self, id: &str) -> Result<Vec<Turn>> {
+    pub fn turns_for(&self, id: &str) -> Result<Vec<Turn>> {
         let db = self.db.lock();
         let mut query = db.prepare_cached(
             "SELECT * FROM entry WHERE request_id = ?1 AND kind = 'turn' ORDER BY seq",

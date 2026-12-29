@@ -259,26 +259,28 @@ impl TestHost {
         self.messenger.store().unwrap()
     }
 
-    /// What came to Dina's phone since the last look, in order.
-    pub(crate) fn shows(&self) -> Vec<Shown> {
+    /// What came to Dina's phone since the last look, in order. Without the line
+    /// that somebody still works and what it becomes: that is there or not as
+    /// fast as this computer is. See [`Self::line`].
+    fn shows(&self) -> Vec<Shown> {
         let calls = (self.calls)();
         let before = std::mem::replace(&mut *self.seen.lock(), calls.len());
-        calls[before..].iter().filter_map(Shown::of).collect()
+        without_lines(&calls, before)
     }
 
     /// The words of [`Self::shows`], with the name before those of a teammate.
-    /// Without the line that somebody still works and what it becomes: that is
-    /// there or not as fast as this computer is.
     pub(crate) fn says(&self) -> Vec<String> {
-        said(&self.shows(), &(self.calls)())
+        let words = self.shows().into_iter().map(|one| match one.who {
+            Some(who) => format!("{who}: {}", one.text),
+            None => one.text,
+        });
+        words.collect()
     }
 
     /// Whether something came that nobody looked at, and all went out.
     fn has_news(&self) -> bool {
-        let calls = (self.calls)();
-        let new = &calls[*self.seen.lock()..];
-        let shown: Vec<Shown> = new.iter().filter_map(Shown::of).collect();
-        !said(&shown, &calls).is_empty() && self.store().next_out().unwrap().is_none()
+        let new = without_lines(&(self.calls)(), *self.seen.lock());
+        !new.is_empty() && self.store().next_out().unwrap().is_none()
     }
 
     /// Waits until the crew says something, and answers all of it.
@@ -334,16 +336,12 @@ impl TestHost {
     }
 }
 
-/// See [`TestHost::says`].
-fn said(shown: &[Shown], calls: &[Call]) -> Vec<String> {
+/// What came of the calls behind the first `before`, see [`TestHost::shows`].
+fn without_lines(calls: &[Call], before: usize) -> Vec<Shown> {
     let all = calls.iter().filter_map(Shown::of);
     let lines: Vec<i64> = all.filter(Shown::has_stop).map(|one| one.id).collect();
-    let shown = shown.iter().filter(|one| !lines.contains(&one.id));
-    let words = shown.map(|one| match &one.who {
-        Some(who) => format!("{who}: {}", one.text),
-        None => one.text.clone(),
-    });
-    words.collect()
+    let new = calls[before..].iter().filter_map(Shown::of);
+    new.filter(|one| !lines.contains(&one.id)).collect()
 }
 
 /// Waits a few seconds for `is_so`, and fails when it does not come.

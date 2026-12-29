@@ -125,7 +125,11 @@ async fn how_an_answer_goes_out_depends_on_how_long_it_is() {
         // Only a plain message can say that it wants no preview.
         (linked.clone(), 1, 0, 1),
     ] {
-        let count = |method: &str| shop.telegram.calls_of(method).len();
+        // Without the line that she still works: that one has a button.
+        let count = |method: &str| {
+            let calls = shop.telegram.calls_of(method).into_iter();
+            calls.filter(|sent| sent["reply_markup"].is_null()).count()
+        };
         let counts = || ["sendMessage", "sendRichMessage", "sendDocument"].map(count);
         let before = counts();
         shop.asks("Mia, tell me all");
