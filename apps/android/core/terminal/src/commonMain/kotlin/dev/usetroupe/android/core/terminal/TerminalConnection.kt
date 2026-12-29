@@ -116,7 +116,7 @@ class TerminalConnection(
     internal val confined = dispatcher.limitedParallelism(1)
     internal val scope = CoroutineScope(SupervisorJob() + confined)
 
-    private val _state = MutableStateFlow<TerminalLinkState>(TerminalLinkState.Offline)
+    private val _state = MutableStateFlow<TerminalLinkState>(TerminalLinkState.Connecting)
     val state: StateFlow<TerminalLinkState> = _state.asStateFlow()
 
     private val live = MutableStateFlow<Socket?>(null)
@@ -125,17 +125,19 @@ class TerminalConnection(
     private var visible = true
     private var requestSeq = 0
     private var attempt = 0
-    private var following = false
+
+    /** Whether there is a route. Null until the first word about it, which comes a moment after the connection was made. */
+    private val following = MutableStateFlow<Boolean?>(null)
 
     init {
         scope.launch {
             routes.collectLatest { route ->
                 if (route == null) {
-                    following = false
+                    following.value = false
                     _state.value = TerminalLinkState.Offline
                     failJournal()
                 } else {
-                    following = true
+                    following.value = true
                     attempt = 0
                     follow(route)
                 }
@@ -234,7 +236,7 @@ class TerminalConnection(
     /** Closes the socket and stops following the host for good. PTYs keep running. */
     fun close() {
         scope.launch {
-            following = false
+            following.value = false
             failJournal()
             live.value?.teardown()
             scope.cancel()
@@ -319,7 +321,7 @@ class TerminalConnection(
 
     private suspend fun <T> command(type: TerminalRequestType, payload: JsonElement, reply: KSerializer<T>): WsResult<T> {
         val command = withContext(confined) {
-            if (!following) return@withContext null
+            if (withTimeoutOrNull(timing.requestMs) { following.first { it != null } } != true) return@withContext null
             Command(type, payload, newCommandId()).also { submit(it) }
         } ?: return WsResult.Failed(RequestFailure.NotConnected)
         return when (val outcome = command.result.await()) {
@@ -337,7 +339,7 @@ class TerminalConnection(
 
     /** Journals a ledgered request; sent now when signed in, else on the next socket. */
     private fun submit(command: Command) {
-        if (!following) {
+        if (following.value != true) {
             command.result.complete(null)
             return
         }
