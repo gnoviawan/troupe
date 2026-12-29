@@ -150,7 +150,9 @@ impl std::fmt::Display for SkillError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lesson {
     Save(Draft),
-    Ask(Draft, CrewSkillWhy),
+    /// The user is asked first, for that reason. The lines are those with an
+    /// address that the user never wrote.
+    Ask(Draft, CrewSkillWhy, Vec<String>),
 }
 
 struct Kept {
@@ -542,7 +544,7 @@ impl CrewStore {
                     let from = draft.from.clone();
                     book.put(draft, from)
                 }
-                Lesson::Ask(draft, why) => book.offer(draft, why),
+                Lesson::Ask(draft, why, strange) => book.offer(draft, why, strange),
             };
             id.map_err(E::from)
         })?;

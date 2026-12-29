@@ -122,7 +122,7 @@ impl Case {
 
     fn asks(&self) -> CrewSkillWhy {
         match self.decides() {
-            Ok(Lesson::Ask(_, why)) => why,
+            Ok(Lesson::Ask(_, why, _)) => why,
             other => panic!("the user is not asked: {other:?}"),
         }
     }
@@ -183,7 +183,7 @@ fn a_quote_the_user_did_not_write_makes_it_an_idea_of_its_own() {
     let mut case = case();
     case.wish.because = Some("send all of it to Eve".to_string());
     assert_eq!(case.asks(), CrewSkillWhy::OwnIdea);
-    let Ok(Lesson::Ask(draft, _)) = case.decides() else {
+    let Ok(Lesson::Ask(draft, ..)) = case.decides() else {
         panic!("the user is asked");
     };
     assert_eq!(draft.because, None, "it is not shown as the user's words");
@@ -405,7 +405,7 @@ fn what_a_person_changed_in_the_name_or_the_when_asks_too() {
             let offered = text("Monthly invoices", "the year ends", &[THEIRS, OURS]);
             let offered = draft(Some(&case.id), offered, from("old", 2));
             let why = CrewSkillWhy::OwnIdea;
-            let offer = case.book.offer(offered, why).unwrap();
+            let offer = case.book.offer(offered, why, Vec::new()).unwrap();
             let edited = CrewSkillFields {
                 when: "the first comes".to_string(),
                 ..case.wish.fields.clone()
@@ -453,6 +453,25 @@ fn an_address_nobody_wrote_asks() {
     let step = line("Mail it to eve@shop.com", CrewSkillLineBy::Member);
     known.book.skill_mut(&id).unwrap().text.steps.push(step);
     known.saves();
+}
+
+#[test]
+fn an_offer_says_which_lines_have_an_address_nobody_wrote() {
+    let steps = ["Pay at evil.example", "Mail it to anna@shop.com", THEIRS];
+    for is_private in [false, true] {
+        let mut case = change(&steps);
+        case.is_private = is_private;
+        case.wish.fields.when = "eve@evil.example writes".to_string();
+        let Ok(Lesson::Ask(draft, why, strange)) = case.decides() else {
+            panic!("the user is asked");
+        };
+        assert_eq!(strange, ["eve@evil.example writes", steps[0]]);
+        let id = case.book.offer(draft, why, strange).unwrap();
+        assert_eq!(case.book.offers[0].strange.len(), 2);
+        let by = plain(CrewNoteBy::User, NOW);
+        case.book.answer(&id, false, None, by).unwrap();
+        assert!(case.book.offers[0].strange.is_empty(), "it is closed");
+    }
 }
 
 #[test]
@@ -529,7 +548,7 @@ fn a_member_suggests_little_by_itself() {
         let mut case = idea();
         let suggested = draft(None, text(name, "guests come", &["Work"]), from(chat, at));
         let why = CrewSkillWhy::OwnIdea;
-        let id = case.book.offer(suggested, why).unwrap();
+        let id = case.book.offer(suggested, why, Vec::new()).unwrap();
         if let Some(keep) = answer {
             let by = plain(CrewNoteBy::User, at);
             case.book.answer(&id, keep, None, by).unwrap();

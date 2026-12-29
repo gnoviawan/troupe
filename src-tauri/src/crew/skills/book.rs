@@ -285,7 +285,12 @@ impl Book {
 
     /// Lets `draft` wait for the user's yes, in the place of what waited for
     /// the same skill. Answers the id of the offer.
-    pub(super) fn offer(&mut self, draft: Draft, why: CrewSkillWhy) -> Result<String, SkillError> {
+    pub(super) fn offer(
+        &mut self,
+        draft: Draft,
+        why: CrewSkillWhy,
+        strange: Vec<String>,
+    ) -> Result<String, SkillError> {
         let text = checked(draft.text)?;
         let (added, removed) = if let Some(skill_id) = &draft.skill_id {
             let now = &self.skill(skill_id)?.text;
@@ -304,6 +309,7 @@ impl Book {
             text,
             added,
             removed,
+            strange,
             because: draft.because,
             why,
             from: draft.from,
@@ -437,6 +443,7 @@ fn close(offer: &mut CrewSkillOffer, state: CrewSkillOfferState, now: u64) {
     offer.closed_at = Some(now);
     offer.added.clear();
     offer.removed.clear();
+    offer.strange.clear();
 }
 
 fn keep_newest<T>(list: &mut Vec<T>, most: usize) {

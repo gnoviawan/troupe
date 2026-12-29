@@ -112,7 +112,8 @@ pub(super) fn decide(book: &Book, wish: &Wish, moment: &Moment<'_>) -> Result<Le
     }
     let because = proof(wish.because.as_deref(), moment.said)?;
     let is_own_idea = because.is_none();
-    let why = why_ask(book, old, &text, moment, is_own_idea);
+    let strange = strange_lines(old, &text, moment.said);
+    let why = why_ask(book, old, &text, moment, is_own_idea, !strange.is_empty());
     if is_own_idea && !may_suggest(book, old, &text, moment) {
         return not_done(
             "not_now",
@@ -126,7 +127,7 @@ pub(super) fn decide(book: &Book, wish: &Wish, moment: &Moment<'_>) -> Result<Le
         from: moment.from.clone(),
     };
     Ok(match why {
-        Some(why) => Lesson::Ask(draft, why),
+        Some(why) => Lesson::Ask(draft, why, strange),
         None => Lesson::Save(draft),
     })
 }
@@ -292,12 +293,13 @@ fn why_ask(
     text: &CrewSkillText,
     moment: &Moment<'_>,
     is_own_idea: bool,
+    is_strange: bool,
 ) -> Option<CrewSkillWhy> {
     let is_elsewhere_too = |skill: &Skill| moment.is_private && skill.only_in.is_none();
     // First, because a yes takes the words of the group everywhere.
     if old.is_some_and(is_elsewhere_too) {
         Some(CrewSkillWhy::PrivateGroup)
-    } else if has_new_address(old, text, moment.said) {
+    } else if is_strange {
         Some(CrewSkillWhy::NewAddress)
     } else if old.is_some_and(|skill| touches_the_users(skill, text, moment.said)) {
         Some(CrewSkillWhy::YourLine)
@@ -367,17 +369,20 @@ fn may_suggest(
         && !is_careful(book, moment)
 }
 
-/// Whether `text` brings in an address that is neither in the user's message
+/// The lines of `text` with an address that is neither in the user's message
 /// nor in the skill as it was.
-fn has_new_address(old: Option<&Skill>, text: &CrewSkillText, said: &Said) -> bool {
-    let all_of = |text: &CrewSkillText| -> BTreeSet<String> {
-        let mut all = lines(text);
-        all.extend([text.name.clone(), text.when.clone()]);
-        all.iter().flat_map(|line| addresses(line)).collect()
+fn strange_lines(old: Option<&Skill>, text: &CrewSkillText, said: &Said) -> Vec<String> {
+    let all_of = |text: &CrewSkillText| {
+        let mut all = vec![text.name.clone(), text.when.clone()];
+        all.extend(lines(text));
+        all
     };
-    let mut known = old.map_or_else(BTreeSet::new, |skill| all_of(&skill.text));
-    known.extend(said.messages().flat_map(addresses));
-    !all_of(text).is_subset(&known)
+    let known = old.map_or_else(Vec::new, |skill| all_of(&skill.text));
+    let known = known.iter().map(String::as_str).chain(said.messages());
+    let known: BTreeSet<String> = known.flat_map(addresses).collect();
+    let mut all = all_of(text);
+    all.retain(|line| !addresses(line).is_subset(&known));
+    all
 }
 
 /// Whether `text` changes what the user wrote in `skill`, and not to other

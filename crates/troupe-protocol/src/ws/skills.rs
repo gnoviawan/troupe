@@ -161,6 +161,10 @@ pub struct CrewSkillOffer {
     pub added: Vec<String>,
     /// The lines of that skill that would go.
     pub removed: Vec<String>,
+    /// Those of `added` with an address or a number to call that the user never
+    /// wrote, whatever `why` says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strange: Vec<String>,
     /// What the user wrote, word for word, when that is what it goes back to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub because: Option<String>,

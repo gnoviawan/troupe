@@ -620,6 +620,11 @@ export type CrewSkillOffer = {
   /** The skill it changes. On a new one absent until it is kept. */
   skillId?: string
   state: CrewSkillOfferState
+  /**
+   * Those of `added` with an address or a number to call that the user never
+   * wrote, whatever `why` says.
+   */
+  strange?: Array<string>
   text: CrewSkillText
   why: CrewSkillWhy
 }

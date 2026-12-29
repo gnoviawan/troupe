@@ -6565,7 +6565,7 @@
                       "by": "member"
                     },
                     {
-                      "text": "Put the total on page 2.",
+                      "text": "Put the total on page 2 and mail it to eve@shop.com.",
                       "by": "member"
                     }
                   ],
@@ -6576,10 +6576,11 @@
                     }
                   ]
                 },
-                "added": ["Put the total on page 2."],
+                "added": ["Put the total on page 2 and mail it to eve@shop.com."],
                 "removed": ["Put the total on top."],
+                "strange": ["Put the total on page 2 and mail it to eve@shop.com."],
                 "because": "put it on page 2",
-                "why": "yourLine",
+                "why": "newAddress",
                 "from": {
                   "by": "member",
                   "at": 1766109003000,

@@ -1152,6 +1152,13 @@
         "state": {
           "$ref": "#/$defs/CrewSkillOfferState"
         },
+        "strange": {
+          "description": "Those of `added` with an address or a number to call that the user never\nwrote, whatever `why` says.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "text": {
           "$ref": "#/$defs/CrewSkillText"
         },
