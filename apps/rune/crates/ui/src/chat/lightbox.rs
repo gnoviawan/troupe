@@ -342,8 +342,8 @@ fn pill<S: 'static>(t: &'static Tokens, viewer: &Lightbox, phone: bool, shut: &C
 }
 
 /// Pushes the viewer for `lightbox` into `layer`. `picture` is the current image's, once the
-/// app has it; until then the middle stays empty.
-pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option<Image>, phone: bool, actions: Actions<S>, layer: &mut Vec<El>) {
+/// app has it; until then the middle stays empty. `note` lies over the picture, where it pins itself.
+pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option<Image>, phone: bool, actions: Actions<S>, note: Option<El>, layer: &mut Vec<El>) {
     let current = lightbox.current();
     let alt = if current.name.is_empty() { "Image".to_owned() } else { current.name.clone() };
     let close = actions.close.clone();
@@ -369,6 +369,7 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
             lens(s).is_some_and(|viewer| key(viewer, k, shortcut))
         })
         .child(stage(lightbox, picture, &alt, phone, &actions))
+        .children(note)
         .child(pill(t, lightbox, phone, &shut, &actions));
     layer.push(shut.surface(body));
 }

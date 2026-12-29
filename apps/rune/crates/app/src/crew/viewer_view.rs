@@ -83,6 +83,47 @@ pub(crate) fn picture_coming(s: &State, t: &'static Tokens, phone: bool, layer: 
     );
 }
 
+/// Over the picture that is open in the picture viewer, once it is another one or gone. It lies in the
+/// strip above the picture, so nothing moves.
+pub(crate) fn picture_note(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    s.crew_ui.viewer.picture()?;
+    let look = Look { t, phone };
+    let (words, new) = match s.crew_ui.viewer.picture_since {
+        Since::Same => return None,
+        Since::Changed => (say::PICTURE_CHANGED, Some(show_new(look).on_press(State::show_new_picture))),
+        Since::Gone => (say::PICTURE_GONE, None),
+    };
+    // A press beside the picture closes it. One on these words does nothing.
+    let card = by_now(look, words, new).py(0.0).on_background_press(|_: &mut State| {});
+    Some(row().pin(Some(8.0), Some(2.0), Some(8.0), None).justify_center().child(card))
+}
+
+fn show_new(look: Look) -> El {
+    let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Xs };
+    Button::new(say::SHOW_NEW).variant(ButtonVariant::Secondary).size(size).build(look.t).key("crew-viewer-show-new").shrink_by(0.0)
+}
+
+/// What became of a file while it is open, with the button for the `new` one.
+fn by_now(look: Look, words: &str, new: Option<El>) -> El {
+    let c = &look.t.colors;
+    let words = text(words.to_owned()).role("status").font(look.small(400.0)).color(c.popover_foreground).wrap().min_w(0.0).shrink();
+    let card = row()
+        .key("crew-viewer-changed")
+        .max_w_full()
+        .items_center()
+        .gap(12.0)
+        .pl(12.0)
+        .pr(if new.is_some() { 6.0 } else { 12.0 })
+        .py(6.0)
+        .min_h(40.0)
+        .radius(12.0)
+        .fill(c.popover)
+        .border(1.0, c.border)
+        .child(words)
+        .children(new);
+    shadows(card, &look.t.shadows.elevation_md)
+}
+
 /// The name on one line. Where there is no room its middle goes, and the ending stays.
 fn name(whole: &str, look: Look, font: rune::TextStyle) -> El {
     let part = |words: &str| text(words.to_owned()).font(font).color(look.t.colors.foreground).single_line().a11y_hidden();
@@ -330,28 +371,8 @@ impl Frame<'_> {
             Since::Changed => say::CHANGED,
             Since::Gone => say::GONE_SINCE,
         };
-        let (c, look) = (&self.t.colors, self.look);
-        let new = (self.open.since == Since::Changed).then(|| {
-            let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Xs };
-            let button = Button::new(say::SHOW_NEW).variant(ButtonVariant::Secondary).size(size).build(self.t);
-            button.key("crew-viewer-show-new").shrink_by(0.0).on_press(State::read_viewed)
-        });
-        let words = text(words).role("status").font(look.small(400.0)).color(c.popover_foreground).wrap().min_w(0.0).shrink();
-        let card = row()
-            .key("crew-viewer-changed")
-            .max_w_full()
-            .items_center()
-            .gap(12.0)
-            .pl(12.0)
-            .pr(if new.is_some() { 6.0 } else { 12.0 })
-            .py(6.0)
-            .min_h(40.0)
-            .radius(12.0)
-            .fill(c.popover)
-            .border(1.0, c.border)
-            .child(words)
-            .children(new);
-        let card = shadows(card, &self.t.shadows.elevation_md);
+        let new = (self.open.since == Since::Changed).then(|| show_new(self.look).on_press(State::read_viewed));
+        let card = by_now(self.look, words, new);
         Some(row().pin(Some(12.0), None, Some(12.0), Some(16.0)).justify_center().child(card))
     }
 }

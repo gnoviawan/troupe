@@ -210,7 +210,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         zoom_key: Rc::new(|s: &State, key: &rune::KeyEvent| zoom_shortcut(s, key)),
         download: Rc::new(State::download_chat_image),
     };
-    lightbox::view(t, viewer, picture, phone, actions, layer);
+    lightbox::view(t, viewer, picture, phone, actions, crate::crew::viewer_picture_note(s, t, phone), layer);
     crate::crew::viewer_picture_coming(s, t, phone, layer);
 }
 

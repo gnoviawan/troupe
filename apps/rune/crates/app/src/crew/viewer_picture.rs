@@ -1,6 +1,7 @@
-//! A picture that was opened here and stands in the viewer of the chats: whether it can be drawn at all.
+//! A picture that was opened here and stands in the viewer of the chats: whether it can be drawn at all,
+//! and what it is by now. Only what is asked for by its ids is told of.
 
-use model::crew_viewer::Trouble;
+use model::crew_viewer::{Shown, Trouble};
 use rune::{ImageLimits, RasterFormat, probe_raster_with_format};
 use ui::chat::lightbox::LIGHTBOX;
 
@@ -31,5 +32,15 @@ impl State {
         let why = why_not(&store.bytes_for(place).unwrap_or_default(), &error.0);
         self.picture_failed(why);
         true
+    }
+
+    /// "Show the new one", over a picture.
+    pub(in crate::crew) fn show_new_picture(&mut self) {
+        let Some(newer) = self.crew_ui.viewer.newer.take() else { return };
+        if newer.shown() != Shown::Picture {
+            self.crew_ui.viewer.picture = None;
+            self.close_lightbox();
+        }
+        self.view_file(newer);
     }
 }

@@ -463,7 +463,7 @@ pub(crate) mod viewer;
 mod viewer_file;
 pub mod viewer_scenes;
 mod viewer_view;
-pub(crate) use viewer_view::{layer as viewer_layer, picture_coming as viewer_picture_coming};
+pub(crate) use viewer_view::{layer as viewer_layer, picture_coming as viewer_picture_coming, picture_note as viewer_picture_note};
 mod via_scenes;
 #[cfg(test)]
 pub(crate) use via_scenes::FORWARDED;

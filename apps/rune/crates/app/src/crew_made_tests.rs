@@ -288,6 +288,35 @@ fn a_picture_of_a_row_opens_without_being_fetched_again() {
 }
 
 #[test]
+fn an_open_picture_that_has_changed_says_so_over_it_and_moves_nothing() {
+    const IMAGE: &str = "image-lightbox-image-0";
+    let label = |rev: u64, state: &str| file(&json!({"id": "made-label", "name": "Label Gayo Wine front.png", "kind": "picture", "rev": rev, "state": state, "mark": "9d0e"}));
+    for size in SIZES {
+        let mut rt = drawn(scenes::three_scene, size);
+        tap_settled(&mut rt, "crew-made-row-made-label-press");
+        let before = rect(&rt, IMAGE);
+        assert!(!present(&rt, "crew-viewer-changed"));
+        hears(&mut rt, &json!({"files": [label(2, "changed")]}));
+        assert!(says(&rt, "This picture has changed."), "at {size:?}");
+        assert_eq!(rect(&rt, IMAGE), before, "at {size:?}");
+        let [x, y, w, h] = rect(&rt, "crew-viewer-changed");
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= size.0 && h <= 48.0, "one line at {size:?}");
+        rt.pointer_down(x + 16.0, y + h / 2.0);
+        rt.pointer_up(x + 16.0, y + h / 2.0);
+        rt.settle_all();
+        assert!(rt.state.overlays.is_open(LIGHTBOX), "a press on the words closes nothing at {size:?}");
+
+        tap_settled(&mut rt, "crew-viewer-show-new");
+        assert!(rt.state.overlays.is_open(LIGHTBOX) && !present(&rt, "crew-viewer-changed"));
+        let store = rt.state.session.chat.images.clone().expect("a store");
+        store.take_wanted();
+        assert!(store.is_reading("crew-made:made-label/-/9d0e"), "the new one comes at {size:?}");
+        hears(&mut rt, &json!({"files": [label(3, "gone")]}));
+        assert!(says(&rt, "This picture is not there any more.") && !says(&rt, NEW_ONE), "at {size:?}");
+    }
+}
+
+#[test]
 fn in_code_open_goes_to_the_viewers_of_code() {
     let mut rt = drawn(scenes::code_scene, DESKTOP);
     assert_eq!(rows(&rt), [ROW]);

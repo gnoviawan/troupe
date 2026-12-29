@@ -174,6 +174,9 @@ pub const EMPTY: &str = "This file is empty.";
 pub const CHANGED: &str = "This file has changed since you opened it.";
 pub const SHOW_NEW: &str = "Show the new one";
 pub const GONE_SINCE: &str = "This file is not there any more. You see it as it was.";
+/// The same in the picture viewer, where one line fits over the picture.
+pub const PICTURE_CHANGED: &str = "This picture has changed.";
+pub const PICTURE_GONE: &str = "This picture is not there any more.";
 pub const SAVE: &str = "Save a copy";
 pub const OWN_APP: &str = "Open in its own app";
 pub const TRY_AGAIN: &str = "Try again";

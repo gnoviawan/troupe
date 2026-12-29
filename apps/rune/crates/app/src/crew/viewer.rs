@@ -129,8 +129,9 @@ pub(crate) struct ViewerUi {
     last: u64,
     /// The pages of a PDF, as Code's viewer has them.
     pub(super) pages: Viewers,
-    /// The picture the chats' viewer shows for this one.
+    /// The picture the chats' viewer shows for this one, and what became of it since.
     picture: Option<Handed>,
+    pub(super) picture_since: Since,
     /// What the file is by now that is shown or on its way, when somebody told so.
     newer: Option<Handed>,
 }
@@ -301,12 +302,19 @@ impl State {
     pub(crate) fn viewed_file_changed(&mut self, was: &Source, now: Option<Handed>) {
         let ui = &mut self.crew_ui.viewer;
         let is_it = |file: &Handed| file.source().is_some_and(|source| source.is_same_file(was));
-        if ui.picture.as_ref().is_some_and(is_it) {
-            ui.newer = now;
+        let since = |file: &Handed| match &now {
+            // It is the very file that is open.
+            Some(now) if now.places == file.places => Since::Same,
+            Some(_) => Since::Changed,
+            None => Since::Gone,
+        };
+        if let Some(file) = ui.picture.as_ref().filter(|file| is_it(file)) {
+            ui.picture_since = since(file);
+            ui.newer = now.filter(|_| ui.picture_since == Since::Changed);
         } else if let Some(open) = ui.open.as_mut().filter(|open| is_it(&open.file)) {
-            if now.as_ref().is_some_and(|now| now.places == open.file.places) {
-                // It is the very file that is open.
-                open.since = Since::Same;
+            let since = since(&open.file);
+            if since == Since::Same {
+                open.since = since;
                 ui.newer = None;
                 if matches!(open.stage, Stage::Not(Trouble::Missing | Trouble::Changed)) {
                     self.read_viewed();
@@ -316,7 +324,7 @@ impl State {
             // Of a web page nothing is on screen that could stay as it was.
             let is_lost = now.is_none() && matches!(open.stage, Stage::Page(_));
             if open.stage.is_shown() && !is_lost {
-                open.since = if now.is_some() { Since::Changed } else { Since::Gone };
+                open.since = since;
             }
             ui.newer = now;
             if is_lost {
@@ -568,7 +576,8 @@ impl State {
             }
         }
         let image = ChatImage { name: file.name.clone(), source: ImageSource::File(place) };
-        self.crew_ui.viewer.picture = Some(file);
+        let ui = &mut self.crew_ui.viewer;
+        (ui.picture, ui.picture_since) = (Some(file), Since::Same);
         self.open_lightbox(vec![image], 0);
     }
 
