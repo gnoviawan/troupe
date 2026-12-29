@@ -285,6 +285,20 @@ fn the_menu_has_nothing_that_does_not_work() {
 }
 
 #[test]
+fn a_copy_of_a_file_is_the_one_that_was_made_last() {
+    let of = |id: &str, at: u64, state: &str| json!({"id": id, "path": "/home/bima/Prices.xlsx", "name": "Prices.xlsx", "state": state, "from": {"by": "member", "at": at, "chatId": "chat", "turnId": "t"}});
+    let copy = |files: &[Value]| {
+        let files: Vec<CrewMadeFile> = files.iter().map(|fields| file(fields.clone())).collect();
+        let mut made = Made::default();
+        made.replace(&json!({"files": files, "looked": []}));
+        made.copy_of("/home/bima/Prices.xlsx").map(|file| file.id.clone())
+    };
+    assert_eq!(copy(&[of("old", 1, "here"), of("new", 2, "changed")]).as_deref(), Some("new"));
+    assert_eq!(copy(&[of("old", 1, "here"), of("new", 2, "gone")]), None);
+    assert_eq!(copy(&[]), None);
+}
+
+#[test]
 fn only_a_light_file_that_is_what_it_is_called_shows_itself() {
     assert!(has_picture(&file(json!({})), true));
     assert!(!has_picture(&file(json!({"size": 3 * 1024 * 1024})), true));

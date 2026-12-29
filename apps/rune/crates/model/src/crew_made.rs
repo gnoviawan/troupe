@@ -108,6 +108,14 @@ impl Made {
         }
     }
 
+    /// The file at `path` as the teammate who made it last left it, when this device can keep a copy of
+    /// it. For one that was opened by its path, which the computer may have no way to hand out.
+    #[must_use]
+    pub fn copy_of(&self, path: &str) -> Option<&CrewMadeFile> {
+        let last = self.files.iter().filter(|file| file.path.as_deref() == Some(path)).max_by_key(|file| file.from.at)?;
+        brings(last).then_some(last)
+    }
+
     /// The rows that are gone or have other bytes in `files`, as they were.
     fn others(&self, files: &[CrewMadeFile]) -> Vec<CrewMadeFile> {
         let is_other = |had: &&CrewMadeFile| {
@@ -440,15 +448,23 @@ pub enum More {
     Show,
 }
 
+fn is_out_of_reach(file: &CrewMadeFile) -> bool {
+    matches!(file.state, Is::Gone | Is::Away)
+}
+
+/// Whether this device can have a copy.
+fn brings(file: &CrewMadeFile) -> bool {
+    !is_out_of_reach(file) && file.size <= BRINGS && !matches!(file.kind, Kind::Folder | Kind::List | Kind::Program)
+}
+
 /// `asks` when its maker can still be asked. Nothing for a file that is not there.
 #[must_use]
 pub fn more(file: &CrewMadeFile, here: bool, asks: bool) -> Vec<More> {
-    if matches!(file.state, Is::Gone | Is::Away) || file.kind == Kind::List {
+    if is_out_of_reach(file) || file.kind == Kind::List {
         return Vec::new();
     }
     let press = press(file, here);
-    let brings = file.size <= BRINGS && !matches!(file.kind, Kind::Folder | Kind::Program);
-    let copy = (brings && press != Some(Press::Copy)).then_some(More::Copy);
+    let copy = (brings(file) && press != Some(Press::Copy)).then_some(More::Copy);
     let show = (here && file.path.is_some() && press != Some(Press::Show)).then_some(More::Show);
     [copy, asks.then_some(More::Ask), show].into_iter().flatten().collect()
 }

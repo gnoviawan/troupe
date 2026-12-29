@@ -282,15 +282,15 @@ impl Frame<'_> {
         let new = (why == Trouble::Changed && self.s.crew_ui.viewer.has_newer())
             .then(|| button(say::SHOW_NEW, ButtonVariant::Outline, "crew-viewer-show-new").on_press(State::read_viewed));
         let saving = self.s.crew_ui.viewer.is_saving();
-        let save = open.can_save().then(|| {
+        let save = (open.can_save() || self.s.viewed_made().is_some()).then(|| {
             let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Sm };
             let save = Button::new(say::SAVE).variant(ButtonVariant::Outline).size(size).disabled(saving).build(self.t).key("crew-viewer-save");
             save.on_press(|s: &mut State, tx: &mut Tx| s.save_viewed_file(tx))
         });
-        let at_hand = self.here() && why.is_there();
-        let own = (at_hand && say::opens_in_own_app(&open.file.name))
+        let here = self.here();
+        let own = (here && why.is_there() && say::opens_in_own_app(&open.file.name))
             .then(|| self.opens_outside(button(say::OWN_APP, ButtonVariant::Outline, "crew-viewer-own-app")));
-        let folder = open.path().filter(|_| at_hand).map(ToOwned::to_owned).map(|path| {
+        let folder = open.path().filter(|_| here && (why.is_there() || why == Trouble::Program)).map(ToOwned::to_owned).map(|path| {
             button(folder_label(), ButtonVariant::Ghost, "crew-viewer-folder").on_press(move |s: &mut State| explorer_host::reveal(s, &path))
         });
         let ways: Vec<El> = again.into_iter().chain(new).chain(save).chain(own).chain(folder).collect();

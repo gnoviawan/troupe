@@ -604,10 +604,20 @@ impl State {
         self.viewer_shows(Stage::Not(why));
     }
 
+    /// What the computer hands out the open file under although it has no way for its path: the row of
+    /// the teammate who made it.
+    pub(super) fn viewed_made(&self) -> Option<String> {
+        let open = self.crew_ui.viewer.open.as_ref()?;
+        let is_shut = matches!(open.stage, Stage::Not(why) if why.is_there() && why != Trouble::TooBig) && !open.can_save();
+        let file = self.crew_ui.made.list.copy_of(open.path().filter(|_| is_shut)?)?;
+        Some(model::crew_made::source(file, None).key())
+    }
+
     /// Keep a copy of the open file on this device.
     pub(super) fn save_viewed_file(&mut self, tx: &mut Tx) {
+        let made = self.viewed_made();
         let ui = &mut self.crew_ui.viewer;
-        let Some(open) = ui.open.as_ref().filter(|open| open.can_save() && ui.saving.is_none()) else { return };
+        let Some(open) = ui.open.as_ref().filter(|open| (open.can_save() || made.is_some()) && ui.saving.is_none()) else { return };
         let bytes = match &open.stage {
             Stage::Words(words) | Stage::Table(_, words) if open.letters == Letters::Same => Some(words.as_bytes().to_vec()),
             Stage::Pages => ui.pages.files.get(&open.page_key()).and_then(|viewer| match &viewer.load {
@@ -621,7 +631,7 @@ impl State {
             let mime = mime_of(&name).to_owned();
             return crate::chat_lightbox::save_bytes(self, say::SAVE.to_owned(), name, bytes, NOT_SAVED.to_owned(), mime, tx);
         }
-        let Some(place) = open.found.clone() else { return };
+        let Some(place) = made.or_else(|| open.found.clone()) else { return };
         match &mut self.session.host {
             Some(host) => {
                 ui.saving = Some(place.clone());
