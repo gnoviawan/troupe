@@ -51,6 +51,12 @@ impl Says {
         Self::new(shown, hidden)
     }
 
+    /// The hidden words on every device: what these tell of is not for everywhere.
+    #[must_use]
+    pub fn kept(self) -> Self {
+        Self::new(self.hidden.clone(), self.hidden)
+    }
+
     /// The words for a device that hides the contents (`hides`), or for one that shows them.
     #[must_use]
     pub fn on(&self, hides: bool) -> &str {

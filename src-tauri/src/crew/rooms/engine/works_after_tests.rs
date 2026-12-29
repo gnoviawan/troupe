@@ -358,6 +358,14 @@ async fn the_rounds_in_a_group_are_one_push_with_its_name_and_one_unread_mark() 
     let title = room.pushes.heard.lock()[0].chat_title.clone();
     assert_eq!(title.as_deref(), Some("Member ana in Launch"));
     assert!(is_unread(&room));
+
+    let [shown, hidden] = room.pushes.says(&room.host, 0);
+    assert!(shown.starts_with("Finished “"), "{shown}");
+    let mut group = room.host.crew.state().group(GROUP).unwrap().clone();
+    group.keeps_to_itself = true;
+    room.host.crew.upsert_group(group).unwrap();
+    let kept = room.pushes.says(&room.host, 0);
+    assert_eq!(kept, [hidden.clone(), hidden], "it stays in the group");
 }
 
 /// Each halt is told once. An answer is, too, unless a round follows it.

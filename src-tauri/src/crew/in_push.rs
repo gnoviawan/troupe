@@ -51,7 +51,12 @@ pub(super) fn words_in(
         Kind::TurnFinished | Kind::QuestionWaiting => {}
     }
     if let Some(job) = rooms.and_then(|rooms| rooms.job_told(&event.id)) {
-        return Words::Are(notices::job(&member.name, &job.card()));
+        let says = notices::job(&member.name, &job.card());
+        let is_kept = job.group_id.is_some_and(|id| {
+            let crew = crew.state();
+            crew.group(&id).is_none_or(|group| group.keeps_to_itself)
+        });
+        return Words::Are(if is_kept { says.kept() } else { says });
     }
     if event.kind == Kind::QuestionWaiting {
         let asked = rooms.and_then(|rooms| asked_in(rooms, chat, &event.id));

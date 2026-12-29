@@ -256,3 +256,18 @@ fn a_device_that_hides_the_contents_names_no_group() {
     assert_eq!(told(&s), one("Troupe", "Bima finished a job."));
     assert!(matches!(s.notify.sent[0].target, Some(Target::Chat(_))), "a click still opens it");
 }
+
+#[test]
+fn a_job_of_a_group_that_keeps_to_itself_is_told_without_its_name() {
+    for (keeps, words) in [(false, "Finished “Five suppliers for Gayo beans”"), (true, "Bima finished a job.")] {
+        let mut s = State::default();
+        group_until_hand_offs_scene(&mut s);
+        let group = s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("the group");
+        group.rest.insert("keepsToItself".into(), json!(keeps));
+        s.push.hide_content = false;
+        s.open_crew_page(CrewPage::Schedule);
+        let done = crate::crew::works_group_scenes::of_group(&json!({ "rev": 40, "state": "ended", "why": "done" }));
+        s.crew_works_watched(&json!({ "works": [done] }), true);
+        assert_eq!(told(&s), one("Bima in Shop team", words));
+    }
+}

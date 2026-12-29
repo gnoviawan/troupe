@@ -60,7 +60,9 @@ impl State {
     /// The notice of a job. None when its teammate is not on the crew any more.
     pub(super) fn crew_work_notice(&self, title: &str, work: &CrewWork) -> Option<Notice> {
         let member = self.crew.members.iter().find(|member| member.id == work.member_id)?;
-        Some(self.notice_saying(title, &work.chat_id, &words::job(&member.name, work)))
+        let says = words::job(&member.name, work);
+        let is_kept = work.group_id.as_deref().is_some_and(|id| self.group_named(id).is_none_or(|group| group.told_elsewhere() == Some(false)));
+        Some(self.notice_saying(title, &work.chat_id, &if is_kept { says.kept() } else { says }))
     }
 
     fn notice_saying(&self, title: &str, chat: &str, says: &Says) -> Notice {
