@@ -532,7 +532,7 @@ impl State {
                 messages(session).iter().find(|m| m.id == id).map(turn_key)
             }
             Reader::Send(Host::Launcher(project)) => Some(format!("{:?}|{:?}", self.session.composer.picked, self.launch_checkout(project))),
-            Reader::Send(Host::Chat(_) | Host::Group(_)) => None,
+            Reader::Send(Host::Chat(_) | Host::Group(_) | Host::Today) => None,
         }
     }
 

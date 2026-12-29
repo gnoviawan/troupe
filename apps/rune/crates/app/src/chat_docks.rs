@@ -166,6 +166,10 @@ fn browser_ticket<'s>(s: &'s State, session_id: &str) -> Option<&'s serde_json::
     // The strip the last view drew hosts its ticket (`useConsentStripHost`); a strip not on
     // screen (another route, an SSH workspace, the quick chat) hosts nothing.
     let hosted = s.session.strips.strip_last.borrow().clone();
+    // An overlay covering the workspace hands the card to the corner (`showBrowserConsentCard`).
+    if s.session.strips.overlay_drawn.get() {
+        return None;
+    }
     s.session.chat
         .acp
         .pending_browser_consents
@@ -183,7 +187,7 @@ fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) ->
     let ticket = browser_ticket(s, session_id)?;
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
     let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(crate::consent_host::Surface::Chat, &id));
-    let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, armed, |s: &mut State, request, option| {
+    let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, ui::chat::comu_consent::Place::Chat, armed, |s: &mut State, request, option| {
         s.browser_consent_answer(crate::consent_host::Surface::Chat, request, option)
     });
     Some(col().key(format!("browser-consent-dock-{session_id}")).w_full().child(card))

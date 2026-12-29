@@ -369,6 +369,9 @@ pub struct Book {
     /// Dispatched prompts waiting for their command to settle, by turn id.
     #[serde(skip)]
     pub dispatches: BTreeMap<String, Dispatch>,
+    /// Chats whose launch has yet to send their first prompt: what is sent meanwhile queues.
+    #[serde(skip)]
+    pub awaiting_launch: BTreeSet<String>,
     #[serde(skip)]
     pub busy_retries: BTreeMap<String, BusyRetry>,
     #[serde(skip)]
@@ -841,6 +844,9 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::ReloadChat(session_id) => state.reload_chat(session_id, env, &mut fx),
         Event::RetryCrashedSession(session_id, wire) => state.retry_crashed_session(session_id, wire, env, &mut fx),
         Event::TurnEnd(end) => state.on_turn_end(end, env, &mut fx),
+        Event::HoldForLaunch(session_id) => {
+            state.book.awaiting_launch.insert(session_id);
+        }
         Event::SendPrompt(session_id, text) => {
             let blocks = vec![serde_json::json!({ "type": "text", "text": text })];
             let pending = switch_run::SwitchPending {
@@ -861,7 +867,8 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 display_blocks: Some(options.display_blocks.clone().unwrap_or(blocks.clone())),
                 account_chat_id: None,
             };
-            if !state.send_into_armed_switch(&session_id, pending, &mut fx) {
+            // A launch's first prompt was written for the agent that the chat started with.
+            if options.leads_queue || !state.send_into_armed_switch(&session_id, pending, &mut fx) {
                 state.send_prompt(&session_id, blocks, options, env, &mut fx);
             }
         }

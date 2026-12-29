@@ -9,12 +9,19 @@ use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::settings::{StatusTone, card};
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use super::first_run::{Path, Step};
+use super::form_rows::disclosure;
 use super::first_run_view::{TRY_AGAIN, button_size, footer, heading, named, note, phone_foot, set_up_later, small, state_word};
 use crate::State;
-use crate::first_run_agents::{icon_data, tone};
+use crate::first_run_agents::{has_accounts, icon_data, tone};
+
+/// What "Set up" does, in order.
+const SET_UP: [&str; 3] = ["Get it", "Install", "Sign in"];
+const GET: usize = 0;
+const INSTALL: usize = 1;
+const SIGN_IN: usize = 2;
 
 impl State {
     /// "Set up": the AI is installed, then signed in to ([`State::crew_ai_goes_on`]).
@@ -64,6 +71,33 @@ impl State {
             }
         }
         changed
+    }
+
+    /// Opens or closes what a row says when Troupe could not set it up.
+    fn crew_ai_guide(&mut self, id: &str) {
+        let open = &mut self.first_run.agents_step.guides;
+        if !open.remove(id) {
+            open.insert(id.to_owned());
+        }
+    }
+
+    /// The step of [`SET_UP`] an AI is at. The computer answers once, when it has the program, so
+    /// the first step lasts until then and the second while it looks at what is installed now.
+    fn crew_ai_at(&self, entry: &SupportedEntry, status: Status) -> Option<usize> {
+        let (run, accounts) = (&self.first_run.agents_step, &self.accounts_ui);
+        if run.busy.contains_key(&entry.id) {
+            return Some(GET);
+        }
+        if run.failed.contains_key(&entry.id) || status == Status::Ready {
+            return None;
+        }
+        let installed = matches!(status, Status::CheckingSignIn | Status::NeedsSignIn);
+        if self.first_run.crew.setting_up.contains(&entry.id) {
+            return Some(if installed { SIGN_IN } else { INSTALL });
+        }
+        let dialog = accounts.sign_in.as_ref().map(|flow| &flow.target).or_else(|| accounts.add.as_ref()?.account.as_ref());
+        let open = run.sign_in_after_save.as_ref().or(dialog)?;
+        (installed && self.onboarding_account(&entry.id).as_ref() == Some(open)).then_some(SIGN_IN)
     }
 
     fn signed_in_for_sure(&self, entry: &SupportedEntry) -> bool {
@@ -175,6 +209,26 @@ fn next_button(s: &State, t: &'static Tokens, chosen: Option<&SupportedEntry>, p
         })
 }
 
+/// The steps of "Set up" on one line, where the row otherwise says which plan it uses, so the
+/// rows under it stay where they are. An AI without a sign-in here has two.
+fn set_up_steps(t: &Tokens, at: usize, id: &str, signed_in: bool, phone: bool) -> El {
+    let c = &t.colors;
+    let mut line = row().key("steps").role("group").label("Setting up").gap(12.0).items_center();
+    for (n, words) in SET_UP.into_iter().enumerate().filter(|(n, _)| *n != SIGN_IN || has_accounts(id)) {
+        let done = n < at || n == SIGN_IN && signed_in;
+        let (mark, ink, said) = if done {
+            (icon(&i::CIRCLE_CHECK, 12.0).color(c.success).a11y_hidden(), c.muted_foreground, "done")
+        } else if n == at {
+            (Spinner::new().size(12.0).decorative().build(c.foreground, false), c.foreground, "running")
+        } else {
+            (row().size(12.0, 12.0).center().child(row().size(8.0, 8.0).radius(4.0).border(1.0, c.muted_foreground)), c.muted_foreground, "next")
+        };
+        let words = text(words).font(small(phone, 400.0)).color(ink).single_line();
+        line = line.child(row().key(format!("step-{n}-{said}")).gap(4.0).items_center().child(mark).child(words));
+    }
+    line
+}
+
 /// One AI: its logo, its name over who uses it, its state, and the one press that is left to do.
 /// Only a ready one can be picked.
 fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, phone: bool) -> El {
@@ -184,10 +238,12 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
     let status = s.onboarding_status(entry);
     let sign_in = s.onboarding_sign_in(&entry.id);
     let account = s.onboarding_account(&entry.id);
-    let busy = step.busy.contains_key(&entry.id) || s.first_run.crew.setting_up.contains(&entry.id);
+    let at = s.crew_ai_at(entry, status);
+    let busy = at.is_some();
     let failed = step.failed.get(&entry.id).filter(|_| !busy && status == Status::Installable);
-    let why = failed.cloned().or_else(|| rules::crew_why(&name, status));
-    let why_open = why.is_some() && step.guides.contains(&entry.id);
+    let why = rules::crew_why(&name, status);
+    let guide_open = step.guides.contains(&entry.id);
+    let why_open = why.is_some() && guide_open;
     let trouble = failed.map(|_| {
         // On a phone the button right under it says the rest.
         let line = format!("{name} couldn't be set up.{}", if phone { "" } else { TRY_AGAIN });
@@ -204,11 +260,17 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
         .child(named(t, name.clone(), phone).single_line().truncate().w_full());
     if let Some(trouble) = beside {
         words = words.child(trouble);
+    } else if let Some(at) = at {
+        words = words.child(set_up_steps(t, at, &entry.id, sign_in == Some(SignIn::Ready), phone));
     } else if let Some(detail) = rules::crew_detail(&entry.id, status, sign_in, account.as_ref().map(|a| a.name.as_str())) {
         words = words.child(note(t, detail, phone).key("detail").single_line().truncate().w_full());
     }
-    let word = if busy { Some(rules::Word::busy("Setting up…")) } else { rules::crew_word(status, sign_in).filter(|_| failed.is_none()) };
-    let word = word.map(|w| state_word(t, tone(w.tone), &w.label, w.pending, phone));
+    let word = if busy {
+        // The spinner is on the step that runs.
+        Some(state_word(t, StatusTone::Muted, "Setting up…", false, phone))
+    } else {
+        rules::crew_word(status, sign_in).filter(|_| failed.is_none()).map(|w| state_word(t, tone(w.tone), &w.label, w.pending, phone))
+    };
     let mut end = row().key("end").gap(if phone { 0.0 } else { 12.0 }).items_center();
     // The name has the width of a phone's row, so the state is a line of its own there.
     if phone {
@@ -226,12 +288,7 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
                 .key(format!("onboarding-agent-why-{}", entry.id))
                 .label(format!("Why isn't {name} set up?"))
                 .expanded(why_open)
-                .on_press(move |s: &mut State| {
-                    let open = &mut s.first_run.agents_step.guides;
-                    if !open.remove(&id) {
-                        open.insert(id.clone());
-                    }
-                }),
+                .on_press(move |s: &mut State| s.crew_ai_guide(&id)),
         );
     }
     let label = match status {
@@ -259,6 +316,13 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
     let logo = row().key("icon").size(24.0, 24.0).center().child(crate::agent_icons::view(s, t, &icon_data(entry), 16.0));
     let line = row().w_full().min_h(if phone { 64.0 } else { 52.0 }).px(14.0).py(8.0).gap(12.0).items_center().child(logo).child(words).child(end);
     let mut out = col().key(format!("agent-{}", entry.id)).label(name.clone()).w_full().child(line).children(under);
+    if let Some(said) = failed {
+        let id = entry.id.clone();
+        let head = disclosure(t, &format!("onboarding-agent-why-{}", entry.id), "Details for whoever helps you", guide_open, phone)
+            .on_press(move |s: &mut State| s.crew_ai_guide(&id));
+        let said = guide_open.then(|| note(t, said.clone(), phone).wrap_anywhere().w_full());
+        out = out.child(col().key("details").w_full().pl(50.0).pr(14.0).pb(8.0).child(row().w_full().child(head)).children(said));
+    }
     if why_open {
         let mut more = col().key("why").w_full().gap(8.0).items_start().pl(50.0).pr(14.0).pb(12.0).child(note(t, why.unwrap_or_default(), phone).w_full());
         if let Status::NeedsRuntime(runtime) = status {

@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::settings::{self, Heading, Layout};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant, SwitchSize};
 
 use super::super::form_rows::{FADE, pressed};
 use crate::State;
@@ -43,6 +43,11 @@ pub(super) fn shell(key: impl Into<String>, phone: bool) -> El {
         .py(8.0)
         .gap(12.0)
         .items_center()
+}
+
+/// A row's switch: small beside a pointer's words, and a finger's on a phone.
+pub(super) fn switch_size(phone: bool) -> SwitchSize {
+    if phone { SwitchSize::Default } else { SwitchSize::Sm }
 }
 
 /// A row's title, on one line.

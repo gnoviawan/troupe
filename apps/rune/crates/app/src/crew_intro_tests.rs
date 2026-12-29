@@ -7,6 +7,8 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsEvent, WsEventType, WsRequestType};
 
+use crate::composer::Host;
+use crate::composer_attach::ReadFile;
 use crate::crew::members::Call;
 use crate::sync::Pending;
 use crate::tests::{connected, present, runtime_with, tap};
@@ -70,8 +72,12 @@ fn hired() -> State {
 
 /// Sari's chat opened and its empty transcript arrived.
 fn chat_loaded(s: &mut State) {
-    open_answered(s, "sari", Ok("crew-sari"));
-    s.install_new_chat("crew-sari", "agent-1");
+    chat_opened(s, "sari", "crew-sari");
+}
+
+fn chat_opened(s: &mut State, member: &str, chat: &str) {
+    open_answered(s, member, Ok(chat));
+    s.install_new_chat(chat, "agent-1");
 }
 
 /// The host put the newest prompt on record and says so.
@@ -353,6 +359,66 @@ fn what_is_typed_on_today_reaches_the_member_it_names() {
     refuse(&mut s);
     assert_eq!(s.crew_ui.intro.ask.text, "Write a caption", "a refusal gives the words back");
     assert!(s.crew_ui.intro.ask_failed);
+}
+
+fn read_file(name: &str, text: &str) -> ReadFile {
+    ReadFile { name: name.into(), mime: Some("text/csv".into()), size: text.len(), bytes: text.as_bytes().to_vec() }
+}
+
+/// "Check this" with a file of orders, sent on Today to Sari, whose chat has opened.
+fn asked_with_a_file(takes_files: bool) -> State {
+    let mut s = today();
+    s.crew.last_member = Some("sari".into());
+    s.crew_ui.intro.ask = TextEdit::new("Check this");
+    s.attach_files(&Host::Today, vec![read_file("orders.csv", "Gayo,12")]);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-today-add"));
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("orders.csv")), "it waits over the words");
+    tap(&mut rt, "crew-today-ask-send");
+    let mut s = rt.state;
+    s.session.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "embeddedContext": takes_files } } }));
+    chat_loaded(&mut s);
+    s.crew_intro_tick();
+    s
+}
+
+#[test]
+fn a_file_added_on_today_goes_with_the_words_and_comes_back_with_them() {
+    let mut s = asked_with_a_file(true);
+    let sent = prompts(&s);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["content"][0]["text"], "Check this");
+    assert_eq!(sent[0]["content"][1]["resource"]["text"], "Gayo,12");
+    let waiting = |s: &State| s.draft(&Host::Today).map_or(0, |draft| draft.attachments.len());
+    assert_eq!(waiting(&s), 0, "it went out");
+
+    refuse(&mut s);
+    assert_eq!((s.crew_ui.intro.ask.text.as_str(), waiting(&s)), ("Check this", 1), "a refusal gives both back");
+}
+
+#[test]
+fn a_file_the_teammates_ai_cannot_take_stays_on_today_with_the_words() {
+    let s = asked_with_a_file(false);
+    assert!(prompts(&s).is_empty());
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Sari's AI can't take files from this device"));
+    assert_eq!(s.crew_ui.intro.ask.text, "Check this");
+    assert_eq!(s.draft(&Host::Today).expect("the files").attachments.len(), 1);
+    assert!(s.crew_ui.intro.ask_failed);
+}
+
+/// A file says enough by itself, and nothing at all is not sent.
+#[test]
+fn a_file_alone_can_be_sent_from_today() {
+    let mut s = today();
+    s.send_today_ask();
+    assert!(opens(&s).is_empty());
+    s.attach_files(&Host::Today, vec![read_file("orders.csv", "Gayo,12")]);
+    s.send_today_ask();
+    assert_eq!(opens(&s), [json!({"memberId": "leo"})]);
+    chat_opened(&mut s, "leo", "crew-leo");
+    s.crew_intro_tick();
+    let sent = prompts(&s);
+    assert_eq!(sent[0]["content"].as_array().map(Vec::len), Some(1));
 }
 
 #[test]

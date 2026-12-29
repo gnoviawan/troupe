@@ -437,7 +437,14 @@ fn a_pause_lasts_as_long_as_was_picked() {
     let mut rt = runtime_with(s, (1440.0, 900.0));
     rt.settle_all();
     rt.frame(0.016);
-    tap(&mut rt, "crew-pause-open");
+    let last = |rt: &Runtime<State>| {
+        let times = rt.elements().into_iter().filter_map(|e| e.key.filter(|key| key.starts_with("crew-pause-for/")));
+        times.max().expect("the times")
+    };
+    let open_end = last(&rt);
+    tap(&mut rt, &open_end);
+    rt.frame(0.1);
+    assert!(shows_text(&rt, "Pause crew"), "the button says what it does");
     tap(&mut rt, "crew-pause-save");
     assert!(!rt.state.crew_ui.pause_all);
     let sent = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {

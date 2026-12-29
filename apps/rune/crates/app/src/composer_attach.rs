@@ -458,7 +458,7 @@ impl State {
     fn composer_mounted(&self, host: &Host) -> bool {
         match host {
             Host::Chat(session) => self.chats_open_anywhere().contains(session) || self.composer_shown(host),
-            Host::Launcher(_) | Host::Group(_) => self.composer_shown(host),
+            Host::Launcher(_) | Host::Group(_) | Host::Today => self.composer_shown(host),
         }
     }
 

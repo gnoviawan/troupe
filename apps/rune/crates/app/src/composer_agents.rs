@@ -44,7 +44,7 @@ impl State {
         match host {
             Host::Chat(id) => self.chat_config_id(id).as_deref().and_then(by_id),
             Host::Launcher(_) => self.session.composer.picked.as_deref().and_then(by_id).or_else(|| agents.first()),
-            Host::Group(_) => None,
+            Host::Group(_) | Host::Today => None,
         }
     }
 
@@ -134,6 +134,7 @@ impl State {
             Host::Launcher(_) => self.session.composer.launching.is_some(),
             Host::Chat(session) => self.restart_pending(session),
             Host::Group(id) => self.group_box_locked(id),
+            Host::Today => self.routines_locked(),
         }
     }
 

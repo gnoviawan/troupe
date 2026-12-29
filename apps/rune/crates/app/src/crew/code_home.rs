@@ -22,6 +22,8 @@ impl State {
     pub fn open_crew_home(&mut self) {
         if self.crew.mode == WorkspaceMode::Code && !self.code_home_on() {
             self.crew_ui.code_tabs.pick = Start::Job;
+            let providers = self.crew_providers();
+            self.read_accounts_again(&providers);
         }
         self.open_code_page(CrewTab::Home);
     }

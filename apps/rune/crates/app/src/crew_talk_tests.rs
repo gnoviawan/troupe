@@ -80,6 +80,30 @@ fn what_they_did_stands_under_their_name_and_over_their_words() {
 }
 
 #[test]
+fn detailed_says_what_gave_the_newest_answer_and_how_long_a_step_took() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::member_detailed_apps_scene), size);
+        let runs = |rt: &Runtime<State>| -> Vec<String> {
+            let told = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-said-"));
+            told.filter(|e| e.text.as_deref().is_some_and(|text| text.contains("Claude Code"))).map(|e| e.path).collect()
+        };
+        let said = runs(&rt);
+        assert!(says(&rt, "· Claude Code · Sonnet 5.5"));
+        assert!(said.len() == 1 && said[0].contains("crew-said-orders"), "only the newest answer: {said:?}");
+        assert!(says(&rt, "4 s") && says(&rt, "Failed"));
+
+        // Mia got another AI, and this chat stays with the one it began with.
+        update(&mut rt, |s| {
+            let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("Mia");
+            mia.rest.insert("brain".into(), json!({"agentId": "assistant", "model": "large"}));
+        });
+        assert!(says(&rt, "· Claude Code") && !says(&rt, "large"));
+        update(&mut rt, |s| s.crew.detailed = false);
+        assert!(runs(&rt).is_empty(), "Simple has no such words");
+    }
+}
+
+#[test]
 fn a_teammate_that_works_says_at_what_and_for_how_long() {
     let rt = runtime_with(scene(crew::member_doing_scene), DESKTOP);
     assert!(says(&rt, "Mia is reading Gmail…") && says(&rt, "· 1 min"));

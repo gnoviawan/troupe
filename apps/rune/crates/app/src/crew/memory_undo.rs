@@ -106,13 +106,10 @@ impl State {
         let title = format!("Removed from what {} remembers", self.crew_name(&member));
         let toast = self.toasts.push(self.now, ToastKind::Message, title, Some(&short(&text)));
         if change.is_some() || (only_in.is_empty() && fits(&text)) {
-            self.put_memory_undo_on(toast, Gone { member, text, change, command: crate::ids::uuid() });
+            self.toasts.action(toast, "Undo");
+            let gone = Gone { member, text, change, command: crate::ids::uuid() };
+            self.crew_ui.memory_undo.offered.push((toast, gone));
         }
-    }
-
-    fn put_memory_undo_on(&mut self, toast: u64, gone: Gone) {
-        self.toasts.action(toast, "Undo");
-        self.crew_ui.memory_undo.offered.push((toast, gone));
     }
 
     /// A notice's button was pressed; it does something here when the notice is one of these.
@@ -159,10 +156,8 @@ impl State {
             if e.code != CLOSED {
                 gone.command = crate::ids::uuid();
             }
-            self.toast_error(REFUSED, &why);
-            let title = format!("Removed from what {} remembers", self.crew_name(&gone.member));
-            let toast = self.toasts.push(self.now, ToastKind::Message, title, Some(&short(&gone.text)));
-            self.put_memory_undo_on(toast, gone);
+            let toast = self.toast_try_again(REFUSED, &why);
+            self.crew_ui.memory_undo.offered.push((toast, gone));
         }
         true
     }

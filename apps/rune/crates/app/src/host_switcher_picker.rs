@@ -138,7 +138,7 @@ impl State {
     /// While the picker or the Remote popover is open, re-read the fleet now and every 30 s, so a
     /// stopped computer turns Offline. The next wake time, if any.
     pub(crate) fn host_switcher_fleet_tick(&mut self, now: f64) -> Option<f64> {
-        if !self.overlays.is_open(crate::host_switcher::KEY) && !self.remote_popover.open {
+        if !self.overlays.is_open(crate::host_switcher::KEY) && !self.remote_popover.open && !self.switch_lists_computers() {
             self.host_switcher.fleet_refresh_at = None;
             return None;
         }

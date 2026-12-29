@@ -2022,6 +2022,11 @@ pub fn run() {
                 tauri::async_runtime::handle().inner(),
             );
             crew::rule_uses::save_regularly(&crew_store, tauri::async_runtime::handle().inner());
+            crew::read_saved_talks(
+                &acp_manager,
+                &crew_store,
+                tauri::async_runtime::handle().inner(),
+            );
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));

@@ -182,3 +182,36 @@ fn text_typed_in_the_failed_chat_is_still_in_the_new_chats_composer() {
     assert_eq!(s.draft(&Host::Chat("chat-9".into())).map(|d| d.edit.text.as_str()), Some("also check the logs"));
     assert_eq!(s.draft(&Host::Chat(id)).map(|d| d.edit.text.as_str()).unwrap_or(""), "", "the failed chat's composer is empty");
 }
+
+/// What the user writes in the chat while its launch fails and is tried again.
+#[test]
+fn messages_queued_behind_a_failed_launch_go_after_its_first_prompt_when_the_retry_works() {
+    for picks in [false, true] {
+        let mut s = ready();
+        failed_launch(&mut s, "p-a", refused("boom", "failed"));
+        let id = failed_id(&s);
+        let write = |s: &mut State, text: &str| {
+            let host = Host::Chat(id.clone());
+            s.draft_mut(&host).edit.insert(text);
+            s.composer_send(&host);
+        };
+        write(&mut s, "one");
+        write(&mut s, "two");
+        s.retry_failed_launch(&id);
+        // The composer waits for the retry: this stays in it.
+        write(&mut s, "three");
+        if picks {
+            s.session.composer.restart_shown.insert(id.clone(), json!({ "modeId": "plan" }));
+        }
+        s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+        s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+        s.flush_chat();
+        let queue: Vec<_> = s.session.chat.acp.prompt_queues["chat-9"].iter().map(|item| item["blocks"][0]["text"].clone()).collect();
+        assert_eq!(queue, ["one", "two"], "picks: {picks}");
+        assert_eq!(s.draft(&Host::Chat("chat-9".into())).map(|d| d.edit.text.as_str()), Some("three"));
+        assert!(!s.session.chat.acp.prompt_queues.contains_key(&id));
+        let sent: Vec<_> = calls(&s, WsRequestType::SendPrompt).iter().map(|p| p["content"][0]["text"].clone()).collect();
+        assert!(sent.is_empty() || sent == ["go"], "nothing goes before the first prompt: {sent:?}");
+        assert_eq!(sent.is_empty(), picks, "the first prompt waits for picks that are being applied");
+    }
+}

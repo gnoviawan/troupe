@@ -37,6 +37,10 @@ pub(crate) struct TalkUi {
     /// The first message there was when the ones before it were asked for last. An answer that
     /// brings none is no reason to ask again: the person comes back to the top for that.
     pub(super) older_than: Option<String>,
+    pub(super) apps: super::app_notice::Looks,
+    /// The list that is open in the "+" menu of a box is the one of who can be asked, and not the
+    /// one of the skills.
+    pub(super) asks: bool,
     beat: f64,
 }
 
@@ -96,6 +100,7 @@ impl State {
 
     /// Follows the talks on screen. The time is when to look again while somebody works.
     pub(crate) fn crew_talk_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        self.app_notice_tick();
         let shown = self.talks_on_screen();
         let near = self.crew_ui.talk.near_top.clone().filter(|chat| self.crew_member_for_chat(chat).is_some());
         let mut changed = near.is_some_and(|chat| self.read_older_in(&chat));

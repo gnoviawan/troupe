@@ -12,6 +12,8 @@ const HOUR: i64 = 3_600_000;
 const DAY: u64 = 24 * 3_600_000;
 /// The host lists slots this many days ahead.
 const DAYS_AHEAD: usize = 7;
+/// The host lists this many slots of one routine at most.
+const LISTED: usize = 20;
 /// A routine with more rows than this in one day reads as one row.
 const MANY: usize = 4;
 
@@ -166,6 +168,32 @@ pub fn week<'a>(
         start = end;
     }
     out
+}
+
+/// What a pause of the whole crew would skip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Skips {
+    pub times: usize,
+    /// The host's list ends before the pause does, so there may be more.
+    pub least: bool,
+}
+
+/// How often a routine would start by the clock from `now` until `until`, without those that are
+/// `held` anyway. None when nobody can say that nothing would: something can still arrive, or the
+/// list ends early.
+#[must_use]
+pub fn skips(routines: &Routines, now: i64, until: i64, held: impl Fn(&str, i64) -> bool) -> Option<Skips> {
+    let on: Vec<&CrewRoutine> = routines.all().iter().filter(|r| is_on(r) && !held(&r.member_id, now)).collect();
+    let clocks: Vec<&CrewRoutine> = on.iter().copied().filter(|r| !r.is_event()).collect();
+    let slots = |r: &CrewRoutine| r.upcoming.iter().filter(|at| **at > now && **at < until && !held(&r.member_id, **at)).count();
+    let ends_early = |r: &CrewRoutine| r.upcoming.len() >= LISTED && r.upcoming.iter().all(|at| *at < until);
+    let beyond_the_list = until - now > DAYS_AHEAD as i64 * 24 * HOUR;
+    let out = Skips {
+        times: clocks.iter().map(|r| slots(r)).sum(),
+        least: clocks.iter().any(|r| beyond_the_list || ends_early(r)),
+    };
+    let nothing_for_sure = !out.least && !on.iter().any(|r| r.is_event());
+    (out.times > 0 || nothing_for_sure).then_some(out)
 }
 
 /// It starts by itself: approved and switched on.

@@ -157,7 +157,7 @@ impl State {
     fn chip_scope(&self, host: &Host) -> Option<(Provider, String, Option<String>)> {
         let (config, session) = match host {
             Host::Chat(id) => (self.chat_config_id(id)?, Some(id.clone())),
-            Host::Launcher(_) | Host::Group(_) => (self.shown_agent_id(host)?, None),
+            Host::Launcher(_) | Host::Group(_) | Host::Today => (self.shown_agent_id(host)?, None),
         };
         let provider = chip::provider_for_config(&config)?;
         let project = self.project_of(host).filter(|p| !p.is_empty())?;
@@ -257,6 +257,18 @@ impl State {
             AccountAct::Choose(account) => {
                 self.session.composer.account_chips.open = None;
                 self.account_chip_choose(host, provider, account);
+            }
+        }
+    }
+
+    /// A page that shows the use of these accounts opened: they are read again, as their menu does
+    /// when it opens. What nobody has read yet is asked for by [`Self::account_chips_tick`].
+    pub(crate) fn read_accounts_again(&mut self, providers: &[Provider]) {
+        for provider in providers {
+            let group = self.account_group(*provider);
+            if group.snapshot.is_some() && !group.refreshing {
+                self.accounts_reload(*provider);
+                self.accounts_usage(*provider, false);
             }
         }
     }
@@ -632,11 +644,13 @@ impl State {
         {
             hosts.push(Host::Chat(chat_id.clone()));
         }
-        for host in hosts {
-            if let Some((provider, _, _)) = self.chip_scope(&host)
-                && self.session.composer.account_chips.asked.insert(provider.id())
-                && self.account_group(provider).snapshot.is_none()
-            {
+        let mut providers: Vec<Provider> = hosts.iter().filter_map(|host| self.chip_scope(host)).map(|(provider, _, _)| provider).collect();
+        // Crew's page shows the plans of its teammates.
+        if self.code_home_on() {
+            providers.extend(self.crew_providers());
+        }
+        for provider in providers {
+            if self.session.composer.account_chips.asked.insert(provider.id()) && self.account_group(provider).snapshot.is_none() {
                 self.accounts_reload(provider);
                 self.accounts_usage(provider, false);
             }

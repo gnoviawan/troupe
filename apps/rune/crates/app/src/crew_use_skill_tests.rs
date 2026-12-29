@@ -1,4 +1,5 @@
-//! "Use a skill" in every message box: it writes words that the person can change, and sends nothing.
+//! "+" in every message box of the crew: "Use a skill" and "Ask a teammate" write words that the
+//! person can change, and send nothing. "Add an app…" opens the page for it.
 
 use model::crew_skills::Status;
 use rune::{Runtime, Tx};
@@ -36,16 +37,11 @@ fn message(rt: &Runtime<State>) -> (String, Vec<String>) {
     rt.state.group_message(group)
 }
 
-fn label(rt: &Runtime<State>, key: &str) -> String {
-    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
-    found.and_then(|e| e.label).unwrap_or_else(|| panic!("no name on {key}"))
-}
-
 #[test]
 fn a_pick_writes_the_words_into_a_teammates_box_and_sends_nothing() {
     let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
     tap_settled(&mut rt, &format!("{BOX}-add"));
-    assert!(says(&rt, "Add files or photos") && says(&rt, "Use a skill") && !says(&rt, "Packing list for wholesale orders"));
+    assert!(says(&rt, "Attach a file") && says(&rt, "Use a skill") && !says(&rt, "Packing list for wholesale orders"));
     tap_settled(&mut rt, &format!("{BOX}-add-menu-item1"));
     assert!(says(&rt, "Packing list for wholesale orders") && says(&rt, "When a cafe orders more than ten bags"));
     assert!(!says(&rt, "Late payers"), "it is off");
@@ -195,9 +191,9 @@ fn without_a_skill_to_use_there_is_no_row_for_it() {
     for status in [Status::Loading, Status::Failed, Status::Unsupported] {
         for (scene, add) in [(chat, format!("{BOX}-add")), (crew::group_chat_scene, "crew-group-add".to_owned())] {
             let mut rt = drawn(scene, DESKTOP);
-            assert_eq!(label(&rt, &add), "Add to chat");
             update(&mut rt, |s| s.crew_ui.skills.list.status = status);
-            assert_eq!(label(&rt, &add), "Add files or photos", "it picks files at once: {status:?}");
+            tap_settled(&mut rt, &add);
+            assert!(says(&rt, "Attach a file") && !says(&rt, "Use a skill"), "{status:?}");
         }
         let mut rt = drawn(crew::chat_learned_scene, PHONE);
         update(&mut rt, |s| {
@@ -206,4 +202,108 @@ fn without_a_skill_to_use_there_is_no_row_for_it() {
         });
         assert!(says(&rt, "Photos") && !present(&rt, "add-skills"), "{status:?}");
     }
+}
+
+/// Bima may hand work to these.
+fn may_ask(rt: &mut Runtime<State>, who: &[&str]) {
+    update(rt, |s| {
+        let bima = s.crew.members.iter_mut().find(|m| m.id == "bima").expect("Bima");
+        bima.rest.insert("canAsk".into(), serde_json::json!(who));
+    });
+}
+
+#[test]
+fn a_name_goes_where_the_caret_is_and_what_is_written_stays() {
+    let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
+    may_ask(&mut rt, &["raka", "mia"]);
+    update(&mut rt, |s| {
+        let edit = &mut s.draft_mut(&bimas()).edit;
+        edit.insert("Before you send it, for the photos");
+        edit.set_caret("Before you send it,".len());
+    });
+    tap_settled(&mut rt, &format!("{BOX}-add"));
+    tap_settled(&mut rt, &format!("{BOX}-add-menu-item2"));
+    assert!(says(&rt, "Raka") && says(&rt, "Instagram") && !present(&rt, &format!("{BOX}-people-item2")), "only the two");
+    tap(&mut rt, &format!("{BOX}-people-item0"));
+    assert_eq!(written(&rt), "Before you send it, @Raka for the photos");
+    assert!(!present(&rt, &format!("{BOX}-add-menu-menu")) && !present(&rt, &format!("{BOX}-people-menu")));
+}
+
+/// The computer refuses what a teammate hands to somebody who is not switched on for them.
+#[test]
+fn a_teammate_who_may_ask_nobody_has_no_row_for_it() {
+    let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
+    tap_settled(&mut rt, &format!("{BOX}-add"));
+    assert!(says(&rt, "Use a skill") && !says(&rt, "Ask a teammate"));
+}
+
+#[test]
+fn a_group_asks_its_own_people() {
+    let mut rt = drawn(crew::group_chat_scene, DESKTOP);
+    tap_settled(&mut rt, "crew-group-add");
+    assert!(!says(&rt, "Add an app…"), "an app belongs to a teammate");
+    tap_settled(&mut rt, &format!("{GROUP}-add-menu-item2"));
+    let people = rt.state.crew.groups.iter().find(|group| group.id == "shop-team").expect("Shop team").members.clone();
+    assert!(!people.contains(&"leo".to_owned()) && !present(&rt, &format!("{GROUP}-people-item{}", people.len())));
+    let at = people.iter().position(|id| id == "raka").expect("Raka");
+    tap(&mut rt, &format!("{GROUP}-people-item{at}"));
+    let (words, mentions) = message(&rt);
+    assert_eq!((words.trim_end(), mentions), ("@Raka", vec!["raka".to_owned()]));
+}
+
+/// One list at a time, whichever was open before.
+#[test]
+fn the_list_of_people_takes_the_place_of_the_skills() {
+    let mut s = live(crew::group_chat_scene);
+    skills_to_use(&mut s);
+    let shop = Host::Group("shop-team".into());
+    for (what, skills, people) in [("skills", true, false), ("ask", false, true), ("skills-hover", true, false), ("skills-close", false, false)] {
+        assert!(s.composer_skill(&shop, what, &mut Tx::default()));
+        let list = s.box_skills(&shop);
+        assert_eq!((list.open, list.people.open), (skills, people), "{what}");
+        assert_eq!((list.rows.is_empty(), list.people.rows.is_empty()), (!skills, !people), "{what}");
+    }
+}
+
+#[test]
+fn add_an_app_opens_the_abilities_of_this_teammate() {
+    let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
+    update(&mut rt, |s| s.draft_mut(&bimas()).edit.insert("November is complete now."));
+    tap_settled(&mut rt, &format!("{BOX}-add"));
+    tap_settled(&mut rt, &format!("{BOX}-add-menu-item3"));
+    assert!(present(&rt, "crew-about-teammates"), "Abilities");
+    assert_eq!(rt.state.about_member_id().as_deref(), Some("bima"));
+    assert_eq!(written(&rt), "November is complete now.");
+}
+
+#[test]
+fn a_device_that_may_only_look_adds_no_app() {
+    let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
+    update(&mut rt, |s| s.crew.read_only = true);
+    assert!(!rt.state.box_skills(&bimas()).adds_app);
+}
+
+#[test]
+fn a_phone_has_the_people_and_the_app_in_the_add_sheet() {
+    let mut rt = drawn(crew::chat_learned_scene, PHONE);
+    may_ask(&mut rt, &["raka"]);
+    update(&mut rt, |s| s.open_add_sheet(&bimas()));
+    rt.settle_all();
+    rt.frame(2.0);
+    tap_settled(&mut rt, "add-people");
+    assert!(present(&rt, "add-person-raka") && !present(&rt, "add-person-mia"));
+    tap(&mut rt, "add-person-raka");
+    assert_eq!(written(&rt), "@Raka ");
+    assert!(!rt.state.overlays.is_open(crate::composer_sheet::ADD_SHEET));
+}
+
+#[test]
+fn a_phone_opens_the_abilities_from_the_add_sheet() {
+    let mut rt = drawn(crew::chat_learned_scene, PHONE);
+    update(&mut rt, |s| s.open_add_sheet(&bimas()));
+    rt.settle_all();
+    rt.frame(2.0);
+    tap_settled(&mut rt, "add-app");
+    assert!(present(&rt, "crew-about-teammates"), "Abilities");
+    assert!(!rt.state.overlays.is_open(crate::composer_sheet::ADD_SHEET));
 }

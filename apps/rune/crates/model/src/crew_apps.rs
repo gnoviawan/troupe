@@ -183,53 +183,85 @@ pub fn fits(listing: &str, title: &str, job: &str) -> bool {
         .any(|word| words.contains(&word))
 }
 
-/// The colours a letter tile can have, by the names `ui::shell::rail::project_avatar_fill` knows,
-/// and blue, the theme's own.
-pub const TINTS: [&str; 8] = [
+/// What a letter tile is filled with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tint {
+    /// The app's own colour, as `#rrggbb`.
+    Own(&'static str),
+    /// One of [`QUIET_TINTS`].
+    Quiet(&'static str),
+}
+
+/// The colours of an app nobody knows by its colour, by the names
+/// `ui::shell::rail::project_avatar_fill` knows, and blue, the theme's own.
+pub const QUIET_TINTS: [&str; 8] = [
     "blue", "cyan", "green", "orange", "pink", "purple", "red", "yellow",
 ];
 
-/// Apps people know by their colour.
-static KNOWN_TINTS: [(&str, &str); 22] = [
-    ("airtable", "yellow"),
-    ("buffer", "blue"),
-    ("canva", "cyan"),
-    ("dropbox", "blue"),
-    ("facebook", "blue"),
-    ("gmail", "red"),
-    ("gobiz", "green"),
-    ("google calendar", "blue"),
-    ("google drive", "yellow"),
-    ("google sheets", "green"),
-    ("instagram", "pink"),
-    ("shopee", "orange"),
-    ("shopify", "green"),
-    ("stripe", "purple"),
-    ("telegram", "cyan"),
-    ("todoist", "red"),
-    ("tokopedia", "green"),
-    ("trello", "blue"),
-    ("whatsapp", "green"),
-    ("xendit", "blue"),
-    ("youtube", "red"),
-    ("zapier", "orange"),
+/// Apps people know by their colour. Gmail, GitHub and Notion are not here: the kit has their
+/// logos.
+pub static KNOWN_TINTS: [(&str, &str); 32] = [
+    ("airtable", "#fcb400"),
+    ("buffer", "#168eea"),
+    ("canva", "#00c4cc"),
+    ("dropbox", "#0061ff"),
+    ("facebook", "#1877f2"),
+    ("gobiz", "#00aa13"),
+    ("gojek", "#00aa13"),
+    ("google calendar", "#4285f4"),
+    ("google docs", "#4285f4"),
+    ("google drive", "#1fa463"),
+    ("google forms", "#7248b9"),
+    ("google sheets", "#1fa463"),
+    ("instagram", "#c13584"),
+    ("lazada", "#0f146d"),
+    ("linkedin", "#0a66c2"),
+    ("mailchimp", "#ffe01b"),
+    ("messenger", "#0084ff"),
+    ("outlook", "#0078d4"),
+    ("paypal", "#003087"),
+    ("shopee", "#ee4d2d"),
+    ("shopify", "#5e8e3e"),
+    ("slack", "#4a154b"),
+    ("stripe", "#635bff"),
+    ("telegram", "#26a5e4"),
+    ("todoist", "#e44332"),
+    ("tokopedia", "#03ac0e"),
+    ("trello", "#0c66e4"),
+    ("whatsapp", "#25d366"),
+    ("wix", "#116dff"),
+    ("xendit", "#0a2540"),
+    ("youtube", "#ff0000"),
+    ("zapier", "#ff4f00"),
 ];
 
-/// The colour of an app's letter tile: its own where people know it, else one that its name
-/// always gets.
+/// The colour of an app's letter tile: its own where people know it, else a quiet one that its
+/// name always gets.
 #[must_use]
-pub fn tint(name: &str) -> &'static str {
+pub fn tint(name: &str) -> Tint {
     let name = name.trim().to_lowercase();
-    if let Some(known) = KNOWN_TINTS
-        .iter()
-        .find(|(known, _)| name.starts_with(known))
-    {
-        return known.1;
+    // Whole words: "WhatsApp Business" is WhatsApp, and "Canvas" is not Canva.
+    let known = KNOWN_TINTS.iter().find(|(known, _)| {
+        name.strip_prefix(known)
+            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+    });
+    if let Some(&(_, own)) = known {
+        return Tint::Own(own);
     }
     let sum = name.bytes().fold(0_usize, |sum, byte| {
         sum.wrapping_mul(31).wrapping_add(usize::from(byte))
     });
-    TINTS[sum % TINTS.len()]
+    Tint::Quiet(QUIET_TINTS[sum % QUIET_TINTS.len()])
+}
+
+/// The letter on that tile. Google's apps have that of their own word, or a list of them would
+/// be a row of G's.
+#[must_use]
+pub fn tile_letter(name: &str) -> String {
+    let name = name.trim();
+    let own = name.strip_prefix("Google ").map_or(name, str::trim_start);
+    let first = own.chars().next().or_else(|| name.chars().next());
+    first.map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect())
 }
 
 /// The one line for the apps the list leaves out. `more` when the search has pages it has not

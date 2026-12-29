@@ -602,6 +602,11 @@ impl RequestStore {
         next
     }
 
+    /// The text the user sent instead of what the request `id` had.
+    pub(super) fn edit_of(&self, id: &str) -> Option<String> {
+        self.ledger.lock().edits.get(id).cloned()
+    }
+
     pub(super) fn is_edit_queued(&self, id: &str) -> bool {
         self.ledger.lock().requests.iter().any(|r| r.request_id == id && r.edit_deadline().is_some())
     }

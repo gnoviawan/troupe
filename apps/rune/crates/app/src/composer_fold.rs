@@ -35,6 +35,7 @@ impl State {
     pub(crate) fn composer_field(&self, host: &Host) -> String {
         match host {
             Host::Group(id) => self.group_field(id),
+            Host::Today => crate::crew::intro::ASK_FIELD.to_owned(),
             _ => format!("{}-field", host.key()),
         }
     }

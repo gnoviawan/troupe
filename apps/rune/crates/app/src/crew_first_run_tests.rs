@@ -564,7 +564,7 @@ fn a_failed_install_stays_on_its_row_with_a_way_to_try_again() {
         assert!(shows(&rt, words), "missing {words:?}");
     }
     let why = "The download stopped before it finished";
-    assert!(!shows(&rt, why), "the computer's own words wait behind Why?");
+    assert!(!shows(&rt, why), "the computer's own words wait behind Details");
     tap(&mut rt, "onboarding-agent-why-codex-acp");
     assert!(shows(&rt, why));
 }
@@ -843,7 +843,7 @@ fn a_failed_install_has_a_phones_width_under_its_row() {
     assert!(line[2] >= 280.0 && line[3] <= 20.5, "one line: {line:?}");
     let name = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("ChatGPT")).expect("the name").rect;
     assert!((line[0] - name[0]).abs() < 0.5 && (again[0] - name[0]).abs() < 0.5, "under the name: {name:?}");
-    assert!(line[1] >= why[1] + why[3] && again[1] >= line[1] + line[3], "{why:?}, then {line:?}, then {again:?}");
+    assert!(again[1] >= line[1] + line[3] && why[1] >= again[1] + again[3], "{line:?}, then {again:?}, then {why:?}");
 }
 
 /// When this device may not hire, that is said once, and the first run can still go on.
@@ -888,8 +888,7 @@ fn an_app_has_its_logo_and_says_on() {
     crew::apps_step_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
     assert!(shows(&rt, "On") && !shows(&rt, "Connected"));
-    let letters = rt.elements().into_iter().filter(|e| e.text.as_deref() == Some("G")).count();
-    assert_eq!(letters, 1, "Google Sheets has a letter, and Gmail its own picture");
+    assert!(shows(&rt, "S") && !shows(&rt, "G"), "Google Sheets has a letter, and Gmail its own picture");
 }
 
 fn claude_only(status: &str) -> Value {

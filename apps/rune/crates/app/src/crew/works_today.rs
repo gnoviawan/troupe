@@ -13,6 +13,7 @@ use model::crew_works_told::{self as told, Stand};
 use troupe_protocol::ws::{CrewWork, CrewWorkWhy as Why};
 
 use super::handoffs::Of;
+use super::places::Way;
 use super::routine_parts::held;
 use super::{today, works_card};
 use crate::State;
@@ -156,14 +157,17 @@ impl State {
         self.crew_ui.rooms.running(group) > 0 || self.job_running(Whose::Group(group)).is_some()
     }
 
-    /// Open the talk with the card of a job, at that card.
+    /// Open the talk with the card of a job, at that card. That of a group's job is in the group, also
+    /// where the teammate works on it in their own chat.
     pub(super) fn open_job(&mut self, id: &str) {
-        let Some(chat) = self.crew_ui.works.list.get(id).map(|work| work.chat_id.clone()) else { return };
-        if self.open_chat_in_place(&chat) {
-            // A row that was pressed before may still be on its way.
-            self.jump_to_turn(None);
-            self.crew_ui.works.row.go(id.to_owned());
-        }
+        let Some(work) = self.crew_ui.works.list.get(id) else { return };
+        let group = work.group_id.as_deref().and_then(|id| self.group_named(id));
+        let way = group.map(|group| Way::Group(group.id.clone())).or_else(|| self.way_to_chat(&work.chat_id));
+        let Some(way) = way else { return };
+        self.go_to_chat(&way);
+        // A row that was pressed before may still be on its way.
+        self.jump_to_turn(None);
+        self.crew_ui.works.row.go(id.to_owned());
     }
 
     /// The rows of Activity with a row for each job, and without those its rounds would add.

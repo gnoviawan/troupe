@@ -94,16 +94,21 @@ fn what_gave_way_to_a_gift_comes_back_with_undo() {
     let gift = json!({"memberId": "raka", "state": "given", "skillId": "skill-8", "on": false, "changeId": "change-8"});
     reply(&mut rt, Ok(json!({"gifts": [gift]})));
     let title = "Raka has “Monthly invoices” too, in place of the old one.";
-    assert!(says(&rt, title) && says(&rt, "It is switched off.") && says(&rt, "Mia has it too."), "each is named once");
-    let notice = |rt: &Runtime<State>| rt.state.toasts.visible().iter().find(|t| t.title == title).map(|t| (t.id, t.action.clone()));
-    let (toast, action) = notice(&rt).expect("the notice");
+    let titles: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(titles, ["Mia has it too.", title], "each is named once");
+    assert!(says(&rt, title) && says(&rt, "It is switched off."), "the one with Undo is not under the other");
+    let notice = |rt: &Runtime<State>, title: &str| rt.state.toasts.visible().iter().find(|t| t.title == title).map(|t| (t.id, t.action.clone()));
+    let (toast, action) = notice(&rt, title).expect("the notice");
     assert_eq!(action.as_deref(), Some("Undo"));
 
     update(&mut rt, |s| s.run_replaced_undo(toast));
     assert_eq!(calls(&rt.state, UNDO)[0].1, json!({"changeId": "change-8", "undone": true}));
     update(&mut rt, |s| answer(s, UNDO, Err((CLOSED, ""))));
-    assert!(says(&rt, "Could not bring Raka's old “Monthly invoices” back"));
-    let (toast, _) = notice(&rt).expect("the way back is still there");
+    let failed = "Could not bring Raka's old “Monthly invoices” back";
+    assert!(says(&rt, failed) && says(&rt, "Your computer did not answer."));
+    let (toast, action) = notice(&rt, failed).expect("the notice");
+    assert_eq!(action.as_deref(), Some("Try again"), "the way back is still there");
+    assert!(notice(&rt, title).is_none(), "one notice says both");
     update(&mut rt, |s| s.run_replaced_undo(toast));
     let sent = calls(&rt.state, UNDO);
     assert_eq!(sent[0].2, sent[1].2, "the host does it once");
@@ -111,7 +116,8 @@ fn what_gave_way_to_a_gift_comes_back_with_undo() {
     let change = json!({"id": "change-8", "rev": 2, "memberId": "raka", "skillId": "skill-8", "name": "Monthly invoices", "kind": "changed",
                         "added": [], "removed": [], "from": from, "undone": true, "canUndo": true});
     update(&mut rt, |s| answer(s, UNDO, Ok(change)));
-    assert!(says(&rt, "Raka has the old “Monthly invoices” again.") && notice(&rt).is_none());
+    assert!(says(&rt, "Raka has the old “Monthly invoices” again."));
+    assert!(notice(&rt, title).is_none() && notice(&rt, failed).is_none());
 }
 
 #[test]

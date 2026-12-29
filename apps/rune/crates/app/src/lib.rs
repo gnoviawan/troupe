@@ -200,6 +200,10 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_files_tests;
+#[cfg(test)]
+mod crew_about_head_tests;
+#[cfg(test)]
 mod crew_about_pages_tests;
 #[cfg(test)]
 mod crew_role_saves_tests;
@@ -235,6 +239,8 @@ mod crew_approval_settings_tests;
 mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_notices_tests;
+#[cfg(test)]
+mod crew_first_look_tests;
 #[cfg(test)]
 mod crew_first_run_tests;
 #[cfg(test)]
@@ -1182,6 +1188,14 @@ impl State {
         self.toasts.push(self.now, ToastKind::Error, title, detail);
     }
 
+    /// The same with "Try again", in one notice, since a desktop shows only the newest whole. Whoever
+    /// pushed it knows by its number what the button does.
+    pub(crate) fn toast_try_again(&mut self, title: &str, detail: &str) -> u64 {
+        let toast = self.toasts.push(self.now, ToastKind::Error, title, Some(detail));
+        self.toasts.action(toast, "Try again");
+        toast
+    }
+
     /// A width the drag is moving, else the saved one.
     pub fn width(&self, edge: Edge) -> f64 {
         match self.drag_width {
@@ -1696,22 +1710,29 @@ fn window_spec() -> AppSpec<State> {
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
+            ("crew-let-go-since", crew::let_go_since_scene),
             ("crew-about", crew::about_scene),
             ("crew-about-abilities", crew::about_abilities_scene),
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
+            ("crew-about-brain-account", crew::about_brain_account_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
             ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
             ("crew-about-job-full", crew::about_job_full_scene),
             ("crew-about-job-saved", crew::about_job_saved_scene),
+            ("crew-about-job-shared", crew::about_job_shared_scene),
             ("crew-about-memory", crew::about_memory_scene),
             ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
             ("crew-about-memory-empty", crew::about_memory_empty_scene),
             ("crew-about-memory-light", crew::about_memory_light_scene),
+            ("crew-about-memory-menu", crew::about_memory_menu_scene),
             ("crew-about-older", crew::about_older_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
+            ("crew-switch-computers", crew::switch_computers_scene),
+            ("crew-computer-off", crew::computer_off_scene),
+            ("crew-computer-off-light", crew::computer_off_light_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-light", crew::rail_light_scene),
             ("crew-rail-folded", crew::rail_folded_scene),
@@ -1796,6 +1817,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-ask", crew::today_ask_scene),
+            ("crew-today-ask-files", crew::today_ask_files_scene),
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-busy-light", crew::today_busy_light_scene),
             ("crew-today-checking", crew::today_checking_scene),
@@ -1803,6 +1825,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-today-link-back", crew::today_link_back_scene),
             ("crew-today-menu", crew::today_menu_scene),
             ("crew-today-paused", crew::today_paused_scene),
+            ("crew-today-paused-light", crew::today_paused_light_scene),
             ("crew-today-quiet", crew::today_quiet_scene),
             ("crew-today-routines", crew::today_columns_scene),
             ("crew-today-routines-all", crew::today_all_scene),
@@ -1898,6 +1921,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-ai-failed", crew::ai_failed_scene),
             ("crew-first-ai-installing", crew::ai_installing_scene),
             ("crew-first-ai-other", crew::ai_other_scene),
+            ("crew-first-ai-sign-in", crew::ai_sign_in_scene),
             ("crew-first-ai-why", crew::ai_why_scene),
             ("crew-first-meet", crew::meet_scene),
             ("crew-first-suggested", crew::suggested_scene),
@@ -1906,7 +1930,14 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-refused", crew::refused_scene),
             ("crew-first-refused-all", crew::refused_all_scene),
             ("crew-first-apps", crew::apps_step_scene),
+            ("crew-first-apps-added", crew::first_apps_added_scene),
+            ("crew-first-apps-connect", crew::first_apps_connect_scene),
             ("crew-first-apps-empty", crew::first_apps_empty_scene),
+            ("crew-first-apps-loading", crew::first_apps_loading_scene),
+            ("crew-first-apps-offer", crew::first_apps_offer_scene),
+            ("crew-first-apps-offers", crew::first_apps_offers_scene),
+            ("crew-first-apps-offers-light", crew::first_apps_offers_light_scene),
+            ("crew-first-apps-waiting", crew::apps_waiting_scene),
             ("crew-zero", crew::zero_scene),
             ("crew-apps", crew::apps_scene),
             ("crew-apps-all", crew::apps_all_scene),
@@ -2003,8 +2034,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-work-waiting", crew::work_waiting_scene),
             ("crew-work-asked", crew::work_asked_scene),
             ("code-crew-work", crew::code_work_scene),
+            ("crew-member-detailed-apps", crew::member_detailed_apps_scene),
             ("crew-member-doing", crew::member_doing_scene),
             ("crew-member-days", crew::member_days_scene),
+            ("crew-member-limit", crew::member_limit_scene),
+            ("crew-member-limit-told", crew::member_limit_told_scene),
+            ("crew-member-limit-wait", crew::member_limit_wait_scene),
+            ("crew-member-app-sign-in", crew::member_app_sign_in_scene),
             ("crew-member-arrived", crew::member_arrived_scene),
             ("crew-group-long-words", crew::group_long_words_scene),
             ("crew-group-left", crew::group_left_scene),
@@ -2049,11 +2085,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
             ("code-crew-box-skills", crew::code_box_skills_scene),
             ("code-crew-group-box-skills", crew::code_group_box_skills_scene),
+            ("crew-box-ask", crew::box_ask_scene),
             ("crew-box-skills", crew::box_skills_scene),
             ("crew-box-skills-add", crew::box_skills_add_scene),
             ("crew-box-skills-light", crew::box_skills_light_scene),
             ("crew-box-skills-long", crew::box_skills_long_scene),
             ("crew-box-skills-written", crew::box_skills_written_scene),
+            ("crew-group-box-ask", crew::group_box_ask_scene),
             ("crew-group-box-skills", crew::group_box_skills_scene),
             ("crew-group-box-skills-many", crew::group_box_skills_many_scene),
             ("code-crew-skill-give", crew::code_skill_give_scene),
@@ -2145,6 +2183,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),
+            ("code-crew-about-from-home", crew::code_about_from_home_scene),
             ("code-crew-about-initiative", crew::code_initiative_scene),
             ("code-crew-routine", crew::code_routine_scene),
             ("crew-apps-from-code", crew::apps_from_code_scene),

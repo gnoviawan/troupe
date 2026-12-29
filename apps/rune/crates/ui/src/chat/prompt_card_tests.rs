@@ -312,7 +312,7 @@ fn consent_and_suggestion_cards_hold_in_a_300_point_pane() {
         "appName": "Figma", "appId": "com.figma.Desktop", "toolName": "get_window_state", "options": ["deny", "allow_session", "allow_project"],
     });
     let (web, app) = (ticket.clone(), ticket);
-    let rt = show(300.0, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", false, true, nothing));
+    let rt = show(300.0, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", false, comu_consent::Place::Chat, true, nothing));
     holds(&rt);
     assert_eq!(right(&at(&rt, "browser-consent-deny")), 300.0 - 16.0, "Deny keeps the right edge on its own line");
     holds(&show(300.0, Form::default(), move |_, t| comu_consent::card(t, &app, None, false, comu_consent::Place::Chat, true, nothing)));
@@ -354,7 +354,7 @@ fn every_card_keeps_the_phones_text_size_on_a_320_point_phone() {
         "appName": "Figma", "appId": "com.figma.Desktop", "toolName": "get_window_state", "options": ["deny", "allow_session", "allow_project"],
     });
     let (web, app) = (ticket.clone(), ticket);
-    holds_on_a_phone(&show(PHONE, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", true, true, nothing)));
+    holds_on_a_phone(&show(PHONE, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", true, comu_consent::Place::Chat, true, nothing)));
     holds_on_a_phone(&show(PHONE, Form::default(), move |_, t| comu_consent::card(t, &app, None, true, comu_consent::Place::Chat, true, nothing)));
 }
 
@@ -371,7 +371,7 @@ fn both_consent_cards_head_alike() {
         let style = e.text_style.expect("a text style");
         (e.rect[0], style.size, style.weight)
     };
-    let web = head(show(768.0, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", false, true, nothing)));
+    let web = head(show(768.0, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", false, comu_consent::Place::Chat, true, nothing)));
     let app = head(show(768.0, Form::default(), move |_, t| comu_consent::card(t, &app, None, false, comu_consent::Place::Chat, true, nothing)));
     assert_eq!(web, app);
 }

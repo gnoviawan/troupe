@@ -102,7 +102,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         key: format!("chat-error-{session_id}"),
         title: &title,
         message: match member {
-            Some(m) => failure.unwrap_or(Failure::Other).words(&m.name, closed, retry.is_some()),
+            Some(m) => s.member_failure_words(failure.unwrap_or(Failure::Other), &m.name, session_id, retry.is_some()),
             None => ui::chat::notice::format_agent_error(&raw),
         },
         code,

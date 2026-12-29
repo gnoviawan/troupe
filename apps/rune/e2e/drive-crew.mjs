@@ -669,7 +669,8 @@ async function run() {
     await clickKey('crew-pause-all-open')
     await poll('the question', { key: 'crew-pause-all-dialog' }, 10_000)
     await sleep(500)
-    await clickKey('crew-pause-open')
+    const open = { keyPrefix: 'crew-pause-for/', contains: 'I turn it back on' }
+    await clickKey((await poll('the end that is open', open, 10_000)).key)
     await clickKey('crew-pause-save')
     await poll('the way to resume', { key: 'crew-resume-now' }, 20_000)
     await clickKey('crew-rail-group-shop-team')

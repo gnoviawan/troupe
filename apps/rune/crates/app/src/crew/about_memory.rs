@@ -12,27 +12,26 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
-use crate::crew::about_folder::{Entry, changed_words};
+use crate::crew::about_folder::Entry;
 use crate::crew::about_state::{AboutTab, MemoryStatus};
 use crate::crew::form_rows::pressed;
 use crate::crew::local_time;
 
 use super::rows::{blank, button, detail, leads, older, part, says, shell, words};
-use super::{folder_actions_offered, folder_label, member_file_path, member_home_path};
+use super::{files, folder_actions_offered, folder_label, member_file_path, member_home_path};
 
-/// The files the folder card names. The rest is a press away.
-const SHOWN_FILES: usize = 8;
-
-pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Vec<El> {
+pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let name = &m.name;
-    let count = notes(s).filter(|n| *n > 0).map(|n| n.to_string()).unwrap_or_default();
+    let count = |many: Option<usize>| many.filter(|n| *n > 0).map(|n| n.to_string()).unwrap_or_default();
+    let home = member_home_path(s, m);
+    let made = home.as_deref().and_then(|home| s.crew_ui.folder.of(home));
     vec![
         part(
             t,
             phone,
             "crew-memory-what",
             &format!("What {name} remembers"),
-            &count,
+            &count(notes(s)),
             &format!("{name} adds to this along the way. Remove anything that's wrong and {name} stops using it."),
             vec![memory_body(s, t, m, phone)],
         ),
@@ -41,9 +40,9 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             phone,
             "crew-memory-folder",
             &format!("{name}'s folder"),
-            "",
+            &count(made.map(<[Entry]>::len)),
             &format!("What {name} keeps on your computer."),
-            vec![folder_card(s, t, m, phone)],
+            vec![folder_card(s, t, m, home.as_deref(), made, phone, layer)],
         ),
     ]
 }
@@ -241,19 +240,20 @@ fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, pending: bool, pho
         .children(more)
 }
 
-/// One row of the folder: its picture and its words.
-fn item(t: &Tokens, key: impl Into<String>, glyph: &'static rune::Icon, name: &str, under: &str, phone: bool) -> El {
-    shell(key, phone)
-        .child(icon(glyph, 16.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(words(t, name, under, phone))
-}
-
 /// The folder in the person's words. The names of the files behind them are for Detailed.
-fn folder_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
-    let home = member_home_path(s, m);
+fn folder_card(
+    s: &State,
+    t: &'static Tokens,
+    m: &CrewMemberView,
+    home: Option<&str>,
+    made: Option<&[Entry]>,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> El {
     let file = if s.crew.detailed { "ROLE.md" } else { "" };
-    let job = item(t, "crew-memory-file-role", &i::FILE, "The job", file, phone);
-    let mut rows = vec![leads(t, job, "The job", false, |s| s.select_about_tab(AboutTab::Job))];
+    let job = shell("crew-memory-file-role", phone).child(files::badge(t, "ROLE.md", false, phone)).child(words(t, "The job", file, phone));
+    let job = leads(t, job, "The job", false, |s| s.select_about_tab(AboutTab::Job)).child(files::no_more(phone));
+    let mut rows = vec![job];
     // The notes are a list above, so only the file is worth a row.
     if s.crew.detailed
         && let MemoryStatus::Ready(view) = &s.crew_ui.memory.status
@@ -262,56 +262,29 @@ fn folder_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
             1 => "1 note".to_owned(),
             n => format!("{n} notes"),
         };
-        let words = format!("What {} remembers: {count}", m.name);
-        let row = item(t, "crew-memory-file-memory", &i::BRAIN, &words, "MEMORY.md", phone);
-        let path = home.as_ref().map(|home| member_file_path(home, &view.file));
-        rows.push(match path {
-            Some(path) => leads(t, row, &format!("Open {words} in Code"), false, move |s| super::open_path_in_code(s, &path)),
+        let remembers = format!("What {} remembers: {count}", m.name);
+        let row = shell("crew-memory-file-memory", phone)
+            .child(files::badge(t, "MEMORY.md", false, phone))
+            .child(words(t, &remembers, "MEMORY.md", phone));
+        let path = home.map(|home| member_file_path(home, &view.file));
+        let row = match path {
+            Some(path) => {
+                leads(t, row, &format!("Open {remembers} in Code"), false, move |s| super::open_path_in_code(s, &path))
+            }
             None => row,
-        });
+        };
+        rows.push(row.child(files::no_more(phone)));
     }
-    if let Some(entries) = home.as_deref().and_then(|home| s.crew_ui.folder.of(home)) {
-        rows.extend(files(s, t, m, entries, phone));
+    if let Some(entries) = made {
+        rows.extend(files::rows(s, t, m, entries, phone, layer));
     }
     rows.extend(folder_actions(s, t, m, home, phone));
     card(t, "crew-memory-folder-card", rows)
 }
 
-/// The files the member made, newest first. Troupe's own list, so it is there without a shell.
-fn files(s: &State, t: &'static Tokens, m: &CrewMemberView, entries: &[Entry], phone: bool) -> Vec<El> {
-    if entries.is_empty() {
-        return vec![item(t, "crew-memory-files-none", &i::FOLDER, &format!("Files {} made: none yet", m.name), "", phone)];
-    }
-    let now = crate::ids::now_ms();
-    let native = folder_actions_offered(s);
-    let mut rows: Vec<El> = Vec::new();
-    for (n, entry) in entries.iter().take(SHOWN_FILES).enumerate() {
-        let glyph = if entry.dir { &i::FOLDER } else { &i::FILE };
-        let under = changed_words(entry.changed, now).map(|words| words.replacen('c', "C", 1)).unwrap_or_default();
-        let row = item(t, format!("crew-memory-made-{n}"), glyph, &entry.name, &under, phone);
-        let (path, dir) = (entry.path.clone(), entry.dir);
-        rows.push(if dir && !native {
-            row
-        } else {
-            leads(t, row, &format!("Open {}", entry.name), false, move |s| {
-                if dir {
-                    crate::explorer_host::reveal(s, &path);
-                } else {
-                    super::open_path_in_code(s, &path);
-                }
-            })
-        });
-    }
-    let rest = entries.len().saturating_sub(SHOWN_FILES);
-    if rest > 0 {
-        rows.push(says(t, "crew-memory-files-more", &format!("And {rest} more"), phone));
-    }
-    rows
-}
-
 /// The ways out to the whole folder, where there are any.
-fn folder_actions(s: &State, t: &'static Tokens, m: &CrewMemberView, home: Option<String>, phone: bool) -> Option<El> {
-    let show = home.filter(|_| folder_actions_offered(s)).map(|path| {
+fn folder_actions(s: &State, t: &'static Tokens, m: &CrewMemberView, home: Option<&str>, phone: bool) -> Option<El> {
+    let show = home.filter(|_| folder_actions_offered(s)).map(str::to_owned).map(|path| {
         button(t, "crew-memory-show-folder", folder_label(), phone, false, move |s| crate::explorer_host::reveal(s, &path))
     });
     let member = m.id.clone();

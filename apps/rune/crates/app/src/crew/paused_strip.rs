@@ -16,7 +16,7 @@ const TOUCH: f32 = 44.0;
 
 pub(super) fn view(s: &State, t: &'static Tokens, phone: bool) -> El {
     let now = crate::ids::now_ms() as u64;
-    if s.crew.read_only || !s.crew.paused_at(now) {
+    if s.crew.read_only || !s.crew.paused_at(now) || super::computers::is_off(s) {
         return member_view::banner(s, t, phone);
     }
     let c = &t.colors;

@@ -37,11 +37,18 @@ impl Kept {
     /// Take in what waits `here`, and let go of what is not here any more.
     fn follow(&mut self, list: &Skills, here: impl Fn(&CrewSkillOffer) -> bool) {
         for (_, offer) in list.offers().filter(|(_, offer)| offer.state == Is::Open && here(offer)) {
-            if self.get(&offer.id).is_none() {
-                self.0.push(Waited { id: offer.id.clone(), changes: offer.skill_id.is_some(), height: 0.0 });
-            }
+            self.take_in(&offer.id, offer.skill_id.is_some());
         }
         self.0.retain(|kept| list.offers().any(|(_, offer)| offer.id == kept.id && here(offer)));
+    }
+
+    fn take_in(&mut self, id: &str, changes: bool) -> &mut Waited {
+        let known = self.0.iter().position(|kept| kept.id == id);
+        let at = known.unwrap_or_else(|| {
+            self.0.push(Waited { id: id.to_owned(), changes, height: 0.0 });
+            self.0.len() - 1
+        });
+        &mut self.0[at]
     }
 
     fn get(&self, id: &str) -> Option<&Waited> {
@@ -167,17 +174,15 @@ fn offered(s: &State, look: Look, over: &Over, member: &str, offer: &CrewSkillOf
     }
 }
 
-/// A row that waits tells how high it is.
+/// A row that waits tells how high it is. It tells so once, at its first drawing, which can be before
+/// the tick that takes it in.
 fn measured(out: El, offer: &CrewSkillOffer, kept: fn(&mut OffersUi) -> &mut Kept) -> El {
     if offer.state != Is::Open {
         return out;
     }
-    let id = offer.id.clone();
+    let (id, changes) = (offer.id.clone(), offer.skill_id.is_some());
     out.on_layout_tx(move |s: &mut State, [_, _, _, h], tx| {
-        let kept = kept(&mut s.crew_ui.skills.offers);
-        if let Some(waited) = kept.0.iter_mut().find(|waited| waited.id == id) {
-            waited.height = h;
-        }
+        kept(&mut s.crew_ui.skills.offers).take_in(&id, changes).height = h;
         tx.live_only();
     })
 }

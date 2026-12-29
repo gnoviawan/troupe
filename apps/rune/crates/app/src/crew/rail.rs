@@ -328,7 +328,7 @@ fn switch_menu(
         .item(item("Code", "Projects and terminals", &i::TERMINAL_SQUARE, "ctrl+shift+1", WorkspaceMode::Code))
         .item(item("Crew", "People who work for you", &i::USERS, "ctrl+shift+2", WorkspaceMode::Crew))
         .on_close(|s: &mut State| s.close(SWITCH_MENU));
-    menu.build(t, layer, trigger)
+    super::computers::group(s, menu).build(t, layer, trigger)
 }
 
 fn nav_item(

@@ -92,6 +92,25 @@ fn a_paused_crew_is_said_in_the_page_and_not_paused_again() {
 }
 
 #[test]
+fn a_paused_crew_has_what_the_pause_skipped_and_nothing_to_try() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::today_paused_scene, size);
+        assert!(says(&rt, "Skipped while paused") && !present(&rt, "crew-today-try-0"));
+        assert!(!present(&rt, "crew-today-done"), "it stands where nothing was done");
+        assert!(present(&rt, "crew-today-skipped-promo") && !present(&rt, "crew-today-skipped-sales"));
+        tap_settled(&mut rt, "crew-today-skipped-more");
+        assert!(present(&rt, "crew-today-skipped-sales") && !present(&rt, "crew-today-skipped-more"));
+        tap(&mut rt, "crew-today-skipped-sweep");
+        assert_eq!(rt.state.crew_ui.routines.panel.as_deref(), Some("sweep"), "a press opens the routine");
+    }
+    let rt = open(crew::today_paused_light_scene, DESKTOP);
+    assert!(rect(&rt, "crew-today-skipped")[1] < rect(&rt, "crew-today-done")[1]);
+    let mut s = rt.state;
+    s.crew.paused_until = None;
+    assert!(!present(&runtime_with(s, DESKTOP), "crew-today-skipped"), "it goes with the pause");
+}
+
+#[test]
 fn a_phone_pauses_the_crew_from_the_menu_beside_the_headline() {
     let mut rt = open(crew::today_busy_scene, PHONE);
     tap_settled(&mut rt, "crew-today-more");

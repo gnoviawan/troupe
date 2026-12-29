@@ -300,7 +300,7 @@ fn a_file_that_is_not_there_is_said_and_the_part_stays_open() {
     let mut rt = drawn(offer, DESKTOP);
     let parts = json!([{"text": "The list", "done": false, "found": "missing", "proof": "prices.xlsx"}]);
     hears(&mut rt, &[job(&json!({"rev": 2, "total": 1, "parts": parts}))]);
-    assert!(says(&rt, "Open"));
+    assert!(says(&rt, "Not yet"));
     tap(&mut rt, "crew-work-part-beans-0");
     assert!(says(&rt, "Bima named “prices.xlsx”, but that file is not there.") && !present(&rt, "crew-work-open-beans-0"));
 }

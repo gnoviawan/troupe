@@ -19,7 +19,7 @@ struct S {
 fn view(s: &S, _: &mut rune::Cx<S>) -> rune::El {
     let t = theme::tokens("termul", true);
     let limit = |next: Next| {
-        let dock = LimitDock { key: "n".into(), at_limit: true, title: "Personal reached its 5-hour limit".into(), body: Some("Resets in 2h 40m.".into()), scheduled: None, next, phone: s.phone };
+        let dock = LimitDock { key: "n".into(), at_limit: true, title: "Personal reached its 5-hour limit".into(), body: Some("Resets in 2h 40m.".into()), scheduled: None, next, teammate: None, phone: s.phone };
         limit_dock(t, &dock, &(Rc::new(|_: &mut S, _| {}) as super::limit_dock::OnLimit<S>))
     };
     let notice = match s.kind {

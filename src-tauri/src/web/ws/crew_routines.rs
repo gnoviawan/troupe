@@ -8,7 +8,9 @@ use futures::future::BoxFuture;
 use super::*;
 use crate::automation::events::EventTrigger;
 use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
-use crate::automation::routines::{RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE};
+use crate::automation::routines::{
+    message_of, RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE,
+};
 use crate::automation::scope::{Missed, Scope};
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
 use crate::crew::asking::CannotAsk;
@@ -393,6 +395,11 @@ fn save(
             ))
         }
     };
+    let old = change
+        .as_ref()
+        .and_then(|old| service.routine(&old.id).ok());
+    let old = old.as_ref().and_then(message_of);
+    crew.user_wrote(&asked.message, old.unwrap_or_default());
     // An editor that does not know `missed` leaves it as it is.
     let missed = match (asked.missed, &change) {
         (Some(missed), _) => missed,

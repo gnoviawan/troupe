@@ -854,6 +854,10 @@ impl EventSink for RoomsSink {
             let engine = self.engine();
             engine.is_some_and(|engine| engine.is_member_chat(chat))
         });
+        if let Some(engine) = self.engine() {
+            let known = &engine.crew().known;
+            known.hears(chat, event, || engine.is_member_chat(chat));
+        }
         match event.type_ {
             events::EVENT_PROMPT_COMPLETE => {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);

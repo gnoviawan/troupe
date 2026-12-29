@@ -31,6 +31,7 @@ pub fn save_regularly(store: &Arc<CrewStore>, handle: &Handle) {
             if !store.unsaved_uses.load(Ordering::Acquire)
                 && !store.remembered.has_past(now)
                 && !store.skills.has_past(now)
+                && !store.known.is_unsaved()
             {
                 continue;
             }
@@ -59,9 +60,10 @@ impl CrewStore {
         self.unsaved_uses.store(true, Ordering::Release);
     }
 
-    /// Save the counts that are in memory only. What cannot be saved stays
-    /// for the next try.
+    /// Save the counts and the known addresses that are in memory only. What
+    /// cannot be saved stays for the next try.
     pub fn save_rule_uses(&self) {
+        self.known.save();
         let _writer = self.writer.lock();
         if !self.unsaved_uses.load(Ordering::Acquire) || self.writable().is_err() {
             return;

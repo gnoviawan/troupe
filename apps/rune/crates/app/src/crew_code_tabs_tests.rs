@@ -121,6 +121,31 @@ fn what_an_answer_left_behind_stands_close_under_it() {
 }
 
 #[test]
+fn an_answer_stays_at_its_edge_when_the_teammate_is_done() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::code_working_scene), size);
+        let across = |rt: &Runtime<State>, words: &str| {
+            let drawn = rt.elements();
+            let found = drawn.iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(words)));
+            found.unwrap_or_else(|| panic!("{words} at {size:?}")).rect[0]
+        };
+        let written = across(&rt, "Here is a draft");
+        assert_eq!(written, across(&rt, "I checked the order"), "{size:?}");
+        assert!(across(&rt, "Used 1 tool") > written, "what Mia did stands in from her words");
+        rt.update_if(|s, _| {
+            let chat = s.session.chat.acp.sessions.get_mut("crew-mia").expect("her chat");
+            chat.active_turn = false;
+            chat.open_turn_id = None;
+            true
+        });
+        rt.settle_all();
+        rt.frame(0.1);
+        assert!(!says(&rt, "Mia is working"));
+        assert_eq!(across(&rt, "Here is a draft"), written, "{size:?}");
+    }
+}
+
+#[test]
 fn the_folded_section_still_says_how_many_things_need_you() {
     let mut rt = runtime_with(scene(crew::code_folded_scene), DESKTOP);
     assert!(!present(&rt, "crew-member-leo"), "the rows are folded away");
@@ -263,7 +288,7 @@ fn crews_page_pauses_the_crew_starts_a_group_and_lists_the_archived_ones() {
     let mut rt = home();
     tap_settled(&mut rt, "code-crew-home-more");
     tap_settled(&mut rt, "code-crew-home-menu-item1");
-    assert!(present(&rt, "crew-pause-tomorrow"), "it asks until when");
+    assert!(present(&rt, "crew-pause-for/0"), "it asks until when");
     tap_settled(&mut rt, "crew-pause-cancel");
 
     tap_settled(&mut rt, "code-crew-groups-archived");

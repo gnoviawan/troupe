@@ -760,6 +760,11 @@ fn main() -> ExitCode {
             &crew_store,
             &tokio::runtime::Handle::current(),
         );
+        termul_manager_lib::crew::read_saved_talks(
+            &acp,
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and
         // never reaches that cleanup path.
