@@ -472,7 +472,7 @@ impl Reader {
                 return self.answer(&value, depth + 1);
             }
         }
-        let head = Some(text).filter(|_| self.has_mails).and_then(head_of);
+        let head = self.has_mails.then_some(text).and_then(head_of);
         let mail = head.and_then(|head| {
             for (name, value) in &head {
                 if HEAD.contains(&name.as_str()) {
@@ -498,7 +498,7 @@ impl Reader {
         match value {
             Value::Object(fields) => {
                 let is_mail = self.has_mails && is_mail(fields);
-                let own = Some(fields).filter(|_| is_mail).and_then(mail_of);
+                let own = is_mail.then_some(fields).and_then(mail_of);
                 if let Some(own) = &own {
                     self.sent(own.sender.clone());
                 }
@@ -508,7 +508,7 @@ impl Reader {
                 let value = fields.get("value").filter(|_| fields.len() == 2);
                 if let (Some(name), Some(value)) = (named, value) {
                     let is_head = HEAD.contains(&plain(name).as_str());
-                    let name = Some(name).filter(|_| self.has_mails || !is_head);
+                    let name = (self.has_mails || !is_head).then_some(name);
                     self.data(name, value, mail);
                     return;
                 }
@@ -539,7 +539,7 @@ impl Reader {
                 self.people(text, mail);
             }
             Value::String(text) => {
-                let money = Some(value).filter(|_| is_money(name));
+                let money = is_money(name).then_some(value);
                 match money.and_then(amounts::of_field) {
                     Some(amount) => self.amount(amount),
                     None => self.words(text, mail),
