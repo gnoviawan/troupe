@@ -251,7 +251,7 @@ impl RoomsEngine {
 
     /// What the member is told of the message that `turn` answers, when the user
     /// wrote that on their phone.
-    pub(super) fn from_phone(&self, turn: &Turn) -> rusqlite::Result<Option<FromPhone>> {
+    pub(super) fn written_on_phone(&self, turn: &Turn) -> rusqlite::Result<Option<FromPhone>> {
         if turn.cause != Cause::Message || turn.group_id.is_none() {
             return Ok(None);
         }

@@ -101,6 +101,8 @@ impl Folder {
     /// A place for `size` bytes, when there is room for them.
     fn place(self: &Arc<Self>, size: u64, kind: MediaKind, mime: &'static str) -> Option<Kept> {
         let room = |used: u64| used.checked_add(size).filter(|all| *all <= MOST_OF_ALL);
+        // `try_update` is newer than the oldest Rust this builds with.
+        #[allow(deprecated)]
         let taken = self
             .used
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, room);

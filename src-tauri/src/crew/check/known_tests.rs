@@ -160,7 +160,7 @@ fn what_a_member_only_looked_for_is_a_party_when_an_app_has_it() {
     let dir = tempfile::tempdir().unwrap();
     let known = open(dir.path(), &two_chats());
     let call = json!({
-        "toolCallId": "t1",
+        "toolCallId": "look",
         "kind": "other",
         "title": "search_contacts",
         "status": "completed",

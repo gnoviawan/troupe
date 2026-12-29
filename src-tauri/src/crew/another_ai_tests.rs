@@ -135,7 +135,7 @@ async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
     let old = old.await.unwrap();
     let chat = SessionId(old.clone());
     let agent = live_owner(&host.acp, &chat).await.unwrap();
-    host.prompt(&agent, &chat, "ok").await;
+    host.prompt(&agent, &chat, "mode").await;
     host.persistence.flush_session(&old).await.unwrap();
 
     let by = picked(OTHER, &old);
@@ -160,7 +160,8 @@ async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
     assert_eq!(saved.continued_from.as_deref(), Some(old.as_str()));
 
     let told = store.said_before(&host.acp, &new).await.unwrap();
-    assert!(told.contains("\nThe user: ok\n\nYou: hello\n"), "{told}");
+    let last = "\nThe user: mode\n\nYou: mode=\n";
+    assert!(told.contains(last), "{told}");
     assert!(told.contains("Start again what is still wanted."), "{told}");
     assert_eq!(store.said_before(&host.acp, &old).await, None);
     kill_all(&host).await;
