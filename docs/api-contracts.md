@@ -1106,7 +1106,7 @@ What a folder does:
 - **The member is told** in its role block, from its next message on: where its folders are, and which one is not there.
 - **The session gets the folders** as `additionalDirectories` when it is started and when it is opened again, with the folders of the projects in `worksIn`, if the agent says that it takes them. A session that is open gets them when it is next opened. An agent that asks first except for changes of files gets none: it would change files there without asking.
 - **A file there gets its row** when the answer names it (see [What a member made](#what-a-member-made)). The host never searches these folders.
-- **Nobody asks less.** A rule for files holds for the member's own folder only.
+- **Nobody asks less.** In work that a member begins by itself, a rule for files still holds for its own folder only, and a folder given here is not that. In work that a person asked for, a rule for files holds in every folder, as before.
 
 A member who is let go loses the list; the folders and what is in them are never touched.
 

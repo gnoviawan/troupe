@@ -32,6 +32,7 @@ use crate::acp::session::is_protected;
 use crate::browser_automation::core::local_files::{is_secret, names_a_stream};
 use crate::path_validation::strip_verbatim_path;
 use crate::web::host_secrets;
+use crate::web::project_registry::ProjectRegistry;
 use crate::web::watch::WatchKind;
 use crate::web::WsRelaySink;
 
@@ -529,17 +530,8 @@ impl CrewStore {
         let mut all: Vec<String> = given
             .filter_map(|path| path.to_str().map(Into::into))
             .collect();
-        let projects = member.works_in.clone();
         let registry = crate::web::project_registry::installed();
-        if let (Some(registry), false) = (registry, projects.is_empty()) {
-            let roots: Option<Vec<String>> = in_time(TURN_WAITS, move |_| {
-                let roots = projects.iter().filter_map(|id| registry.canonical_root(id));
-                let roots = roots.map(|root| strip_verbatim_path(root).into_os_string());
-                roots.filter_map(|root| root.into_string().ok()).collect()
-            })
-            .await;
-            all.extend(roots.unwrap_or_default());
-        }
+        all.extend(folders_of_projects(registry, &member.works_in).await);
         all
     }
 
@@ -562,6 +554,26 @@ pub(crate) async fn directories_of(chat: &str, rules: AskRules) -> Option<Vec<St
         Some(member) => store.directories_for(&member, rules).await,
         None => Vec::new(),
     })
+}
+
+/// Where the projects `ids` are, those that are there.
+async fn folders_of_projects(
+    registry: Option<Arc<ProjectRegistry>>,
+    ids: &[String],
+) -> Vec<String> {
+    let (Some(registry), false) = (registry, ids.is_empty()) else {
+        return Vec::new();
+    };
+    let ids = ids.to_vec();
+    let folders: Option<Vec<String>> = in_time(TURN_WAITS, move |_| {
+        let folders = ids.iter().filter_map(|id| registry.canonical_root(id));
+        let folders = folders.map(|folder| strip_verbatim_path(folder).into_os_string());
+        folders
+            .filter_map(|folder| folder.into_string().ok())
+            .collect()
+    })
+    .await;
+    folders.unwrap_or_default()
 }
 
 fn place_of(folders: &[CrewFolder], id: &str) -> Option<usize> {

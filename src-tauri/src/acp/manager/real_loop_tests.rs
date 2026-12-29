@@ -55,7 +55,8 @@ def chunk(text, sid="mock-1"):
 # or an option, is added to that file, one per line. While the file
 # MOCK_REOPEN_ERROR exists, no session is resumed or loaded: the agent answers
 # the error code that is in it, or ends when that is "exit". With
-# MOCK_NO_REOPEN=1 it knows neither call.
+# MOCK_NO_REOPEN=1 it knows neither call. With MOCK_FOLDERS=1 a session takes
+# more folders than its own.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 closes = []
@@ -136,7 +137,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": reopens,
-                                  "sessionCapabilities": dict({"close": {}}, **({"resume": {}} if reopens else {}))},
+                                  "sessionCapabilities": dict({"close": {}}, **({"resume": {}} if reopens else {}),
+                                                              **({"additionalDirectories": {}} if os.environ.get("MOCK_FOLDERS") == "1" else {}))},
             "authMethods": []}})
     elif method == "session/new":
         time.sleep(float(os.environ.get("MOCK_SESSION_NEW_DELAY", "0")))
