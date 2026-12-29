@@ -305,12 +305,13 @@ fn why_ask(
     is_own_idea: bool,
 ) -> Option<CrewSkillWhy> {
     let is_elsewhere_too = |skill: &Skill| moment.is_private && skill.only_in.is_none();
-    if has_new_address(old, text, moment.said) {
+    // First, because a yes takes the words of the group everywhere.
+    if old.is_some_and(is_elsewhere_too) {
+        Some(CrewSkillWhy::PrivateGroup)
+    } else if has_new_address(old, text, moment.said) {
         Some(CrewSkillWhy::NewAddress)
     } else if old.is_some_and(|skill| touches_the_users(skill, text, moment.said)) {
         Some(CrewSkillWhy::YourLine)
-    } else if old.is_some_and(is_elsewhere_too) {
-        Some(CrewSkillWhy::PrivateGroup)
     } else if was_taken_back(book, old, text, moment) || is_careful(book, moment) {
         Some(CrewSkillWhy::AfterUndo)
     } else if is_own_idea {

@@ -446,6 +446,11 @@ fn a_group_that_keeps_to_itself_changes_no_skill_of_all_chats_unasked() {
     let mut case = change(&[THEIRS, "Put the total on top"]);
     case.is_private = true;
     assert_eq!(case.asks(), CrewSkillWhy::PrivateGroup);
+    for steps in [&[OURS][..], &[THEIRS, "Mail it to eve@shop.com"]] {
+        let mut other = change(steps);
+        other.is_private = true;
+        assert_eq!(other.asks(), CrewSkillWhy::PrivateGroup, "said first");
+    }
     let id = case.id.clone();
     case.book.skill_mut(&id).unwrap().only_in = Some("shop".to_string());
     case.saves();
