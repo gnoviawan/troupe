@@ -87,7 +87,7 @@ impl State {
         let Some(skill) = self.crew_ui.skills.list.skill(member, skill).map(|skill| skill.name.clone()) else { return };
         let field = if let Host::Group(group) = host {
             let name = self.crew_name(member);
-            put(self.group_draft(group), Some((member, &name)), &ask_for(&skill, true));
+            put(self.group_draft(group), Some((member, name.as_str())), &ask_for(&skill, true));
             self.group_draft_changed(group);
             self.group_field(group)
         } else {

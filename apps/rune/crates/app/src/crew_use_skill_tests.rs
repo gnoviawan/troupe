@@ -41,10 +41,6 @@ fn label(rt: &Runtime<State>, key: &str) -> String {
     found.and_then(|e| e.label).unwrap_or_else(|| panic!("no name on {key}"))
 }
 
-fn code_chat(s: &mut State) {
-    crew::code_chat_learned_scene(s);
-}
-
 #[test]
 fn a_pick_writes_the_words_into_a_teammates_box_and_sends_nothing() {
     let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
@@ -73,7 +69,7 @@ fn the_words_go_after_what_is_written_and_only_once() {
 
 #[test]
 fn a_teammates_chat_in_code_has_it_beside_the_tools() {
-    let mut rt = drawn(code_chat, DESKTOP);
+    let mut rt = drawn(crew::code_chat_learned_scene, DESKTOP);
     tap_settled(&mut rt, &format!("{BOX}-add"));
     assert!(says(&rt, "Troupe tools"));
     tap_settled(&mut rt, &format!("{BOX}-add-menu-item5"));
@@ -83,7 +79,7 @@ fn a_teammates_chat_in_code_has_it_beside_the_tools() {
 
 #[test]
 fn a_phone_has_it_in_the_add_sheet() {
-    for scene in [crew::chat_learned_scene, code_chat] {
+    for scene in [crew::chat_learned_scene, crew::code_chat_learned_scene] {
         let mut rt = drawn(scene, PHONE);
         update(&mut rt, |s| s.open_add_sheet(&bimas()));
         rt.settle_all();
