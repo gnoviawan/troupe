@@ -274,6 +274,7 @@ impl State {
         if self.book.history_covered(session_id, event_seq) {
             return;
         }
+        self.book.history.turn_ended(session_id);
         if let Some(turn_id) = event.turn_id.as_deref().filter(|id| !id.is_empty()) {
             if self.book.reconcile.others.get(session_id).is_some_and(|other| other == turn_id) {
                 self.book.reconcile.others.remove(session_id);

@@ -379,6 +379,11 @@ pub enum Effect {
         #[serde(skip_serializing)]
         read: PayloadRead,
     },
+    /// Read the agent configs again, send them with `Event::AgentConfigsChanged`, then
+    /// `Event::AgentConfigsRead` with `open`, also when the read failed.
+    ReadAgentConfigs {
+        open: super::history::OpenId,
+    },
     /// Read the session's payload again from the host
     /// (`reloadSessionPayloadFromHost`), then send `Event::SessionPayloadRead`
     /// with this effect and the payload, `None` when the host has none, or
