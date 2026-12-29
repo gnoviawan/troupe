@@ -290,10 +290,18 @@ impl CrewStore {
         }
     }
 
+    /// How the answer of the turn `turn` of `chat` begins, which ended lately.
+    /// Empty when it has no words, `None` when nobody knows any more. It is for
+    /// a push and for nothing else: no log, no error and no file gets it.
+    pub(crate) fn opening_of(&self, chat: &str, turn: &str) -> Option<String> {
+        self.made.works.opening(chat, turn)
+    }
+
     /// What a push says of the turn `turn` that ended in `chat`, when that said
     /// nothing. A device that hides the contents gets no name of a file.
     pub(crate) fn made_in_push(&self, chat: &str, turn: &str) -> InPush {
-        if !self.made.works.said_nothing(chat, turn) {
+        let is_silent = |opening: String| opening.is_empty();
+        if !self.opening_of(chat, turn).is_some_and(is_silent) {
             return InPush::Nothing;
         }
         let turns = TurnsOf::one(chat, turn);

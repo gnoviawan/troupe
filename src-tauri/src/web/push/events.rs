@@ -44,6 +44,17 @@ pub struct PermissionDetails {
     pub look_first: Option<String>,
 }
 
+/// How the turn ended that [`Kind::TurnFinished`] tells of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum End {
+    #[default]
+    Well,
+    /// With an error, or it was cut off.
+    Failed,
+    /// Its AI reached a limit.
+    AtLimit,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub id: String,
@@ -55,6 +66,7 @@ pub struct Event {
     pub created: u64,
     pub excluded_device: Option<String>,
     pub permission: Option<PermissionDetails>,
+    pub end: End,
 }
 
 pub trait Listener: Send + Sync {
@@ -164,11 +176,15 @@ fn agent_event_lazy(
     state_dir: Option<PathBuf>,
     chat_title: impl FnOnce() -> Option<String>,
 ) -> Option<Event> {
+    let mut end = End::Well;
     let (kind, key) = match name {
         EVENT_PROMPT_COMPLETE => {
             let stop_reason = payload.get("stopReason").and_then(|value| value.as_str())?;
             if stop_reason == "cancelled" {
                 return None;
+            }
+            if matches!(stop_reason, "error" | "timeout" | "crashed" | "interrupted") {
+                end = End::Failed;
             }
             (Kind::TurnFinished, "turnId")
         }
@@ -220,6 +236,7 @@ fn agent_event_lazy(
         created: now(),
         excluded_device: None,
         permission,
+        end,
     })
 }
 

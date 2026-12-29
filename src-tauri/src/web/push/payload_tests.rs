@@ -14,6 +14,7 @@ fn sample_event(kind: Kind, chat: Option<&str>, chat_title: Option<&str>) -> Eve
         created: 1_000,
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     }
 }
 

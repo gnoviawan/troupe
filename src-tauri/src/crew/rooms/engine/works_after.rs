@@ -30,7 +30,7 @@ use crate::crew::rooms::sink::EndedWork;
 use crate::crew::rooms::works::{left, Left, Telling, TurnEnd, Work, WorkError};
 use crate::crew::store::now_ms;
 use crate::crew::CrewState;
-use crate::web::push::events::{self, Event, Kind};
+use crate::web::push::events::{self, End, Event, Kind};
 
 /// How long a push waits for somebody who sends it. A host that starts opens
 /// the queue before it can send any.
@@ -170,6 +170,11 @@ impl RoomsEngine {
             created: now_ms(),
             excluded_device: None,
             permission: None,
+            end: match how {
+                TurnEnd::Failed | TurnEnd::CutOff { .. } => End::Failed,
+                TurnEnd::AiLimit { .. } => End::AtLimit,
+                _ => End::Well,
+            },
         };
         events::tell(&event);
         self.after.unsent.lock().push(event);

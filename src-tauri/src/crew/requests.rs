@@ -418,6 +418,12 @@ impl RequestStore {
         json!({"requests": requests.collect::<Vec<_>>()})
     }
 
+    /// The request `id` as clients get it, also when it is answered.
+    pub(super) fn card(&self, id: &str) -> Option<Value> {
+        let ledger = self.ledger.lock();
+        ledger.requests.iter().find(|r| r.request_id == id).map(ApprovalRequest::view)
+    }
+
     /// The entry `entry` of a group shows the request `id`, which is recorded
     /// next.
     pub fn show_in(&self, id: &str, entry: String) {

@@ -1,0 +1,289 @@
+#![allow(clippy::unwrap_used)]
+//! What two phones get of a teammate: one shows the contents, one hides them.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::crew::made::{answers_for_test, looks_for_test};
+use crate::crew::requests::ApprovalRequest as Asked;
+use crate::crew::{test_member, MemberId};
+use crate::web::push::events::{agent_event, PermissionDetails};
+use crate::web::push::payload::{encode_saying, Payload};
+
+const CHAT: &str = "mia-chat";
+
+struct Crew {
+    store: Arc<CrewStore>,
+    _dir: tempfile::TempDir,
+}
+
+/// What a phone shows: the title, the words, and its buttons.
+type Shown = (String, String, Vec<String>);
+
+impl Crew {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CrewStore::open(dir.path()));
+        let mut mia = test_member("mia");
+        mia.name = "Mia".to_string();
+        let view = store.upsert_member(mia, None).unwrap();
+        let hire = view.state.member("mia").unwrap().created_at;
+        let id = MemberId::parse("mia").unwrap();
+        store.set_member_chat(&id, hire, Some(CHAT)).unwrap();
+        Self { store, _dir: dir }
+    }
+
+    /// The bytes for a phone that shows the contents and for one that hides them.
+    fn sent(&self, event: &Event) -> [Vec<u8>; 2] {
+        let words = words_in(&self.store, None, event.chat.as_deref().unwrap(), event);
+        let says = match &words {
+            Words::AsEver => None,
+            Words::Waits(says) | Words::Are(says) => Some(says),
+        };
+        [false, true].map(|hides| {
+            let mint = |_| Some("token".to_string());
+            encode_saying("host", event, hides, says, mint).unwrap()
+        })
+    }
+
+    fn shows(&self, event: &Event) -> [Shown; 2] {
+        self.sent(event).map(|bytes| {
+            let payload: Payload = serde_json::from_slice(&bytes).unwrap();
+            let buttons = payload.actions.unwrap_or_default().into_iter();
+            let buttons = buttons.map(|one| one.action).collect();
+            (payload.title, payload.body, buttons)
+        })
+    }
+
+    /// The two bodies after Mia said `words` in the turn `turn`.
+    fn says(&self, turn: &str, words: &str) -> [String; 2] {
+        drop(looks_for_test(&self.store, "mia", CHAT, turn, words));
+        self.bodies(&ended(turn, "end_turn"))
+    }
+
+    fn bodies(&self, event: &Event) -> [String; 2] {
+        self.shows(event).map(|(_, body, _)| body)
+    }
+}
+
+/// The turn `turn` of Mia's chat ended because of `reason`.
+fn ended(turn: &str, reason: &str) -> Event {
+    let payload = json!({ "turnId": turn, "stopReason": reason });
+    let title = Some("Mia".to_string());
+    agent_event(Some(CHAT), "acp:prompt_complete", &payload, title).unwrap()
+}
+
+#[test]
+fn an_answer_is_told_by_its_first_words() {
+    let crew = Crew::new();
+    let answer = "## Weekly report\n\nSales went up by **4 percent**.\n\n| a | b |\n|---|---|";
+    let shown = "Weekly report: Sales went up by 4 percent.";
+    assert_eq!(crew.says("one", answer), [shown, "Mia answered."]);
+    let [shows, hides] = crew.shows(&ended("one", "end_turn"));
+    assert_eq!((shows.0.as_str(), hides.0.as_str()), ("Mia", "Troupe"));
+    let secret = "There is something like a password in Mia's answer. Read it in Troupe.";
+    let said = crew.says("second", "Here it is.\n\nPassword: hunter2");
+    assert_eq!(said, [secret, "Mia answered."]);
+}
+
+#[test]
+fn an_answer_without_words_is_told_by_its_files_or_as_done() {
+    let crew = Crew::new();
+    let looking = looks_for_test(&crew.store, "mia", CHAT, "one", "");
+    let event = ended("one", "end_turn");
+    assert!(matches!(
+        words_in(&crew.store, None, CHAT, &event),
+        Words::Waits(_)
+    ));
+    let home = crew
+        .store
+        .homes()
+        .checked_home(&MemberId::parse("mia").unwrap());
+    std::fs::write(home.unwrap().join("menu.txt"), "Soto").unwrap();
+    answers_for_test(&crew.store, "mia", CHAT, "one", "menu.txt");
+    drop(looking);
+    assert_eq!(
+        crew.bodies(&event),
+        ["Mia made menu.txt", "Mia made a file."]
+    );
+    let silent = ["Is done, but wrote no answer.", "Mia is done."];
+    assert_eq!(crew.says("second", ""), silent);
+    // The host was started again since.
+    let unknown = crew.bodies(&ended("another", "end_turn"));
+    assert_eq!(unknown, ["Mia is done.", "Mia is done."]);
+}
+
+#[test]
+fn a_turn_that_came_to_nothing_says_so() {
+    let crew = Crew::new();
+    crew.says("one", "I beg");
+    let hidden = "Mia couldn't answer.";
+    for reason in ["error", "timeout", "crashed"] {
+        let said = crew.bodies(&ended("one", reason));
+        assert_eq!(
+            said,
+            ["Something went wrong while Mia was working.", hidden]
+        );
+    }
+    let at_limit = Event {
+        end: End::AtLimit,
+        ..ended("one", "error")
+    };
+    assert_eq!(
+        crew.bodies(&at_limit),
+        ["The AI's limit is reached.", hidden]
+    );
+}
+
+/// The request `id` for the call `title`, as the driver tells of it.
+fn asks(crew: &Crew, id: &str, title: &str, fields: Value) -> Event {
+    let mut request = json!({
+        "requestId": id, "agentId": "a", "sessionId": CHAT, "memberId": "mia",
+        "createdAt": 1, "toolCallId": id, "title": title, "options": [],
+        "preview": "", "state": "pending", "toolName": "mcp__gmail__send_reply",
+        "mcpServer": "gmail",
+    });
+    let fields = fields.as_object().unwrap().clone();
+    request.as_object_mut().unwrap().extend(fields);
+    let request: Asked = serde_json::from_value(request).unwrap();
+    crew.store.requests.insert(request).unwrap();
+    asked_for(id, title)
+}
+
+fn asked_for(id: &str, title: &str) -> Event {
+    Event {
+        id: id.to_string(),
+        kind: Kind::PermissionNeeded,
+        permission: Some(PermissionDetails {
+            tool_title: Some(title.to_string()),
+            allow_once: Some("yes".to_string()),
+            reject_once: Some("no".to_string()),
+            look_first: None,
+        }),
+        ..ended(id, "end_turn")
+    }
+}
+
+const BOTH: [&str; 2] = ["approve", "reject"];
+
+#[test]
+fn a_request_says_what_it_is_and_offers_a_yes_only_for_what_it_shows() {
+    let crew = Crew::new();
+    let event = asks(&crew, "mail", "Send the reply to Pak Budi", json!({}));
+    let [shows, hides] = crew.shows(&event);
+    let said = "Mia wants to send the reply to Pak Budi".to_string();
+    assert_eq!(
+        shows,
+        ("Mia".into(), said, BOTH.map(str::to_string).to_vec())
+    );
+    let hidden = (
+        "Troupe".into(),
+        "Mia needs you.".into(),
+        vec!["reject".into()],
+    );
+    assert_eq!(hides, hidden);
+
+    let runs = json!({ "kind": "execute", "toolName": "Bash", "mcpServer": null });
+    let command = asks(&crew, "run", "npm …", runs.clone());
+    let whole = Event {
+        permission: asked_for("run", "`npm run build`").permission,
+        ..command.clone()
+    };
+    let [(_, body, buttons), _] = crew.shows(&whole);
+    let does = "Mia wants to run a command on your computer: npm run build";
+    assert_eq!(
+        (body.as_str(), buttons),
+        (does, BOTH.map(str::to_string).to_vec())
+    );
+    let [(_, _, buttons), _] = crew.shows(&command);
+    assert_eq!(buttons, ["reject"], "some of it is not there");
+    let hidden_in_it = asked_for("run", "npm\u{200b} run build");
+    let [(_, _, buttons), _] = crew.shows(&hidden_in_it);
+    assert_eq!(buttons, ["reject"], "nobody sees that sign");
+    let secret = asked_for("run", "login --password hunter2");
+    let [(_, body, buttons), _] = crew.shows(&secret);
+    assert_eq!(
+        (body.as_str(), buttons),
+        ("Mia needs you.", vec!["reject".to_string()])
+    );
+}
+
+#[test]
+fn a_request_to_look_at_first_stays_as_it_was() {
+    let crew = Crew::new();
+    let mut event = asks(&crew, "mail", "Send the reply", json!({}));
+    let first = "Mia wants to send something. Check who gets it.";
+    if let Some(details) = &mut event.permission {
+        details.look_first = Some(first.to_string());
+    }
+    let [(_, body, buttons), (_, hidden, _)] = crew.shows(&event);
+    assert_eq!((body.as_str(), hidden.as_str()), (first, "Mia needs you."));
+    assert_eq!(buttons, ["reject"]);
+    // The list of requests does not have this one.
+    let unknown = crew.bodies(&asked_for("app", "Add the app Sheets"));
+    assert_eq!(
+        unknown,
+        ["Mia wants to add the app Sheets", "Mia needs you."]
+    );
+}
+
+#[test]
+fn a_question_that_is_answered_already_is_one_without_its_words() {
+    let crew = Crew::new();
+    let event = Event {
+        kind: Kind::QuestionWaiting,
+        ..ended("which", "end_turn")
+    };
+    assert_eq!(crew.bodies(&event), ["Has a question.", "Mia needs you."]);
+}
+
+/// Whatever it is, a chat of nobody on the crew keeps each of its bytes.
+#[test]
+fn every_other_chat_keeps_its_bytes() {
+    let crew = Crew::new();
+    crew.says("one", "The first words");
+    let mut request = asked_for("run", "Run tests");
+    let question = Event {
+        kind: Kind::QuestionWaiting,
+        ..ended("which", "end_turn")
+    };
+    request.chat_title = Some("Deploy".to_string());
+    for event in [
+        ended("one", "end_turn"),
+        ended("one", "error"),
+        request,
+        question,
+    ] {
+        let event = Event {
+            chat: Some("a-code-chat".to_string()),
+            ..event
+        };
+        let mint = |_| Some("token".to_string());
+        let before = [false, true].map(|hides| {
+            crate::web::push::payload::encode_with_answer("host", &event, hides, mint).unwrap()
+        });
+        assert_eq!(crew.sent(&event), before);
+        assert!(!String::from_utf8_lossy(&before[0]).contains("words"));
+    }
+}
+
+/// The only thing that is logged of a push that cannot be written is a code.
+#[test]
+fn nothing_that_can_be_logged_has_the_words() {
+    let crew = Crew::new();
+    crew.says("one", "Sari owes 90");
+    let event = Event {
+        // Too long for a push, whatever its words are.
+        id: "one".repeat(2000),
+        ..ended("one", "end_turn")
+    };
+    let words = words_in(&crew.store, None, CHAT, &ended("one", "end_turn"));
+    let Words::Are(says) = &words else {
+        panic!("she said something");
+    };
+    assert!(says.shown.contains("Sari"));
+    let printed = format!("{words:?}");
+    let error = encode_saying("host", &event, false, Some(says), |_| None).unwrap_err();
+    assert_eq!(error, "PUSH_PAYLOAD_TOO_LARGE");
+    assert!(!printed.contains("Sari") && !printed.contains("90"));
+}
