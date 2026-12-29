@@ -3,6 +3,7 @@
 //! the code are told nowhere else.
 
 use super::*;
+use crate::crew::messenger::store::{MessengerStore, DB_FILE_NAME};
 use crate::crew::messenger::test_host::{until, TestHost};
 use crate::crew::messenger::test_install;
 use crate::crew::messenger::test_server::{StandIn, KEY};
