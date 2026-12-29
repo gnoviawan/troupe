@@ -34,7 +34,7 @@ pub struct Written {
 
 /// What a look at a talk had to see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Look {
+pub enum Seen {
     /// Nothing that was still unseen.
     Nothing,
     /// The first of the unseen words. More came after them.
@@ -207,18 +207,19 @@ impl RoomStore {
         Ok(wrote)
     }
 
-    /// The user writes in the group `group`, for a test.
+    /// The user wrote `message` in `talk`, and nobody was told it yet.
     #[cfg(test)]
-    pub(crate) fn wrote_for_test(&self, group: &str) {
+    pub(crate) fn wrote_for_test(&self, talk: &Talk, message: &str) -> i64 {
+        let words = Written {
+            talk: talk.clone(),
+            chat: None,
+            message: message.to_string(),
+        };
         let db = self.db.lock();
         let tx = db.unchecked_transaction().unwrap();
-        let words = Written {
-            talk: Talk::Group(group.to_string()),
-            chat: None,
-            message: "for a test".to_string(),
-        };
-        wrote(&tx, &words).unwrap();
+        let rev = wrote(&tx, &words).unwrap();
         tx.commit().unwrap();
+        rev
     }
 
     /// What got `rev` from [`Self::note_unseen`] does not stand in its talk
@@ -230,7 +231,7 @@ impl RoomStore {
     }
 
     /// A person looked at the words of a talk up to this `rev`.
-    pub fn talk_seen(&self, at: &UnseenTalk) -> Result<Look> {
+    pub fn talk_seen(&self, at: &UnseenTalk) -> Result<Seen> {
         let key = key(&at.talk);
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
@@ -252,9 +253,9 @@ impl RoomStore {
         )?;
         tx.commit()?;
         Ok(match seen {
-            0 => Look::Nothing,
-            _ if is_all => Look::All,
-            _ => Look::Part,
+            0 => Seen::Nothing,
+            _ if is_all => Seen::All,
+            _ => Seen::Part,
         })
     }
 
