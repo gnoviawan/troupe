@@ -167,7 +167,7 @@ fun SubagentRow(
                     detail,
                     style = type.row,
                     color = if (row.detailFailed) colors.destructive else colors.mutedForeground,
-                    maxLines = 1,
+                    maxLines = if (large) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
