@@ -118,6 +118,7 @@ import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
+import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
@@ -339,6 +340,9 @@ private data class UsageFacts(
     val passed: Int = 0,
 )
 
+/** An agent that [runs] and has no option for its model has said all there is to set. */
+private fun SessionControls.of(runs: Boolean): SessionControls = if (runs && modelOption == null) copy(settingsUnknown = false) else this
+
 /** The new chat [id] while the host does not list it, or not yet by name: the launcher knew the rest. */
 private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs {
     val listed = chat?.let { if (it.title.isBlank()) it.copy(title = start.chat.title) else it }
@@ -438,6 +442,9 @@ class ChatViewModel(
     private val workLocal = MutableStateFlow(WorkLocal())
     private var openJob: Job? = null
     private val followed = HashSet<String>()
+
+    /** A chat was opened since the app started, so [lastPlace] has it, or will. */
+    private var placeKept = false
 
     /** The message on its way in each chat, at most one: it outlives a visit to another chat. */
     private val pendings = MutableStateFlow<Map<String, PendingSend>>(emptyMap())
@@ -963,20 +970,13 @@ class ChatViewModel(
             return
         }
         if (!continuing || modelSource.value == null) opening.value = ChatMapping.Opening.Loading
+        placeKept = true
         openJob = viewModelScope.launch {
             val ws = sessions.workspace.filterNotNull().first()
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             launch { holdDraft(DraftKey.Chat(ws.hostId, id), earlierNames(ws, id)) }
             // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
-            launch {
-                try {
-                    lastPlace.save(lastPlace.load().copy(hostId = ws.hostId, chatId = id))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Only the next cold start misses it. The chat still opens.
-                }
-            }
+            launch { keepPlace { it.copy(hostId = ws.hostId, chatId = id) } }
             try {
                 val model = ws.openTranscript(SessionId(id), hostAway = sessions.links.value[ws.hostId] !is LinkState.Connected)
                 modelSource.value = model
@@ -986,6 +986,27 @@ class ChatViewModel(
             } catch (e: Exception) {
                 opening.value = ChatMapping.Opening.Failed(e.message ?: "This chat could not be opened.")
             }
+        }
+    }
+
+    /**
+     * Home is on screen again, so a cold start opens there and not in the chat that was left. Another tab
+     * keeps the chat open under Chats, and there is nothing to forget before this app opened one: the
+     * chat of the last time may still be on its way back.
+     */
+    fun leftForHome() {
+        if (!placeKept) return
+        placeKept = false
+        viewModelScope.launch { keepPlace { it.copy(chatId = null) } }
+    }
+
+    private suspend fun keepPlace(edit: (LastPlace) -> LastPlace) {
+        try {
+            lastPlace.change(edit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Only the next cold start misses it.
         }
     }
 
@@ -1178,6 +1199,7 @@ class ChatViewModel(
             shown.copy(
                 draft = l.draft,
                 sheet = l.sheet,
+                question = shown.question?.let { l.questions[it.requestId] ?: it },
                 picker = shown.picker.copy(sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery),
                 assist = shown.assist.copy(local = l.assist),
             )
@@ -1559,10 +1581,12 @@ class ChatViewModel(
         remember(ws, setting.chatId)
     }
 
-    /** A chat whose agent does not run shows what the model it was put on can be set to once some agent said it. */
+    /** A chat whose agent does not run shows what its model can be set to once some agent said it. */
     private suspend fun askSettings(ws: HostWorkspace, id: SessionId) {
-        val controls = ws.controls(id).value
-        val chat = chatOf(ws, id)?.takeIf { controls.settingsUnknown } ?: return
+        val chat = chatOf(ws, id) ?: return
+        ws.showKnown(chat)
+        val controls = ws.controls(id).value.of(runs = ws.agentFor(id) != null)
+        if (!controls.settingsUnknown) return
         val key = AskKey(ws.hostId, chat.agentConfigId.orEmpty(), controls.currentModelId ?: return)
         asks.ask(key) { ws.askSettings(chat, key.modelId.orEmpty()) }
     }
@@ -1990,18 +2014,19 @@ class ChatViewModel(
         // Until the host has the new chat there is no session to change.
         val starting = i.start?.id == i.id && i.id != null
         val asked = facts.asks[AskKey(i.workspace?.hostId, chat?.agentConfigId.orEmpty(), i.controls.currentModelId)]
+        val runs = i.id?.let { i.workspace?.agentFor(SessionId(it)) } != null
         val source = PickerSource(
-            agentKey, agentName, i.controls, i.entries,
+            agentKey, agentName, i.controls.of(runs), i.entries,
             catalog = facts.catalogs?.takeIf { it.first === i.workspace }?.second?.get(agentKey),
             hostId = i.workspace?.hostId,
             uses = facts.uses,
             recentOf = if (i.controls.modelChoices.isEmpty()) emptySet() else setOf(agentKey),
             // The agent of the chat says it when it is put on a model; without one a session in the project's folder does.
-            canAsk = !viewOnly && (i.id?.let { i.workspace?.agentFor(SessionId(it)) } != null || i.workspace?.projects?.value?.projects?.any { it.id == chat?.projectId && it.path != null } == true),
+            canAsk = !viewOnly && (runs || i.workspace?.projects?.value?.projects?.any { it.id == chat?.projectId && it.path != null } == true),
         )
         val picker = pickers.of(source)
             // An agent that has the chat is on its way to the model, and then says it itself.
-            .askingSettings(asked ?: Ask.Asking().takeIf { i.id != null && i.workspace?.agentFor(SessionId(i.id)) != null })
+            .askingSettings(asked ?: Ask.Asking().takeIf { runs })
             .copy(enabled = !viewOnly && !starting, emptyChat = emptyChat, sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery)
             .let { p ->
                 if (armed == null) {

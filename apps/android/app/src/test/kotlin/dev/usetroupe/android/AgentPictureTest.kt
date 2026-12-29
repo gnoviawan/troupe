@@ -29,11 +29,13 @@ import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.session.LinkState
 import java.io.ByteArrayOutputStream
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,18 +52,20 @@ class AgentPictureTest {
     val composeRule = createComposeRule()
 
     private val host = FakeMediaHost()
+    private lateinit var sessions: FakeSessions
 
     /** Opens the chat with [items] on a computer that has a picture at [path], and nothing else. */
-    private fun open(items: List<TranscriptItem>, path: String): AppRoutesScreenshotTest.App {
+    private fun open(items: List<TranscriptItem>, path: String, link: LinkState = LinkState.Connected(write = true)): AppRoutesScreenshotTest.App {
         host.files[path] = picture()
         val ws = FakeWorkspace().apply {
             media = host.api
             live(WorkFixtures.CHAT)
             transcript(WorkFixtures.CHAT, WorkFixtures.transcript().copy(items = items))
         }
+        sessions = FakeSessions(ws, link)
         val app = AppRoutesScreenshotTest.App(
             FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")), signedIn = true),
-            FakeSessions(ws),
+            sessions,
             LastPlace(hostId = Fixtures.HOST_A, chatId = WorkFixtures.CHAT),
         )
         composeRule.setContent {
@@ -107,6 +111,25 @@ class AgentPictureTest {
         composeRule.onNodeWithContentDescription("Sales chart").assertIsDisplayed().performClick()
         composeRule.onNodeWithContentDescription("Save").assertIsDisplayed()
         drawn("/src/troupe-web/charts/sales.png", "V57-app-viewer-dark")
+    }
+
+    @Test
+    fun `a picture of a computer that is away says so and comes with the connection`() {
+        val file = "charts/${System.nanoTime()}.png"
+        val path = "/src/troupe-web/$file"
+        open(listOf(task, answer.copy(text = "Here it is:\n\n![Sales chart]($file)")), path, LinkState.Reconnecting(1))
+        val why = hasContentDescription("Sales chart shows here once this computer is connected")
+        composeRule.waitUntil(20_000) {
+            composeRule.mainClock.advanceTimeBy(200)
+            composeRule.waitForIdle()
+            composeRule.onAllNodes(why).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("nothing is asked", 0, host.asked.size)
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/V57b-app-away-dark.png")
+
+        sessions.setLink(LinkState.Connected(write = true))
+        drawn(path, "V57b-app-back-dark")
+        composeRule.onNodeWithContentDescription("Sales chart").assertIsDisplayed()
     }
 
     @Test

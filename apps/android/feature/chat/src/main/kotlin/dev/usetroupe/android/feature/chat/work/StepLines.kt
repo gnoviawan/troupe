@@ -194,7 +194,15 @@ fun lastFailedStep(items: List<TimelineItem>): FailedLine? =
 fun commandOutput(call: WorkToolCall): String =
     call.terminalOutput?.takeIf { it.isNotBlank() }
         ?: readableOutput(call.rawOutput).takeIf { it.isNotBlank() }
-        ?: call.content.mapNotNull { if (it is ToolCallContent.Diff) null else extractItemText(it) }.joinToString("\n")
+        ?: call.content.mapNotNull { if (it is ToolCallContent.Diff) null else extractItemText(it) ?: it.textBlock()?.let(::withoutFence) }.joinToString("\n")
+
+/** An adapter puts what a tool printed into one code block, so that a reader of markdown shows it as it is. */
+private fun withoutFence(text: String): String {
+    val lines = text.trim().lines()
+    val fence = lines.first().takeWhile { it == '`' }
+    val body = lines.drop(1).dropLast(1)
+    return if (fence.length >= 3 && lines.size > 1 && lines.last() == fence && body.none { it.startsWith(fence) }) body.joinToString("\n") else text
+}
 
 /** The turn header's words: "Working for 1m 12s" while it runs, else "Worked for 4m 10s". */
 fun turnHeaderLabel(active: Boolean, startedAt: Long?, durationMs: Long?, nowMs: Long, statusLine: String? = null): String {

@@ -106,6 +106,7 @@ fun TroupeApp(
             vms.chat.show(chatId)
             vms.shell.setChatOnScreen(chatId)
         }
+        if (top == Route.TabRoot(Tab.Chats)) vms.chat.leftForHome()
     }
 
     if (visible.isEmpty()) {

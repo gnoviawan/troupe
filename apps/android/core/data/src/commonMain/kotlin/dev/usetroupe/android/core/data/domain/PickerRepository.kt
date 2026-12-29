@@ -68,7 +68,7 @@ data class SessionControls(
     val models: SessionModelState? = null,
     val modes: SessionModeState? = null,
     val configOptions: List<SessionConfigOption> = emptyList(),
-    /** Another model was picked, and nobody said yet what that one can be set to: the settings of the one before are not here. */
+    /** Nobody said yet what this model can be set to: another one was picked, or the chat's history does not tell. The settings of the one before are not here. */
     val settingsUnknown: Boolean = false,
 ) {
     /** The `category: "model"` option when the agent expresses its model that way. */
@@ -98,8 +98,9 @@ data class SessionControls(
             models = event.models ?: models,
             modes = event.modes ?: modes,
             configOptions = event.configOptions ?: configOptions,
+            settingsUnknown = leavesUnknown(event.models, event.configOptions),
         ).onItsModelOption()
-        is SessionEvent.ModelsUpdated -> copy(agentId = agentId ?: event.agentId, models = event.models)
+        is SessionEvent.ModelsUpdated -> copy(agentId = agentId ?: event.agentId, models = event.models, settingsUnknown = false)
         is SessionEvent.ModeUpdated -> copy(
             agentId = agentId ?: event.agentId,
             modes = SessionModeState(
@@ -108,9 +109,13 @@ data class SessionControls(
             ),
         )
         is SessionEvent.ConfigOptionsUpdated ->
-            copy(agentId = agentId ?: event.agentId, configOptions = event.configOptions).onItsModelOption()
+            copy(agentId = agentId ?: event.agentId, configOptions = event.configOptions, settingsUnknown = false).onItsModelOption()
         else -> this
     }
+
+    /** Whether a log that names [models] and [options] still leaves open what the model can be set to: an old one, or that of an old agent, has no options. */
+    internal fun leavesUnknown(models: SessionModelState?, options: List<SessionConfigOption>?): Boolean =
+        options == null && (settingsUnknown || this.models == null && configOptions.isEmpty() && models != null)
 
     /**
      * An agent with a model option says there which model runs. The host sends [models] along in replies
@@ -266,7 +271,7 @@ class PickerRepository(
         models: SessionModelState? = null,
         modes: SessionModeState? = null,
         configOptions: List<SessionConfigOption>? = null,
-    ) = held(chatId).update { it.copy(reported = it.reported.reportedBy(agentId, models, modes, configOptions)) }
+    ) = held(chatId).update { it.copy(reported = it.reported.reportedBy(agentId, models, modes, configOptions), resting = null) }
 
     private fun SessionControls.reportedBy(
         agent: AgentId?,
@@ -274,6 +279,10 @@ class PickerRepository(
         modes: SessionModeState?,
         configOptions: List<SessionConfigOption>?,
     ) = SessionControls(agentId ?: agent, models ?: this.models, modes ?: this.modes, configOptions ?: this.configOptions).onItsModelOption()
+
+    /** What the history [page] says goes over these. It is not the agent that speaks, so what nobody said stays unknown. */
+    private fun SessionControls.withPage(agent: AgentId?, page: MaterializedSessionPayload) =
+        reportedBy(agent, page.models, page.modes, page.offeredOptions).copy(settingsUnknown = settingsUnknown && page.configOptions == null)
 
     /**
      * Fills the controls a chat lacks from a history page: the host folds the session's models,
@@ -288,7 +297,7 @@ class PickerRepository(
             val had = held.reported
             val pageSeq = page.controlsSeq
             if (held.seq != null && pageSeq != null && pageSeq > held.seq) {
-                held.copy(reported = had.reportedBy(agentId, page.models, page.modes, page.offeredOptions), seq = pageSeq)
+                held.copy(reported = had.withPage(agentId, page), seq = pageSeq, resting = held.resting.takeIf { page.configOptions == null })
             } else {
                 held.copy(
                     reported = SessionControls(
@@ -296,6 +305,7 @@ class PickerRepository(
                         models = had.models ?: page.models,
                         modes = had.modes ?: page.modes,
                         configOptions = had.configOptions.ifEmpty { page.offeredOptions.orEmpty() },
+                        settingsUnknown = had.leavesUnknown(page.models, page.configOptions),
                     ).onItsModelOption(),
                     // So that the next page knows whether it is newer.
                     seq = held.seq ?: pageSeq,
@@ -312,7 +322,8 @@ class PickerRepository(
     fun apply(event: SessionEvent, seq: Long? = null) {
         val chat = controlsChat(event) ?: return
         val had = reported(chat)
-        held(chat).update { it.copy(reported = it.reported.withEvent(event), seq = seq?.takeIf { at -> at > 0 } ?: it.seq) }
+        val silent = event is SessionEvent.ModeUpdated || event is SessionEvent.SessionCreated && event.configOptions == null
+        held(chat).update { it.copy(reported = it.reported.withEvent(event), seq = seq?.takeIf { at -> at > 0 } ?: it.seq, resting = it.resting.takeIf { silent }) }
         val now = reported(chat)
         val model = now.currentModelId ?: return
         // Another value in the same list is only what somebody picked.
@@ -345,6 +356,9 @@ class PickerRepository(
     /** What [modelId] can be set to, for as long as [chatId] waits to run on it. An answer can come after the reader went on to another one. */
     fun offer(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) = held(chatId).update { it.copy(offered = it.offered + (modelId to options)) }
 
+    /** What the model [chatId] rests on can be set to, as far as the phone knows. It shows when the chat's history says nothing of it. */
+    internal fun rests(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) = held(chatId).update { it.copy(resting = modelId to options) }
+
     /** [pick] is what the reader sees, without having picked it. */
     internal fun show(chatId: SessionId, pick: ControlPick) = held(chatId).update { it.wanting(PendingPick(pick, own = false)) }
 
@@ -376,16 +390,20 @@ class PickerRepository(
      * An agent starts for [chatId], and may start it on its defaults. What the chat had until now
      * has to be put back. The computer says what that is, in [page], as another device can have
      * changed it; without a page it is what this phone has. The reader's own picks go on top. [seen] is
-     * the mode the chat showed when the reader sent: one that asks less is [PendingPick.unseen].
+     * the mode the chat showed when the reader sent: one that asks less is [PendingPick.unseen]. Of what only the
+     * phone knew ([ChatControls.resting]) the level is set, which the chip shows. The rest can be from another chat.
      */
     internal fun reopening(chatId: SessionId, page: MaterializedSessionPayload?, seen: String?, configId: String?) = held(chatId).update { held ->
-        val had = if (page == null) held.reported else held.reported.reportedBy(null, page.models, page.modes, page.offeredOptions)
+        val had = if (page == null) held.reported else held.reported.withPage(null, page)
+        val now = ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered, resting = held.resting)
         // The settings of another model are not those of the one the reader picked since.
         val changesModel = held.pending.any { it.own && it.pick is ControlPick.Model && !had.runs(it.pick) }
-        val shown = had.picks().filterNot { changesModel && it is ControlPick.Option }.map {
+        val level = now.known.thoughtLevelOption?.id
+        fun isSet(option: ControlPick.Option) = !changesModel && (option.id == level || had.configOptions.any { it.id == option.id })
+        val shown = now.known.picks().filter { it !is ControlPick.Option || isSet(it) }.map {
             PendingPick(it, own = false, unseen = it is ControlPick.Mode && seen != null && goesPast(configId, it.id, shown = seen))
         }
-        (shown + held.pending.filter { it.own } + held.settingsOfPick()).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered), ChatControls::with)
+        (shown + held.pending.filter { it.own } + held.settingsOfPick()).fold(now, ChatControls::with)
     }
 
     /** Whether [chatId] is about to go on in a mode the reader did not see. */
@@ -396,6 +414,7 @@ class PickerRepository(
         val options = outcome.configOptions
         held.copy(
             reported = held.reported.reportedBy(agentId, outcome.models, outcome.modes, options),
+            resting = held.resting.takeIf { options == null },
             pending = held.pending.map {
                 val unreported = when (it.pick) {
                     is ControlPick.Model -> outcome.models == null && options == null

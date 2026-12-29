@@ -157,6 +157,19 @@ class PictureArrivesTest {
         assertEquals(before, listOf("Over it", "Under it").map(::topOf))
     }
 
+    @Test
+    fun `a picture of a computer that is away keeps its place until it comes`() {
+        known = 0.75f
+        picture.value = MediaImageState.Loading(known)
+        show(after = 30)
+        readTheReply(over = null)
+        val before = listOf("Over it", "Under it").map(::topOf)
+        listOf(MediaImageState.Failed(MediaFailure.Away), MediaImageState.Loading(known), tall).forEach {
+            arrives(it)
+            assertEquals("$it", before, listOf("Over it", "Under it").map(::topOf))
+        }
+    }
+
     private companion object {
         const val BEFORE = 12
     }

@@ -62,17 +62,19 @@ class AgentPicturesTest {
 
         override fun shown(url: String, maxPx: Int): ImageBitmap? {
             asked += url
-            return if ("missing" in url || "old" in url || "big" in url || "loading" in url) null else gradient(url.hashCode())
+            return if ("missing" in url || "old" in url || "big" in url || "loading" in url || "away" in url) null else gradient(url.hashCode())
         }
 
         override fun follow(url: String, maxPx: Int, works: Boolean): Flow<MediaImageState> = when {
+            "away" in url -> flowOf(MediaImageState.Failed(MediaFailure.Away))
             "missing" in url -> flowOf(MediaImageState.Failed(MediaFailure.NotFound))
             "old" in url -> flowOf(MediaImageState.Failed(MediaFailure.HostTooOld))
             "big" in url -> flowOf(MediaImageState.Failed(MediaFailure.TooLarge(30_000_000, 26_214_400)))
             else -> emptyFlow()
         }
 
-        override suspend fun videoInfo(url: String): VideoInfo? = VideoInfo(null, null, sizeBytes = 4_200_000)
+        override suspend fun videoInfo(url: String): VideoInfo? =
+            if ("away" in url) VideoInfo(null, null, failure = MediaFailure.Away) else VideoInfo(null, null, sizeBytes = 4_200_000)
     }
 
     private fun gradient(seed: Int): ImageBitmap {
@@ -178,6 +180,30 @@ class AgentPicturesTest {
         composeRule.setContent { Page(dark = false) { AgentProse(tooOld, streaming = false) } }
         composeRule.onNodeWithText("Update Troupe on this computer to see Sales chart", useUnmergedTree = true).assertIsDisplayed()
         capture("V57-old-computer-light")
+    }
+
+    private val away = "The phone has this one:\n\n![Sales chart](charts/sales.png)\n\nAnd not this one:\n\n![Costs](away.png)\n\n" +
+        "Both:\n\n![North](north.png) ![South](away2.png)\n\nThe run:\n\n![The run](away.mp4)"
+
+    @Test
+    fun `a computer that is away`() {
+        composeRule.setContent { Reply(away) }
+        composeRule.onNodeWithContentDescription("Sales chart").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Costs shows here once this computer is connected").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("The run plays here once this computer is connected").assertExists()
+        capture("V57b-away-dark")
+    }
+
+    @Test
+    fun `a computer that is away on a light screen`() {
+        composeRule.setContent { Page(dark = false) { AgentProse(away, streaming = false) } }
+        capture("V57b-away-light")
+    }
+
+    @Test
+    fun `a computer that is away in large letters`() {
+        composeRule.setContent { Page(scale = 2f) { AgentProse(away, streaming = false) } }
+        capture("V57b-away-dark-200")
     }
 
     private val ways = "The chart is done.\n\n![Sales chart](charts/sales.png)\n\nIn a sentence: ![Costs](charts/costs.png)\n\n" +

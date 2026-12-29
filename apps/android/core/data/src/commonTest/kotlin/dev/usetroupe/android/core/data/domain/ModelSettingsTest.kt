@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -89,6 +90,7 @@ class ModelSettingsTest : PlatformTest() {
                 WsResult.Ok(Fixtures.history(Fixtures.HISTORY_TAIL).copy(configOptions = Fixtures.configOptions(optionsOn(on)), modes = null, models = null, controlsSeq = 9))
             }
             link.respond(WsRequestType.DisposeEphemeralSession, Empty)
+            link.respond(WsRequestType.StoreRead, StoreReadReply(JsonNull, revision = 0))
             link.respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
         }
 
@@ -295,6 +297,36 @@ class ModelSettingsTest : PlatformTest() {
     }
 
     @Test
+    fun `settings that are heard again are stored with their new time once a day`() = runTest(UnconfinedTestDispatcher()) {
+        val hour = 3_600_000L
+        val start = 1_700_000_000_000
+        var now = start
+        val link = FakeHostLink().apply {
+            respond(WsRequestType.StoreRead, StoreReadReply(JsonNull, revision = 0))
+            respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
+        }
+        val catalogs = AgentCatalogs(link, deviceId = { "phone-1" }, clock = { now })
+        val levels = Fixtures.configOptions("[" + select("effort", "thought_level", "low", "low", "high") + "]")
+        suspend fun heardAfterRestart(): Long? {
+            val written = link.callsOf(WsRequestType.StoreWrite).last().payload as StoreWritePayload
+            val later = FakeHostLink().apply { respond(WsRequestType.StoreRead, StoreReadReply(written.value, revision = 1)) }
+            return AgentCatalogs(later, deviceId = { "phone-1" }).also { it.load("fake") }.catalogs.value["fake"]?.settingsOf("deep")?.at
+        }
+
+        for (hours in 0..23) {
+            now = start + hours * hour
+            catalogs.learn("fake", "deep", levels)
+        }
+        assertEquals(1, link.callsOf(WsRequestType.StoreWrite).size)
+        assertEquals(start, heardAfterRestart())
+
+        now = start + 24 * hour
+        repeat(2) { catalogs.learn("fake", "deep", levels) }
+        assertEquals(2, link.callsOf(WsRequestType.StoreWrite).size)
+        assertEquals(start + 24 * hour, heardAfterRestart())
+    }
+
+    @Test
     fun `an agent sets the effort itself only when that is sure`() {
         fun on(model: String, vararg offered: String) =
             SessionControls(configOptions = Fixtures.configOptions("[${select("model", "model", model, *offered)}]"))
@@ -313,7 +345,10 @@ class ModelSettingsTest : PlatformTest() {
         val grouped = Fixtures.configOptions(
             """[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"a","options":[{"group":"g1","name":"Fast","options":[{"value":"a","name":"A"}]},{"group":"g2","name":"Deep","options":[{"value":"b","name":"B"}]}]}]""",
         )
-        val link = FakeHostLink().apply { respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1)) }
+        val link = FakeHostLink().apply {
+            respond(WsRequestType.StoreRead, StoreReadReply(JsonNull, revision = 0))
+            respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
+        }
         AgentCatalogs(link, deviceId = { "phone-1" }).keep("fake", SessionControls(configOptions = grouped))
         val written = link.callsOf(WsRequestType.StoreWrite).last().payload as StoreWritePayload
         val later = FakeHostLink().apply { respond(WsRequestType.StoreRead, StoreReadReply(written.value, revision = 1)) }
@@ -589,5 +624,116 @@ class ModelSettingsTest : PlatformTest() {
             assertEquals(ControlResult.Ok, result)
             assertEquals(told, host.told)
         }
+    }
+
+    private fun effort(current: String): List<SessionConfigOption> =
+        Fixtures.configOptions("[${select("effort", "thought_level", current, "low", "high")}]")
+
+    private fun FakeHostLink.stored(): List<StoreWritePayload> = callsOf(WsRequestType.StoreWrite).map { it.payload as StoreWritePayload }
+
+    @Test
+    fun `a stored catalog that could not be read is not replaced and comes back later`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        computer.domain.asker.ask(project, entry, "deep")
+        runCurrent()
+        val kept = computer.link.stored().last().value
+
+        val link = FakeHostLink().apply {
+            refuse(WsRequestType.StoreRead, "STORE_UNAVAILABLE")
+            respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 2))
+        }
+        val catalogs = AgentCatalogs(link, deviceId = { "phone-1" })
+        catalogs.learn("fake", "quick", effort("low"))
+        assertEquals(listOf("low", "high"), catalogs.catalogs.value["fake"]?.effortNames("quick"))
+        assertTrue(link.stored().isEmpty(), "nobody knows what it would replace")
+
+        link.respond(WsRequestType.StoreRead, StoreReadReply(kept, revision = 1))
+        catalogs.learn("fake", "quick", effort("low"))
+
+        val all = catalogs.catalogs.value.getValue("fake")
+        assertEquals(listOf("plain", "deep", "quick"), all.controls.modelChoices.map { it.first })
+        assertEquals(listOf("low", "medium", "high", "max"), all.effortNames("deep"))
+        val later = FakeHostLink().apply { respond(WsRequestType.StoreRead, StoreReadReply(link.stored().single().value, revision = 2)) }
+        assertEquals(all, AgentCatalogs(later, deviceId = { "phone-1" }).also { it.load("fake") }.catalogs.value["fake"])
+    }
+
+    @Test
+    fun `a write that failed is tried again also when an older one arrived meanwhile`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink().apply {
+            respond(WsRequestType.StoreRead, StoreReadReply(JsonNull, revision = 0))
+            respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
+        }
+        val catalogs = AgentCatalogs(link, deviceId = { "phone-1" })
+        val first = link.hold(WsRequestType.StoreWrite)
+        backgroundScope.launch { catalogs.learn("fake", "deep", effort("low")) }
+        val second = link.hold(WsRequestType.StoreWrite)
+        backgroundScope.launch { catalogs.learn("fake", "quick", effort("low")) }
+        first.complete(Unit)
+        link.refuse(WsRequestType.StoreWrite, "store_failed")
+        second.complete(Unit)
+        assertEquals(2, link.stored().size)
+
+        link.respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 2))
+        repeat(2) { catalogs.learn("fake", "quick", effort("low")) }
+
+        assertEquals(3, link.stored().size)
+    }
+
+    @Test
+    fun `an agent that takes a model and sends no list leaves its settings open`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        computer.domain.asker.ask(project, entry, "deep")
+        computer.link.failWith(WsRequestType.SetConfigOption, RequestFailure.Malformed)
+
+        assertEquals(AskResult.Failed(null, "Fake did not say what this model can be set to."), computer.domain.asker.ask(project, entry, "quick"))
+
+        assertNull(computer.known("quick"), "not what the model before has")
+        assertEquals(listOf("effort=medium of low/medium/high/max", "speed=standard of standard/fast"), computer.known("deep"))
+    }
+
+    /** A chat at rest on Opus. Its history has the options [told], and the phone has heard since that Opus has three levels, on medium, and that it was fast. */
+    private suspend fun PicksHost.knowsMoreThanTheHistory(told: List<SessionConfigOption>?) {
+        recorded(Running())
+        val history = page(Running(), seq = 50).copy(configOptions = told)
+        link.respond(WsRequestType.GetSessionPayloadTail, history)
+        picker.seedFromHistory(chat, agent, history)
+        val speed = Fixtures.configOptions("[${select("speed", null, "fast", "standard", "fast")}]")
+        domain.catalogs.learn(entry.configId, "opus-5-5", options(Running(effort = "medium")).filter { it.id == "thought_level" } + speed)
+    }
+
+    @Test
+    fun `an old chat whose history has no settings shows what the phone knows and runs on the level`() = runTest(UnconfinedTestDispatcher()) {
+        val onlyModels = PicksHost(backgroundScope).let { host -> host.options(Running()).filter { it.id == "model" } }
+        for (history in listOf(null, onlyModels)) {
+            val host = PicksHost(backgroundScope).apply { knowsMoreThanTheHistory(history) }
+            assertEquals(history == null, host.picker.controlsFor(host.chat).value.settingsUnknown)
+            assertEquals("", host.shown.effort)
+
+            host.domain.showKnown(host.row)
+            assertEquals(Running(effort = "medium"), host.shown)
+            assertEquals(listOf("thought_level", "speed"), host.picker.controlsFor(host.chat).value.modelSettings.map { it.id })
+
+            host.type("go on")
+            runCurrent()
+            assertEquals(listOf("thought_level medium", "say go on"), host.told, "nobody saw on the chip that it is fast")
+            assertEquals(host.now, host.shown)
+        }
+    }
+
+    @Test
+    fun `a chat that ran since the phone heard of its model keeps what its history says`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.knowsMoreThanTheHistory(host.options(Running()).filter { it.id == "model" })
+        host.domain.showKnown(host.row.copy(updatedAt = Long.MAX_VALUE))
+        assertEquals("", host.shown.effort)
+    }
+
+    @Test
+    fun `another model picked in a chat with no settings in its history does not get those of the one before`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsMoreThanTheHistory(null) }
+        host.domain.showKnown(host.row)
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        assertEquals(Running("sonnet-5-5", ""), host.shown)
+        assertTrue(host.picker.controlsFor(host.chat).value.settingsUnknown)
     }
 }

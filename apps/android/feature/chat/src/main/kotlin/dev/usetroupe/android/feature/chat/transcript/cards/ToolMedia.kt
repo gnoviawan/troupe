@@ -40,6 +40,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
 import dev.usetroupe.android.feature.chat.transcript.media.PlayDisc
@@ -79,6 +80,7 @@ internal fun Picture(written: String, alt: String, ratio: Double?, radius: Dp, w
     val image = (state as? MediaImageState.Ready)?.bitmap
     val own = image?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toDouble() / it.height }
         ?: (state as? MediaImageState.Loading)?.ratio?.toDouble()
+        ?: (state as? MediaImageState.Failed)?.takeIf { it.isAway }?.let { LocalMediaLoader.current.ratio(src)?.toDouble() }
     val shape = RoundedCornerShape(radius)
     val name = alt.ifEmpty { "Image" }
     val words = (state as? MediaImageState.Failed)?.let { mediaFailureText(name, it.why) } ?: name
