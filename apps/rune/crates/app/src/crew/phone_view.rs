@@ -136,7 +136,8 @@ fn connected(s: &State, t: &'static Tokens, now: &CrewMessenger, phone: bool) ->
     let name = s.crew.members.first().map_or("Mia", |member| member.name.as_str());
     let how = format!("In Telegram, write to {}. Begin with a name, like this: {name}, what came in today?", messenger::contact(now));
     let title = if ui.just_done { "3. Say hello" } else { "Telegram" };
-    section(t, phone, title, None, &how, card(t, "crew-your-phone-connected", rows))
+    let key = if ui.just_done { phone_steps::HELLO } else { "crew-your-phone-telegram" };
+    section(t, phone, title, None, &how, card(t, "crew-your-phone-connected", rows)).key(key)
 }
 
 /// **That's not me** and **Disconnect**. What came of a press stands in the place of the line under
