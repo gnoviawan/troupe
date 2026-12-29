@@ -321,7 +321,7 @@ impl Asks<'_> {
             let given = questions.try_respond(ClientId::new(), id, Some(&values));
             let is_given = matches!(given.await, Ok(QuestionRespondOutcome::Resolved));
             if let Some((typed, hold)) = typed.zip(hold) {
-                typed.is_given(is_given, hold).await;
+                typed.settle(is_given, hold).await;
             }
             if is_given {
                 if let Err(error) = under_way.is_over(answer.message, &last, now) {
@@ -391,7 +391,7 @@ struct Answer {
 
 /// An answer in the person's own words. It is new text from the phone, so it
 /// counts as unseen until a person looked at it in the chat, where it stands as
-/// a message of theirs. Dropped before [`Self::is_given`], it never was one.
+/// a message of theirs. Dropped before [`Self::settle`], it never was one.
 struct Typed {
     rooms: Arc<RoomsEngine>,
     chat: String,
@@ -426,7 +426,7 @@ impl Typed {
     }
 
     /// The agent has it, or not. `hold` is for what it says after that.
-    async fn is_given(mut self, is_given: bool, hold: SteerHold) {
+    async fn settle(mut self, is_given: bool, hold: SteerHold) {
         if !is_given {
             return;
         }
