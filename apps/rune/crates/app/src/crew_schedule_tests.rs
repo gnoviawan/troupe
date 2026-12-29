@@ -462,6 +462,7 @@ fn the_foot_of_the_box_picks_who_sets_it_up() {
 /// "Use a form" fell to a line of its own at the left, which made the foot look broken.
 #[test]
 fn the_foot_of_a_phones_box_is_one_line() {
+    let mut whole = Vec::new();
     for width in [390.0, 320.0] {
         let mut s = State::default();
         crew::schedule_scene(&mut s);
@@ -474,8 +475,30 @@ fn the_foot_of_a_phones_box_is_one_line() {
         assert!((whom[1] - form[1]).abs() < 0.5 && whom[3] >= 44.0 && form[3] >= 44.0, "{whom:?} beside {form:?} at {width}");
         assert!(whom[0] + whom[2] <= form[0], "{whom:?} beside {form:?} at {width}");
         assert!((foot[0] + foot[2] - 8.0 - form[0] - form[2]).abs() < 1.5, "{form:?} at the right of {foot:?} at {width}");
-        assert!(says(&rt, "Leo sets it up"), "at {width}");
+        let wide = |words: &str| {
+            let found = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+            found.unwrap_or_else(|| panic!("no {words} at {width}")).rect[2]
+        };
+        whole.push(wide("Leo sets it up"));
     }
+    assert!((whole[0] - whole[1]).abs() < 0.5, "a small phone cuts nothing of it: {whole:?}");
+}
+
+/// Beside "All day" and "6 times so far" half of what it looks for was cut.
+#[test]
+fn a_phones_row_says_all_an_app_routine_looks_for() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+    let row = all.iter().find(|e| e.key.as_deref() == Some("crew-schedule-all-day-emails")).expect("Leo's routine");
+    let of = |begins: &str| {
+        let words = |e: &&rune::ElementInfo| e.path.starts_with(&row.path) && e.text.as_deref().is_some_and(|text| text.starts_with(begins));
+        all.iter().find(words).unwrap_or_else(|| panic!("no {begins}")).rect
+    };
+    let (who, at, how) = (of("Leo, new in Gmail"), of("All day"), of("6 times so far"));
+    assert!(who[1] + who[3] <= at[1] && (at[1] - how[1]).abs() < 1.0, "{who:?} over {at:?} and {how:?}");
+    assert!(who[3] < 60.0, "the whole width makes it short: {who:?}");
 }
 
 #[test]

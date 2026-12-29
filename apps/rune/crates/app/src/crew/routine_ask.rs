@@ -14,6 +14,7 @@ use ui::pointer::TOUCH_TARGET;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
+use super::page::is_small_phone;
 use super::routine_commands::words;
 use super::routines::{Act, RoutinesUi};
 use super::schedule::small;
@@ -174,7 +175,12 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
     let sending = ui.ask_note == Some(AskNote::Sending);
     let locked = s.routines_locked() || sending;
     // The one line of a phone's field has no room for more.
-    let hint = if phone { "Every Friday, send me the sales" } else { "Every Friday at 17:00, send me a summary of the week" };
+    let small_phone = phone && is_small_phone();
+    let hint = match phone {
+        false => "Every Friday at 17:00, send me a summary of the week",
+        true if small_phone => "Every Friday, list the sales",
+        true => "Every Friday, send me the sales",
+    };
     let (submit, send, new) = (m.id.clone(), m.id.clone(), m.id.clone());
     let field = Input::new(&ui.ask)
         .label(format!("Tell {} what to do and when", m.name))
@@ -257,22 +263,22 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
         .min_h(36.0)
         .pl(16.0)
         .pr(8.0)
-        .gap(8.0)
+        .gap(if small_phone { 4.0 } else { 8.0 })
         .items_center();
+    let form = Button::new("Use a form")
+        .variant(ButtonVariant::Ghost)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .disabled(s.routines_locked())
+        .build(t)
+        .key("crew-routine-new")
+        .on_press(move |s: &mut State| s.new_routine(&new));
     let foot = if alone { foot.justify_between() } else { foot.flex_wrap() };
     let foot = foot
         .children(whom)
         .children(note)
         .children(chat)
-        .child(
-            Button::new("Use a form")
-                .variant(ButtonVariant::Ghost)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                .disabled(s.routines_locked())
-                .build(t)
-                .key("crew-routine-new")
-                .on_press(move |s: &mut State| s.new_routine(&new)),
-        );
+        // Room for who sets it up.
+        .child(if small_phone { form.px(12.0) } else { form });
     col()
         .key("crew-routine-ask-box")
         .w_full()

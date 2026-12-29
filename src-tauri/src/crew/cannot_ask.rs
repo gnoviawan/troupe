@@ -80,11 +80,11 @@ impl CannotAsk {
                 format!("The group {group} has {member} ask first, so this was not sent")
             }
             Some(AsksFor::Helper(Some(group))) => format!(
-                "A sub-agent of {member} still works for the group {group}, which has it ask \
+                "A helper of {member} still works for the group {group}, which has it ask \
                  first, so this was not sent"
             ),
             Some(AsksFor::Helper(None)) => format!(
-                "A sub-agent of {member} still works, and Troupe cannot tell whether it has to \
+                "A helper of {member} still works, and Troupe cannot tell whether it has to \
                  ask first, so this was not sent"
             ),
             Some(AsksFor::Teammate(name)) => format!(
@@ -172,7 +172,7 @@ impl CannotAsk {
                 format!("set both {name} and {member} to \"Just do it\"")
             }
             Some(AsksFor::Teammate(name)) => format!("set {name} to \"Just do it\""),
-            Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
+            Some(AsksFor::Helper(_)) => "wait until that helper is done".to_string(),
             Some(AsksFor::Phone) => format!("write to {member} in Troupe"),
             Some(AsksFor::Unseen(Some(_))) => "read that in Troupe first".to_string(),
             Some(AsksFor::Unseen(None)) => "restart Troupe".to_string(),
@@ -192,7 +192,7 @@ fn what_runs(work: &BackgroundWork) -> String {
         _ => parts.push(format!("{more} more commands")),
     }
     if work.sub_agent {
-        parts.push("a sub-agent".to_string());
+        parts.push("a helper".to_string());
     }
     let Some(last) = parts.pop() else {
         return "something in the background".to_string();

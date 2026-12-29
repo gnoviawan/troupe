@@ -19,10 +19,10 @@ use super::form_rows::pressed;
 use super::about::{COLUMN, PAD, column_width, in_place, part};
 use super::group_parts::{
     ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, TOLD, TOLD_NOTE, asks_notes,
-    at_once, before_acting, fold, hop_labels, setting, under_words,
+    at_once, back_to, before_acting, fold, hop_labels, setting, under_words,
 };
 use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
-use super::member_view::how_to_update;
+use super::member_view::{BACK_AT, how_to_update};
 use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
@@ -94,19 +94,12 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
         .key("crew-group-about-bar")
         .w_full()
         .h(if phone { ui::mobile::HEADER } else { ui::shell::TOP_ROW })
-        .px(8.0)
+        .pl(if phone { BACK_AT } else { 8.0 })
+        .pr(8.0)
         .gap(4.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(
-            Button::icon_only(&i::CHEVRON_LEFT, format!("Back to {}", group.name), ButtonSize::IconXs)
-                .variant(ButtonVariant::Ghost)
-                .build(t)
-                .min_w(side)
-                .min_h(side)
-                .key("crew-group-about-back")
-                .on_press(|s: &mut State| s.leave_group_about()),
-        );
+        .child(back_to(t, group, phone).key("crew-group-about-back").on_press(|s: &mut State| s.leave_group_about()));
     if let Some(name) = &s.crew_ui.groups.name {
         let edit = &name.edit;
         // The words stay in the field until the host has them.
@@ -156,6 +149,8 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
         .font(if phone { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) })
         .color(c.foreground)
         .role("heading")
+        // The arrow brings room of its own, as on every page of a phone.
+        .ml(if phone { -12.0 } else { 0.0 })
         .single_line()
         .truncate()
         .shrink()

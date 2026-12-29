@@ -279,7 +279,8 @@ fn done(s: &State, t: &'static Tokens, target: &Target, server: &Value, probe: O
             (format!("{app} is connected"), vec![told(t, "probe", Tone::Success, &probe_words(probe, app, who), None, phone)])
         }
         Some(probe @ Probe::Disconnected(raw)) => {
-            let mut body = vec![told(t, "probe", Tone::Warning, &probe_words(probe, app, who), None, phone)];
+            let again = button(t, "probe-again", "Try again", ButtonVariant::Outline, false, phone).on_press(State::install_probe_again);
+            let mut body = vec![told(t, "probe", Tone::Warning, &probe_words(probe, app, who), Some(again), phone)];
             if let Some(raw) = raw.as_deref().filter(|raw| !raw.is_empty()) {
                 let raw = quiet(t, phone, raw).wrap_anywhere().key("crew-app-raw");
                 body.push(details(s, t, &format!("probe {id}"), "Details", false, raw, phone));

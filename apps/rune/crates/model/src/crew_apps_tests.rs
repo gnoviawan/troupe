@@ -179,5 +179,5 @@ fn a_first_check_says_what_the_app_can_do() {
         "Gmail",
         "Leo",
     );
-    assert!(!away.contains("ECONNREFUSED"), "{away}");
+    assert_eq!(away, "Gmail does not answer yet.");
 }
