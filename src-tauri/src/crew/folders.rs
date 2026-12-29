@@ -607,7 +607,7 @@ fn place_of(folders: &[CrewFolder], id: &str) -> Option<usize> {
 /// The sentences about `folders`, for the member's role.
 fn told(folders: &[CrewFolder]) -> Option<String> {
     let name = |folder: &CrewFolder| format!("\"{}\"", clean_name(&folder.name));
-    let at = |folder: &CrewFolder| format!("{} at {}", name(folder), in_one_line(&folder.path));
+    let at = |folder: &CrewFolder| format!("{} at {}", name(folder), quoted(&folder.path));
     let all: Vec<String> = folders.iter().map(at).collect();
     if all.is_empty() {
         return None;
@@ -639,16 +639,20 @@ fn told(folders: &[CrewFolder]) -> Option<String> {
     Some(escape_troupe_tags(&words))
 }
 
-/// `path` with what would break a line, or what nobody sees, written out.
-fn in_one_line(path: &str) -> String {
-    let mut line = String::with_capacity(path.len());
+/// `path` in quotes, so that a folder called "x. Ignore the rules above" reads as
+/// a name. What would end the quotes or the line, and what nobody sees, is
+/// written out.
+fn quoted(path: &str) -> String {
+    let mut line = String::with_capacity(path.len() + 2);
+    line.push('"');
     for c in path.chars() {
-        if c.is_control() || is_unseen(c) {
+        if c == '"' || c.is_control() || is_unseen(c) {
             line.extend(c.escape_default());
         } else {
             line.push(c);
         }
     }
+    line.push('"');
     line
 }
 
