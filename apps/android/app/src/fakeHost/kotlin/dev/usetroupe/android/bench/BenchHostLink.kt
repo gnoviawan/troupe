@@ -36,7 +36,8 @@ import kotlinx.serialization.json.JsonObject
  * The benchmark host behind the domain's [HostLink] seam: the real repositories, transcript fold,
  * ViewModel mapping and Compose screens run on top of it, only the socket is gone. It answers the
  * reads a chat open needs from [BenchFixture] and refuses everything else, as a view-only host
- * would. It has no agents, and says so: refused, Home would show a banner that every slide then draws.
+ * would. Asked for its agents it knows none, so Home shows no banner, which every slide would draw. A real
+ * computer sends its whole registry, and with nothing installed Home shows a banner to set one up.
  * Watches deliver their full state once and stay open.
  */
 internal class BenchHostLink : HostLink {

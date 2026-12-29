@@ -189,30 +189,34 @@ fun AgentLogo(
     val dark = TroupeTheme.colors.isDark
     val ink = tint.copy(alpha = 1f)
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val logo = remember(spec, dark, ink, px, context) {
-        val key = LogoKey(spec, dark, ink, px)
-        drawnLogos[key] ?: drawLogo(context, key).also { drawnLogos.put(key, it) }
+    val logo = remember(spec, dark, ink, context) {
+        val key = Triple(spec, dark, ink)
+        readLogos[key] ?: readLogo(context, spec, dark, ink).also { readLogos.put(key, it) }
     }
-    if (logo.image == null) {
+    val image = remember(logo, px) { logo.picture(px) }
+    if (image == null) {
         placeholder()
         return
     }
-    Image(logo.image, contentDescription = null, modifier = modifier.size(size), alpha = if (logo.tinted) tint.alpha else 1f)
+    Image(image, contentDescription = null, modifier = modifier.size(size), alpha = if (logo.tinted) tint.alpha else 1f)
 }
 
-private data class LogoKey(val spec: AgentLogoSpec, val dark: Boolean, val ink: Color, val px: Int)
+/** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
+private class ReadLogo(private val svg: SVG?, val tinted: Boolean) {
+    private val pictures = HashMap<Int, ImageBitmap>()
 
-/** [image] is null when there is no logo or it cannot be drawn. */
-private class AgentPicture(val image: ImageBitmap?, val tinted: Boolean)
+    /** Drawn once for each size. One that failed is tried again the next time: the phone may only have been busy. */
+    fun picture(px: Int): ImageBitmap? = pictures[px] ?: svg?.draw(px)?.also { pictures[px] = it }
+}
 
 /**
- * Every row of a chat list has a logo, and a list has few agents: each one is drawn once. As shapes they would
- * be drawn again in each frame of a moving page, and [tinted][AgentPicture.tinted] ones, whose shapes can overlap,
- * in a layer for each row. Only the main thread asks.
+ * Every row of a chat list has a logo, and a list has few agents: each one is read once, and drawn once for each
+ * size. As shapes it would be drawn again in each frame of a moving page, and a [tinted][ReadLogo.tinted] one, whose
+ * shapes can overlap, in a buffer of its own to fade it. Only the main thread asks.
  */
-private val drawnLogos = LruCache<LogoKey, AgentPicture>(64)
+private val readLogos = LruCache<Triple<AgentLogoSpec, Boolean, Color>, ReadLogo>(64)
 
-private fun drawLogo(context: Context, key: LogoKey): AgentPicture {
-    val (text, brand) = AgentLogoCatalog.get(context).resolve(key.spec) ?: return AgentPicture(null, tinted = false)
-    return AgentPicture(render(paint(text, brand, key.dark, key.ink), key.px), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
+private fun readLogo(context: Context, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
+    val (text, brand) = AgentLogoCatalog.get(context).resolve(spec) ?: return ReadLogo(null, tinted = false)
+    return ReadLogo(readSvg(paint(text, brand, dark, ink)), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
 }
