@@ -16,7 +16,7 @@ use ui::ThinBar as _;
 use ui::base::bubble::BUBBLE_TEXT;
 use ui::composer::attach::is_image_mime;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
-use ui::composer::talk::{MessageBox, RADIUS, Strip, message_box, page_box};
+use ui::composer::talk::{MessageBox, RADIUS, Strip, message_box, page_box, plus};
 use ui::composer::view::{history_hint, phone_newline};
 use ui::composer::guess_mime_type;
 use ui::overlay::FieldMenu;
@@ -232,18 +232,11 @@ fn takes_no_more(s: &State, m: &CrewMemberView) -> bool {
 
 /// "+", as in a teammate's box.
 fn add(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer: &mut Vec<El>) -> El {
-    let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
     let id = group.id.clone();
+    let open = s.draft(&Host::Group(id.clone())).is_some_and(|draft| draft.add_open);
     let skills = s.box_skills(&Host::Group(id.clone()));
     let label = if skills.any { "Add to chat" } else { "Add files or photos" };
-    let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
-        .variant(ButtonVariant::Ghost)
-        .side(side)
-        .reach(reach)
-        .glyph(if phone { 20.0 } else { 18.0 })
-        .rest_ink(t.colors.muted_foreground)
-        .build(t)
-        .key("crew-group-add");
+    let button = plus(t, label, phone, open).build(t).key("crew-group-add");
     if skills.any && !phone {
         return s.group_add_menu(t, &id, &skills, button, layer);
     }

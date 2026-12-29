@@ -6,6 +6,7 @@
 use rune::{col, row, text, El};
 use theme::Tokens;
 
+pub use super::actions::plus;
 use super::foot::LABEL;
 use super::view::{self, card_surface, foot_side, rows, Rows, FOOT, OVER_FOOT};
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
