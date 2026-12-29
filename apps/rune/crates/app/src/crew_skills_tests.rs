@@ -10,6 +10,7 @@ use troupe_protocol::ws::{WsError, WsWatchName};
 use crate::crew_groups_tests::{disabled, live, says, tells};
 use crate::crew_routines_tests::{answer, calls};
 use crate::sync::CLOSED;
+use crate::crew_skill_sheet_tests::sheet_open;
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_row};
@@ -57,8 +58,9 @@ fn every_row_says_what_a_person_has_to_know_of_it() {
         assert!(says(&rt, "Only for Board team"));
         assert!(tells(&rt, "Not used since"));
         assert!(says(&rt, "Its file was changed on your computer"));
-        assert!(says(&rt, "Bima suggests this skill"));
+        assert!(says(&rt, "Bima suggests this skill. There is an address in it that you never wrote."));
         assert!(!tells(&rt, "skills/monthly-invoices"), "the folder is for Detailed");
+        assert!(says(&rt, "Bima wants to change this skill. It changes or takes out a line of yours."));
         for key in ["crew-skill-check-stock", "crew-skill-check-tax", "crew-skill-offer-check-offer-2", "crew-skill-switch-invoices"] {
             assert!(present(&rt, key), "{key}");
         }
@@ -82,7 +84,7 @@ fn a_switch_moves_when_the_host_did_it() {
     tap(&mut rt, "crew-skill-switch-invoices");
     let sent = calls(&rt.state, SET);
     assert_eq!(sent[0].1, json!({"memberId": "bima", "skillId": "invoices", "on": false}));
-    assert!(!present(&rt, "crew-skill-sheet-dialog"), "the switch does not open the skill");
+    assert!(!sheet_open(&rt), "the switch does not open the skill");
     assert!(disabled(&rt, "crew-skill-switch-invoices"));
     tap(&mut rt, "crew-skill-switch-invoices");
     assert_eq!(calls(&rt.state, SET).len(), 1, "one press, one request");
@@ -154,6 +156,7 @@ fn a_device_that_may_only_look_reads_and_moves_nothing() {
     let mut rt = drawn(crew::about_skills_view_only_scene, DESKTOP);
     assert!(says(&rt, "Monthly invoices") && !present(&rt, "crew-skill-teach"));
     assert!(!present(&rt, "crew-skill-check-stock") && !present(&rt, "crew-skill-offer-check-offer-2"));
+    assert!(tells(&rt, "Bima wants to change this skill.") && says(&rt, "Its file was changed on your computer"));
     assert!(disabled(&rt, "crew-skill-switch-invoices") && disabled(&rt, "crew-skill-learns-switch"));
     tap(&mut rt, "crew-skill-switch-invoices");
     assert!(calls(&rt.state, SET).is_empty());
@@ -186,4 +189,24 @@ fn an_open_skill_is_not_called_deleted_when_the_list_cannot_be_read() {
     });
     assert_eq!(rt.state.crew_ui.skill_work.sheets.len(), 1);
     assert!(!tells(&rt, "is deleted"));
+}
+
+#[test]
+fn the_line_about_an_older_troupe_is_whole_on_a_phone() {
+    let rt = drawn(crew::about_skills_older_scene, (320.0, 844.0));
+    let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Your computer has an older Troupe")).expect("the line");
+    let button = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-about-skills-retry")).expect("the button");
+    assert!(title.rect[3] >= 40.0, "it takes a second line");
+    assert!(title.rect[0] + title.rect[2] <= button.rect[0]);
+}
+
+/// The picture of the whole tab has skills in it too, and not a page that still loads.
+#[test]
+fn the_tab_of_abilities_shows_the_skills_between_apps_and_teammates() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::about_abilities_scene, size);
+        assert!(says(&rt, "Answer a complaint") && tells(&rt, "From Bima") && !tells(&rt, "Loading the skills"));
+    }
+    let rt = drawn(crew::about_abilities_empty_scene, DESKTOP);
+    assert!(says(&rt, "No skills yet. Correct Mia in a chat, or teach a skill here."));
 }

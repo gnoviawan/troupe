@@ -9,6 +9,7 @@ use troupe_protocol::ws::DeviceAccess;
 use crate::crew::{new_skill_offer as new_offer, skill_invoices as invoices, skill_offer as offer, skills_known as known, until_job as job};
 use crate::crew_groups_tests::{live, says, tells, update};
 use crate::crew_routines_tests::{answer, calls};
+use crate::crew_skill_sheet_tests::sheet_open;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
@@ -20,7 +21,6 @@ const CHANGE: &str = "crew-talk-skill-offer-1";
 const CHECK: &str = "crew-talk-skill-check-offer-2";
 const OPEN: &str = "crew-talk-skill-open-offer-2";
 const ON_TODAY: &str = "crew-today-skill-offer-2";
-const SHEET: &str = "crew-skill-sheet-dialog";
 
 fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
@@ -54,7 +54,7 @@ fn a_suggestion_stands_under_its_answer_and_opens_its_sheet() {
         assert!(button[0] + button[2] <= card[0] + card[2] && card[0] + card[2] <= size.0);
         assert!(size == DESKTOP || button[3] >= 44.0, "a thumb finds it");
         tap_settled(&mut rt, CHECK);
-        assert!(present(&rt, SHEET) && present(&rt, NEW), "over the chat");
+        assert!(sheet_open(&rt) && present(&rt, NEW), "over the chat");
     }
 }
 
@@ -70,7 +70,7 @@ fn a_kept_one_says_so_in_its_place_and_nothing_moves() {
         update(&mut rt, |s| answer(s, "crew_skill_answer", Ok(kept)));
         rt.settle_all();
         rt.frame(0.3);
-        assert!(!present(&rt, SHEET) && !present(&rt, CHECK) && present(&rt, OPEN));
+        assert!(!sheet_open(&rt) && !present(&rt, CHECK) && present(&rt, OPEN));
         assert!(says(&rt, "You kept this skill.") && says(&rt, "Bima suggests a skill"), "it was no change");
         assert_eq!(rect(&rt, NEW)[3], row[3], "as high as it was");
         assert_eq!(rect(&rt, "crew-message-turn:u2")[1] - rect(&rt, NEW)[1], next[1] - row[1], "the talk stays where it is");
@@ -95,7 +95,7 @@ fn what_was_kept_is_one_line_the_next_time() {
     assert!(says(&rt, "You kept “Monthly invoices”.") && !present(&rt, NEW));
     assert!(!present(&rt, CHANGE) && !tells(&rt, "You said no"), "and what was refused is not told again");
     tap_settled(&mut rt, OPEN);
-    assert!(present(&rt, SHEET));
+    assert!(sheet_open(&rt));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn today_has_a_row_that_opens_the_sheet_and_stays_once_answered() {
         let apart = |rt: &Runtime<State>| rect(rt, "crew-today-skill-offer-1")[1] - rect(rt, ON_TODAY)[1];
         let before = apart(&rt);
         tap_settled(&mut rt, CHECK);
-        assert!(present(&rt, SHEET));
+        assert!(sheet_open(&rt));
         update(&mut rt, |s| assert!(s.close_crew_sheet()));
         hears(&mut rt, &[new_offer("offer-2", "u1", &json!({"state": "refused", "added": []})), offer("offer-1", &json!({}))]);
         assert!(says(&rt, "You said no to this."));
