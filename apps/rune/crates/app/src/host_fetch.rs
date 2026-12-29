@@ -104,6 +104,8 @@ pub enum Fetch {
     Browse { session: u64, path: String },
     /// `/fs/ls` of a crew member's own folder, for their About page.
     CrewFolder(String),
+    /// `/fs/made-file` of a folder or a list that a crew member made, by its id: the files it has.
+    CrewMade(String),
     /// `/fs/ls` of the new project's folder: is it empty?
     FolderEmpty(String),
     /// A step of a new project's creation run.

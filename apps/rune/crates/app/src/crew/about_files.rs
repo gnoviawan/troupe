@@ -159,7 +159,7 @@ fn menu(s: &State, m: &CrewMemberView, entry: &Entry, key: &str, phone: bool) ->
 }
 
 /// Their chat with the file's name in the box. The person writes the rest and sends it.
-fn ask_about(s: &mut State, tx: &mut rune::Tx, member: &str, file: &str) {
+pub(in crate::crew) fn ask_about(s: &mut State, tx: &mut rune::Tx, member: &str, file: &str) {
     let chat = s.crew.members.iter().find(|m| m.id == member).and_then(|m| member_chat_id(s, m));
     let Some(chat) = chat else { return };
     let host = Host::Chat(chat);

@@ -20,11 +20,14 @@ use super::talk::{self, NameLine};
 use crate::State;
 
 const FACE: f32 = 28.0;
+const WRITING: &str = "· writing…";
 
 pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let mut parts: Vec<El> = Vec::new();
     let work = if p.detailed() { super::group_plan::work(p, turn) } else { None };
     let writing = p.room.room.writing(turn);
+    // It ended a moment ago, and what stands under it comes in one frame with its end.
+    let ends = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref()).is_some_and(|(chat, own)| p.s.made_awaited(chat, own));
     let quiet = writing.is_some() && follows(p) && p.room.has_quiet_row(turn);
     let said = turn.said().or(writing).map(|said| p.markdown(turn, said, writing.is_some()));
     let mut limit = turn.can_continue.then(|| limit(p, turn));
@@ -54,10 +57,12 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let noted = super::remembered::in_group(p, turn);
     let went_on = matches!(turn.state, TurnState::Failed | TurnState::Stopped) || limit.is_some() || noted.is_some();
     let words_last = parts.len() == words_end && !went_on;
-    if parts.is_empty() && turn.open() {
+    if parts.is_empty() && (turn.open() || ends) {
         return waiting(p, turn);
     }
     match turn.state {
+        _ if ends && empty => parts.push(works(p, turn)),
+        _ if ends => {}
         // While words come the name line says it: a line under them would go when they are all there.
         TurnState::Running if !needs && (writing.is_none() || quiet) => parts.push(works(p, turn)),
         TurnState::Queued => parts.push(queued(p, turn)),
@@ -68,21 +73,23 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
         _ => {}
     }
     parts.extend(limit);
-    let copied = turn.said().filter(|_| !turn.open()).map(|said| p.said(&turn.id, said));
+    let copied = turn.said().filter(|_| !turn.open() && !ends).map(|said| p.said(&turn.id, said));
     let copy = copied.filter(|_| !p.phone).map(|said| super::skill_press::beside(p.s, p.look(), said, talk::copy(p.s, p.look(), said)));
     // Between the words and what stands under them it would part the two. A long press has it too.
     let is_last = words_last && p.last.as_ref() == Some(&turn.id);
     parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
     // Copy takes this place, so that the words do not move when it comes.
-    parts.extend(writing.filter(|_| is_last).map(|_| rune::el().key("copy-place").h(talk::COPY_PHONE)));
+    parts.extend((is_last && (writing.is_some() || ends)).then(|| rune::el().key("copy-place").h(talk::COPY_PHONE)));
     parts.extend(noted);
     let face = p.face(&turn.member_id, &turn.member_name, FACE);
     let mut line = name(p, turn, copy);
-    if writing.is_some() && !needs && !quiet {
+    if ends && !empty && !needs {
+        line.so_far = Some(WRITING);
+    } else if writing.is_some() && !needs && !quiet {
         line.so_far = Some(match held(p, turn) {
             Some(Side::Above) => "· goes on after your answer above",
             Some(Side::Below) => "· goes on after your answer below",
-            None if writes(p, turn) => "· writing…",
+            None if writes(p, turn) => WRITING,
             None => "· the words so far",
         });
     }
@@ -143,7 +150,7 @@ fn note(p: &Page, words: String) -> El {
 
 /// A turn with nothing to show yet: the face, and what it waits for or what it does.
 fn waiting(p: &Page, turn: &Turn) -> El {
-    let runs = turn.state == TurnState::Running;
+    let runs = turn.state != TurnState::Queued;
     let words = if runs { works(p, turn) } else { queued(p, turn) };
     let face = p.face(&turn.member_id, &turn.member_name, FACE);
     let out = row().w_full().min_h(FACE).gap(12.0);

@@ -56,6 +56,20 @@ fn folded<'a>(s: &State, works: impl Iterator<Item = &'a CrewWork>) -> BTreeSet<
     closed.flat_map(works::earlier).map(String::as_str).collect()
 }
 
+/// The rounds of a job that its card folds away, when `turn` is the first one after them that shows:
+/// what they made stands under its answer.
+pub(super) fn folded_into(s: &State, chat: &str, turn: &str) -> Vec<String> {
+    let here = told_in(s, chat);
+    let read = s.session.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
+    let next = |work: &&CrewWork| {
+        let earlier = works::earlier(work);
+        !earlier.is_empty() && work.round_turns.get(earlier.len()).is_some_and(|round| round == turn)
+    };
+    let work = s.crew_ui.works.list.all().iter().filter(|work| here(work)).find(next);
+    let folds = work.filter(|work| has_turn(read, &work.turn_id) && !s.session.chat.reader.is_tool_open(&key(&work.id)));
+    folds.map(|work| works::earlier(work).to_vec()).unwrap_or_default()
+}
+
 /// What gives the cards of a teammate's chat, and the talk under them, another height.
 pub(super) fn chat_shape(s: &State, chat: &str) -> String {
     shape(s, told_in(s, chat))

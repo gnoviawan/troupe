@@ -137,18 +137,19 @@ impl State {
     }
 }
 
-/// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
-/// with, a routine or a skill it suggested, what the teammate learned to do, then what it left in the
+/// What the turn with the chat's own id `turn` left behind, for under its answer: the files it made,
+/// the job it goes on with, a routine or a skill it suggested, what the teammate learned to do, then what it left in the
 /// notes. None when it left nothing. One question at a time: the suggestions wait until the job is
 /// over. `folds` is whether the page folds the earlier rounds of a job away.
 fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>, folds: bool, placed: impl Fn(&str) -> bool) -> Option<El> {
+    let made = super::made::under(s, look, chat, turn, spot, folds, &placed);
     let noted = in_notes(s, look, chat, turn, &placed);
     let works = super::works_card::under(s, look, chat, turn, spot, folds);
     let learned = super::learned::under(s, look, chat, turn, &placed);
     let asks = s.works_here(chat, turn, spot.group()).any(|work| !model::crew_works::is_over(work));
     let suggested = if asks { None } else { super::suggested::under(s, look, chat, turn, &placed) };
     let skills = if asks { None } else { super::skill_offer::under(s, look, chat, turn, placed) };
-    let left: Vec<El> = [works, suggested, skills, learned, noted].into_iter().flatten().collect();
+    let left: Vec<El> = [made, works, suggested, skills, learned, noted].into_iter().flatten().collect();
     // One alone has the column too: what indents it is no space inside a card.
     (!left.is_empty()).then(|| col().key(format!("crew-left-{chat}-{turn}")).w_full().gap(6.0).children(left))
 }

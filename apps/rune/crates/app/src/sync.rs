@@ -612,6 +612,8 @@ impl State {
         hand_offs.relink();
         let mut remembered = if kept { std::mem::take(&mut self.crew_ui.remembered) } else { Default::default() };
         remembered.relink();
+        let mut made = if kept { std::mem::take(&mut self.crew_ui.made) } else { Default::default() };
+        made.relink();
         let mut skills = if kept { std::mem::take(&mut self.crew_ui.skills) } else { Default::default() };
         skills.relink();
         let mut skill_work = if kept { std::mem::take(&mut self.crew_ui.skill_work) } else { Default::default() };
@@ -649,6 +651,7 @@ impl State {
             known,
             phone,
             remembered,
+            made,
             skills,
             skill_work,
             works,
@@ -1132,6 +1135,7 @@ impl State {
                 }
                 crate::host::Fetch::FileLink(request) => self.file_link_answered(request, result),
                 crate::host::Fetch::CrewFolder(path) => self.crew_folder_read(&path, result),
+                crate::host::Fetch::CrewMade(id) => self.crew_made_listed(&id, result),
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
@@ -1206,6 +1210,12 @@ impl State {
             }
             Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_remembered::SCOPE => {
                 self.crew_remembered_watched(&delta, true);
+            }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_made::SCOPE => {
+                self.crew_made_watched(&state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_made::SCOPE => {
+                self.crew_made_watched(&delta, true);
             }
             Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_works::SCOPE => {
                 self.crew_works_watched(&state, false);
@@ -1332,6 +1342,7 @@ impl State {
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // An older host has none of this, and nothing is shown.
                         model::crew_remembered::SCOPE => self.crew_ui.remembered.heard = true,
+                        model::crew_made::SCOPE => {}
                         model::crew_works::SCOPE => self.crew_works_refused(&error),
                         model::crew_messenger::SCOPE => self.crew_phone_refused(&error),
                         // Only the crew's own watch says that there is no crew.

@@ -21,6 +21,7 @@ pub(crate) fn desktop_frame(s: &State, t: &'static Tokens, window: f32, caption:
     super::today_ideas::layer(s, t, None, layer);
     super::done_alone_view::layer(s, t, false, layer);
     super::works::layer(s, t, false, layer);
+    super::made::layer(s, t, None, layer);
     super::look_dialog::layer(s, t, None, layer);
     s.group_layer(t, None, layer);
     let width = s.layout.record.rail_width as f32;
@@ -97,6 +98,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     super::today_ideas::layer(s, t, Some(window), layer);
     super::done_alone_view::layer(s, t, true, layer);
     super::works::layer(s, t, true, layer);
+    super::made::layer(s, t, Some(window), layer);
     super::look_dialog::layer(s, t, Some(window), layer);
     s.group_layer(t, Some(window), layer);
     col()

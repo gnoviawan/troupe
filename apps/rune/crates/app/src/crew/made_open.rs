@@ -1,0 +1,362 @@
+//! What is done with a file that a teammate made: Open, Save a copy, the menu of its row, and the list
+//! of what a folder has. A file is asked for by its id and never by its path. A path only goes to
+//! this computer's own apps, and to Code's viewers for somebody who is in Code.
+
+use std::collections::BTreeSet;
+
+use client::http::HttpError;
+use model::chat_media::{ChatImage, ImageSource};
+use model::crew_made::{self as made, More, Press, Row};
+use model::editor::media::mime_for_path;
+use rune::{El, Tx, col, row, text};
+use serde_json::Value;
+use theme::Tokens;
+use theme::icons as i;
+use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems, CrewMadeKind as Kind};
+use ui::overlay::{Dialog, Menu, MenuItem, MobileSheet, Placement};
+use ui::{Button, ButtonSize, ButtonVariant};
+
+use crate::crew::about::{ask_about, folder_actions_offered, folder_label, member_chat_id, open_path_in_code};
+use super::view::{self, HIGH, Under, WIDEST};
+use crate::crew::talk::Look;
+use crate::State;
+use crate::composer::Host;
+use crate::explorer_host;
+use crate::host::Fetch;
+
+const MENU: &str = "crew-made-menu";
+const LIST: &str = "crew-made-list";
+/// The space between two rows.
+const GAP: f32 = 6.0;
+/// How many rows the list keeps room for while it is read.
+const ROOM: u32 = 8;
+const NOT_SAVED: &str = "The file was not saved";
+
+/// A row that somebody pressed.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Held {
+    pub file: CrewMadeFile,
+    /// Its number in the folder or the list it was opened from.
+    pub item: Option<u32>,
+    /// The group on whose page it was pressed.
+    pub group: Option<String>,
+}
+
+impl Held {
+    fn key(&self) -> String {
+        made::key(&self.file, self.item)
+    }
+}
+
+/// A copy whose bytes are here. The question where to keep it needs a frame.
+struct Kept {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+enum Files {
+    Coming,
+    Here(CrewMadeItems),
+    Failed(&'static str),
+}
+
+struct Listed {
+    held: Held,
+    files: Files,
+}
+
+#[derive(Default)]
+pub(crate) struct Handing {
+    /// The row whose menu is open, and the button it hangs on.
+    menu: Option<(Held, String)>,
+    /// The file that is fetched to keep a copy of it: its key and its name.
+    saving: Option<(String, String)>,
+    copy: Option<Kept>,
+    /// The old link took the bytes with it.
+    lost: bool,
+    /// What the host is asked for again.
+    looks: BTreeSet<String>,
+    list: Option<Listed>,
+}
+
+impl Handing {
+    pub fn relink(&mut self) {
+        self.lost |= self.saving.take().is_some();
+        self.looks.clear();
+        if let Some(list) = &mut self.list
+            && matches!(list.files, Files::Coming)
+        {
+            list.files = Files::Failed(why("NETWORK_ERROR"));
+        }
+    }
+
+    pub fn is_busy(&self, held: &Held) -> bool {
+        self.saving.as_ref().is_some_and(|(key, _)| *key == held.key()) || self.looks.contains(&made::look_key(&held.file))
+    }
+}
+
+/// What is said when the computer did not hand a file over.
+fn why(code: &str) -> &'static str {
+    match code {
+        "CREW_FILE_CHANGED" => "It is another file by now.",
+        "CREW_FILE_AWAY" => "Your computer can't reach it right now.",
+        "NOT_FOUND" => "It is not there any more.",
+        "FILE_TOO_LARGE" => "It is too big to bring here.",
+        "NETWORK_ERROR" | "NO_SERVER" => "There is no connection right now.",
+        _ => "It can't be read right now.",
+    }
+}
+
+fn code(error: &HttpError) -> &str {
+    match error {
+        HttpError::Refused { code, .. } => code,
+        HttpError::Network(_) => "NETWORK_ERROR",
+        HttpError::InProgress => "",
+    }
+}
+
+impl State {
+    /// The name its maker has, or had.
+    pub(super) fn maker_name(&self, file: &CrewMadeFile) -> String {
+        let here = self.crew.members.iter().find(|member| member.id == file.member_id);
+        let past = || self.crew.past_member(file.from.chat_id.as_deref()?);
+        here.or_else(past).map_or_else(|| "a teammate".to_owned(), |member| member.name.clone())
+    }
+
+    /// Whether its maker can be asked about it from where it stands.
+    pub(super) fn can_ask_about(&self, held: &Held) -> bool {
+        let Some(member) = self.crew.members.iter().find(|member| member.id == held.file.member_id) else { return false };
+        if let Some(group) = &held.group {
+            let there = self.group_named(group).is_some_and(|group| !group.archived && group.members.contains(&member.id));
+            return there && self.groups_locked().is_none();
+        }
+        !self.crew.read_only && member_chat_id(self, member).is_some_and(|chat| !self.composer_locked(&Host::Chat(chat)))
+    }
+
+    pub(super) fn press_made(&mut self, held: &Held, press: Press) {
+        // Ids and kinds only: a name says what somebody works on.
+        log::info!("[crew.made] {press:?} for {} ({:?})", held.file.id, held.file.kind);
+        let path = held.file.path.clone();
+        match press {
+            Press::Open => self.show_made(held),
+            Press::OwnApp => path.iter().for_each(|path| explorer_host::open_external(self, path)),
+            Press::Show => path.iter().for_each(|path| explorer_host::reveal(self, path)),
+            Press::List => self.list_made(held),
+            Press::Copy => self.save_made(held),
+            Press::Again => {
+                let key = made::look_key(&held.file);
+                if let Some(host) = &mut self.session.host
+                    && self.crew_ui.made.handing.looks.insert(key.clone())
+                {
+                    host.fetch_bytes(key);
+                }
+            }
+        }
+    }
+
+    /// In Crew over the talk, in Code in a tab as every file there.
+    fn show_made(&mut self, held: &Held) {
+        match &held.file.path {
+            Some(path) if !self.in_crew() => open_path_in_code(self, path),
+            _ => self.view_made(held),
+        }
+    }
+
+    /// The one way from a row into the viewer over the talk.
+    fn view_made(&mut self, held: &Held) {
+        if held.file.kind == Kind::Picture {
+            self.open_lightbox(vec![ChatImage { name: held.file.name.clone(), source: ImageSource::File(held.key()) }], 0);
+        } else if let Some(path) = &held.file.path {
+            open_path_in_code(self, path);
+        }
+    }
+
+    fn save_made(&mut self, held: &Held) {
+        if self.crew_ui.made.handing.saving.is_some() {
+            return;
+        }
+        match &mut self.session.host {
+            Some(host) => host.fetch_bytes(held.key()),
+            None => return self.toast_error(NOT_SAVED, why("NO_SERVER")),
+        }
+        self.crew_ui.made.handing.saving = Some((held.key(), held.file.name.clone()));
+    }
+
+    /// Hands the bytes under `key` to whoever of the rows asked for them. True when it was one.
+    pub(crate) fn crew_made_read(&mut self, key: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
+        let Some(named) = made::of_key(key) else { return false };
+        let handing = &mut self.crew_ui.made.handing;
+        if named.looks {
+            // How the file fares comes as a frame of the scope.
+            handing.looks.remove(key);
+            return true;
+        }
+        if let Some((_, name)) = handing.saving.take_if(|(saving, _)| *saving == *key) {
+            match result {
+                Ok(bytes) => handing.copy = Some(Kept { name, bytes: bytes.clone() }),
+                Err((code, _)) => {
+                    log::warn!("[crew.made] a copy of {} was refused ({code})", named.id);
+                    self.toast_error(NOT_SAVED, why(code));
+                }
+            }
+            return true;
+        }
+        self.crew_ui.made.pictures.read(key, result)
+    }
+
+    /// Asks where to keep a copy that came.
+    pub(super) fn made_handing_tick(&mut self, tx: &mut Tx) {
+        let handing = &mut self.crew_ui.made.handing;
+        let (copy, lost) = (handing.copy.take(), std::mem::take(&mut handing.lost));
+        if lost {
+            self.toast_error(NOT_SAVED, why("NETWORK_ERROR"));
+        }
+        if let Some(Kept { name, bytes }) = copy {
+            let mime = mime_for_path(&name).unwrap_or("application/octet-stream").to_owned();
+            crate::chat_lightbox::save_bytes(self, made::SAVE.to_owned(), name, bytes, NOT_SAVED.to_owned(), mime, tx);
+        }
+    }
+
+    pub(super) fn open_made_menu(&mut self, held: Held, anchor: String) {
+        self.crew_ui.made.handing.menu = Some((held, anchor));
+        self.overlays.open(MENU);
+    }
+
+    /// The files of a folder or a list, each with a row of its own.
+    fn list_made(&mut self, held: &Held) {
+        self.crew_ui.made.handing.list = Some(Listed { held: held.clone(), files: Files::Coming });
+        self.overlays.open(LIST);
+        self.read_made_list();
+    }
+
+    fn read_made_list(&mut self) {
+        let Some(list) = &mut self.crew_ui.made.handing.list else { return };
+        let id = list.held.file.id.clone();
+        match &mut self.session.host {
+            Some(host) => {
+                list.files = Files::Coming;
+                host.fetch(format!("/fs/made-file?id={}", ui::composer::encode_query(&id)), Fetch::CrewMade(id));
+            }
+            None => list.files = Files::Failed(why("NO_SERVER")),
+        }
+    }
+
+    pub(crate) fn crew_made_listed(&mut self, id: &str, result: Result<Value, HttpError>) {
+        let Some(list) = self.crew_ui.made.handing.list.as_mut().filter(|list| list.held.file.id == id) else { return };
+        let files = result.map(serde_json::from_value::<CrewMadeItems>);
+        list.files = match files {
+            Ok(Ok(items)) => Files::Here(items),
+            Ok(Err(_)) => Files::Failed(why("")),
+            Err(error) => {
+                log::warn!("[crew.made] the files of {id} were refused ({})", code(&error));
+                Files::Failed(why(code(&error)))
+            }
+        };
+    }
+
+    /// The files of a list, for a scene.
+    pub(super) fn show_made_list(&mut self, id: &str, items: &Value) {
+        let Some(file) = self.crew_ui.made.list.get(id).cloned() else { return };
+        let items = serde_json::from_value(items.clone()).expect("scene files");
+        self.crew_ui.made.handing.list = Some(Listed { held: Held { file, item: None, group: None }, files: Files::Here(items) });
+        self.overlays.open(LIST);
+    }
+
+    fn ask_about_made(&mut self, held: &Held, tx: &mut Tx) {
+        match &held.group {
+            Some(group) => self.ask_in_group(group, held, tx),
+            None => ask_about(self, tx, &held.file.member_id, &held.file.name),
+        }
+    }
+
+    /// The group's box, with the teammate and the file in it. What a group keeps to itself stays there.
+    fn ask_in_group(&mut self, group: &str, held: &Held, tx: &mut Tx) {
+        let maker = self.maker_name(&held.file);
+        let words = format!(" about \u{201c}{}\u{201d}: ", held.file.name);
+        let draft = self.group_draft(group);
+        // Asked twice, it is still one question.
+        if !draft.text.contains(&words) {
+            let gap = if draft.text.trim().is_empty() { "" } else { "\n\n" };
+            let end = draft.text.len();
+            draft.set_caret(end);
+            draft.insert(&format!("{gap}@"));
+            let at = end + gap.len();
+            draft.replace_with_pill(at..at + 1, held.file.member_id.clone(), &maker);
+            draft.insert(&words);
+            self.group_draft_changed(group);
+        }
+        tx.focus_when_shown(self.group_field(group), false);
+    }
+}
+
+/// What the rows open over the page: the list, and the menu, which may hang on a row of that.
+pub(in crate::crew) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
+    list(s, t, phone, layer);
+    let Some((held, anchor)) = s.crew_ui.made.handing.menu.as_ref().filter(|_| s.overlays.is_open(MENU)) else { return };
+    let mut menu = Menu::new(MENU)
+        .name(made::title(&held.file))
+        .touch(phone.is_some())
+        .open(true)
+        .placement(Placement::BottomEnd)
+        .on_close(|s: &mut State| s.close(MENU));
+    for what in made::more(&held.file, folder_actions_offered(s), s.can_ask_about(held)) {
+        let item = match what {
+            More::Copy => MenuItem::new(made::SAVE).icon(&i::DOWNLOAD),
+            More::Ask => MenuItem::new(format!("Ask {} about it", s.maker_name(&held.file))).icon(&i::CHAT),
+            More::Show => MenuItem::new(folder_label()).icon(&i::FOLDER_OPEN),
+        };
+        let held = held.clone();
+        menu = menu.item(item.on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.close(MENU);
+            match what {
+                More::Copy => s.press_made(&held, Press::Copy),
+                More::Show => s.press_made(&held, Press::Show),
+                More::Ask => {
+                    s.close(LIST);
+                    s.ask_about_made(&held, tx);
+                }
+            }
+        }));
+    }
+    menu.overlay(t, layer, anchor);
+}
+
+fn list(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
+    let Some(Listed { held, files }) = s.crew_ui.made.handing.list.as_ref().filter(|_| s.overlays.is_open(LIST)) else { return };
+    let look = Look { t, phone: phone.is_some() };
+    let quiet = |words: String| text(words).role("status").font(look.small(400.0)).color(t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
+    // As high as what comes, so that it does not grow under the pointer.
+    let rows = held.file.count.unwrap_or(1).clamp(1, ROOM) as f32;
+    let body = col().key("crew-made-files").w_full().min_h(rows * (HIGH + GAP) - GAP).gap(GAP);
+    let body = match files {
+        Files::Coming => body.child(ui::Spinner::new().size(16.0).label("Looking what is there").build(t.colors.muted_foreground, false)),
+        Files::Failed(why) => {
+            let again = Button::new(made::TRY_AGAIN)
+                .variant(ButtonVariant::Secondary)
+                .size(if look.phone { ButtonSize::Touch } else { ButtonSize::Xs })
+                .build(t)
+                .key("crew-made-list-again")
+                .on_press(|s: &mut State| s.read_made_list());
+            body.child(row().w_full().gap(8.0).items_center().flex_wrap().child(quiet((*why).to_owned())).child(again))
+        }
+        Files::Here(items) => {
+            let under = Under { s, look, member: Some(held.file.member_id.as_str()), group: held.group.as_deref(), talk: None };
+            let cards = items.items.iter().map(|item| {
+                let file = made::of_item(&held.file, item);
+                view::card(&under, &Row { edited: false, file }, Some(item.item))
+            });
+            let left = items.count.saturating_sub(items.items.len() as u32);
+            let more = (left > 0).then(|| quiet(format!("And {left} more.")));
+            body.role("list").label("Files").children(cards.collect::<Vec<_>>()).children(more)
+        }
+    };
+    let title = made::title(&held.file);
+    let close = |s: &mut State| s.close(LIST);
+    match phone {
+        Some(window) => {
+            let body = col().w_full().px(16.0).pb(16.0).child(body);
+            MobileSheet::new(LIST, title).open(true).child(body).on_close(close).build(t, window, layer);
+        }
+        None => Dialog::new(LIST, title).width(WIDEST + 50.0).child(body).open(true).on_close(close).build(t, layer),
+    }
+}

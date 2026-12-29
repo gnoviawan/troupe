@@ -23,6 +23,7 @@ pub(super) use skills::when_line;
 pub(super) mod initiative;
 #[path = "about_files.rs"]
 mod files;
+pub(super) use files::ask_about;
 #[path = "about_memory.rs"]
 mod memory;
 #[path = "about_routines.rs"]

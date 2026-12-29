@@ -43,6 +43,8 @@ pub struct Ui {
     pub(crate) memory_undo: super::memory_undo::MemoryUndo,
     /// What the members wrote into their notes.
     pub(crate) remembered: super::remembered::RememberedUi,
+    /// The files they made, under the answers that handed them over.
+    pub(crate) made: super::made::MadeUi,
     /// What the members know how to do.
     pub(crate) skills: super::skills::SkillsUi,
     /// What a person changes about it.

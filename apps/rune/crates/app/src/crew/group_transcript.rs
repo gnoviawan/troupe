@@ -2,7 +2,7 @@
 //! face, and a line for the hand-offs that ran into the limit. One turn is in `group_turn.rs`,
 //! what it handed to others in `group_plan.rs`.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -20,6 +20,7 @@ use ui::ThinBar as _;
 use ui::markdown::{Hooks, LinkTarget, Mentions};
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::made::Homes;
 use super::rooms::GroupRoom;
 use super::talk::{self, Look, Said};
 use super::talk_seen::Marks;
@@ -27,6 +28,8 @@ use crate::State;
 
 /// How near the top the page before this one is read.
 const NEAR_TOP: f32 = 240.0;
+/// The key of the rows of a conversation.
+pub(super) const ENTRIES: &str = "crew-group-entries";
 /// The portrait beside a 16 px name.
 const PORTRAIT: f32 = 17.0;
 
@@ -48,13 +51,19 @@ pub(super) struct Page<'a> {
     pub last: Option<String>,
     /// Markdown hooks by the chat a member wrote in: its files and images are that chat's.
     hooks: RefCell<BTreeMap<String, Hooks<State>>>,
+    /// Which answer has the files of a turn that this page leaves out.
+    homes: OnceCell<Homes>,
 }
 
 impl<'a> Page<'a> {
     /// The hand-offs one member made in their own chat. `held` is the group that stands for it.
     pub fn own(s: &'a State, t: &'static Tokens, held: &'a CrewGroupView, room: &'a GroupRoom, phone: bool) -> Self {
         let locked = s.groups_locked().is_some();
-        Self { s, t, group: held, room, reading: Reading::default(), locked, phone, own: true, talk: held.id.clone(), last: None, hooks: RefCell::default() }
+        Self { s, t, group: held, room, reading: Reading::default(), locked, phone, own: true, talk: held.id.clone(), last: None, hooks: RefCell::default(), homes: OnceCell::new() }
+    }
+
+    pub fn homes(&self) -> &Homes {
+        self.homes.get_or_init(|| super::made::homes(self))
     }
 
     pub fn detailed(&self) -> bool {
@@ -217,10 +226,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         talk: crew_rooms::scope(&group.id),
         last: last_answer(room).filter(|_| phone),
         hooks: RefCell::default(),
+        homes: OnceCell::new(),
     };
     let look = page.look();
     let mut content = col()
-        .key("crew-group-entries")
+        .key(ENTRIES)
         .w_full()
         .max_w(talk::COLUMN)
         .gap(look.gap())
@@ -258,7 +268,9 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     // While a card waits it is pressed where it is drawn, so an answer above it lands at once too.
     // So do the words that it held.
     let held = ui::workspace::swapped("crew-group-held", s.crew_ui.rooms.held());
-    if asks || news || held || room.room.keeps_words() {
+    // The end of an answer and what it made come in one frame, and nothing under them glides.
+    let made = ui::workspace::swapped("crew-group-made", s.made_shape());
+    if asks || news || held || made || room.room.keeps_words() {
         content = content.instant_changes();
     }
     content = content
