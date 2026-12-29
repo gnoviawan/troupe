@@ -177,5 +177,8 @@ pub fn activity_search_scene(s: &mut State) {
 
 pub fn activity_no_match_scene(s: &mut State) {
     activity_scene(s);
+    // Nobody can say that nothing matches before the notes and the skills are here.
+    s.crew_remembered_watched(&json!({"changes": []}), false);
+    s.crew_skills_watched(&super::learned_scenes::known(&[], &[], &json!({})));
     s.crew_ui.feeds.activity.search = TextEdit::new("invoice from Pak Budi");
 }

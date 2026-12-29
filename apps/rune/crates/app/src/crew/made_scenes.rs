@@ -187,10 +187,14 @@ pub fn gone_scene(s: &mut State) {
     tells(s, &[file(&json!({"state": "gone"})), file(&away), file(&program)]);
 }
 
-/// What came of the promo: a label from Raka, and the stock in a sheet that Bima had.
-fn promo_files(s: &mut State) {
-    let raka = json!({"text": "Draft for Saturday 10:00, with Bima's cap in the caption."});
-    show(s, &promo(&raka), 1);
+/// What came of the promo: a label from Raka, and the stock in a sheet that Bima had. `said` is
+/// whether the two also said something about it.
+fn promo_files(s: &mut State, said: bool) {
+    let mut entries = promo(&json!({"text": "Draft for Saturday 10:00, with Bima's cap in the caption."}));
+    for entry in entries.iter_mut().filter(|entry| !said && entry["cause"] == "handoff") {
+        entry["text"] = Value::Null;
+    }
+    show(s, &entries, 1);
     let label = of_group("raka", &json!({"id": "made-post", "name": "Promo Gayo Wine Saturday.png", "kind": "picture", "mark": "g1"}));
     let stock = of_group("bima", &json!({"id": "made-stock", "name": "Gayo stock.xlsx", "kind": "table", "edited": true, "mark": "g2"}));
     tells(s, &[stock, label.clone()]);
@@ -199,12 +203,12 @@ fn promo_files(s: &mut State) {
 
 /// `--scene crew-made-group-simple`: what others made for Nina's answer stands under it.
 pub fn group_simple_scene(s: &mut State) {
-    promo_files(s);
+    promo_files(s, false);
 }
 
 /// `--scene crew-made-group-detailed`: each under the answer of who made it.
 pub fn group_detailed_scene(s: &mut State) {
-    promo_files(s);
+    promo_files(s, true);
     s.crew.detailed = true;
 }
 
