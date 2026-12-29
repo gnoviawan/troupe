@@ -192,12 +192,6 @@ pub(crate) fn project_scoped_members(entries: &[Object], id: &str) -> Vec<String
 }
 
 impl State {
-    /// The chat an agent switch out of `id` went on in, while this app runs.
-    #[must_use]
-    pub fn switched_to(&self, id: &str) -> Option<&str> {
-        self.book.switch.live_sources.iter().find(|(_, (source, _))| source == id).map(|(target, _)| target.as_str())
-    }
-
     /// `conversationDeleteIds`: every session deleting `id`'s chat removes,
     /// its project-scoped chain plus the target of any live switch out of a
     /// member whose index edge has not landed yet. Read at confirm time.

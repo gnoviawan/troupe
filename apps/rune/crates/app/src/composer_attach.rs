@@ -632,6 +632,14 @@ impl State {
     /// waiting prompt links (`queued`) stays, for the next close that finds nothing waiting, and
     /// so does one of a message on its way to another agent, unless the chat was deleted.
     pub(crate) fn delete_session_temps(&mut self, session: &str, deleted: bool, queued: &[String]) {
+        if deleted {
+            // What its composer still holds goes with the chat.
+            let host = Host::Chat(session.to_owned());
+            self.invalidate_pending_attach_reads(&host);
+            self.cleanup_draft_attachments(&host);
+            self.session.composer.saved.by_host.remove(&host);
+            self.session.composer.drafts.remove(&host);
+        }
         let on_its_way: Vec<String> = match self.session.composer.switch_sends.get(session) {
             Some((_, sent)) if !deleted => {
                 sent.iter().filter_map(Attachment::owned_temp).map(str::to_owned).collect()
