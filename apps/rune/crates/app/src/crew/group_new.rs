@@ -18,6 +18,7 @@ use super::group_parts::{
 };
 use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
 use super::keep_draft::{Form, NEW, leave, question};
+use super::member_view::how_to_update;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
@@ -305,7 +306,10 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
     // Leaving the form would lose it, so the way out is told and not a button.
     let out = notes.iter().any(|note| note.pick_ai().is_some());
     let out = out.then(|| line("crew-group-new-pick-ai", "You can pick another AI on each teammate's page, under Brain.".to_owned()));
-    col().w_full().gap(8.0).child(rules).children(notes.into_iter().map(|note| line(note.key(), note.words))).children(out)
+    // This one opens beside Troupe, and the form stays.
+    let older = notes.iter().any(|note| note.is_older());
+    let update = older.then(|| how_to_update(t, if touch { ButtonSize::Touch } else { ButtonSize::Xs }).self_start());
+    col().w_full().gap(8.0).child(rules).children(notes.into_iter().map(|note| line(note.key(), note.words))).children(out).children(update)
 }
 
 fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 2] {
