@@ -517,10 +517,13 @@ fn on_the_narrowest_phone_the_ending_of_the_name_and_the_buttons_are_in_sight() 
     crew::viewer_scenes::coming_scene(&mut s);
     let rt = runtime_with(s, (320.0, 640.0));
     let all = rt.elements();
-    let ending = all.iter().find(|e| !e.exiting && e.text.as_deref() == Some("0412.pdf")).expect("the ending");
+    let name = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-viewer-name")).expect("the name");
     let save = rect(&rt, "crew-viewer-save");
     let close = rect(&rt, "crew-viewer-close");
-    assert!(ending.rect[0] + ending.rect[2] <= save[0], "{:?} beside {save:?}", ending.rect);
+    let [left, _, wide, _] = name.rect;
+    // Its middle goes, and "…0412.pdf" needs about 80.
+    assert!(name.text_cut && wide >= 100.0, "{:?} has no room for the ending", name.rect);
+    assert!(left >= 0.0 && left + wide <= save[0], "{:?} beside {save:?}", name.rect);
     assert_eq!((save[2], close[2]), (44.0, 44.0));
     assert!(close[0] + close[2] <= 320.0);
 }
