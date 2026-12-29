@@ -27,6 +27,8 @@ A shop owner reads these pages, not a developer. Every page of Crew, and every p
 | Teach, Learn from our work | train, auto-learn, self-improvement |
 | suggests, Check it, Keep it, No thanks | proposal, review, approve, dismiss |
 | Send anyway, Post anyway, Pay anyway, Allow anyway | Override, Ignore the warning, Continue |
+| picture, "could not be read", "on the internet", "too big to show here" | image, attachment, asset, URL, remote, failed to load, file size limit |
+| "You have seen 1.", "The picture was changed after it came here." | viewed, previewed, version mismatch, stale, conflict |
 | New here, looks like, Check who gets it | suspicious, phishing, fraud, threat, risk |
 | Ask Mia to check, "Mia checks it.", "Mia looked again and still uses it." | verify, validate, confirmed, Mia says it is fine |
 | (nothing, when nothing looks wrong) | Checked, Verified, Safe, No problems found |
@@ -208,6 +210,19 @@ The host writes the sentences (`src-tauri/src/crew/check/says.rs`). Each says wh
 A request without a finding has the card it always had. **Nothing on screen may say that something was checked or is safe**, and no code may read "no finding" as a reason to allow. An older host sends none, and the client can't tell that from a request in which nothing looks wrong. No sentence, address or amount of a finding goes to a log.
 
 A command is not looked into. One that names a mail address and `mail`, `sendmail`, `mutt`, `smtp` or `msmtp` says so in a quiet line: "This command may send something. Troupe doesn't check commands." No other command has a line. With `people` from the host a mass message says "46 people get this. Troupe can't undo it.", and the files of a message or a post are named: "Goes along: 0412.pdf".
+
+**What goes along.** A picture or a PDF that a teammate wants to post or send is on the card itself (`crew/approval_picture.rs`): beside the words in a frame of 168 x 210, on a phone over them, as wide as they are and 210 high, and in a narrow pane of Code 72 x 90. The frame is there from the first moment and never changes its size, so nothing moves when the picture lands. The whole picture lies in it and is never cut; a PDF shows its first page (`crew/approval_pages.rs`). A press opens it large. With several the frame has arrows and "1 of 4", and over the buttons stands "4 pictures. You have seen 1." That counts the ones that were in the frame, not the ones that were asked for. The card is one piece with the same frame in a teammate's chat, in a group, on Today, in Code and over the chat's own prompt.
+
+- The yes waits for nothing: it is there while the picture comes.
+- What the card can't show it says in the frame, and the yes says "Post anyway" and gives up its fill: "This picture could not be read. Look at it before you say yes.", "This picture is on the internet: kopiarunika.example/weekend.png. Look at it before you say yes.", "This picture is too big to show here. It is at Pictures/weekend.png." Nothing is ever asked for on the internet by itself. The address is a press, and Troupe asks before it opens. A picture that this device can't read says the same as one the computer can't, with "Try again".
+- The yes has the width of "Post anyway" from the start on a desktop, so the buttons beside it stay where they are.
+- A yes is for the files that were on the card as it was drawn (`seenFiles`), and the host compares. When a file was changed in between, the yes does not count: the new picture is in the frame with "The picture was changed after it came here. This is the new one. Look at it and answer again.", at the lower edge of the frame, on a phone right over the buttons, where the frame gives the line its room. The buttons stay where they are, and the 0.4 s begin again. No toast and no other line says it a second time.
+- One that was changed after the yes, while it went out, is told under the answered line: "The picture was changed after you said yes. Check the post." The line stays on Today until it is dismissed.
+- What looks wrong, the count of the pictures and what follows from a yes stand over the buttons in this order.
+- Files that are no picture and no PDF have only their name, as "Goes along". An older host sends no files, and the card is the one it always had.
+- No name, place or content of a file goes to a log.
+
+Snapshot scenes: `crew-approval-picture`, `-light`, `-coming`, `-many`, `-unreadable`, `-online`, `-changed`, `-after`, `-pdf`, `-today`, `-group`, `-checks`, and `crew-approval-panel`.
 
 **Without asking.** In a talk the card has a switch: "Let Mia send with Gmail without asking". The rule lets through every use of that tool, so the line under it says all it covers: "Covers every "Send reply" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia." On a phone it has two lines, "Covers every "Send reply" in Gmail, in any chat or group, to anyone.", and a screen reader hears all of it. A permission given once counts wherever the teammate works, also in a group that asks first, so every such line names both places. Never word it as "like this". Kinds that always ask have no switch, and Today has none. A yes that came too late to count saves no rule. A yes saves a rule only from a card that shows the switch on (`Act::AllowAndRule`), so one on Today is for this once, whatever the switch in the chat says. An AI can offer an "Always allow" of its own, in Code and in a teammate's chat on a host without the list of requests. That one is kept by the AI, About can't show or end it, and the prompt in a teammate's chat says so.
 
