@@ -374,8 +374,8 @@ jobs:
       - name: Cargo test (troupe-fuzzy)
         run: cargo test --manifest-path crates/troupe-fuzzy/Cargo.toml
 
-      # Not in the cache's list above: another list finds no cache until dev has saved one, and
-      # this crate builds in seconds.
+      # Not in the cache list above: with another list no job finds a cache until dev has saved
+      # one, and this crate has only serde to build.
       - name: Cargo test (troupe-crew-words)
         run: cargo test --manifest-path crates/troupe-crew-words/Cargo.toml
 
