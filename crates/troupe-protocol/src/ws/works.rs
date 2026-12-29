@@ -29,10 +29,10 @@ pub enum CrewWorkState {
 /// Why a job stands still or is over.
 ///
 /// Halted: `limit` (the rounds are used up, or with rounds left the time),
-/// `stuck` (three rounds brought nothing new), `cannot` (the member says it
-/// can't be done), `asks` (the member asked in its reply; the next message of
-/// the person answers it), `ai_limit`, `failed` (two rounds in a row ended with
-/// an error), `restarted` (the host stopped in a round that may have sent
+/// `stuck` (three rounds brought nothing new, or see `inCircles`), `cannot` (the
+/// member says it can't be done), `asks` (the member asked in its reply; the next
+/// message of the person answers it), `ai_limit`, `failed` (two rounds in a row
+/// ended with an error), `restarted` (the host stopped in a round that may have sent
 /// something) and `hand_offs` (the members reached their hand-off limit).
 ///
 /// Ended: `done`, `stopped` (by a person), `declined` (a person said no, or
@@ -152,6 +152,11 @@ pub struct CrewWork {
     /// Always on a job that is `halted` or `ended`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<CrewWorkWhy>,
+    /// Only with `why: "stuck"`: Troupe stopped the member, because the same step
+    /// gave the same answer again and again. Without it three rounds brought
+    /// nothing new.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_circles: bool,
     /// One sentence of the member about why it stands still or waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
