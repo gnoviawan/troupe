@@ -259,6 +259,16 @@ start_portal() {
 # A teammate that makes files. What leaves the app is caught here: a post by the
 # app Posts, a copy by a stand-in for the window that asks where to keep it, and an
 # address by a stand-in for xdg-open. The drive opens that in the real browsers.
+# names_to <port>: every question for a name below made.internal goes there, so that it can be counted.
+# Only on GitHub's runner, whose own settings this changes.
+names_to() {
+  [[ "${GITHUB_ACTIONS:-}" == true ]] || return 0
+  sudo mkdir -p /etc/systemd/resolved.conf.d &&
+    printf '[Resolve]\nDNS=127.0.0.1:%s\nDomains=~made.internal\n' "$1" |
+    sudo tee /etc/systemd/resolved.conf.d/crew-made.conf >/dev/null &&
+    sudo systemctl restart systemd-resolved || echo "names below made.internal are not counted"
+}
+
 drive_made() {
   local dir="$OUT/made" port=$((PORT + 5)) counter_port=$((PORT + 105)) bus_address=
   rm -rf "$OUT/made" "$OUT/made-summary.md"
@@ -266,7 +276,8 @@ drive_made() {
   printf '#!/bin/sh\nprintf "%%s\\n" "$1" >>"%s"\n' "$dir/opened" >"$dir/bin/xdg-open"
   chmod +x "$dir/bin/xdg-open"
   start_portal "$dir" "$OUT/made-portal.log" || return 1
-  export E2E_SECOND_AGENT=1 E2E_COUNTER="http://127.0.0.1:${counter_port}"
+  export E2E_SECOND_AGENT=1 E2E_PAGES="$dir/pages"
+  names_to "$((counter_port + 6))"
   # Browsers may not call their own computer as 127.0.0.1.
   E2E_CALLED="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$' || echo 127.0.0.1)"
   export E2E_CALLED

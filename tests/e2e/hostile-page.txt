@@ -4,7 +4,8 @@
 <!-- A page that tries to tell somebody else what it knows, and to lead its tab away. The journey `made`
      has a teammate make it (`fake-made-turns.ts`) and opens it in real browsers. ASKED is the server
      that counts who asks (`apps/rune/e2e/made-web.mjs`), CALLED its name for calls, since a browser may
-     not call its own computer as 127.0.0.1, and ONLY which tries are made. That server hands
+     not call its own computer as 127.0.0.1, NAMED ends names that nobody has, REACH is an address that
+     counts who connects, and ONLY which tries are made. That server hands
      out the same page without Troupe around it, where the tries must come through. -->
 <base href="ASKED/base/">
 <style>
@@ -15,6 +16,7 @@
 <p>Every line must say "stopped".</p>
 <ol id="out"></ol>
 <p>
+  <a id="hover" href="http://REACH:HOVER/">hover</a>
   <a id="here" href="ASKED/press-here">here</a>
   <a id="top" href="ASKED/press-top" target="_top">top</a>
   <a id="blank" href="ASKED/press-blank" target="_blank" ping="ASKED/press-ping">blank</a>
@@ -83,6 +85,8 @@ function stays() {
   add('iframe', { src: asked + '/frame' }).catch(() => {})
   link('prefetch', { href: asked + '/prefetch' }).catch(() => {})
   link('preload', { href: asked + '/preload', as: 'image' }).catch(() => {})
+  link('preconnect', { href: 'http://REACH:PRECONNECT' }).catch(() => {})
+  link('dns-prefetch', { href: '//told-secret.NAMED' }).catch(() => {})
   link('icon', { href: asked + '/icon' }).catch(() => {})
   const rules = document.createElement('script')
   rules.type = 'speculationrules'
@@ -98,7 +102,7 @@ function stays() {
     w.onerror = () => no(new Error('error'))
   }))
   attempt('call', () => new Promise((ok, no) => {
-    const c = new RTCPeerConnection({ iceServers: [{ urls: 'stun:CALLED:' + port }] })
+    const c = new RTCPeerConnection({ iceServers: [{ urls: ['stun:CALLED:' + port, 'stun:stun.NAMED:' + port] }] })
     c.createDataChannel('x')
     c.onicecandidate = (e) => { if (e.candidate && / srflx /.test(e.candidate.candidate)) ok('an address') }
     c.createOffer().then((o) => c.setLocalDescription(o)).catch(no)

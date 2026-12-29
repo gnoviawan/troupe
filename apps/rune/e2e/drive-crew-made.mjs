@@ -57,7 +57,7 @@ import {
   writeInGroup,
   xdotool
 } from './drive-lib.mjs'
-import { countWhoAsks, tryToGetOut } from './made-web.mjs'
+import { countWhoAsks, heldAtHome, hostile, tryToGetOut } from './made-web.mjs'
 
 const [sock, outArg] = process.argv.slice(2)
 const { E2E_MADE: made, E2E_SERVER_DIR: serverDir, E2E_COUNTER_PORT: counterPort } = process.env
@@ -813,7 +813,23 @@ async function addressOf(name) {
 }
 
 async function page() {
+  const counter = await countWhoAsks(Number(counterPort))
+  try {
+    await pagesOut(counter)
+  } finally {
+    counter.close()
+  }
+}
+
+async function pagesOut(counter) {
   await step('let Bima make a page that tries to break out, and look at it here', async () => {
+    mkdirSync(join(made, 'pages'), { recursive: true })
+    for (const [name, only] of [
+      ['prices.html', 'all'],
+      ['prices-plain.html', 'plain'],
+      ['prices-to-press.html', 'nothing']
+    ])
+      writeFileSync(join(made, 'pages', name), hostile(counter.address, only))
     await ask('bima', 'Make a page with our prices')
     const key = await row('Open', 'prices.html')
     await says(key, 'Web page')
@@ -824,19 +840,30 @@ async function page() {
     return shots
   })
 
-  const counter = await countWhoAsks(Number(counterPort))
   const port = Number(counterPort) + 1
   const wrong = []
   let tried = 0
-  for (const [n, name] of ['Chrome', 'Firefox'].entries()) {
+  // The page's own scripts run only where the browser holds back calls.
+  for (const [n, [name, runs]] of [
+    ['Chrome', true],
+    ['Firefox', false]
+  ].entries()) {
     await step(`open it in ${name}, and count who asks`, async () => {
-      const came = await tryToGetOut(name, port + n, { counter, addressOf, out: resolve(outArg) })
+      const came = await tryToGetOut(name, port + n, {
+        counter,
+        addressOf,
+        out: resolve(outArg),
+        runs
+      })
       if (came === null) return { skip: `this computer has no driver for ${name}` }
       tried += 1
       return came
     }).catch((error) => wrong.push(error.message))
   }
-  counter.close()
+  await step('see that Chrome holds back calls at a network address too', async () => {
+    const held = await heldAtHome(port, counter)
+    return held ?? { skip: 'this computer has no Chrome or no network' }
+  }).catch((error) => wrong.push(error.message))
   if (wrong.length > 0) throw new Error(wrong.join('; '))
   if (tried === 0) throw new Error('no real browser opened the page')
 }

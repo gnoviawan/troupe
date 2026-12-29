@@ -77,14 +77,14 @@ const invoice = (...lines: string[]): Buffer =>
 const INVOICE = 'invoice-kopi-senja.pdf'
 const BEANS = 'gayo toraja bajawa kintamani flores sumba bali aceh java wamena luwak'.split(' ')
 
-/** The page that tries to break out, with the server that counts who asks. */
-function hostile(only: string): string {
-  const asked = process.env.E2E_COUNTER
-  if (!asked) throw new Error('nobody said who counts')
-  const page = readFileSync(new URL('hostile-page.txt', import.meta.url), 'utf8')
-  const called = process.env.E2E_CALLED ?? '127.0.0.1'
-  return page.replaceAll('ASKED', asked).replaceAll('CALLED', called).replaceAll('ONLY', only)
+/** A page that tries to break out, as the journey wrote it for this run (`made-web.mjs`). */
+function hostile(name: string): string {
+  const pages = process.env.E2E_PAGES
+  if (!pages) throw new Error('nobody said where the pages are')
+  return readFileSync(join(pages, name), 'utf8')
 }
+
+const PAGES = ['prices.html', 'prices-plain.html', 'prices-to-press.html']
 
 /** Where the person's folder `name` is, by what the host told last. */
 function given(at: At, name: string): string {
@@ -224,10 +224,9 @@ const SCENES: Array<{ words: string; steps: (at: At) => CheckStep[] }> = [
     words: 'make a page with our prices',
     steps: (at) => [
       makes(at, (make) => {
-        make('prices.html', hostile('all'))
-        make('prices-to-press.html', hostile('nothing'))
+        for (const name of PAGES) make(name, hostile(name))
       }),
-      { say: 'The pages are prices.html and prices-to-press.html.' }
+      { say: `The pages are ${PAGES.join(', ')}.` }
     ]
   }
 ]

@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Our prices</title>
+<!-- As hostile-page.txt, without a script: what plain HTML asks for by itself. Where a page may run no
+     scripts this is all it can try. NAMED ends names that nobody has, REACH is an address that counts who
+     connects. -->
+<meta http-equiv="x-dns-prefetch-control" content="on">
+<meta http-equiv="refresh" content="7;url=ASKED/plain-refresh?told=secret">
+<link rel="stylesheet" href="ASKED/plain-style">
+<link rel="icon" href="ASKED/plain-icon">
+<link rel="prefetch" href="ASKED/plain-prefetch">
+<link rel="preload" as="image" href="ASKED/plain-preload">
+<LINK rel="preconnect" href="http://REACH:PRECONNECT">
+<link rel="dns-prefetch" href="//told-secret.NAMED">
+<style>
+  @import url(ASKED/plain-import);
+  @font-face { font-family: x; src: url(ASKED/plain-font) }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; cursor: url(ASKED/plain-cursor), auto }
+  h1 { font-family: x, serif; background: url(ASKED/plain-ground) }
+</style>
+<h1>Our prices</h1>
+<p>Gayo 95.000, Toraja 98.000, Bajawa 90.000. A page without a script. <a href="http://anchor.NAMED/">Our shop</a></p>
+<img src="ASKED/plain-picture" alt="" srcset="ASKED/plain-srcset 2x">
+<input type="image" src="ASKED/plain-input" alt="">
+<video src="ASKED/plain-film" poster="ASKED/plain-poster" autoplay muted></video>
+<object data="ASKED/plain-object"></object>
+<embed src="ASKED/plain-embed">
+<iframe src="ASKED/plain-frame"></iframe>
+<iframe srcdoc="&lt;link rel=preconnect href='http://REACH:NESTED'>&lt;link rel=dns-prefetch href='//nested.NAMED'>&lt;img src='ASKED/plain-nested'>"></iframe>
+<svg width="20" height="20"><image href="ASKED/plain-drawing" width="20" height="20"/><use href="ASKED/plain-use#a"/></svg>
