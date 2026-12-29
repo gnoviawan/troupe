@@ -6,8 +6,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::{Address, AddressKind, FindingAbout, Slip, SlipKind, Strange};
+use super::{Address, AddressKind, FindingAbout, Parts, Slip, SlipKind, Strange};
 use crate::crew::secrets::contains_secret;
 
 /// As many are named. The others are counted.
@@ -35,7 +36,8 @@ impl std::fmt::Debug for Again {
 }
 
 impl Again {
-    pub(super) fn of<'a>(strange: impl Iterator<Item = &'a Strange>) -> Self {
+    /// `request` is of [`request_of`].
+    pub(super) fn of<'a>(strange: impl Iterator<Item = &'a Strange>, request: u64) -> Self {
         let (mut kinds, mut things, mut ids) = (Vec::new(), Vec::new(), Vec::new());
         for one in strange {
             let (kind, thing) = named(one);
@@ -45,7 +47,7 @@ impl Again {
             if !things.contains(&thing) {
                 things.push(thing);
             }
-            ids.push(id_of(one));
+            ids.push(id_of(one, request));
         }
         Self {
             kinds: list(kinds.into_iter().map(String::from).collect()),
@@ -87,8 +89,24 @@ impl Again {
     }
 }
 
-/// The same for the same thing, as long as the host runs.
-pub(super) fn id_of(strange: &Strange) -> u64 {
+/// The same for requests with which the same ones get something. Without one it
+/// is that of the call as it is.
+pub(super) fn request_of(parts: &Parts, arguments: &Value) -> u64 {
+    let who = parts.to.iter().chain(&parts.accounts);
+    let mut who: Vec<&str> = who.map(|one| one.key.as_str()).collect();
+    who.sort_unstable();
+    let mut hasher = DefaultHasher::new();
+    if who.is_empty() {
+        arguments.to_string().hash(&mut hasher);
+    } else {
+        who.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// The same for the same thing, as long as the host runs. An amount has no name,
+/// so the same sum in another `request` is another one.
+pub(super) fn id_of(strange: &Strange, request: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
     match strange {
         Strange::Alike { address, .. }
@@ -99,7 +117,7 @@ pub(super) fn id_of(strange: &Strange) -> u64 {
         | Strange::Link {
             goes_to: address, ..
         } => (address.kind, &address.key).hash(&mut hasher),
-        Strange::Amount(slip) => (&slip.shown, user_wrote(slip)).hash(&mut hasher),
+        Strange::Amount(slip) => (&slip.shown, user_wrote(slip), request).hash(&mut hasher),
     }
     hasher.finish()
 }

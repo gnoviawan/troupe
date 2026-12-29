@@ -193,6 +193,7 @@ fn what_she_looked_at_again_has_its_line_and_no_second_button() {
     let first = looks("orders@roaster-pay.example");
     let asked = "Check this first: the address orders@roaster-pay.example and the amount \
                  Rp 2.040.000 (the user wrote 204.000).";
+    let first_asked = asked;
     assert_eq!(first.found.again.shown(), asked);
     assert_eq!(first.found.looked_again, None);
     let (id, says) = (first.request_id.clone(), first.found.findings.clone());
@@ -214,11 +215,37 @@ fn what_she_looked_at_again_has_its_line_and_no_second_button() {
     let told = "Mia looked again and still uses them.";
     assert_eq!(same.looked_again.as_deref(), Some(told));
 
-    // Of another address she is asked, and only of that one.
+    // For another address the same sum is another question.
     let other = looks("orders@roaster-bill.example");
-    let asked = "Check this first: the address orders@roaster-bill.example.";
+    let asked = "Check this first: the address orders@roaster-bill.example and the amount \
+                 Rp 2.040.000 (the user wrote 204.000).";
     assert_eq!(other.again.shown(), asked);
     assert_eq!(other.looked_again, None);
+
+    // The check is over once somebody wants something else.
+    let _answering = store.answers(CHAT, Some("next"), None, Some("Pay 204.000 again"));
+    let later = looks("orders@roaster-pay.example");
+    assert_eq!(later.findings, says);
+    assert_eq!(later.again.shown(), first_asked);
+    assert_eq!(later.looked_again, None);
+}
+
+#[test]
+fn a_refund_of_the_same_sum_to_somebody_else_is_another_question() {
+    let mut shop = Shop::open();
+    shop.begins(Some("Refund Rani, one bag was stale"));
+    let looks = |shop: &mut Shop, payment: &str| {
+        let request = shop.request("paypal.refund_payment");
+        let refund = json!({"payment_id": payment, "amount": "250.000", "currency": "IDR"});
+        shop.store.look_into(&request, Some(&refund))
+    };
+    let first = looks(&mut shop, "one");
+    assert_eq!(first.findings.len(), 1);
+    shop.store.known.looks_again(CHAT, first.again.ids());
+    assert!(looks(&mut shop, "one").looked_again.is_some());
+    let other = looks(&mut shop, "two");
+    assert_eq!(other.looked_again, None);
+    assert_eq!(other.again.ids().len(), 1);
 }
 
 const WEEK: &str = include_str!("week.jsonl");

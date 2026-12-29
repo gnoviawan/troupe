@@ -135,7 +135,8 @@ struct Chat {
     is_whole: bool,
     stood: Table<Stood>,
     talk: ChatTalk,
-    /// What the member was asked to look at again: `Again::ids`.
+    /// What the member was asked to look at again: `Again::ids`. Until an answer
+    /// begins that is about something else.
     looked_at: HashSet<u64>,
     /// The chat that has all of this now ([`Held::hand_on`]). What a tool gave
     /// at the end of this one may still have to be read.
@@ -294,6 +295,7 @@ impl Known {
             self.catch_up();
             if let Some(chat) = self.held.lock().chats.get_mut(chat) {
                 chat.talk.begins();
+                chat.looked_at.clear();
             }
         }
         if let Some(said) = said {
