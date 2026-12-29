@@ -499,7 +499,6 @@ fn the_rows_of_a_member_who_was_let_go_stay_also_when_it_is_hired_again() {
     let ended = shop.ended("bima", "1", 0, "`Invoice.pdf`");
     let hire = shop.hire("bima");
     let before = shop.path("Invoice.pdf");
-    let from = ended.from.clone();
     shop.look(&ended);
     shop.told.lock().clear();
     shop.store.let_go("bima").unwrap();
@@ -527,29 +526,24 @@ fn the_rows_of_a_member_who_was_let_go_stay_also_when_it_is_hired_again() {
     });
     assert_eq!(shop.names("2"), ["Late.pdf"]);
 
-    // The one who is hired anew has other files, also when they are called so.
+    // The one who is hired anew, under the next id, has other files, also when
+    // they are called so.
     let old = shop.only("1").path;
-    shop.store.upsert_member(test_member("bima"), None).unwrap();
-    let new = shop.hire("bima");
-    assert_ne!(new, hire);
-    shop.write("Invoice.pdf", "%PDF-1.7", 0);
-    let from = CrewNoteFrom {
-        turn_id: Some("3".into()),
-        ..from
-    };
-    shop.look(&Ended {
-        hire: new,
-        from,
-        since: shop.began,
-        now: shop.began + 60_000,
-        answer: "`Invoice.pdf`".into(),
-        tools: Vec::new(),
-        is_alone: true,
-        follows_others: false,
-    });
-    assert_eq!(shop.only("3").path.as_deref(), before.to_str());
-    fs::remove_file(&before).unwrap();
-    shop.watches();
+    let id = MemberId::parse("bima-2").unwrap();
+    shop.store
+        .upsert_member(test_member("bima-2"), None)
+        .unwrap();
+    let new = shop.hire("bima-2");
+    shop.store
+        .set_member_chat(&id, new.1, Some("bima-2"))
+        .unwrap();
+    let its = shop.store.homes().removable_home(&id).unwrap();
+    let its = its.join("Invoice.pdf");
+    write(&its, "%PDF-1.7", shop.began + 1_000);
+    shop.look(&shop.ended("bima-2", "3", 0, "`Invoice.pdf`"));
+    assert_eq!(shop.only("3").path.as_deref(), its.to_str());
+    fs::remove_file(&its).unwrap();
+    shop.store.look_at_made_by(&new);
     shop.store.look_at_made_by(&hire);
     assert_eq!(shop.only("3").state, CrewMadeState::Gone);
     let row = shop.only("1");

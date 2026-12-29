@@ -93,7 +93,7 @@ fn what_is_not_only_hers_stays() {
 #[test]
 fn a_link_is_as_good_as_the_place_it_leads_to() {
     let home = Home::new();
-    let outside = home.has("../books.md", "Rp 1");
+    let outside = home.has("../books.md", "Rp 1").canonicalize().unwrap();
     std::os::unix::fs::symlink(&outside, home.home.join("year.md")).unwrap();
     assert_eq!(home.find("year.md"), Found::StaysHere(outside.clone()));
 
