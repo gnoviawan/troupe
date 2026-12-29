@@ -6,8 +6,9 @@
 //!
 //! A group that is deleted is in no record any more, so whether it was open is
 //! remembered here. One that nobody remembers counts as one that kept to itself.
-//! What a member hears of the work in a group stops when the group is deleted,
-//! open or not; only what it learned there stays.
+//! The digest, look back and the reason why a turn waits (`rooms/engine`) say no
+//! for every deleted group, also an open one: they tell of work, and that goes
+//! with the group, while what a member learned there stays its own.
 //!
 //! The list that says where things were learned can be lost: its file cannot be
 //! read, or a Troupe with another version of it wrote it. Then [`can_be_of`]
