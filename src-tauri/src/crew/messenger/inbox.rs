@@ -423,12 +423,12 @@ impl Round<'_> {
         let mut is_busy = false;
         for key in self.store.awaited()? {
             let to = To::of_key(&key);
-            // A teammate that asks in the middle of a turn waits for these words.
-            let asks = || match &to {
-                To::Member(id) => self.rooms.own_chat_of(id) == Own::WaitsForUser,
-                To::Group { .. } => false,
+            let own = match &to {
+                To::Member(id) => self.rooms.own_chat_of(id),
+                To::Group { .. } => Own::Free,
             };
-            let is_at_it = self.queue().is_working(&key) && !asks();
+            // A teammate that asks in the middle of a turn waits for these words.
+            let is_at_it = self.queue().is_working(&key) && own != Own::WaitsForUser;
             if is_at_it || self.queue().questions.is_answering(&key) {
                 // Its end wakes this.
                 continue;
@@ -445,7 +445,7 @@ impl Round<'_> {
                 continue;
             }
             if let To::Member(id) = &to {
-                match self.rooms.own_chat_of(id) {
+                match own {
                     Own::Free => {}
                     Own::AtWork => {
                         is_busy = true;
