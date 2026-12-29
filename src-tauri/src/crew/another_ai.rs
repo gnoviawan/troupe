@@ -12,6 +12,7 @@
 //! of it word for word ([`said_before`]). Nobody sums anything up: the old AI
 //! may not answer any more, and the new one would take a summary for fact.
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::approvals::asks_less;
@@ -24,7 +25,7 @@ use super::turns::escape_troupe_tags;
 use crate::acp::chat_turn::live_owner;
 use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::claude_limit::ClaudeLimitHandle;
-use crate::acp::config::{AgentId, SessionId};
+use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{talks, Talk};
 use crate::acp::AcpManager;
 use crate::logging::redact_session_id;
@@ -57,10 +58,38 @@ pub struct WentOn {
 
 /// Has the member go on with `picked`, in this chat and in every other one.
 ///
+/// It runs to its end when the caller goes away, as a phone does that is locked
+/// while the new AI starts: broken off halfway, it would leave an agent that
+/// nobody knows, or a turn in the old chat that goes on later.
+///
 /// # Errors
 /// Nothing has changed then. [`OpenMemberChatError::AtWork`] while a turn runs
 /// in the old chat or a request waits there.
 pub async fn go_on_with(
+    acp: &Arc<AcpManager>,
+    store: &Arc<CrewStore>,
+    member_id: &str,
+    picked: &GoOn<'_>,
+    resolve: impl Fn(&str) -> Option<AgentConfig> + Send + Sync + 'static,
+) -> Result<WentOn, OpenMemberChatError> {
+    let (acp, store, member_id) = (Arc::clone(acp), Arc::clone(store), member_id.to_string());
+    let (agent, instead_of) = (picked.agent.to_string(), picked.instead_of.to_string());
+    let may_approve = picked.may_approve;
+    let change = tokio::spawn(async move {
+        let picked = GoOn {
+            agent: &agent,
+            instead_of: &instead_of,
+            may_approve,
+        };
+        change_ai(&acp, &store, &member_id, &picked, &resolve).await
+    });
+    change.await.unwrap_or_else(|error| {
+        log::error!("[crew] going on with another AI broke off: {error}");
+        Err(CrewError::Io("the change did not finish".into()).into())
+    })
+}
+
+async fn change_ai(
     acp: &AcpManager,
     store: &CrewStore,
     member_id: &str,

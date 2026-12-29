@@ -3,8 +3,7 @@
 //! was when that fails, and what the new AI is told.
 
 use super::*;
-use crate::acp::claude_limit::real_loop_tests::Host;
-use crate::acp::config::AgentConfig;
+use crate::acp::claude_limit::real_loop_tests::{eventually, Host};
 use crate::crew::chat::open_member_chat;
 use crate::crew::test_member;
 use crate::crew::turns::{EndedChat, NotAdmitted};
@@ -106,7 +105,7 @@ async fn kill_all(host: &Host) {
 }
 
 /// The configs of two AIs that are the same program here.
-fn two_ais(host: &Host) -> impl Fn(&str) -> Option<AgentConfig> + Send + Sync {
+fn two_ais(host: &Host) -> impl Fn(&str) -> Option<AgentConfig> + Clone + Send + Sync + 'static {
     let first = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
     let second = AgentConfig {
         config_id: Some(OTHER.into()),
@@ -129,7 +128,7 @@ async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let store = CrewStore::open(dir.path());
+    let store = Arc::new(CrewStore::open(dir.path()));
     store.upsert_member(test_member("ana"), None).unwrap();
     let resolve = two_ais(&host);
     let old = open_member_chat(&host.acp, &store, "ana", &resolve);
@@ -140,7 +139,7 @@ async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
     host.persistence.flush_session(&old).await.unwrap();
 
     let by = picked(OTHER, &old);
-    let press = || go_on_with(&host.acp, &store, "ana", &by, &resolve);
+    let press = || go_on_with(&host.acp, &store, "ana", &by, resolve.clone());
     let (first, second) = tokio::join!(press(), press());
     let mut both = [first.unwrap(), second.unwrap()];
     both.sort_by_key(|went| !went.changed);
@@ -173,7 +172,7 @@ async fn nothing_changes_when_the_new_ai_does_not_start_or_the_old_one_is_at_wor
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let store = CrewStore::open(dir.path());
+    let store = Arc::new(CrewStore::open(dir.path()));
     store.upsert_member(test_member("ana"), None).unwrap();
     let resolve = two_ais(&host);
     let old = open_member_chat(&host.acp, &store, "ana", &resolve);
@@ -181,7 +180,7 @@ async fn nothing_changes_when_the_new_ai_does_not_start_or_the_old_one_is_at_wor
     let before = store.state();
     let press = |agent: &'static str| {
         let (acp, store, old, resolve) = (&host.acp, &store, &old, &resolve);
-        async move { go_on_with(acp, store, "ana", &picked(agent, old), resolve).await }
+        async move { go_on_with(acp, store, "ana", &picked(agent, old), resolve.clone()).await }
     };
 
     let failed = press("does-not-start").await.unwrap_err();
@@ -204,7 +203,7 @@ async fn a_turn_that_waits_for_the_limit_does_not_keep_the_member_from_going_on(
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let store = CrewStore::open(dir.path());
+    let store = Arc::new(CrewStore::open(dir.path()));
     store.upsert_member(test_member("ana"), None).unwrap();
     let resolve = two_ais(&host);
     let old = open_member_chat(&host.acp, &store, "ana", &resolve);
@@ -212,7 +211,7 @@ async fn a_turn_that_waits_for_the_limit_does_not_keep_the_member_from_going_on(
     let chat = SessionId(old.clone());
     let agent = live_owner(&host.acp, &chat).await.unwrap();
     let by = picked(OTHER, &old);
-    let press = || go_on_with(&host.acp, &store, "ana", &by, &resolve);
+    let press = || go_on_with(&host.acp, &store, "ana", &by, resolve.clone());
 
     host.prompt_and_leave(&agent, &chat, "hang");
     host.log_until(&chat, |records| !records.is_empty()).await;
@@ -233,6 +232,32 @@ async fn a_turn_that_waits_for_the_limit_does_not_keep_the_member_from_going_on(
     kill_all(&host).await;
 }
 
+/// The person locks the phone, and the connection closes with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_change_lands_when_whoever_asked_is_gone() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CrewStore::open(dir.path()));
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let resolve = two_ais(&host);
+    let old = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let old = old.await.unwrap();
+
+    let by = picked(OTHER, &old);
+    let asked = go_on_with(&host.acp, &store, "ana", &by, resolve.clone());
+    let gone = tokio::time::timeout(std::time::Duration::from_millis(1), asked).await;
+    assert!(gone.is_err(), "an AI takes longer to start");
+    assert_eq!(ana(&store).chat_id.as_deref(), Some(old.as_str()));
+    eventually("the new chat", || async {
+        (ana(&store).chat_id.as_deref() != Some(old.as_str())).then_some(())
+    })
+    .await;
+    assert_eq!(ana(&store).brain.agent_id, OTHER);
+    kill_all(&host).await;
+}
+
 /// The person is told only of something that ran.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_command_that_still_ran_is_said_to_be_stopped() {
@@ -240,7 +265,7 @@ async fn a_command_that_still_ran_is_said_to_be_stopped() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let store = CrewStore::open(dir.path());
+    let store = Arc::new(CrewStore::open(dir.path()));
     store.upsert_member(test_member("ana"), None).unwrap();
     let resolve = two_ais(&host);
     let old = open_member_chat(&host.acp, &store, "ana", &resolve);
@@ -250,7 +275,7 @@ async fn a_command_that_still_ran_is_said_to_be_stopped() {
     host.prompt(&agent, &chat, "leave-open").await;
 
     let by = picked(OTHER, &old);
-    let went = go_on_with(&host.acp, &store, "ana", &by, &resolve).await;
+    let went = go_on_with(&host.acp, &store, "ana", &by, resolve.clone()).await;
     let went = went.unwrap();
     assert!(went.changed && went.stopped, "{went:?}");
     kill_all(&host).await;
