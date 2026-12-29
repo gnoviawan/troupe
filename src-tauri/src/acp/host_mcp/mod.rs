@@ -32,6 +32,7 @@ pub mod chat_reader;
 pub mod child;
 pub mod comu_tools;
 pub mod crew_tools;
+pub mod crew_until_done;
 pub mod mcp_install;
 pub mod parent;
 pub mod presence;
@@ -240,6 +241,8 @@ pub enum FrameKind {
     ListStartedChats,
     /// `crew_hand_off`: a crew member asks another one to do something.
     Crew,
+    /// `crew_until_done`: a crew member goes on with a job until it is done.
+    CrewUntilDone,
     /// `crew_look_back`: a crew member looks up its own earlier work.
     CrewLookBack,
     /// `crew_skill_read` or `crew_skill_save`: a crew member and its skills.
@@ -467,6 +470,9 @@ pub struct FrameRequest {
     /// What a `Crew` frame hands off, and to whom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_hand_off: Option<crew_tools::HandOffInput>,
+    /// What a `CrewUntilDone` frame says of a job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_until_done: Option<crew_until_done::UntilDoneInput>,
     /// What a `CrewLookBack` frame looks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_look_back: Option<crew_tools::LookBackInput>,

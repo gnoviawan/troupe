@@ -40,7 +40,7 @@ pub(super) fn turn(seq: i64, id: &str, name: &str, fields: &Value) -> Value {
 }
 
 /// What `from`, a (turn id, name), asked of `name`.
-fn asked(seq: i64, id: &str, from: (&str, &str), name: &str, title: &str, fields: &Value) -> Value {
+pub(super) fn asked(seq: i64, id: &str, from: (&str, &str), name: &str, title: &str, fields: &Value) -> Value {
     let hand_off = json!({
         "cause": "handoff", "hop": 1, "fromTurnId": from.0, "fromMemberId": from.1.to_lowercase(), "fromMemberName": from.1,
         "title": title, "ask": title,

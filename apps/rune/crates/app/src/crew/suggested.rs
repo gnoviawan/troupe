@@ -11,10 +11,10 @@ use model::crew_routines::{CrewRoutine, Routines, RunStatus};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::local_time;
 use super::member_view;
+use super::offer_rows::{self, Offered};
 use super::routine_parts::{held, when_words};
 use super::routines::RoutinesUi;
 use super::talk::Look;
@@ -99,9 +99,9 @@ impl Kept {
         kept.chain(new).filter(|row| here(row.latest())).collect()
     }
 
-    /// The least height of a row: what was answered is as high as it was while it waited.
-    fn height(&self, row: &Row, least: f32) -> f32 {
-        self.heights.get(&row.was.id).copied().filter(|_| !row.waits()).unwrap_or(0.0).max(least)
+    /// What was answered is as high as it was while it waited.
+    fn height(&self, row: &Row) -> f32 {
+        self.heights.get(&row.was.id).copied().filter(|_| !row.waits()).unwrap_or(0.0)
     }
 }
 
@@ -121,7 +121,7 @@ impl State {
     }
 
     /// Whether the answers of the member's chat `chat` are on screen, by themselves or in a group.
-    fn answers_on_screen(&self, chat: &str) -> bool {
+    pub(super) fn answers_on_screen(&self, chat: &str) -> bool {
         let of_group = |id: &String| {
             let room = self.crew_ui.rooms.group(id);
             room.is_some_and(|room| room.room.turns().any(|turn| turn.chat_id.as_deref() == Some(chat)))
@@ -197,24 +197,15 @@ fn became(s: &State, row: &Row) -> String {
 
 /// The button of a row: to answer while it waits, then to see the routine. None on a device that may
 /// only look, and in a chat's own window, which has no dialogs of the crew.
-fn button(s: &State, t: &'static Tokens, row: &Row, phone: bool) -> Option<El> {
+fn button(s: &State, look: Look, row: &Row) -> Option<El> {
     let routine = row.now?;
     if matches!(s.route, Route::ThreadWindow(_)) || row.waits() && s.routines_locked() {
         return None;
     }
-    let (id, name) = (routine.id.clone(), &routine.name);
-    let (words, slug, variant) =
-        if row.waits() { ("Check it", "check", ButtonVariant::Secondary) } else { ("Open", "open", ButtonVariant::Ghost) };
-    let out = Button::new(words)
-        .variant(variant)
-        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-        .build(t)
-        .label(format!("{words}: {name}"))
-        .shrink_by(0.0)
-        .key(format!("crew-suggested-{slug}-{id}"))
-        .on_press(move |s: &mut State| s.open_routine(&id));
-    // A finger on a desktop window needs the same room as on a phone.
-    Some(if phone || ui::pointer::coarse() { out.min_h(44.0) } else { out })
+    let id = routine.id.clone();
+    let slug = if row.waits() { "check" } else { "open" };
+    let out = offer_rows::button(look, row.waits(), &routine.name, format!("crew-suggested-{slug}-{id}"));
+    Some(out.on_press(move |s: &mut State| s.open_routine(&id)))
 }
 
 fn glyph(t: &'static Tokens, routine: &CrewRoutine, side: f32) -> El {
@@ -235,52 +226,28 @@ pub(super) fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl 
     if !rows.iter().any(|row| row.waits() || kept.has(&row.was.id)) {
         return Some(col().key(key).w_full().children(rows.iter().map(|row| line(s, look, row)).collect::<Vec<_>>()));
     }
-    let c = &look.t.colors;
-    let mut out = col()
-        .key(key)
-        .role("list")
-        .label("Suggested routines")
-        .w_full()
-        .radius(10.0)
-        .fill(c.card)
-        .border(1.0, c.border);
-    for (n, row) in rows.iter().enumerate() {
-        let one = card_row(s, look, kept, row);
-        out = out.child(if n == 0 { one } else { one.border_sides([1.0, 0.0, 0.0, 0.0], c.border) });
-    }
-    Some(out)
+    let rows = rows.iter().map(|row| card_row(s, look, kept, row)).collect();
+    Some(offer_rows::card(look, key, "Suggested routines", rows))
 }
 
-fn card_row(s: &State, look: Look, kept: &Kept, row_of: &Row) -> El {
-    let c = &look.t.colors;
-    let waits = row_of.waits();
-    let routine = row_of.now.unwrap_or(row_of.was);
+fn card_row(s: &State, look: Look, kept: &Kept, row: &Row) -> El {
+    let waits = row.waits();
+    let routine = row.now.unwrap_or(row.was);
     let id = routine.id.clone();
-    let said = match row_of.now {
+    let said = match row.now {
         Some(routine) if waits => when_words(routine),
         Some(routine) => capital(&standing(s, routine)),
         None => s.crew_ui.routines.suggested.gone(&id),
     };
-    let name = text(routine.name.clone())
-        .font(look.body(400.0))
-        .color(if waits { c.foreground } else { c.muted_foreground })
-        .wrap_anywhere();
-    let mut said = text(said).key("said").font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere();
-    if !waits {
-        said = said.color(c.secondary_foreground).role("status");
-    }
-    let out = row()
-        .key(format!("crew-suggested-row-{id}"))
-        .role("listitem")
-        .w_full()
-        .min_h(kept.height(row_of, if look.phone { 60.0 } else { 52.0 }))
-        .px(12.0)
-        .py(8.0)
-        .gap(10.0)
-        .items_center()
-        .child(row().shrink_by(0.0).child(glyph(look.t, routine, 16.0)))
-        .child(col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(name).child(said))
-        .children(button(s, look.t, row_of, look.phone));
+    let offered = Offered {
+        key: format!("crew-suggested-row-{id}"),
+        title: routine.name.clone(),
+        said: vec![said],
+        waits,
+        height: kept.height(row),
+        press: button(s, look, row),
+    };
+    let out = offer_rows::in_card(look, glyph(look.t, routine, 16.0), offered);
     if !waits {
         return out;
     }
@@ -340,47 +307,23 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
     Some(out.w_full().gap(8.0).children(rows))
 }
 
-/// The look of a row of `today_offers`.
-fn today_row(s: &State, look: Look, row_of: &Row, m: &CrewMemberView) -> El {
-    let (c, phone) = (&look.t.colors, look.phone);
-    let waits = row_of.waits();
-    let id = row_of.was.id.clone();
-    let ask = format!("{} suggests a routine", m.name);
-    let title = text(ask.clone())
-        .font(look.body(400.0))
-        .color(if waits { c.foreground } else { c.muted_foreground })
-        .wrap_anywhere();
-    let said = match row_of.now {
+fn today_row(s: &State, look: Look, row: &Row, m: &CrewMemberView) -> El {
+    let waits = row.waits();
+    let id = row.was.id.clone();
+    let said = match row.now {
         Some(routine) if waits => format!("{} · {}", routine.name, when_words(routine)),
-        _ => became(s, row_of),
+        _ => became(s, row),
     };
-    let mut said = text(said).key("said").font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().pt(2.0);
-    if !waits {
-        said = said.color(c.secondary_foreground).role("status");
-    }
-    let words = col().key("words").grow(1.0).min_w(0.0).child(title).child(said);
-    let face = member_view::avatar(s, m, if phone { 28.0 } else { 24.0 }, ui::crew_face::Motion::Still);
-    let press = button(s, look.t, row_of, phone);
-    // Once it is answered its words are longer and its button is small. Beside each other they
-    // need no more height than while it waited.
-    let stacked = phone && waits;
-    let out = if stacked { col().gap(12.0) } else { row().gap(12.0).items_center() };
-    let out = if phone { out.px(12.0).py(12.0) } else { out.pl(12.0).pr(10.0).py(10.0) };
-    let out = out
-        .key(format!("crew-suggestion-{id}"))
-        .role("group")
-        .label(ask)
-        .w_full()
-        .min_h(s.crew_ui.routines.suggested.today.height(row_of, 52.0))
-        .radius(10.0)
-        .fill(c.card)
-        .border(0.5, c.border);
-    let out = if stacked {
-        let head = row().w_full().gap(12.0).items_start().child(face).child(words);
-        out.child(head).children(press.map(|press| row().w_full().child(press.grow(1.0))))
-    } else {
-        out.child(face).child(words).children(press)
+    let offered = Offered {
+        key: format!("crew-suggestion-{id}"),
+        title: format!("{} suggests a routine", m.name),
+        said: vec![said],
+        waits,
+        height: s.crew_ui.routines.suggested.today.height(row),
+        press: button(s, look, row),
     };
+    let face = member_view::avatar(s, m, if look.phone { 28.0 } else { 24.0 }, ui::crew_face::Motion::Still);
+    let out = offer_rows::on_today(look, face, offered);
     if !waits {
         return out;
     }

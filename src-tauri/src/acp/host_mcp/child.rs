@@ -154,7 +154,7 @@ impl TermulPlanServer {
             + Self::worker_chats_tool_router()
             + Self::mcp_install_tool_router()
             + Self::subagent_tool_router()
-            + Self::crew_tool_router();
+            + Self::crew_tools();
         if config.cards {
             tool_router += Self::cards_tool_router();
         }

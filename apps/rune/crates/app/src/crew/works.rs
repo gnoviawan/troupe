@@ -49,6 +49,7 @@ pub(crate) struct WorksUi {
     picked: BTreeMap<String, u32>,
     /// The offer whose menu is open.
     menu: Option<String>,
+    pub(super) row: super::works_group::RowUi,
 }
 
 impl WorksUi {
@@ -66,11 +67,6 @@ impl WorksUi {
     /// How many rounds the offer `id` allows.
     pub(super) fn picked(&self, id: &str) -> u32 {
         self.picked.get(id).copied().unwrap_or(ROUNDS)
-    }
-
-    /// Whether a job that is not over stands under this answer.
-    pub(super) fn stands_open(&self, chat: &str, turn: &str) -> bool {
-        self.list.under(chat, turn).any(|work| !works::is_over(work))
     }
 
     /// Why the last press did nothing, as long as that is still so, and whether another one would do
@@ -129,10 +125,16 @@ impl State {
         picked.retain(|id, _| list.get(id).is_some());
     }
 
+    /// The jobs whose card stands under an answer in `chat`, on a page of `group` or on none of any
+    /// group. A job of a group is told of nowhere else.
+    pub(super) fn works_here<'a>(&'a self, chat: &'a str, turn: &'a str, group: Option<&'a str>) -> impl Iterator<Item = &'a CrewWork> {
+        self.crew_ui.works.list.under(chat, turn).filter(move |work| work.group_id.as_deref() == group)
+    }
+
     /// Whether a turn of a group has the card of a job under it: then it has a place of its own there.
     pub(super) fn turn_has_work(&self, turn: &Turn) -> bool {
         let chat = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref());
-        chat.is_some_and(|(chat, own)| self.crew_ui.works.list.under(chat, own).next().is_some())
+        chat.is_some_and(|(chat, own)| self.works_here(chat, own, turn.group_id.as_deref()).next().is_some())
     }
 
     /// The host has no jobs to tell of, or it refused for now.

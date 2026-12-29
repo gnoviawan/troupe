@@ -206,6 +206,17 @@ pub use knows_scenes::{
 };
 #[cfg(test)]
 pub(crate) use knows_scenes::knew;
+mod learned;
+mod learned_scenes;
+pub use learned_scenes::{
+    answered_scene as group_skill_answered_scene, changed_scene as chat_learned_changed_scene, code_scene as code_chat_learned_scene, group_scene as group_learned_scene,
+    followed_scene as chat_followed_scene, kept_scene as chat_skill_kept_scene, learned_scene as chat_learned_scene,
+    learning_scene as chat_learning_scene, offer_light_scene as chat_skill_offer_light_scene,
+    offer_scene as chat_skill_offer_scene, open_scene as chat_learned_open_scene, teach_scene as chat_teach_scene, today_scene as today_skill_offer_scene,
+    undone_scene as chat_learned_undone_scene,
+};
+#[cfg(test)]
+pub(crate) use learned_scenes::{change as skill_change, followed as skill_followed, known as skills_known, new_offer as new_skill_offer};
 pub(crate) mod live_words;
 mod local_time;
 pub(crate) mod look_dialog;
@@ -221,6 +232,7 @@ pub use offer_scenes::{
     own_rules_scene,
 };
 pub(crate) mod offers;
+mod offer_rows;
 mod own_rules;
 mod page;
 pub(crate) mod page_swap;
@@ -228,6 +240,7 @@ pub(crate) mod palette_rows;
 mod phone_lists;
 pub(crate) mod pause;
 mod paused_strip;
+mod pausing;
 mod places;
 mod question;
 mod rail;
@@ -302,6 +315,8 @@ mod settings_rail;
 mod skills;
 mod skill_calls;
 mod skill_form;
+mod skill_offer;
+pub(crate) mod skill_press;
 mod skill_scenes;
 pub use skill_scenes::{
     code_scene as code_about_skills_scene,
@@ -316,18 +331,22 @@ pub use skill_scenes::{
     view_only_scene as about_skills_view_only_scene,
     sheet_scene as skill_sheet_scene,
     sheet_change_scene as skill_sheet_change_scene,
+    sheet_change_private_scene as skill_sheet_change_private_scene,
     sheet_conflict_scene as skill_sheet_conflict_scene,
     sheet_failed_scene as skill_sheet_failed_scene,
     sheet_file_scene as skill_sheet_file_scene,
     sheet_light_scene as skill_sheet_light_scene,
     sheet_new_scene as skill_sheet_new_scene,
     sheet_offer_scene as skill_sheet_offer_scene,
+    sheet_offer_full_scene as skill_sheet_offer_full_scene,
     sheet_versions_scene as skill_sheet_versions_scene,
     sheet_view_only_scene as skill_sheet_view_only_scene,
 };
 #[cfg(test)]
-pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
+pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, heard_invoices as skill_heard, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
 mod skill_sheet;
+mod skill_words;
+mod skill_steps;
 mod shell;
 mod suggested;
 mod suggested_scenes;
@@ -363,6 +382,13 @@ pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work
 mod work_view;
 mod works;
 mod works_card;
+mod works_group;
+pub(crate) use works_group::watched as watched_talk;
+mod works_group_scenes;
+pub use works_group_scenes::{
+    code_until_away_scene, group_until_away_code_scene, group_until_away_light_scene, group_until_away_scene, group_until_detailed_scene,
+    group_until_hand_offs_scene, until_away_scene, until_hand_offs_scene,
+};
 mod works_halt_scenes;
 pub use works_halt_scenes::{
     code_until_rounds_scene, group_until_rounds_scene, until_ai_limit_scene, until_asks_scene, until_cannot_scene, until_failed_scene,

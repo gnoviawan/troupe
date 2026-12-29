@@ -269,6 +269,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
         speaker: crate::crew::member_speaker(s, session),
         noted: crate::crew::member_noted(s, session),
+        taught: crate::crew::skill_press::in_code(s, session),
         // Of somebody an older host kept no name of there is nobody to name.
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
         folds: None,
@@ -351,6 +352,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The desktop start block holds the composer itself.
     let chat = if start && !phone { chat } else { chat.child(crate::chat_docks::bottom(s, t, session_id, place)) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
+    let frame = if s.crew_chat_member(session_id).is_some() { crate::crew::watched_talk(frame, session_id.clone()) } else { frame };
     let title = tab_title(s, tab).unwrap_or_default();
     Some(match (!member_chat && !simple).then(|| crate::subagent_panel_view::subagent_panel(s, t, session_id, phone, &title)).flatten() {
         Some(panel) if phone => frame.child(panel.w_full()),

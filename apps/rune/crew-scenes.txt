@@ -11,6 +11,7 @@ code-crew-approval
 code-crew-approval-own-answers
 code-crew-chat-group
 code-crew-chat-knows
+code-crew-chat-learned
 code-crew-chat-remembered
 code-crew-chat-routine
 code-crew-collapsed
@@ -19,6 +20,7 @@ code-crew-first-chat
 code-crew-folded
 code-crew-group
 code-crew-group-settings
+code-crew-group-until-away
 code-crew-groups
 code-crew-hire-profile
 code-crew-home
@@ -33,12 +35,13 @@ code-crew-routine
 code-crew-settings
 code-crew-unasked
 code-crew-until
+code-crew-until-away
 code-crew-until-rounds
 code-crew-work
 code-crew-working
 crew-about
-crew-about-abilities
-crew-about-abilities-empty
+crew-about-abilities 1440x1100 390x1900
+crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain
 crew-about-brain-none
 crew-about-brain-other-ai
@@ -50,7 +53,7 @@ crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-from
-crew-about-memory-kept
+crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
@@ -117,6 +120,7 @@ crew-apps-who
 crew-apps-who-free
 crew-apps-who-nobody
 crew-chat-failed
+crew-chat-followed
 crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
@@ -125,6 +129,11 @@ crew-chat-knows
 crew-chat-knows-detailed
 crew-chat-knows-many
 crew-chat-knows-text
+crew-chat-learned
+crew-chat-learned-changed
+crew-chat-learned-open
+crew-chat-learned-undone
+crew-chat-learning
 crew-chat-opening
 crew-chat-paused
 crew-chat-pictures
@@ -134,6 +143,10 @@ crew-chat-routine
 crew-chat-routine-closed
 crew-chat-routine-offer
 crew-chat-routine-on
+crew-chat-skill-kept
+crew-chat-skill-offer
+crew-chat-skill-offer-light
+crew-chat-teach
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -179,6 +192,7 @@ crew-group-files-missing
 crew-group-files-sending
 crew-group-kept
 crew-group-lead-removed
+crew-group-learned
 crew-group-left
 crew-group-limit
 crew-group-long-words
@@ -209,6 +223,7 @@ crew-group-remembered
 crew-group-remembered-kept
 crew-group-routine
 crew-group-send-failed
+crew-group-skill-answered
 crew-group-stray
 crew-group-take-back
 crew-group-throw-away
@@ -216,6 +231,10 @@ crew-group-unread
 crew-group-unread-long
 crew-group-unsupported
 crew-group-until
+crew-group-until-away
+crew-group-until-away-light
+crew-group-until-detailed
+crew-group-until-hand-offs
 crew-group-until-rounds
 crew-group-waiting
 crew-group-waiting-answer
@@ -329,12 +348,14 @@ crew-settings-list 390x844 320x640
 crew-shell
 crew-skill-sheet 1440x900 390x844 320x640
 crew-skill-sheet-change
+crew-skill-sheet-change-private 1440x900 390x844 320x640
 crew-skill-sheet-conflict 1440x900 390x844 320x640
-crew-skill-sheet-failed
+crew-skill-sheet-failed 1440x900 390x844 320x640
 crew-skill-sheet-file
 crew-skill-sheet-light
 crew-skill-sheet-new 1440x900 390x844 320x640
-crew-skill-sheet-offer
+crew-skill-sheet-offer 1440x900 390x844 320x640
+crew-skill-sheet-offer-full
 crew-skill-sheet-versions
 crew-skill-sheet-view-only
 crew-stopped
@@ -361,11 +382,13 @@ crew-today-routines-all
 crew-today-routines-failed
 crew-today-routines-loading
 crew-today-runs-failed
+crew-today-skill-offer
 crew-today-until
 crew-today-until-light
 crew-today-until-needs
 crew-today-waiting
 crew-unavailable
+crew-until-away
 crew-until-ai-limit
 crew-until-asks
 crew-until-between
@@ -373,6 +396,7 @@ crew-until-cannot
 crew-until-done
 crew-until-done-unchecked
 crew-until-failed
+crew-until-hand-offs
 crew-until-last-look
 crew-until-left
 crew-until-limit

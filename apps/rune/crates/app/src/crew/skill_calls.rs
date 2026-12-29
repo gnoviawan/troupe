@@ -1,4 +1,4 @@
-//! What a person does with a teammate's skills in About → Abilities: the switches, the sheet of one
+//! What a person does with a teammate's skills: the switches in About → Abilities, the sheet of one
 //! skill (`skill_form`), a suggestion's yes or no, and delete with its Undo. The host owns every
 //! skill, so nothing here shows as done before it answers. What is written in one is never logged,
 //! and neither is the host's own sentence, which can quote it.
@@ -19,7 +19,7 @@ use super::about_state::AboutTab;
 use super::initiative_settings::Request;
 use super::keep_draft::{CHANGES, Form, NEW, closed};
 use super::members::Call;
-use super::skill_form::{Doing, Fault, Of, Read, SkillSheet};
+use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet};
 use crate::State;
 use crate::sync::{CLOSED, Pending};
 
@@ -41,6 +41,8 @@ pub(crate) enum SkillCall {
     Set(Which),
     Delete(Which, String),
     Undo(Gone),
+    /// The change with this id is taken back under its answer, or put in place again.
+    TurnRound(String),
 }
 
 /// A teammate, and one of their skills. Without one, their learning.
@@ -140,15 +142,19 @@ fn read<T: DeserializeOwned>(result: Result<Option<Value>, WsError>) -> Result<T
     serde_json::from_value(value).map_err(|_| WsError { code: "unreadable".into(), message: String::new(), details: None })
 }
 
-fn refused(error: &WsError) -> Option<CrewSkillRefused> {
+pub(super) fn refused(error: &WsError) -> Option<CrewSkillRefused> {
     serde_json::from_value(error.details.clone()?).ok()
 }
 
 impl State {
-    /// The sheet that is on screen: the newest one of the teammate whose Abilities are.
+    /// The sheet that is on screen: the newest one of those whose page or answer is.
     pub(super) fn shown_skill_sheet(&self) -> Option<&SkillSheet> {
-        let member = self.about_member_id().filter(|_| self.crew_ui.about_tab == AboutTab::Abilities)?;
-        self.crew_ui.skill_work.sheets.iter().rev().find(|sheet| sheet.member == member)
+        let member = self.about_member_id().filter(|_| self.crew_ui.about_tab == AboutTab::Abilities);
+        self.crew_ui.skill_work.sheets.iter().rev().find(|sheet| match &sheet.over {
+            Over::Abilities => member.as_ref() == Some(&sheet.member),
+            Over::Chat(chat) => self.answers_on_screen(chat),
+            Over::Today => self.on_today(),
+        })
     }
 
     /// Who a skill is a copy from, by name.
@@ -157,32 +163,41 @@ impl State {
         giver.map_or_else(|| "a teammate who left".to_owned(), |giver| giver.name.clone())
     }
 
-    fn put_skill_sheet(&mut self, make: impl FnOnce(u64) -> SkillSheet) {
+    fn put_skill_sheet(&mut self, over: Over, make: impl FnOnce(u64) -> SkillSheet) {
         let work = &mut self.crew_ui.skill_work;
         work.next += 1;
         let sheet = make(work.next);
         // One that is under another comes up with what is typed in it.
         let under = work.sheets.iter().position(|old| old.member == sheet.member && old.of == sheet.of);
-        let sheet = under.map_or(sheet, |at| work.sheets.remove(at));
+        let mut sheet = under.map_or(sheet, |at| work.sheets.remove(at));
+        sheet.over = over;
         work.sheets.push(sheet);
         self.skill_sheets_tick();
     }
 
     pub(crate) fn open_skill(&mut self, member: &str, skill: &str) {
-        self.put_skill_sheet(|id| SkillSheet::new(id, member, Of::Skill(skill.to_owned())));
+        self.open_skill_over(Over::Abilities, member, skill);
+    }
+
+    pub(super) fn open_skill_over(&mut self, over: Over, member: &str, skill: &str) {
+        self.put_skill_sheet(over, |id| SkillSheet::new(id, member, Of::Skill(skill.to_owned())));
     }
 
     /// "Teach Bima a skill".
     pub(crate) fn teach_skill(&mut self, member: &str) {
         if !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
-            self.put_skill_sheet(|id| SkillSheet::new(id, member, Of::New));
+            self.put_skill_sheet(Over::Abilities, |id| SkillSheet::new(id, member, Of::New));
         }
     }
 
     /// What a teammate suggests, to be kept or not.
     pub(crate) fn open_skill_offer(&mut self, member: &str, offer: &str) {
+        self.open_skill_offer_over(Over::Abilities, member, offer);
+    }
+
+    pub(super) fn open_skill_offer_over(&mut self, over: Over, member: &str, offer: &str) {
         let Some(offer) = self.crew_ui.skills.list.offer(member, offer).cloned() else { return };
-        self.put_skill_sheet(|id| SkillSheet::offered(id, member, &offer));
+        self.put_skill_sheet(over, |id| SkillSheet::offered(id, member, &offer));
     }
 
     pub(crate) fn close_skill_sheet(&mut self) {
@@ -253,7 +268,7 @@ impl State {
         self.skill_sheets_tick();
     }
 
-    fn send_skill(&mut self, kind: &'static str, payload: Value, command: String, call: SkillCall) {
+    pub(super) fn send_skill(&mut self, kind: &'static str, payload: Value, command: String, call: SkillCall) {
         log::info!("[crew.skills] {kind}");
         self.raw_call_with_command_id(kind, payload, command, |_| Pending::Crew(Call::Skill(call)));
     }
@@ -264,8 +279,7 @@ impl State {
             return;
         }
         let (member, skill) = of;
-        let full = self.crew_ui.skills.list.list(member).iter().filter(|skill| skill.on).count() >= MAX_ON;
-        if on && skill.is_some() && full {
+        if on && skill.is_some() && super::skill_words::follows_enough(self, member) {
             let words = self.skill_refusal(member, CrewSkillRefusal::TooManyOn);
             self.crew_ui.skill_work.faults.insert(of.clone(), words);
             return;
@@ -404,6 +418,7 @@ impl State {
                 Ok(change) => self.crew_ui.skills.list.put_change(change),
                 Err(error) => self.skill_stays_gone(gone, &error),
             },
+            SkillCall::TurnRound(id) => self.skill_turned_round(id, read(result)),
         }
     }
 
@@ -531,10 +546,14 @@ impl State {
 
     fn skill_stays_gone(&mut self, gone: Gone, error: &WsError) {
         let member = self.crew_ui.skills.list.change(&gone.change).map(|change| change.member_id.clone()).unwrap_or_default();
-        let why = self.skill_fault(&member, "", error).words;
+        let gone_for_good = error.code == "not_found";
+        let mut why = self.skill_fault(&member, "", error).words;
+        if gone_for_good {
+            why.push_str(" A deleted skill is kept for a day.");
+        }
         self.toast_error(&format!("Could not bring \u{201c}{}\u{201d} back", gone.name), &why);
         // A change that is gone cannot be turned round, now or later.
-        if error.code != "not_found" {
+        if !gone_for_good {
             let command = if error.code == CLOSED { gone.command.clone() } else { crate::ids::uuid() };
             self.offer_skill_undo(Gone { command, ..gone });
         }
@@ -549,7 +568,7 @@ impl State {
 
     /// Why the host did not do something, in words. `what` did not happen, for a reason that is not in
     /// what was written.
-    fn skill_fault(&self, member: &str, what: &str, error: &WsError) -> Fault {
+    pub(super) fn skill_fault(&self, member: &str, what: &str, error: &WsError) -> Fault {
         if let Some(refused) = refused(error) {
             let open = refused.skill_id.filter(|_| refused.reason == CrewSkillRefusal::NameTaken);
             return Fault { words: self.skill_refusal(member, refused.reason), open };

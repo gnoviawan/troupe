@@ -75,6 +75,18 @@ impl Said {
         &self.0
     }
 
+    /// Whether `text` is all of one of the messages, however short.
+    #[must_use]
+    pub fn is_message(&self, text: &str) -> bool {
+        let bare = |text: &str| {
+            let text = plain(text);
+            text.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_string()
+        };
+        let text = bare(text);
+        !text.is_empty() && self.0.iter().any(|message| bare(message) == text)
+    }
+
     fn says(&self, words: &str, fewest: usize) -> bool {
         let words = plain(words);
         let words = words.trim_matches(|c: char| !c.is_alphanumeric());

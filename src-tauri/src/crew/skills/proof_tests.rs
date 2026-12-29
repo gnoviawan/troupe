@@ -42,6 +42,13 @@ fn a_word_or_two_letters_prove_nothing() {
 }
 
 #[test]
+fn a_message_of_one_word_is_known_as_the_whole_message() {
+    assert!(Said::of("Stop!").is_message("stop"));
+    assert!(!Said::of("Never stop").is_message("stop"));
+    assert!(!Said::of("...").is_message(""));
+}
+
+#[test]
 fn a_script_without_spaces_is_no_reason_to_be_refused() {
     let said = Said::of("合計は一番上に書いてください");
     assert!(said.proves("一番上に書いて"));

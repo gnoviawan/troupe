@@ -17,6 +17,9 @@ fn a_call_that_runs_reads_as_a_colleague_would_say_it() {
         (json!({"title": "git push --force", "kind": "execute"}), "running a command"),
         (json!({"title": "Something new", "kind": "of a newer host"}), "working"),
         (json!({"title": "mcp__troupe__crew_look_back", "kind": "other"}), "looking through earlier work"),
+        (json!({"title": "mcp__troupe__crew_skill_save", "kind": "other"}), "writing down how to do it"),
+        // An AI can call the same thing a file.
+        (json!({"title": "mcp__troupe__crew_skill_read", "kind": "read"}), "looking up how to do it"),
         (json!({}), "working"),
     ] {
         assert_eq!(call_words(&tool(call.clone())), words, "{call}");
@@ -28,6 +31,8 @@ fn a_step_never_shows_the_name_a_machine_gave_it() {
     for (call, words) in [
         (json!({"title": "mcp__gmail__search_messages", "status": "completed"}), "Gmail · Search messages"),
         (json!({"title": "Label 3 emails as Customers", "status": "completed"}), "Label 3 emails as Customers"),
+        (json!({"title": "mcp__troupe__crew_skill_read", "status": "completed"}), "Looked up how to do it"),
+        (json!({"title": "mcp__troupe__crew_skill_save", "status": "completed"}), "Wrote down how to do it"),
         (json!({"status": "completed"}), "Used a tool"),
     ] {
         assert_eq!(step_title(&tool(call.clone())), words, "{call}");

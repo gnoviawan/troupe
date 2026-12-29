@@ -135,14 +135,43 @@ const REPEATS: &str = "For work that repeats, propose a routine of your own with
                        user will likely want again at set times, ask once, in your own words, \
                        whether you should do it regularly.";
 
+/// Told only when a screen can show the button, else a member would neither
+/// offer nor ask.
+const UNTIL_DONE: &str = "When you end a reply and parts of the job are still missing, say which \
+                          ones, and call crew_until_done: the user then gets a button to let you \
+                          go on until it is done. Do not also ask in words. If the user already \
+                          asked you to go on until it is done, pass their exact words in \
+                          user_said. Do not call it for a finished job or a question.";
+
+/// Whether the members are told of [`UNTIL_DONE`].
+fn offers_to_go_on() -> bool {
+    crate::acp::host_mcp::crew_until_done::IS_ON
+        && super::rooms::installed().is_some_and(|rooms| {
+            let shown = rooms.store().were_works_shown();
+            shown.unwrap_or_else(|error| {
+                log::warn!("[crew] whether a screen shows jobs is not known: {error}");
+                false
+            })
+        })
+}
+
 /// The hidden block that carries `role` on a turn of `member`'s chat.
 #[must_use]
 pub fn role_envelope(member: &MemberId, role: &str) -> String {
+    role_block(member, role, offers_to_go_on())
+}
+
+fn role_block(member: &MemberId, role: &str, offers_to_go_on: bool) -> String {
     let safe = escape_troupe_tags(role);
+    let until_done = if offers_to_go_on {
+        format!("\n{UNTIL_DONE}")
+    } else {
+        String::new()
+    };
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it from now on, until you are given a newer \
-         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{REPEATS}\n{safe}\n</troupe-role>"
+         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{REPEATS}{until_done}\n{safe}\n</troupe-role>"
     )
 }
 
