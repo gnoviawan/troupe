@@ -48,17 +48,17 @@ pub struct Host {
     follows_route: bool,
 }
 
-/// Wakes the page on `visibilitychange`, so the link hears a hide while the
-/// canvas draws nothing; removed when the link goes.
-struct VisibilityListener {
+/// Runs a function on `visibilitychange`, also while the canvas draws nothing: `/ws` wakes the
+/// page with it to hear a hide, a terminal link notes the time. Removed when the link goes.
+pub(crate) struct VisibilityListener {
     document: web_sys::Document,
     on_change: Closure<dyn FnMut()>,
 }
 
 impl VisibilityListener {
-    fn install(wake: Waker) -> Option<Self> {
+    pub(crate) fn install(mut changed: impl FnMut() + 'static) -> Option<Self> {
         let document = web_sys::window()?.document()?;
-        let on_change = Closure::<dyn FnMut()>::new(move || wake());
+        let on_change = Closure::<dyn FnMut()>::new(move || changed());
         document
             .add_event_listener_with_callback("visibilitychange", on_change.as_ref().unchecked_ref())
             .ok()?;
@@ -167,7 +167,10 @@ impl Host {
     ) -> Host {
         log::info!("[app] connecting to {}", config.base_url);
         let notify = wake.clone();
-        let visibility = VisibilityListener::install(wake.clone());
+        let visibility = VisibilityListener::install({
+            let wake = wake.clone();
+            move || wake()
+        });
         let page_origin = crate::first_run_direct::page_origin();
         let follows_route =
             crate::host_route::follows_race(&config, race.is_some(), page_origin.as_deref());
