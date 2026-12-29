@@ -2141,6 +2141,11 @@ export type UserPromptEvent = {
   origin?: PromptOrigin
   sessionId: string
   turnId?: string
+  /**
+   * Only on what a person wrote in a messenger on their phone, by its id:
+   * "telegram". A client shows one that it does not know as any other.
+   */
+  via?: string
 }
 
 /**

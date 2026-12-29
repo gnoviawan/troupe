@@ -12,12 +12,14 @@ use troupe_protocol::ws::PromptOrigin;
 
 use super::asking::CannotAsk;
 use super::chat::{open_place_chat, replace_place_chat, AgentResolver, OpenMemberChatError};
+use super::from_phone::FromPhone;
 use super::model::{CrewError, CrewState, MemberId};
 use super::open_agents::{NoRoom, Room};
 use super::place::Place;
 use super::store::{now_ms, CrewStore};
 use crate::acp::chat_turn::{is_busy, owner_for_send, RecoverError};
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
+use crate::acp::manager::PromptAcceptHook;
 use crate::acp::AcpManager;
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
@@ -93,7 +95,14 @@ pub(super) struct Turn {
     /// Asked before the chat gets ready for the turn and again after that.
     /// `None` for a turn nothing takes back.
     pub(super) still_wanted: Option<StillWanted>,
+    /// Set when the user wrote it in a messenger on their phone.
+    pub(super) from_phone: Option<FromPhone>,
+    /// Runs once the agent took the turn, before it is shown anywhere.
+    pub(super) on_taken: Option<OnTaken>,
 }
+
+/// See [`Turn::on_taken`].
+pub(super) type OnTaken = Arc<dyn Fn() + Send + Sync>;
 
 /// A turn the member's agent accepted.
 pub(super) struct Started {
@@ -270,8 +279,12 @@ pub(super) async fn send(
         let part = HostPart {
             sent_for: turn.sent_for.clone(),
             still_wanted: turn.still_wanted.clone(),
-            on_taken: None,
+            on_taken: turn
+                .on_taken
+                .clone()
+                .map(|taken| Box::new(move || taken()) as PromptAcceptHook),
             said: turn.said.clone(),
+            from_phone: turn.from_phone.clone(),
         };
         let accepting = accept_host_turn(acp, relay, request, part);
         tokio::pin!(accepting);

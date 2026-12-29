@@ -142,6 +142,18 @@ impl RoomStore {
         text.optional()
     }
 
+    /// The messenger that the message `id` was written in. `None` for one written
+    /// in Troupe, and for what is no message.
+    pub fn via(&self, id: &str) -> Result<Option<String>> {
+        let db = self.db.lock();
+        let via = db.query_row(
+            "SELECT via FROM entry WHERE id = ?1 AND kind = 'message'",
+            params![id],
+            |row| row.get(0),
+        );
+        Ok(via.optional()?.flatten())
+    }
+
     /// The newest `most` texts of [`Self::typed_text`], each with its group and
     /// when it was sent.
     pub fn typed_texts(&self, most: usize) -> Result<Vec<(String, String, i64)>> {

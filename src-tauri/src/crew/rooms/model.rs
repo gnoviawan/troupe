@@ -267,6 +267,9 @@ pub struct Message {
     /// that does not know them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_files: bool,
+    /// The messenger the person wrote it in, by its id: "telegram".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// The AI that a turn ran on.

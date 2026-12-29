@@ -46,6 +46,7 @@ pub mod requests;
 pub mod chat;
 pub mod draft;
 mod failed_opens;
+pub(crate) mod from_phone;
 mod given;
 mod gone;
 mod harmless;

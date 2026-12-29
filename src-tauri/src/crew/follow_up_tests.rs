@@ -421,6 +421,8 @@ async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
         said: None,
         max_wait,
         still_wanted: None,
+        from_phone: None,
+        on_taken: None,
     };
     let once = group_turn(Duration::ZERO);
     let tried = post::start(&acp, &relay, &store, &ana, &|_| None, once, &cancel).await;

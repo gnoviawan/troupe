@@ -859,6 +859,7 @@ pub(super) async fn drive_connection(
                 guard_context.began_alone = member_id.is_some()
                     && (is_own_idea || beside.iter().any(|turn| crate::crew::rooms::may_be_alone(turn, for_a_teammate))
                         || turn_id.as_deref().map_or_else(crate::crew::rooms::cannot_tell_work, crate::crew::rooms::began_alone));
+                guard_context.on_phone = turn_id.iter().chain(&beside).any(|turn| crate::crew::rooms::began_on_phone(turn));
                 guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
                 let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
                 let raw_title = title.unwrap_or_default();

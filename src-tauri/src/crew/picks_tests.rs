@@ -444,6 +444,8 @@ async fn send_as_the_queue(
         said: None,
         max_wait: Duration::ZERO,
         still_wanted: None,
+        from_phone: None,
+        on_taken: None,
     };
     let never = CancellationToken::new();
     let started = post::send(acp, relay, &store, &member, opened, turn, &never).await?;

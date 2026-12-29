@@ -35,6 +35,7 @@ fn send(store: &RoomStore, files: &[RoomFile], command: Option<&str>) -> Result<
         files,
         only_files: true,
         command,
+        via: None,
     };
     store.post_message(sent, Vec::<Target>::new(), 10)
 }
@@ -82,6 +83,7 @@ fn the_texts_that_somebody_typed_come_out_the_newest_first() {
             files: &[],
             only_files: false,
             command: None,
+            via: None,
         };
         store.post_message(sent, Vec::<Target>::new(), at).unwrap();
     }

@@ -105,6 +105,10 @@ pub struct GuardContext {
     /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
     /// only for what the host recognises as harmless.
     pub began_alone: bool,
+    /// The user wrote it on their phone
+    /// ([`began_on_phone`](super::rooms::began_on_phone)): no rule for a
+    /// command counts.
+    pub on_phone: bool,
     /// Every file the call names is in the folder of the chat, and none can
     /// allow commands or steer the member (`acp::session::tool_policy`).
     pub in_own_folder: bool,
@@ -484,6 +488,15 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
     Ok(crew.rules.len() - 1)
 }
 
+/// Whether `request` is to run a command on this computer, with the agent's own
+/// tool or one of an app.
+fn runs_commands(request: &ApprovalRequest) -> bool {
+    const WORDS: [&str; 9] = ["bash", "shell", "command", "commands", "cmd", "exec", "terminal", "powershell", "script"];
+    let is_own = request.mcp_server.is_none() && request.kind.as_deref() == Some("execute");
+    let name = request.tool_name.as_deref().unwrap_or_default();
+    is_own || word_parts(name).iter().any(|word| WORDS.contains(&word.as_str()))
+}
+
 /// The answer that lets `request` of `member` through and the rule it is by,
 /// `None` for the member's own setting. Nothing when the user is to be asked.
 pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Option<(String, Option<String>)> {
@@ -496,7 +509,9 @@ pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &
     // `other` says nothing about what the tool does: only a rule made for that
     // exact kind, or AllowAll, covers it.
     let other = request.kind.as_deref() == Some("other");
+    let no_rule = context.on_phone && runs_commands(request);
     let rule = rules.iter()
+        .filter(|_| !no_rule)
         .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
         .map(|r| r.id.clone());
     if rule.is_none() && !allow_all { return None; }

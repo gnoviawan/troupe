@@ -208,6 +208,8 @@ impl RoomsEngine {
             said: self.said(turn),
             max_wait: Duration::ZERO,
             still_wanted: None,
+            from_phone: None,
+            on_taken: None,
         };
         post::send(
             &self.acp,

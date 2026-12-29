@@ -227,6 +227,10 @@ ALTER TABLE entry ADD COLUMN work_id TEXT;
     r#"
 ALTER TABLE entry ADD COLUMN ran_on_json TEXT;
 "#,
+    // `via` is the messenger the person wrote a message in.
+    r#"
+ALTER TABLE entry ADD COLUMN via TEXT;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -288,6 +292,8 @@ pub struct Sent<'a> {
     /// The text only stands for the files.
     pub only_files: bool,
     pub command: Option<&'a str>,
+    /// See [`Message::via`].
+    pub via: Option<&'a str>,
 }
 
 pub struct RoomStore {
@@ -335,6 +341,7 @@ impl RoomStore {
             files: &[],
             only_files: false,
             command,
+            via: None,
         };
         self.post_message(sent, targets, now)
     }
@@ -352,6 +359,7 @@ impl RoomStore {
             text,
             mentions,
             command,
+            via,
             ..
         } = sent;
         let db = self.db.lock();
@@ -365,8 +373,8 @@ impl RoomStore {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
-                 posted_rev)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2)",
+                 posted_rev, via)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -374,7 +382,8 @@ impl RoomStore {
                 text,
                 Value::from(mentions.to_vec()).to_string(),
                 now,
-                command
+                command,
+                via
             ],
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
@@ -837,6 +846,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             mentions: parse(row, "mentions_json")?.unwrap_or_default(),
             files: files::files_in(row)?,
             only_files: row.get("only_files")?,
+            via: row.get("via")?,
         }));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
