@@ -19,7 +19,8 @@ pub(crate) enum Quit {
     /// The dialog asks about this many unsaved files.
     Asking(usize),
     /// Save All was pressed: the files are being written.
-    Saving(usize),
+    /// `quiet` are the files whose own message it holds back.
+    Saving { files: usize, quiet: Vec<String> },
     /// Don't Save was pressed.
     Discarded,
     /// The last saves are out; the app ends when they are answered, or then.
@@ -40,7 +41,7 @@ impl State {
     pub fn quit_requested(&mut self, tx: &mut Tx) -> QuitStep {
         match self.quit {
             Quit::Leaving { .. } => return QuitStep::Leaving,
-            Quit::Asking(_) | Quit::Saving(_) => return QuitStep::Asking,
+            Quit::Asking(_) | Quit::Saving { .. } => return QuitStep::Asking,
             Quit::No | Quit::Discarded => {}
         }
         self.sync_editors();
@@ -76,33 +77,45 @@ impl State {
 
     fn quit_save_all(&mut self) {
         let Quit::Asking(files) = self.quit else { return };
-        self.quit = Quit::Saving(files);
         for path in self.unsaved_files() {
             self.session.editors.save(&path);
         }
         self.run_editor_effects();
         // The dialog speaks for these saves, so they toast nothing of their own.
-        let saving = self.session.editors.docs.docs.values().filter(|doc| doc.saving.is_some());
-        self.session.editor_host.quiet.extend(saving.map(|doc| doc.path.clone()));
+        let saving: Vec<String> = self.session.editors.docs.docs.values().filter(|doc| doc.saving.is_some()).map(|doc| doc.path.clone()).collect();
+        let quiet = saving.into_iter().filter(|path| self.session.editor_host.quiet.insert(path.clone())).collect();
+        self.quit = Quit::Saving { files, quiet };
     }
 
     fn quit_cancel(&mut self) {
         log::info!("[quit] cancelled");
+        if let Quit::Saving { quiet, .. } = &self.quit {
+            // Nobody speaks for these saves any more.
+            for path in quiet {
+                self.session.editor_host.quiet.remove(path);
+            }
+        }
         self.quit = Quit::No;
     }
 
     /// Sends every save that waits for a pause in the changes, or for its next try.
     pub fn flush_saves(&mut self) {
+        let now = self.now;
+        self.flush_own_saves();
+        self.prefs_save_owed();
+        for parked in self.fleet.parked.values_mut() {
+            parked.now = now;
+            parked.flush_own_saves();
+            parked.prefs_save_owed();
+        }
+    }
+
+    /// What this computer's own screens hold back.
+    fn flush_own_saves(&mut self) {
         self.flush_drafts();
         self.flush_workspace_record();
         self.flush_composer_drafts();
         self.flush_terminal_layout();
-        self.prefs_save_owed();
-        let now = self.now;
-        for parked in self.fleet.parked.values_mut() {
-            parked.now = now;
-            parked.prefs_save_owed();
-        }
     }
 
     /// The saves whose answer is still out.
@@ -129,7 +142,11 @@ impl State {
         };
         let own = |s: &State| {
             // Also of a file whose tab closed since.
-            s.session.sync.pending.values().filter(saves).count() + s.session.editor_host.writing.values().sum::<usize>()
+            s.session.sync.pending.values().filter(saves).count()
+                + s.session.editor_host.writing.values().sum::<usize>()
+                + s.composer_drafts_unsaved()
+                // The prefs are written once their secrets are stored.
+                + usize::from(s.session.secrets.committing())
         };
         own(self) + self.fleet.parked.values().map(|parked| own(parked)).sum::<usize>()
     }
@@ -142,8 +159,8 @@ impl State {
                 self.quit_after_saves(tx);
                 (true, None)
             }
-            Quit::Saving(_) => {
-                if self.session.editors.docs.docs.values().any(|doc| doc.saving.is_some()) {
+            Quit::Saving { .. } => {
+                if self.rename_holds_a_save() || self.session.editors.docs.docs.values().any(|doc| doc.saving.is_some()) {
                     return (false, None);
                 }
                 match self.unsaved_files().len() {
@@ -173,10 +190,11 @@ impl State {
 
 /// `WorkspaceCloseDialogs`' app close confirm.
 pub(crate) fn dialog(s: &State, t: &'static theme::Tokens, layer: &mut Vec<El>) {
-    let files = match s.quit {
-        Quit::Asking(files) | Quit::Saving(files) => files,
+    let files = match &s.quit {
+        Quit::Asking(files) | Quit::Saving { files, .. } => files,
         Quit::No | Quit::Discarded | Quit::Leaving { .. } => return,
     };
+    let files = *files;
     let plural = if files == 1 { "" } else { "s" };
     ConfirmDialog::new("quit-unsaved", "Unsaved Changes", format!("You have {files} unsaved file{plural}. Save changes before closing?"))
         .confirm_label("Save All")

@@ -261,3 +261,84 @@ fn the_save_of_a_file_whose_tab_just_closed_is_waited_for() {
     polled(&mut rt);
     assert!(ended(&mut rt));
 }
+
+/// The stored draft is read first: until then nothing may be written over it.
+#[test]
+fn a_draft_typed_before_its_stored_copy_was_read_is_saved_once_it_is() {
+    let mut rt = window();
+    let host = Host::Chat(CHAT.into());
+    rt.update_if(|s, _| {
+        s.session.composer.saved.by_host.clear();
+        s.composer_drafts_tick();
+        s.draft_mut(&host).edit.insert("early");
+        s.composer_draft_edited(&host);
+        true
+    });
+    quit(&mut rt);
+    polled(&mut rt);
+    assert!(saves(&rt.state, "chat-draft/").is_empty(), "the stored copy is unknown");
+    assert!(!ended(&mut rt));
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert_eq!(saves(&rt.state, "chat-draft/").pop().map(|(_, text)| text), Some(json!("early")));
+    assert!(!ended(&mut rt), "now the write is waited for");
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert!(ended(&mut rt));
+}
+
+#[test]
+fn a_draft_of_a_computer_in_the_background_is_saved_too() {
+    let mut rt = window();
+    let mut other = std::mem::take(&mut window().state);
+    other.draft_mut(&Host::Chat(CHAT.into())).edit.insert("over there");
+    rt.state.fleet.parked.insert("host-b".into(), Box::new(other));
+    quit(&mut rt);
+    let parked = &rt.state.fleet.parked["host-b"];
+    assert_eq!(saves(parked, "chat-draft/").pop().map(|(_, text)| text), Some(json!("over there")));
+}
+
+#[test]
+fn a_project_save_that_still_stores_its_secret_is_waited_for() {
+    let mut rt = window();
+    rt.state.session.secrets.hold = true;
+    rt.update_if(|s, _| {
+        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("a project");
+        project.client.env_vars = serde_json::from_value(json!([{ "key": "KEY", "value": "hush", "isSecret": true }])).expect("a variable");
+        s.projects_step(model::projects::Event::PersistProjectPrefs);
+        true
+    });
+    assert!(rt.state.session.secrets.committing());
+    quit(&mut rt);
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert!(!ended(&mut rt));
+}
+
+#[test]
+fn after_cancel_a_file_that_cannot_be_saved_says_so_again() {
+    let mut rt = with_a_dirty_file();
+    quit(&mut rt);
+    tap(&mut rt, "confirm");
+    tap(&mut rt, "cancel");
+    let refused = client::http::HttpError::Refused { status: 403, code: "FORBIDDEN".into(), message: "read only".into() };
+    written(&mut rt, Err(refused));
+    let toasts: Vec<_> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(toasts, ["Failed to save a.md"]);
+}
+
+#[test]
+fn save_all_waits_for_a_rename_that_holds_the_save() {
+    let mut rt = with_a_dirty_file();
+    rt.update_if(|s, _| {
+        let rename = model::explorer::Op::Rename { from: FILE.into(), to: "/w/alpha/b.md".into() };
+        s.session.explorer.effects.push(model::explorer::Effect::Run(rename));
+        s.run_explorer_effects();
+        true
+    });
+    quit(&mut rt);
+    tap(&mut rt, "confirm");
+    polled(&mut rt);
+    assert!(rt.state.session.editors.docs.docs[FILE].saving.is_none(), "the rename holds it");
+    assert!(matches!(rt.state.quit, Quit::Saving { .. }), "{:?}", rt.state.quit);
+}

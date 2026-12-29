@@ -466,6 +466,12 @@ impl State {
         self.run_editor_effects();
     }
 
+    /// Whether a rename in progress holds a save of the project on screen until it is answered.
+    pub(crate) fn rename_holds_a_save(&self) -> bool {
+        let active = &self.session.workspace.store.active_project_id;
+        self.session.editor_host.renames.iter().any(|hold| hold.held.keys().any(|(project, _)| project == active))
+    }
+
     /// An answer to a read or write the editor asked for.
     pub(crate) fn editor_fetched(&mut self, tag: Fetch, result: Result<Value, HttpError>) {
         match tag {
