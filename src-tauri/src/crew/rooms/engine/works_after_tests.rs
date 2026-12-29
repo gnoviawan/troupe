@@ -370,6 +370,28 @@ async fn a_job_that_needs_the_person_is_told_and_what_a_round_follows_is_not() {
     assert_eq!(room.job().state, CrewWorkState::Waiting);
 }
 
+/// The round's own turn is over by then. Only its helper is still at it.
+#[tokio::test]
+async fn the_persons_own_stop_is_no_news_while_a_helper_works() {
+    let mut room = Room::begun(1).await;
+    let round = room.host.in_round("ana", 1).await;
+    let (sink, chat) = (&room.host.engine.sink, chat_of("ana"));
+    let helper = Arc::new(WorkTurn::new(round.chat_turn_id));
+    sink.helper_works(&chat, &helper);
+    release(&mut room.ends);
+    let ended = || sink.has_unheard(&chat);
+    room.host.wait("the end of the reply", ended).await;
+
+    room.host.press(&room.job(), CrewWorkAnswer::Stop);
+    assert_eq!(room.job().why, Some(CrewWorkWhy::Stopped));
+    drop(helper);
+    room.host.engine.wake();
+    room.host.wait("the end", || !sink.has_unheard(&chat)).await;
+    room.host.quiet().await;
+    assert!(room.pushes.kinds().is_empty());
+    assert!(room.is_unread());
+}
+
 #[tokio::test]
 async fn a_paused_job_stands_also_over_a_restart_and_goes_on_after_the_pause() {
     let (turns, ends) = holds(1);

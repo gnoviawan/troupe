@@ -60,13 +60,26 @@ impl RoomsEngine {
         };
         if !is_its && ended.held_back {
             // The job was over before it heard of it.
-            let how = match ended.how {
-                How::Cancelled => TurnEnd::Stopped,
-                How::Done | How::Failed | How::MoveFailed => TurnEnd::Finished,
+            let is_stop = ended.how == How::Cancelled || self.is_of_a_stopped_job(&ended.root)?;
+            let how = if is_stop {
+                TurnEnd::Stopped
+            } else {
+                TurnEnd::Finished
             };
             self.tell(&ended.chat, ended.root.clone(), Telling::OfTheTurn, how);
         }
         Ok(true)
+    }
+
+    /// Whether `turn` was one of a job that a person stopped. Nobody has to hear
+    /// that it finished then, however it ended.
+    fn is_of_a_stopped_job(&self, turn: &str) -> rusqlite::Result<bool> {
+        let is_its = |work: &Work| {
+            let mut turns = work.round_turns.iter().chain([&work.turn_id]);
+            turns.any(|its| its == turn)
+        };
+        let mut works = self.store.works()?.into_iter();
+        Ok(works.any(|work| work.why == Some(CrewWorkWhy::Stopped) && is_its(&work)))
     }
 
     /// [`Self::job_hears`]. Answers whether `ended` was the business of a job;
