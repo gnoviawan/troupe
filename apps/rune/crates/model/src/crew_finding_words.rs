@@ -7,7 +7,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use crate::crew_request_words::Verb;
-use crate::crew_requests::{ApprovalRequest, Finding, FindingAbout};
+use crate::crew_requests::{ApprovalRequest, Finding, FindingAbout, FindingKind};
 
 /// How many findings a card shows before the rest is one press away.
 pub const FIRST_CHECKS: usize = 3;
@@ -100,14 +100,18 @@ impl ApprovalRequest {
         (&self.findings[..shown], rest)
     }
 
-    /// The few words behind the title where the card is only a row.
+    /// The few words behind the title where the card is only a row. A notification of the host has
+    /// the same ones.
     #[must_use]
     pub fn check_short(&self) -> Option<&'static str> {
-        Some(match self.findings.first()?.about {
-            FindingAbout::To => "Check who gets it",
-            FindingAbout::Amount => "Check the amount",
-            FindingAbout::Words => "Check the link",
-            FindingAbout::Other => "Check this first",
+        let first = self.findings.first()?;
+        Some(match (first.kind, first.about) {
+            (FindingKind::Account, _) => "Check the account number",
+            (_, FindingAbout::To) => "Check who gets it",
+            (_, FindingAbout::Amount) => "Check the amount",
+            (FindingKind::Alike, FindingAbout::Words) => "Check the address",
+            (_, FindingAbout::Words) => "Check the link",
+            (_, FindingAbout::Other) => "Check this first",
         })
     }
 

@@ -8,7 +8,9 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 
 use super::{amounts, Address, AddressKind, Amount, Link, Parts};
-use crate::crew::approvals::{action_key, mentions_payment, recipient_key, ARGUMENT_KEYS};
+use crate::crew::approvals::{
+    action_key, is_api, is_api_path, mentions_payment, recipient_key, ARGUMENT_KEYS,
+};
 use crate::crew::tool_name::{
     deletes, holds, on_public_network, posts_as, posts_publicly, sends_message, split, word_parts,
     POST_MAKERS, READ_WORDS,
@@ -94,7 +96,7 @@ const FILES: [&str; 11] = [
     "media",
     "mediapath",
 ];
-/// Where the name of a file stands, the best first.
+/// With one of these an object is a file.
 const FILE_NAMES: [&str; 6] = ["filename", "name", "filepath", "path", "file", "url"];
 /// The words of a message. With one of them a field for somebody is who gets it.
 const MESSAGES: [&str; 4] = ["body", "message", "pesan", "subject"];
@@ -116,16 +118,13 @@ const RECORDS: [&str; 10] = [
     "spreadsheet",
     "table",
 ];
-/// Where a tool for a whole app has the name of what it does: "/v1/refunds".
-const API_PATHS: [&str; 4] = ["endpoint", "path", "route", "url"];
 
 /// What `tool_name` would send with `arguments`, and to whom. `None` for a call
 /// that goes to nobody.
 pub(super) fn of(tool_name: Option<&str>, arguments: &Value) -> Option<Parts> {
     let tool_name = tool_name.unwrap_or_default();
-    let tool = word_parts(split(tool_name).1);
     let mut reader = Reader {
-        is_api: tool.iter().any(|word| word == "api"),
+        is_api: is_api(tool_name),
         ..Reader::default()
     };
     reader.read_entry("arguments", arguments, Field::Words, 0);
@@ -235,7 +234,7 @@ impl Reader {
             if let Some(value) = unpacked {
                 return self.read(&value, outer, depth + 1);
             }
-            if self.is_api && API_PATHS.contains(&name.as_str()) {
+            if self.is_api && is_api_path(key) {
                 return self.paths.push(text.clone());
             }
             self.has_message |= MESSAGES.contains(&name.as_str()) && !text.trim().is_empty();
@@ -248,7 +247,9 @@ impl Reader {
             return;
         }
         match (field, value) {
-            (Field::Nothing, _) | (_, Value::Null | Value::Bool(_)) => {}
+            (Field::Nothing, _)
+            | (Field::Files, Value::String(_))
+            | (_, Value::Null | Value::Bool(_)) => {}
             (Field::Files, Value::Object(map)) => self.read_file(map, depth),
             (_, Value::Object(map)) => self.read_object(map, field, depth),
             (_, Value::Array(items)) => {
@@ -256,7 +257,6 @@ impl Reader {
                     self.read(item, field, depth + 1);
                 }
             }
-            (Field::Files, Value::String(text)) => self.add_file(text),
             (Field::Amount, _) => match amounts::of_field(value) {
                 Some(amount) => self.left.push(Left::Amount(amount)),
                 None => self.read_text(value, Field::Words),
@@ -355,33 +355,14 @@ impl Reader {
         }
     }
 
+    /// Nothing is read of a file. But some apps have words in their
+    /// "attachments".
     fn read_file(&mut self, map: &Map<String, Value>, depth: usize) {
-        let called = |name: &str| {
-            let mut fields = map.iter();
-            let field = fields.find(|(key, _)| word_parts(key).concat() == name);
-            field.and_then(|(_, value)| value.as_str())
+        let names_file = |(key, value): (&String, &Value)| {
+            value.is_string() && FILE_NAMES.contains(&word_parts(key).concat().as_str())
         };
-        match FILE_NAMES.into_iter().find_map(called) {
-            Some(name) => self.add_file(name),
-            // Some apps have words in their "attachments".
-            None => self.read_object(map, Field::Words, depth),
-        }
-    }
-
-    fn add_file(&mut self, path: &str) {
-        let is_content = path.len() > 1024 || path.starts_with("data:") || path.contains('\n');
-        if is_content {
-            return;
-        }
-        let path = forms::clean(path);
-        let path = match path.split_once("://") {
-            Some((_, address)) => address.split(['?', '#']).next().unwrap_or(address),
-            None => path.as_str(),
-        };
-        let name = path.trim_end_matches('/').rsplit(['/', '\\']).next();
-        let name = name.unwrap_or(path).trim();
-        if !name.is_empty() && self.seen.files.insert(name.to_string()) {
-            self.parts.files.push(name.to_string());
+        if !map.iter().any(names_file) {
+            self.read_object(map, Field::Words, depth);
         }
     }
 
@@ -535,7 +516,6 @@ struct Seen {
     /// What the numbers in `phones` end with, themselves too.
     phone_ends: HashSet<String>,
     links: HashSet<(String, Option<String>)>,
-    files: HashSet<String>,
 }
 
 impl Seen {

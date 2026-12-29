@@ -38,7 +38,6 @@ fn lines(parts: &Parts) -> Vec<String> {
     let mentioned = parts.mentioned.iter();
     lines.extend(mentioned.map(|one| format!("mentions {}", address(one))));
     lines.extend(parts.amounts.iter().map(amount));
-    lines.extend(parts.files.iter().map(|file| format!("file {file}")));
     lines.extend(parts.pays.then(|| "pays".to_string()));
     lines.extend(parts.in_cents.then(|| "in cents".to_string()));
     lines
@@ -394,14 +393,14 @@ fn an_account_is_found_behind_a_word_for_it() {
 }
 
 #[test]
-fn files_go_along_by_name() {
+fn nothing_is_read_of_a_file_that_goes_along() {
     for arguments in [
         json!({"attachments": ["/work/0412.pdf"]}),
-        json!({"attachments": [{"filename": "0412.pdf", "content": "JVBERi0xLjcK"}]}),
-        json!({"media_path": "C:\\work\\0412.pdf"}),
+        json!({"attachments": [{"filename": "0412.pdf", "content": "sari@shop.example"}]}),
+        json!({"media_path": "https://files.example/0412.pdf"}),
         json!({"file": "https://files.example/0412.pdf?key=1"}),
     ] {
-        assert_eq!(found(MAIL, &arguments), ["file 0412.pdf"], "{arguments}");
+        assert!(found(MAIL, &arguments).is_empty(), "{arguments}");
     }
     // Some apps call the parts of a message so.
     let words = json!({"attachments": [{"text": "See https://kopiarunika.example"}]});

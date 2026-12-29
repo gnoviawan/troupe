@@ -2120,7 +2120,7 @@ pub(super) async fn run_command_loop(
                             .respond(RequestPermissionResponse::new(outcome));
                         if let Some(store) = crate::crew::installed() {
                             let saved = if result.is_ok() {
-                                store.requests.answer(&request_id, option, None, None)
+                                store.answered(&request_id, option)
                             } else {
                                 store.requests.expire(std::slice::from_ref(&request_id))
                             };

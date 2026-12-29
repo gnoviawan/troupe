@@ -415,6 +415,8 @@ impl Known {
     /// Troupe is not to know `shown` any more, as a person sees it in the list
     /// or as they type it. Answers whether it did. A site stays known while a
     /// mail address there is.
+    // Its caller is the list in the settings, which is still to come.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) fn forget(&self, shown: &str) -> bool {
         let mut held = self.held.lock();
         let mut found = false;

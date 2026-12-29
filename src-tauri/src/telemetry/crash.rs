@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::fmt::{self, Write as _};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -99,10 +101,44 @@ impl Panic {
     }
 }
 
+thread_local! {
+    /// Where [`quietly`] panicked, while it runs.
+    static QUIET: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Runs `f`, which reads what must not reach a log. The message of a panic may
+/// quote it ("byte index 5 is not a char boundary of ..."), so nobody gets that
+/// message: `Err` has only the place in the code.
+pub fn quietly<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+    let before = QUIET.replace(Some(String::new()));
+    let result = catch_unwind(AssertUnwindSafe(f));
+    let place = QUIET.replace(before).unwrap_or_default();
+    result.map_err(|_| place)
+}
+
+/// Notes a panic inside [`quietly`]. Answers whether it was one.
+fn was_quiet(info: &std::panic::PanicHookInfo<'_>) -> bool {
+    let note = |quiet: &RefCell<Option<String>>| {
+        let mut quiet = quiet.borrow_mut();
+        let Some(place) = quiet.as_mut() else {
+            return false;
+        };
+        if let Some(at) = info.location() {
+            *place = at.to_string();
+        }
+        true
+    };
+    // A thread that ends has none any more.
+    QUIET.try_with(note).unwrap_or(false)
+}
+
 pub fn install_panic_hook(log: fn(&Panic)) {
     debug_image::locate();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if was_quiet(info) {
+            return;
+        }
         let panic = Panic::capture(info);
         log_then_record(&panic, super::installed().as_deref(), log);
         previous(info);
