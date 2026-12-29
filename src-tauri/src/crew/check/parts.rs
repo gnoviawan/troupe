@@ -15,7 +15,7 @@ use crate::crew::tool_name::{
 };
 
 mod forms;
-mod words;
+pub(super) mod words;
 
 /// So much text is read of a request, once for its words and once for who gets
 /// it. Nothing is said about the rest.

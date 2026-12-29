@@ -70,6 +70,30 @@ fn a_message_has_its_files_in_order_and_reads_the_same_after_a_reopen() {
 }
 
 #[test]
+fn the_texts_that_somebody_typed_come_out_the_newest_first() {
+    let (store, _dir) = store();
+    let file = waiting(&store, GROUP, "bill.png", 1);
+    send(&store, &[file], None).unwrap();
+    for (at, text) in (20..).zip(["one", "two", "three"]) {
+        let sent = Sent {
+            group: GROUP,
+            text,
+            mentions: &[],
+            files: &[],
+            only_files: false,
+            command: None,
+        };
+        store.post_message(sent, Vec::<Target>::new(), at).unwrap();
+    }
+    let typed = |text: &str, at| (GROUP.to_string(), text.to_string(), at);
+    assert_eq!(
+        store.typed_texts(2).unwrap(),
+        [typed("three", 22), typed("two", 21)]
+    );
+    assert_eq!(store.typed_texts(10).unwrap().len(), 3);
+}
+
+#[test]
 fn a_file_goes_with_one_message_of_its_own_group() {
     let (store, _dir) = store();
     let mine = waiting(&store, GROUP, "mine.png", 1);
