@@ -157,7 +157,11 @@ impl State {
     /// In Crew over the talk, in Code in a tab as every file there.
     fn show_made(&mut self, held: &Held) {
         match &held.file.path {
-            Some(path) if !self.in_crew() => open_path_in_code(self, path),
+            Some(path) if !self.in_crew() => {
+                // The tab is on the page under the list.
+                self.close(LIST);
+                open_path_in_code(self, path);
+            }
             _ => self.view_file(self.handed(&held.file, held.item)),
         }
     }
@@ -265,7 +269,7 @@ impl State {
     }
 
     /// The files of a list, for a scene.
-    pub(in crate::crew) fn show_made_list(&mut self, id: &str, items: &Value) {
+    pub(crate) fn show_made_list(&mut self, id: &str, items: &Value) {
         let Some(file) = self.crew_ui.made.list.get(id).cloned() else { return };
         let items = serde_json::from_value(items.clone()).expect("scene files");
         self.crew_ui.made.handing.list = Some(Listed { held: Held { file, item: None, group: None }, files: Files::Here(items) });

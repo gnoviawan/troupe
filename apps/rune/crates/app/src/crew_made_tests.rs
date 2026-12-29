@@ -283,6 +283,37 @@ fn in_code_open_goes_to_the_viewers_of_code() {
     assert!(leaves.iter().any(|leaf| leaf.tabs.iter().any(has_it)), "a tab has it");
 }
 
+/// A list with these files, open over the talk of `scene`.
+fn listed(scene: fn(&mut State), items: &[Value], size: (f32, f32)) -> Runtime<State> {
+    let mut rt = drawn(scene, size);
+    update(&mut rt, |s| s.show_made_list(INVOICE, &json!({"count": items.len(), "items": items})));
+    rt
+}
+
+/// A file of that list.
+fn item(fields: &Value) -> Value {
+    let mut out = json!({"item": 0, "name": "Notes.md", "path": "/home/owner/.troupe/crew/bima/Notes.md", "kind": "text", "fits": true, "size": 40, "state": "here", "mark": "i0"});
+    out.as_object_mut().expect("a file").extend(fields.as_object().expect("fields").clone());
+    out
+}
+
+const LIST: &str = "crew-made-files";
+/// The button of the first file of the list.
+const LISTED: &str = "crew-made-row-made-invoice-0-press";
+
+#[test]
+fn in_code_a_file_of_the_list_opens_in_a_tab_and_the_list_goes() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = listed(scenes::code_scene, &[item(&json!({}))], size);
+        assert!(present(&rt, LIST));
+        tap_settled(&mut rt, LISTED);
+        assert!(!present(&rt, LIST) && !rt.state.in_crew(), "nothing lies over the tab at {size:?}");
+        let leaves = model::workspace::leaves(rt.state.session.workspace.root());
+        let has_it = |tab: &Tab| matches!(tab, Tab::Editor { file_path, .. } if file_path.ends_with("/Notes.md"));
+        assert!(leaves.iter().any(|leaf| leaf.tabs.iter().any(has_it)), "a tab has it at {size:?}");
+    }
+}
+
 #[test]
 fn the_menu_keeps_a_copy_and_asks_the_teammate() {
     for size in [DESKTOP, PHONE] {
