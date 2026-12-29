@@ -80,6 +80,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
+    crate::quit::dialog(s, t, &mut layer);
     let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).

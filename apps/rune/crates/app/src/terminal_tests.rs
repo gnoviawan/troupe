@@ -893,3 +893,15 @@ fn each_terminal_keeps_its_own_write_failure_episode() {
     write_failed(&mut s, 903, "WRITE_FAILED", "Terminal A is not connected");
     assert_eq!(toast_titles(&s).len(), 2, "A's episode is still open");
 }
+
+#[test]
+fn a_terminal_name_changed_right_before_quitting_is_saved_without_the_pause() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.names.insert("pty-1".into(), "api".into());
+    s.flush_saves();
+    let (read, value) = layout_calls(&s).pop().expect("the key is read again first");
+    assert!(value.is_none());
+    s.apply(crate::tests::read_reply(read, serde_json::Value::Null));
+    assert_eq!(layout_writes(&s).pop().expect("and written")["terminals"][0]["name"], "api");
+}
