@@ -613,7 +613,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_request_check` | command, receipt-only | Write access and `command_id`; `{requestId}` refuses the pending request and has its member look again at what is strange in it, in one more turn. A signed device must also be allowed to approve. For a check that is `not_delivered` it is "Try again". Returns `{requests}`. See Crew approvals below. |
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. Turning a rule on also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved); turning it off does not. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
-| `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` saves the host rule, answers allow-once, and turns the rule on once that answer counted. A new rule is off until then, so it lets nothing through in between; a rule that cannot be saved answers nothing, and an answer that did not count leaves no rule and turns none on. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before a rule is saved or the request is answered). Returns `{rule}`. |
+| `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?, seenFiles?}` saves the host rule, answers allow-once, and turns the rule on once that answer counted. A new rule is off until then, so it lets nothing through in between; a rule that cannot be saved answers nothing, and an answer that did not count leaves no rule and turns none on. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before a rule is saved or the request is answered). `seenFiles` and its refusals are those of `respond_permission`; send it only for a request with `files`, because an older host refuses a field it does not know. Returns `{rule}`. |
 | `crew_routines` | read | `{memberId?}` → `{routines}`: every member's routines, or one member's; see Crew routines below. |
 | `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?, beforeRunId?}` → `{runs}`, newest first; `limit` is 1 to 100, default 20. |
 | `crew_routine_save` | command | Write access and `command_id`; creates or changes a routine and approves what it saved. Returns `{routine}`. |
@@ -673,7 +673,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `set_config_option` | idempotent | Sets one session config option. From a device that may not approve, a value that lets the agent ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `set_mode` | idempotent | Sets the session mode. From a device that may not approve, a mode that lets the agent ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `set_model` | idempotent | Sets the session model. |
-| `respond_permission` | command | Answers a `permission_request`. The first answer wins and a later one is `already_resolved`. A signed device principal must currently be approved, non-revoked, full-control and owner-enabled for approvals (`APPROVE_NOT_ALLOWED` otherwise); host-local principals always may approve and legacy principals keep the prior write-only behavior. A `host:` request id is a browser consent ticket: only a connection that passed the host's web-token gate and is subscribed to the ticket's session may answer it (`permission_denied` otherwise), and an answer within 750 ms of the prompt is `rate_limited`. |
+| `respond_permission` | command | Answers a `permission_request` with `{requestId, optionId?, agentId?, seenFiles?}`. The first answer wins and a later one is `already_resolved`. A yes to a crew request with files may be refused with `CREW_FILE_CHANGED` or `CREW_FILE_UNREADABLE`, and the request still waits; see [The files a request would send](#the-files-a-request-would-send). A signed device principal must currently be approved, non-revoked, full-control and owner-enabled for approvals (`APPROVE_NOT_ALLOWED` otherwise); host-local principals always may approve and legacy principals keep the prior write-only behavior. A `host:` request id is a browser consent ticket: only a connection that passed the host's web-token gate and is subscribed to the ticket's session may answer it (`permission_denied` otherwise), and an answer within 750 ms of the prompt is `rate_limited`. |
 | `browser_stop` | idempotent | Stops agent browsing for `{sessionId}` until the user's next prompt, with the same approver rule as browser consent tickets. Desktop parity with the `browser_stop` Tauri command. `unsupported` on a host without the browser. |
 | `answer_question` | command | Answers a `question_request`. The first answer wins. |
 | `answer_mcp_install` | command | Answers an `mcp_install_request`. Payload: `requestId`, `sessionId`, `decision` (`decline`, `preview`, or `approve`), optional `inputs` and `secretValues`. Approve also sends the card's `planId` and `launchDigest`. A mismatch or a missing plan does not commit. Only a connection that passed the host's web-token gate and is subscribed to that session may answer (`permission_denied` otherwise). The session id must be the install's session. The first answer wins; a later one is `already_resolved`, and an unknown id is `stale`. An answer within 750 ms of the card is `rate_limited`, the same floor as a host ticket. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED`). `secretValues` are not logged and the request never enters the receipt ledger. Desktop parity with `acp_answer_mcp_install`. |
@@ -890,7 +890,7 @@ For a subscribing device that may approve, the payload also carries these fields
 
 Devices without the capability receive neither field, and an administrator view-only/off policy suppresses them too. `answerToken` is a 10-minute, single-use HMAC-signed token bound to the host id, permission request id, device id, and the exact option ids it may select; a Reject-only token carries no approve option. The host secret lives in owner-only `remote/push-answer.json`; only SHA-256 token fingerprints are kept as spent records, and tokens are never logged.
 
-`POST /api/push/answer` takes `{answerToken, action}` where `action` is `approve` or `reject`. It verifies signature, expiry, host binding, single use, and the device's live approved/non-revoked/full-control/can-approve state before touching the request. A successful answer is written to the crew approval ledger with that device's id and name, the same attribution `respond_permission` records. Approve selects the bound `allow_once` option; reject selects the bound `reject_once` option, or cancels when the request offered none. Actions are minted only for a subscription whose origin is one this host serves directly (an advertised route, `localhost` on one of its listeners, or an origin listed with `--allowed-origins`). The hosted relay app is never one of those origins, even when listed; carrying the answer over the relay is a later follow-up. A crew request that has `needsScreen` offers Reject only, and its body is `<name> wants to send something. Check who gets it.` in place of the tool title (`pay` or `post` for `send`; `the amount`, `the link`, `the address` or `the account number` for `who gets it`), without any address or amount. Hidden content, a request without a tool title, a tool title over 120 characters (shown cut), and a body that would have to be cut to fit the cap offer Reject only. Host tickets (browser consent and Computer Use) are not given actions. Success is `200 {success:true, answered:true}`. An already-answered permission is the non-error `409 {success:true, answered:false, alreadyAnswered:true}`. A malformed body is `400` (`PUSH_ANSWER_INVALID_REQUEST`), an action other than approve or reject, or approve with a Reject-only token or for a request that has `needsScreen` by now, is `400` (`PUSH_ANSWER_INVALID_ACTION`), and an option outside the original request is `400` (`permission_denied`). Bad tokens are `401` (`PUSH_ANSWER_INVALID`, `PUSH_ANSWER_EXPIRED`, or `PUSH_ANSWER_REPLAYED`), ineligible devices, administrator policy, or a host that does not allow remote writes `403` (`DEVICE_REVOKED`, `APPROVE_NOT_ALLOWED`, `REMOTE_POLICY_VIEW_ONLY`, `REMOTE_POLICY_OFF`, or `FORBIDDEN`), a permission that is gone or still queued behind another one of its chat `404` (`stale`; a queued one does not spend the token), and unavailable host state `503` (`AUTH_UNAVAILABLE` or `PUSH_ANSWER_UNAVAILABLE`).
+`POST /api/push/answer` takes `{answerToken, action}` where `action` is `approve` or `reject`. It verifies signature, expiry, host binding, single use, and the device's live approved/non-revoked/full-control/can-approve state before touching the request. A successful answer is written to the crew approval ledger with that device's id and name, the same attribution `respond_permission` records. Approve selects the bound `allow_once` option; reject selects the bound `reject_once` option, or cancels when the request offered none. Actions are minted only for a subscription whose origin is one this host serves directly (an advertised route, `localhost` on one of its listeners, or an origin listed with `--allowed-origins`). The hosted relay app is never one of those origins, even when listed; carrying the answer over the relay is a later follow-up. A crew request that has `needsScreen` offers Reject only, and its body is `<name> wants to send something. Check who gets it.` in place of the tool title (`pay` or `post` for `send`; `the amount`, `the link`, `the address`, `the account number`, `the picture` or `the file` for `who gets it`), without any address or amount. Hidden content, a request without a tool title, a tool title over 120 characters (shown cut), and a body that would have to be cut to fit the cap offer Reject only. Host tickets (browser consent and Computer Use) are not given actions. Success is `200 {success:true, answered:true}`. An already-answered permission is the non-error `409 {success:true, answered:false, alreadyAnswered:true}`. A malformed body is `400` (`PUSH_ANSWER_INVALID_REQUEST`), an action other than approve or reject, or approve with a Reject-only token or for a request that has `needsScreen` by now, is `400` (`PUSH_ANSWER_INVALID_ACTION`), and an option outside the original request is `400` (`permission_denied`). Bad tokens are `401` (`PUSH_ANSWER_INVALID`, `PUSH_ANSWER_EXPIRED`, or `PUSH_ANSWER_REPLAYED`), ineligible devices, administrator policy, or a host that does not allow remote writes `403` (`DEVICE_REVOKED`, `APPROVE_NOT_ALLOWED`, `REMOTE_POLICY_VIEW_ONLY`, `REMOTE_POLICY_OFF`, or `FORBIDDEN`), a permission that is gone or still queued behind another one of its chat `404` (`stale`; a queued one does not spend the token), and unavailable host state `503` (`AUTH_UNAVAILABLE` or `PUSH_ANSWER_UNAVAILABLE`).
 
 ## ACP Agent Chat Events
 
@@ -3110,7 +3110,8 @@ is the whole sentence for the person. Show `says` unchanged, also for a `kind` y
 say what is in it.
 `moreFindings` counts those that had no room, and `people` how many get it when the host could
 count them. `needsScreen: true` means that a yes counts only where the whole card is seen, not
-from a notification or a messenger. A request without `findings` was not found to be safe, so
+from a notification, a messenger or an MCP client of the host. It is there for findings and for
+files that have to be looked at. A request without `findings` was not found to be safe, so
 never say that it was checked.
 `canCheck: true` means that `crew_request_check` can be sent for it: it has a finding, a member and
 an answer that refuses it once. It is absent when the member looked at every one of its findings
@@ -3442,6 +3443,49 @@ The public-posting category is role guidance; its general semantics cannot be
 recognized reliably by the host. `crew_always_asks` exposes the seven fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
+
+#### The files a request would send
+
+A pending request whose call sends or posts may have `files`, at most 10 of
+`{id, name, kind, state, size?, changed?, at?}`, and `moreFiles` for how many had no room. They are
+never saved and never logged, and gone with the answer. An older host sends neither.
+
+- `kind` is `picture | pdf | file`. `name` is a label without folders.
+- `state` is `reading` (the host still looks), `ready` (there is a copy to show), `unreadable` (it
+  is missing, closed to clients, no picture although the call says so, given as a number from an
+  earlier upload, or there was no room for a copy), `online` (its address is on the internet, where
+  the host does not look), `tooBig` (over 10 MB) or `nameOnly` (no picture and no PDF, or not known
+  to be one).
+- `at` is the path or address as the call has it, for `unreadable`, `online` and `tooBig`. It is
+  absent when it may hold a secret. Show it; never send it to the host.
+- `changed: true` means that it is not the file that was shown first.
+
+`GET /fs/request-file?request=<requestId>&file=<fileId>` answers the bytes of one that is `ready`,
+with `offset` and `length` as in `GET /fs/raw`, behind the same sign-in, for view-only devices too.
+What is served is the host's own copy, and only while the request waits. A PDF comes with
+`Content-Disposition: attachment`. The copies hold 40 MB together, and none outlives the host.
+
+A yes counts for the files that were shown. The host reads those that are `ready` again before it
+takes the answer:
+
+- Another file: `CREW_FILE_CHANGED`. The request still waits and shows the new file under a new
+  `id`. The third time the file is `unreadable`.
+- A file that cannot be read any more, or not within 3 seconds: `CREW_FILE_UNREADABLE`. The request
+  still waits and the file is `unreadable`.
+- The next yes to an `unreadable`, `online` or `tooBig` file counts. While a file is `reading` a
+  yes counts too.
+
+`seenFiles` has the ids of all `files` on the card that was answered. When the request has others by
+now, because another device's yes brought them, the yes is `CREW_FILE_CHANGED`. Without `seenFiles`
+the host cannot tell that. A no always counts. A yes that a rule gives reads no file.
+
+A yes from where no card is seen, to a request with `needsScreen`, is `CREW_NEEDS_SCREEN` inside the
+host: a notification answers `PUSH_ANSWER_INVALID_ACTION`, and the tool of an MCP client
+`answer_in_troupe`.
+
+When the call is done the host looks once more. If a file is another one by then, the answered
+request has `changedAfterYes`, a whole sentence to show unchanged ("The picture was changed after
+you said yes. Check the post."). The host knows that until it stops.
 
 #### The addresses Troupe knows
 

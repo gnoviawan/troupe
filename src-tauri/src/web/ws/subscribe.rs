@@ -2,6 +2,7 @@
 //! rendezvous WS handlers (`respond_permission`, `answer_question`).
 
 use super::*;
+use crate::crew::requests::Sight;
 
 /// CamelCase subscribe payload (Story 1.6) — envelope snake_case, payload camelCase.
 #[derive(Debug, Deserialize)]
@@ -201,6 +202,9 @@ pub(super) struct RespondPermissionPayload {
     /// `None` / omitted → cancel/deny (`RequestPermissionOutcome::Cancelled`).
     #[serde(default)]
     option_id: Option<String>,
+    /// The ids of the files on the card that was answered.
+    #[serde(default)]
+    seen_files: Option<Vec<String>>,
 }
 
 /// Wire `respond_permission` → [`crate::web::permissions::PermissionRendezvous`]
@@ -261,8 +265,9 @@ pub(super) async fn handle_respond_permission(
     }
 
     let option_id = parsed.option_id.as_deref();
+    let card = Sight::Card(parsed.seen_files.as_deref());
     match rdz
-        .try_respond_as(client_id, &parsed.request_id, option_id, None)
+        .try_respond_seeing(client_id, &parsed.request_id, option_id, None, card)
         .await
     {
         Ok((agent_id, session_id)) => {
@@ -298,6 +303,9 @@ pub(super) async fn handle_respond_permission(
                     WsErrorCode::PermissionDenied,
                     "optionId is not among the original permission options (TOCTOU defense)".to_string(),
                 ),
+                crate::web::permissions::RespondError::Unseen(why) => {
+                    return WsReply::err_with_code(id, why.code(), why.says());
+                }
             };
             WsReply::err(id, code, msg)
         }

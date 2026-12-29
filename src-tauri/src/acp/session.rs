@@ -58,7 +58,8 @@ pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
 pub(crate) use tool_policy::{
-    claude_tool_name, CrewArguments, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES, SUBAGENT_TOOL,
+    claude_tool_name, is_protected, CrewArguments, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES,
+    SUBAGENT_TOOL,
 };
 #[cfg(test)]
 pub(crate) use unprompted::UNPROMPTED_QUIET;

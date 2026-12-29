@@ -33,6 +33,7 @@ struct ApprovalPayload {
     text: Option<String>,
     label: Option<String>,
     enabled: Option<bool>,
+    seen_files: Option<Vec<String>>,
 }
 
 pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &Value, env: &HandlerEnv) -> WsReply {
@@ -101,7 +102,7 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
             Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
         }
     };
-    let response = json!({"requestId": request_id, "agentId": entry.agent_id, "optionId": option});
+    let response = json!({"requestId": request_id, "agentId": entry.agent_id, "optionId": option, "seenFiles": parsed.seen_files});
     let reply = handle_respond_permission(id.clone(), &response, &env.relay, env.connection_id).await;
     let missed = if !reply.ok {
         Some(reply)
@@ -182,3 +183,6 @@ mod tests;
 #[cfg(test)]
 #[path = "crew_look_again_tests.rs"]
 mod look_again_tests;
+#[cfg(test)]
+#[path = "crew_request_files_tests.rs"]
+mod request_files_tests;
