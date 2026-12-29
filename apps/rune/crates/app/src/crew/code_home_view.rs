@@ -191,21 +191,20 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
         Some(reason) => go.help(reason),
         None => go,
     };
+    let look = workspace_button(s, t, "Have a look at the Crew workspace", ButtonVariant::Ghost, phone);
+    let ways = if super::page::is_tight(s, phone) {
+        // On a line of its own its words begin where everything else does.
+        col().w_full().gap(12.0).items_start().child(go).child(look.ml(if phone { -16.0 } else { -12.0 }))
+    } else {
+        row().w_full().gap(12.0).items_center().child(go).child(look)
+    };
     col()
         .key("code-crew-first-run")
         .w_full()
         .gap(20.0)
         .child(heading(t, "Teammates with a role, their own apps, memory and routines.".to_owned(), phone))
         .child(cards.key("code-crew-starts").w_full())
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .flex_wrap()
-                .items_center()
-                .child(go)
-                .child(workspace_button(s, t, "Have a look at the Crew workspace", ButtonVariant::Ghost, phone)),
-        )
+        .child(ways)
 }
 
 fn start_card(t: &'static Tokens, start: Start, pick: Start, mark: El, title: &str, about: String, phone: bool) -> El {
@@ -240,7 +239,7 @@ fn start_card(t: &'static Tokens, start: Start, pick: Start, mark: El, title: &s
                         .color(c.foreground)
                         .wrap(),
                 )
-                .child(text(about).font(sans(small(phone), 400.0, 16.0)).color(c.muted_foreground).wrap()),
+                .child(text(about).font(sans(small(phone), 400.0, if phone { 20.0 } else { 16.0 })).color(c.muted_foreground).wrap()),
         )
         .on_press(move |s: &mut State| s.crew_ui.code_tabs.pick = start)
 }
