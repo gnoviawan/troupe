@@ -140,6 +140,13 @@ pub(crate) fn fourth(fields: &Value) -> Value {
     out
 }
 
+/// `--scene crew-until-by-words`: the person's own words began the job, and its first round runs.
+pub fn until_by_words_scene(s: &mut State) {
+    talk(s, true);
+    let words = "Find five suppliers for Gayo beans, with their prices.";
+    works(s, &[at_work(&json!({"rounds": 1, "roundTurns": ["crew-r1"], "words": words}))]);
+}
+
 /// `--scene crew-until-rounds`: three rounds are over and the fourth runs. The first two stand
 /// behind their row.
 pub fn until_rounds_scene(s: &mut State) {

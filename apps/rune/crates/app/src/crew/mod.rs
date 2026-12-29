@@ -392,8 +392,9 @@ pub use works_group_scenes::{
 mod works_halt_scenes;
 pub use works_halt_scenes::{
     code_until_rounds_scene, group_until_asked_often_scene, group_until_asks_scene, group_until_rounds_scene, until_ai_limit_scene,
-    until_asks_scene, until_cannot_scene, until_failed_scene, until_limit_scene, until_needs_yes_scene, until_paused_scene,
-    until_restarted_scene, until_rounds_open_scene, until_rounds_scene, until_stopped_scene, until_stuck_scene, until_waits_scene,
+    until_asks_scene, until_by_words_scene, until_cannot_scene, until_failed_scene, until_limit_scene, until_needs_yes_scene,
+    until_paused_scene, until_restarted_scene, until_rounds_open_scene, until_rounds_scene, until_stopped_scene, until_stuck_scene,
+    until_waits_scene,
 };
 #[cfg(test)]
 pub(crate) use works_halt_scenes::{fourth as until_fourth, still as until_still};

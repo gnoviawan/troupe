@@ -2066,6 +2066,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-until-restarted", crew::until_restarted_scene),
             ("crew-until-paused", crew::until_paused_scene),
             ("crew-until-stopped", crew::until_stopped_scene),
+            ("crew-until-by-words", crew::until_by_words_scene),
             ("crew-until-rounds", crew::until_rounds_scene),
             ("crew-until-rounds-open", crew::until_rounds_open_scene),
             ("code-crew-until-rounds", crew::code_until_rounds_scene),

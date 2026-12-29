@@ -110,6 +110,14 @@ fn a_job_whose_teammates_asked_too_often_says_where_it_goes_on() {
 }
 
 #[test]
+fn the_words_that_began_it_stand_whole_beside_the_count() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::until_by_words_scene, size);
+        assert!(tells(&rt, "2 of 5 · round 1 of 10") && says(&rt, "You wrote: “Find five suppliers for Gayo beans, with their prices.”"), "at {size:?}");
+    }
+}
+
+#[test]
 fn a_press_asks_for_what_its_words_say() {
     assert_eq!(asks_for(crew::until_limit_scene, GO), json!({"answer": "go_on", "rounds": 10}));
     assert_eq!(asks_for(crew::until_stuck_scene, GO), json!({"answer": "go_on", "rounds": 5}));
@@ -122,7 +130,9 @@ fn a_press_asks_for_what_its_words_say() {
 #[test]
 fn what_goes_on_by_itself_can_be_stopped_and_asks_nothing() {
     let limit: Scene = crew::until_ai_limit_scene;
-    for (scene, wide, words) in [(limit, "4 of 5 · goes on by itself", "4 of 5 · waits"), (crew::until_paused_scene, "Paused at 4 of 5", "Paused at 4 of 5")] {
+    let paused = "Paused at 4 of 5";
+    let all: [(Scene, &str, &str); 2] = [(limit, "4 of 5 · goes on by itself", "4 of 5 · waits"), (crew::until_paused_scene, paused, paused)];
+    for (scene, wide, words) in all {
         for (size, words) in [(DESKTOP, wide), (PHONE, words)] {
             let rt = drawn(scene, size);
             assert!(tells(&rt, words) && present(&rt, STOP) && !present(&rt, GO), "{words} at {size:?}");
