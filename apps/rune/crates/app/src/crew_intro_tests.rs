@@ -606,3 +606,15 @@ fn words_given_back_after_their_member_left_go_to_nobody_else() {
     rt.state.send_today_ask();
     assert_eq!(opens(&rt.state).len(), asked, "Leo does not get what was meant for Sari");
 }
+
+/// The switches of a page are one size: small beside a mouse, a finger's on a phone.
+#[test]
+fn the_switches_of_the_hire_form_are_as_big_as_the_others() {
+    for (size, want) in [(DESKTOP, (28.0, 16.0)), (PHONE, (36.0, 20.0))] {
+        let mut s = State::default();
+        crew::hire_apps_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let switch = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-hire-app-drive-switch")).expect("the switch").rect;
+        assert_eq!((switch[2], switch[3]), want, "{size:?}");
+    }
+}

@@ -16,7 +16,7 @@ use ui::crew_face::Motion;
 use ui::mobile;
 use ui::settings::{StatusTone, card, status_word};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Switch};
+use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 /// Width of the setup column beside the jobs.
 const SETUP: f32 = 400.0;
@@ -358,6 +358,7 @@ fn app_row(
         .children(state)
         .child(
             Switch::new(on)
+                .size(if phone { SwitchSize::Default } else { SwitchSize::Sm })
                 .label(format!("Use {name}"))
                 .disabled(locked)
                 .build(t)
