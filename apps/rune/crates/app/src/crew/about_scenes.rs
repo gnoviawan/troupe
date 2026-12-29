@@ -39,6 +39,12 @@ fn mia(s: &mut State, tab: AboutTab) {
     s.show_folder(HOME, &files());
 }
 
+/// `--scene code-crew-about-from-home`: Mia's page in Code, opened from Crew's page and not from her chat.
+pub fn from_code_home_scene(s: &mut State) {
+    super::code_scenes::code_home_scene(s);
+    s.open_about_here("mia");
+}
+
 fn files() -> Value {
     let now = crate::ids::now_ms();
     let file = |name: &str, ago: f64| {

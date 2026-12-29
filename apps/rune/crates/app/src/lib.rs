@@ -200,6 +200,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_head_tests;
+#[cfg(test)]
 mod crew_about_pages_tests;
 #[cfg(test)]
 mod crew_role_saves_tests;
@@ -2130,6 +2132,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),
+            ("code-crew-about-from-home", crew::code_about_from_home_scene),
             ("code-crew-about-initiative", crew::code_initiative_scene),
             ("code-crew-routine", crew::code_routine_scene),
             ("crew-apps-from-code", crew::apps_from_code_scene),
