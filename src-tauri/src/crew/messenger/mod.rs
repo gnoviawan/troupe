@@ -62,11 +62,10 @@ pub(crate) use rings::rings_for;
 
 use crate::web::WsRelaySink;
 
-/// Whether this Troupe offers it. This line is all that holds it back: with
-/// `false` nothing is opened or read, and every request and the watch answer
-/// `unsupported`. It becomes `true` when what comes in gets its turn and the
-/// answers go out.
-const IS_OFFERED: bool = false;
+/// Whether this Troupe offers it. This line alone switches it: with `false`
+/// nothing is opened or read, and every request and the watch answer
+/// `unsupported`.
+const IS_OFFERED: bool = true;
 
 static INSTALLED: OnceLock<Arc<Messenger>> = OnceLock::new();
 
