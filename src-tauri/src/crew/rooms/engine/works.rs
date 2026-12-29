@@ -327,11 +327,25 @@ impl RoomsEngine {
     }
 
     /// A person stopped `work`: its round stops, and what it handed to others.
-    /// The turn that told of it is left alone while it runs.
-    pub(in crate::crew::rooms) fn stop_rounds(&self, work: &Work) -> rusqlite::Result<()> {
+    /// The turn that told of it is left alone while it runs, and so is the round
+    /// `from` in which the member heard of the stop: it answers that.
+    pub(in crate::crew::rooms) fn stop_rounds(
+        &self,
+        work: &Work,
+        from: Option<&str>,
+    ) -> rusqlite::Result<()> {
         let Some(last) = self.turn_of(&work.chat_id, work.last_turn())? else {
             return Ok(());
         };
+        if last.work_id.is_some() && from == Some(work.last_turn()) {
+            self.store.forget(Scope::Turn(&last.id))?;
+            for turn in self.store.open_turns(Scope::Turn(&last.id))? {
+                if turn.from_turn_id.as_ref() == Some(&last.id) {
+                    self.stop(Scope::Turn(&turn.id))?;
+                }
+            }
+            return Ok(());
+        }
         if last.work_id.is_some() || last.state != TurnState::Running {
             self.stop(Scope::Turn(&last.id))?;
         }

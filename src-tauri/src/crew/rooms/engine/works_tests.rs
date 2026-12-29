@@ -244,6 +244,29 @@ async fn a_stop_ends_the_round_that_runs_and_the_one_that_waits() {
     assert_eq!(ana.lock().len(), 3, "its round never began");
 }
 
+/// The user wrote "stop" into it, and reads the answer to that.
+#[tokio::test]
+async fn a_stop_in_words_lets_the_round_finish_its_reply() {
+    let host = host(&["ana", "ben"], None);
+    host.let_ask("ana", &["ben"]);
+    let (turns, mut ends) = holds(2);
+    let ana = host.agent("ana", turns);
+    let (work, _release, _) = hold();
+    host.agent("ben", vec![work]);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    let asked = host.asked("ana", "ben");
+    host.runs(&asked).await;
+    host.reports(&chat_of("ana"), by_words(), 1, Wish::UserStopped);
+    assert_eq!(host.job("ana").why, Some(CrewWorkWhy::Stopped));
+    assert_eq!(host.ended(&asked.id).await.state, TurnState::Stopped);
+    assert_eq!(host.turn(&round.id).state, TurnState::Running);
+    release(&mut ends);
+    assert_eq!(host.ended(&round.id).await.state, TurnState::Done);
+    host.quiet().await;
+    assert_eq!(ana.lock().len(), 2, "nobody is told of ben's");
+}
+
 /// Its report begins a turn that goes on with the round, and ends well.
 #[tokio::test]
 async fn a_stop_in_the_chat_counts_while_a_sub_agent_still_works() {

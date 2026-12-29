@@ -100,7 +100,7 @@ impl RoomsEngine {
             hire: i64::try_from(member.created_at).unwrap_or(i64::MAX),
             group_id: place.and_then(|place| place.group().map(str::to_string)),
         };
-        let chat = told.chat.clone();
+        let (chat, turn) = (told.chat.clone(), told.turn.clone());
         let mut left_out = Vec::new();
         let since = Works::ChatSince(&chat, told.began_at);
         let work = self.change_work(since, |works, now| {
@@ -110,7 +110,7 @@ impl RoomsEngine {
         })?;
         let work = work.ok_or(WorkError::NotFound)?;
         if work.state == CrewWorkState::Ended {
-            self.stop_rounds(&work)?;
+            self.stop_rounds(&work, Some(&turn))?;
         }
         Ok(Heard { work, left_out })
     }
@@ -259,7 +259,7 @@ impl RoomsEngine {
         }
         self.wake();
         if answered.why == Some(CrewWorkWhy::Stopped) {
-            self.stop_rounds(&answered)?;
+            self.stop_rounds(&answered, None)?;
         }
         Ok(answered)
     }
