@@ -320,6 +320,8 @@ mod crew_group_read_tests;
 #[cfg(test)]
 mod crew_talk_tests;
 #[cfg(test)]
+mod crew_small_phone_tests;
+#[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
 mod device_trust_access;
@@ -1779,6 +1781,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-computer-off", crew::computer_off_scene),
             ("crew-computer-off-chat", crew::computer_off_chat_scene),
             ("crew-computer-off-light", crew::computer_off_light_scene),
+            ("crew-computer-off-other", crew::computer_off_other_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-light", crew::rail_light_scene),
             ("crew-rail-folded", crew::rail_folded_scene),

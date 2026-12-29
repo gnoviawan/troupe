@@ -239,7 +239,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .thin_bar(t);
             // Under the form, not in it: a long one scrolls and these stay in reach.
             // The sheet's own ✕ is the way out.
-            let foot = row().w_full().px(28.0).pt(12.0).child(save.grow(1.0));
+            let foot = row().key("crew-look-foot").w_full().px(28.0).pt(12.0).child(save.grow(1.0));
             let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
             MobileSheet::new("crew-look", title)
                 .open(true)

@@ -120,6 +120,7 @@ pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
 mod computers;
+pub(crate) use computers::told_over_talk;
 pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
@@ -285,7 +286,7 @@ mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
+    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_other_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
     rail_light_scene, rail_scene, switch_computers_scene,
 };
 mod ran_on;

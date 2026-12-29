@@ -334,15 +334,34 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
 /// stands where a chat has its message box.
 const PAGE_FEET: [&str; 5] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot", "crew-skill-foot"];
 
-/// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset, unless the
-/// privacy notice shows, which stays until the user closes it; the desktop clears the tool strip.
-/// Both rise above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]),
-/// from last frame's layout. The foot of a page ([`PAGE_FEET`]) lifts them on a phone too.
+/// What else a phone has at that edge, where the toasts are as wide as the window: the message boxes
+/// that are not a composer's, and the buttons under an open sheet.
+const PHONE_FEET: [&str; 11] = [
+    "crew-group-composer",
+    "crew-chat-waiting-box",
+    "crew-edit-foot",
+    "crew-look-foot",
+    "crew-routine-foot",
+    "crew-group-form-foot",
+    "crew-idea-edit-foot",
+    "crew-routine-panel-dialog/footer",
+    "crew-rule-sheet-dialog/footer",
+    "crew-app-sheet-dialog/footer",
+    "git-commit-box",
+];
+
+/// The corner toasts sit in, `[right, bottom]`: the desktop clears the tool strip. Both shells rise
+/// above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]) and above the
+/// foot of a page ([`PAGE_FEET`]), a phone above its [`PHONE_FEET`] too, from last frame's layout.
+/// The phone's drawer covers all of that, so the toasts in it keep the plain inset.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
     let Some(window) = rune::memo::layout_size("overlay-root") else { return [INSET, INSET] };
     let mut under: Vec<[f32; 4]> = PAGE_FEET.into_iter().filter_map(rune::memo::window_layout).collect();
-    if desktop || s.session.privacy.notice.open {
+    if !desktop {
+        under.extend(PHONE_FEET.into_iter().filter_map(rune::memo::window_layout));
+    }
+    if desktop || s.session.privacy.notice.open || !crate::phone::toasts_in_drawer(s) {
         under.extend(s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))));
     }
     let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };

@@ -343,17 +343,42 @@ fn a_change_on_another_device_takes_the_draft_along_and_sends_nothing() {
     assert!(sent(&rt).is_empty());
 }
 
+/// The talk has what was said before in front of it, so a way to the same words says that something
+/// is missing. It is there only for what this page has not.
 #[test]
-fn the_earlier_chat_can_be_read() {
+fn the_earlier_chat_can_be_read_where_this_talk_does_not_have_it() {
+    const EARLIER: &str = "crew-apart-earlier";
     for size in SIZES {
         let mut s = State::default();
         crew::member_went_over_scene(&mut s);
         let mut rt = runtime_with(s, size);
-        assert!(says(&rt, "Mia goes on with ChatGPT"));
-        tap_settled(&mut rt, "crew-apart-earlier");
+        assert!(says(&rt, "Mia goes on with ChatGPT") && tells(&rt, "Two things: Kopi Senja wants 20 kg"));
+        assert!(!present(&rt, EARLIER), "{size:?}");
+
+        // A computer that could not read the old chat gives the new one alone.
+        update(&mut rt, |s| {
+            s.session.chat.acp.messages.get_mut(TO).expect("the new chat").retain(|message| !message.id.starts_with("switch-splice:"));
+        });
+        assert!(!tells(&rt, "Two things: Kopi Senja wants 20 kg"));
+        tap_settled(&mut rt, EARLIER);
         assert!(rt.state.only_reads(FROM) && tells(&rt, "Two things: Kopi Senja wants 20 kg"));
         assert!(!says(&rt, "Mia goes on with ChatGPT"), "that came after it");
     }
+}
+
+#[test]
+fn a_chat_from_before_the_ones_in_the_talk_can_still_be_read() {
+    let mut s = State::default();
+    crew::member_went_over_scene(&mut s);
+    let mut crew = with_new_chat(&s, TO, AGENT);
+    let mia = crew["members"].as_array_mut().expect("the crew").iter_mut().find(|m| m["id"] == "mia").expect("Mia");
+    let personal = |chat: &str, ended: bool| json!({"chatId": chat, "place": {"kind": "personal"}, "ended": ended});
+    mia["chats"] = json!([personal("crew-mia-0", true), personal(FROM, true), personal(TO, false)]);
+    s.crew.apply_watch(crew).expect("the crew");
+    s.session.host = Some(crate::host::Host::quiet());
+    let mut rt = runtime_with(s, SIZES[1]);
+    tap_settled(&mut rt, "crew-apart-earlier");
+    assert!(matches!(&rt.state.crew.crew_page, model::crew::CrewPage::Chat { session_id } if session_id == "crew-mia-0"));
 }
 
 #[test]
@@ -479,5 +504,25 @@ fn brain_offers_the_same_for_the_own_chat() {
         answer(&mut rt, Err("CREW_CHAT_FAILED"));
         assert!(says(&rt, "Mia did not change here"));
         assert!(!disabled(&rt, "crew-brain-go-on"));
+    }
+}
+
+/// On a phone the button stands under the words. Its lower half was cut off by the card's edge.
+#[test]
+fn the_button_for_the_own_chat_lies_whole_in_its_card() {
+    for size in [(390.0, 844.0), (320.0, 640.0), (1440.0, 900.0)] {
+        let mut s = State::default();
+        crew::about_brain_go_on_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key}")).rect;
+        let words = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("own chat stays with")));
+        let (words, button, row) = (words.expect("the words").rect, rect("crew-brain-go-on"), rect("crew-brain-own-chat"));
+        let card = rect("crew-brain-runs-card");
+        assert!(words[1] >= row[1] + 7.5 && button[1] + button[3] <= row[1] + row[3] - 7.5, "{size:?}: {words:?} {button:?} in {row:?}");
+        assert!(row[1] + row[3] <= card[1] + card[3], "{size:?}: {row:?} in {card:?}");
+        assert!(button[0] >= row[0] && button[0] + button[2] <= row[0] + row[2], "{size:?}: {button:?} in {row:?}");
+        if size.0 < 400.0 {
+            assert!(button[1] >= words[1] + words[3] + 7.5, "{size:?}: the button is under the words");
+        }
     }
 }

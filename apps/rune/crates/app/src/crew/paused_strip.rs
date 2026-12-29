@@ -12,7 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::{computers, member_view};
 use crate::State;
 
-/// Its height, and on a phone the height of its button.
+/// Its height, and on a phone the height of its button. Two lines of words go into that.
 const HEIGHT: f32 = 36.0;
 const TOUCH: f32 = 44.0;
 
@@ -65,10 +65,9 @@ pub(super) fn button(t: &'static Tokens, words: &str, disabled: bool, phone: boo
 pub(super) fn line(t: &'static Tokens, said: Said, button: Option<El>, phone: bool) -> El {
     let c = &t.colors;
     let (size, tall) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
-    let words = |words: String, weight: f32, ink: rune::Color| {
-        text(words).font(sans(size, weight, tall)).color(ink).single_line().truncate().shrink().min_w(0.0)
-    };
-    row()
+    let words = |words: String, weight: f32, ink: rune::Color| text(words).font(sans(size, weight, tall)).color(ink).min_w(0.0);
+    let title = words(said.title, 500.0, c.foreground);
+    let out = row()
         .key(said.key)
         .role("status")
         .w_full()
@@ -80,9 +79,13 @@ pub(super) fn line(t: &'static Tokens, said: Said, button: Option<El>, phone: bo
         .items_center()
         .fill(c.card)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(icon(said.glyph, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(words(said.title, 500.0, c.foreground))
-        .children((!phone).then(|| words(said.detail.to_owned(), 400.0, c.muted_foreground)))
-        .child(rune::el().grow(1.0))
-        .children(button)
+        .child(icon(said.glyph, 14.0).color(c.muted_foreground).a11y_hidden());
+    let out = if phone {
+        // The narrowest phone needs two lines beside the button. The row is as tall as both.
+        out.child(title.wrap().max_lines(2).grow(1.0))
+    } else {
+        let detail = words(said.detail.to_owned(), 400.0, c.muted_foreground);
+        out.child(title.single_line().truncate().shrink()).child(detail.single_line().truncate().shrink()).child(rune::el().grow(1.0))
+    };
+    out.children(button)
 }

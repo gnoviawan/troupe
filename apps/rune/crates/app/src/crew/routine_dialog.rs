@@ -112,6 +112,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
             // Under the form, not in it: a long one scrolls and these stay in reach. The sheet's
             // own ✕ is the way out.
             let foot = col()
+                .key("crew-routine-foot")
                 .w_full()
                 .px(28.0)
                 .pt(12.0)
