@@ -252,12 +252,16 @@ fn a_skill_that_was_followed_stands_between_the_message_and_its_answer() {
     }
 }
 
+/// The clock of the computer they work on is ahead, so the use of the first turn has a time after
+/// everything else that was said.
 #[test]
 fn a_call_that_opened_no_skill_keeps_its_own_words() {
     let mut rt = drawn(crew::chat_followed_scene, DESKTOP);
     let other = json!({"lastUses": [followed("u1", 1)]});
     update(&mut rt, |s| s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &other)));
     assert!(says(&rt, "Looked up how to do it"), "the use of another turn is not this one's");
+    let places = ["crew-message-a1", "crew-steps-crew-bima-skill-u1-invoices", "crew-message-turn:u2"].map(|key| rect(&rt, key)[1]);
+    assert!(places.is_sorted(), "{places:?}");
 }
 
 #[test]
