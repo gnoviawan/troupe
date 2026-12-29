@@ -33,8 +33,8 @@ pub mod data_lock;
 pub mod diagnostics;
 mod exit_cleanup;
 mod git_remote;
-// Returns freed heap to the OS after large history reads (#2251).
-mod heap_trim;
+// Returns freed heap to the OS (#2251). Each host binary calls `start`.
+pub mod heap_trim;
 // GitHub issues & PRs through the host `gh` CLI; shared by the Tauri commands
 // and the `/github/*` web routes.
 mod github;
@@ -47,6 +47,8 @@ mod junction;
 mod legacy_uninstall;
 mod logging;
 mod machine_memory;
+// Stops glibc from keeping freed arena tops; `server_main.rs` applies it.
+pub mod malloc_tuning;
 // Renames a macOS bundle still installed as "Termul Manager.app" to
 // "Troupe.app" at start; pure decisions tested on every CI platform.
 mod macos_bundle_name;
@@ -1685,6 +1687,7 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("failed to resolve app data directory: {error}"))?
                 .join("acp-sessions");
+            heap_trim::start();
             let persistence_started = std::time::Instant::now();
             let session_persistence =
                 match tauri::async_runtime::block_on(SessionPersistence::open(
