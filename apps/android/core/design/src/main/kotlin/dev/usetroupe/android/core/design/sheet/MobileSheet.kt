@@ -155,7 +155,7 @@ fun TroupeMobileSheet(
     val wasOpen = rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(wanted) { if (!wanted) wasOpen.value = false }
     OverPage(wanted) { shown, onClosed ->
-        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, pinned, footer, content, tallHeight)
+        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, pinned, footer, content, tallHeight = tallHeight)
     }
 }
 
