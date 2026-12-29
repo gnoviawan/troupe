@@ -239,6 +239,26 @@ fn two_commands_that_read_as_one_get_no_yes() {
     assert_eq!(buttons("two", "npm test\nrm -rf build"), REJECT);
 }
 
+/// The app has the title as the agent wrote it, and a push has its first letters.
+#[test]
+fn a_long_command_reads_the_same_in_the_app() {
+    let crew = Crew::new();
+    let command = "npm run build -- --all\n".repeat(9);
+    asks(&crew, "run", "npm run …", runs(command.len()));
+    let payload = json!({ "requestId": "run", "toolCall": { "title": command } });
+    let event = agent_event(Some(CHAT), "acp:permission_request", &payload, None).unwrap();
+    let card = crew.store.requests.card("run").unwrap();
+    let request = serde_json::from_value(card).unwrap();
+    let in_app = notices::request("Mia", &request, Some(&command));
+    assert_eq!(crew.bodies(&event), [in_app.shown.clone(), in_app.hidden]);
+    assert!(in_app.shown.ends_with('…'), "{}", in_app.shown);
+    let does = "Mia wants to run a command on your computer: ";
+    assert_eq!(
+        in_app.shown.strip_prefix(does).unwrap().chars().count(),
+        120
+    );
+}
+
 #[test]
 fn a_request_to_look_at_first_stays_as_it_was() {
     let crew = Crew::new();

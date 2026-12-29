@@ -6,6 +6,7 @@
 //! nothing else: no group, no job, no file and no address.
 
 use std::fmt;
+use std::iter::once;
 
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkPhase as Phase, CrewWorkState as Is, CrewWorkWhy as Why};
@@ -21,6 +22,9 @@ const GOAL: usize = 60;
 /// The most letters of a request. It has more room than an answer, because a yes from a notification
 /// is only offered for what stands there in full.
 const REQUEST: usize = 200;
+/// The most letters of what the AI calls a request, like a command. A push of any chat has no more of it
+/// (`sanitize_title` in the host's `web/push/payload.rs`), so the app's notice has not either.
+const TITLE: usize = 120;
 
 /// The words of one notification.
 #[derive(Clone, PartialEq, Eq)]
@@ -186,7 +190,7 @@ pub fn request(name: &str, request: &ApprovalRequest, title: Option<&str>) -> Sa
     if let Some(shown) = look_first(name, request) {
         return Says::new(shown, needs_you(name));
     }
-    let call: Option<Map<String, Value>> = title.map(|title| Map::from_iter([("title".to_owned(), json!(title))]));
+    let call: Option<Map<String, Value>> = title.map(short).map(|title| Map::from_iter([("title".to_owned(), json!(title))]));
     let words = request.words(name, call.as_ref());
     let (all, is_all) = match &words.command {
         Some(command) => (format!("{}: {command}", words.title), is_whole(command)),
@@ -200,6 +204,15 @@ pub fn request(name: &str, request: &ApprovalRequest, title: Option<&str>) -> Sa
     let says = Says::careful(shown, needs_you(name));
     let is_all = is_all && says.shown != says.hidden;
     Says { is_all, ..says }
+}
+
+/// `title` as it is, or its first letters in one line when it has more than [`TITLE`].
+fn short(title: &str) -> String {
+    let line = one_line(title, usize::MAX);
+    if line.chars().count() <= TITLE {
+        return title.to_owned();
+    }
+    line.chars().take(TITLE - 1).chain(once('…')).collect()
 }
 
 /// Whether the sentence of a request has the whole title in it, or the name of the tool where the title
