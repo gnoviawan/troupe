@@ -6,7 +6,9 @@
 pub mod changed;
 pub mod files;
 pub mod finding_words;
+pub mod letters;
 pub mod names;
+pub mod programs;
 pub mod request_words;
 pub mod requests;
 pub mod shown_files;

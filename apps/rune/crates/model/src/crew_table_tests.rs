@@ -105,5 +105,7 @@ fn letters_nobody_can_be_sure_of_are_marked_and_not_guessed() {
     let read = Some(("Café;4".to_owned(), Letters::Other));
     assert_eq!(words(wide([0xff, 0xfe], u16::to_le_bytes)), read);
     assert_eq!(words(wide([0xfe, 0xff], u16::to_be_bytes)), read);
+    // A writer that leaves its mark out.
+    assert_eq!(words(wide([0xff, 0xfe], u16::to_le_bytes)[2..].to_vec()), read);
     assert_eq!(words(b"PK\x03\x04\0\0".to_vec()), None, "no words at all");
 }

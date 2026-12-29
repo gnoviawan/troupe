@@ -73,6 +73,22 @@ fn fetched(rt: &Runtime<State>, key: &str) -> usize {
     rt.state.session.host.as_ref().expect("a host").asked(key).len()
 }
 
+/// One row, whose file has these `fields`. `at_home` on the computer that has it.
+fn row_of(fields: &Value, at_home: bool, size: (f32, f32)) -> Runtime<State> {
+    let mut s = live(invoice_talk);
+    s.session.host = Some(crate::host::Host::quiet());
+    if at_home {
+        crate::explorer_host_tests::install_openers();
+        s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+        s.host_switcher.is_local_supervised = true;
+    }
+    host_tells(&mut s, &[file(fields)]);
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(0.1);
+    rt
+}
+
 /// The key under which the bytes of the invoice are read.
 fn invoice_key() -> String {
     format!("crew-made:{INVOICE}/-/5f1c2a90b7d34e68")
@@ -283,6 +299,45 @@ fn open_shows_the_file_over_the_talk() {
 }
 
 #[test]
+fn a_program_is_only_kept_on_every_device_and_the_viewer_offers_the_same() {
+    for (size, at_home) in [(DESKTOP, true), (DESKTOP, false), (PHONE, false)] {
+        let mut rt = row_of(&json!({"name": "start.fish", "kind": "program"}), at_home, size);
+        assert!(says(&rt, "A program. Troupe doesn't open it.") && !says(&rt, "Open"));
+        tap_settled(&mut rt, OPEN);
+        assert_eq!(fetched(&rt, &invoice_key()), 1, "a copy of it is fetched");
+
+        let mut open = row_of(&json!({"name": "start.fish", "kind": "program"}), at_home, size);
+        update(&mut open, |s| {
+            let source = model::crew_sources::Source::of_key(&invoice_key()).expect("its key");
+            s.view_file(crew::viewer::Handed::of(&source, "start.fish"));
+        });
+        assert!(says(&open, "This is a program. Troupe doesn't open it.") && says(&open, "Save a copy"));
+        assert!(!says(&open, "Open in its own app"));
+    }
+}
+
+#[test]
+fn a_file_that_is_too_big_to_come_says_where_it_is_and_its_row_grows_no_line() {
+    let big = json!({"name": "Shop.mp4", "kind": "video", "size": 200 * 1024 * 1024});
+    let long = "This file is too big to bring here. It is in Bima's folder on your computer.";
+    for (size, words) in [(DESKTOP, long), (PHONE, "Too big to bring here. It is in Bima's folder."), (SMALL_PHONE, "Too big to bring here. It is in Bima's folder.")] {
+        let rt = row_of(&big, false, size);
+        assert!(says(&rt, words) && !present(&rt, OPEN), "at {size:?}");
+        assert!((rect(&rt, ROW)[3] - 64.0).abs() < 0.5, "at {size:?}");
+        assert!(present(&rt, MORE), "its maker can still be asked at {size:?}");
+    }
+    let here = row_of(&big, true, DESKTOP);
+    assert!(!says(&here, long) && says(&here, "Show in folder"));
+}
+
+#[test]
+fn a_kind_the_viewer_keeps_from_the_computers_apps_is_kept_from_them_in_its_row() {
+    for (name, kind, button) in [("Prices.xlsm", "table", "Save a copy"), ("Prices.xlsx", "table", "Open"), ("Book.epub", "document", "Open")] {
+        assert!(says(&row_of(&json!({"name": name, "kind": kind}), true, DESKTOP), button), "{kind}: {button}");
+    }
+}
+
+#[test]
 fn a_file_that_changes_while_it_is_open_says_so_and_the_new_one_can_be_shown() {
     let notes = |rev: u64, state: &str, mark: &str| file(&json!({"name": "Notes.md", "kind": "text", "rev": rev, "state": state, "mark": mark}));
     let mut s = live(invoice_talk);
@@ -297,6 +352,8 @@ fn a_file_that_changes_while_it_is_open_says_so_and_the_new_one_can_be_shown() {
     assert!(says(&rt, NEW_ONE) && says(&rt, "Deliver on Friday."));
     hears(&mut rt, &json!({"files": [notes(3, "gone", "b2")]}));
     assert!(!says(&rt, NEW_ONE) && says(&rt, "Deliver on Friday."), "what is open stays");
+    hears(&mut rt, &json!({"files": [notes(4, "here", "a1")]}));
+    assert!(!present(&rt, "crew-viewer-changed"), "it is the open one again");
 }
 
 #[test]
@@ -311,6 +368,35 @@ fn a_picture_of_a_row_opens_without_being_fetched_again() {
 }
 
 #[test]
+fn an_open_picture_that_has_changed_says_so_over_it_and_moves_nothing() {
+    const IMAGE: &str = "image-lightbox-image-0";
+    let label = |rev: u64, state: &str| file(&json!({"id": "made-label", "name": "Label Gayo Wine front.png", "kind": "picture", "rev": rev, "state": state, "mark": "9d0e"}));
+    for size in SIZES {
+        let mut rt = drawn(scenes::three_scene, size);
+        tap_settled(&mut rt, "crew-made-row-made-label-press");
+        let before = rect(&rt, IMAGE);
+        assert!(!present(&rt, "crew-viewer-changed"));
+        hears(&mut rt, &json!({"files": [label(2, "changed")]}));
+        assert!(says(&rt, "This picture has changed."), "at {size:?}");
+        assert_eq!(rect(&rt, IMAGE), before, "at {size:?}");
+        let [x, y, w, h] = rect(&rt, "crew-viewer-changed");
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= size.0 && h <= 48.0, "one line at {size:?}");
+        rt.pointer_down(x + 16.0, y + h / 2.0);
+        rt.pointer_up(x + 16.0, y + h / 2.0);
+        rt.settle_all();
+        assert!(rt.state.overlays.is_open(LIGHTBOX), "a press on the words closes nothing at {size:?}");
+
+        tap_settled(&mut rt, "crew-viewer-show-new");
+        assert!(rt.state.overlays.is_open(LIGHTBOX) && !present(&rt, "crew-viewer-changed"));
+        let store = rt.state.session.chat.images.clone().expect("a store");
+        store.take_wanted();
+        assert!(store.is_reading("crew-made:made-label/-/9d0e"), "the new one comes at {size:?}");
+        hears(&mut rt, &json!({"files": [label(3, "gone")]}));
+        assert!(says(&rt, "This picture is not there any more.") && !says(&rt, NEW_ONE), "at {size:?}");
+    }
+}
+
+#[test]
 fn in_code_open_goes_to_the_viewers_of_code() {
     let mut rt = drawn(scenes::code_scene, DESKTOP);
     assert_eq!(rows(&rt), [ROW]);
@@ -320,6 +406,83 @@ fn in_code_open_goes_to_the_viewers_of_code() {
     let leaves = model::workspace::leaves(rt.state.session.workspace.root());
     let has_it = |tab: &Tab| matches!(tab, Tab::Editor { file_path, .. } if file_path == path);
     assert!(leaves.iter().any(|leaf| leaf.tabs.iter().any(has_it)), "a tab has it");
+}
+
+/// A list with these files, open over the talk of `scene`.
+fn listed(scene: fn(&mut State), items: &[Value], size: (f32, f32)) -> Runtime<State> {
+    let mut rt = drawn(scene, size);
+    update(&mut rt, |s| s.show_made_list(INVOICE, &json!({"count": items.len(), "items": items})));
+    rt
+}
+
+/// A file of that list.
+fn item(fields: &Value) -> Value {
+    let mut out = json!({"item": 0, "name": "Notes.md", "path": "/home/owner/.troupe/crew/bima/Notes.md", "kind": "text", "fits": true, "size": 40, "state": "here", "mark": "i0"});
+    out.as_object_mut().expect("a file").extend(fields.as_object().expect("fields").clone());
+    out
+}
+
+const LIST: &str = "crew-made-files";
+/// The button of the first file of the list.
+const LISTED: &str = "crew-made-row-made-invoice-0-press";
+
+#[test]
+fn in_code_a_file_of_the_list_opens_in_a_tab_and_the_list_goes() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = listed(scenes::code_scene, &[item(&json!({}))], size);
+        assert!(present(&rt, LIST));
+        tap_settled(&mut rt, LISTED);
+        assert!(!present(&rt, LIST) && !rt.state.in_crew(), "nothing lies over the tab at {size:?}");
+        let leaves = model::workspace::leaves(rt.state.session.workspace.root());
+        let has_it = |tab: &Tab| matches!(tab, Tab::Editor { file_path, .. } if file_path.ends_with("/Notes.md"));
+        assert!(leaves.iter().any(|leaf| leaf.tabs.iter().any(has_it)), "a tab has it at {size:?}");
+    }
+}
+
+/// How often the files of the list were asked for.
+fn read_lists(rt: &Runtime<State>) -> usize {
+    fetched(rt, &format!("/fs/made-file?id={INVOICE}"))
+}
+
+/// The computer answers with the files of the list.
+fn hands(rt: &mut Runtime<State>, items: &[Value]) {
+    update(rt, |s| s.crew_made_listed(INVOICE, Ok(json!({"count": items.len(), "items": items}))));
+}
+
+#[test]
+fn try_again_on_a_file_of_the_list_reads_the_list_again() {
+    for size in [DESKTOP, PHONE] {
+        let away = item(&json!({"state": "away"}));
+        let mut rt = listed(scenes::one_scene, std::slice::from_ref(&away), size);
+        tap_settled(&mut rt, LISTED);
+        tap_settled(&mut rt, LISTED);
+        assert_eq!(read_lists(&rt), 1, "one press, one question at {size:?}");
+        assert!(says(&rt, "Your computer can't reach this file right now."), "the rows stay at {size:?}");
+        update(&mut rt, |s| s.crew_made_listed(INVOICE, Err(client::http::HttpError::Network(String::new()))));
+        assert!(present(&rt, LISTED), "and also when that fails at {size:?}");
+        tap_settled(&mut rt, LISTED);
+        assert_eq!(read_lists(&rt), 2);
+        hands(&mut rt, &[item(&json!({}))]);
+        assert!(!says(&rt, "Your computer can't reach this file right now."));
+        tap_settled(&mut rt, LISTED);
+        assert_eq!(fetched(&rt, &format!("crew-made:{INVOICE}/0/i0")), 1, "it opens at {size:?}");
+    }
+}
+
+#[test]
+fn a_file_of_the_list_that_is_another_one_by_now_shows_the_new_one() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = listed(scenes::one_scene, &[item(&json!({}))], size);
+        tap_settled(&mut rt, LISTED);
+        let key = |mark: &str| format!("crew-made:{INVOICE}/0/{mark}");
+        update(&mut rt, |s| assert!(s.viewer_read(&key("i0"), Err(("CREW_FILE_CHANGED".into(), String::new()))).is_none()));
+        assert!(says(&rt, "This file has changed since."));
+        assert_eq!(read_lists(&rt), 1, "nobody else tells at {size:?}");
+        hands(&mut rt, &[item(&json!({"mark": "i1", "state": "changed"}))]);
+        tap_settled(&mut rt, "crew-viewer-show-new");
+        update(&mut rt, |s| assert!(s.viewer_read(&key("i1"), Ok(b"The new words.".to_vec())).is_none()));
+        assert!(says(&rt, "The new words."), "at {size:?}");
+    }
 }
 
 #[test]
@@ -399,6 +562,21 @@ fn a_small_picture_is_asked_for_near_the_window_and_one_at_a_time_on_a_phone() {
     assert_eq!(fetched(&rt, &invoice_key()), 1);
     ticks(&mut rt, 2.0);
     assert_eq!(fetched(&rt, &invoice_key()), 1, "once");
+}
+
+#[test]
+fn a_photo_nothing_here_draws_goes_to_its_own_app_and_is_not_fetched_for_its_row() {
+    for (name, wanted, at_home, button) in [("Kitchen.png", 1, true, "Open"), ("Kitchen.heic", 0, true, "Open"), ("Kitchen.heic", 0, false, "Save a copy")] {
+        let mut rt = row_of(&json!({"name": name, "kind": "picture"}), at_home, DESKTOP);
+        let store = crate::chat_images::ChatImages::new(std::sync::Arc::new(|| {}));
+        update(&mut rt, |s| s.session.chat.images = Some(store.clone()));
+        rt.update_if(|s, tx| s.crew_made_tick(1.0, tx).0);
+        assert_eq!(store.take_wanted().files.len(), wanted, "{button}");
+        assert!(says(&rt, button), "{button}");
+        tap_settled(&mut rt, OPEN);
+        assert_eq!(rt.state.overlays.is_open(LIGHTBOX), wanted == 1, "{button}");
+        assert!(!present(&rt, VIEWER));
+    }
 }
 
 /// Bima's answer, which is written while his turn is still at work. `knows` is whether the computer

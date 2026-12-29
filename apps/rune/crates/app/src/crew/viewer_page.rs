@@ -40,6 +40,10 @@ impl State {
     }
 
     pub(super) fn page_answered(&mut self, result: Result<Value, HttpError>) {
+        let place = self.crew_ui.viewer.open.as_ref().and_then(|open| open.found.clone());
+        if let (Err(HttpError::Refused { code, .. }), Some(place)) = (&result, place) {
+            self.made_refused(&place, code);
+        }
         let is_live = self.session.status == client::link::Status::Live;
         let now = self.now;
         let address = self.session.host.as_ref().map(|host| host.address().trim_end_matches('/').to_owned());

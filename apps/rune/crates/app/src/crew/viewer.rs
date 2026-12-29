@@ -30,6 +30,8 @@ use crate::host::Fetch;
 
 #[path = "viewer_page.rs"]
 mod page;
+#[path = "viewer_picture.rs"]
+mod picture;
 
 /// The overlay the viewer opens under.
 pub(crate) const VIEWER: &str = "crew-viewer";
@@ -120,13 +122,6 @@ pub(super) struct Open {
 
 type Over = (bool, CrewPage, bool, Option<String>);
 
-/// A copy whose bytes are here. The question where to keep it needs a frame.
-struct Kept {
-    name: String,
-    mime: String,
-    bytes: Vec<u8>,
-}
-
 #[derive(Default)]
 pub(crate) struct ViewerUi {
     open: Option<Open>,
@@ -134,11 +129,9 @@ pub(crate) struct ViewerUi {
     last: u64,
     /// The pages of a PDF, as Code's viewer has them.
     pub(super) pages: Viewers,
-    /// The bytes of this place are fetched to keep a copy of them.
-    saving: Option<String>,
-    copy: Option<Kept>,
-    /// The picture the chats' viewer shows for this one.
+    /// The picture the chats' viewer shows for this one, and what became of it since.
     picture: Option<Handed>,
+    pub(super) picture_since: Since,
     /// What the file is by now that is shown or on its way, when somebody told so.
     newer: Option<Handed>,
 }
@@ -158,21 +151,15 @@ impl ViewerUi {
         self.newer.is_some()
     }
 
-    pub(super) fn is_saving(&self) -> bool {
-        self.saving.is_some()
-    }
-
     /// The overlay is gone.
     pub(crate) fn closed(&mut self) {
         self.open = None;
         self.newer = None;
-        self.saving = None;
         self.pages.files.clear();
     }
 
     /// The old link took every answer it owed.
     pub(crate) fn relink(&mut self) {
-        self.saving = None;
         if let Some(open) = &mut self.open {
             open.lost |= matches!(open.stage, Stage::Coming);
             open.look = (open.mark.is_some() || matches!(open.stage, Stage::Page(_))).then_some(0.0);
@@ -310,18 +297,34 @@ impl State {
         self.crew.members.iter().find(owner).map(|m| m.name.clone())
     }
 
-    /// The file `was` is another one by now, or gone. One that is open stays as it is and says so, and
-    /// "Show the new one" shows `now`.
+    /// The file `was` is another one by now, gone, or there again. One that is open stays as it is and
+    /// says so, and "Show the new one" shows `now`.
     pub(crate) fn viewed_file_changed(&mut self, was: &Source, now: Option<Handed>) {
         let ui = &mut self.crew_ui.viewer;
         let is_it = |file: &Handed| file.source().is_some_and(|source| source.is_same_file(was));
-        if ui.picture.as_ref().is_some_and(is_it) {
-            ui.newer = now;
+        let since = |file: &Handed| match &now {
+            // It is the very file that is open.
+            Some(now) if now.places == file.places => Since::Same,
+            Some(_) => Since::Changed,
+            None => Since::Gone,
+        };
+        if let Some(file) = ui.picture.as_ref().filter(|file| is_it(file)) {
+            ui.picture_since = since(file);
+            ui.newer = now.filter(|_| ui.picture_since == Since::Changed);
         } else if let Some(open) = ui.open.as_mut().filter(|open| is_it(&open.file)) {
+            let since = since(&open.file);
+            if since == Since::Same {
+                open.since = since;
+                ui.newer = None;
+                if matches!(open.stage, Stage::Not(Trouble::Missing | Trouble::Changed)) {
+                    self.read_viewed();
+                }
+                return;
+            }
             // Of a web page nothing is on screen that could stay as it was.
             let is_lost = now.is_none() && matches!(open.stage, Stage::Page(_));
             if open.stage.is_shown() && !is_lost {
-                open.since = if now.is_some() { Since::Changed } else { Since::Gone };
+                open.since = since;
             }
             ui.newer = now;
             if is_lost {
@@ -353,7 +356,6 @@ impl State {
     pub(super) fn read_viewed(&mut self) {
         let ui = &mut self.crew_ui.viewer;
         ui.pages.files.clear();
-        ui.saving = None;
         ui.last += 1;
         let ticket = ui.last;
         let Some(open) = &mut ui.open else { return };
@@ -526,6 +528,9 @@ impl State {
 
     /// The bytes the host read under `key`. They are given back when the viewer did not ask for them.
     pub(crate) fn viewer_read(&mut self, key: &str, result: Result<Vec<u8>, (String, String)>) -> Option<Result<Vec<u8>, (String, String)>> {
+        if let Err((code, _)) = &result {
+            self.made_refused(key, code);
+        }
         let ui = &mut self.crew_ui.viewer;
         if let Err((code, message)) = &result
             && ui.picture.as_ref().is_some_and(|file| file.places.first().is_some_and(|place| place == key))
@@ -533,15 +538,6 @@ impl State {
             // The store of the pictures hears of it too.
             self.picture_failed(Trouble::of(code, message));
             return Some(result);
-        }
-        if ui.saving.as_deref() == Some(key) {
-            ui.saving = None;
-            let name = ui.open.as_ref().map(|open| open.file.name.clone()).unwrap_or_default();
-            match result {
-                Ok(bytes) => ui.copy = Some(Kept { mime: mime_of(&name).to_owned(), name, bytes }),
-                Err(_) => self.toast_error(NOT_SAVED, ""),
-            }
-            return None;
         }
         let Some(open) = ui.open.as_mut().filter(|open| open.waits.as_deref() == Some(key)) else { return Some(result) };
         let bytes = match result {
@@ -553,12 +549,7 @@ impl State {
         };
         open.waits = None;
         if open.kind != Shown::Pdf {
-            let read = if open.kind == Shown::Table {
-                crew_table::words(bytes)
-            } else {
-                String::from_utf8(bytes).ok().filter(|words| !words.contains('\0')).map(|words| (words, Letters::Same))
-            };
-            let stage = read.map_or(Stage::Not(Trouble::Kind), |(words, letters)| open.reads(words, letters));
+            let stage = crew_table::words(bytes).map_or(Stage::Not(Trouble::Kind), |(words, letters)| open.reads(words, letters));
             self.viewer_shows(stage);
         } else if let Some(why) = Trouble::of_pdf(&bytes) {
             self.viewer_shows(Stage::Not(why));
@@ -585,7 +576,8 @@ impl State {
             }
         }
         let image = ChatImage { name: file.name.clone(), source: ImageSource::File(place) };
-        self.crew_ui.viewer.picture = Some(file);
+        let ui = &mut self.crew_ui.viewer;
+        (ui.picture, ui.picture_since) = (Some(file), Since::Same);
         self.open_lightbox(vec![image], 0);
     }
 
@@ -613,11 +605,17 @@ impl State {
         Some(model::crew_made::source(file, None).key())
     }
 
+    /// Whether the copy of the open file is on its way.
+    pub(super) fn keeps_viewed(&self) -> bool {
+        let found = || self.crew_ui.viewer.open.as_ref().and_then(|open| open.found.clone());
+        self.viewed_made().or_else(found).is_some_and(|place| self.keeps_copy(&place))
+    }
+
     /// Keep a copy of the open file on this device.
     pub(super) fn save_viewed_file(&mut self, tx: &mut Tx) {
         let made = self.viewed_made();
-        let ui = &mut self.crew_ui.viewer;
-        let Some(open) = ui.open.as_ref().filter(|open| (open.can_save() || made.is_some()) && ui.saving.is_none()) else { return };
+        let ui = &self.crew_ui.viewer;
+        let Some(open) = ui.open.as_ref().filter(|open| open.can_save() || made.is_some()) else { return };
         let bytes = match &open.stage {
             Stage::Words(words) | Stage::Table(_, words) if open.letters == Letters::Same => Some(words.as_bytes().to_vec()),
             Stage::Pages => ui.pages.files.get(&open.page_key()).and_then(|viewer| match &viewer.load {
@@ -631,13 +629,8 @@ impl State {
             let mime = mime_of(&name).to_owned();
             return crate::chat_lightbox::save_bytes(self, say::SAVE.to_owned(), name, bytes, NOT_SAVED.to_owned(), mime, tx);
         }
-        let Some(place) = made.or_else(|| open.found.clone()) else { return };
-        match &mut self.session.host {
-            Some(host) => {
-                ui.saving = Some(place.clone());
-                host.fetch_bytes(place);
-            }
-            None => self.toast_error(NOT_SAVED, ""),
+        if let Some(place) = made.or_else(|| open.found.clone()) {
+            self.keep_copy(place, &name);
         }
     }
 
@@ -645,9 +638,6 @@ impl State {
     /// changed, and when to come again.
     pub(crate) fn viewer_tick(&mut self, now: f64, tx: &mut Tx) -> (bool, Option<f64>) {
         let mut changed = self.watch_picture();
-        if let Some(copy) = self.crew_ui.viewer.copy.take() {
-            crate::chat_lightbox::save_bytes(self, say::SAVE.to_owned(), copy.name, copy.bytes, NOT_SAVED.to_owned(), copy.mime, tx);
-        }
         let (over, live) = (over(self), link_live(self));
         let Some(open) = &mut self.crew_ui.viewer.open else {
             if self.overlays.is_open(VIEWER) {
@@ -675,23 +665,6 @@ impl State {
         changed |= self.take_pages();
         let next_look = self.look_again(now, live && tx.window_visible());
         (changed, next_page.into_iter().chain(next_look).min_by(f64::total_cmp))
-    }
-
-    /// A picture that is here but is none, and one that somebody closed.
-    fn watch_picture(&mut self) -> bool {
-        let ui = &mut self.crew_ui.viewer;
-        let Some(file) = &ui.picture else { return false };
-        if !self.overlays.is_open(LIGHTBOX) {
-            ui.picture = None;
-            return false;
-        }
-        let place = file.places.first().map_or("", String::as_str);
-        let kept = self.session.chat.images.as_ref().and_then(|store| store.kept(place));
-        let is_broken = kept.is_some_and(|image| image.error().is_some());
-        if is_broken {
-            self.picture_failed(Trouble::Damaged);
-        }
-        is_broken
     }
 
     /// Takes in a PDF that was parsed and the pages that were drawn since the last poll.

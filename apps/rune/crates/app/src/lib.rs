@@ -872,6 +872,8 @@ pub struct State {
     pub(crate) project_switch: project_switch::SwitchUi,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
+    /// The system asks where to keep a file. It refuses a second question meanwhile.
+    pub(crate) asks_where: bool,
     pub route: Route,
     /// A snapshot scene shows the window's own buttons over the view (`window_caption`).
     pub(crate) draws_caption: bool,
@@ -1069,6 +1071,7 @@ impl Default for State {
             project_switch: project_switch::SwitchUi::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
+            asks_where: false,
             route: launch.route,
             draws_caption: false,
             theme: theme::DEFAULT_FAMILY,
@@ -2183,6 +2186,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-made-one-light", crew::made_scenes::one_light_scene),
             ("crew-made-one-indonesian", crew::made_scenes::one_indonesian_scene),
             ("crew-made-three", crew::made_scenes::three_scene),
+            ("crew-made-kept", crew::made_scenes::kept_scene),
             ("crew-made-folder", crew::made_scenes::folder_scene),
             ("crew-made-list", crew::made_scenes::list_scene),
             ("crew-made-changed", crew::made_scenes::changed_scene),
@@ -2301,6 +2305,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-viewer-page", crew::viewer_scenes::page_scene),
             ("crew-viewer-pdf", crew::viewer_scenes::pdf_scene),
             ("crew-viewer-pdf-light", crew::viewer_scenes::pdf_light_scene),
+            ("crew-viewer-picture-changed", crew::made_scenes::picture_changed_scene),
             ("crew-viewer-table", crew::viewer_scenes::table_scene),
             ("crew-viewer-table-light", crew::viewer_scenes::table_light_scene),
             ("crew-viewer-text", crew::viewer_scenes::text_scene),

@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
-use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems};
+use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems, CrewMadeState};
 
-use super::{Made, More, Press, Room, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, press, press_words, shown_as, source, title, words};
+use super::{
+    Made, More, Press, Room, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, other_items, press, press_words,
+    shown_as, source, title, too_big, words,
+};
 use crate::crew_viewer::Shown;
 
 const FIXTURE: &str = include_str!("../../../../../crates/troupe-protocol/fixtures/crew-made.json");
@@ -151,6 +154,9 @@ fn what_became_another_file_is_told_as_it_was() {
     assert!(was(&mut made, "delta.gone").is_empty(), "told once");
     assert!(was(&mut made, "delta.away").is_empty(), "nobody knows that it is another one");
     assert_eq!(was(&mut made, "delta.group_deleted").len(), 1);
+    let mut back = made.get("made-2").expect("a row").clone();
+    (back.rev, back.state) = (back.rev + 1, CrewMadeState::Here);
+    assert_eq!(made.add(&json!({"files": [back]})).others.len(), 1, "it is there again");
 }
 
 #[test]
@@ -242,17 +248,26 @@ fn the_button_does_what_this_device_can_do() {
     let table = [
         (json!({}), Some(Press::Open), Some(Press::Open)),
         (json!({"kind": "picture", "name": "Flyer.png"}), Some(Press::Open), Some(Press::Open)),
+        (json!({"kind": "picture", "name": "Kitchen.heic"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "picture", "name": "Menu.psd"}), Some(Press::OwnApp), Some(Press::Copy)),
         (json!({"kind": "text", "name": "Notes.md"}), Some(Press::Open), Some(Press::Open)),
         (json!({"kind": "table", "name": "Prices.csv"}), Some(Press::Open), Some(Press::Open)),
         (json!({"kind": "table", "name": "Prices.xlsx"}), Some(Press::OwnApp), Some(Press::Copy)),
         (json!({"kind": "document"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "document", "name": "Book.epub"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "sound", "name": "Call.aac"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "packed", "name": "Photos.tgz"}), Some(Press::OwnApp), Some(Press::Copy)),
+        // The viewer's rule keeps these from the computer's own apps, so the row does too.
+        (json!({"kind": "table", "name": "Prices.xlsm"}), Some(Press::Copy), Some(Press::Copy)),
+        (json!({"kind": "packed", "name": "extension.xyz"}), Some(Press::Copy), Some(Press::Copy)),
         (json!({"kind": "drawing"}), Some(Press::Copy), Some(Press::Copy)),
         (json!({"kind": "other"}), Some(Press::Copy), Some(Press::Copy)),
         (json!({"size": 60 * 1024 * 1024}), Some(Press::OwnApp), Some(Press::Copy)),
         (json!({"size": 200 * 1024 * 1024}), Some(Press::Show), None),
         (json!({"kind": "folder", "count": 11}), Some(Press::Show), Some(Press::List)),
         (json!({"kind": "list", "count": 8}), Some(Press::List), Some(Press::List)),
-        (json!({"kind": "program"}), None, None),
+        (json!({"kind": "program", "name": "setup.exe"}), Some(Press::Copy), Some(Press::Copy)),
+        (json!({"kind": "program", "fits": false}), None, None),
         (json!({"fits": false}), None, None),
         (json!({"state": "gone"}), None, None),
         (json!({"state": "away"}), Some(Press::Again), Some(Press::Again)),
@@ -261,6 +276,25 @@ fn the_button_does_what_this_device_can_do() {
         let file = file(fields);
         assert_eq!((press(&file, true), press(&file, false)), (there, far), "case {n}");
     }
+}
+
+#[test]
+fn a_file_that_can_t_come_here_says_where_it_is() {
+    let big = |fields: Value| {
+        let mut file = file(fields);
+        file.size = 200 * 1024 * 1024;
+        file
+    };
+    let past = Who { past: true, ..BIMA };
+    let says = |fields: Value, who, short| too_big(&big(fields), who, short).expect("words");
+    assert_eq!(says(json!({}), BIMA, false), "This file is too big to bring here. It is in Bima's folder on your computer.");
+    assert_eq!(says(json!({"state": "changed"}), BIMA, true), "Too big to bring here. It is in Bima's folder.");
+    assert_eq!(says(json!({}), past, true), "Too big to bring here. It is in Bima's old folder.");
+    assert_eq!(says(json!({"elsewhere": true}), BIMA, true), "Too big to bring here. It is on your computer.");
+    for fields in [json!({"state": "gone"}), json!({"fits": false}), json!({"kind": "folder"}), json!({"kind": "program"})] {
+        assert_eq!(too_big(&big(fields), BIMA, false), None);
+    }
+    assert_eq!(too_big(&file(json!({})), BIMA, false), None);
 }
 
 #[test]
@@ -278,7 +312,7 @@ fn the_menu_has_nothing_that_does_not_work() {
     assert_eq!(more(&file(json!({})), false, true), [More::Copy, More::Ask]);
     assert_eq!(more(&file(json!({"kind": "document"})), false, true), [More::Ask], "the button is the copy");
     assert_eq!(more(&file(json!({"fits": false})), false, false), [More::Copy]);
-    assert_eq!(more(&file(json!({"kind": "program"})), true, true), [More::Ask, More::Show]);
+    assert_eq!(more(&file(json!({"kind": "program"})), true, true), [More::Ask, More::Show], "the button is the copy");
     assert_eq!(more(&file(json!({"kind": "folder"})), true, true), [More::Ask]);
     assert!(more(&file(json!({"state": "gone"})), true, true).is_empty());
     assert!(more(&file(json!({"state": "away"})), true, true).is_empty());
@@ -306,6 +340,8 @@ fn only_a_light_file_that_is_what_it_is_called_shows_itself() {
     for fields in [json!({"size": 11 * 1024 * 1024}), json!({"state": "changed"}), json!({"fits": false}), json!({"kind": "drawing"}), json!({"kind": "table"})] {
         assert!(!has_picture(&file(fields), false));
     }
+    assert!(has_picture(&file(json!({"kind": "picture", "name": "Flyer.png"})), true));
+    assert!(!has_picture(&file(json!({"kind": "picture", "name": "Kitchen.heic"})), false), "nothing here draws it");
     assert_eq!(icon_name(&file(json!({"fits": false}))), "");
     assert_eq!(icon_name(&file(json!({}))), "Invoice 0412.pdf");
 }
@@ -324,7 +360,7 @@ fn the_viewer_shows_what_the_host_found_and_not_what_the_name_says() {
     assert_eq!(shown_as(&file(json!({}))), Shown::Pdf);
     assert_eq!(shown_as(&file(json!({"kind": "program", "fits": false}))), Shown::Program);
     assert_eq!(shown_as(&file(json!({"kind": "text", "name": "Notes.md"}))), Shown::Markdown);
-    assert_eq!(shown_as(&file(json!({"kind": "table", "name": "Prices.csv"}))), Shown::Text);
+    assert_eq!(shown_as(&file(json!({"kind": "table", "name": "Prices.csv"}))), Shown::Table);
 }
 
 #[test]
@@ -337,4 +373,18 @@ fn a_file_of_a_folder_has_a_row_like_any_other() {
     let said: Vec<_> = rows.iter().filter_map(says).collect();
     assert_eq!(said, ["PDF", "Changed since then.", "It is not in Bima's folder any more."]);
     assert_eq!(source(&rows[0], Some(0)).key(), "crew-made:made-3/0/2b7de1409c5fa836");
+}
+
+#[test]
+fn a_list_that_is_read_again_tells_which_of_its_files_are_others() {
+    let was: CrewMadeItems = serde_json::from_value(fixture("/http/items/body")).expect("the items");
+    let folder = file(json!({"kind": "folder"}));
+    assert!(other_items(&folder, &was, &was).is_empty());
+    let mut now = was.clone();
+    now.items[0].mark = "other".into();
+    now.items[1].state = CrewMadeState::Gone;
+    now.items[2].state = CrewMadeState::Here;
+    let told = other_items(&folder, &was, &now);
+    let told: Vec<_> = told.iter().map(|(item, was, now)| (*item, was.name.as_str(), now.as_ref().map(|file| file.mark.as_str()))).collect();
+    assert_eq!(told, [(0, "0401.pdf", Some("other")), (1, "0402.pdf", None), (2, "0403.pdf", Some("6ea915d0bc4732f8"))]);
 }

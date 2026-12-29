@@ -234,8 +234,8 @@ fn what_nothing_here_shows_can_be_kept_where_the_computer_gives_its_bytes() {
     assert!(says(&rt, "Troupe can't show this kind of file.") && fetched(&rt, &key) == 0, "nothing is read before it is wanted");
     tap(&mut rt, "crew-viewer-save");
     assert_eq!(fetched(&rt, &key), 1);
-    update(&mut rt, |s| assert!(s.viewer_read(&key, Err(("NETWORK_ERROR".into(), String::new()))).is_none()));
-    assert!(rt.state.toasts.visible().iter().any(|toast| toast.title == "The file was not saved"));
+    update(&mut rt, |s| assert!(s.crew_made_read(&key, &Err(("NETWORK_ERROR".into(), String::new())))));
+    assert!(is_told_not_saved(&rt));
 
     // The same kind in a teammate's folder: no route hands it over, so no button says it does.
     let mut rt = runtime_with(about(), PHONE);
@@ -269,6 +269,51 @@ fn what_cannot_be_shown_has_what_its_row_has_as_buttons() {
     assert_eq!(drawn(here, Trouble::Password, DESKTOP), [true, true, true], "on the computer itself");
     assert_eq!(drawn(about(), Trouble::Password, PHONE), [true, false, false], "away from it");
     assert_eq!(drawn(about(), Trouble::TooBig, PHONE), [false, false, false], "a copy would have to come here");
+}
+
+fn is_told_not_saved(rt: &Runtime<State>) -> bool {
+    rt.state.toasts.visible().iter().any(|toast| toast.title == "The file was not saved")
+}
+
+/// The name in the dialog that asks where to keep a file, once the app looked again.
+fn asks_where(rt: &mut Runtime<State>) -> Option<String> {
+    rt.update(|s, tx| {
+        s.crew_made_tick(1.0, tx);
+    });
+    rest(rt);
+    rt.file_dialog().and_then(|(_, options)| options.file_name.clone())
+}
+
+#[test]
+fn a_copy_comes_also_when_the_viewer_is_closed_meanwhile() {
+    let mut rt = runtime_with(group("Price list.xlsx"), PHONE);
+    rt.settle_all();
+    let key = group_files::key("shop-team", "f1");
+    let wanted = |rt: &mut Runtime<State>| {
+        tap(rt, "crew-file-f1");
+        tap(rt, "crew-viewer-save");
+        tap(rt, "crew-viewer-close");
+        assert!(!present(rt, "crew-viewer"));
+    };
+    wanted(&mut rt);
+    // One that is lost with the link says so, on whatever page.
+    update(&mut rt, |s| s.crew_ui.made.relink());
+    asks_where(&mut rt);
+    assert!(is_told_not_saved(&rt));
+
+    wanted(&mut rt);
+    let other = row("9a").key();
+    update(&mut rt, |s| {
+        s.keep_copy(other.clone(), "Prices.csv");
+        for key in [&key, &other] {
+            assert!(s.crew_made_read(key, &Ok(b"PK".to_vec())));
+        }
+    });
+    assert_eq!(asks_where(&mut rt).as_deref(), Some("Price list.xlsx"));
+    assert_eq!(asks_where(&mut rt).as_deref(), Some("Price list.xlsx"), "the next one waits for the answer");
+    rt.resolve_file_dialog(None).expect("a dialog is open");
+    rest(&mut rt);
+    assert_eq!(asks_where(&mut rt).as_deref(), Some("Prices.csv"));
 }
 
 #[test]
@@ -518,6 +563,41 @@ fn a_file_that_is_another_one_by_now_is_not_shown_for_the_one_that_was_pressed()
 }
 
 #[test]
+fn a_file_that_came_back_is_there_again() {
+    let mut rt = runtime_with(about(), PHONE);
+    let given = |mark: &str| Handed::of(&row(mark), "orders.csv");
+    let (first, again) = (given("9a"), given("9a"));
+    update(&mut rt, |s| s.view_file(first));
+    reads(&mut rt, &row("9a").key(), Ok(b"Pak Budi,4".to_vec()));
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), None));
+    assert!(says(&rt, "This file is not there any more."));
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(again)));
+    assert!(says(&rt, "Pak Budi,4") && !present(&rt, "crew-viewer-changed"));
+
+    // One that could not be read while it was away from its place is read now.
+    let (first, again) = (given("9a"), given("9a"));
+    update(&mut rt, |s| s.view_file(first));
+    reads(&mut rt, &row("9a").key(), Err(("NOT_FOUND".into(), String::new())));
+    assert!(says(&rt, "This file is not there."));
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(again)));
+    reads(&mut rt, &row("9a").key(), Ok(b"Pak Budi,4".to_vec()));
+    assert!(says(&rt, "Pak Budi,4"));
+}
+
+#[test]
+fn the_new_one_can_be_shown_whatever_kept_the_old_one_from_the_screen() {
+    for code in ["NOT_FOUND", "CREW_FILE_AWAY", "READ_ERROR", "FILE_TOO_LARGE"] {
+        let mut rt = runtime_with(about(), PHONE);
+        update(&mut rt, |s| s.view_file(Handed::of(&row("9a"), "orders.csv")));
+        reads(&mut rt, &row("9a").key(), Err((code.into(), String::new())));
+        update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(Handed::of(&row("9b"), "orders.csv"))));
+        assert!(!present(&rt, "crew-viewer-again"), "{code}: only the new one is worth a press");
+        tap(&mut rt, "crew-viewer-show-new");
+        assert_eq!(fetched(&rt, &row("9b").key()), 1, "{code}");
+    }
+}
+
+#[test]
 fn a_made_file_that_is_too_long_to_show_is_not_fetched_before_a_copy_is_wanted() {
     let mut rt = runtime_with(about(), PHONE);
     let long = Handed { size: Some(30 * 1024 * 1024), ..Handed::of(&row("9a"), "orders.csv") };
@@ -543,3 +623,5 @@ fn a_pdf_of_a_request_opens_in_code_too() {
 
 #[path = "viewer_kinds_tests.rs"]
 mod kinds;
+#[path = "viewer_picture_tests.rs"]
+mod pictures;

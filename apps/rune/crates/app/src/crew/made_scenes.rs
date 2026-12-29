@@ -131,6 +131,24 @@ pub fn three_scene(s: &mut State) {
     picture(s, &label);
 }
 
+/// `--scene crew-made-kept`: from another device, what only a copy can be kept of, and what can't come.
+pub fn kept_scene(s: &mut State) {
+    talk(s, "Send me the photo, the film and the little tool for the prices.", "Here they are. The film is large.");
+    let photo = json!({"id": "made-photo", "name": "Kitchen.heic", "kind": "picture", "mark": "k1"});
+    let film = json!({"id": "made-film", "name": "Shop.mp4", "kind": "video", "size": 230_000_000, "mark": "k2"});
+    let tool = json!({"id": "made-tool", "name": "prices.py", "kind": "program", "mark": "k3"});
+    tells(s, &[file(&photo), file(&film), file(&tool)]);
+}
+
+/// `--scene crew-viewer-picture-changed`: Bima changed the label while it was open.
+pub fn picture_changed_scene(s: &mut State) {
+    three_scene(s);
+    let label = s.crew_ui.made.list.get("made-label").cloned().expect("the label");
+    s.view_file(super::viewer::Handed::of(&made::source(&label, None), &label.name));
+    let newer = CrewMadeFile { rev: label.rev + 1, mark: "9d0e".to_owned(), ..label };
+    s.crew_made_watched(&json!({"files": [newer]}), true);
+}
+
 /// `--scene crew-made-folder`: eleven files in one folder are one row.
 pub fn folder_scene(s: &mut State) {
     talk(s, "Make the invoices for November.", "All eleven are in the folder **Invoices**. Shall I send them?");

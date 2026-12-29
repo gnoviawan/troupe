@@ -1,6 +1,8 @@
 //! A file with columns (csv, tsv) as the table the viewer draws. What is in a cell stays as it was
 //! written: nothing is worked out, also not what begins with `=`.
 
+use troupe_crew_words::letters::wide;
+
 use crate::editor::stats::grouped;
 
 /// The most lines that are drawn, the head among them, and the most columns.
@@ -204,24 +206,18 @@ pub enum Letters {
 /// Said over a text with marked letters.
 pub const LOST: &str = "Some letters can't be read here. Save a copy to see them.";
 
-/// The words in the bytes of a table. None when they are no words.
+/// The words in the bytes of a text or a table. None when they are no words.
 #[must_use]
 pub fn words(bytes: Vec<u8>) -> Option<(String, Letters)> {
-    let (words, letters) = match String::from_utf8(bytes) {
-        Ok(words) => (words, Letters::Same),
-        Err(other) => {
-            let bytes = other.as_bytes();
-            let wide = |of: fn([u8; 2]) -> u16| {
-                let units = bytes[2..].chunks_exact(2).map(|two| of([two[0], two[1]]));
-                char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>()
-            };
-            let words = match bytes {
-                [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
-                [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
-                _ => String::from_utf8_lossy(bytes).into_owned(),
-            };
-            let letters = if words.contains(char::REPLACEMENT_CHARACTER) { Letters::Lost } else { Letters::Other };
-            (words, letters)
+    let (words, letters) = if let Some((pair, text)) = wide(&bytes) {
+        let units = text.chunks_exact(2).map(|two| pair([two[0], two[1]]));
+        let words: String = char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+        let letters = if words.contains(char::REPLACEMENT_CHARACTER) { Letters::Lost } else { Letters::Other };
+        (words, letters)
+    } else {
+        match String::from_utf8(bytes) {
+            Ok(words) => (words, Letters::Same),
+            Err(other) => (String::from_utf8_lossy(other.as_bytes()).into_owned(), Letters::Lost),
         }
     };
     (!words.contains('\0')).then_some((words, letters))

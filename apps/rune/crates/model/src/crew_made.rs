@@ -5,11 +5,11 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
+use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeItems, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
 
 use crate::crew_remembered::stands_under;
 use crate::crew_sources::Source;
-use crate::crew_viewer::Shown;
+use crate::crew_viewer::{Shown, opens_in_own_app};
 
 pub const SCOPE: &str = "made";
 /// Stands before the key of a file when the question is only whether it can be reached now.
@@ -50,7 +50,7 @@ pub struct Made {
 /// What a frame brought besides its rows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Told {
-    /// What is gone or another file by now, as it was.
+    /// What is gone, there again or another file by now, as it was.
     pub others: Vec<CrewMadeFile>,
     /// The chats in which the host looked at a turn whose id it did not know.
     pub chats: Vec<String>,
@@ -116,11 +116,11 @@ impl Made {
         brings(last).then_some(last)
     }
 
-    /// The rows that are gone or have other bytes in `files`, as they were.
+    /// The rows that are gone, there again or have other bytes in `files`, as they were.
     fn others(&self, files: &[CrewMadeFile]) -> Vec<CrewMadeFile> {
         let is_other = |had: &&CrewMadeFile| {
             let now = files.iter().find(|file| file.id == had.id && file.rev > had.rev);
-            now.is_some_and(|now| now.mark != had.mark || (now.state == Is::Gone && had.state != Is::Gone))
+            now.is_some_and(|now| now.mark != had.mark || (now.state == Is::Gone) != (had.state == Is::Gone))
         };
         self.files.iter().filter(is_other).cloned().collect()
     }
@@ -264,6 +264,19 @@ pub fn of_item(parent: &CrewMadeFile, item: &CrewMadeItem) -> CrewMadeFile {
     }
 }
 
+/// The files of `folder` that are gone or another one in `now`: the number and what each `was`, and what
+/// it is by now, when it is there.
+#[must_use]
+pub fn other_items(folder: &CrewMadeFile, was: &CrewMadeItems, now: &CrewMadeItems) -> Vec<(u32, CrewMadeFile, Option<CrewMadeFile>)> {
+    let other = |had: &CrewMadeItem| {
+        let is = now.items.iter().find(|one| one.item == had.item);
+        let there = is.filter(|one| one.state != Is::Gone);
+        let is_same = there.map(|one| &one.mark) == (had.state != Is::Gone).then_some(&had.mark);
+        (!is_same).then(|| (had.item, of_item(folder, had), there.map(|one| of_item(folder, one))))
+    };
+    was.items.iter().filter_map(other).collect()
+}
+
 /// The people a row speaks of.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Who<'a> {
@@ -380,6 +393,23 @@ pub fn words(row: &Row, who: Who<'_>, room: Room) -> Option<String> {
     Some(parts.join(" \u{b7} "))
 }
 
+/// What stands there instead on a device that has no button for the file, because the computer hands
+/// out none so large. `short` on a phone, where both have two lines.
+#[must_use]
+pub fn too_big(file: &CrewMadeFile, who: Who<'_>, short: bool) -> Option<String> {
+    let is_file = file.fits && !matches!(file.kind, Kind::Program | Kind::Folder | Kind::List);
+    if !is_file || file.size <= BRINGS || !matches!(file.state, Is::Here | Is::Changed) {
+        return None;
+    }
+    let folder = format!("in {}'s {}", who.maker, if who.past { "old folder" } else { "folder" });
+    Some(match (short, file.elsewhere) {
+        (false, false) => format!("This file is too big to bring here. It is {folder} on your computer."),
+        (false, true) => "This file is too big to bring here. It is on your computer.".to_owned(),
+        (true, false) => format!("Too big to bring here. It is {folder}."),
+        (true, true) => "Too big to bring here. It is on your computer.".to_owned(),
+    })
+}
+
 /// What the button of a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
@@ -400,7 +430,7 @@ pub enum Press {
 #[must_use]
 pub fn press(file: &CrewMadeFile, here: bool) -> Option<Press> {
     match (file.state, file.kind) {
-        (Is::Gone, _) | (_, Kind::Program) => return None,
+        (Is::Gone, _) => return None,
         (Is::Away, _) => return Some(Press::Again),
         (_, Kind::List) => return Some(Press::List),
         (_, Kind::Folder) => return Some(if here { Press::Show } else { Press::List }),
@@ -410,11 +440,12 @@ pub fn press(file: &CrewMadeFile, here: bool) -> Option<Press> {
     }
     Some(match file.kind {
         Kind::Pdf if file.size <= PDF_SHOWS => Press::Open,
-        Kind::Picture | Kind::Text | Kind::Page => Press::Open,
+        Kind::Picture if shown_as(file) == Shown::Picture => Press::Open,
+        Kind::Text | Kind::Page => Press::Open,
         Kind::Table if is_words(&file.name) => Press::Open,
-        // It can load and run things, and nobody looked at what a kind without a name is.
-        Kind::Drawing | Kind::Other => Press::Copy,
-        _ if here => Press::OwnApp,
+        // These run things or can load some, and nobody looked at what a kind without a name is.
+        Kind::Program | Kind::Drawing | Kind::Other => Press::Copy,
+        _ if here && opens_in_own_app(&file.name) => Press::OwnApp,
         _ => Press::Copy,
     })
 }
@@ -454,7 +485,7 @@ fn is_out_of_reach(file: &CrewMadeFile) -> bool {
 
 /// Whether this device can have a copy.
 fn brings(file: &CrewMadeFile) -> bool {
-    !is_out_of_reach(file) && file.size <= BRINGS && !matches!(file.kind, Kind::Folder | Kind::List | Kind::Program)
+    !is_out_of_reach(file) && file.size <= BRINGS && !matches!(file.kind, Kind::Folder | Kind::List)
 }
 
 /// `asks` when its maker can still be asked. Nothing for a file that is not there.
@@ -474,7 +505,7 @@ pub fn more(file: &CrewMadeFile, here: bool, asks: bool) -> Vec<More> {
 #[must_use]
 pub fn has_picture(file: &CrewMadeFile, light: bool) -> bool {
     let most = if light { PICTURE_LIGHT } else { PICTURE };
-    file.state == Is::Here && file.fits && file.size <= most && matches!(file.kind, Kind::Pdf | Kind::Picture)
+    file.state == Is::Here && file.fits && file.size <= most && matches!(shown_as(file), Shown::Pdf | Shown::Picture)
 }
 
 /// The name whose ending gives a row its icon. What is not what it is called does not get that.

@@ -386,6 +386,7 @@ crew-made-group-detailed
 crew-made-group-simple 1440x900 390x844 320x640
 crew-made-hand-off
 crew-made-job
+crew-made-kept 1440x900 390x844 320x640
 crew-made-list
 crew-made-one 1440x900 390x844 320x640
 crew-made-one-indonesian 1440x900 390x844 320x640
@@ -582,6 +583,7 @@ crew-viewer-failed
 crew-viewer-page 1440x900 390x844 320x640
 crew-viewer-pdf 1440x900 390x844 320x640
 crew-viewer-pdf-light
+crew-viewer-picture-changed 1440x900 390x844 320x640
 crew-viewer-table 1440x900 390x844 320x640
 crew-viewer-table-light
 crew-viewer-text 1440x900 390x844 320x640
