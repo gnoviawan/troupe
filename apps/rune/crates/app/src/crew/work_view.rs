@@ -177,7 +177,7 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, work: &Work, phone:
         })
 }
 
-fn face(s: &State, t: &'static Tokens, seat: &Seat<'_>, side: f32) -> El {
+pub(super) fn face(s: &State, t: &'static Tokens, seat: &Seat<'_>, side: f32) -> El {
     match seat.member {
         Some(member) => super::member_view::avatar(s, member, side, Motion::Still),
         None => super::today::initials(t, name(seat), side),

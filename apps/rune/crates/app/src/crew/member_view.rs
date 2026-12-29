@@ -151,7 +151,7 @@ fn job_words(s: &State, m: &model::crew::CrewMemberView) -> String {
 }
 
 /// One line of a chat's bar: its name, or what stands beside it.
-fn bar_line(words: String, weight: f32, ink: rune::Color, phone: bool) -> El {
+pub(super) fn bar_line(words: String, weight: f32, ink: rune::Color, phone: bool) -> El {
     text(words)
         .font(sans(if phone { 15.0 } else { 12.0 }, weight, if phone { 18.0 } else { 16.0 }))
         .color(ink)
@@ -160,7 +160,7 @@ fn bar_line(words: String, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-fn bar(t: &Tokens, key: &'static str, phone: bool) -> El {
+pub(super) fn bar(t: &Tokens, key: &'static str, phone: bool) -> El {
     let bar = row()
         .key(key)
         .w_full()

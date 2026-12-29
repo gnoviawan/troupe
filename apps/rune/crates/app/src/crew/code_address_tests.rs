@@ -12,6 +12,7 @@ use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
 use crate::chat_route::Arrival;
 use crate::crew::about_state::AboutTab;
+use crate::crew::apart_scenes;
 use crate::crew::code_tabs::Shown;
 use crate::crew_routines_tests::{frame, routine};
 use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap};
@@ -345,6 +346,42 @@ fn the_arrow_after_back_leads_where_it_led_before() {
     press(&mut rt, "code-crew-close");
     assert_eq!(chat(&rt).as_deref(), Some("chat-1"), "not to About, which was opened from here");
     assert_eq!(last(&rt), Some(&Write::Back(CHAT.into())));
+}
+
+#[test]
+fn the_arrow_escape_and_back_all_leave_a_chat_apart_for_what_it_was_opened_over() {
+    const APART: &str = "#/c/bima-teammates";
+    fn arrow(rt: &mut Runtime<State>, _: &str) {
+        press(rt, "code-crew-apart-leave");
+    }
+    fn escape(rt: &mut Runtime<State>, _: &str) {
+        rt.on_key = Some(|s, key, tx| crate::keys::on_key(s, key, tx));
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        set(rt, |_| {});
+    }
+    let unders: [(&str, fn(&mut State)); 3] = [
+        (CHAT, |_| {}),
+        (GROUP, |s| s.open_group_here("shop-team")),
+        (ACTIVITY, |s| s.show_code_page(&CrewTab::Activity)),
+    ];
+    for size in [DESKTOP, PHONE] {
+        for (way, leave) in [("the arrow", arrow as fn(&mut Runtime<State>, &str)), ("Escape", escape), ("Back", moved)] {
+            for (under, open) in unders {
+                let mut rt = code(size);
+                set(&mut rt, |s| apart_scenes::chats(s, &[("bima-teammates", "teammates", false)]));
+                set(&mut rt, open);
+                assert_eq!(hash(&rt), under);
+                set(&mut rt, |s| assert!(s.open_chat_in_place("bima-teammates")));
+                assert_eq!((hash(&rt).as_str(), last(&rt)), (APART, Some(&Write::Push(APART.into()))));
+                leave(&mut rt, under);
+                let shows = (hash(&rt), present(&rt, "code-crew-apart-leave"));
+                assert_eq!(shows, (under.to_owned(), false), "{way} over {under} at {size:?}");
+                if way != "Back" {
+                    assert_eq!(last(&rt), Some(&Write::Back(under.into())), "{way} over {under} at {size:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

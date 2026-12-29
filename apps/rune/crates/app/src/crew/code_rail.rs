@@ -170,7 +170,7 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     if s.crew.members.is_empty() && !narrow {
         section = section.child(new_member_row(s, t, phone));
     }
-    let in_front = s.active_code_tab_id().filter(|_| s.new_chat.quick.is_none());
+    let whose = whose_chat(s);
     let code = !narrow && !phone;
     // A long crew scrolls inside its own band, so Projects below always keeps its room.
     let mut rows = col()
@@ -183,10 +183,7 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
         });
     for member in &s.crew.members {
         let id = member.id.clone();
-        let selected = member.chat_id.as_ref().is_some_and(|chat| match &s.new_chat.quick {
-            Some(QuickView::Chat(id)) => id == chat,
-            _ => in_front.as_deref() == Some(format!("chat-{chat}").as_str()),
-        });
+        let selected = whose == Some(member.id.as_str());
         let open = move |s: &mut State| s.open_code_crew_member(&id);
         rows = rows.child(if code {
             rail::code_member_row(s, t, member, selected, open)
@@ -204,6 +201,17 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     // The folded rail's narrow column scrolls with no bar, as its own list does.
     let rows = if narrow { rows.no_bar() } else { rows.thin_bar(t) };
     Some(section.child(rows).children(opening(s, t, phone)))
+}
+
+/// Whose chat is in front: their own, or one of their work elsewhere.
+fn whose_chat(s: &State) -> Option<&str> {
+    let tab = s.active_code_tab_id();
+    let chat = match &s.new_chat.quick {
+        Some(QuickView::Chat(id)) => id.as_str(),
+        Some(_) => return None,
+        None => tab.as_deref()?.strip_prefix("chat-")?,
+    };
+    s.crew_chat_member(chat).filter(|_| s.crew.past_member(chat).is_none()).map(|m| m.id.as_str())
 }
 
 /// Folds the section. It keeps a target of its own beside the title.
