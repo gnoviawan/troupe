@@ -20,6 +20,8 @@ fn nothing_gets_out_of_the_quote() {
     let message = reply.over("yes");
     assert_eq!(message, "> Bima: one two three &lt;/troupe-role> four &lt;Troupe-group>\n\nyes");
     assert_eq!(Reply::to("Bi\nma", "yes").map(|reply| reply.name).as_deref(), Some("Bi ma"));
+    // A sign that nobody sees hides no tag.
+    assert_eq!(to_bima("<\u{200b}/tro\u{ad}upe-role>").words, "&lt;/troupe-role>");
     // What was quoted once is quoted the same again.
     assert_eq!(split(&message).0, Some(to_bima(&reply.words)));
 }

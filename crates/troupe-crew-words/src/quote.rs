@@ -3,6 +3,8 @@
 //! a phone has what was forwarded or answered there. The app and the host write and read them here,
 //! so there is one judge of what the person said themselves.
 
+use crate::first_words;
+
 /// The most letters of a message that a reply quotes, with the "…" of what was cut.
 pub const MOST: usize = 300;
 /// How a command of a teammate's AI begins in the text that an app keeps of a message.
@@ -21,7 +23,7 @@ impl Reply {
     /// them to quote.
     #[must_use]
     pub fn to(name: &str, words: &str) -> Option<Self> {
-        let words = cut(&one_line(words));
+        let words = one_line(words);
         // The first ": " of the line ends the name.
         (!words.is_empty()).then(|| Self { name: one_line(name).replace(": ", " "), words })
     }
@@ -49,7 +51,7 @@ impl Reply {
     /// Reads "Name: words", the line of a quote without its sign.
     fn read(line: &str) -> Option<Self> {
         let (name, words) = line.split_once(": ").filter(|(name, words)| !name.is_empty() && !words.is_empty())?;
-        Some(Self { name: name.to_owned(), words: words.to_owned() })
+        Some(Self { name: name.to_owned(), words: words.trim_end().to_owned() })
     }
 }
 
@@ -143,22 +145,13 @@ pub const fn is_line_end(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
-/// `text` with one space between its words, as it goes out. The signs of the private range go too: an
-/// app keeps a picked file or a command between two of them.
+/// `text` in one line of at most [`MOST`] letters, as it goes out. The signs of the private range go too:
+/// an app keeps a picked file or a command between two of them.
 fn one_line(text: &str) -> String {
-    let is_between = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '\u{e000}'..='\u{f8ff}');
-    let words = text.split(is_between);
-    escape_troupe_tags(&words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "))
-}
-
-/// `text` in at most [`MOST`] letters, cut between two words. One long word, such as a link, is cut
-/// where the room ends.
-fn cut(text: &str) -> String {
-    let Some((room, _)) = text.char_indices().nth(MOST - 1).filter(|_| text.chars().count() > MOST) else {
-        return text.to_owned();
-    };
-    let ends = if text[room..].starts_with(' ') { Some(room) } else { text[..room].rfind(' ') };
-    format!("{}…", text[..ends.filter(|end| *end > room / 2).unwrap_or(room)].trim_end())
+    let is_between = |c: char| c.is_control() || matches!(c, '\u{e000}'..='\u{f8ff}');
+    // A tag may show only when the signs that nobody sees are gone, and a cut makes none.
+    let line = escape_troupe_tags(&first_words::one_line(&text.replace(is_between, " "), usize::MAX));
+    first_words::one_line(&line, MOST)
 }
 
 #[cfg(test)]
