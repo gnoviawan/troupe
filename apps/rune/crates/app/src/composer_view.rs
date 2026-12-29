@@ -125,6 +125,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         menu_in_page: false,
         add_open: draft.add_open,
         tools_open: draft.tools_open,
+        skills: s.box_skills(host),
         matched: match host {
             Host::Launcher(id) => Some(morph_id(id)),
             Host::Group(_) => None,

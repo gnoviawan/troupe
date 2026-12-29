@@ -43,6 +43,7 @@ pub(crate) enum SkillCall {
     Undo(Gone),
     /// The change with this id is taken back under its answer, or put in place again.
     TurnRound(String),
+    Give(super::skill_give::Gift),
 }
 
 /// A teammate, and one of their skills. Without one, their learning.
@@ -63,6 +64,8 @@ pub(crate) struct SkillWork {
     /// is typed in it.
     pub sheets: Vec<SkillSheet>,
     next: u64,
+    /// Who the skill of a sheet is given to.
+    pub(super) giving: Option<super::skill_give::Giving>,
     /// Takes a key press that lands after its sheet closed.
     pub scratch: TextEdit,
     /// The switches the host was asked to move.
@@ -90,7 +93,7 @@ impl SkillWork {
 
     /// The host has said neither yes nor no to something.
     pub fn waits(&self) -> bool {
-        !self.asked.is_empty() || !self.leaving.is_empty() || self.sheets.iter().any(SkillSheet::busy)
+        self.giving.as_ref().is_some_and(super::skill_give::Giving::busy) || !self.asked.is_empty() || !self.leaving.is_empty() || self.sheets.iter().any(SkillSheet::busy)
     }
 
     pub fn switching(&self, of: &Which) -> bool {
@@ -127,8 +130,11 @@ pub(super) static FORM: Form = Form {
     close: State::close_skill_sheet,
 };
 
-/// Out of the earlier versions back to the skill, and out of that to the page.
+/// Out of the earlier versions, or of who it is given to, back to the skill, and out of that to the page.
 pub(super) fn leave(s: &mut State) {
+    if s.leave_skill_giving() {
+        return;
+    }
     let id = s.shown_skill_sheet().filter(|sheet| sheet.versions).map(|sheet| sheet.id);
     match id.and_then(|id| s.crew_ui.skill_work.sheet(id)) {
         Some(sheet) => sheet.versions = false,
@@ -137,7 +143,7 @@ pub(super) fn leave(s: &mut State) {
 }
 
 /// What the host answered, or an error of its own for an answer that nobody can read.
-fn read<T: DeserializeOwned>(result: Result<Option<Value>, WsError>) -> Result<T, WsError> {
+pub(super) fn read<T: DeserializeOwned>(result: Result<Option<Value>, WsError>) -> Result<T, WsError> {
     let value = result?.unwrap_or_default();
     serde_json::from_value(value).map_err(|_| WsError { code: "unreadable".into(), message: String::new(), details: None })
 }
@@ -419,6 +425,7 @@ impl State {
                 Err(error) => self.skill_stays_gone(gone, &error),
             },
             SkillCall::TurnRound(id) => self.skill_turned_round(id, read(result)),
+            SkillCall::Give(gift) => self.skill_given(&gift, result),
         }
     }
 
@@ -583,7 +590,7 @@ impl State {
         Fault::new(format!("{what} {why}").trim())
     }
 
-    fn skill_refusal(&self, member: &str, reason: CrewSkillRefusal) -> String {
+    pub(super) fn skill_refusal(&self, member: &str, reason: CrewSkillRefusal) -> String {
         let name = self.crew_name(member);
         match reason {
             CrewSkillRefusal::MayHoldSecret => "This looks like a password. Skills are plain files, so leave it out.".to_owned(),
@@ -598,6 +605,9 @@ impl State {
             CrewSkillRefusal::TooLong => "One line is too long. Make it shorter first.".to_owned(),
             CrewSkillRefusal::TooMany => "There are too many lines. Take some out first.".to_owned(),
             CrewSkillRefusal::NotOneLine => "Give each step a line of its own.".to_owned(),
+            CrewSkillRefusal::OnlyInGroup => format!("{name} uses this one only for one group. Press \u{201c}Use everywhere\u{201d} in it first."),
+            CrewSkillRefusal::MemberIsGone => "One of them isn't in your crew any more.".to_owned(),
+            CrewSkillRefusal::NotSaved => format!("Could not save it for {name}. Try again."),
             CrewSkillRefusal::Unknown => "Could not save it. Try again.".to_owned(),
         }
     }

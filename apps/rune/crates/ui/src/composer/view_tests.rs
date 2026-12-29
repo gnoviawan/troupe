@@ -149,6 +149,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         menu_in_page: false,
         add_open: s.add_open,
         tools_open: false,
+        skills: crate::composer::skills::Skills::default(),
         matched: None,
         queue: s.queue.iter().map(|q| QueueRow { id: (*q).into(), summary: (*q).into(), editable: true }).collect(),
         queue_open: true,

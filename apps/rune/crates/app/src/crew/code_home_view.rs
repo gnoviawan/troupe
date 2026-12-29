@@ -430,13 +430,13 @@ fn runs_on(s: &State, m: &CrewMemberView) -> String {
     model::setup::agents::crew_name(agent, here.map_or("", |a| a.name.as_str()))
 }
 
-/// The last routine they finished this week: "Finished Weekly report, 2 h ago".
+/// The last routine they finished this week: "Finished “Weekly report”, 2 h ago".
 fn finished(s: &State, member: &str) -> Option<String> {
     let runs = s.crew_ui.routines.runs(&RunsOf::Week)?;
     let done = runs.rows.iter().filter(|run| run.member_id == member && run.status == RunStatus::Succeeded);
     let last = done.max_by_key(|run| run.at()).filter(|run| !run.routine_name.is_empty())?;
     let age = model::crew_requests::age(last.at().max(0) as u64, now_ms() as u64);
-    Some(format!("Finished {}, {age}", last.routine_name))
+    Some(format!("Finished “{}”, {age}", last.routine_name))
 }
 
 /// One line on what happens now: what they ask, that they are at work, or what they did last.

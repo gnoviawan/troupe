@@ -209,6 +209,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         menu_in_page: true,
         add_open: false,
         tools_open: false,
+        skills: ui::composer::skills::Skills::default(),
         matched: None,
         queue: composer_notices::queue(queued),
         queue_open: true,

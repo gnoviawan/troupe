@@ -50,7 +50,6 @@ pub fn group_until_away_scene(s: &mut State) {
     entries.extend((7..12).map(|seq| turn(seq, &format!("t-plan-{seq}"), "Nina", &json!({"text": PLAN}))));
     show(s, &entries, 1);
     works(s, &[of_group(&json!({}))]);
-    super::works_group::set_away(s, "beans");
 }
 
 /// `--scene crew-group-until-away-light`
@@ -82,7 +81,7 @@ pub(super) fn hand_offs(s: &mut State) {
 /// `--scene crew-until-hand-offs`: the card in Bima's own chat, with what he handed on.
 pub fn until_hand_offs_scene(s: &mut State) {
     talk(s, true);
-    works(s, &[at_work(&json!({}))]);
+    works(s, &[at_work(&json!({"roundTurns": ["r1", "r2", "r3"]}))]);
     hand_offs(s);
 }
 
@@ -104,7 +103,6 @@ pub fn until_away_scene(s: &mut State) {
     });
     s.session.chat.acp.messages.insert(CHAT.into(), messages.collect());
     works(s, &[at_work(&json!({}))]);
-    super::works_group::set_away(s, "beans");
 }
 
 /// `--scene code-crew-until-away`: the same under Bima's card in Code.

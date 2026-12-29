@@ -641,6 +641,7 @@ fn the_skills_of_members_keep_every_field() {
     round_trip::<CrewSkillAnswerPayload>("answer", request("crew_skill_answer"));
     round_trip::<CrewSkillUndoPayload>("undo", request("crew_skill_undo"));
     let file = round_trip::<CrewSkillFilePayload>("file", request("crew_skill_file"));
+    let give = round_trip::<CrewSkillGivePayload>("give", request("crew_skill_give"));
     round_trip::<CrewSkillPayload>("delete", request("crew_skill_delete"));
 
     let replies = fixtures("ws-reply.json");
@@ -654,6 +655,11 @@ fn the_skills_of_members_keep_every_field() {
     round_trip::<CrewSkillOffer>("an answered offer", reply("crew_skill_answer"));
     round_trip::<CrewSkillChange>("an undo", reply("crew_skill_undo"));
     round_trip::<CrewSkillDetail>("a taken file", reply("crew_skill_file"));
+    let given = round_trip::<CrewSkillGiven>("given", reply("crew_skill_give"));
+    let to: Vec<_> = given.gifts.iter().map(|gift| &gift.member_id).collect();
+    assert_eq!(to, give.to.iter().collect::<Vec<_>>());
+    assert_eq!(given.gifts[1].state, CrewSkillGiftState::SameName);
+    assert_eq!(given.gifts[2].reason, Some(CrewSkillRefusal::Full));
     round_trip::<CrewSkillChange>("a deleted skill", reply("crew_skill_delete"));
     let details = |name: &str| &replies[name]["err"]["details"];
     let refused = "crew_skill_write.changed_since";

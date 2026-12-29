@@ -46,6 +46,9 @@ fn the_note_says_what_really_comes_next() {
     assert_eq!(note(Wish::AskUser, 1), ASKS);
     assert_eq!(note(Wish::Cannot, 1), CANNOT);
     assert_eq!(note(Wish::Wait, 1), LATER);
+    let mut halted = answered(by_words());
+    (halted.work.state, halted.work.wish) = (CrewWorkState::Halted, None);
+    assert_eq!(reply(&halted).result.unwrap()["note"], STANDS_STILL);
 }
 
 #[test]

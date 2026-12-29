@@ -476,6 +476,8 @@ pub(crate) fn job_in(chat: &str, turn: Option<&str>) -> Option<String> {
 impl RoomsEngine {
     /// See [`job_in`].
     pub(super) fn job_text(&self, chat: &str) -> Option<String> {
+        // Asked for each message of every chat, and most are no member's.
+        self.crew.place_of(chat)?;
         let works = self.store.open_works().inspect_err(|error| {
             log::warn!("[crew-rooms] a chat is not told of its work: {error}");
         });

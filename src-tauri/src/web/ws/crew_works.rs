@@ -10,7 +10,7 @@ use crate::crew::rooms::RoomsEngine;
 use crate::web::watch::{SubscribeError, WatchKind};
 
 /// Subscribes to every job that is not over and the newest that are. From then
-/// on the host knows that a person sees the card.
+/// on the host knows that a person sees the card and can press it.
 pub(super) fn watch_works(id: String, env: &HandlerEnv) -> WsReply {
     let Some(rooms) = crate::crew::rooms::installed() else {
         return super::crew_rooms::unavailable(id);
@@ -25,7 +25,12 @@ pub(super) fn watch_works(id: String, env: &HandlerEnv) -> WsReply {
     match subscribed {
         Err(SubscribeError::StateUnread) => return super::crew_rooms::unavailable(id),
         Err(_) => {}
-        Ok(_) => rooms.works_are_shown(),
+        Ok(_) => {
+            let principal = env.browser_principal.get();
+            if principal.is_none_or(|name| name != "remote-read-only") {
+                rooms.works_are_shown();
+            }
+        }
     }
     super::watch::watch_reply(id, kind, WORKS_SCOPE, subscribed)
 }

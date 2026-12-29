@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart};
+use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState};
 
 use super::RoomsEngine;
 use crate::acp::quick_chat::home_dir;
@@ -182,6 +182,13 @@ impl RoomsEngine {
         let work = works
             .iter()
             .find(|work| work.is_running() || work.is_asking() || work.is_about(&call.goal));
+        let halted = works
+            .iter()
+            .find(|work| work.state == CrewWorkState::Halted);
+        let is_report = match halted {
+            Some(work) => self.is_led_to_by(work, chat, &root)?,
+            None => false,
+        };
         let quote = self.quote(chat, &call, work);
         let by = match quote {
             // Also in a round: the user wrote in the middle of it.
@@ -189,6 +196,7 @@ impl RoomsEngine {
                 words: call.user_said.clone(),
             },
             _ if is_round => TurnBy::Round,
+            _ if is_report => TurnBy::Report,
             _ if running.by_person => TurnBy::Person { words: None },
             _ => TurnBy::Host,
         };
@@ -229,6 +237,25 @@ impl RoomsEngine {
             turn = self.store.turn(&asker)?.ok_or(UntilDoneError::NoTurn)?;
         }
         Ok(turn.cause == Cause::Handoff)
+    }
+
+    /// Whether the turn `root` of `chat` goes on with one of `work`: that one
+    /// itself for a sub-agent, or a new one for the answers of teammates.
+    fn is_led_to_by(&self, work: &Work, chat: &str, root: &str) -> Result<bool, UntilDoneError> {
+        let is_its = |turn: &String| *turn == work.turn_id || work.round_turns.contains(turn);
+        if is_its(&root.to_string()) {
+            return Ok(true);
+        }
+        let turn = self.turn_of(chat, root)?;
+        let turn = turn.filter(|turn| turn.cause == Cause::Replies);
+        let Some(asker) = turn.and_then(|turn| turn.from_turn_id) else {
+            return Ok(false);
+        };
+        let asker = self
+            .store
+            .turn(&asker)?
+            .and_then(|asker| asker.chat_turn_id);
+        Ok(asker.is_some_and(|asker| is_its(&asker)))
     }
 
     fn quote(&self, chat: &str, call: &UntilDone, work: Option<&Work>) -> Quote {

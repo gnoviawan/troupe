@@ -88,6 +88,18 @@ fn only_time_at_the_job_counts_and_a_failed_round_counts_once() {
     assert_eq!(work.round_turns.len(), 3);
 }
 
+/// A start of the host forgets `working_since`.
+#[test]
+fn a_long_round_saves_its_time_while_it_runs() {
+    let mut work = in_round();
+    work.is_in(Some(CrewWorkPhase::Round), 4 * MINUTE);
+    assert_eq!((work.worked_ms, work.working_since), (0, Some(0)));
+    work.is_in(Some(CrewWorkPhase::Round), 6 * MINUTE);
+    let saved = (6 * MINUTE, Some(6 * MINUTE));
+    assert_eq!((work.worked_ms, work.working_since), saved);
+    assert_eq!(work.worked(7 * MINUTE), 7 * MINUTE);
+}
+
 #[test]
 fn the_chat_is_left_alone_before_a_round_but_not_after_a_press() {
     let mut work = in_round();

@@ -492,6 +492,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_skill_file" => {
             super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
         }
+        "crew_skill_give" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
         "crew_skill_delete" => {
             super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
         }

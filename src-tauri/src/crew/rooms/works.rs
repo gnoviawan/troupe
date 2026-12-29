@@ -46,6 +46,8 @@ pub const ROUNDS: u32 = 10;
 const ROUNDS_TO_PICK: [u32; 3] = [5, 10, 25];
 /// Time at work that one yes allows.
 const WORK_MS: u64 = 3 * 60 * 60 * 1000;
+/// So much time of a round may be lost when the host is killed in it.
+const SAVED_EVERY_MS: u64 = 5 * 60 * 1000;
 /// How long the chat is left alone before the next round. What a person wrote
 /// meanwhile waits in the app and goes first.
 const PAUSE_MS: u64 = if cfg!(test) { 50 } else { 5 * 1000 };
@@ -148,6 +150,10 @@ pub struct Work {
     pub next_at: Option<u64>,
     /// The command of the last press.
     pub command_id: Option<String>,
+    /// The command of the last stop. It may come again after a person let the
+    /// job go on, and is not for that.
+    #[serde(default)]
+    pub stopped_by: Option<String>,
     pub created_at: u64,
     pub changed_at: u64,
     pub ended_at: Option<u64>,
@@ -271,7 +277,11 @@ impl Work {
     pub fn is_in(&mut self, phase: Option<CrewWorkPhase>, now: u64) {
         self.phase = phase;
         if matches!(phase, Some(CrewWorkPhase::Round | CrewWorkPhase::LastLook)) {
-            self.working_since.get_or_insert(now);
+            let since = *self.working_since.get_or_insert(now);
+            if now.saturating_sub(since) >= SAVED_EVERY_MS {
+                self.worked_ms = self.worked(now);
+                self.working_since = Some(now);
+            }
         } else {
             self.worked_ms = self.worked(now);
             self.working_since = None;
@@ -356,6 +366,8 @@ impl Work {
         self.rest(CrewWorkState::Working, None, now);
         self.worked_max_ms = self.worked_ms.saturating_add(WORK_MS);
         self.counts = Counts::default();
+        // What it does from here on nobody looked at.
+        self.last_look = LastLook::No;
         self.said = None;
         self.ended_at = None;
     }

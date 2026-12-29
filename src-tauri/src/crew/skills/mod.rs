@@ -8,7 +8,8 @@
 //! member learns by itself comes in through [`CrewStore::learn`], which decides
 //! and saves under one lock: [`own`] has the two tools of the member, [`decide`]
 //! what they may do, [`proof`] the words of the user they need, and [`tell`]
-//! what the member reads. No words of a skill go into a log.
+//! what the member reads. A person gives a skill to other members ([`give`]).
+//! No words of a skill go into a log.
 //!
 //! Locks: the writer of the crew, then the one in here. The second is never
 //! held while a watcher is told.
@@ -38,6 +39,7 @@ mod book;
 mod change;
 mod decide;
 mod file;
+mod give;
 mod own;
 mod proof;
 mod tell;

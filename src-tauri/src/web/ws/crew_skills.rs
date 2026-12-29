@@ -1,4 +1,4 @@
-//! What a member knows how to do, over `/ws`: the seven `crew_skill_*`
+//! What a member knows how to do, over `/ws`: the eight `crew_skill_*`
 //! requests (`crate::crew::skills`). Each change also reaches the watchers of
 //! the `skills` scope.
 
@@ -43,6 +43,7 @@ fn answer(store: &CrewStore, request: &str, payload: Value) -> Result<Value, Ski
         "crew_skill_answer" => json!(store.answer_skill_offer(parse(payload)?)?),
         "crew_skill_undo" => json!(store.undo_skill(&parse(payload)?)?),
         "crew_skill_file" => json!(store.answer_skill_file(&parse(payload)?)?),
+        "crew_skill_give" => json!(store.give_skill(&parse(payload)?)?),
         "crew_skill_delete" => json!(store.delete_skill(&parse(payload)?)?),
         other => {
             return Err(CrewError::Invalid(format!("unknown skill request {other}")).into());

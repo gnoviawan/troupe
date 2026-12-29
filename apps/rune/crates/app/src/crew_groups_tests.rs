@@ -73,13 +73,18 @@ pub(crate) fn page(s: &State) -> Option<&str> {
     }
 }
 
+/// `text` as one reads it: where a line may not break is still a space.
+pub(crate) fn as_read(text: &str) -> String {
+    text.replace('\u{a0}', " ")
+}
+
 pub(crate) fn says(rt: &Runtime<State>, words: &str) -> bool {
-    rt.elements().iter().any(|e| e.text.as_deref() == Some(words) && !e.exiting)
+    rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| as_read(text) == words) && !e.exiting)
 }
 
 /// Some text on screen has these words in it.
 pub(crate) fn tells(rt: &Runtime<State>, words: &str) -> bool {
-    rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
+    rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| as_read(text).contains(words)) && !e.exiting)
 }
 
 pub(crate) fn disabled(rt: &Runtime<State>, key: &str) -> bool {

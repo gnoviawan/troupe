@@ -31,6 +31,18 @@ pub struct Change {
     pub(super) gone_at: Option<u64>,
     /// `None` on an older change: it can only be told.
     pub words: Option<Words>,
+    /// Of a skill that took the place of another: where the words on the other
+    /// side of the change come from.
+    pub(super) origin: Option<Origin>,
+}
+
+/// Where the words of a skill come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Origin {
+    pub from: CrewNoteFrom,
+    pub because: Option<String>,
+    pub given_by: Option<String>,
 }
 
 /// The words on both sides of a change; `None` where there was no skill.
@@ -119,6 +131,7 @@ impl Change {
             undone_at: None,
             gone_at: None,
             words: Some(words),
+            origin: None,
         }
     }
 }
@@ -190,7 +203,13 @@ impl Book {
         let skill = self.skills.iter().position(|skill| skill.id == skill_id);
         let is_gone = there.is_none();
         match (skill, there) {
-            (Some(skill), Some(text)) => self.skills[skill].change_to(text, now),
+            (Some(skill), Some(text)) => {
+                let skill = &mut self.skills[skill];
+                skill.change_to(text, now);
+                if let Some(origin) = &mut self.changes[at].origin {
+                    skill.swap_origin(origin);
+                }
+            }
             (Some(skill), None) => words.aside = Some(self.skills.remove(skill)),
             (None, _) => {
                 let mut skill = words.aside.take().ok_or_else(refused)?;

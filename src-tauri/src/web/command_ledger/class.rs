@@ -131,6 +131,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_skill_answer", CommandClass::idempotent()),
     ("crew_skill_undo", CommandClass::idempotent()),
     ("crew_skill_file", CommandClass::idempotent()),
+    ("crew_skill_give", CommandClass::command(Replay::Payload)),
     ("crew_skill_delete", CommandClass::idempotent()),
     ("crew_routines", CommandClass::read()),
     ("crew_routine_runs", CommandClass::read()),

@@ -5321,6 +5321,22 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_skill_give",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_give",
+      "type": "crew_skill_give",
+      "payload": {
+        "memberId": "ana",
+        "skillId": "skill-1",
+        "to": ["ben", "eva", "kim"],
+        "onSame": "both"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_skill_delete",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_skills.rs",
@@ -6068,6 +6084,35 @@
                 }
               ]
             }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_give",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_give",
+      "ok": true,
+      "payload": {
+        "gifts": [
+          {
+            "memberId": "ben",
+            "state": "given",
+            "skillId": "skill-7"
+          },
+          {
+            "memberId": "eva",
+            "state": "sameName",
+            "skillId": "skill-8"
+          },
+          {
+            "memberId": "kim",
+            "state": "refused",
+            "reason": "full"
           }
         ]
       }

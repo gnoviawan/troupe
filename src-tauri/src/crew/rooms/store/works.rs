@@ -281,6 +281,10 @@ fn save(tx: &Transaction<'_>, work: &mut Work) -> Result<()> {
 /// counted, and neither is that of the round it stopped in. Which round that
 /// was stays, for [`RoomsEngine::work_turn_over`](crate::crew::rooms::RoomsEngine::work_turn_over).
 pub(super) fn host_started(db: &Connection) -> Result<()> {
+    // Once, not with each look at the queue.
+    for id in unread(db)? {
+        log::warn!("[crew-rooms] work {id} of another version is left out");
+    }
     let tx = db.unchecked_transaction()?;
     for mut work in read_all(&tx, "state = ?1", &"working")? {
         if work.phase.is_some() {
@@ -301,16 +305,23 @@ fn read_all(db: &Connection, which: &str, key: &dyn rusqlite::ToSql) -> Result<V
     let mut rows = query.query(params![key])?;
     let mut works = Vec::new();
     while let Some(row) = rows.next()? {
-        match read(row) {
-            Ok(work) => works.push(work),
-            // Without the error, which may quote the job.
-            Err(_) => {
-                let id: String = row.get("id")?;
-                log::warn!("[crew-rooms] work {id} of another version is left out");
-            }
-        }
+        works.extend(read(row));
     }
     Ok(works)
+}
+
+/// The ids of the jobs that [`read_all`] leaves out. Without the errors, which
+/// may quote a job.
+fn unread(db: &Connection) -> Result<Vec<String>> {
+    let mut query = db.prepare("SELECT id, work_json FROM work ORDER BY seq")?;
+    let mut rows = query.query([])?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next()? {
+        if read(row).is_err() {
+            ids.push(row.get("id")?);
+        }
+    }
+    Ok(ids)
 }
 
 /// A job a newer host left in a state this one does not know stands still.

@@ -476,6 +476,30 @@ async fn a_round_waits_as_long_as_the_person_needs() {
 }
 
 #[tokio::test]
+async fn the_answers_to_a_round_of_many_hours_are_its_next_round() {
+    let host = host(&["ana", "ben"], None);
+    host.let_ask("ana", &["ben"]);
+    let (turns, mut ends) = holds(3);
+    host.agent("ana", turns);
+    host.agent("ben", vec![]);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    let asked = host.asked("ana", "ben");
+    let gave_up = End::Failed("still_working");
+    let store = &host.engine.store;
+    store
+        .finish(&round.id, TurnState::Running, gave_up, now())
+        .unwrap();
+    host.ended(&asked.id).await;
+    host.engine.wake();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    release(&mut ends);
+    let next = host.in_round("ana", 2).await;
+    let told = host.engine.store.reported_by(&next).unwrap();
+    assert_eq!(told.len(), 1);
+}
+
+#[tokio::test]
 async fn a_job_that_begins_in_a_routines_turn_goes_on() {
     let host = host(&["ana"], Some("ana"));
     let (turns, mut ends) = holds(2);

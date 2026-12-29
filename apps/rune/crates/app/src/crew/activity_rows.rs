@@ -407,8 +407,7 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
             (placed(group.map(|group| group.name.as_str()), why.trim_end_matches('.')), false)
         }
         What::Job(work, _) => {
-            let job = s.jobs().into_iter().find(|job| job.work.id == work.id);
-            (job.map(|job| placed(job.group.map(|group| group.name.as_str()), &job.line(s))).unwrap_or_default(), false)
+            (s.job_now(work).map(|job| placed(job.group.map(|group| group.name.as_str()), &job.line(s))).unwrap_or_default(), false)
         }
     }
 }

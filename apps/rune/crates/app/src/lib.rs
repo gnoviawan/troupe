@@ -262,6 +262,8 @@ mod crew_remembered_tests;
 #[cfg(test)]
 mod crew_learned_tests;
 #[cfg(test)]
+mod crew_skill_give_tests;
+#[cfg(test)]
 mod crew_skill_offer_tests;
 #[cfg(test)]
 mod crew_skill_press_tests;
@@ -271,6 +273,8 @@ mod crew_skill_sheet_tests;
 mod crew_skills_tests;
 #[cfg(test)]
 mod crew_suggested_tests;
+#[cfg(test)]
+mod crew_use_skill_tests;
 #[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
@@ -2014,6 +2018,22 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-older", crew::about_skills_older_scene),
             ("crew-about-skills-unreadable", crew::about_skills_unreadable_scene),
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
+            ("code-crew-box-skills", crew::code_box_skills_scene),
+            ("code-crew-group-box-skills", crew::code_group_box_skills_scene),
+            ("crew-box-skills", crew::box_skills_scene),
+            ("crew-box-skills-add", crew::box_skills_add_scene),
+            ("crew-box-skills-light", crew::box_skills_light_scene),
+            ("crew-box-skills-written", crew::box_skills_written_scene),
+            ("crew-group-box-skills", crew::group_box_skills_scene),
+            ("code-crew-skill-give", crew::code_skill_give_scene),
+            ("crew-skill-give", crew::skill_give_scene),
+            ("crew-skill-give-failed", crew::skill_give_failed_scene),
+            ("crew-skill-give-light", crew::skill_give_light_scene),
+            ("crew-skill-give-nobody", crew::skill_give_nobody_scene),
+            ("crew-skill-give-older", crew::skill_give_older_scene),
+            ("crew-skill-give-only-in-group", crew::skill_give_only_in_group_scene),
+            ("crew-skill-give-same-name", crew::skill_give_same_name_scene),
+            ("crew-skill-give-waits", crew::skill_give_waits_scene),
             ("crew-skill-sheet", crew::skill_sheet_scene),
             ("crew-skill-sheet-change", crew::skill_sheet_change_scene),
             ("crew-skill-sheet-change-private", crew::skill_sheet_change_private_scene),
@@ -2066,10 +2086,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-until-restarted", crew::until_restarted_scene),
             ("crew-until-paused", crew::until_paused_scene),
             ("crew-until-stopped", crew::until_stopped_scene),
+            ("crew-until-by-words", crew::until_by_words_scene),
             ("crew-until-rounds", crew::until_rounds_scene),
             ("crew-until-rounds-open", crew::until_rounds_open_scene),
             ("code-crew-until-rounds", crew::code_until_rounds_scene),
             ("crew-group-until-rounds", crew::group_until_rounds_scene),
+            ("crew-group-until-asks", crew::group_until_asks_scene),
+            ("crew-group-until-asked-often", crew::group_until_asked_often_scene),
             ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-about-memory-kept", crew::memory_kept_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),

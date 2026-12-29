@@ -230,6 +230,28 @@ async fn a_file_that_cannot_be_used_lets_no_note_out() {
     assert_eq!(copies[0].as_deref().unwrap(), b"{");
 }
 
+/// `keeps_to_itself` is how the group was when it was deleted.
+#[tokio::test]
+async fn a_lost_list_does_not_let_out_the_notes_of_a_deleted_group() {
+    for keeps_to_itself in [true, false] {
+        let ana = ana();
+        ana.shop_keeps(keeps_to_itself);
+        ana.turn("in-shop", "crew-1", FRIDAY).await;
+        ana.store.delete_group("shop").unwrap();
+        ana.store.forget_gone_chat("in-shop").unwrap();
+        // As a later Troupe may have left it.
+        let newer = r#"{"version":2,"rev":1,"changes":[]}"#;
+        std::fs::write(ana.dir.path().join(FILE_NAME), newer).unwrap();
+        let ana = ana.again();
+        assert_eq!(ana.told("own").contains("Fridays"), !keeps_to_itself);
+        let wire = crate::crew::view_value(&ana.store.view());
+        assert!(wire.get("privateWork").is_none());
+        // What comes after that is known again.
+        ana.turn("own", "2", &format!("{FRIDAY}{TAXES}")).await;
+        assert!(ana.told("own").contains("Taxes"));
+    }
+}
+
 #[tokio::test]
 async fn a_password_that_was_removed_leaves_no_trace_of_its_group() {
     let ana = private_shop();
@@ -280,4 +302,19 @@ async fn a_line_that_is_cut_is_not_told_as_if_nobody_knew_it() {
     ana.turn("own", "2", &format!("{private}{rest}")).await;
     let own = ana.told("own");
     assert!(own.contains("xxxx") && !own.contains("secret plan"));
+}
+
+#[tokio::test]
+async fn a_note_of_a_file_that_is_too_long_can_count_everywhere() {
+    let ana = private_shop();
+    let long = format!("- {}\n", "x".repeat(crate::crew::memory::MAX_MEMORY_BYTES));
+    ana.writes(&long);
+    ana.turn("in-shop", "crew-1", &format!("{long}{FRIDAY}"))
+        .await;
+    assert!(!ana.told("own").contains("Fridays"));
+    let text = "Invoices go out on Fridays";
+    let view = ana.store.note_everywhere("ana", "inv", text).unwrap();
+    assert!(view.truncated);
+    assert!(ana.told("own").contains("Fridays"));
+    assert_eq!(ana.reads(), format!("{long}{FRIDAY}"));
 }

@@ -443,7 +443,8 @@ fn may_go_on(works: &[Work], at: usize) -> bool {
 fn press_on(works: &mut [Work], press: &Press<'_>, now: u64) -> Result<usize, WorkError> {
     let at = position(works, press.work)?;
     let work = &works[at];
-    if press.command.is_some() && work.command_id.as_deref() == press.command {
+    let is_its = |command: &Option<String>| command.as_deref() == press.command;
+    if press.command.is_some() && (is_its(&work.command_id) || is_its(&work.stopped_by)) {
         return Ok(at);
     }
     let is_stop = press.answer == CrewWorkAnswer::Stop;
@@ -474,5 +475,8 @@ fn press_on(works: &mut [Work], press: &Press<'_>, now: u64) -> Result<usize, Wo
         }
     }
     works[at].command_id = press.command.map(str::to_string);
+    if is_stop {
+        works[at].stopped_by = works[at].command_id.clone();
+    }
     Ok(at)
 }

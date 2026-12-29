@@ -89,6 +89,7 @@ pub struct Draft {
     dismissed: Option<usize>,
     pub add_open: bool,
     pub tools_open: bool,
+    pub skills_open: bool,
     /// The foot row's Connectors menu is open.
     pub connectors_open: bool,
     pub agent_open: bool,
@@ -145,6 +146,7 @@ impl Default for Draft {
             dismissed: None,
             add_open: false,
             tools_open: false,
+            skills_open: false,
             connectors_open: false,
             agent_open: false,
             mode_open: false,
@@ -826,6 +828,9 @@ impl State {
             self.draft_mut(host).tools_open = false;
             return;
         }
+        if self.composer_skill(host, what, tx) {
+            return;
+        }
         if self.composer_locked(host) {
             let draft = self.draft_mut(host);
             draft.add_open = false;
@@ -1146,6 +1151,7 @@ impl State {
                 let draft = s.draft_mut(&menu_host);
                 draft.add_open = open;
                 draft.tools_open &= open;
+                draft.skills_open &= open;
             }),
             add: Rc::new(move |s: &mut State, what: &str, tx: &mut Tx| {
                 s.composer_add(&add_host, what, tx)

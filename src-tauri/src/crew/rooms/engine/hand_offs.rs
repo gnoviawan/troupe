@@ -446,7 +446,12 @@ impl RoomsEngine {
                 // First a job there hears how it ended: the answers are its
                 // next round.
                 let chat = asker.chat_id.as_ref();
-                if chat.is_some_and(|chat| self.sink.has_unheard(chat)) {
+                // The transcript waits two hours for a round, which may take
+                // longer.
+                let is_open = |chat: &String| {
+                    asker.work_id.is_some() && self.sink.open_root(chat) == asker.chat_turn_id
+                };
+                if chat.is_some_and(|chat| is_open(chat) || self.sink.has_unheard(chat)) {
                     continue;
                 }
                 let Some(member) = still_there(crew, &asker) else {

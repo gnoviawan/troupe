@@ -1094,6 +1094,71 @@
       "required": ["memberId", "skillId", "take"],
       "type": "object"
     },
+    "CrewSkillGift": {
+      "description": "One member's part of the reply to `crew_skill_give`.",
+      "properties": {
+        "memberId": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/CrewSkillRefusal",
+          "description": "Why they did not get it, with `refused`."
+        },
+        "skillId": {
+          "description": "Their skill: the copy, or with `sameName` the one that has the name.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CrewSkillGiftState"
+        }
+      },
+      "required": ["memberId", "state"],
+      "type": "object"
+    },
+    "CrewSkillGiftState": {
+      "description": "What came of giving a skill to one member. `sameName`: they have one with\nthat name and other words, and nothing was changed.",
+      "enum": ["given", "sameName", "refused"],
+      "type": "string"
+    },
+    "CrewSkillGivePayload": {
+      "description": "Payload of `crew_skill_give`: other members get a copy of a skill. Each copy\nis its member's own from then on.",
+      "properties": {
+        "memberId": {
+          "description": "Whose skill it is.",
+          "type": "string"
+        },
+        "onSame": {
+          "$ref": "#/$defs/CrewSkillOnSame",
+          "description": "Absent, nothing is given to a member who has one with that name, and the\nanswer says so."
+        },
+        "skillId": {
+          "type": "string"
+        },
+        "to": {
+          "description": "The members who get it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["memberId", "skillId", "to"],
+      "type": "object"
+    },
+    "CrewSkillGiven": {
+      "description": "The reply to `crew_skill_give`.",
+      "properties": {
+        "gifts": {
+          "description": "One for each member in `to`, in that order.",
+          "items": {
+            "$ref": "#/$defs/CrewSkillGift"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["gifts"],
+      "type": "object"
+    },
     "CrewSkillLine": {
       "description": "One line of a skill: a step, or something to look out for.",
       "properties": {
@@ -1167,6 +1232,11 @@
       "enum": ["open", "kept", "refused", "gone"],
       "type": "string"
     },
+    "CrewSkillOnSame": {
+      "description": "What happens where the other member has a skill with that name already.\n`replace`: the words take the place of theirs, as a change that can be\nundone. `both`: the new one gets another name, \"Monthly invoices (from Ana)\".",
+      "enum": ["replace", "both"],
+      "type": "string"
+    },
     "CrewSkillPayload": {
       "description": "Payload of `crew_skill_get` and `crew_skill_delete`.",
       "properties": {
@@ -1181,7 +1251,7 @@
       "type": "object"
     },
     "CrewSkillRefusal": {
-      "description": "Why a change of a skill was refused.",
+      "description": "Why a change of a skill was refused. The last three are about giving one:\n`onlyInGroup` when it, or the one it would take the place of, counts in one\ngroup only, `memberIsGone` when who was to get it left, and `notSaved` when\ntheir skills could not be written.",
       "enum": [
         "missing",
         "tooLong",
@@ -1195,6 +1265,9 @@
         "changedSince",
         "offerClosed",
         "unreadableFile",
+        "onlyInGroup",
+        "memberIsGone",
+        "notSaved",
         "unknown"
       ],
       "type": "string"
@@ -4643,6 +4716,7 @@
         "crew_skill_answer",
         "crew_skill_undo",
         "crew_skill_file",
+        "crew_skill_give",
         "crew_skill_delete",
         "crew_member_upsert",
         "crew_member_let_go",

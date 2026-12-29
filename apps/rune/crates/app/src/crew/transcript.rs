@@ -293,7 +293,7 @@ pub fn view(
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
     // It stays so while the card waits: it is pressed where it is drawn.
-    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?} {}", works_rounds::shapes(s)));
+    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?} {}", works_rounds::chat_shape(s, session)));
     let content = if swapped || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)

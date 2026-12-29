@@ -61,6 +61,7 @@ async fn every_skill_request_has_its_answer() {
             json!({ "changeId": "none", "undone": true }),
         ),
         ("crew_skill_file", with(json!({ "take": true }))),
+        ("crew_skill_give", with(json!({ "to": [MEMBER] }))),
         ("crew_skill_delete", of.clone()),
     ] {
         let err = asks(request, payload).await.err.unwrap();
