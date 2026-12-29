@@ -478,10 +478,7 @@ object ChatMapping {
             mode = controls.modeState?.let(::mode),
             emptyChat = emptyChat,
             recent = uses.take(MAX_RECENT).map { use -> RecentPick(use.agentId, use.modelId, use.name, use.effortValue?.let { OptionChoice(it, use.effort ?: it) }) },
-            agentSettings = AgentSettings(
-                setsEffortItself = catalog?.setsEffortItself == true && controls.effortNames.isEmpty(),
-                hasOthers = catalog?.hasOthers == true || (own as? ModelSettings.Offered)?.others.orEmpty().isNotEmpty(),
-            ),
+            agentSettings = AgentSettings(setsEffortItself = catalog?.setsEffortItself == true && controls.effortNames.isEmpty()),
         )
     }
 

@@ -342,7 +342,7 @@ class ModelSettingsViewModelTest {
         ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now).learned("auto", emptyList(), now))
         val picker = on(launcher(), ModelPickerEvent.SelectModel("auto"))
         assertEquals(ModelSettings.None, picker.settings)
-        assertEquals(AgentSettings(setsEffortItself = false, hasOthers = true), picker.agentSettings)
+        assertEquals(AgentSettings(setsEffortItself = false), picker.agentSettings)
     }
 
     // In a chat.

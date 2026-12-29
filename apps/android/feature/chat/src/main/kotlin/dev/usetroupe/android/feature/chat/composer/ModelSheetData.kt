@@ -18,8 +18,6 @@ data class RecentPick(
 data class AgentSettings(
     /** None of its models has effort levels: they come with the model, or the agent sees to it. */
     val setsEffortItself: Boolean = false,
-    /** Some model has other settings, so the line for them keeps its place on one that has none. */
-    val hasOthers: Boolean = false,
 )
 
 /**
