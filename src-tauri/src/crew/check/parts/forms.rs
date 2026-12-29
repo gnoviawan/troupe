@@ -123,8 +123,7 @@ fn without_percent(text: &str) -> String {
 
 /// Without the links that another one carries.
 fn places_outside(word: &str) -> Vec<Place> {
-    let word = without_device(word);
-    let word = word.as_ref();
+    let word: &str = &without_device(word);
     let lower = word.to_lowercase();
     // `addresses` writes everything small and leaves out "www.".
     let written = |found: &str| {

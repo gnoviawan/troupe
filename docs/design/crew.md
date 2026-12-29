@@ -196,6 +196,7 @@ The host writes the sentences (`src-tauri/src/crew/check/says.rs`). Each says wh
 
 - A new address and an account say where they stood: "It stood in a mail Mia read.", "on a page", "in something", or "Troupe didn't see where Mia got it." When the host has not heard the whole chat it says neither, because it can't tell. An amount that the teammate read reads "the Rp 204.000 Mia read".
 - Three new addresses or more are one line, for who gets it and for links apart: "12 addresses are new here, such as a@x.example and b@y.example. They stood in something Mia read." It says "phone numbers" or "links" when all are that, and leaves out where they stood when some stood nowhere. Two stand for themselves. Whatever is almost a known one has its own line and is never only counted.
+- A name alone, and an address that the host can't read, stand there as the request has them: "New here: Bu Sinta."
 - What may be a secret is not repeated: "A number in it is new here.", "An address in it is new here."
 - One line is enough for a request that goes elsewhere than the person wrote, whoever else gets it.
 
