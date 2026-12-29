@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::DeviceAccess;
 
-use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer, skill_row};
+use crate::crew::{new_skill_offer as new_offer, skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer, skill_row};
 use crate::crew_groups_tests::{disabled, live, says, tells};
 use crate::crew_routines_tests::calls;
 use crate::crew_skill_sheet_tests::{drawn, rect, refuse, reply, sheet_open, update, write};
@@ -217,4 +217,21 @@ fn a_skill_with_words_that_are_not_saved_is_not_deleted_with_one_press() {
         delete.expect("the row of the menu").disabled
     };
     assert!(off(true) && !off(false));
+}
+
+#[test]
+fn from_your_chat_leads_out_of_a_sheet_that_stands_over_that_chat() {
+    let pressed = |typed: bool| {
+        let from = json!({"by": "member", "at": 1, "chatId": "crew-bima", "turnId": "u1", "place": {"kind": "personal"}});
+        let mut s = live(crew::chat_skill_offer_scene);
+        s.crew_skills_watched(&frame(&[], &[new_offer("offer-2", "u1", &json!({"from": from}))]));
+        let mut rt = runtime_with(s, DESKTOP);
+        tap_settled(&mut rt, "crew-talk-skill-check-offer-2");
+        if typed {
+            write(&mut rt, "crew-skill-name", "s");
+        }
+        tap_settled(&mut rt, "crew-memory-from-skill-offer-2");
+        sheet_open(&rt)
+    };
+    assert!(!pressed(false) && pressed(true), "what is typed stays in sight");
 }

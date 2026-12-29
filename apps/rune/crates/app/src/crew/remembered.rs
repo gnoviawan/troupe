@@ -401,19 +401,23 @@ pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, mo
         .min_h(if look.phone { 44.0 } else { 20.0 })
         .hover(c.row_hover)
         .child(label.spans(vec![whole]))
-        .on_press(move |s: &mut State| match &way {
-            Way::Group(id, turn) => {
-                s.open_group_here(id);
-                if let Some(turn) = turn {
-                    s.jump_to_group_turn(id, turn.clone());
+        .on_press(move |s: &mut State| {
+            // The sheet of a skill can stand over the very answer that this leads to.
+            s.close_unchanged_skill_sheet();
+            match &way {
+                Way::Group(id, turn) => {
+                    s.open_group_here(id);
+                    if let Some(turn) = turn {
+                        s.jump_to_group_turn(id, turn.clone());
+                    }
                 }
-            }
-            Way::Own(id, turn) => {
-                s.open_member_here(id);
-                s.jump_to_turn(turn.clone());
-            }
-            Way::Work(chat) => {
-                s.open_chat_in_place(chat);
+                Way::Own(id, turn) => {
+                    s.open_member_here(id);
+                    s.jump_to_turn(turn.clone());
+                }
+                Way::Work(chat) => {
+                    s.open_chat_in_place(chat);
+                }
             }
         });
     around(line)

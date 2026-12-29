@@ -249,6 +249,13 @@ impl State {
         closed(self);
     }
 
+    /// One with something typed in it stays, and so does one that waits for its answer.
+    pub(super) fn close_unchanged_skill_sheet(&mut self) {
+        if self.shown_skill_sheet().is_some_and(|sheet| !sheet.filled() && !sheet.busy()) {
+            self.close_skill_sheet();
+        }
+    }
+
     /// Reads the skill of the sheet on screen, and again once the list has a newer one. A sheet whose
     /// page was left stays only for what is typed in it.
     pub(crate) fn skill_sheets_tick(&mut self) {
