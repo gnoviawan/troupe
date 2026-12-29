@@ -42,6 +42,7 @@ mod past_agents;
 mod reveal;
 mod rows;
 pub mod user_chips;
+mod via;
 pub mod selection;
 pub mod subagent_detail;
 pub mod subagent_panel;
