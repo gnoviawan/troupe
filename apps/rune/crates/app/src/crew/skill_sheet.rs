@@ -23,8 +23,6 @@ use crate::State;
 
 /// What keeps the buttons in sight. A notice stays over it (`toast_corner`).
 const FOOT: &str = "crew-skill-foot";
-/// The place left of a line, for its number and "You".
-const LEAD: f32 = 28.0;
 /// How much of a changed file shows before it scrolls.
 const FILE: f32 = 220.0;
 
@@ -328,7 +326,7 @@ impl Page<'_> {
                 .w_full()
                 .gap(4.0)
                 .child(line)
-                .children(under.into_iter().chain(strange).map(|words| row().w_full().pl(LEAD).child(words.w_full())))
+                .children(under.into_iter().chain(strange).map(|words| row().w_full().pl(lead_width(self.touch)).child(words.w_full())))
         });
         let rows: Vec<El> = rows.collect();
         let many = self.sheet.too_many(part).map(|why| error(self.t, &why, self.touch));
@@ -538,6 +536,11 @@ impl Page<'_> {
     }
 }
 
+/// The place left of a line, for its number and "You", with room before the field.
+fn lead_width(touch: bool) -> f32 {
+    if touch { 36.0 } else { 32.0 }
+}
+
 fn words_of(touch: bool) -> rune::TextStyle {
     words(touch, 400.0)
 }
@@ -545,6 +548,7 @@ fn words_of(touch: bool) -> rune::TextStyle {
 /// What stands left of a line: its number, and "You" where the words are the person's.
 fn lead(t: &'static Tokens, touch: bool, number: Option<usize>, mine: bool) -> El {
     let number = number.map(|n| quiet(t, touch, (n + 1).to_string()).a11y_hidden());
-    let mine = mine.then(|| text("You").font(super::apps_view::words(touch, 500.0)).color(t.colors.secondary_foreground));
-    col().shrink_by(0.0).w(LEAD).min_w(LEAD).items_start().children(number).children(mine)
+    let mine = mine.then(|| text("You").key("you").font(super::apps_view::words(touch, 500.0)).color(t.colors.secondary_foreground));
+    let width = lead_width(touch);
+    col().shrink_by(0.0).w(width).min_w(width).items_start().children(number).children(mine)
 }

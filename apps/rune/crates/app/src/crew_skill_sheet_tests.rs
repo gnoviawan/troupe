@@ -391,3 +391,13 @@ fn a_long_line_of_the_sheet_wraps_on_a_narrow_phone() {
         }
     }
 }
+
+#[test]
+fn whose_a_line_is_stands_free_of_its_field() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::skill_sheet_scene, size);
+        let [you, _, wide, _] = rect(&rt, "you");
+        let [field, ..] = rect(&rt, "crew-skill-step-1");
+        assert!(you + wide + 6.0 <= field, "{} and {field} at {}", you + wide, size.0);
+    }
+}
