@@ -6,6 +6,7 @@ use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkPhase, CrewWorkState, CrewWork
 
 use super::told::{hear, Heard, Seat, Told, WorkRefused};
 use super::{send_works, TurnEnd, Work, ROUNDS_TO_PICK, UNANSWERED_MS};
+use crate::crew::place::Place;
 use crate::crew::rooms::model::RoomError;
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::RoomsEngine;
@@ -269,7 +270,8 @@ impl RoomsEngine {
     }
 
     /// Ends the jobs whose member or chat is gone, and those that nobody
-    /// answered for a week. Answers whether none is left.
+    /// answered for a week. One whose member has a new chat in the group goes on
+    /// there. Answers whether none is left.
     ///
     /// Their rounds end as every turn does then: with the member that was let
     /// go, and before it begins in a group the member left. One that runs in
@@ -284,6 +286,13 @@ impl RoomsEngine {
                 let unanswered = || is_left(&work).then_some(CrewWorkWhy::Declined);
                 if let Some(why) = self.is_gone(&work).or_else(unanswered) {
                     self.close_work(&work.id, why)?;
+                } else if let Some(chat) = self.chat_of(&work).filter(|to| *to != work.chat_id) {
+                    self.sink().job_moves(&work.chat_id, &chat);
+                    self.change_work(Works::OfWork(&work.id), |works, _| {
+                        let at = position(works, &work.id)?;
+                        works[at].chat_id = chat;
+                        Ok(Some(at))
+                    })?;
                 }
             }
             Ok(())
@@ -313,9 +322,23 @@ impl RoomsEngine {
         if is_gone {
             return Some(CrewWorkWhy::Left);
         }
-        self.crew()
-            .is_over(&work.chat_id)
+        self.chat_of(work)
+            .is_none()
             .then_some(CrewWorkWhy::ChatGone)
+    }
+
+    /// The chat in which the member of `work` goes on with it. A group's is a
+    /// new one once the member got another AI, or its agent lost the old one.
+    fn chat_of(&self, work: &Work) -> Option<String> {
+        if !self.crew().is_over(&work.chat_id) {
+            return Some(work.chat_id.clone());
+        }
+        let group = Place::Group {
+            id: work.group_id.clone()?,
+        };
+        let crew = self.crew().state();
+        let member = crew.member(&work.member_id)?;
+        crew.chat_in(member, &group).map(str::to_string)
     }
 
     pub(in crate::crew::rooms) fn close_work(

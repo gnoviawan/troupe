@@ -213,7 +213,8 @@ pub(super) fn next_round_of(db: &Connection, turn: &Turn) -> Result<Option<Work>
     let is_its = |work: &Work| {
         turn.work_id.as_ref() == Some(&work.id) || turn.chat_turn_id.as_ref() == Some(&work.turn_id)
     };
-    let works = read_all(db, "state <> 'ended' AND chat_id = ?1", &turn.chat_id)?;
+    // Not by the chat: a group's may be a new one since.
+    let works = read_all(db, "state <> 'ended' AND group_id IS ?1", &turn.group_id)?;
     Ok(works
         .into_iter()
         .find(|work| is_between_rounds(work) && is_its(work)))
@@ -240,8 +241,8 @@ fn save(tx: &Transaction<'_>, work: &mut Work) -> Result<()> {
     tx.execute(
         "INSERT INTO work (id, rev, chat_id, group_id, state, work_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, state = excluded.state,
-             work_json = excluded.work_json",
+         ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, chat_id = excluded.chat_id,
+             state = excluded.state, work_json = excluded.work_json",
         params![
             work.id,
             rev,

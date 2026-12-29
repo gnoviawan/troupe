@@ -415,6 +415,36 @@ async fn a_job_that_begins_in_a_routines_turn_goes_on() {
     host.in_round("ana", 1).await;
 }
 
+/// With another AI a member gets a new chat for each group.
+#[tokio::test]
+async fn a_job_in_a_group_goes_on_in_the_new_chat_of_its_member() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(3);
+    let (old, new) = (group_chat_of("ana"), "ana-on-another-ai");
+    let chats = vec![chat_of("ana"), old.clone(), new.to_string()];
+    let acp = &host.acp;
+    let ana = acp.install_scripted_agent_with_chats(agent_of("ana"), chats, turns);
+    let first = host.send("All three, please", &[]).remove(0);
+    host.runs(&first).await;
+    host.reports(&old, by_words(), 1, Wish::GoOn);
+    release(&mut ends);
+    host.in_round("ana", 1).await;
+    host.set_paused("ana", true);
+    host.reports(&old, TurnBy::Round, 2, Wish::GoOn);
+    release(&mut ends);
+
+    host.crew.chat_in_group("ana", GROUP, new);
+    host.set_paused("ana", false);
+    let round = host.in_round("ana", 2).await;
+    host.reports(new, TurnBy::Round, 2, Wish::GoOn);
+    let job = host.job("ana");
+    assert_eq!((job.state, job.why), (CrewWorkState::Working, None));
+    assert_eq!(job.chat_id, new);
+    assert_eq!(times(&ana, "Round 2 of 10. Done 2 of 3."), 1);
+    host.press(&host.job("ana"), CrewWorkAnswer::Stop);
+    assert_eq!(host.ended(&round.id).await.state, TurnState::Stopped);
+}
+
 /// The member began it alone, so it asks for everything. That a person lets it
 /// go on allows no more.
 #[tokio::test]
