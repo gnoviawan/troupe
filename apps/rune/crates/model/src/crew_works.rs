@@ -10,6 +10,7 @@ use troupe_protocol::ws::{
     CrewWorkWhy as Why,
 };
 
+use crate::crew_apps::capital;
 use crate::crew_room_words::duration;
 
 pub const SCOPE: &str = "works";
@@ -170,11 +171,11 @@ pub fn is_line(work: &CrewWork) -> bool {
     is_over(work) && work.rounds == 0 && work.why != Some(Why::Done)
 }
 
-/// "2 of 5". The host takes no job without parts.
+/// "2 of 5". None for a job of one part: that is done or is not.
 #[must_use]
-pub fn count(work: &CrewWork) -> String {
+pub fn count(work: &CrewWork) -> Option<String> {
     let (done, of) = work.progress();
-    format!("{done} of {of}")
+    (of > 1).then(|| format!("{done} of {of}"))
 }
 
 /// What the words of a job need from elsewhere.
@@ -226,7 +227,7 @@ fn whole(work: &CrewWork, about: &About<'_>, Reader { asks, phone }: Reader) -> 
     let plain = |line: String, more: Option<String>| Words { line, heading: false, more };
     match (work.state, work.why) {
         (Is::Offered, _) => {
-            plain(format!("Not done yet, {}.", count(work)), asks.then(|| format!("{name} can keep going until it is done.")))
+            plain(not_yet(work), asks.then(|| format!("{name} can keep going until it is done.")))
         }
         (Is::Working, _) => plain(at_work(work, about, phone), by_words(work, about)),
         (Is::Waiting, _) if about.paused => plain(at(work, "Paused"), said(work).map(Cow::into_owned)),
@@ -266,7 +267,7 @@ fn whole(work: &CrewWork, about: &About<'_>, Reader { asks, phone }: Reader) -> 
 #[must_use]
 pub fn line(work: &CrewWork, about: &About<'_>) -> String {
     match work.state {
-        Is::Offered => format!("Not done yet, {}. {} can keep going until it is done.", count(work), about.name),
+        Is::Offered => format!("{} {} can keep going until it is done.", not_yet(work), about.name),
         Is::Working => working(work, about),
         Is::Waiting => waiting(work, about),
         Is::Halted => halted(work, about),
@@ -291,23 +292,28 @@ fn unbroken(line: &str) -> String {
     out
 }
 
+/// `Not done yet, 2 of 5.`
+fn not_yet(work: &CrewWork) -> String {
+    count(work).map_or_else(|| "Not done yet.".to_owned(), |count| format!("Not done yet, {count}."))
+}
+
 /// `2 of 5 · words`.
 fn beside_count(work: &CrewWork, words: &str) -> String {
-    format!("{} · {words}", count(work))
+    count(work).map_or_else(|| capital(words), |count| format!("{count} · {words}"))
 }
 
 fn asks_so_far(work: &CrewWork) -> String {
-    format!("Needs you: {} so far", count(work))
+    count(work).map_or_else(|| "Needs you".to_owned(), |count| format!("Needs you: {count} so far"))
 }
 
 /// `lead at 2 of 5`.
 fn at(work: &CrewWork, lead: &str) -> String {
-    format!("{lead} at {}", count(work))
+    count(work).map_or_else(|| lead.to_owned(), |count| format!("{lead} at {count}"))
 }
 
 /// `words 4 of 5 so far.`
 fn so_far(work: &CrewWork, words: &str) -> String {
-    format!("{words} {} so far.", count(work))
+    count(work).map_or_else(|| words.to_owned(), |count| format!("{words} {count} so far."))
 }
 
 fn stands_still(work: &CrewWork) -> String {
@@ -333,7 +339,7 @@ fn at_work(work: &CrewWork, about: &About<'_>, short: bool) -> String {
         Some(Phase::YourMessage) => "goes on after your message".to_owned(),
         Some(Phase::Round | Phase::Unknown) | None => rounds_now(work, about.now, short),
     };
-    if now.is_empty() { count(work) } else { beside_count(work, &now) }
+    if now.is_empty() { count(work).unwrap_or_else(|| "Not done yet".to_owned()) } else { beside_count(work, &now) }
 }
 
 /// The person's words that began the job, while its first round runs.
@@ -419,13 +425,15 @@ fn ended(work: &CrewWork, about: &About<'_>) -> String {
 }
 
 fn done(work: &CrewWork, about: &About<'_>) -> String {
-    let head = format!("Done, {}", count(work));
+    let count = count(work);
+    let head = count.as_ref().map_or_else(|| "Done".to_owned(), |count| format!("Done, {count}"));
     let word_only = work.parts.iter().filter(|part| part.done && !is_seen(part)).count();
     match word_only {
         0 => {
             let rest = Some(rounds(work.rounds)).filter(|_| work.rounds > 0).into_iter().chain(minutes(work, about.now));
             Some(head).into_iter().chain(rest).collect::<Vec<_>>().join(" · ")
         }
+        _ if count.is_none() => format!("{head}. That is only {}'s word.", about.name),
         1 => format!("{head}. 1 is only {}'s word.", about.name),
         n => format!("{head}. {n} are only {}'s word.", about.name),
     }

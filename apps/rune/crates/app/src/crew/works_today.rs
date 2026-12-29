@@ -59,7 +59,7 @@ impl Job<'_> {
         let about = About { name: &self.member.name, ai: ai.as_deref(), paused, now, next: next.as_deref() };
         let words = if self.stand == Stand::NeedsYou { told::reason(self.work, &about) } else { works::line(self.work, &about) };
         // Its row says already that it is done.
-        let rest = words.strip_prefix("Done, ").or_else(|| words.strip_prefix("Done. "));
+        let rest = ["Done, ", "Done. ", "Done · "].iter().find_map(|done| words.strip_prefix(done));
         rest.filter(|_| self.stand == Stand::Done).map(str::to_owned).unwrap_or(words)
     }
 }

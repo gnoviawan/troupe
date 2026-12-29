@@ -203,9 +203,9 @@ fn on_a_phone_the_line_says_how_far_it_is_and_breaks_at_no_number() {
     assert_eq!(line(json!({"phase": "free_place"})), "2_of_5 · waits for Bima");
     assert_eq!(line(json!({"phase": "your_message"})), "2_of_5 · your message first");
     assert_eq!(line(json!({"phase": "needs_you"})), "Needs you: 2_of_5 so far");
-    let seen = json!([{"text": "A shop", "done": true, "found": "seen"}]);
-    let done = json!({"state": "ended", "why": "done", "rounds": 7, "workedMs": 85 * MINUTE, "total": 1, "parts": seen});
-    assert_eq!(line(done), "Done, 1_of_1 · 7_rounds · 1_h_25_min");
+    let seen = json!({"text": "A shop", "done": true, "found": "seen"});
+    let done = json!({"state": "ended", "why": "done", "rounds": 7, "workedMs": 85 * MINUTE, "total": 2, "parts": [seen, seen]});
+    assert_eq!(line(done), "Done, 2_of_2 · 7_rounds · 1_h_25_min");
     let waits = of(json!({"state": "waiting", "said": "Waiting for the reply from Takengon Beans"}), Some("tomorrow at 08:00"));
     let until = "Waiting for the reply from Takengon Beans. Bima looks again tomorrow at 08:00.";
     assert_eq!(waits, pair("2_of_5 · waits", until), "when it goes on stands over the buttons");
@@ -288,8 +288,41 @@ fn a_part_says_when_nobody_checked_it() {
 
 #[test]
 fn more_than_were_asked_for_is_not_more_than_all() {
-    assert_eq!(count(&read(json!({"total": 1}))), "1 of 1");
-    assert_eq!(count(&read(json!({"total": null}))), "2 of 3");
+    let done = |text: &str| json!({"text": text, "done": true, "found": "seen"});
+    let three = json!([done("Gayo"), done("Takengon"), done("Aceh")]);
+    assert_eq!(count(&read(json!({"parts": three, "total": 2}))).as_deref(), Some("2 of 2"));
+    assert_eq!(count(&read(json!({"total": null}))).as_deref(), Some("2 of 3"));
+}
+
+/// "0 of 1" is how a machine says "not yet".
+#[test]
+fn a_job_of_one_part_is_done_or_is_not_and_counts_nothing() {
+    let of = |fields: Value, done: bool| {
+        let part = json!([{"text": "The new price", "done": done, "found": if done { "seen" } else { "missing" }}]);
+        let mut all = json!({"goal": "Pak Budi's answer", "total": null, "parts": part, "state": "working", "rounds": 3});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        all
+    };
+    let open = |fields: Value| card(of(fields, false), &about(Some("at 14:00")), true).0;
+    assert_eq!(open(json!({"state": "offered", "rounds": 0})), "Not done yet.");
+    assert_eq!(open(json!({"phase": "round"})), "Round 3 of 10");
+    assert_eq!(open(json!({"rounds": 0})), "Not done yet");
+    assert_eq!(open(json!({"phase": "your_message"})), "Goes on after your message");
+    assert_eq!(open(json!({"phase": "needs_you"})), "Needs you");
+    assert_eq!(open(json!({"state": "waiting"})), "Bima looks again at 14:00");
+    assert_eq!(open(json!({"state": "waiting", "why": "ai_limit"})), "Goes on by itself at 14:00");
+    assert_eq!(open(json!({"state": "halted", "why": "restarted"})), "Stands still");
+    let spent = card(of(json!({"state": "halted", "why": "limit", "rounds": 10}), false), &about(None), true);
+    assert_eq!(spent, pair("# Keep going?", "10 rounds used."));
+    let ended = |fields: Value, done: bool| {
+        let mut all = json!({"state": "ended", "why": "done"});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        says(of(all, done))
+    };
+    assert_eq!(ended(json!({"workedMs": 24 * MINUTE}), true), "Done · 3 rounds · 24 min");
+    let word = json!({"parts": [{"text": "The new price", "done": true, "found": "unchecked"}]});
+    assert_eq!(ended(word, true), "Done. That is only Bima's word.");
+    assert_eq!(ended(json!({"why": "stopped"}), false), "Stopped by you");
 }
 
 #[test]

@@ -105,8 +105,9 @@ const NOT_A_MAKER: [&str; 16] = [
     "mcp", "server",
 ];
 
-fn capital(word: &str) -> String {
-    let mut chars = word.chars();
+/// `words` with a big first letter.
+pub(crate) fn capital(words: &str) -> String {
+    let mut chars = words.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
     })
