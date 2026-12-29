@@ -243,7 +243,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             Some(new_at) => marks.lines(at as f64, new_at == Some(n)),
             None => marks.before(at as f64, said.map(|said| said as f64)),
         };
-        content = content.children(lines).child(drawn.key(key(item)));
+        let drawn = drawn.key(key(item));
+        let drawn = match item {
+            Item::Message(message) => super::unseen::message(s, drawn, &page.talk, &message.id),
+            _ => drawn,
+        };
+        content = content.children(lines).child(drawn);
     }
     let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_turn_shows(r)).collect();
     let waiting: Vec<_> = s.stray_chats(&group.id).collect();
@@ -286,7 +291,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(content)
         .thin_bar(t);
     let jump = s.session.chat.reader.is_away(&session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, &session, 0));
-    let out = el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
+    let out = super::unseen::stands(el(), &session);
+    let out = out.key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
     if !s.crew_ui.rooms.reads.is_opening(&group.id) {
         return out;
     }
@@ -363,7 +369,8 @@ fn written(p: &Page, message: &Message) -> El {
 
 /// A message with somebody else's words in it. Those read as a quote, so it is drawn as Markdown.
 fn quoting(p: &Page, message: &Message, named: &[&CrewMemberView]) -> El {
-    let words = model::crew_via::as_written(&crew_mentions::linked(&message.text, named));
+    let words = model::crew_via::with_all_words(&message.text);
+    let words = model::crew_via::as_written(&crew_mentions::linked(&words, named));
     col().w_full().child(p.prose("", &message.id, &words, false))
 }
 

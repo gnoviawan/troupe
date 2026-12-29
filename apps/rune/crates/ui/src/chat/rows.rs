@@ -149,7 +149,7 @@ fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
 
 /// The message a crew hire puts on record in place of the prompt it sends.
 fn is_hired_marker(m: &ChatMessage) -> bool {
-    m.role == Role::User && model::crew_intro::hired_marker(&message_text(m)).is_some()
+    m.role == Role::User && model::crew_via::of(m).is_none() && model::crew_intro::hired_marker(&message_text(m)).is_some()
 }
 
 /// What the host wrote in a crew member's chat, with Copy as the only action.
@@ -336,7 +336,10 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
-    let super::user_chips::Inline { text: shown, spans, links, chips } = super::user_chips::inline(ctx.t, words, &ctx.hooks);
+    let drawn = super::user_chips::inline(ctx.t, words, &ctx.hooks);
+    // A chip can say less than its words. What came from a phone is there to be read whole.
+    let cuts = via.is_some() && drawn.text != *words;
+    let super::user_chips::Inline { text: shown, spans, links, chips } = if cuts { super::user_chips::plain(words) } else { drawn };
     // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
     let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
     let sheet = phone_sheet(ctx, s, MessageSheet {

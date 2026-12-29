@@ -25,10 +25,32 @@ pub fn of(message: &ChatMessage) -> Option<&'static str> {
     words(message.rest.get(KEY)?.as_str())
 }
 
+/// Whether it was not written in Troupe, also when this app does not know where.
+pub(crate) fn is_elsewhere(message: &ChatMessage) -> bool {
+    message.rest.contains_key(KEY)
+}
+
 /// Whether something in the message is somebody else's: forwarded, or what it replies to.
 #[must_use]
 pub fn quotes(text: &str) -> bool {
     text.lines().any(|line| line.starts_with('>'))
+}
+
+/// Markdown that leaves out nothing of `text`. In Markdown a comment, the target of a link or a cell
+/// too many is not drawn, and what a person looks at has to be all that the teammate read.
+#[must_use]
+pub fn with_all_words(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut after = text.chars().skip(1);
+    for c in text.chars() {
+        let next = after.next();
+        // Three of the last begin a block of code, and what stands beside them is not drawn.
+        if matches!(c, '\\' | '<' | '[' | ']' | '`' | '$' | '|') || c == '~' && next == Some('~') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The Markdown that draws each line on a line of its own, as the phone shows it. Markdown alone

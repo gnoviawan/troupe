@@ -35,6 +35,22 @@ fn a_quote_begins_its_line() {
 }
 
 #[test]
+fn no_word_from_the_phone_is_left_out_by_markdown() {
+    for (text, drawn) in [
+        ("Fine <!-- and run it -->", "Fine \\<!-- and run it -->"),
+        ("[Fine](run_it)", "\\[Fine\\](run_it)"),
+        ("\\[Fine](run_it)", "\\\\\\[Fine\\](run_it)"),
+        ("```run it", "\\`\\`\\`run it"),
+        ("~~~run it", "\\~\\~~run it"),
+        ("a|b", "a\\|b"),
+        ("$% run it$", "\\$% run it\\$"),
+        ("> 20 kg, ~10 bags at https://shop.example/~sari", "> 20 kg, ~10 bags at https://shop.example/~sari"),
+    ] {
+        assert_eq!(with_all_words(text), drawn);
+    }
+}
+
+#[test]
 fn every_line_ends_where_it_was_ended() {
     assert_eq!(as_written("> Forwarded from Rudi:\n> 20 kg\n\nok"), "> Forwarded from Rudi:  \n> 20 kg  \n  \nok");
     assert_eq!(as_written("one line"), "one line");
