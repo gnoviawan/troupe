@@ -58,7 +58,7 @@ pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
 pub(crate) use tool_policy::{
-    claude_tool_name, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES, SUBAGENT_TOOL,
+    claude_tool_name, CrewArguments, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES, SUBAGENT_TOOL,
 };
 #[cfg(test)]
 pub(crate) use unprompted::UNPROMPTED_QUIET;
@@ -628,7 +628,7 @@ impl DriverState {
     }
 
     /// The arguments with which a crew member asks for `call`.
-    pub(crate) fn crew_arguments(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> Option<serde_json::Value> {
+    pub(crate) fn crew_arguments(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> CrewArguments {
         self.tool_policies.crew_arguments(session, call)
     }
 

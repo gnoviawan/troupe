@@ -108,8 +108,8 @@ pub struct GuardContext {
     /// Every file the call names is in the folder of the chat, and none can
     /// allow commands or steer the member (`acp::session::tool_policy`).
     pub in_own_folder: bool,
-    /// Something in the request looks wrong ([`super::check`]). `false` says
-    /// nothing about it.
+    /// Something in the request looks wrong ([`super::check`]), or nobody could
+    /// look because its arguments are gone. `false` says nothing about it.
     pub looks_wrong: bool,
     /// An app's tool gets an argument that is not on the list of plain ones,
     /// see [`is_plain_argument`].
