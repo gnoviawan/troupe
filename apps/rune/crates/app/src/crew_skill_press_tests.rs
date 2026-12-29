@@ -9,7 +9,9 @@ use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType};
 use crate::composer::Host;
 use crate::crew::{new_skill_offer as new_offer, skill_change as change, skills_known as known};
 use crate::crew_groups_tests::{live, says, update};
+use crate::crew_rooms_tests::{room_delta, turn};
 use crate::crew_routines_tests::{answer, calls};
+use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
@@ -139,4 +141,24 @@ fn in_code_it_stands_beside_copy_too() {
     assert!(present(&rt, PRESS) && !present(&rt, "crew-teach-a1"));
     tap(&mut rt, PRESS);
     assert_eq!(prompts(&rt.state).len(), 1);
+}
+
+/// After a lost link the same press goes under the same id for ten minutes, so that the host sends it
+/// once. Under another answer it is another message.
+#[test]
+fn a_press_under_a_later_answer_is_a_message_of_its_own() {
+    let mut rt = runtime_with(plain(crew::group_learned_scene), DESKTOP);
+    for _ in 0..2 {
+        tap(&mut rt, IN_GROUP);
+        update(&mut rt, |s| answer(s, SEND, Err((CLOSED, ""))));
+    }
+    let late = 4_000_000_000_000_i64;
+    let fields = json!({"memberId": "bima", "memberName": "Bima", "chatId": CHAT, "state": "done", "text": "Here they are.",
+                        "createdAt": late, "startedAt": late, "finishedAt": late + 1});
+    update(&mut rt, |s| s.apply(room_delta(&json!([turn("t-later", 9, &fields)]))));
+    tap(&mut rt, "crew-teach-t-later");
+    let sent = calls(&rt.state, SEND);
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0].2, sent[1].2);
+    assert_ne!(sent[1].2, sent[2].2);
 }

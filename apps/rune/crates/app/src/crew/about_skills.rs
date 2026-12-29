@@ -64,7 +64,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
                 };
                 rows.push(says(t, "crew-about-skills-empty", &none, phone));
             }
-            rows.extend((!locked).then(|| teach_row(t, m, phone)));
+            rows.extend((!locked).then(|| teach_row(s, t, m, phone)));
             rows.push(learns_row(s, t, m, locked, phone));
         }
     }
@@ -111,7 +111,8 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(title(t, &skill.name, phone))
+        // Beside a button a phone has room for half of a name, and two can begin with the same words.
+        .child(if phone { title(t, &skill.name, phone).max_lines(2) } else { title(t, &skill.name, phone) })
         .child(detail(t, &when_line(&skill.when), phone))
         .children(waits.collect::<Vec<_>>())
         .children((!meta.is_empty()).then(|| detail(t, &meta, phone).key("meta")))
@@ -151,12 +152,18 @@ fn offer_row(s: &State, t: &'static Tokens, m: &CrewMemberView, offer: &CrewSkil
     opens(t, out.children(check), &format!("Open {}", offer.text.name), open)
 }
 
-fn teach_row(t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
+fn teach_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let label = format!("Teach {} a skill in your own words", m.name);
     let member = m.id.clone();
-    let out = shell("crew-skill-teach", phone)
-        .child(icon(&i::PLUS, 16.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(title(t, &label, phone).grow(1.0).min_w(0.0));
+    // Said here, and not after somebody wrote it all.
+    let full = skill_words::no_room(s, &m.id).map(|why| s.skill_refusal(&m.id, why));
+    let waits = s.crew_ui.skill_work.waits_for_room(&m.id).then(|| "What you wrote is still here.".to_owned());
+    let under: Vec<String> = full.iter().cloned().chain(waits).collect();
+    let said = words(t, &label, &under.join(" "), phone);
+    let out = shell("crew-skill-teach", phone).child(icon(&i::PLUS, 16.0).color(t.colors.muted_foreground).a11y_hidden()).child(said);
+    if full.is_some() {
+        return out.role("button").label(label).disabled(true);
+    }
     leads(t, out, &label, false, move |s| s.teach_skill(&member))
 }
 

@@ -618,7 +618,11 @@ impl State {
     /// Send one command. The same one again while it is unanswered does nothing, and a retry
     /// after a dropped link reuses its command id, so the host runs it once.
     pub(super) fn room_command(&mut self, kind: &'static str, payload: Value, call: RoomCall) {
-        let print = fingerprint(kind, &payload);
+        self.room_command_as(fingerprint(kind, &payload), kind, payload, call);
+    }
+
+    /// The same, for a command that is another one than its words say. `print` tells which.
+    pub(super) fn room_command_as(&mut self, print: u64, kind: &'static str, payload: Value, call: RoomCall) {
         let now = now_ms();
         let rooms = &mut self.crew_ui.rooms;
         if !rooms.busy.insert(print) {

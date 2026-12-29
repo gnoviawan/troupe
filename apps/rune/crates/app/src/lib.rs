@@ -270,6 +270,8 @@ mod crew_skill_press_tests;
 #[cfg(test)]
 mod crew_skill_sheet_tests;
 #[cfg(test)]
+mod crew_skill_states_tests;
+#[cfg(test)]
 mod crew_skills_tests;
 #[cfg(test)]
 mod crew_suggested_tests;
@@ -2014,8 +2016,10 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-detailed", crew::about_skills_detailed_scene),
             ("crew-about-skills-empty", crew::about_skills_empty_scene),
             ("crew-about-skills-failed", crew::about_skills_failed_scene),
+            ("crew-about-skills-full", crew::about_skills_full_scene),
             ("crew-about-skills-light", crew::about_skills_light_scene),
             ("crew-about-skills-loading", crew::about_skills_loading_scene),
+            ("crew-about-skills-long", crew::about_skills_long_scene),
             ("crew-about-skills-older", crew::about_skills_older_scene),
             ("crew-about-skills-unreadable", crew::about_skills_unreadable_scene),
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
@@ -2047,8 +2051,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-skill-sheet-failed", crew::skill_sheet_failed_scene),
             ("crew-skill-sheet-file", crew::skill_sheet_file_scene),
             ("crew-skill-sheet-light", crew::skill_sheet_light_scene),
+            ("crew-skill-sheet-long", crew::skill_sheet_long_scene),
             ("crew-skill-sheet-new", crew::skill_sheet_new_scene),
+            ("crew-skill-sheet-off", crew::skill_sheet_off_scene),
             ("crew-skill-sheet-offer", crew::skill_sheet_offer_scene),
+            ("crew-skill-sheet-offer-closed", crew::skill_sheet_offer_closed_scene),
             ("crew-skill-sheet-offer-full", crew::skill_sheet_offer_full_scene),
             ("crew-skill-sheet-versions", crew::skill_sheet_versions_scene),
             ("crew-skill-sheet-view-only", crew::skill_sheet_view_only_scene),

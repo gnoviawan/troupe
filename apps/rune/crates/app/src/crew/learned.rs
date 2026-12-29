@@ -96,7 +96,7 @@ fn line(s: &State, look: Look, chat: &str, change: &CrewSkillChange) -> El {
     let key = format!("crew-learned-one-{}", change.id);
     let out = col().key(key.clone()).w_full();
     let line = row().w_full().gap(2.0).items_start().child(mark(look, &i::SPARKLES));
-    if ui.learned.since.get(&change.id) == Some(&change.rev) {
+    if ui.learned.since.get(&change.id) == Some(&change.rev) || ui.list.changed_since(change) {
         let said = format!("\u{201c}{}\u{201d} was changed since.", change.name);
         return out.child(line.child(words(look, said)).children(open(s, look, chat, change, skill)));
     }
