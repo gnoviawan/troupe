@@ -49,6 +49,7 @@ use super::model::{
     MAX_REPLY_BYTES,
 };
 use crate::automation::model::wire_name;
+use crate::crew::rooms::works::Work;
 
 pub const DB_FILE_NAME: &str = "crew-rooms.sqlite";
 /// Entries one group keeps; past it the oldest finished ones go.
@@ -250,6 +251,12 @@ pub enum Scope<'a> {
     Turn(&'a str),
     Request(&'a str),
     Group(&'a str),
+    /// The turns of a job, see [`RoomStore::turns_of_job`].
+    Job {
+        work: &'a Work,
+        /// Its chat answers the person now, and may finish that.
+        answers_on: bool,
+    },
     All,
 }
 
@@ -473,6 +480,7 @@ impl RoomStore {
                 format!("SELECT * FROM entry WHERE group_id = ?1 AND {OPEN} ORDER BY seq"),
                 Some(id),
             ),
+            Scope::Job { work, answers_on } => return self.open_turns_of_job(work, answers_on),
             Scope::All => (
                 format!("SELECT * FROM entry WHERE {OPEN} ORDER BY seq"),
                 None,

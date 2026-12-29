@@ -12,6 +12,8 @@ use crate::crew::rooms::works::{Press, TurnBy, Wish, Work, WorkError};
 
 #[path = "works_after_tests.rs"]
 mod works_after_tests;
+#[path = "works_stop_tests.rs"]
+mod works_stop_tests;
 
 type Ends = VecDeque<oneshot::Sender<()>>;
 
