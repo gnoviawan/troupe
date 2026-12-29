@@ -112,6 +112,29 @@ fn the_persons_words_for_another_job_leave_the_running_one_as_it_is() {
 }
 
 #[test]
+fn the_persons_words_can_take_the_number_away() {
+    let mut five = told(CHAT, "answer", by_words());
+    five.total = Some(5);
+    let mut works = vec![new_work(five)];
+    let done = |by| Told {
+        parts: vec![seen("One"), seen("Two"), seen("Three")],
+        next: Wish::Done,
+        ..told(CHAT, "message", by)
+    };
+    call(&mut works, done(TurnBy::Person { words: None })).unwrap();
+    assert_eq!(works[0].total, Some(5));
+    let mut one_open = done(by_words());
+    one_open.parts[2].found = Some(CrewWorkFound::Missing);
+    call(&mut works, one_open).unwrap();
+    assert_eq!(works[0].total, Some(5));
+
+    call(&mut works, done(by_words())).unwrap();
+    assert_eq!(works[0].total, None);
+    works[0].turn_over(TurnEnd::Finished, 0);
+    assert_eq!(works[0].why, Some(CrewWorkWhy::Done));
+}
+
+#[test]
 fn what_comes_after_the_last_look_gets_one_of_its_own() {
     let looked = |by, more: usize| {
         let mut works = vec![new_work(told(CHAT, "answer", by_words()))];

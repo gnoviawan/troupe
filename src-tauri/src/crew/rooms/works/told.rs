@@ -317,7 +317,14 @@ impl Work {
         }
         let is_report = told.by == TurnBy::Report;
         let (_, before) = work_progress(&self.before, self.total);
-        self.total = told.total.or(self.total);
+        // "These three are enough", which names no number.
+        let is_enough = has_words
+            && told.next == Wish::Done
+            && told
+                .parts
+                .iter()
+                .all(|part| part.done && part.found != Some(CrewWorkFound::Missing));
+        self.total = told.total.or(self.total.filter(|_| !is_enough));
         let left_out = self.set_parts(told.parts, has_words, now);
         if self.parts.len() > MAX_PARTS {
             return Err(WorkRefused::TooMuch);
