@@ -6,7 +6,7 @@ use troupe_protocol::ws::{CrewSkillOnSame, WsError};
 
 use super::skill_calls::MENU;
 use super::skill_give::Came;
-use super::skill_scenes::{frame, invoices, sheet_scene};
+use super::skill_scenes::{frame, invoices, sheet_scene, skill};
 use crate::State;
 
 /// "Monthly invoices" of Bima's, for whom the others are picked.
@@ -26,6 +26,13 @@ pub fn give_scene(s: &mut State) {
 pub fn give_light_scene(s: &mut State) {
     give_scene(s);
     s.dark = false;
+}
+
+/// `--scene crew-skill-give-has-one`: Raka has another skill with this name, and nobody pressed Give yet.
+pub fn give_has_one_scene(s: &mut State) {
+    let theirs = skill("invoices-2", "Monthly Invoices", "The shop closes the month", &json!({}));
+    give_scene(s);
+    s.crew_ui.skills.list.put_skill("raka", serde_json::from_value(theirs).expect("a skill"));
 }
 
 /// `--scene crew-skill-give-waits`: the computer has not said yet.

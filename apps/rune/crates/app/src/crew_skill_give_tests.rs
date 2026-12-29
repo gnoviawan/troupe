@@ -128,6 +128,21 @@ fn one_who_cannot_have_it_says_why_and_can_be_asked_again() {
 }
 
 #[test]
+fn who_has_one_with_this_name_is_said_before_the_press() {
+    const HAS_ONE: &str = "Has one with this name";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::skill_give_has_one_scene, size);
+        let said = |rt: &Runtime<State>| rt.elements().iter().filter(|e| e.text.as_deref() == Some(HAS_ONE)).count();
+        assert_eq!(said(&rt), 1, "Raka, and nobody else");
+        let raka = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-skill-give-to-raka")).and_then(|e| e.label);
+        assert!(raka.is_some_and(|label| label.ends_with(HAS_ONE)), "a screen reader hears it too");
+        tap(&mut rt, GO);
+        reply(&mut rt, Ok(gifts(&[("mia", "given"), ("raka", "sameName")])));
+        assert_eq!(said(&rt), 0, "the question stands there now");
+    }
+}
+
+#[test]
 fn a_tick_outlives_the_answer_to_a_question() {
     let mut rt = drawn(crew::skill_give_scene, DESKTOP);
     tap(&mut rt, GO);

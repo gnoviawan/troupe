@@ -358,6 +358,7 @@ crew-settings-list 390x844 320x640
 crew-shell
 crew-skill-give 1440x900 390x844 320x640
 crew-skill-give-failed
+crew-skill-give-has-one 1440x900 390x844 320x640
 crew-skill-give-light
 crew-skill-give-nobody
 crew-skill-give-off

@@ -376,6 +376,12 @@ impl Page<'_> {
         (out.child(about).child(rows), true)
     }
 
+    /// The skill of theirs that has this name, as the host compares names.
+    fn same_name(&self, m: &CrewMemberView) -> Option<&CrewSkill> {
+        let name = self.skill.name.to_lowercase();
+        self.s.crew_ui.skills.list.list(&m.id).iter().find(|skill| skill.name.to_lowercase() == name)
+    }
+
     /// A teammate with a tick, and under it what came of the gift.
     fn person(&self, m: &CrewMemberView) -> El {
         let (t, touch) = (self.t, self.touch);
@@ -383,13 +389,17 @@ impl Page<'_> {
         let came = self.giving.came.get(&m.id);
         let picked = self.giving.picked.contains(&m.id);
         let line = |line: El| line.single_line().truncate();
+        // Before the press, so that the question after it is no surprise.
+        let has_one = (came.is_none() && self.same_name(m).is_some()).then_some("Has one with this name");
         let who = col()
             .key("words")
             .grow(1.0)
             .min_w(0.0)
             .child(line(text(m.name.clone()).font(words(touch, 500.0)).color(c.foreground)))
-            .children((!m.job.is_empty()).then(|| line(quiet(t, touch, m.job.clone()))));
+            .children((!m.job.is_empty()).then(|| line(quiet(t, touch, m.job.clone()))))
+            .children(has_one.map(|has_one| self.quiet(has_one)));
         let label = if m.job.is_empty() { m.name.clone() } else { format!("{}, {}", m.name, m.job) };
+        let label = has_one.map_or(label.clone(), |has_one| format!("{label}. {has_one}"));
         let out = row()
             .key(format!("crew-skill-give-to-{}", m.id))
             .w_full()
@@ -425,9 +435,8 @@ impl Page<'_> {
 
     /// "Raka already has Monthly invoices. Replace it?"
     fn question(&self, m: &CrewMemberView) -> El {
-        let theirs = self.s.crew_ui.skills.list.list(&m.id).iter().find(|skill| skill.name.to_lowercase() == self.skill.name.to_lowercase());
         // One that counts in a single group stays that group's.
-        let only = theirs.is_some_and(|skill| skill.only_in.is_some());
+        let only = self.same_name(m).is_some_and(|skill| skill.only_in.is_some());
         let has = format!("{} already has {}", m.name, self.skill.name);
         let ask = if only { format!("{has}, only for one group.") } else { format!("{has}. Replace it?") };
         let answer = |key: &str, label: &str, on_same: CrewSkillOnSame| {
