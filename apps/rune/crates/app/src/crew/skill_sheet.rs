@@ -1,6 +1,7 @@
 //! The sheet of one skill, at the side of a desktop window and at the bottom of a phone: its words in
 //! fields, where it comes from, what a teammate suggests, and its earlier versions. A device that may
-//! only look reads the same words without a field. `skill_form` has what is typed, and `skill_calls` what is done with it.
+//! only look reads the same words without a field. `skill_form` has what is typed, and `skill_calls`
+//! what is done with it.
 
 use model::crew::{CrewMemberView, MemoryNote};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
@@ -17,8 +18,8 @@ use super::keep_draft::question;
 use super::local_time;
 use super::rule_sheet::{self, WIDTH};
 use super::skill_calls::{FORM, MENU, SkillWork, leave};
-use super::skill_words;
 use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet};
+use super::skill_words;
 use super::talk::Look;
 use crate::State;
 

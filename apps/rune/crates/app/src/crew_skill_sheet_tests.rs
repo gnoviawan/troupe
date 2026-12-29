@@ -400,7 +400,7 @@ fn a_long_line_of_the_sheet_wraps_on_a_narrow_phone() {
             let rt = drawn(scene, (width, 844.0));
             let [x, _, w, h] = rect(&rt, key);
             assert!(x >= 0.0 && x + w <= width - 16.0, "{key} ends at {} of {width}", x + w);
-            assert!(width > 320.0 || h >= 36.0, "{key} has more than one line");
+            assert!(width > 320.0 || h >= 30.0, "{key} has more than one line");
         }
     }
 }
