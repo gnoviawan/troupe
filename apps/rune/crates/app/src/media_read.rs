@@ -1,5 +1,6 @@
-//! A `GET /fs/raw` read, or one of a file in a group (`GET /fs/group-file`), window by window: a relay carries each reply as one socket message
-//! (`http.invoke` caps it at 3 MiB), so a large image or video is read in pieces and joined.
+//! A `GET /fs/raw` read, or one of a file that Crew names by a key and not by a path, window by
+//! window: a relay carries each reply as one socket message (`http.invoke` caps it at 3 MiB), so a
+//! large image or video is read in pieces and joined.
 //! React's `readWeb` in `src/renderer/lib/media-bytes-api.ts`.
 
 use std::future::Future;
@@ -38,14 +39,21 @@ impl MediaRead {
     /// The request for the next window.
     pub(crate) fn window_path(&self) -> String {
         use ui::composer::encode_query as encoded;
-        let of = match model::crew_group_files::of_key(&self.path) {
-            Some((group, file)) => {
-                format!("group-file?group={}&file={}", encoded(group), encoded(file))
+        let mut length = MEDIA_WINDOW_BYTES;
+        let of = if let Some((group, file)) = model::crew_group_files::of_key(&self.path) {
+            format!("group-file?group={}&file={}", encoded(group), encoded(file))
+        } else if let Some(made) = model::crew_made::of_key(&self.path) {
+            // Whether it can be reached, one byte says as well.
+            if made.looks {
+                length = 1;
             }
-            None => format!("raw?path={}", encoded(&self.path)),
+            let item = made.item.map(|item| format!("&item={}", encoded(item))).unwrap_or_default();
+            format!("made-file?id={}&mark={}{item}", encoded(made.id), encoded(made.mark))
+        } else {
+            format!("raw?path={}", encoded(&self.path))
         };
         let offset = self.offset;
-        format!("/fs/{of}&offset={offset}&length={MEDIA_WINDOW_BYTES}")
+        format!("/fs/{of}&offset={offset}&length={length}")
     }
 
     /// End the read with `error`.

@@ -46,6 +46,7 @@ pub mod crew_initiative_settings;
 pub mod crew_knows;
 pub mod crew_learned;
 pub mod crew_live;
+pub mod crew_made;
 pub mod crew_mentions;
 pub mod crew_messenger;
 pub mod crew_offers;

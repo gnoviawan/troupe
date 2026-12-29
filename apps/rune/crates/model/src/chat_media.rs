@@ -48,7 +48,7 @@ impl ImageSource {
         if starts_with_ci(key, "https:") {
             return Some(Self::Web(key.to_owned()));
         }
-        if crate::crew_group_files::of_key(key).is_some() {
+        if crate::crew_group_files::of_key(key).is_some() || crate::crew_made::of_key(key).is_some() {
             return Some(Self::File(key.to_owned()));
         }
         let b = key.as_bytes();

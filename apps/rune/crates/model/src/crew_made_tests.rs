@@ -1,0 +1,285 @@
+use serde_json::{Value, json};
+use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems};
+
+use super::{Made, More, Press, Row, Who, first, has_picture, icon_name, key, look_key, more, of_item, of_key, parts, press, press_words, title, words};
+
+const FIXTURE: &str = include_str!("../../../../../crates/troupe-protocol/fixtures/crew-made.json");
+
+fn fixture(at: &str) -> Value {
+    let all: Value = serde_json::from_str(FIXTURE).expect("the fixture");
+    all.pointer(at).unwrap_or_else(|| panic!("no {at}")).clone()
+}
+
+/// What the host has at first, and then what it tells.
+fn after(deltas: &[&str]) -> Made {
+    let mut made = Made::default();
+    assert!(made.replace(&fixture("/watch/state/state")));
+    for delta in deltas {
+        made.add(&fixture(&format!("/watch/{delta}/delta")));
+    }
+    made
+}
+
+fn file(fields: Value) -> CrewMadeFile {
+    let mut out = json!({
+        "id": "f", "rev": 1, "memberId": "bima", "from": {"by": "member", "at": 1, "chatId": "chat", "turnId": "t1"},
+        "name": "Invoice 0412.pdf", "kind": "pdf", "fits": true, "edited": false, "size": 48_213, "path": "/home/dina/Invoice 0412.pdf",
+        "elsewhere": false, "state": "here", "mark": "m1",
+    });
+    for (key, value) in fields.as_object().expect("fields") {
+        out[key] = value.clone();
+    }
+    serde_json::from_value(out).expect("a file")
+}
+
+const BIMA: Who<'static> = Who { maker: "Bima", other: false, past: false, changer: None };
+
+fn row(fields: Value) -> Row {
+    let file = file(fields);
+    Row { edited: file.edited, file }
+}
+
+fn says(fields: Value, who: Who<'_>) -> String {
+    words(&row(fields), who, false).expect("words")
+}
+
+fn ids(rows: &[Row]) -> Vec<&str> {
+    rows.iter().map(|row| row.file.id.as_str()).collect()
+}
+
+fn under(made: &Made, turn: &str) -> Vec<Row> {
+    made.under(("chat-bima", turn), |_| true, &[], None)
+}
+
+#[test]
+fn an_older_host_has_none_and_nobody_waits_for_it() {
+    let mut made = Made::default();
+    assert!(!made.replace(&json!({"members": [], "groups": []})));
+    assert!(!made.known());
+    assert!(after(&[]).known());
+}
+
+#[test]
+fn an_answer_has_the_files_of_its_own_turn_and_the_rest_comes_last() {
+    let made = after(&[]);
+    assert_eq!(ids(&under(&made, "turn-1")), ["made-1", "made-2"]);
+    let second = under(&made, "turn-2");
+    assert_eq!(ids(&second), ["made-3", "made-5", "made-6", "made-7"]);
+    assert_eq!(title(&second[3].file), "8 more files");
+    assert_eq!(first(&second), (4, 0), "three files, and the row of the rest");
+}
+
+#[test]
+fn the_host_says_which_turns_it_looked_at_also_when_there_is_nothing() {
+    let made = after(&["delta.nothing_made"]);
+    assert!(made.has_looked("chat-bima", "turn-2"));
+    assert!(made.has_looked("chat-bima", "turn-4"));
+    assert!(!made.has_looked("chat-bima", "turn-5"));
+    assert!(under(&made, "turn-4").is_empty());
+}
+
+#[test]
+fn a_look_at_a_turn_without_an_id_is_told_with_its_chat() {
+    let mut made = after(&[]);
+    assert_eq!(made.add(&json!({"files": [], "looked": [{"chatId": "chat-raka"}]})), ["chat-raka"]);
+    assert!(!made.has_looked("chat-raka", "turn-1"));
+}
+
+#[test]
+fn a_row_fares_as_the_newest_frame_has_it() {
+    let made = after(&["delta.changed_by_the_member", "delta.changed_by_nobody_knows_whom", "delta.moved", "delta.gone", "delta.away"]);
+    let says = |id: &str, changer| {
+        let file = made.get(id).expect("a row").clone();
+        words(&Row { edited: file.edited, file }, Who { changer, ..BIMA }, false).expect("words")
+    };
+    assert_eq!(says("made-1", None), "Changed since then.");
+    assert_eq!(says("made-2", None), "It is not in Bima's folder any more.");
+    assert_eq!(says("made-5", None), "Your computer can't reach this file right now.");
+    // An older frame that comes late does not bring back what was.
+    let mut late = made.clone();
+    late.add(&fixture("/watch/delta.changed_by_the_member/delta"));
+    assert_eq!(late.get("made-1"), made.get("made-1"));
+}
+
+#[test]
+fn a_row_goes_only_with_its_group() {
+    let made = after(&["delta.group_deleted"]);
+    assert!(made.get("made-4").is_none());
+    let mut again = after(&[]);
+    again.replace(&json!({"files": [], "looked": []}));
+    assert!(again.get("made-1").is_some(), "one that is older than what the host sends stays");
+}
+
+#[test]
+fn a_file_of_a_group_that_keeps_to_itself_is_there_and_nowhere_else() {
+    let made = after(&[]);
+    let turn = "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11";
+    let rows = |group| made.under(("chat-bima-shop", turn), |_| false, &[], group);
+    assert_eq!(ids(&rows(Some("shop"))), ["made-4"]);
+    assert!(rows(Some("board")).is_empty());
+    assert!(rows(None).is_empty());
+}
+
+#[test]
+fn what_is_folded_into_an_answer_stands_under_it_once() {
+    let mut made = Made::default();
+    let at = |turn: &str, at: u64| json!({"by": "member", "at": at, "chatId": "chat", "turnId": turn});
+    let files = [
+        file(json!({"id": "a", "from": at("t1", 1)})),
+        file(json!({"id": "b", "from": at("t1", 1), "name": "Prices.xlsx", "path": "/home/dina/Prices.xlsx"})),
+        file(json!({"id": "c", "from": at("t2", 2), "edited": true})),
+    ];
+    made.replace(&json!({"files": files, "looked": []}));
+    let folded = [("chat".to_owned(), "t1".to_owned())];
+    let rows = made.under(("chat", "t2"), |_| true, &folded, None);
+    assert_eq!(ids(&rows), ["c", "b"], "the invoice as the second round left it");
+    assert!(!rows[0].edited, "it is new to who sees both rounds as one answer");
+    assert_eq!(ids(&made.under(("chat", "t2"), |_| true, &[], None)), ["c"]);
+}
+
+#[test]
+fn past_three_files_the_rest_waits_behind_a_press() {
+    let of = |n: usize| (0..n).map(|n| row(json!({"id": n.to_string()}))).collect::<Vec<_>>();
+    assert_eq!(first(&of(3)), (3, 0));
+    assert_eq!(first(&of(5)), (3, 2));
+    let mut with_list = of(4);
+    with_list.push(row(json!({"kind": "list", "name": "", "count": 8})));
+    assert_eq!(first(&with_list), (3, 9));
+}
+
+#[test]
+fn each_kind_has_its_word() {
+    let kinds = [
+        ("pdf", "PDF"), ("picture", "Picture"), ("drawing", "Picture"), ("table", "Table"), ("document", "Document"), ("slides", "Slides"),
+        ("text", "Text"), ("page", "Web page"), ("video", "Video"), ("sound", "Sound"), ("packed", "Packed files"), ("other", "File"),
+        ("of a newer host", "File"),
+    ];
+    for (kind, word) in kinds {
+        assert_eq!(says(json!({"kind": kind}), BIMA), word);
+    }
+    assert_eq!(says(json!({"kind": "folder", "count": 11}), BIMA), "11 files");
+    assert_eq!(says(json!({"kind": "folder", "count": 1}), BIMA), "1 file");
+    assert_eq!(words(&row(json!({"kind": "list", "count": 8})), BIMA, false), None);
+}
+
+#[test]
+fn each_state_says_what_is_so() {
+    let of_another = Who { other: true, ..BIMA };
+    let past = Who { past: true, ..BIMA };
+    let changer = Who { changer: Some("Raka"), ..BIMA };
+    let table = [
+        (json!({"edited": true}), BIMA, "PDF \u{b7} changed"),
+        (json!({"size": 48_000_000}), BIMA, "PDF \u{b7} 48 MB"),
+        (json!({"size": 2_100_000_000_u64}), BIMA, "PDF \u{b7} 2.1 GB"),
+        (json!({}), of_another, "PDF \u{b7} from Bima"),
+        (json!({}), past, "PDF \u{b7} from Bima's old folder"),
+        (json!({"wasName": "Invoice.pdf"}), BIMA, "was Invoice.pdf"),
+        (json!({"state": "changed"}), changer, "Raka changed it later."),
+        (json!({"state": "changed"}), BIMA, "Changed since then."),
+        (json!({"state": "gone"}), BIMA, "It is not in Bima's folder any more."),
+        (json!({"state": "gone"}), past, "It is not in Bima's old folder any more."),
+        (json!({"state": "gone", "elsewhere": true}), BIMA, "It is not there any more."),
+        (json!({"state": "away"}), BIMA, "Your computer can't reach this file right now."),
+        (json!({"state": "of a newer host"}), BIMA, "Your computer can't reach this file right now."),
+        (json!({"fits": false, "kind": "other"}), BIMA, "It is called PDF, but it is something else."),
+        (json!({"fits": false, "kind": "program"}), BIMA, "It is called PDF, but it is a program."),
+        (json!({"name": "setup.exe", "kind": "program"}), BIMA, "A program. Troupe doesn't open it."),
+    ];
+    for (fields, who, expected) in table {
+        assert_eq!(says(fields, who), expected);
+    }
+}
+
+#[test]
+fn the_button_does_what_this_device_can_do() {
+    let table = [
+        (json!({}), Some(Press::Open), Some(Press::Open)),
+        (json!({"kind": "picture", "name": "Flyer.png"}), Some(Press::Open), Some(Press::Open)),
+        (json!({"kind": "text", "name": "Notes.md"}), Some(Press::Open), Some(Press::Open)),
+        (json!({"kind": "table", "name": "Prices.csv"}), Some(Press::Open), Some(Press::Open)),
+        (json!({"kind": "table", "name": "Prices.xlsx"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "document"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "drawing"}), Some(Press::Copy), Some(Press::Copy)),
+        (json!({"kind": "other"}), Some(Press::Copy), Some(Press::Copy)),
+        (json!({"size": 60 * 1024 * 1024}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"size": 200 * 1024 * 1024}), Some(Press::Show), None),
+        (json!({"kind": "folder", "count": 11}), Some(Press::Show), Some(Press::List)),
+        (json!({"kind": "list", "count": 8}), Some(Press::List), Some(Press::List)),
+        (json!({"kind": "program"}), None, None),
+        (json!({"fits": false}), None, None),
+        (json!({"state": "gone"}), None, None),
+        (json!({"state": "away"}), Some(Press::Again), Some(Press::Again)),
+    ];
+    for (n, (fields, there, far)) in table.into_iter().enumerate() {
+        let file = file(fields);
+        assert_eq!((press(&file, true), press(&file, false)), (there, far), "case {n}");
+    }
+}
+
+#[test]
+fn a_changed_file_says_that_another_one_opens() {
+    let changed = file(json!({"state": "changed"}));
+    assert_eq!(press_words(Press::Open, &changed), "Open the new one");
+    assert_eq!(press_words(Press::Copy, &changed), "Save the new one");
+    assert_eq!(press_words(Press::Open, &file(json!({}))), "Open");
+    assert_eq!(press_words(Press::Show, &file(json!({}))), "Show in folder");
+}
+
+#[test]
+fn the_menu_has_nothing_that_does_not_work() {
+    assert_eq!(more(&file(json!({})), true, true), [More::Copy, More::Ask, More::Show]);
+    assert_eq!(more(&file(json!({})), false, true), [More::Copy, More::Ask]);
+    assert_eq!(more(&file(json!({"kind": "document"})), false, true), [More::Ask], "the button is the copy");
+    assert_eq!(more(&file(json!({"fits": false})), false, false), [More::Copy]);
+    assert_eq!(more(&file(json!({"kind": "program"})), true, true), [More::Ask, More::Show]);
+    assert_eq!(more(&file(json!({"kind": "folder"})), true, true), [More::Ask]);
+    assert!(more(&file(json!({"state": "gone"})), true, true).is_empty());
+    assert!(more(&file(json!({"state": "away"})), true, true).is_empty());
+}
+
+#[test]
+fn only_a_light_file_that_is_what_it_is_called_shows_itself() {
+    assert!(has_picture(&file(json!({})), true));
+    assert!(!has_picture(&file(json!({"size": 3 * 1024 * 1024})), true));
+    assert!(has_picture(&file(json!({"size": 3 * 1024 * 1024})), false));
+    for fields in [json!({"size": 11 * 1024 * 1024}), json!({"state": "changed"}), json!({"fits": false}), json!({"kind": "drawing"}), json!({"kind": "table"})] {
+        assert!(!has_picture(&file(fields), false));
+    }
+    assert_eq!(icon_name(&file(json!({"fits": false}))), "");
+    assert_eq!(icon_name(&file(json!({}))), "Invoice 0412.pdf");
+}
+
+#[test]
+fn a_key_names_a_file_and_the_state_it_was_seen_in() {
+    let file = file(json!({}));
+    assert_eq!(key(&file, None), "crew-made:f/m1");
+    let named = key(&file, Some(3));
+    let named = of_key(&named).expect("a key");
+    assert_eq!((named.id, named.mark, named.item, named.looks), ("f", "m1", Some("3"), false));
+    assert!(of_key(&look_key(&file)).is_some_and(|named| named.looks));
+    for other in ["/home/dina/Invoice.pdf", "crew-made:", "crew-made:f", "crew-made:/m1", "crew-file:shop/f1"] {
+        assert_eq!(of_key(other), None, "{other}");
+    }
+}
+
+#[test]
+fn a_file_of_a_folder_has_a_row_like_any_other() {
+    let items: CrewMadeItems = serde_json::from_value(fixture("/http/items/body")).expect("the items");
+    let made = after(&[]);
+    let folder = made.get("made-3").expect("the folder");
+    let rows: Vec<CrewMadeFile> = items.items.iter().map(|item| of_item(folder, item)).collect();
+    let says = |file: &CrewMadeFile| words(&Row { edited: false, file: file.clone() }, BIMA, false);
+    let said: Vec<_> = rows.iter().filter_map(says).collect();
+    assert_eq!(said, ["PDF", "Changed since then.", "It is not in Bima's folder any more."]);
+    assert_eq!(key(&rows[0], Some(0)), "crew-made:made-3/2b7de1409c5fa836/0");
+}
+
+#[test]
+fn a_name_is_cut_in_the_middle_so_that_its_ending_stays() {
+    assert_eq!(parts("Flyer.png"), ("", "Flyer.png"));
+    let (head, tail) = parts("Invoice for the whole year.pdf.exe");
+    assert_eq!((head, tail), ("Invoice for the whole year", ".pdf.exe"));
+    let (head, tail) = parts("Laporan bulan Desember 2026.xlsx");
+    assert_eq!(format!("{head}{tail}"), "Laporan bulan Desember 2026.xlsx");
+    assert_eq!(tail, "026.xlsx", "no space at the cut, where it would be lost");
+}
