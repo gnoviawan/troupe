@@ -201,6 +201,49 @@ class ProjectIconsRepositoryTest : PlatformTest() {
     }
 
     @Test
+    fun `a request that fails after its reader left is not the answer for the next one`() = runTest(UnconfinedTestDispatcher()) {
+        val gate = CompletableDeferred<Unit>()
+        answer = { gate.await(); WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "offline") }
+        val web = icons().of(ProjectId("web"))
+        show(web)
+        stored("web", PICKED)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, asked.size)
+
+        answer = { WorkspaceResult.Ok(FOUND) }
+        stored("web", null)
+        assertEquals(FOUND, web.value?.dataUri)
+    }
+
+    @Test
+    fun `the pick of a project that is gone does not come back to the phone`() = runTest(UnconfinedTestDispatcher()) {
+        projects.value = listing("web" to "/work/web", "docs" to "/work/docs")
+        val kept = Kept()
+        val web = icons(kept).of(ProjectId("web"))
+        show(web)
+        stored("web", PICKED)
+        assertEquals(setOf("web"), kept.icons.keys)
+
+        projects.value = listing("docs" to "/work/docs")
+        runCurrent()
+        stored("web", PICKED)
+        assertEquals(emptySet(), kept.icons.keys)
+        assertNull(web.value)
+    }
+
+    @Test
+    fun `a project without a folder keeps its pick`() = runTest(UnconfinedTestDispatcher()) {
+        projects.value = listing("notes" to null)
+        val kept = Kept()
+        val notes = icons(kept).of(ProjectId("notes"))
+        show(notes)
+        stored("notes", PICKED)
+        assertEquals(PICKED, notes.value?.dataUri)
+        assertEquals(setOf("notes"), kept.icons.keys)
+    }
+
+    @Test
     fun `an older computer is asked once and its projects keep their letter`() = runTest(UnconfinedTestDispatcher()) {
         answer = { WorkspaceResult.Failed("not_implemented", "http 404") }
         val web = icons().of(ProjectId("web"))
