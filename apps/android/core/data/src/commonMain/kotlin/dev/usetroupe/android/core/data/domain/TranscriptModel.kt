@@ -231,7 +231,12 @@ sealed interface TranscriptItem {
         val streaming: Boolean,
         /** When the first chunk arrived, in epoch ms; later chunks keep it. `0` when unknown. */
         val atMs: Long = 0,
-    ) : TranscriptItem
+        /** What the agent sent beside words, in order: pictures, clips and files. */
+        val media: List<ContentBlock> = emptyList(),
+    ) : TranscriptItem {
+        /** Kept, as [UserMessage.attachments] are. */
+        val attachments: List<SentAttachment> by lazy { sentAttachments(media) }
+    }
 
     /** Streamed reasoning (`message_chunk` role `thought`). Collapsed by default in the UI. */
     data class Thought(

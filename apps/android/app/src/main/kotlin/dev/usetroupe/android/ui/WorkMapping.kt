@@ -174,6 +174,7 @@ object WorkMapping {
                             retryOffered = false,
                             turnText = item.turnText ?: markdown,
                             cardId = item.message.cardId,
+                            attachments = replies[item.key]?.attachments.orEmpty(),
                         )
                     }
                     MessageRole.Thought -> null
@@ -218,7 +219,14 @@ object WorkMapping {
                 is TranscriptItem.AssistantText -> if (item.key.startsWith(ORPHAN_SUBAGENT_TEXT)) {
                     null
                 } else {
-                    WorkMessage.text(item.key, MessageRole.Agent, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming && busy)
+                    WorkMessage(
+                        item.key,
+                        MessageRole.Agent,
+                        listOf(MessageBlock.Text(item.text)) + item.media.map(::messageBlock),
+                        timestamp = item.atMs,
+                        seq = item.seq,
+                        streaming = item.streaming && busy,
+                    )
                 }
                 is TranscriptItem.Thought ->
                     WorkMessage.text(item.key, MessageRole.Thought, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming && busy)
@@ -231,17 +239,17 @@ object WorkMapping {
     fun switches(model: TranscriptModel): List<AgentSwitch> = model.switches.map { AgentSwitch(it.key, it.atMs, it.seq) }
 
     private fun userBlocks(item: TranscriptItem.UserMessage): List<MessageBlock> {
-        val blocks = item.blocks.map { block ->
-            when (block) {
-                is ContentBlock.Text -> MessageBlock.Text(block.text)
-                is ContentBlock.Image -> MessageBlock.Media("image")
-                is ContentBlock.Audio -> MessageBlock.Media("audio")
-                is ContentBlock.ResourceLink -> MessageBlock.Media("resource_link")
-                is ContentBlock.Resource -> MessageBlock.Media("resource")
-                is ContentBlock.Unknown -> MessageBlock.Media("unknown")
-            }
-        }
+        val blocks = item.blocks.map(::messageBlock)
         return blocks.ifEmpty { listOf(MessageBlock.Text(item.text)) }
+    }
+
+    private fun messageBlock(block: ContentBlock): MessageBlock = when (block) {
+        is ContentBlock.Text -> MessageBlock.Text(block.text)
+        is ContentBlock.Image -> MessageBlock.Media("image")
+        is ContentBlock.Audio -> MessageBlock.Media("audio")
+        is ContentBlock.ResourceLink -> MessageBlock.Media("resource_link")
+        is ContentBlock.Resource -> MessageBlock.Media("resource")
+        is ContentBlock.Unknown -> MessageBlock.Media("unknown")
     }
 
     // ---- tool calls ----------------------------------------------------------------------------

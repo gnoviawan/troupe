@@ -9,9 +9,17 @@ enum class ReplyMediaKind { Image, Video, Audio }
 
 /** One `![alt](url)` of a reply, classified by its url. */
 @Immutable
-data class ReplyMediaItem(val kind: ReplyMediaKind, val url: String, val alt: String)
+data class ReplyMediaItem(val kind: ReplyMediaKind, val url: String, val alt: String) {
+    /** What it is called where it cannot be shown: its alt text, else its file's name. */
+    val name: String
+        get() = alt.ifBlank { ComputerFile.of(url)?.name ?: if (parseDataUrl(url) == null) url.substringBefore('?').substringAfterLast('/') else "" }
+            .ifBlank { kind.name.lowercase(Locale.ROOT) }
+}
 
 fun replyMediaItem(url: String, alt: String): ReplyMediaItem = ReplyMediaItem(replyMediaKind(url), url, alt)
+
+/** The item an agent's [written] destination names in [place]. */
+fun replyMediaItem(written: String, alt: String, place: MediaPlace?): ReplyMediaItem = replyMediaItem(mediaAddress(written, place), alt)
 
 private class MediaType(val kind: ReplyMediaKind, val mime: String)
 
@@ -55,6 +63,12 @@ fun replyMediaKind(url: String): ReplyMediaKind {
     return extensionOf(url)?.let { EXTENSION_TYPES[it]?.kind } ?: ReplyMediaKind.Image
 }
 
+/** The picture or video a link's [path] leads to, which then shows under the link; null for any other file. */
+internal fun linkedMediaKind(path: String): ReplyMediaKind? =
+    extensionOf(path)?.let { EXTENSION_TYPES[it]?.kind }?.takeIf { it != ReplyMediaKind.Audio }
+
+internal fun hasMediaExtension(path: String): Boolean = path.substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT) in EXTENSION_TYPES
+
 /** The mime of a data URL, or the one its extension implies; null when neither says. */
 fun mediaMime(url: String): String? = parseDataUrl(url)?.mime?.takeIf { it.isNotEmpty() } ?: extensionOf(url)?.let { EXTENSION_TYPES[it]?.mime }
 
@@ -67,20 +81,17 @@ private fun extensionOf(url: String): String? {
     } else {
         trimmed
     }
-    val path = afterScheme.substringBefore('#').substringBefore('?')
+    val path = if (ComputerFile.of(trimmed) != null) trimmed else afterScheme.substringBefore('#').substringBefore('?')
     val name = path.substringAfterLast('/').substringAfterLast('\\')
     val dot = name.lastIndexOf('.')
     if (dot <= 0) return null
     return name.substring(dot + 1).lowercase(Locale.ROOT)
 }
 
-/**
- * Whether this client can fetch the url at all. A local path has no binary read route on the
- * host for the phone, so it stays the alt chip.
- */
+/** Whether this client can fetch the url at all: `https:`, `data:`, or a file [mediaAddress] found on the chat's computer. */
 fun isLoadableMediaUrl(url: String): Boolean {
     val trimmed = url.trim()
-    return trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("data:", ignoreCase = true)
+    return trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("data:", ignoreCase = true) || ComputerFile.of(trimmed) != null
 }
 
 /** What the lightbox pages through: the loadable images and videos, in reply order. */
@@ -95,7 +106,7 @@ sealed interface MediaSegment {
 
     data class Audio(val item: ReplyMediaItem) : MediaSegment
 
-    /** A url this client can't fetch: the alt chip. */
+    /** A url that leads nowhere on this phone: the alt chip. */
     data class Unloadable(val item: ReplyMediaItem) : MediaSegment
 }
 
@@ -158,10 +169,12 @@ fun imageGrid(count: Int): ImageGrid? = when {
 /** Width over height for a lone image: its own ratio, kept between 3:4 and 2:1 so a tall screenshot doesn't fill the screen. */
 fun singleImageAspect(width: Int, height: Int): Float {
     if (width <= 0 || height <= 0) return DEFAULT_IMAGE_ASPECT
-    return (width.toFloat() / height).coerceIn(0.75f, 2f)
+    return keptAspect(width.toFloat() / height)
 }
 
-/** The lone image's ratio until its pixels arrive. */
+internal fun keptAspect(ratio: Float): Float = ratio.coerceIn(0.75f, 2f)
+
+/** A picture whose size nobody knows. */
 const val DEFAULT_IMAGE_ASPECT = 4f / 3f
 
 /** "0:24", "12:05", "1:05:09"; negative reads as 0:00. */

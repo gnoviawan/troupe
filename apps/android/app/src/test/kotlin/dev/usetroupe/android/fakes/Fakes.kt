@@ -71,6 +71,7 @@ import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.workspace.BugReportApi
+import dev.usetroupe.android.core.data.workspace.MediaApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.ConfigSelectEntry
@@ -555,6 +556,7 @@ class FakeWorkspace(
     override var composerConnectors: ComposerConnectors? = null
     override var connectors: HostConnectors? = null
     override var devices: DevicesApi? = null
+    override var media: MediaApi? = null
     override var accounts: AccountsRepository? = null
     override val cardsKnown = MutableStateFlow(true)
 

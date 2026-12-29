@@ -47,6 +47,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyAttachments
 
 /** Hugeicons per tool icon name (`ICONS`, `ToolCallCard.tsx:63-79`). */
 internal fun ToolIconName.vector(): ImageVector = when (this) {
@@ -278,6 +279,8 @@ private fun ToolCallDetail(call: WorkToolCall, detailItems: List<ToolCallContent
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        val pictures = remember(call.content) { callPictures(call) }
+        if (pictures.isNotEmpty()) ReplyAttachments(pictures)
         val exitCode = call.terminalExitCode
         when {
             detailItems.isNotEmpty() -> detailItems.forEach { item ->

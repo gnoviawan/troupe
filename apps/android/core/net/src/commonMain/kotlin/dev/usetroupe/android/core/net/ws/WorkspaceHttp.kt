@@ -19,6 +19,10 @@ class WorkspaceHttp(private val send: suspend (HttpInvokeRequest) -> WsResult<Ht
     suspend fun get(route: String, query: List<Pair<String, String?>> = emptyList()): HttpOutcome =
         call(HttpInvokeRequest(method = "GET", path = route + queryString(query), headers = ACCEPT_JSON))
 
+    /** A `GET` whose answer is a file's bytes, which text would break. */
+    suspend fun getBytes(route: String, query: List<Pair<String, String?>> = emptyList()): BytesOutcome =
+        callBytes(HttpInvokeRequest(method = "GET", path = route + queryString(query)))
+
     /**
      * A JSON `POST`. [commandId] goes out as `X-Command-Id`, so the host's ledger answers a resend
      * of the same write with the first answer instead of running it twice
@@ -40,17 +44,18 @@ class WorkspaceHttp(private val send: suspend (HttpInvokeRequest) -> WsResult<Ht
         )
     }
 
-    private suspend fun call(request: HttpInvokeRequest): HttpOutcome = when (val result = send(request)) {
-        is WsResult.Ok -> {
-            val body = runCatching { Base64.decode(result.value.bodyB64) }.getOrNull()
-            if (body == null) {
-                HttpOutcome.Unreachable(RequestFailure.Malformed)
-            } else {
-                HttpOutcome.Response(result.value.status, result.value.headers, body.decodeToString())
-            }
-        }
-        is WsResult.Err -> HttpOutcome.Refused(result.error.code.value, result.error.message)
-        is WsResult.Failed -> HttpOutcome.Unreachable(result.failure)
+    private suspend fun call(request: HttpInvokeRequest): HttpOutcome = when (val outcome = callBytes(request)) {
+        is BytesOutcome.Response -> HttpOutcome.Response(outcome.status, outcome.headers, outcome.body.decodeToString())
+        is BytesOutcome.Refused -> HttpOutcome.Refused(outcome.code, outcome.message)
+        is BytesOutcome.Unreachable -> HttpOutcome.Unreachable(outcome.failure)
+    }
+
+    private suspend fun callBytes(request: HttpInvokeRequest): BytesOutcome = when (val result = send(request)) {
+        is WsResult.Ok -> runCatching { Base64.decode(result.value.bodyB64) }.getOrNull()
+            ?.let { BytesOutcome.Response(result.value.status, result.value.headers, it) }
+            ?: BytesOutcome.Unreachable(RequestFailure.Malformed)
+        is WsResult.Err -> BytesOutcome.Refused(result.error.code.value, result.error.message)
+        is WsResult.Failed -> BytesOutcome.Unreachable(result.failure)
     }
 
     companion object {
@@ -92,4 +97,13 @@ sealed interface HttpOutcome {
 
     /** No answer reached the phone. */
     data class Unreachable(val failure: RequestFailure) : HttpOutcome
+}
+
+/** [HttpOutcome] with the answer's bytes as they came. */
+sealed interface BytesOutcome {
+    class Response(val status: Int, val headers: Map<String, String>, val body: ByteArray) : BytesOutcome
+
+    data class Refused(val code: String, val message: String) : BytesOutcome
+
+    data class Unreachable(val failure: RequestFailure) : BytesOutcome
 }

@@ -54,6 +54,7 @@ import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.replyMediaLoader
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -156,6 +157,8 @@ class AppContainer(context: Context) : AppGraph {
         scope = appScope,
     )
 
+    override val media = replyMediaLoader(sessions)
+
     override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope, drop = manager::drop).also { it.follow(sessions.workspace) }
 
     override val hosts = HostsController(
@@ -189,6 +192,7 @@ class AppContainer(context: Context) : AppGraph {
             hosts.hosts.filterNotNull().map { saved -> saved.map { it.hostId } }.distinctUntilChanged().collect {
                 snapshots.keepOnly(it)
                 launchPicks.keepOnly(it)
+                media.keepOnly(it)
             }
         }
         appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }

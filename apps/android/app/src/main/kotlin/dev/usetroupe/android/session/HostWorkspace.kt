@@ -60,6 +60,7 @@ import dev.usetroupe.android.core.data.workspace.CardToolsApi
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
+import dev.usetroupe.android.core.data.workspace.MediaApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.AccountId
@@ -121,6 +122,9 @@ interface HostWorkspace {
 
     /** Chat link titles and favicons (`POST /link/preview`); null where no host answers them. */
     val linkPreviews: LinkPreviewApi? get() = null
+
+    /** Pictures and videos on the computer's disk (`GET /fs/raw`); null where no host answers them. */
+    val media: MediaApi? get() = null
 
     /** The project's tools for cards in replies (`POST /mcp-servers/call`); null where no host answers them. */
     val cardTools: CardToolsApi? get() = null
@@ -401,6 +405,7 @@ class DomainWorkspace(
     override val bugReports: BugReportApi = BugReportApi(http)
     override val github: GithubApi = HttpGithubApi(http)
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
+    override val media: MediaApi = MediaApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
     override val connectors: HostConnectors get() = domain.connectors
     override val composerConnectors: ComposerConnectors by lazy { HostComposerConnectors(domain.connectors, domain.agents) }
