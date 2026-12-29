@@ -337,7 +337,7 @@ class ModelSettingsViewModelTest {
     }
 
     @Test
-    fun theRowOfTheOtherSettingsIsKnownOnAModelWithout() = runTest(main.dispatcher) {
+    fun aModelWithNothingToSetDoesNotSpeakForItsAgent() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = on("opus")
         ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now).learned("auto", emptyList(), now))
         val picker = on(launcher(), ModelPickerEvent.SelectModel("auto"))

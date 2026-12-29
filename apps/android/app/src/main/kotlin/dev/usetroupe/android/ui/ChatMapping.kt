@@ -465,7 +465,6 @@ object ChatMapping {
             val rows = choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }, drawn[id] ?: name, groups[id], lastEfforts[id], hasSettings(id)) }
             ModelListState.Loaded(rows, current)
         }
-        val own = if (controls.settingsUnknown) ModelSettings.Unknown() else settings(controls.modelSettings)
         return ModelPickerState(
             agentId = agentKey,
             agentName = agentName,
@@ -474,7 +473,7 @@ object ChatMapping {
             enabled = enabled,
             agents = agents(entries, agentKey),
             models = models,
-            settings = own,
+            settings = if (controls.settingsUnknown) ModelSettings.Unknown() else settings(controls.modelSettings),
             mode = controls.modeState?.let(::mode),
             emptyChat = emptyChat,
             recent = uses.take(MAX_RECENT).map { use -> RecentPick(use.agentId, use.modelId, use.name, use.effortValue?.let { OptionChoice(it, use.effort ?: it) }) },
