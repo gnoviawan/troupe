@@ -221,14 +221,21 @@ impl State {
         self.crew_apps.asking = None;
     }
 
-    /// Back to the Abilities the page was opened from, in the workspace they were open in.
-    pub(crate) fn crew_apps_back(&mut self) {
-        let Some(member) = self.crew_apps.member.clone() else { return };
-        if self.page_from_code().is_some() {
-            self.leave_crew_page();
+    /// The teammate from whose Abilities the page on screen was opened. Its way back goes there.
+    pub(super) fn apps_opened_for(&self) -> Option<String> {
+        let shown = self.in_crew() && self.crew.crew_page == CrewPage::Settings && self.crew_apps.page == SettingsPage::Apps;
+        let member = self.crew_apps.member.as_ref().filter(|_| shown)?;
+        self.crew.members.iter().any(|m| m.id == *member).then(|| member.clone())
+    }
+
+    /// Escape on that page, with nothing open over it and nothing typed in its search.
+    pub(crate) fn escape_member_apps(&mut self) -> bool {
+        let busy = self.crew_apps.sheet.is_some() || self.crew_apps.asking.is_some() || !self.mcp_ui.catalog.query.text.is_empty();
+        if busy || self.apps_opened_for().is_none() {
+            return false;
         }
-        self.open_about_here(&member);
-        self.select_about_tab(AboutTab::Abilities);
+        self.leave_crew_page();
+        true
     }
 
     /// The members who use the server `app`.

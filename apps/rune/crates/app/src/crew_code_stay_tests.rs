@@ -9,7 +9,7 @@ use rune::{ElementInfo, Runtime};
 
 use crate::crew::about_state::AboutTab;
 use crate::crew::code_tabs::Shown;
-use crate::tests::{runtime_with, tap_settled};
+use crate::tests::{present, runtime_with, tap_settled};
 use crate::{State, crew};
 
 type Scene = fn(&mut State);
@@ -187,10 +187,11 @@ fn no_control_of_crews_pages_on_a_phone_leaves_code_unless_its_words_say_crew() 
 
 #[test]
 fn an_app_added_from_code_leads_back_to_the_teammates_abilities_there() {
-    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+    for (size, back, other) in [((1440.0, 900.0), "crew-apps-back", "crew-phone-back"), ((390.0, 844.0), "crew-phone-back", "crew-apps-back")] {
         let mut rt = runtime_with(scene(crew::apps_from_code_scene), size);
+        assert!(present(&rt, back) && !present(&rt, other), "one way back at {size:?}");
         assert!(rt.state.in_crew() && rt.state.crew_apps_open());
-        tap_settled(&mut rt, "crew-apps-back");
+        tap_settled(&mut rt, back);
         assert_eq!(rt.state.crew.mode, WorkspaceMode::Code, "{size:?}");
         let about = CrewTab::About { member: LEO.into() };
         assert_eq!(rt.state.code_crew_in_front(), Some(Shown::Page(&about)), "{size:?}");

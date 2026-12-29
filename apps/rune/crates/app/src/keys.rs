@@ -149,7 +149,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if matches!(key.key, Key::Escape) {
-        return s.escape_hire();
+        return s.escape_hire() || s.escape_member_apps();
     }
     let id = chord(key, s.shortcuts.platform).and_then(|chord| shortcuts::find_match(&s.shortcuts, &chord).map(|sc| sc.id.clone()));
     if let Some(id) = id {
