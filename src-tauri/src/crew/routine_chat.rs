@@ -15,7 +15,7 @@ use super::asking::CannotAsk;
 use super::chat::AgentResolver;
 use super::group_routine;
 use super::initiative::IdeaHost;
-use super::model::MemberId;
+use super::model::{CrewGroup, MemberId};
 use super::place::Place;
 use super::post::{host_agent, paused, start, OwnedResolver, StartError, Turn};
 use super::store::CrewStore;
@@ -84,34 +84,63 @@ pub(super) fn routine_line(asked: &str) -> Option<&str> {
     line.starts_with(MARKER).then_some(line)
 }
 
+/// A person's sentence about a routine, and the group it is meant for when it is
+/// not the member's own.
+#[derive(Clone, Copy)]
+pub struct Asked<'a> {
+    pub sentence: &'a str,
+    pub group: Option<&'a CrewGroup>,
+}
+
 /// What the agent reads for a person's routine sentence: a hidden block that
 /// says what to do with it, then the sentence.
 #[must_use]
-pub fn ask_text(sentence: &str) -> String {
+pub fn ask_text(asked: Asked<'_>) -> String {
+    let (wants, gets) = match asked.group {
+        None => (
+            "The user wants this to happen on a schedule, or when something new shows up in one \
+             of your apps."
+                .to_string(),
+            "the message you will get each time",
+        ),
+        Some(group) => (
+            format!(
+                "The user wants this to happen on a schedule in the group \"{}\". Set for_group \
+                 to true.",
+                escape_troupe_tags(&flat(&group.name))
+            ),
+            "the message that is posted in the group each time and that you answer there",
+        ),
+    };
     format!(
-        "<troupe-routine-request>\nThe user wants this to happen on a schedule, or when something \
-         new shows up in one of your apps. Turn it into one routine with the \
-         crew_routine_propose tool: a short name, when it runs, and the message you will get \
-         each time. If when or what is unclear, ask one short question first. Do not \
+        "<troupe-routine-request>\n{wants} Turn it into one routine with the \
+         crew_routine_propose tool: a short name, when it runs, and {gets}. If when or what is \
+         unclear, ask one short question first. Do not \
          do the task now. The user turns the routine on after you propose it, and does not see \
          this block.\n</troupe-routine-request>\n{}",
-        escape_troupe_tags(sentence)
+        escape_troupe_tags(asked.sentence)
     )
 }
 
+fn flat(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Sends a person's routine sentence to `member`'s home chat and answers the
-/// chat once the member's agent accepted it.
+/// chat once the member's agent accepted it. From then on the member may suggest
+/// one for the group the person picked.
 pub async fn ask(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
     store: &Arc<CrewStore>,
     member: &MemberId,
     resolve: AgentResolver<'_>,
-    sentence: &str,
+    asked: Asked<'_>,
     max_wait: Duration,
 ) -> Result<String, StartError> {
+    let sentence = asked.sentence;
     let turn = Turn {
-        content: ask_text(sentence),
+        content: ask_text(asked),
         pictures: Vec::new(),
         record: sentence.to_string(),
         turn_id: format!("{ASK_TURN}{}", uuid::Uuid::new_v4()),
@@ -124,8 +153,12 @@ pub async fn ask(
         on_taken: None,
     };
     store.user_wrote(None, sentence, "");
+    // Before the turn: the agent may suggest it before that is known here.
+    store.asks_routine_for(member, asked.group.map(|group| group.id.as_str()));
     let never = CancellationToken::new();
-    let started = start(acp, relay, store, member, resolve, turn, &never).await?;
+    let started = start(acp, relay, store, member, resolve, turn, &never)
+        .await
+        .inspect_err(|_| store.asks_routine_for(member, None))?;
     if let Some(running) = started.running {
         let acp = Arc::clone(acp);
         tokio::spawn(async move {

@@ -48,6 +48,7 @@ pub mod chat;
 pub mod draft;
 mod failed_opens;
 pub mod folders;
+mod for_group;
 pub(crate) mod from_phone;
 mod given;
 mod gone;

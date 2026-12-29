@@ -266,3 +266,43 @@ async fn an_address_in_the_sentence_of_a_group_that_keeps_to_itself_stays_there(
     ok(env, "crew_group_delete", Some("quiet-1"), gone).await;
     assert_eq!(row(private).await, None);
 }
+
+/// The sentence stands in the member's own chat, so nothing of a group that keeps
+/// to itself goes there.
+#[tokio::test]
+async fn a_sentence_is_for_a_group_of_the_one_who_sets_it_up() {
+    let host = host(&["gr-asked", "gr-stranger"]);
+    let hire = host.crew.state().member("gr-asked").unwrap().created_at;
+    let member = MemberId::parse("gr-asked").unwrap();
+    let chat = "gr-asked-chat";
+    host.crew
+        .set_member_chat(&member, hire, Some(chat))
+        .unwrap();
+    let agent = crate::acp::AgentId("gr-asked-agent".into());
+    let prompts = host.env.acp.install_approval_test_agent(agent, chat);
+    for group in [
+        group("gr-open", &["gr-asked"], false),
+        group("gr-private", &["gr-asked"], true),
+        group("gr-others", &["gr-stranger"], false),
+    ] {
+        host.crew.upsert_group(group).unwrap();
+    }
+    let env = &host.env;
+    let asks = |group: &str| json!({ "memberId": "gr-asked", "text": "Every Monday the plan", "forGroup": group });
+    for (group, refusal) in [
+        ("gr-nowhere", "not_found"),
+        ("gr-others", "VALIDATION_ERROR"),
+        ("gr-private", "VALIDATION_ERROR"),
+    ] {
+        let got = code(env, "crew_routine_ask", Some(group), asks(group)).await;
+        assert_eq!(got, refusal, "{group}");
+    }
+    assert!(prompts.lock().is_empty());
+    let asked = ok(env, "crew_routine_ask", Some("gr-open"), asks("gr-open")).await;
+    assert_eq!(asked["chatId"], chat);
+    let sent = prompts.lock()[0].to_string();
+    assert!(
+        sent.contains("Shop team") && sent.contains("for_group"),
+        "{sent}"
+    );
+}

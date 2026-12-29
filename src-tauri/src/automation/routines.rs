@@ -448,6 +448,7 @@ impl AutomationService {
                 && routine.name == draft.name.trim()
                 && routine.trigger == trigger
                 && routine.missed == draft.missed
+                && answers_of(routine) == draft.answers.as_deref()
                 && fixed_message(&routine.graph)
                     .is_some_and(|message| message.as_str() == draft.message.trim())
         };

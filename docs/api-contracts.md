@@ -623,7 +623,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_run_now` | command | Write access and `command_id`; `{routineId, revision?}` starts a run and returns `{run}`; a stale `revision` is `REVISION_CONFLICT`. |
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId, revision?}` cancels its run and returns `{}`, also when it was already deleted; a stale `revision` is `REVISION_CONFLICT` and deletes nothing. |
-| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
+| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text, forGroup?}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
@@ -1483,7 +1483,7 @@ one, and clients should always send it:
 | `crew_routine_run_now` | command | `{routineId, revision?}` | `{run: RoutineRun}` |
 | `crew_routine_cancel_run` | idempotent | `{runId}` | `{cancelled: boolean}` |
 | `crew_routine_delete` | idempotent | `{routineId, revision?}` | `{}` |
-| `crew_routine_ask` | command | `{memberId, text}` | `{chatId}` |
+| `crew_routine_ask` | command | `{memberId, text, forGroup?}` | `{chatId}` |
 
 `CrewRoutine` has `id`, `memberId` or, for a group's, `groupId` and `answers?` (see
 Routines of a group), `name`, `message` (what the member gets each time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
@@ -1546,9 +1546,9 @@ stays `skipped`.
   give one run when it is back. With `skip`, a slot more than 15 minutes late is
   recorded `skipped` with `missed`.
 - **Proposals:** a member proposes with the host MCP tool `crew_routine_propose`
-  (`{name, message, when, missed?}`, returns `{routineId, revision, whenLabel,
+  (`{name, message, when, missed?, for_group?}`, returns `{routineId, revision, whenLabel,
   nextRuns}`). It works in every chat of a member, and what is proposed runs in the
-  member's home chat; any other chat gets `not_a_member_chat`. The routine is
+  member's home chat, unless it is for a group (see Routines of a group); any other chat gets `not_a_member_chat`. The routine is
   `proposed` and never runs until `crew_routine_approve`. Approving raises the `revision`, so a second approval or a
   delete that still names the proposal's revision is `REVISION_CONFLICT`. Approving
   a revision that is approved already only turns the routine on or off and keeps

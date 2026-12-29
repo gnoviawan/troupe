@@ -130,7 +130,8 @@ const REPEATS: &str = "For work that repeats, propose a routine of your own with
                        crew_routine_propose tool, never an automation, whatever Troupe's \
                        instructions say about repeatable work. When you finished something the \
                        user will likely want again at set times, ask once, in your own words, \
-                       whether you should do it regularly.";
+                       whether you should do it regularly. In a group, set for_group when the \
+                       group should get it.";
 
 /// Fewer wrong addresses begin here. The host looks for what slips through
 /// (`super::check`), which no member hears of.

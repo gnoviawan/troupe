@@ -18,7 +18,7 @@ use crate::crew::model::validate_slug;
 use crate::crew::post::{host_agent, StartError};
 use crate::crew::routine_chat;
 use crate::crew::routine_watch::{group_routines, routine_view, routines};
-use crate::crew::{CrewStore, MemberId};
+use crate::crew::{CrewGroup, CrewStore, MemberId};
 use crate::web::prompt_turn::PromptTurnError;
 
 const DEFAULT_RUNS: usize = 20;
@@ -96,8 +96,11 @@ struct RunPayload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AskPayload {
+    /// Who sets it up.
     member_id: String,
     text: String,
+    /// The group that the routine is meant for.
+    for_group: Option<String>,
 }
 
 /// A refused request: the code, the message and what else the client needs.
@@ -515,6 +518,22 @@ fn save(
     Err(gone)
 }
 
+/// The group `id`, when `member` can set up a routine for it. The sentence goes
+/// to the member's own chat, and what is said there is known everywhere.
+fn set_up_by(crew: &CrewStore, member: &str, id: &str) -> Result<CrewGroup, Refusal> {
+    let state = crew.state();
+    let group = state.group(id).ok_or_else(|| Refusal::unknown_group(id))?;
+    if !group.members.iter().any(|one| one == member) {
+        return Err(Refusal::invalid("who sets it up has to be in the group"));
+    }
+    if group.keeps_to_itself {
+        return Err(Refusal::invalid(
+            "the group keeps to itself: save its routine with crew_routine_save",
+        ));
+    }
+    Ok(group.clone())
+}
+
 async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result<Value, Refusal> {
     let asked: AskPayload = parse(payload)?;
     let member = on_crew(crew, &asked.member_id)?;
@@ -523,13 +542,21 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
             "text must contain 1 to {MAX_ASK_BYTES} bytes"
         )));
     }
+    let group = asked.for_group.as_deref();
+    let group = group
+        .map(|group| set_up_by(crew, &asked.member_id, group))
+        .transpose()?;
+    let sentence = routine_chat::Asked {
+        sentence: &asked.text,
+        group: group.as_ref(),
+    };
     let chat = routine_chat::ask(
         &env.acp,
         &env.relay,
         crew,
         &member,
         &host_agent,
-        &asked.text,
+        sentence,
         routine_chat::ASK_BUSY_WAIT,
     )
     .await
