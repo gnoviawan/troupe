@@ -12,31 +12,16 @@ use crate::web::host_secrets;
 
 /// Some disks keep the time of a file only in steps of two seconds.
 const CLOCK_STEP_MS: u64 = 2_000;
-
-pub struct Limits {
-    pub entries: usize,
-    pub levels: usize,
-    pub time: Duration,
-}
-
-pub const LIMITS: Limits = Limits {
-    entries: 5_000,
-    levels: 6,
-    time: Duration::from_millis(400),
-};
+const MAX_ENTRIES: usize = 5_000;
+const MAX_LEVELS: usize = 6;
+const MAX_TIME: Duration = Duration::from_millis(400);
 
 /// Folders with what programs keep for themselves.
 const PARTS: [&str; 5] = ["node_modules", "target", "venv", "__pycache__", "tmp"];
 /// How files end that are not there yet as a whole.
 const HALF_WRITTEN: [&str; 6] = [".part", ".partial", ".crdownload", ".download", ".tmp", "~"];
 /// What an agent reads as its instructions, in whatever folder.
-const INSTRUCTIONS: [&str; 5] = [
-    "agents.md",
-    "claude.md",
-    "claude.local.md",
-    "memory.md",
-    "role.md",
-];
+const INSTRUCTIONS: &str = "role.md memory.md agents.md claude.md claude.local.md";
 
 pub struct Walk {
     pub files: Vec<Stamped>,
@@ -46,52 +31,41 @@ pub struct Walk {
 }
 
 /// The files of the home folder that count, those near its top first.
-pub fn walk(turn: &Turn, limits: &Limits) -> Walk {
+pub fn walk(turn: &Turn) -> Walk {
     let began = Instant::now();
     let secrets = host_secrets::snapshot();
-    let mut files = Vec::new();
+    let mut walk = Walk {
+        files: Vec::new(),
+        is_whole: turn.home.is_dir(),
+    };
     let mut entries = 0;
     let mut folders = VecDeque::from([(PathBuf::new(), 1)]);
-    while let Some((folder, level)) = folders.pop_front() {
-        let Ok(inside) = fs::read_dir(turn.home.join(&folder)) else {
-            if level == 1 {
-                return Walk {
-                    files,
-                    is_whole: false,
-                };
-            }
-            continue;
-        };
+    'folders: while let Some((folder, level)) = folders.pop_front() {
+        let inside = fs::read_dir(turn.home.join(&folder)).into_iter().flatten();
         for entry in inside.flatten() {
             entries += 1;
-            if entries > limits.entries || began.elapsed() > limits.time {
-                return Walk {
-                    files,
-                    is_whole: false,
-                };
+            if entries > MAX_ENTRIES || began.elapsed() > MAX_TIME {
+                walk.is_whole = false;
+                break 'folders;
             }
             let below = folder.join(entry.file_name());
-            if is_left_out(&below) {
-                continue;
-            }
-            // Of a link itself, which is neither.
-            let Ok(kind) = entry.file_type() else {
+            // Of a link itself, which is neither a folder nor a file.
+            let Some(kind) = entry.file_type().ok().filter(|_| !is_left_out(&below)) else {
                 continue;
             };
-            if kind.is_dir() && level < limits.levels {
+            if kind.is_dir() && level < MAX_LEVELS {
                 folders.push_back((below, level + 1));
             } else if kind.is_file() {
                 let path = turn.home.join(&below);
                 let file = entry.metadata().ok();
                 let file = file.and_then(|file| stamp(turn, path, Some(below), &file));
-                files.extend(file.filter(|file| !secrets.covers(&file.path)));
+                let file = file.filter(|file| !secrets.covers(&file.path));
+                walk.files.extend(file);
             }
         }
     }
-    Walk {
-        files,
-        is_whole: true,
-    }
+    walk.files.sort_by(|a, b| a.path.cmp(&b.path));
+    walk
 }
 
 /// The file that `name` means, wherever it is, when it counts.
@@ -101,10 +75,8 @@ pub fn one(turn: &Turn, name: &str) -> Option<Stamped> {
     let real = path.canonicalize().ok()?;
     let below = real.strip_prefix(turn.home).ok().map(Path::to_path_buf);
     let is_led_out = path.starts_with(turn.home) && below.is_none();
-    let is_closed = match &below {
-        Some(below) => is_left_out(below),
-        None => is_closed_elsewhere(&real, turn.home),
-    };
+    let elsewhere = || is_closed_elsewhere(&real, turn.home);
+    let is_closed = below.as_deref().map_or_else(elsewhere, is_left_out);
     if !file.is_file() || is_led_out || is_closed || host_secrets::exposed(&real) {
         return None;
     }
@@ -137,8 +109,7 @@ fn stamp(turn: &Turn, path: PathBuf, below: Option<PathBuf>, file: &Metadata) ->
     let written = file.modified().ok().and_then(epoch_ms).filter(counts);
     let new = born.filter(counts);
     // What is unpacked or copied may keep the date of the old file.
-    let times = [new, written, touched(file).filter(counts)];
-    let at = times.into_iter().flatten().max()?;
+    let at = new.max(written).max(touched(file).filter(counts))?;
     let how = match (new, written, born) {
         (Some(_), _, _) => How::New,
         (None, Some(_), Some(_)) => How::Changed,
@@ -151,7 +122,6 @@ fn stamp(turn: &Turn, path: PathBuf, below: Option<PathBuf>, file: &Metadata) ->
         how,
         at,
         in_turn: at.saturating_add(CLOCK_STEP_MS) >= turn.since,
-        size: file.len(),
     })
 }
 
@@ -172,48 +142,42 @@ fn touched(_file: &Metadata) -> Option<u64> {
 }
 
 /// Whether `below`, a path below the home folder, is nothing the member made for
-/// anybody: its notes and skills, what people sent it, hidden files, which the
-/// protected ones are too, and what programs keep or did not finish.
+/// anybody: its skills, what people sent it, and what programs keep.
 fn is_left_out(below: &Path) -> bool {
-    let parts = below.components().map(|part| part.as_os_str());
-    let parts: Vec<String> = parts
-        .map(|part| part.to_string_lossy().to_lowercase())
-        .collect();
+    let parts = small_parts(below);
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let is_kept_for_the_member = matches!(
-        parts.as_slice(),
-        ["skills" | "phone", ..] | ["groups", _, "files", ..]
-    );
-    is_kept_for_the_member
-        || parts
-            .iter()
-            .any(|part| part.starts_with('.') || PARTS.contains(part))
-        || parts.last().is_none_or(|name| is_no_work(name))
-}
-
-/// Whether nobody would call a file with this name, in small letters, their work.
-fn is_no_work(name: &str) -> bool {
-    INSTRUCTIONS.contains(&name)
-        || name.starts_with("~$")
-        || HALF_WRITTEN.iter().any(|end| name.ends_with(end))
+    let is_sent = matches!(parts[..], ["phone", ..] | ["groups", _, "files", ..]);
+    is_sent
+        || parts.first() == Some(&"skills")
+        || parts.iter().any(|part| PARTS.contains(part))
+        || is_no_work(below)
 }
 
 /// The same for the real path of a file outside the home folder. Members' homes
 /// are in one folder, and that one is in the folder of Troupe.
 fn is_closed_elsewhere(real: &Path, home: &Path) -> bool {
     let homes = home.parent();
-    if let Some(of_a_member) = homes.and_then(|homes| real.strip_prefix(homes).ok()) {
-        let below: PathBuf = of_a_member.components().skip(1).collect();
-        return is_left_out(&below);
+    if let Some(below) = homes.and_then(|homes| real.strip_prefix(homes).ok()) {
+        return is_left_out(&below.components().skip(1).collect::<PathBuf>());
     }
-    let is_troupes = homes
-        .and_then(Path::parent)
-        .is_some_and(|troupes| real.starts_with(troupes));
-    let parts = real
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy());
-    let parts: Vec<String> = parts.map(|part| part.to_lowercase()).collect();
-    is_troupes
-        || parts.iter().any(|part| part.starts_with('.'))
-        || parts.last().is_none_or(|name| is_no_work(name))
+    let troupes = homes.and_then(Path::parent);
+    troupes.is_some_and(|troupes| real.starts_with(troupes)) || is_no_work(real)
+}
+
+/// Whether a file is hidden, which the protected ones are too, is not there yet
+/// as a whole, or is for the member itself.
+fn is_no_work(path: &Path) -> bool {
+    let parts = small_parts(path);
+    parts.iter().any(|part| part.starts_with('.'))
+        || parts.last().is_none_or(|name| {
+            INSTRUCTIONS.split(' ').any(|own| own == name)
+                || name.starts_with("~$")
+                || HALF_WRITTEN.iter().any(|end| name.ends_with(end))
+        })
+}
+
+fn small_parts(path: &Path) -> Vec<String> {
+    let parts = path.components().map(|part| part.as_os_str());
+    let small = parts.map(|part| part.to_string_lossy().to_lowercase());
+    small.collect()
 }

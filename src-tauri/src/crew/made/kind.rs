@@ -39,58 +39,27 @@ pub struct Told {
     pub fits: bool,
 }
 
-/// What the first bytes show.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Seen {
-    Pdf,
-    Picture,
-    /// ZIP, which newer office files are too.
-    Zip,
-    /// What older office files are in.
-    OldOffice,
-    Packed,
-    Film,
-    Sound,
-    Program,
-    Text,
-    Nothing,
-}
-
-/// The endings of files that people open, their kind, and what their bytes may
-/// show. `Nothing` where the bytes of such a file are not always known here.
-const ENDINGS: &[(&str, Kind, &[Seen])] = {
-    use Seen::{Film, Nothing, OldOffice, Packed, Pdf, Picture, Sound, Text, Zip};
+/// The endings of files that people open, their kind, and what [`shown`] may say
+/// of their bytes. `Other` where it does not know all of them.
+const ENDINGS: &[(&str, Kind, &[Kind])] = {
+    use Kind::*;
     &[
-        ("pdf", Kind::Pdf, &[Pdf]),
-        ("png jpg jpeg gif webp", Kind::Picture, &[Picture]),
-        (
-            "bmp avif heic tif tiff psd",
-            Kind::Picture,
-            &[Picture, Nothing],
-        ),
-        ("svg", Kind::Drawing, &[Text]),
-        ("csv tsv", Kind::Table, &[Text]),
-        ("xlsx xlsm ods numbers", Kind::Table, &[Zip, OldOffice]),
-        (
-            "docx docm odt pages epub",
-            Kind::Document,
-            &[Zip, OldOffice],
-        ),
-        ("pptx pptm odp key", Kind::Slides, &[Zip, OldOffice]),
+        ("pdf", Pdf, &[Pdf]),
+        ("png jpg jpeg gif webp", Picture, &[Picture]),
+        ("bmp avif heic tif tiff psd", Picture, &[Picture, Other]),
+        ("svg", Drawing, &[Text]),
+        ("csv tsv", Table, &[Text]),
+        ("xlsx xlsm ods numbers", Table, &[Packed, Document]),
         // Many a program writes a text and calls it so.
-        ("xls", Kind::Table, &[OldOffice, Zip, Text]),
-        ("doc rtf", Kind::Document, &[OldOffice, Zip, Text]),
-        ("ppt", Kind::Slides, &[OldOffice, Zip]),
-        ("txt md ics vcf", Kind::Text, &[Text]),
-        ("html htm", Kind::Page, &[Text]),
-        ("mp4 mov m4v webm mkv avi", Kind::Video, &[Film, Nothing]),
-        (
-            "mp3 m4a wav ogg flac aac",
-            Kind::Sound,
-            &[Sound, Film, Nothing],
-        ),
-        ("zip", Kind::Packed, &[Zip]),
-        ("gz tgz tar 7z rar", Kind::Packed, &[Packed, Nothing]),
+        ("xls", Table, &[Packed, Document, Text]),
+        ("docx docm odt pages epub", Document, &[Packed, Document]),
+        ("doc rtf", Document, &[Packed, Document, Text]),
+        ("ppt pptx pptm odp key", Slides, &[Packed, Document]),
+        ("txt md ics vcf", Text, &[Text]),
+        ("html htm", Page, &[Text]),
+        ("mp4 mov m4v webm mkv avi", Video, &[Video, Other]),
+        ("mp3 m4a wav ogg flac aac", Sound, &[Sound, Video, Other]),
+        ("zip gz tgz tar 7z rar", Packed, &[Packed, Other]),
     ]
 };
 
@@ -101,94 +70,63 @@ const PROGRAMS: [&str; 30] = [
     "desktop", "jar", "apk", "py", "pyw",
 ];
 
-type Known = &'static (&'static str, Kind, &'static [Seen]);
-
 /// The ending of `name` in small letters, without marks that nobody sees.
 fn ending(name: &str) -> Option<String> {
-    let name = clean_name(name);
-    Some(name.rsplit_once('.')?.1.to_lowercase())
+    Some(clean_name(name).rsplit_once('.')?.1.to_lowercase())
 }
 
-fn known(ending: &str) -> Option<Known> {
-    ENDINGS
-        .iter()
-        .find(|(endings, _, _)| endings.split(' ').any(|known| known == ending))
+/// The kind that `ending` promises, and what the bytes may show then.
+fn promised(ending: &str) -> Option<(Kind, &'static [Kind])> {
+    let has = |endings: &str| endings.split(' ').any(|one| one == ending);
+    let (_, kind, may_show) = ENDINGS.iter().find(|(endings, _, _)| has(endings))?;
+    Some((*kind, *may_show))
 }
 
 /// Whether a file with this name is one that people open, by its ending alone.
 pub fn is_for_people(name: &OsStr) -> bool {
-    ending(&name.to_string_lossy()).is_some_and(|ending| known(&ending).is_some())
+    ending(&name.to_string_lossy()).is_some_and(|ending| promised(&ending).is_some())
 }
 
 /// What the file `name` is that begins with `head`, its first [`HEAD_BYTES`].
 #[must_use]
 pub fn told(name: &str, head: &[u8]) -> Told {
     let ending = ending(name).unwrap_or_default();
-    let seen = seen(head);
-    let known = known(&ending);
+    let promised = promised(&ending);
+    let shown = shown(head);
     // What runs in a shell is a text too, and opens as one when it is called so.
-    let is_script = head.starts_with(b"#!") && known.is_none();
-    if PROGRAMS.contains(&ending.as_str()) || seen == Seen::Program || is_script {
-        return Told {
-            kind: Kind::Program,
-            fits: known.is_none(),
-        };
-    }
-    let by_bytes = match seen {
-        Seen::Pdf => Kind::Pdf,
-        Seen::Picture => Kind::Picture,
-        Seen::Zip | Seen::Packed => Kind::Packed,
-        Seen::Film => Kind::Video,
-        Seen::Sound => Kind::Sound,
-        Seen::Text => Kind::Text,
-        Seen::OldOffice | Seen::Program | Seen::Nothing => Kind::Other,
+    let is_script = head.starts_with(b"#!") && promised.is_none();
+    let (kind, fits) = match promised {
+        _ if is_script || PROGRAMS.contains(&&*ending) => (Kind::Program, true),
+        Some((kind, may_show)) if may_show.contains(&shown) => (kind, true),
+        promised => (shown, promised.is_none()),
     };
-    match known {
-        Some((_, kind, may_show)) if may_show.contains(&seen) => Told {
-            kind: *kind,
-            fits: true,
-        },
-        known => Told {
-            kind: by_bytes,
-            fits: known.is_none(),
-        },
-    }
+    Told { kind, fits }
 }
 
-fn seen(head: &[u8]) -> Seen {
-    let is_wide_text = head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff");
+/// What the first bytes of a file show. Office files are `Packed`, or `Document`
+/// when they are old, whatever they are for.
+fn shown(head: &[u8]) -> Kind {
+    let is_picture = type_of(head, "").starts_with("image/");
     match head {
-        _ if is_wide_text => Seen::Text,
-        [b'M', b'Z', ..] if head.contains(&0) => Seen::Program,
-        // ELF, and the two orders of Mach-O and its files for two processors.
-        [0x7f, b'E', b'L', b'F', ..]
-        | [0xca, 0xfe, 0xba, 0xbe, ..]
-        | [0xfe, 0xed, 0xfa, 0xce | 0xcf, ..]
-        | [0xce | 0xcf, 0xfa, 0xed, 0xfe, ..] => Seen::Program,
-        [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => Seen::Zip,
-        [0xd0, 0xcf, 0x11, 0xe0, ..] => Seen::OldOffice,
-        [0x1f, 0x8b, ..] | [b'7', b'z', 0xbc, 0xaf, ..] | [b'R', b'a', b'r', b'!', ..] => {
-            Seen::Packed
-        }
-        [_, _, _, _, b'f', b't', b'y', b'p', b'h' | b'm', b'e' | b'i', b'i' | b'v' | b'f', ..] => {
-            Seen::Picture
-        }
-        [_, _, _, _, b'f', b't', b'y', b'p', b'M', b'4', b'A', ..]
-        | [b'I', b'D', b'3', ..]
-        | [0xff, 0xe0..=0xff, ..]
-        | [b'O', b'g', b'g', b'S', ..]
-        | [b'f', b'L', b'a', b'C', ..]
-        | [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => Seen::Sound,
-        _ if is_picture(head) => Seen::Picture,
-        [_, _, _, _, b'f', b't', b'y', b'p', ..] | [0x1a, 0x45, 0xdf, 0xa3, ..] => Seen::Film,
-        _ if head.trim_ascii_start().starts_with(b"%PDF-") => Seen::Pdf,
-        [_, ..] if !head.contains(&0) => Seen::Text,
-        _ => Seen::Nothing,
+        // Text with two bytes for each letter.
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => Kind::Text,
+        // Of Windows, Linux and the Mac.
+        [b'M', b'Z', ..] if head.contains(&0) => Kind::Program,
+        [0x7f, b'E', b'L', b'F', ..] | [0xca, 0xfe, 0xba, 0xbe, ..] => Kind::Program,
+        [0xce | 0xcf, 0xfa, 0xed, 0xfe, ..] => Kind::Program,
+        [0xd0, 0xcf, 0x11, 0xe0, ..] => Kind::Document,
+        [b'P', b'K', 3 | 5, 4 | 6, ..] | [0x1f, 0x8b, ..] => Kind::Packed,
+        [b'7', b'z', 0xbc, 0xaf, ..] | [b'R', b'a', b'r', b'!', ..] => Kind::Packed,
+        [b'I', b'D', b'3', ..] | [0xff, 0xe0..=0xff, ..] => Kind::Sound,
+        [b'O', b'g', b'g', b'S', ..] | [b'f', b'L', b'a', b'C', ..] => Kind::Sound,
+        [_, _, _, _, _, _, _, _, b'W', b'A', b'V', b'E', ..] => Kind::Sound,
+        [_, _, _, _, b'f', b't', b'y', b'p', b'M', b'4', b'A', ..] => Kind::Sound,
+        [_, _, _, _, b'f', b't', b'y', b'p', b'h', b'e', ..] => Kind::Picture,
+        // A drawing is a text.
+        _ if is_picture && head.contains(&0) => Kind::Picture,
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] | [0x1a, 0x45, 0xdf, 0xa3, ..] => Kind::Video,
+        _ if head.trim_ascii_start().starts_with(b"%PDF-") => Kind::Pdf,
+        [_, ..] if !head.contains(&0) => Kind::Text,
+        _ => Kind::Other,
     }
-}
-
-/// A picture made of dots. A drawing is a text.
-fn is_picture(head: &[u8]) -> bool {
-    let kind = type_of(head, "");
-    kind.starts_with("image/") && kind != "image/svg+xml"
 }

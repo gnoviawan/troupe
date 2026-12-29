@@ -2,9 +2,9 @@
 //! away. [`made`] looks once when a turn has ended. It blocks, so call it off the
 //! async threads, and it can hang with a folder on the network.
 //!
-//! [`look`] finds the files that are new or changed since the turn began,
-//! [`names`] those the answer speaks of, and [`rule`] decides which of them get
-//! a row. [`kind`] says what a file is, for whoever opens it.
+//! [`look`] finds what is new or changed since the turn began, [`names`] what the
+//! answer speaks of, and [`rule`] decides what gets a row. [`kind`] says what a
+//! file is, for whoever opens it.
 
 #![allow(dead_code)] // Nothing calls it before the records of what was made are there.
 
@@ -65,7 +65,6 @@ pub struct Stamped {
     pub at: u64,
     /// Since the turn began, and not only since its job did.
     pub in_turn: bool,
-    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,15 +76,6 @@ pub enum Row {
         /// What the row is for, not all that is in the folder.
         files: Vec<Stamped>,
     },
-}
-
-impl Row {
-    fn holds(&self, one: &Stamped) -> bool {
-        match self {
-            Self::File(file) => file == one,
-            Self::Folder { files, .. } => files.contains(one),
-        }
-    }
 }
 
 /// What stands under an answer.
@@ -100,7 +90,7 @@ pub struct Made {
 /// Looks at what was made in `turn`.
 #[must_use]
 pub fn made(turn: &Turn) -> Made {
-    let mut walk = look::walk(turn, &look::LIMITS);
+    let mut walk = look::walk(turn);
     let tools = turn.tools.iter().filter_map(|tool| tool.to_str());
     let tools: HashSet<PathBuf> = tools.filter_map(|tool| look::full(turn, tool)).collect();
     let named = names::named(turn, &tools, &mut walk.files);
@@ -108,5 +98,4 @@ pub fn made(turn: &Turn) -> Made {
 }
 
 #[cfg(test)]
-#[path = "made_tests.rs"]
 mod tests;
