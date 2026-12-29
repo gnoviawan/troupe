@@ -102,7 +102,7 @@ private class TimedCanvas(bitmap: Bitmap) : Canvas(bitmap) {
     }
 }
 
-private fun render(svg: String, px: Int): ImageBitmap? = runCatching {
+internal fun render(svg: String, px: Int): ImageBitmap? = runCatching {
     val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     SVG.getFromString(svg).scalable().renderToCanvas(TimedCanvas(bitmap), RenderOptions().viewPort(0f, 0f, px.toFloat(), px.toFloat()))
     bitmap.asImageBitmap()

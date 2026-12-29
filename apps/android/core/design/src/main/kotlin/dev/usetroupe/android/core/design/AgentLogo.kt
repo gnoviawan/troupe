@@ -2,20 +2,18 @@ package dev.usetroupe.android.core.design
 
 import android.content.Context
 import android.util.LruCache
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import org.json.JSONArray
 import org.json.JSONObject
@@ -154,7 +152,7 @@ internal fun sanitizeAgentSvg(svg: String): String? {
  * `currentColor` becomes the brand colour for this theme, else [tint]; a gradient brand fills
  * every path from a bottom-left to top-right gradient.
  */
-private fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color): String {
+internal fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color): String {
     val color = brand?.let { if (dark) it.dark else it.light } ?: hex(tint)
     val coloured = svg.replace(Regex(CURRENT_COLOR, RegexOption.IGNORE_CASE), color)
     val stops = brand?.let { if (dark) it.gradientDark else it.gradientLight } ?: return coloured
@@ -190,30 +188,31 @@ fun AgentLogo(
     val context = LocalContext.current
     val dark = TroupeTheme.colors.isDark
     val ink = tint.copy(alpha = 1f)
-    val logo = remember(spec, dark, ink, context) {
-        val key = Triple(spec, dark, ink)
-        readLogos[key] ?: readLogo(context, spec, dark, ink).also { readLogos.put(key, it) }
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val logo = remember(spec, dark, ink, px, context) {
+        val key = LogoKey(spec, dark, ink, px)
+        drawnLogos[key] ?: drawLogo(context, key).also { drawnLogos.put(key, it) }
     }
-    val svg = logo.svg
-    if (svg == null) {
+    if (logo.image == null) {
         placeholder()
         return
     }
-    Canvas(modifier.size(size).alpha(if (logo.tinted) tint.alpha else 1f)) {
-        drawIntoCanvas { canvas ->
-            svg.renderToCanvas(canvas.nativeCanvas, RenderOptions().viewPort(0f, 0f, this.size.width, this.size.height))
-        }
-    }
+    Image(logo.image, contentDescription = null, modifier = modifier.size(size), alpha = if (logo.tinted) tint.alpha else 1f)
 }
 
-/** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
-private class ReadLogo(val svg: SVG?, val tinted: Boolean)
+private data class LogoKey(val spec: AgentLogoSpec, val dark: Boolean, val ink: Color, val px: Int)
 
-/** Every row of a chat list has a logo, and a list has few agents: each one is read once. Only the main thread asks. */
-private val readLogos = LruCache<Triple<AgentLogoSpec, Boolean, Color>, ReadLogo>(32)
+/** [image] is null when there is no logo or it cannot be drawn. */
+private class DrawnLogo(val image: ImageBitmap?, val tinted: Boolean)
 
-private fun readLogo(context: Context, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
-    val (text, brand) = AgentLogoCatalog.get(context).resolve(spec) ?: return ReadLogo(null, tinted = false)
-    val svg = runCatching { SVG.getFromString(paint(text, brand, dark, ink)).scalable() }.getOrNull()
-    return ReadLogo(svg, tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
+/**
+ * Every row of a chat list has a logo, and a list has few agents: each one is drawn once. As shapes they would
+ * be drawn again in each frame of a moving page, and [tinted][DrawnLogo.tinted] ones, whose shapes can overlap,
+ * in a layer for each row. Only the main thread asks.
+ */
+private val drawnLogos = LruCache<LogoKey, DrawnLogo>(64)
+
+private fun drawLogo(context: Context, key: LogoKey): DrawnLogo {
+    val (text, brand) = AgentLogoCatalog.get(context).resolve(key.spec) ?: return DrawnLogo(null, tinted = false)
+    return DrawnLogo(render(paint(text, brand, key.dark, key.ink), key.px), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
 }
