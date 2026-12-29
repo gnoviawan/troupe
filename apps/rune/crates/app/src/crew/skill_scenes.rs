@@ -375,6 +375,21 @@ pub fn sheet_offer_closed_scene(s: &mut State) {
     heard_invoices(s);
 }
 
+/// `--scene crew-skill-sheet-offer-closed-private`: a new skill of a group that keeps to itself closed
+/// while its name was changed, and Save would use it in every chat.
+pub fn sheet_offer_closed_private_scene(s: &mut State) {
+    bima(s);
+    let from = json!({"by": "member", "at": ago(1), "chatId": "board-bima", "turnId": "crew-t2", "place": {"kind": "group", "id": "board-team"}});
+    let new = json!({"skillId": null, "from": from, "why": "ownIdea", "because": null, "removed": []});
+    told(s, &[], &[offer("offer-1", &new)]);
+    s.open_skill_offer("bima", "offer-1");
+    s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").name = TextEdit::new("Invoices for the board");
+    let mut closed = offer("offer-1", &new);
+    (closed["state"], closed["added"]) = (json!("gone"), json!([]));
+    told(s, &[], &[closed]);
+    s.skill_sheets_tick();
+}
+
 /// `--scene crew-skill-sheet-file`: the file says something else than the skill, which is only for one
 /// group.
 pub fn sheet_file_scene(s: &mut State) {

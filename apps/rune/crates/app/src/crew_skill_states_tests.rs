@@ -205,6 +205,51 @@ fn words_typed_in_a_new_skill_that_closed_can_be_saved_as_one() {
     assert!(says(&rt, "This suggestion isn't open any more.") && !present(&rt, "crew-skill-save"));
 }
 
+/// The sheet had just said that they are only for that group, and what is saved here is for every chat.
+#[test]
+fn words_of_a_private_group_do_not_leave_it_without_a_word() {
+    let board = "The words come from Board team, which keeps to itself.";
+    let rt = drawn(crew::skill_sheet_offer_closed_private_scene, DESKTOP);
+    assert!(says(&rt, &format!("This suggestion isn't open any more. {board} Save adds a skill with these words, for every chat.")));
+
+    // A change that was suggested there, over a skill for every chat, over one that stays there, and
+    // over none.
+    let change = |only_in: Value| {
+        let mut rt = drawn(crew::skill_sheet_change_private_scene, DESKTOP);
+        write(&mut rt, "crew-skill-name", "s");
+        let from = json!({"by": "member", "at": 1, "chatId": "board-bima", "turnId": "crew-t2", "place": {"kind": "group", "id": "board-team"}});
+        let gone = offer("offer-1", &json!({"from": from, "state": "gone", "added": [], "removed": []}));
+        update(&mut rt, |s| {
+            s.crew_skills_watched(&frame(&[invoices(&json!({"onlyIn": only_in}))], &[gone]));
+            s.skill_sheets_tick();
+            let now = detail(&invoices(&json!({"onlyIn": only_in})), &words("Put the total on top."));
+            s.crew_ui.skill_work.sheets[0].heard(serde_json::from_value(now).expect("a skill"));
+        });
+        rt
+    };
+    let mut rt = change(Value::Null);
+    assert!(says(&rt, &format!("This suggestion isn't open any more. {board} Save changes the skill to these words, for every chat.")));
+    update(&mut rt, |s| {
+        s.crew_skills_watched(&frame(&[], &[]));
+        s.skill_sheets_tick();
+    });
+    assert!(says(&rt, &format!("This skill was deleted meanwhile. {board} Save adds it again, for every chat.")));
+    let rt = change(json!("board-team"));
+    assert!(says(&rt, "This suggestion isn't open any more. Save changes the skill to these words."));
+}
+
+/// It was only for Board team, and one that is added again is not.
+#[test]
+fn a_private_skill_that_was_deleted_says_so_before_it_is_added_for_every_chat() {
+    let mut rt = drawn(crew::skill_sheet_file_scene, DESKTOP);
+    write(&mut rt, "crew-skill-name", "s");
+    update(&mut rt, |s| {
+        s.crew_skills_watched(&frame(&[], &[]));
+        s.skill_sheets_tick();
+    });
+    assert!(says(&rt, "This skill was deleted meanwhile. The words come from Board team, which keeps to itself. Save adds it again, for every chat."));
+}
+
 #[test]
 fn a_skill_with_words_that_are_not_saved_is_not_deleted_with_one_press() {
     let off = |typed: bool| {

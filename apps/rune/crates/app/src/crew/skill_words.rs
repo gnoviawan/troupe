@@ -75,6 +75,17 @@ fn kept_to<'a>(s: &'a State, offer: &CrewSkillOffer) -> Option<(&'a str, &'stati
     }
 }
 
+/// The same in one, for the sheet that keeps the words after their suggestion closed.
+pub(super) fn private_group(s: &State, offer: &CrewSkillOffer) -> Option<String> {
+    kept_to(s, offer).map(|(group, which)| format!("{group}{which}"))
+}
+
+/// The same of a skill that is used in one group and nowhere else.
+pub(super) fn only_group(s: &State, skill: &CrewSkill) -> Option<String> {
+    let group = s.group_named(skill.only_in.as_deref()?);
+    Some(group.map_or_else(|| "a group that is gone".to_owned(), |group| format!("{}, which keeps to itself", group.name)))
+}
+
 /// The words come from a group that keeps to itself. A new skill stays there, as one that was learned
 /// there, and a change would count in every chat.
 fn counts_where(s: &State, member: &str, offer: &CrewSkillOffer) -> Option<String> {

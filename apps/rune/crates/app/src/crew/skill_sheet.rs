@@ -501,14 +501,7 @@ impl Page<'_> {
             let back = self.button("crew-skill-versions-back", "Back to the skill", ButtonVariant::Ghost, leave);
             return Some(if self.touch { foot().child(back.w_full()) } else { foot().items_start().child(back) });
         }
-        let was = sheet.was.map(|was| {
-            let words = match (was, &sheet.of) {
-                (Was::Skill, _) => "This skill was deleted meanwhile. Save adds it again.",
-                (Was::Offer, Of::Skill(_)) => "This suggestion isn't open any more. Save changes the skill to these words.",
-                (Was::Offer, _) => "This suggestion isn't open any more. Save adds a skill with these words.",
-            };
-            note(self.t, words, self.touch)
-        });
+        let was = sheet.was.map(|was| note(self.t, &self.went(was), self.touch).key("crew-skill-went"));
         let fault = sheet.fault.as_ref().map(|fault| {
             let why = error(self.t, &fault.words, self.touch).key("crew-skill-fault").grow(1.0).shrink().min_w(0.0);
             let open = fault.open.clone().map(|id| {
@@ -520,6 +513,22 @@ impl Page<'_> {
         });
         let out = foot().children(was).children(fault);
         Some(out.children(if sheet.newer.is_some() { Vec::from(self.newer()) } else { self.buttons() }))
+    }
+
+    /// What Save does now that the suggestion or the skill went. The host has no way to keep written
+    /// words to one group, so it says when they leave theirs.
+    fn went(&self, was: Was) -> String {
+        let (gone, save) = match (was, &self.sheet.of) {
+            (Was::Skill, _) => ("This skill was deleted meanwhile.", "Save adds it again"),
+            (Was::Offer, Of::Skill(_)) => ("This suggestion isn't open any more.", "Save changes the skill to these words"),
+            (Was::Offer, _) => ("This suggestion isn't open any more.", "Save adds a skill with these words"),
+        };
+        // A skill that is only for one group stays there.
+        let stays = self.skill().is_some_and(|skill| skill.only_in.is_some());
+        match self.sheet.kept_to.as_ref().filter(|_| !stays) {
+            Some(group) => format!("{gone} The words come from {group}. {save}, for every chat."),
+            None => format!("{gone} {save}."),
+        }
     }
 
     /// The skill has other words since the sheet was opened.

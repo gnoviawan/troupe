@@ -307,7 +307,18 @@ impl State {
             return;
         }
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
+        let list = &self.crew_ui.skills.list;
+        let private = self.crew_ui.skill_work.sheets.iter().filter_map(|sheet| {
+            let Of::Offer(id) = &sheet.of else { return None };
+            Some((sheet.id, super::skill_words::private_group(self, list.offer(&sheet.member, id)?)?))
+        });
+        let private: Vec<(u64, String)> = private.collect();
         let ui = &mut self.crew_ui;
+        for (id, group) in private {
+            if let Some(sheet) = ui.skill_work.sheet(id) {
+                sheet.kept_to = Some(group);
+            }
+        }
         let mut landed = Vec::new();
         for sheet in ui.skill_work.sheets.iter_mut().filter(|sheet| !sheet.busy()) {
             let Of::Offer(id) = &sheet.of else { continue };
@@ -343,6 +354,8 @@ impl State {
 
     /// Somebody deleted the skill of the sheet with this number.
     fn skill_went(&mut self, id: u64) {
+        let read = self.crew_ui.skill_work.sheets.iter().find(|sheet| sheet.id == id).and_then(|sheet| sheet.detail.as_ref());
+        let private = read.and_then(|detail| super::skill_words::only_group(self, &detail.skill));
         let ui = &mut self.crew_ui;
         let Some(sheet) = ui.skill_work.sheet(id) else { return };
         let (member, of) = (sheet.member.clone(), sheet.of.clone());
@@ -350,6 +363,7 @@ impl State {
         let listed = ui.skills.list.skill(&member, &skill).map(|skill| skill.name.clone());
         ui.skills.list.drop_skill(&member, &skill);
         if sheet.filled() {
+            sheet.kept_to = private.or(sheet.kept_to.take());
             sheet.went(Was::Skill);
             return;
         }

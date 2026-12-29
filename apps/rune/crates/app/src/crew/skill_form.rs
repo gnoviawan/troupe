@@ -147,6 +147,9 @@ pub(crate) struct SkillSheet {
     pub versions: bool,
     /// What it was about until that went. What is typed stays.
     pub was: Option<Was>,
+    /// The group that keeps to itself which the words come from, as a sentence says it. A save cannot
+    /// keep them there once their suggestion or their skill went.
+    pub kept_to: Option<String>,
 }
 
 fn odd(letter: char) -> bool {
@@ -211,6 +214,7 @@ impl SkillSheet {
             fault: None,
             versions: false,
             was: None,
+            kept_to: None,
         }
     }
 
@@ -307,7 +311,7 @@ impl SkillSheet {
     pub fn show(&mut self, detail: CrewSkillDetail) {
         self.put(&detail.text);
         self.strangers = Strangers::default();
-        self.was = None;
+        (self.was, self.kept_to) = (None, None);
         self.detail = Some(detail);
         self.newer = None;
         self.sent = None;
