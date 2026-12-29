@@ -244,6 +244,51 @@ async fn a_document_is_a_name_as_before_and_a_picture_without_an_ending_is_one()
     assert_eq!(host.entry("scan")["needsScreen"], true);
 }
 
+/// The host has no copy of them. So it goes by the size and the time.
+#[tokio::test]
+async fn a_yes_does_not_count_for_a_named_file_that_was_changed() {
+    let host = host();
+    let large = |fill: &str| {
+        let mut bytes = picture(fill);
+        bytes.resize(usize::try_from(disk::MOST_BYTES).unwrap() + 1, b' ');
+        bytes
+    };
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    for (name, state, before, after) in [
+        (
+            "prices.txt",
+            "nameOnly",
+            b"Tea 2".to_vec(),
+            b"Tea 9".to_vec(),
+        ),
+        ("large.png", "tooBig", large("cups"), large("mugs")),
+    ] {
+        let path = host.write(name, &before);
+        host.ask(name, json!({ "attachments": [name] }));
+        until(|| host.entry(name)["files"][0].get("size").is_some()).await;
+        let shown = host.entry(name)["files"][0].clone();
+        assert_eq!(shown["state"], state);
+        let yes = || host.store.requests.is_seen(name, Sight::Card(None));
+        assert_eq!(yes().await, Ok(()), "{name}");
+
+        // It has as many bytes as before.
+        host.write(name, &after);
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(later).unwrap();
+        assert_eq!(yes().await, Err(Unseen::Changed), "{name}");
+        let now = host.entry(name)["files"][0].clone();
+        assert_eq!(
+            (&now["state"], &now["changed"]),
+            (&json!(state), &json!(true))
+        );
+        assert_ne!(now["id"], shown["id"]);
+        assert_eq!(yes().await, Ok(()), "{name}");
+
+        fs::remove_file(path).unwrap();
+        assert_eq!(yes().await, Err(Unseen::Unreadable), "{name}");
+    }
+}
+
 /// An app that takes the address sends another picture than the one in the folder.
 #[tokio::test]
 async fn a_picture_with_two_places_is_not_shown_and_both_are_told() {

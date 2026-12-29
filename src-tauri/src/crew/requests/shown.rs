@@ -1,10 +1,11 @@
 //! The file a request would send is the one the person sees.
 //!
 //! The host reads the files that a waiting request names and keeps a copy of
-//! each ([`disk`]), which clients get by the ids of the request and the file. A
-//! yes counts while the files are still those of the copies ([`sight`]), and
-//! when the call is done they are looked at once more ([`after`]). All of it is
-//! in memory, and a copy goes with the request that waits.
+//! each ([`disk`]), which clients get by the ids of the request and the file. Of
+//! one that it only names it keeps the size and the time. A yes counts while the
+//! files are still those ([`sight`]), and when the call is done the host looks at
+//! those with a copy once more ([`after`]). All of it is in memory, and a copy
+//! goes with the request that waits.
 //!
 //! No name, path or address of a file may reach a log. So [`Files`] prints how
 //! many there are and nothing else.
@@ -37,7 +38,7 @@ pub use sight::{Sight, Unseen};
 
 use after::Given;
 use call::{Place, Wanted};
-use disk::{At, Folder, Kept, Look};
+use disk::{At, Folder, Kept, Look, Stamp};
 
 /// The most files that a request shows.
 const MOST_FILES: usize = 10;
@@ -97,10 +98,17 @@ enum State {
     Unreadable,
     /// Its address is on the internet, where the host does not look.
     Online,
-    TooBig(u64),
-    /// No picture and no PDF, or not known to be one. It has its size when the
+    TooBig(Stamp),
+    /// No picture and no PDF, or not known to be one. It has its stamp when the
     /// host could look.
-    NameOnly(Option<u64>),
+    NameOnly(Option<Stamp>),
+}
+
+/// What the host knows of a file by which it tells it from another one.
+#[derive(Clone)]
+enum Known {
+    Copy(Arc<Kept>),
+    Stamp(Stamp),
 }
 
 impl ShownFile {
@@ -149,13 +157,13 @@ impl ShownFile {
                 self.kind = kept.kind.into();
                 State::Ready(Arc::new(kept))
             }
-            Look::TooBig { size, kind } => {
+            Look::TooBig { stamp, kind } => {
                 self.kind = kind.into();
-                State::TooBig(size)
+                State::TooBig(stamp)
             }
-            Look::Other { size } if !self.is_picture => State::NameOnly(Some(size)),
+            Look::Other(stamp) if !self.is_picture => State::NameOnly(Some(stamp)),
             Look::No if !self.is_picture => State::NameOnly(None),
-            Look::Other { .. } | Look::No => State::Unreadable,
+            Look::Other(_) | Look::No => State::Unreadable,
         };
     }
 
@@ -171,8 +179,8 @@ impl ShownFile {
             State::Ready(kept) => ("ready", Some(kept.mark.size)),
             State::Unreadable => ("unreadable", None),
             State::Online => ("online", None),
-            State::TooBig(size) => ("tooBig", Some(*size)),
-            State::NameOnly(size) => ("nameOnly", *size),
+            State::TooBig(stamp) => ("tooBig", Some(stamp.size)),
+            State::NameOnly(stamp) => ("nameOnly", stamp.map(|stamp| stamp.size)),
         };
         let mut view = json!({
             "id": self.id, "name": self.name, "kind": self.kind, "state": state,
@@ -291,13 +299,17 @@ impl Files {
         }
     }
 
-    /// Those with a copy, by their ids.
-    fn copied(&self) -> Vec<(String, At, Arc<Kept>)> {
-        let copy = |file: &ShownFile| match &file.state {
-            State::Ready(kept) => Some((file.id.clone(), self.at(file)?, Arc::clone(kept))),
-            _ => None,
+    /// Those that the host can tell from another one, by their ids.
+    fn known(&self) -> Vec<(String, At, Known)> {
+        let known = |file: &ShownFile| {
+            let known = match &file.state {
+                State::Ready(kept) => Known::Copy(Arc::clone(kept)),
+                State::TooBig(stamp) | State::NameOnly(Some(stamp)) => Known::Stamp(*stamp),
+                _ => return None,
+            };
+            Some((file.id.clone(), self.at(file)?, known))
         };
-        self.list.iter().filter_map(copy).collect()
+        self.list.iter().filter_map(known).collect()
     }
 }
 

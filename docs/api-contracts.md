@@ -3592,13 +3592,14 @@ What is served is the host's own copy, and only while the request waits. A PDF c
 `Content-Disposition: attachment`. The copies hold 40 MB together, and none outlives the host.
 
 A yes counts for the files that were shown. The host reads those that are `ready` again before it
-takes the answer:
+takes the answer. Those that are `tooBig` or `nameOnly` and have a `size` it tells from another file
+by their size and the time they were written:
 
 - Another file: `CREW_FILE_CHANGED`. The request still waits and shows the new file under a new
   `id`. The third time the file is `unreadable`.
 - A file that cannot be read any more, or not within 3 seconds: `CREW_FILE_UNREADABLE`. The request
   still waits and the file is `unreadable`.
-- The next yes to an `unreadable`, `online` or `tooBig` file counts. While a file is `reading` a
+- The next yes to an `unreadable` file counts, and one to an `online` file does at once. While a file is `reading` a
   yes counts too.
 
 `seenFiles` has the ids of all `files` on the card that was answered. When the request has others by
