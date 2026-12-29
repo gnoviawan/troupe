@@ -209,6 +209,7 @@ fn an_open_entry_stays_open_when_the_list_moves_around_it() {
         rt.update(|s, _| s.entries = detailed(list));
         settle(&mut rt);
         assert!(shown(&rt, "First") && !shown(&rt, "Second"), "{list:?}");
-        assert!(!shown(&rt, "First#1"), "a twin is another entry");
+        let open = rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("plan-item-c1-") && k.ends_with("-detail"))).count();
+        assert_eq!(open, 1, "a twin is another entry: {list:?}");
     }
 }
