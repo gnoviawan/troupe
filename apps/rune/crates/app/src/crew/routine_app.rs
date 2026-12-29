@@ -1,7 +1,6 @@
 //! What an event routine's row and panel say of the app it checks: how often something arrived
 //! today, and why the checks fail, with the button that puts it right.
 
-use model::crew::CrewMemberView;
 use model::crew_room_words::name_list;
 use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status, Whose};
 use rune::{El, icon, row, text};
@@ -264,14 +263,14 @@ pub(super) fn failing_fix(s: &State, t: &'static Tokens, routine: &CrewRoutine, 
 }
 
 /// Why its app checks fail, and at the right edge the button for it.
-pub(super) fn failing_line(
+pub(super) fn failing_line<'a>(
     s: &State,
     t: &'static Tokens,
-    m: &CrewMemberView,
+    whose: impl Into<Owner<'a>>,
     routine: &CrewRoutine,
     key: &str,
     phone: bool,
 ) -> Option<El> {
-    let why = failing_words(s, t, m, routine, key, phone)?;
+    let why = failing_words(s, t, whose, routine, key, phone)?;
     Some(row().w_full().gap(6.0).items_center().child(why.grow(1.0).min_w(0.0)).children(failing_fix(s, t, routine, key, phone)))
 }

@@ -691,7 +691,7 @@ fn a_dialog_closes_when_its_member_leaves() {
     let before = s.crew.members.clone();
     s.crew.loaded = true;
     s.crew.members.retain(|m| m.id != "mia");
-    s.drop_gone_routines(&before);
+    s.drop_gone_routines(&before, &[]);
     assert!(s.crew_ui.routines.dialog.is_none());
     assert_eq!(s.toasts.visible().last().map(|t| t.title.as_str()), Some("Mia isn't on the crew any more"));
 }

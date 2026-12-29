@@ -73,14 +73,17 @@ pub(super) fn paused_note(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool
     } else {
         return None;
     };
-    Some(
-        text(words)
-            .key("crew-routine-paused-note")
-            .role("status")
-            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
-            .color(t.colors.warning)
-            .wrap(),
-    )
+    Some(waits(t, words, phone))
+}
+
+/// The words of a [`paused_note`].
+pub(super) fn waits(t: &Tokens, words: String, phone: bool) -> El {
+    text(words)
+        .key("crew-routine-paused-note")
+        .role("status")
+        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+        .color(t.colors.warning)
+        .wrap()
 }
 
 /// "Runs" is no word for somebody who reads what the crew did.

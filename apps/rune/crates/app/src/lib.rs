@@ -236,6 +236,8 @@ mod crew_code_automations_tests;
 #[cfg(test)]
 mod crew_group_routines_tests;
 #[cfg(test)]
+mod crew_group_routine_form_tests;
+#[cfg(test)]
 mod crew_code_tabs_tests;
 #[cfg(test)]
 mod crew_approval_settings_tests;
@@ -1908,6 +1910,19 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-details", crew::event_details_scene),
             ("crew-routine-app-found", crew::event_found_scene),
             ("crew-routine-app-edit", crew::event_edit_scene),
+            ("crew-routine-group-new", crew::routines::group_scenes::new_scene),
+            ("crew-routine-group-new-light", crew::routines::group_scenes::new_light_scene),
+            ("crew-routine-group-who", crew::routines::group_scenes::who_scene),
+            ("crew-routine-group-answers", crew::routines::group_scenes::answers_scene),
+            ("crew-routine-group-nobody", crew::routines::group_scenes::nobody_scene),
+            ("crew-routine-group-suggested", crew::routines::group_scenes::suggested_scene),
+            ("crew-routine-group-panel", crew::routines::group_scenes::panel_scene),
+            ("crew-routine-group-panel-light", crew::routines::group_scenes::panel_light_scene),
+            ("crew-routine-group-delete", crew::routines::group_scenes::delete_scene),
+            ("crew-schedule-group-ask", crew::routines::group_scenes::ask_scene),
+            ("crew-schedule-group-asked", crew::routines::group_scenes::asked_scene),
+            ("code-crew-routine-group-new", crew::routines::group_scenes::code_new_scene),
+            ("code-crew-routine-group-panel", crew::routines::group_scenes::code_panel_scene),
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-ask", crew::today_ask_scene),
             ("crew-today-ask-files", crew::today_ask_files_scene),

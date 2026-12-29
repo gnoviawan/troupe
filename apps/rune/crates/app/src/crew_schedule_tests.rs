@@ -3,6 +3,7 @@
 
 use model::crew::CrewPage;
 use model::crew_activity::Filter;
+use model::crew_routines::Whose;
 use rune::TextEdit;
 use serde_json::json;
 
@@ -43,7 +44,7 @@ fn tab_reads(rt: &rune::Runtime<State>, name: &str) -> bool {
 }
 
 fn asked_member(s: &State) -> Option<&str> {
-    s.schedule_ask_member().map(|m| m.id.as_str())
+    s.schedule_ask().map(|to| to.by.id.as_str())
 }
 
 #[test]
@@ -74,14 +75,14 @@ fn the_box_starts_on_the_member_last_used_and_keeps_its_words_for_another() {
     assert!(s.crew_ui.routines.ask.text.is_empty(), "words typed for Mia do not go to Leo");
 
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-    s.ask_someone_else("mia");
+    s.ask_someone_else(Whose::Member("mia".into()));
     assert_eq!(asked_member(&s), Some("mia"));
     s.open_crew_page(CrewPage::Schedule);
     assert_eq!(asked_member(&s), Some("mia"), "opening the page it is on changes nothing");
     s.ask_for_routine("mia");
     let sent = &calls(&s, "crew_routine_ask")[0].1;
     assert_eq!(sent, &json!({"memberId": "mia", "text": "Every Friday, send me the sales"}));
-    s.ask_someone_else("leo");
+    s.ask_someone_else(Whose::Member("leo".into()));
     assert_eq!(asked_member(&s), Some("mia"), "a sentence on its way keeps its member");
 }
 
@@ -91,7 +92,7 @@ fn schedule_opens_only_the_answer_to_its_sentence() {
     frame(&mut s, &[proposal("idea")]);
     assert!(s.crew_ui.routines.dialog.is_none(), "a member's own idea waits in the list");
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-    s.ask_someone_else("mia");
+    s.ask_someone_else(Whose::Member("mia".into()));
     s.ask_for_routine("mia");
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
     assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Sent));
@@ -193,7 +194,7 @@ fn a_delete_that_goes_unanswered_twice_is_left_to_the_user() {
     answer(&mut s, "crew_routine_delete", Err((CLOSED, "socket closed")));
     let note = s.toasts.visible().iter().find(|t| t.title == "Remove the old one yourself").and_then(|t| t.description.clone());
     let note = note.expect("a note");
-    assert!(note.contains("may still be on both teammates") && !note.contains("Try again"), "{note}");
+    assert!(note.contains("may still be there twice") && !note.contains("Try again"), "{note}");
     frame(&mut s, &[proposal("p"), theirs]);
     assert_eq!(calls(&s, "crew_routine_delete").len(), 2);
 }
@@ -207,7 +208,7 @@ fn opened() -> usize {
 fn moving() -> State {
     let mut s = schedule(&[proposal("p")]);
     s.edit_routine("p");
-    s.crew_ui.routines.dialog.as_mut().expect("the dialog").member = "leo".into();
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").set_whose(Whose::Member("leo".into()));
     s
 }
 
@@ -216,7 +217,7 @@ fn a_proposal_turned_on_elsewhere_goes_back_to_its_member() {
     let mut s = moving();
     frame(&mut s, &[routine("p")]);
     let draft = s.crew_ui.routines.dialog.as_ref().expect("still open");
-    assert_eq!((draft.member.as_str(), draft.replaces()), ("mia", None));
+    assert_eq!((draft.whose.member(), draft.replaces()), (Some("mia"), None));
     assert!(draft.error.is_some(), "it says why");
     set_message(&mut s, "Sort the inbox.");
     s.submit_routine(Then::Close);
@@ -239,7 +240,7 @@ fn a_proposal_turned_on_while_its_copy_is_saved_is_kept() {
         assert!(calls(&s, "crew_routine_delete").is_empty(), "Mia's routine is on: {then:?}");
         assert!(s.crew_ui.routines.list.get("p").is_some() && s.crew_ui.routines.list.get("new").is_some());
         if let Some(draft) = &s.crew_ui.routines.dialog {
-            assert_eq!((draft.member.as_str(), draft.replaces()), ("leo", None), "the dialog is on the new one");
+            assert_eq!((draft.whose.member(), draft.replaces()), (Some("leo"), None), "the dialog is on the new one");
         }
     }
 }

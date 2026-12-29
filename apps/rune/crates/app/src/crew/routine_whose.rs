@@ -87,11 +87,14 @@ impl<'a> Owner<'a> {
 pub(crate) fn answers<'a>(s: &'a State, routine: &CrewRoutine) -> Option<&'a CrewMemberView> {
     match Owner::of(s, &routine.whose)? {
         Owner::Member(member) => Some(member),
-        Owner::Group(group) => {
-            let id = routine.answers.as_ref().or(group.lead.as_ref())?;
-            s.crew.members.iter().find(|m| m.id == *id && group.members.contains(id))
-        }
+        Owner::Group(group) => who_answers(s, group, routine.answers.as_ref()),
     }
+}
+
+/// [`answers`] in `group`, for a routine that names `picked` or leaves it to the leader.
+pub(crate) fn who_answers<'a>(s: &'a State, group: &CrewGroupView, picked: Option<&String>) -> Option<&'a CrewMemberView> {
+    let id = picked.or(group.lead.as_ref())?;
+    s.crew.members.iter().find(|m| m.id == *id && group.members.contains(id))
 }
 
 /// Why a routine that is on does nothing at some moment.

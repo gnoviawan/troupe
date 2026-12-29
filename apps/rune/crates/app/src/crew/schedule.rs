@@ -1,7 +1,6 @@
 //! The Schedule page (mockup 33): what the crew does every day and what else it does this week, or
 //! every routine by member, under the box that asks for another.
 
-use model::crew::CrewMemberView;
 use model::crew_routine_when::{Repeat, WEEKDAYS, When};
 use model::crew_routines::{CrewRoutine, RUNS_LISTED, RoutineRun, RunStatus, Status, runs_cut};
 use model::crew_schedule::{self as schedule, Day, Slot, Went};
@@ -19,8 +18,9 @@ use super::member_view::{older_title, older_ways};
 use super::page::{self, Page};
 use super::routine_app::Fix;
 use super::routine_ask::{AskNote, ask, first_words};
-use super::routine_parts::{FADE, choices, row_words, runs_failed, time, when_words};
+use super::routine_parts::{FADE, row_words, runs_failed, time, when_words};
 use super::routines::RunsOf;
+use super::routines::who::{self, AskTo};
 use super::routines::whose::{self, Owner};
 use super::schedule_daily::daily_row;
 use crate::State;
@@ -57,8 +57,8 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         Status::Loading => body.push(quiet(t, "crew-schedule-loading", "Loading the routines…", phone)),
         Status::Ready => {
             body.push(if nothing_yet { heading(t, "Your crew can work on a clock.").key("crew-schedule-empty") } else { hero(s, t, phone) });
-            let asked = s.schedule_ask_member();
-            body.extend(asked.map(|m| ask(s, t, m, phone, Some(whom(s, t, m, phone, layer)))));
+            let asked = s.schedule_ask();
+            body.extend(asked.as_ref().map(|to| ask(s, t, to, phone, Some(whom(s, t, to, phone, layer)))));
             if nothing_yet {
                 body.extend(asked.filter(|_| !s.routines_locked()).map(|_| examples(t, phone)));
             } else if s.crew_ui.feeds.all_routines {
@@ -253,27 +253,33 @@ fn examples(t: &'static Tokens, phone: bool) -> El {
     col().key("crew-schedule-examples").w_full().child(title).children(rows)
 }
 
-/// The start of the box's foot: who sets it up, and the way to pick another. While the foot tells
-/// how a sentence went, it is only their name. A phone's foot has no room for the rest of the sentence.
-fn whom(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> El {
+/// The start of the box's foot: who it is for and who sets it up, and the way to pick another. While
+/// the foot tells how a sentence went, it is only a name. A phone's foot has no room for the rest of
+/// the sentence.
+fn whom(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let note = &s.crew_ui.routines.ask_note;
     let small_phone = phone && page::is_small_phone();
+    let (owner, by) = (to.owner(), &to.by.name);
+    let name = owner.name();
     let words = match note {
-        Some(_) => m.name.clone(),
+        Some(_) => name.to_owned(),
+        // Beside two faces there is no room for who sets it up on the smallest one.
+        None if small_phone && to.group.is_some() => name.to_owned(),
+        None if phone && to.group.is_some() => format!("{by}, for {name}"),
         // Beside a longer name the sentence has no room there, and half of one says less than the name.
-        None if small_phone && m.name.chars().count() > 5 => m.name.clone(),
-        None if phone => format!("{} sets it up", m.name),
-        None => first_words(m),
+        None if small_phone && name.chars().count() > 5 => name.to_owned(),
+        None if phone => format!("{by} sets it up"),
+        None => first_words(to),
     };
-    let label = format!("Who gets this: {}", m.name);
+    let label = format!("Who gets this: {name}");
     let out = row()
         .gap(if small_phone { 4.0 } else { 8.0 })
         .items_center()
         .shrink()
         .min_w(0.0)
         .min_h(if phone { 44.0 } else { 28.0 })
-        .child(super::member_view::avatar(s, m, if phone { 20.0 } else { 16.0 }, ui::crew_face::Motion::Still))
+        .child(owner.face(s, if phone { 20.0 } else { 16.0 }, c.muted))
         .child(
             text(words)
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
@@ -283,14 +289,12 @@ fn whom(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &
                 .shrink()
                 .min_w(0.0),
         );
-    if s.crew.members.len() < 2 {
+    let groups = who::groups_to_ask(s);
+    if s.crew.members.len() + groups.len() < 2 {
         return out;
     }
     let key = "crew-schedule-ask-member";
-    let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();
-    let names: Vec<&str> = s.crew.members.iter().map(|m| m.name.as_str()).collect();
-    let picked = ids.iter().position(|id| *id == m.id);
-    choices(s, t, WHOM, key, "Who gets this", &names, picked, layer, move |s, n| s.ask_someone_else(&ids[n]));
+    who::menu(s, t, WHOM, key, "Who gets this", &groups, &to.whose(), phone, layer, State::ask_someone_else);
     let open = s.overlays.is_open(WHOM);
     let out = out
         .key(key)

@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::{CrewMemberView, CrewPage};
+use model::crew_groups::CrewGroupView;
 use model::crew_routines::{self as routines, CrewRoutine, RoutineRun, Routines, Status, Whose};
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -21,8 +22,12 @@ use crate::State;
 use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
+#[path = "routine_group_scenes.rs"]
+pub mod group_scenes;
 #[path = "routines_in_code.rs"]
 pub(crate) mod in_code;
+#[path = "routine_who.rs"]
+pub(crate) mod who;
 #[path = "routine_whose.rs"]
 pub(crate) mod whose;
 
@@ -117,7 +122,8 @@ pub(crate) enum Act {
     /// The delete of a proposal, seen here at `revision`, whose copy another member now has.
     /// `again` after a link took the first answer with it.
     Replace { id: String, revision: i64, again: bool },
-    Ask(String),
+    /// A sentence for the teammate `by`, and whose routine it asks for.
+    Ask { by: String, whose: Whose },
 }
 
 #[derive(Default)]
@@ -128,17 +134,17 @@ pub(crate) struct RoutinesUi {
     /// The watch was asked for on this link.
     watched: bool,
     runs: BTreeMap<RunsOf, Runs>,
-    /// The sentence box's text, and the member it belongs to.
+    /// The sentence box's text, and whose routine it asks for.
     pub ask: TextEdit,
-    pub(super) ask_member: Option<String>,
+    pub(super) ask_whose: Option<Whose>,
     pub ask_note: Option<AskNote>,
     /// The sentence the box waits for an answer to.
     pub(super) asking: Option<Asking>,
     /// Which box that is, and the words in the others.
     pub(super) ask_of: AskOf,
     pub(super) asks: BTreeMap<AskOf, KeptAsk>,
-    /// The sentence each member was last sent and when, until a proposal answers it.
-    pub(super) asked: BTreeMap<String, (String, f64)>,
+    /// The sentence last sent for each and when, until a proposal answers it.
+    pub(super) asked: BTreeMap<Whose, (String, f64)>,
     /// The sentence each proposed routine answers, to quote over it.
     sentences: BTreeMap<String, String>,
     pub dialog: Option<Draft>,
@@ -400,25 +406,37 @@ impl State {
         self.crew_routines_tick();
     }
 
-    /// A member left while their routine was open here or waited: close it and say why. What was
-    /// written waits for the next new routine. `before` is the crew as it was, for the name.
-    pub(crate) fn drop_gone_routines(&mut self, before: &[CrewMemberView]) {
+    /// A member left, or a group was deleted, while a routine of theirs was open here or waited:
+    /// close it and say why. What was written waits for the next new routine. `before` and `groups`
+    /// are the crew as it was, for the name.
+    pub(crate) fn drop_gone_routines(&mut self, before: &[CrewMemberView], groups: &[CrewGroupView]) {
         if !self.crew.loaded {
             return;
         }
-        let gone = |id: &String| !id.is_empty() && !self.crew.members.iter().any(|m| m.id == *id);
+        let gone = |whose: &Whose| match whose {
+            Whose::Member(id) => !id.is_empty() && !self.crew.members.iter().any(|m| m.id == *id),
+            Whose::Group(id) => !self.crew.groups.iter().any(|group| group.id == *id),
+        };
         let ui = &mut self.crew_ui.routines;
-        let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).and_then(|r| r.whose.member().map(str::to_owned)).filter(gone);
-        let dialog = ui.dialog.as_ref().map(|draft| draft.member.clone()).filter(gone);
-        let open = ui.dialog.take_if(|draft| gone(&draft.member)).filter(Draft::filled);
+        let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).map(|r| r.whose.clone()).filter(gone);
+        let dialog = ui.dialog.as_ref().map(|draft| draft.whose.clone()).filter(gone);
+        let open = ui.dialog.take_if(|draft| gone(&draft.whose)).filter(Draft::filled);
         ui.parked.extend(open);
         // The answer to a save that is on its way settles its own form.
-        let waiting = ui.parked.iter_mut().filter(|draft| gone(&draft.member) && draft.saving.is_none());
-        let parked: Vec<String> = waiting.map(Draft::leave_member).collect();
-        let Some(id) = dialog.as_ref().or(panel.as_ref()).or(parked.first()) else { return };
-        let name = before.iter().find(|m| m.id == *id).map_or("This teammate", |m| m.name.as_str());
-        let words = format!("{name} isn't on the crew any more");
-        log::info!("[crew.routines] the member of a routine left; closing it");
+        let waiting = ui.parked.iter_mut().filter(|draft| gone(&draft.whose) && draft.saving.is_none());
+        let parked: Vec<Whose> = waiting.map(Draft::leave_home).collect();
+        let words = match dialog.as_ref().or(panel.as_ref()).or(parked.first()) {
+            None => return,
+            Some(Whose::Member(id)) => {
+                let name = before.iter().find(|m| m.id == *id).map_or("This teammate", |m| m.name.as_str());
+                format!("{name} isn't on the crew any more")
+            }
+            Some(Whose::Group(id)) => {
+                let name = groups.iter().find(|group| group.id == *id).map_or("This group", |group| group.name.as_str());
+                format!("{name} was deleted")
+            }
+        };
+        log::info!("[crew.routines] whose routine was open here is gone; closing it");
         if dialog.is_some() {
             super::routine_dialog::close(self);
         }
@@ -432,16 +450,16 @@ impl State {
     /// A routine whose form waits was deleted: the words are a new one's now.
     fn keep_deleted_routines(&mut self) {
         let ui = &mut self.crew_ui.routines;
-        let mut members = Vec::new();
+        let mut whose = Vec::new();
         for draft in ui.parked.iter_mut().filter(|draft| draft.deleted()) {
             if draft.routine.as_ref().is_some_and(|id| ui.list.get(id).is_none()) {
                 draft.start_over();
-                members.push(draft.member.clone());
+                whose.push(draft.whose.clone());
             }
         }
-        for member in members {
+        for whose in whose {
             log::info!("[crew.routines] a routine whose form waits was deleted; keeping it as a new one");
-            let name = self.crew.members.iter().find(|m| m.id == member).map_or("someone", |m| m.name.as_str());
+            let name = whose::Owner::of(self, &whose).map_or("someone", whose::Owner::name);
             let how = format!("Start a new routine for {name} to go on where you were.");
             let title = "The routine was deleted. What you wrote is kept";
             self.toasts.push(self.now, ToastKind::Info, title, Some(how.as_str()));
@@ -488,7 +506,7 @@ impl State {
         // else, such as a mail the member read, is the member's own idea.
         let mut answer = None;
         for (whose, id) in &proposals {
-            if let Some((sentence, at)) = whose.member().and_then(|member| ui.asked.remove(member))
+            if let Some((sentence, at)) = ui.asked.remove(whose)
                 && now_ms() - at < ANSWER_MS
             {
                 ui.sentences.insert(id.clone(), sentence);
@@ -531,27 +549,35 @@ impl State {
         self.raw_call_with("crew_routines", json!({}), |call| Pending::Crew(Call::Routine(Act::Refresh, call)));
     }
 
-    /// "Use a form": the dialog with nothing in it.
+    /// The dialog with nothing in it, for a teammate.
     pub(crate) fn new_routine(&mut self, member: &str) {
-        if self.unpark_routine(|draft| draft.routine.is_none() && draft.member == member) {
+        self.new_routine_for(Whose::Member(member.to_owned()));
+    }
+
+    /// "Use a form": the dialog with nothing in it.
+    pub(crate) fn new_routine_for(&mut self, whose: Whose) {
+        if self.unpark_routine(|draft| draft.routine.is_none() && draft.whose == whose) {
             return;
         }
         // What was written for somebody who left goes on for whoever is picked next.
-        let nobodys = self.unpark_routine(|draft| draft.routine.is_none() && draft.member.is_empty());
+        let nobodys = self.unpark_routine(|draft| draft.routine.is_none() && draft.is_nobodys());
         match &mut self.crew_ui.routines.dialog {
-            Some(draft) if nobodys => draft.take_member(member),
-            dialog => *dialog = Some(Draft::new(member, now_ms() as i64)),
+            Some(draft) if nobodys => draft.take_home(whose),
+            dialog => *dialog = Some(Draft::new(whose, now_ms() as i64)),
         }
     }
 
     /// The dialog was left for an app's page, or its own went. What it holds waits for the same
-    /// routine, or for the next new one of its member.
+    /// routine, or for the next new one for the same teammate or group.
     pub(super) fn park_routine(&mut self, draft: Option<Draft>) {
         let Some(draft) = draft else { return };
         log::info!("[crew.routines] keeping the routine that was open");
         let how = match &draft.routine {
             Some(_) => "Open the routine again".to_owned(),
-            None => format!("Start a new routine for {}", self.crew_name(&draft.member)),
+            None => {
+                let name = whose::Owner::of(self, &draft.whose).map_or("them", whose::Owner::name);
+                format!("Start a new routine for {name}")
+            }
         };
         let words = format!("{how} to go on where you were.");
         // A save on the wire needs them only if it is refused, and says so then.

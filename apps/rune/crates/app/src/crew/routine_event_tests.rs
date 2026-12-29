@@ -2,7 +2,7 @@
 
 use client::machine::{Config, Effect, Event as Wire, Machine, SocketEvent};
 use client::ws::{Command, Output, WsClient};
-use model::crew_routines::Missed;
+use model::crew_routines::{Missed, Whose};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::DeviceAccess;
@@ -354,7 +354,7 @@ fn closing_the_dialog_ends_its_reads() {
 #[test]
 fn another_member_has_other_apps() {
     let mut s = editing();
-    draft(&mut s).set_member("leo");
+    draft(&mut s).set_whose(Whose::Member("leo".into()));
     s.crew_source_tick();
     assert_eq!(calls(&s, "crew_app_checks")[1].1, json!({"memberId": "leo"}));
 }
@@ -603,9 +603,9 @@ fn a_proposal_approved_elsewhere_goes_back_to_its_members_apps() {
     let mut s = with(&[event(proposal("p"))]);
     s.open_routine("p");
     draft(&mut s).toggle_when();
-    draft(&mut s).set_member("leo");
+    draft(&mut s).set_whose(Whose::Member("leo".into()));
     frame(&mut s, &[event(routine("p"))]);
-    assert_eq!(dialog(&s).member, "mia");
+    assert_eq!(dialog(&s).whose.member(), Some("mia"));
     s.crew_source_tick();
     assert_eq!(calls(&s, "crew_app_checks").last().expect("a read").1, json!({"memberId": "mia"}));
 }

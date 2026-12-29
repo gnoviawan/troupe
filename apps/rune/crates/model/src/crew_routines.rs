@@ -160,6 +160,9 @@ pub struct CrewRoutine {
     /// The member set it up and nobody has approved this revision.
     #[serde(default)]
     pub proposed: bool,
+    /// Who suggested it, by name, while `proposed`.
+    #[serde(default)]
+    pub proposed_by: Option<String>,
     /// The answer in which the member suggested it. None for one a person made, and from an older
     /// host.
     #[serde(default, deserialize_with = "readable")]

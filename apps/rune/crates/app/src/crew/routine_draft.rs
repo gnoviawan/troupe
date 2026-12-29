@@ -4,7 +4,7 @@
 
 use model::crew_room_words::name_list;
 use model::crew_routine_when::{self as when, Repeat, When};
-use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed, clip_bytes, name_from};
+use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed, Whose, clip_bytes, name_from};
 use rune::TextEdit;
 use serde_json::{Value, json};
 
@@ -18,6 +18,8 @@ use crate::chat_strips::{device_timezone, user_timezone};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
     Name,
+    /// Who answers in its group.
+    Who,
     When,
     /// A part of what an app is checked for.
     Source(Part),
@@ -61,7 +63,9 @@ impl Field {
     pub fn of_issue(message: &str) -> Field {
         let message = message.to_lowercase();
         let about = |words: &[&str]| words.iter().any(|word| message.contains(word));
-        if about(&["schedule", "cron", "timezone", "every_ms", "when", "trigger"]) {
+        if about(&["who answers"]) {
+            Field::Who
+        } else if about(&["schedule", "cron", "timezone", "every_ms", "when", "trigger"]) {
             Field::When
         } else if message.starts_with("name ") {
             Field::Name
@@ -78,8 +82,14 @@ pub(super) const UNDER_WHEN: &str = "under “When”";
 /// What the dialog says when the host's routine changed under it.
 pub(super) const CHANGED: &str = "This routine just changed. This is the newest version. Check it, then try again.";
 
-/// What it says when the proposal it was moving to another member was approved meanwhile.
-const STAYS: &str = "This routine was just approved, so it stays with its teammate. Check it, then try again.";
+/// What it says when the proposal it was moving was approved meanwhile. `home` is where it stays.
+fn stays(home: &Whose) -> String {
+    let home = if home.group().is_some() { "group" } else { "teammate" };
+    format!("This routine was just approved, so it stays with its {home}. Check it, then try again.")
+}
+
+/// What it says while nobody would answer in its group.
+pub(super) const NOBODY: &str = "Pick who answers.";
 
 /// What it says when the link took the answer to a save with it: the host may have it.
 pub(super) const MAY_BE_SAVED: &str = "The connection dropped. This routine may be saved already.";
@@ -101,6 +111,7 @@ struct Stored {
     name: String,
     message: String,
     missed: Missed,
+    answers: Option<String>,
 }
 
 impl Stored {
@@ -115,6 +126,7 @@ impl Stored {
             name: routine.name.clone(),
             message: routine.message.clone(),
             missed: routine.missed,
+            answers: routine.answers.clone(),
         }
     }
 }
@@ -140,9 +152,14 @@ fn within(sent: &Value, stored: &Value) -> bool {
 }
 
 pub(crate) struct Draft {
-    pub member: String,
-    /// The member the host has the routine under.
-    home: String,
+    /// The teammate or the group it is for.
+    pub whose: Whose,
+    /// Whose it is on the host.
+    home: Whose,
+    /// The teammate picked to answer in its group. None leaves it to the group's leader.
+    pub answers: Option<String>,
+    /// Who suggests it, as the host names them. Only it knows that for a group's.
+    pub by: Option<String>,
     /// The routine it edits. None until a new one is first saved.
     pub routine: Option<String>,
     pub revision: i64,
@@ -163,6 +180,8 @@ pub(crate) struct Draft {
     pub sentence: Option<String>,
     /// Something new in an app starts it, not a clock. Both sides keep what was typed.
     pub from_app: bool,
+    /// An app started it until a group was picked. It does again for a teammate.
+    app_waits: bool,
     pub event: Event,
     /// The host's words for a schedule the picker cannot say.
     pub when_label: String,
@@ -201,10 +220,13 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    pub fn new(member: &str, now: i64) -> Draft {
+    pub fn new(whose: Whose, now: i64) -> Draft {
         let mut draft = Draft {
-            member: member.to_owned(),
-            home: member.to_owned(),
+            event: Event::new(whose.member().unwrap_or_default()),
+            home: whose.clone(),
+            whose,
+            answers: None,
+            by: None,
             routine: None,
             revision: 0,
             proposed: false,
@@ -216,7 +238,7 @@ impl Draft {
             naming: false,
             sentence: None,
             from_app: false,
-            event: Event::new(member),
+            app_waits: false,
             when_label: String::new(),
             when: When::default(),
             time: TextEdit::default(),
@@ -243,7 +265,7 @@ impl Draft {
     }
 
     pub fn of(routine: &CrewRoutine, sentence: Option<String>, now: i64) -> Draft {
-        let mut draft = Draft::new(routine.whose.member().unwrap_or_default(), now);
+        let mut draft = Draft::new(routine.whose.clone(), now);
         draft.routine = Some(routine.id.clone());
         draft.turns_on = false;
         draft.fresh = false;
@@ -264,6 +286,7 @@ impl Draft {
         self.named = true;
         self.message.replace_text(&stored.message);
         self.missed = stored.missed;
+        self.answers.clone_from(&stored.answers);
         self.show_starts(&stored.starts, routine);
         self.opened = Some(stored);
     }
@@ -273,11 +296,11 @@ impl Draft {
     fn stand(&mut self, routine: &CrewRoutine) {
         self.enabled = routine.enabled;
         self.proposed = routine.proposed;
-        // Only a proposal can go to another member.
-        if !routine.proposed && self.member != self.home {
-            self.member.clone_from(&self.home);
-            self.event.picker.set_member(&self.home);
-            self.error = Some((Field::Form, STAYS.to_owned()));
+        self.by.clone_from(&routine.proposed_by);
+        // Only a proposal can go to somebody else.
+        if !routine.proposed && self.whose != self.home {
+            self.set_whose(self.home.clone());
+            self.error = Some((Field::Form, stays(&self.home)));
         }
         // A one-time routine the host turned off when its moment came stays off when saved:
         // only "Pick a new time" sets out to turn it on again.
@@ -354,44 +377,82 @@ impl Draft {
 
     /// A new routine nobody has put anything in yet.
     fn blank(&self) -> bool {
-        let new = Draft::new(&self.home, self.since);
+        let new = Draft::new(self.home.clone(), self.since);
         self.routine.is_none()
             && self.name.text.is_empty()
             && self.message.text.is_empty()
             && self.missed == new.missed
-            && self.member == new.member
+            && self.whose == new.whose
+            && self.answers == new.answers
             && self.picked() == new.picked()
             && self.event.picker.app.is_none()
             && self.event.between == new.event.between
             && self.event.every_ms == new.event.every_ms
     }
 
-    pub fn set_member(&mut self, member: &str) {
-        self.member = member.to_owned();
-        self.event.picker.set_member(member);
+    /// Somebody else gets it: another teammate or a group.
+    pub fn set_whose(&mut self, whose: Whose) {
+        match &whose {
+            Whose::Member(id) => {
+                self.event.picker.set_member(id);
+                if std::mem::take(&mut self.app_waits) {
+                    self.set_from_app(true);
+                }
+            }
+            // Apps belong to teammates, so what a group does starts at a time. That is asked for.
+            Whose::Group(_) if self.from_app => {
+                self.set_from_app(false);
+                self.app_waits = true;
+                self.when_open = true;
+            }
+            Whose::Group(_) => {}
+        }
+        if self.whose != whose {
+            let stored = self.opened.as_ref().filter(|_| whose == self.home);
+            self.answers = stored.and_then(|stored| stored.answers.clone());
+        }
+        self.whose = whose;
         self.error = None;
         self.tried = false;
     }
 
-    /// Its member is not on the crew any more. What it holds waits as a new routine of nobody.
-    /// Answers who it was for.
-    pub(super) fn leave_member(&mut self) -> String {
+    /// Who answers in its group. None leaves it to the leader.
+    pub fn set_answers(&mut self, answers: Option<String>) {
+        self.answers = answers;
+        self.tried = false;
+        self.error.take_if(|(field, _)| *field == Field::Who);
+    }
+
+    fn nobody() -> Whose {
+        Whose::Member(String::new())
+    }
+
+    /// Its teammate or its group is gone, and what it holds waits for whoever is picked next.
+    pub(super) fn is_nobodys(&self) -> bool {
+        self.whose == Self::nobody()
+    }
+
+    /// Its teammate is not on the crew any more, or its group is gone. What it holds waits as a new
+    /// routine of nobody. Answers whose it was.
+    pub(super) fn leave_home(&mut self) -> Whose {
         self.start_over();
         self.unanswered = false;
-        self.home.clear();
-        std::mem::take(&mut self.member)
+        self.answers = None;
+        self.home = Self::nobody();
+        std::mem::replace(&mut self.whose, Self::nobody())
     }
 
     /// Go on with what waited for nobody.
-    pub(super) fn take_member(&mut self, member: &str) {
-        member.clone_into(&mut self.home);
-        self.set_member(member);
+    pub(super) fn take_home(&mut self, whose: Whose) {
+        self.home = whose.clone();
+        self.set_whose(whose);
     }
 
     /// Say what is wrong where it is.
     pub fn refuse(&mut self, field: Field, why: String) {
         self.when_open |= matches!(field, Field::Source(_));
         self.naming |= field == Field::Name;
+        let why = if field == Field::Who { NOBODY.to_owned() } else { why };
         self.error = Some(match field {
             Field::Source(part) => {
                 self.event.picker.want();
@@ -453,6 +514,10 @@ impl Draft {
         if !keeps(&["in the name"], self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
             self.name.replace_text(&new.name);
         }
+        let typed = self.answers != old.answers;
+        if !keeps(&["under “Who answers”"], typed, new.answers != old.answers && new.answers != self.answers) {
+            self.answers.clone_from(&new.answers);
+        }
         if !keeps(start.as_slice(), started, restarted) {
             self.show_starts(&new.starts, routine);
         }
@@ -490,14 +555,16 @@ impl Draft {
         self.saving.is_some() && self.sent == tag
     }
 
-    /// Whether `routine` is what a new form sent before the link dropped: the same teammate, name,
-    /// words and start. Words changed here since then make it another routine, which waits.
+    /// Whether `routine` is what a new form sent before the link dropped: for the same one, with the
+    /// same name, words and start. Words changed here since then make it another routine, which waits.
     pub(super) fn landed_as(&self, routine: &CrewRoutine) -> bool {
         if !self.unanswered || self.routine.is_some() || self.saving.is_some() {
             return false;
         }
         let Ok(sent) = self.payload(Then::Try, &user_timezone(), i64::MIN) else { return false };
-        sent["memberId"].as_str() == routine.whose.member()
+        let (field, id) = routine.whose.on_wire();
+        sent[field] == id
+            && sent["answers"].as_str() == routine.answers.as_deref()
             && sent["name"] == routine.name
             && sent["message"] == routine.message
             && within(&sent["when"], &routine.when)
@@ -506,9 +573,8 @@ impl Draft {
     /// The routine this dialog saved to try it out: what it holds is now what the host has.
     pub fn saved(&mut self, routine: &CrewRoutine) {
         self.routine = Some(routine.id.clone());
-        let member = routine.whose.member().unwrap_or_default();
-        self.home = member.to_owned();
-        self.member = member.to_owned();
+        self.home = routine.whose.clone();
+        self.whose = routine.whose.clone();
         self.saving = None;
         self.unanswered = false;
         self.naming = false;
@@ -594,21 +660,21 @@ impl Draft {
         self.routine.is_some() && !self.proposed && !self.enabled
     }
 
-    /// Whether another member can be picked: nobody has turned the routine on yet.
+    /// Whether somebody else can be picked: nobody has turned the routine on yet.
     pub fn can_move(&self) -> bool {
         self.routine.is_none() || self.proposed
     }
 
-    /// Whose proposal it is, while nobody has turned it on. Picking another member here does not
+    /// Whose proposal it is, while nobody has turned it on. Picking somebody else here does not
     /// change that until it is saved.
-    pub fn proposal_of(&self) -> Option<&str> {
-        (self.routine.is_some() && self.proposed).then_some(self.home.as_str())
+    pub fn proposal_of(&self) -> Option<&Whose> {
+        (self.routine.is_some() && self.proposed).then_some(&self.home)
     }
 
-    /// The proposal that a save for another member takes the place of. The host never moves a
-    /// routine between members, so that save makes a new one.
+    /// The proposal that a save for somebody else takes the place of. The host never moves a
+    /// routine, so that save makes a new one.
     pub fn replaces(&self) -> Option<&String> {
-        self.routine.as_ref().filter(|_| self.member != self.home)
+        self.routine.as_ref().filter(|_| self.whose != self.home)
     }
 
     /// Nothing differs from what the host has.
@@ -618,6 +684,7 @@ impl Draft {
             && self.name.text == stored.name
             && self.message.text == stored.message
             && self.missed == stored.missed
+            && self.answers == stored.answers
             && self.starts().is_ok_and(|starts| starts == stored.starts)
     }
 
@@ -702,12 +769,16 @@ impl Draft {
             Starts::App(when) => when,
         };
         let mut out = json!({
-            "memberId": self.member,
             "name": name,
             "message": message,
             "when": when,
             "missed": self.missed.wire(),
         });
+        let (field, id) = self.whose.on_wire();
+        out[field] = json!(id);
+        if let Some(answers) = &self.answers {
+            out["answers"] = json!(answers);
+        }
         if let Some(enabled) = enabled {
             out["enabled"] = json!(enabled);
         }

@@ -18,6 +18,7 @@ use crate::crew::routine_app::{Fix, count_today, failing_fix, failing_words, tol
 use crate::crew::routine_ask::ask;
 use crate::crew::routine_parts::{FADE, paused_note, routine_line, row_words, runs_failed, short_line, time};
 use crate::crew::routines::RunsOf;
+use crate::crew::routines::who::AskTo;
 use crate::crew::routines::whose::Owner;
 
 /// Where the words of a routine's row start: past its icon.
@@ -47,7 +48,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
         Status::Ready => {
             body.extend(paused_note(s, t, m, phone));
             body.push(rows(s, t, m, phone, true));
-            body.push(ask(s, t, m, phone, None));
+            body.push(ask(s, t, &AskTo::member(m), phone, None));
             row_menu(s, t, phone, layer);
         }
     }
