@@ -139,6 +139,16 @@ pub fn job_saved_scene(s: &mut State) {
     super::about_saved::saved_for_scene(s, "mia", true);
 }
 
+/// `--scene crew-about-job-shared`: a job in a folder that was shared, beside Mia's own.
+pub fn job_shared_scene(s: &mut State) {
+    mia(s, AboutTab::Job);
+    let shop = json!({"id": "shop", "name": "Kopi Arunika website", "color": "blue", "isArchived": false, "path": "/data/kopi-arunika"});
+    s.session.projects.store.projects = vec![serde_json::from_value(shop).expect("scene project")];
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.rest.insert("worksIn".into(), json!(["__unassigned__", "shop"]));
+    }
+}
+
 fn remembers(s: &mut State, notes: &[(&str, f64)]) {
     let now = crate::ids::now_ms();
     let notes = notes.iter().enumerate().map(|(n, (text, ago))| MemoryNote {

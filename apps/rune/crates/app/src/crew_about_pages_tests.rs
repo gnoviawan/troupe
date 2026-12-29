@@ -15,9 +15,10 @@ type Scene = fn(&mut State);
 const DESKTOP: (f32, f32) = (1440.0, 1600.0);
 const PHONE: (f32, f32) = (390.0, 1600.0);
 
-const PAGES: [(Scene, &str); 16] = [
+const PAGES: [(Scene, &str); 17] = [
     (crew::about_scene, "job"),
     (crew::about_job_full_scene, "a full job"),
+    (crew::about_job_shared_scene, "a shared folder"),
     (crew::about_brain_scene, "brain"),
     (crew::about_brain_none_scene, "no AI"),
     (crew::about_brain_other_ai_scene, "another AI"),
@@ -100,6 +101,16 @@ fn a_switch_is_small_for_a_pointer_and_a_fingers_on_a_phone() {
                 assert_eq!((e.rect[2], e.rect[3]), track, "{name} at {size:?}: {:?}", e.label);
             }
         }
+    }
+}
+
+#[test]
+fn the_job_speaks_of_shared_folders_only_when_there_is_one() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::about_job_saved_scene, size);
+        assert!(says(&rt, "Mia's own folder.") && !present(&rt, "crew-about-work-shop"), "{size:?}");
+        let rt = show(crew::about_job_shared_scene, size);
+        assert!(says(&rt, "Mia's own folder, plus folders you share.") && present(&rt, "crew-about-work-shop"), "{size:?}");
     }
 }
 

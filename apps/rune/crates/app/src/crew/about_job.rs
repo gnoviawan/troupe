@@ -25,6 +25,8 @@ const NOTIFY: &str = "crew-about-notify-menu";
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let name = &m.name;
+    let own = format!("{name}'s own folder");
+    let folders = if shared(m).is_empty() { format!("{own}.") } else { format!("{own}, plus folders you share.") };
     vec![
         part(
             t,
@@ -41,7 +43,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             "crew-about-where",
             &format!("Where {name} works"),
             "",
-            &format!("{name}'s own folder, plus folders you share."),
+            &folders,
             vec![works_card(s, t, m, phone)],
         ),
         part(
@@ -214,6 +216,13 @@ fn place(t: &'static Tokens, p: Place, phone: bool) -> El {
         .children(p.open)
 }
 
+/// The projects whose folders were shared with the member.
+fn shared(m: &CrewMemberView) -> Vec<String> {
+    let mut ids = crew::member_string_list(m, "worksIn");
+    ids.retain(|id| id != "__unassigned__");
+    ids
+}
+
 fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let native = folder_actions_offered(s);
     let open = |key: String, path: String| {
@@ -239,10 +248,7 @@ fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) ->
         },
         phone,
     )];
-    for project_id in crew::member_string_list(m, "worksIn") {
-        if project_id == "__unassigned__" {
-            continue;
-        }
+    for project_id in shared(m) {
         let project = s.session.projects.store.projects.iter().find(|p| p.id == project_id);
         let path = project.and_then(|p| p.path.as_deref()).map(model::workspace::canonical_path);
         let detail = match (&path, project) {

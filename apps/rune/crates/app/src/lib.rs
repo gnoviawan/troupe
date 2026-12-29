@@ -1703,6 +1703,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
             ("crew-about-job-full", crew::about_job_full_scene),
             ("crew-about-job-saved", crew::about_job_saved_scene),
+            ("crew-about-job-shared", crew::about_job_shared_scene),
             ("crew-about-memory", crew::about_memory_scene),
             ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
             ("crew-about-memory-empty", crew::about_memory_empty_scene),

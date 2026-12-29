@@ -51,6 +51,7 @@ crew-about-brain-other-ai
 crew-about-brain-signed-out
 crew-about-job-full
 crew-about-job-saved
+crew-about-job-shared
 crew-about-memory
 crew-about-memory-alike
 crew-about-memory-detailed
