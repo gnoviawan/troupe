@@ -281,7 +281,8 @@ fn the_words_of_a_skill_that_a_person_took_out_go_after_a_day() {
         };
         ana.store.delete_skill(&asked).unwrap();
     };
-    for is_undo in [true, false] {
+    // What was taken back is not learned again without a question.
+    for is_undo in [false, true] {
         let answering = ana.answers(OWN);
         ana.learns(OWN, &wish(NAME)).unwrap();
         ana.opens(OWN, Some(NAME)).unwrap();

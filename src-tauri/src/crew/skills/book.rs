@@ -9,6 +9,7 @@ use troupe_protocol::ws::{
 };
 
 use super::change::{lines, new_lines, Change};
+use super::like::TakenBack;
 use super::{file, SkillError};
 use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
@@ -30,8 +31,9 @@ const MAX_CHANGES: usize = 100;
 /// The newest changes keep their words, so only they can be taken back.
 const MAX_CHANGES_WITH_WORDS: usize = 20;
 const MAX_LAST_USES: usize = 50;
-/// How long a closed offer is told, and how long a member that got two noes in
-/// a row asks before it saves.
+/// How long a closed offer is told, how long the member asks before it makes
+/// again what a person took back, and before it saves anything after two noes
+/// in a row.
 pub(super) const A_WHILE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// The record of one member, `crew-skills/<member-id>.json`.
@@ -53,6 +55,9 @@ pub struct Book {
     pub skills: Vec<Skill>,
     pub offers: Vec<CrewSkillOffer>,
     pub changes: Vec<Change>,
+    /// The new skills that a person took back.
+    #[serde(default)]
+    pub(super) taken_back: Vec<TakenBack>,
     /// The newest last.
     pub last_uses: Vec<CrewSkillUse>,
 }
@@ -194,6 +199,7 @@ impl Book {
             skills: Vec::new(),
             offers: Vec::new(),
             changes: Vec::new(),
+            taken_back: Vec::new(),
             last_uses: Vec::new(),
         }
     }
@@ -403,6 +409,7 @@ impl Book {
         let is_told = |at: u64| at.saturating_add(A_WHILE_MS) > now;
         self.offers
             .retain(|offer| offer.closed_at.is_none_or(is_told));
+        self.taken_back.retain(|taken| is_told(taken.at));
         keep_newest(&mut self.offers, MAX_OFFERS);
         keep_newest(&mut self.changes, MAX_CHANGES);
         keep_newest(&mut self.last_uses, MAX_LAST_USES);

@@ -333,18 +333,13 @@ fn was_taken_back(
     text: &CrewSkillText,
     moment: &Moment<'_>,
 ) -> bool {
-    book.changes.iter().any(|change| {
-        let is_recent = |at| is_within(at, A_WHILE_MS, moment);
-        let after = change.words.as_ref().and_then(|words| words.after.as_ref());
-        let is_it = match old {
-            Some(skill) => change.skill_id == skill.id,
-            None => {
-                change.kind == CrewSkillChangeKind::Learned
-                    && after.is_some_and(|after| is_like(after, text))
-            }
-        };
-        change.undone && is_it && change.undone_at.is_some_and(is_recent)
-    })
+    let is_recent = |at| is_within(at, A_WHILE_MS, moment);
+    let Some(skill) = old else {
+        let mut taken = book.taken_back.iter();
+        return taken.any(|taken| is_recent(taken.at) && taken.is_like(text));
+    };
+    let mut changes = book.changes.iter();
+    changes.any(|change| change.skill_id == skill.id && change.undone_at.is_some_and(is_recent))
 }
 
 /// Whether the member may suggest what the user said nothing of.

@@ -478,6 +478,20 @@ fn what_the_user_took_back_asks_for_thirty_days() {
 }
 
 #[test]
+fn a_new_skill_the_user_took_back_is_known_when_its_words_are_gone() {
+    let mut case = case();
+    case.learned("Stock", "Friday comes", "old", 1);
+    let at = NOW - 5 * DAY_MS;
+    case.takes_back(at);
+    case.book.drop_past(at + DAY_MS);
+    let saved = serde_json::to_string(&case.book).unwrap();
+    assert!(!saved.contains("Stock") && !saved.contains("Friday"));
+    assert_eq!(case.asks(), CrewSkillWhy::AfterUndo);
+    case.book.prune(at + A_WHILE_MS);
+    case.saves();
+}
+
+#[test]
 fn after_two_noes_everything_asks_and_nothing_is_suggested() {
     let mut case = case();
     case.book.asks_until = Some(NOW + 1);
