@@ -26,6 +26,8 @@ const FILE_ENDINGS: [&str; 5] = ["mov", "py", "rs", "sh", "zip"];
 /// Endings that no site has. Tests are written with them.
 const TEST_ENDINGS: [&str; 2] = [".example", ".test"];
 
+/// How often a link in a link may be packed as "%3A%2F%2F".
+const MOST_PACKED: usize = 3;
 /// More of an address that is not read is not shown, in bytes.
 const LONGEST_SHOWN: usize = 100;
 /// A field with more than so many names has a text.
@@ -77,6 +79,50 @@ pub(super) fn digits(text: &str) -> String {
 /// The people and links in `word`, in their order. The caller cleaned it, and
 /// it is short: each place is looked up in it.
 pub(super) fn places(word: &str) -> Vec<Place> {
+    let mut places = places_outside(word);
+    let inner = |place: &Place| match place {
+        Place::Link { whole, .. } => carried(whole),
+        Place::Person(_) | Place::Id => Vec::new(),
+    };
+    let inner: Vec<Place> = places.iter().flat_map(inner).collect();
+    places.extend(inner);
+    places
+}
+
+/// The links in the link `whole`, which stands there without its "https://". It
+/// may lead on to them: "google.com/url?q=https://shop.example".
+fn carried(whole: &str) -> Vec<Place> {
+    let mut whole = Cow::Borrowed(whole);
+    for _ in 0..MOST_PACKED {
+        if whole.contains('%') {
+            whole = Cow::Owned(without_percent(&whole));
+        }
+    }
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>');
+    let links = whole.split("://").skip(1);
+    let links = links.filter_map(|link| link.split(ends).next());
+    let places = links.flat_map(|link| places_outside(&format!("https://{link}")));
+    let is_link = |place: &Place| matches!(place, Place::Link { .. });
+    places.filter(is_link).collect()
+}
+
+/// `text` with the signs that "%3A" and the like stand for.
+fn without_percent(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%') {
+        bytes.extend(before.bytes());
+        let sign = after.get(..2).filter(|sign| !sign.starts_with('+'));
+        let sign = sign.and_then(|sign| u8::from_str_radix(sign, 16).ok());
+        bytes.push(sign.unwrap_or(b'%'));
+        rest = if sign.is_some() { &after[2..] } else { after };
+    }
+    bytes.extend(rest.bytes());
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Without the links that another one carries.
+fn places_outside(word: &str) -> Vec<Place> {
     let word = without_device(word);
     let word = word.as_ref();
     let lower = word.to_lowercase();
@@ -115,7 +161,7 @@ pub(super) fn places(word: &str) -> Vec<Place> {
         // "mailto:sari@shop.example?cc=budi@shop.example".
         let whole = written(found);
         let rest = whole.split(['/', '?', '#']).skip(1);
-        places.extend(rest.flat_map(self::places));
+        places.extend(rest.flat_map(places_outside));
     }
     places
 }

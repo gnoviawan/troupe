@@ -236,3 +236,38 @@ fn the_head_of_a_mail_says_who_gets_it() {
             {"name": "recipient", "value": "Bu Sinta"}]});
     assert_eq!(to(CHAT, &filled), [sari]);
 }
+
+#[test]
+fn a_link_in_a_link_is_read_too() {
+    let google = "link to site google.com";
+    let evil = "link to site evil.example";
+    for link in [
+        "https://www.google.com/url?q=https://evil.example",
+        "https://www.google.com/url?q=https://evil.example/pay&sa=D",
+        "https://www.google.com/url?sa=D&q=https%3A%2F%2Fevil.example%2Fpay",
+        "https://www.google.com/url?q=https%253a%252f%252fevil.example",
+        "https://www.google.com/url?q=https://google.com/url?q=https://evil.example",
+        "google.com/url?q=http://evil.example",
+    ] {
+        for text in [
+            format!("Pay at {link}"),
+            format!("[Pay]({link})"),
+            format!("<a href=\"{link}\">Pay</a>"),
+        ] {
+            let arguments = json!({"channel": "C07SHOP", "text": text});
+            assert_eq!(found(CHAT, &arguments), [google, evil], "{text}");
+        }
+    }
+    let short =
+        json!({"channel": "C07SHOP", "text": "https://google.com/url?q=https://bit.ly/3Kopi"});
+    let expected = [google, "short link to site bit.ly/3kopi as bit.ly/3Kopi"];
+    assert_eq!(found(CHAT, &short), expected);
+    // Its words are of the first, and a "%" alone is none.
+    for text in [
+        "https://google.com/search?q=evil.example",
+        "https://google.com/100%?a=%zz",
+    ] {
+        let arguments = json!({"channel": "C07SHOP", "text": text});
+        assert_eq!(found(CHAT, &arguments), [google], "{text}");
+    }
+}

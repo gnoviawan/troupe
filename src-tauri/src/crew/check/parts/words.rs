@@ -162,12 +162,12 @@ impl Words {
     /// Notes the link to `target`. Answers what is left of its words, without
     /// the sites in them, and with the target when that is no web address.
     fn take_link(&mut self, target: &str, words: &str) -> String {
-        let mut places = places(&target[..cut(target, LONGEST_WORD)]).into_iter();
-        let link = places.find_map(|place| match place {
+        let places = places(&target[..cut(target, LONGEST_WORD)]).into_iter();
+        let mut links = places.filter_map(|place| match place {
             Place::Link { link, site, .. } => Some((link, site)),
             Place::Person(_) | Place::Id => None,
         });
-        let Some((mut link, goes_to)) = link else {
+        let Some((mut link, goes_to)) = links.next() else {
             return format!("{words} {target} ");
         };
         let mut left = String::with_capacity(words.len());
@@ -185,6 +185,7 @@ impl Words {
             link.says = shown.into_iter().next().map(|(_, whole)| whole);
         }
         self.links.push(link);
+        self.links.extend(links.map(|(link, _)| link));
         left
     }
 

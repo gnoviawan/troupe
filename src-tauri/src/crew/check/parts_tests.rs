@@ -762,6 +762,8 @@ fn no_text_takes_long() {
         "](x)",
         "a.bb|",
         "https://",
+        "https://a.example/",
+        "a.example/%25",
         "x@y.example|",
         "bca12345678",
         "8877 ",
