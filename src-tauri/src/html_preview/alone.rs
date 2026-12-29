@@ -5,8 +5,13 @@
 //! address, no other page, and nothing of the app or its origin. It is named by
 //! the id and the mark of its row (`crate::crew::made`), never by a path.
 //!
+//! No policy stops a call (WebRTC). A header does in some browsers, and only
+//! there the page may run its scripts ([`holds_calls`]). Everywhere else it is
+//! shown without them and without what reaches out by itself ([`tamed`]), and the
+//! frame says so when it needs some.
+//!
 //! The tab shows a frame of ours without a script, and the page is in an `iframe`
-//! of that. The policy of the page itself ([`PAGE_CSP`]) stops all it could load.
+//! of that. The policy of the page itself ([`page_csp`]) stops all it could load.
 //! It cannot stop a page that leads its own tab elsewhere, with what is in it as
 //! the address. The policy of the frame around it does, since it names the only
 //! address that may stand in the frame. It also keeps the page from the opener
@@ -26,6 +31,7 @@ use axum::extract::Path;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use parking_lot::Mutex;
+use regex::bytes::Regex;
 
 use crate::canvas::static_server::generate_token;
 use crate::crew::made::{hand_out, Handed, Wanted};
@@ -41,20 +47,73 @@ const MAX_PAGES: usize = 32;
 pub(crate) const MAX_PAGE_BYTES: u64 = 10 * 1024 * 1024;
 const COOKIE: &str = "troupe-page";
 
-/// What the page may do: run what is written in it and draw what it carries.
-/// Without `allow-same-origin` it has an origin of its own, with no storage and no
-/// service worker. Forms, pop-ups, dialogs, downloads and other tabs are closed
-/// by what `sandbox` does not allow.
-pub(crate) const PAGE_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
-    script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; \
-    img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; \
-    worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; \
-    form-action 'none'; frame-ancestors 'self'; webrtc 'block'";
+/// What the page may do: run what is written in it, when `runs`, and draw what it
+/// carries. Without `allow-same-origin` it has an origin of its own, with no
+/// storage and no service worker. Forms, pop-ups, dialogs, downloads and other
+/// tabs are closed by what `sandbox` does not allow.
+fn page_csp(runs: bool) -> String {
+    let (sandbox, scripts) = if runs {
+        ("sandbox allow-scripts", "'unsafe-inline' 'unsafe-eval'")
+    } else {
+        ("sandbox", "'none'")
+    };
+    format!(
+        "{sandbox}; default-src 'none'; script-src {scripts}; \
+         style-src 'unsafe-inline'; img-src data: blob:; font-src data:; \
+         media-src data: blob:; connect-src 'none'; worker-src 'none'; \
+         frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; \
+         frame-ancestors 'self'; webrtc 'block'"
+    )
+}
 
-/// A policy has no word for calls (WebRTC) that browsers know: Chrome lets them
-/// out with [`PAGE_CSP`] alone. This stops them there, from Chrome 152 on.
-/// Firefox does not know it and still lets them out.
+/// `Connection-Allowlist`: the page reaches no address, also not with a call.
 const PAGE_REACHES: &str = "()";
+/// The first Chrome that knows [`PAGE_REACHES`].
+const HOLDS_CALLS_SINCE: u32 = 152;
+
+/// Whether the browser that asks holds back calls. Only Chrome and those built on
+/// it do, and they say "Chrome/152" as a word of its own. On an iPhone Chrome is
+/// another browser, "CriOS".
+fn holds_calls(headers: &HeaderMap) -> bool {
+    let agent = headers.get(header::USER_AGENT);
+    let agent = agent.and_then(|agent| agent.to_str().ok());
+    let mut words = agent.unwrap_or_default().split(' ');
+    let version = words.find_map(|word| word.strip_prefix("Chrome/"));
+    let major = version.and_then(|version| version.split('.').next()?.parse::<u32>().ok());
+    major.is_some_and(|major| major >= HOLDS_CALLS_SINCE)
+}
+
+/// The page without what tells a name to a stranger with no script, which no
+/// policy covers. A `<link>` can look up or call an address, and a `<meta>` can
+/// let every link of the page do so: both become comments, up to their `>`. The
+/// page in a `srcdoc` could write them in other letters, so it is not read.
+/// `page` has to be served as UTF-8, or these bytes may be other letters.
+fn tamed(mut page: Vec<u8>) -> Vec<u8> {
+    let words: [(&[u8], usize, u8); 3] = [
+        (b"<link", 1, b'!'),
+        (b"<meta", 1, b'!'),
+        (b"srcdoc", 4, b'0'),
+    ];
+    for (word, at, with) in words {
+        for start in 0..page.len() {
+            let here = page.get_mut(start..start + word.len());
+            if let Some(here) = here.filter(|here| here.eq_ignore_ascii_case(word)) {
+                here[at] = with;
+            }
+        }
+    }
+    page
+}
+
+/// Whether the page has something in it that only runs as a script.
+fn needs_scripts(page: &[u8]) -> bool {
+    static NEEDS: OnceLock<Regex> = OnceLock::new();
+    let needs = NEEDS.get_or_init(|| {
+        let what = r#"(?i-u)<script|javascript:|<[a-z][^>]*[\s"'/]on[a-z]{3,}\s*="#;
+        Regex::new(what).expect("the pattern is a constant")
+    });
+    needs.is_match(page)
+}
 
 const SAID_CSP: &str =
     "sandbox; default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
@@ -62,6 +121,12 @@ const SAID_CSP: &str =
 const OVER: &str = "This link is no longer good. Open the page again in Troupe.";
 const ELSEWHERE: &str =
     "This link was opened in another browser. Open the page in Troupe on this device.";
+const OTHER_LETTERS: &str =
+    "This browser can't show this page safely, because of the way its letters \
+     are written. Choose \"Save a copy\" in Troupe instead.";
+const NOT_ALL_WORKS: &str =
+    "Parts of this page may not work here. This browser can't keep a page off \
+     the internet, Chrome and Edge can.";
 
 /// Which page, and the address of this host as the client that asks knows it.
 pub(crate) struct Asked {
@@ -228,7 +293,15 @@ pub(crate) async fn serve_frame(
         return said(StatusCode::METHOD_NOT_ALLOWED, OVER);
     }
     match pages().enter(&token, cookie(&headers), Instant::now()) {
-        Ok((page, claim)) => frame(&page, &token, &claim),
+        Ok((page, claim)) => {
+            let runs = holds_calls(&headers);
+            // Why the page cannot be read is said in the frame.
+            let misses = !runs
+                && read(&page, MAX_PAGE_BYTES)
+                    .await
+                    .is_ok_and(|(_, bytes)| needs_scripts(&bytes));
+            frame(&page, &token, &claim, runs, misses)
+        }
         Err(shut) => {
             log::info!("[html-preview] a page alone is not shown: {shut:?}");
             match shut {
@@ -261,12 +334,17 @@ pub(crate) async fn serve_page(
         Ok((_, bytes)) => {
             // Only the page itself can say which other letters it is in.
             let is_utf8 = std::str::from_utf8(&bytes).is_ok();
+            let runs = holds_calls(&headers);
+            if !runs && !is_utf8 {
+                return said(StatusCode::UNSUPPORTED_MEDIA_TYPE, OTHER_LETTERS);
+            }
+            let bytes = if runs { bytes } else { tamed(bytes) };
             let html = if is_utf8 { UTF8 } else { "text/html" };
             let reaches = HeaderName::from_static("connection-allowlist");
             let mut page = (typed(html), bytes).into_response();
             let headers = page.headers_mut();
             headers.insert(reaches, HeaderValue::from_static(PAGE_REACHES));
-            guarded(page, PAGE_CSP)
+            guarded(page, &page_csp(runs))
         }
         Err(error) => {
             log::info!(
@@ -317,14 +395,26 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         .map(|(_, claim)| claim)
 }
 
-fn frame(page: &Page, token: &str, claim: &str) -> Response {
+/// The frame of ours. The page in it runs its scripts when it `runs`, and one line
+/// over it says when it `misses` them.
+fn frame(page: &Page, token: &str, claim: &str, runs: bool, misses: bool) -> Response {
     let name = escaped(&page.name);
+    let may = if runs { "allow-scripts" } else { "" };
+    let line = if misses {
+        format!("<p role=\"note\">{NOT_ALL_WORKS}</p>")
+    } else {
+        String::new()
+    };
     let body = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{name}</title><style>html,body{{margin:0;height:100%}}\
-         iframe{{display:block;width:100%;height:100%;border:0}}</style></head>\
-         <body><iframe sandbox=\"allow-scripts\" src=\"{claim}\" title=\"{name}\"></iframe>\
+         body{{display:flex;flex-direction:column}}\
+         p{{margin:0;padding:8px 16px;font:13px/18px system-ui,sans-serif;\
+         color:#595959;background:#f5f5f5}}\
+         @media (prefers-color-scheme:dark){{p{{color:#a3a3a3;background:#171717}}}}\
+         iframe{{display:block;flex:1;min-height:0;width:100%;border:0}}</style></head>\
+         <body>{line}<iframe sandbox=\"{may}\" src=\"{claim}\" title=\"{name}\"></iframe>\
          </body></html>"
     );
     let place = format!("{}{PLACE}/{token}/{claim}", page.origin);
