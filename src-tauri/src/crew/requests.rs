@@ -465,6 +465,12 @@ impl RequestStore {
         self.read_waiting(id, |request| request.found.needs_screen()).unwrap_or(false)
     }
 
+    /// Whether `option` is a yes to the request `id` that does not count from
+    /// somebody who has not seen its card.
+    pub fn is_blind_yes(&self, id: &str, option: &str) -> bool {
+        self.read_waiting(id, |request| request.found.needs_screen() && request.is_yes(Some(option))).unwrap_or(false)
+    }
+
     /// The chat of the waiting request `id`, and what `option` as its answer
     /// makes known. `None` when that is no yes.
     pub(super) fn taught_by(&self, id: &str, option: Option<&str>) -> Option<(String, Arc<Taught>)> {
