@@ -26,8 +26,6 @@ impl OnPhone {
         room.host.crew.upsert_member(named, None).unwrap();
         let telegram = StandIn::start().await;
         let dina = TestHost::with_dina(&telegram).await;
-        // The greeting.
-        dina.says();
         Self {
             room,
             dina,

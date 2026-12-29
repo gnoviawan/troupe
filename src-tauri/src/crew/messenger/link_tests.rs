@@ -59,15 +59,11 @@ async fn whoever_says_the_code_first_is_the_one_who_may_write() {
     assert_eq!(texts(&host), ["Mia, what came in today?"]);
 
     // Nobody but her is written to.
-    let out = host.store().next_out().unwrap().unwrap();
-    let store::Parcel::Message(out) = out.parcel else {
-        panic!("a greeting is a message");
-    };
-    let Words::Exact(greeting) = out.words else {
-        panic!("a name may look like Markdown");
-    };
-    assert!(greeting.starts_with("Hi Dina, this is your crew: Mia and Leo."));
-    assert_eq!(telegram.calls_of("sendMessage"), Vec::<Value>::new());
+    let greeting = host.hears().await;
+    assert_eq!(greeting.len(), 1);
+    assert!(greeting[0].starts_with("Hi Dina, this is your crew: Mia and Leo."));
+    let to = |sent: Value| sent["chat_id"] == DINA;
+    assert!(telegram.calls_of("sendMessage").into_iter().all(to));
 }
 
 #[tokio::test]
@@ -196,8 +192,9 @@ async fn a_disconnect_leaves_nothing_and_says_so_there() {
     assert_eq!(host.store().link().unwrap(), None);
     assert!(texts(&host).is_empty());
     assert_eq!(host.store().next_out().unwrap(), None);
-    until(|| telegram.calls_of("sendMessage").len() == 1).await;
-    let farewell = &telegram.calls_of("sendMessage")[0];
+    // The first one was the greeting.
+    until(|| telegram.calls_of("sendMessage").len() == 2).await;
+    let farewell = &telegram.calls_of("sendMessage")[1];
     assert_eq!(farewell["chat_id"], DINA);
 
     // Nobody reads any more.

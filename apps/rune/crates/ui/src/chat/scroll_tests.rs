@@ -277,10 +277,13 @@ fn text_span(rt: &Runtime<S>, starts: &str) -> Option<(f32, f32)> {
 #[test]
 fn the_start_of_the_chat_is_said_over_its_first_message_only() {
     const START: &str = "Start of this chat";
-    let mut rt = opened_from_tail(|n| if n % 2 == 0 { "user" } else { "agent" }, |n| format!("Message {n}, a line of prose long enough to read."));
+    let words = |n: usize| format!("Message {n}, a line of prose long enough to read.");
+    let mut rt = opened_from_tail(|n| if n % 2 == 0 { "user" } else { "agent" }, words);
     scroll_to_top(&mut rt);
-    rt.update_if(|s, _| {
-        let page = json!({ "metadata": { "id": "c1", "lastSeq": 149 }, "messages": [], "exhausted": true });
+    rt.update_if(move |s, _| {
+        // The host's page ends at the message it was asked for.
+        let first = message_row("m0", "user", &words(0), 100);
+        let page = json!({ "metadata": { "id": "c1", "lastSeq": 100 }, "messages": [first], "exhausted": true });
         let read = acp::Effect::ReadSessionPayload { session_id: "c1".into(), read: acp::window::PayloadRead::Older { count: 50 } };
         acp::step(&mut s.acp, acp::Event::SessionPayloadRead(read, Ok(Some(page))), &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         true

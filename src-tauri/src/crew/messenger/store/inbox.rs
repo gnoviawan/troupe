@@ -11,7 +11,7 @@
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use super::super::{Came, Mark, MessageRef, What};
-use super::outbox::{add_out, Say};
+use super::outbox::{add_all, Say};
 use super::{from_json, json, read_link, MessengerStore, Result, WAITS_FOR_MS};
 
 /// So many messages wait at once.
@@ -206,25 +206,27 @@ impl MessengerStore {
     }
 
     /// The turn ended, or could not start and never will, and the person is told
-    /// `say` of it. `true` only the first time, and only then it is said.
-    pub fn turn_over(&self, turn_id: &str, say: Option<&Say>, now: i64) -> Result<bool> {
-        self.in_one_step(|tx| {
+    /// `says` of it. `true` only the first time, and only then it is said.
+    pub fn turn_over(&self, turn_id: &str, says: &[Say], now: i64) -> Result<bool> {
+        let is_first = self.in_one_step(|tx| {
             let changed = tx.execute(
                 "UPDATE inbox SET state = 'done', what = NULL
                  WHERE turn_id = ?1 AND state IN ('begun', 'taken')",
                 [turn_id],
             )?;
-            if let Some(say) = say.filter(|_| changed > 0) {
-                add_out(tx, say, now)?;
+            if changed > 0 {
+                add_all(tx, says, now)?;
             }
             Ok(changed > 0)
-        })
+        })?;
+        self.goes_out.notify_one();
+        Ok(is_first)
     }
 
     /// [`Self::finish`] for all of `marks`, and the person is told `say` when one
     /// of them was not over yet.
     pub fn finish_with(&self, marks: &[Mark], say: Option<&Say>, now: i64) -> Result<bool> {
-        self.in_one_step(|tx| {
+        let is_first = self.in_one_step(|tx| {
             let mut changed = 0;
             for mark in marks {
                 changed += tx.execute(
@@ -234,10 +236,12 @@ impl MessengerStore {
                 )?;
             }
             if let Some(say) = say.filter(|_| changed > 0) {
-                add_out(tx, say, now)?;
+                add_all(tx, std::slice::from_ref(say), now)?;
             }
             Ok(changed > 0)
-        })
+        })?;
+        self.goes_out.notify_one();
+        Ok(is_first)
     }
 
     /// Whom the person's own `message` was for, and whether it was in a turn
@@ -252,6 +256,38 @@ impl MessengerStore {
             |row| Ok((row.get(0)?, row.get(1)?)),
         );
         Ok(to.optional()?)
+    }
+
+    /// For whom the turn `turn_id` was, and the last message of the person in it,
+    /// which its answer goes under. `None` when the connection was ended since.
+    pub fn asked_in(&self, turn_id: &str) -> Result<Option<(String, Option<MessageRef>)>> {
+        let db = self.db.lock();
+        let asked = db.query_row(
+            "SELECT goes_to, message FROM inbox WHERE turn_id = ?1 AND goes_to IS NOT NULL
+             ORDER BY message IS NULL, seq DESC LIMIT 1",
+            [turn_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, Option<String>>(1)?.map(MessageRef),
+                ))
+            },
+        );
+        Ok(asked.optional()?)
+    }
+
+    /// The turns in groups that are over here, of messages that came after
+    /// `since`, the oldest first. More may be said there for them.
+    pub fn in_groups_since(&self, since: i64) -> Result<Vec<(String, String)>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(
+            "SELECT turn_id, goes_to FROM inbox
+             WHERE turn_id IS NOT NULL AND state = 'done' AND kept_at > ?1
+             AND substr(goes_to, 1, 1) = '#'
+             GROUP BY turn_id ORDER BY MIN(seq)",
+        )?;
+        let all = query.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The turns that are not over, the oldest first. After a restart: one with
