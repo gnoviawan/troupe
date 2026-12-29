@@ -118,6 +118,20 @@ async fn what_came_in_while_the_host_was_off_is_read_once_and_in_order() {
 }
 
 #[tokio::test]
+async fn what_cannot_be_saved_is_not_said_to_be_read() {
+    let telegram = StandIn::start().await;
+    let host = TestHost::with_dina(&telegram).await;
+    host.has_read(&telegram).await;
+    let file = host.dir.path().join(store::DB_FILE_NAME);
+    let db = rusqlite::Connection::open(file).unwrap();
+    db.execute_batch("DROP TABLE inbox").unwrap();
+    let looks = telegram.calls_of("getUpdates").len();
+    telegram.writes("Mia, did the roaster answer?");
+    until(|| telegram.calls_of("getUpdates").len() > looks).await;
+    assert_eq!(telegram.unconfirmed(), 1);
+}
+
+#[tokio::test]
 async fn a_block_is_told_and_taken_back() {
     let telegram = StandIn::start().await;
     let host = TestHost::with_dina(&telegram).await;
