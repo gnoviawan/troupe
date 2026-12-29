@@ -145,6 +145,21 @@ impl State {
         }
     }
 
+    /// Opens `path` with the caret on `line`; a Markdown or SVG file opens as source so the line shows.
+    pub(crate) fn open_file_at(&mut self, path: &str, line: usize) {
+        self.open_file(path);
+        if ui::editor::is_markdown(path) || ui::editor::is_svg(path) {
+            self.session.editors.set_preview(path, false);
+            if let Some(file) = self.session.workspace.files.open.iter_mut().find(|f| f.file_path == path) {
+                file.view_mode = ViewMode::Code;
+            }
+        }
+        // Only a file that opens as text takes the caret (an image or a canvas has no doc).
+        if ui::viewers::viewer_for_path(path).is_none() && !ui::canvas::is_canvas_doc_path(path) {
+            self.session.editors.reveal_line(path, line);
+        }
+    }
+
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
     /// closed; then runs what the files asked.
     pub(crate) fn sync_editors(&mut self) {
