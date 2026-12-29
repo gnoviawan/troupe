@@ -164,6 +164,25 @@ async function hasLine(id) {
   return said[0]
 }
 
+/** Requires that the card of `id` says that a mail goes out, who gets it and what it says. */
+async function isMail(id, to, what) {
+  await poll('Send', { key: SEND + id, contains: 'Send' }, 5_000)
+  // The title has it, or the line under a title in her own words.
+  const contains = '"Send email" in Mail'
+  const places = [`crew-approval-title-${id}`, `crew-approval-uses-${id}`]
+  await pollAny(
+    'the app',
+    places.map((key) => ({ key, contains })),
+    5_000
+  )
+  await pollWithin('who gets it', { key: `crew-approval-facts-${id}` }, { text: to }, 5_000)
+  const letter = {
+    key: `crew-approval-preview-${id}`,
+    contains: `please send us ${what} for Friday`
+  }
+  await poll('the letter', letter, 5_000)
+}
+
 async function hasNoLine(id) {
   // The card and its lines come in one answer of the server. The wait is for one that would not.
   await sleep(1_000)
@@ -266,6 +285,7 @@ async function almostTheSame() {
     await sendComposer(await waitForComposerReady(), 'And order 4 kg of decaf from them too')
     const id = await card()
     const said = await hasLine(id)
+    await isMail(id, ALMOST, '4 kg of decaf')
     await stillSent('mail', 1)
     return `${said} ${await bothWidths('almost-the-same', id)}`
   })
@@ -430,42 +450,56 @@ async function known() {
   return [...new Set(names)].map((name) => name.slice('Remove '.length))
 }
 
+const KNOWN_ROW = { role: 'button', text: `Remove ${RIGHT}` }
+
+/** Opens the list of known addresses in Settings. */
+async function openKnown() {
+  await toCrew()
+  await clickKey('crew-settings')
+  await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
+  await stands('the row of the list', { key: 'crew-known-open' }, 20_000)
+  const page = await snapStill('settings')
+  await clickKey('crew-known-open')
+  await poll('the list', { key: 'crew-known-list' }, 20_000)
+  return page
+}
+
+async function removeKnown() {
+  const button = await stands('Remove', KNOWN_ROW, 10_000)
+  await clickKey(button.key)
+  await pollGone('the row', KNOWN_ROW, 15_000)
+}
+
 async function knownAddresses() {
-  const row = { role: 'button', text: `Remove ${RIGHT}` }
-  const remove = async () => {
-    const button = await stands('Remove', row, 10_000)
-    await clickKey(button.key)
-    await pollGone('the row', row, 15_000)
-  }
+  await step('find the address in Settings, and none that was refused', async () => {
+    const page = await openKnown()
+    const all = await known()
+    if (!all.includes(RIGHT)) throw new Error(`${RIGHT} is not in it: ${all.join(', ')}`)
+    const refused = all.filter((one) => /roasters|8877/.test(one.replaceAll(' ', '')))
+    if (refused.length > 0) throw new Error(`what was refused is known: ${refused.join(', ')}`)
+    return `${all.join(', ')} ${page}, ${await snapStill('known-addresses')}`
+  })
 
-  await step(
-    'find the address in Settings and none that was refused, remove it and undo',
-    async () => {
-      await toCrew()
-      await clickKey('crew-settings')
-      await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
-      await stands('the row of the list', { key: 'crew-known-open' }, 20_000)
-      const page = await snapStill('settings')
-      await clickKey('crew-known-open')
-      await poll('the list', { key: 'crew-known-list' }, 20_000)
-      const all = await known()
-      if (!all.includes(RIGHT)) throw new Error(`${RIGHT} is not in it: ${all.join(', ')}`)
-      const refused = all.filter((one) => /roasters|8877/.test(one.replaceAll(' ', '')))
-      if (refused.length > 0) throw new Error(`what was refused is known: ${refused.join(', ')}`)
-      const list = await snapStill('known-addresses')
-      await remove()
-      // The notice goes after 6 s, which are a few frames of a slow runner: no picture before the press.
-      const press = { role: 'button', text: 'Undo' }
-      await poll('Undo', press, 10_000)
-      await sleep(400)
-      await clickElement(await poll('Undo at its place', press, 2_000))
-      await poll('the row again', row, 15_000)
-      return `${all.join(', ')} ${page}, ${list}, ${await snapSettled('known-undone')}`
-    }
-  )
+  await step('remove it, and take that back with Undo', async () => {
+    await removeKnown()
+    // The notice goes after 6 s, which are a few frames of a slow runner: no picture before the press.
+    const press = { role: 'button', text: 'Undo' }
+    await poll('Undo', press, 10_000)
+    await sleep(400)
+    await clickElement(await poll('Undo at its place', press, 2_000))
+    await poll('the row again', KNOWN_ROW, 15_000)
+    const shot = await snapSettled('known-undone')
+    await keyPress('Escape')
+    await pollGone('the list', { key: 'crew-known-sheet-dialog' }, 10_000)
+    return shot
+  })
+}
 
+async function newAgain() {
   await step('remove it for good, and see that a mail there is new again', async () => {
-    await remove()
+    await openKnown()
+    // It is gone already when Undo did not bring it back.
+    if (await appears(KNOWN_ROW, 2_000)) await removeKnown()
     const removed = await snapSettled('known-removed')
     await keyPress('Escape')
     await pollGone('the list', { key: 'crew-known-sheet-dialog' }, 10_000)
@@ -552,6 +586,8 @@ async function anotherAi() {
     const id = await card()
     const said = await hasLine(id)
     const shots = await bothWidths('second-ai', id)
+    // It asks in another shape, and the card says the same.
+    await isMail(id, ALMOST, '6 kg of Gayo')
     await refuse(id)
     await stillSent('mail', before)
     return `${said} ${shots}`
@@ -628,6 +664,7 @@ async function journey() {
   await part('another account', anotherAccount)
   await part('a group, Today and Code', everyPlace)
   await part('addresses Troupe knows', knownAddresses)
+  await part('new again after Remove', newAgain)
   await part('another AI', anotherAi)
   await part('Stop reaches Bo', stopReachesBo)
   if (failed.length > 0) throw new Error(`${failed.length} part(s) failed. ${failed.join('; ')}`)
