@@ -232,7 +232,7 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
             "" => "A routine".to_owned(),
             name => name.to_owned(),
         };
-        let far = offer.and_then(count).map(|count| format!("{count} so far"));
+        let far = offer.map(|work| format!("{} so far", count(work)));
         Some(Done { at: run.at(), id: &run.run_id, member, words, group: None, times: 1, job: offer.map(|work| work.id.as_str()), far })
     });
     // What a routine's run handed off is part of that run's own line.
