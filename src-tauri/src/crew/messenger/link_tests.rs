@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Connecting, the hello with the code, and the end of it.
 
 use super::super::store::DB_FILE_NAME;

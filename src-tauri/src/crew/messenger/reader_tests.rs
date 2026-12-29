@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! What is read, what is left out, and when the reading ends.
 
 use serde_json::json;

@@ -240,14 +240,11 @@ impl Messenger {
         let mut reading = self.reading.lock().await;
         let store = self.store()?;
         let before = store.link().map_err(unread)?;
-        let same = before
-            .as_ref()
-            .filter(|link| link.contact.id == checked.contact.id);
-        if !checked.is_new && same.is_none() {
+        let is_same = |link: &Link| link.contact.id == checked.contact.id;
+        if !checked.is_new && !before.as_ref().is_some_and(is_same) {
             // Somebody disconnected it, or connected another one meanwhile.
             return Err(Refused::NotConnected);
         }
-        let has_person = same.is_some_and(|link| link.person.is_some());
         let code = random_code(CODE_LENGTH).ok_or(Refused::NotSaved)?;
 
         stop(&mut reading).await;
@@ -263,10 +260,13 @@ impl Messenger {
                 Err(Refused::NotSaved)
             }
         };
-        if let Err(refused) = connected {
-            self.read_with(&mut reading, None);
-            return Err(refused);
-        }
+        let has_person = match connected {
+            Ok(link) => link.person.is_some(),
+            Err(refused) => {
+                self.read_with(&mut reading, None);
+                return Err(refused);
+            }
+        };
         let hello = (!has_person).then(|| Hello {
             code,
             until: now() + CODE_WORKS_FOR_MS,
