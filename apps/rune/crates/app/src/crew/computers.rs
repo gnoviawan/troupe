@@ -160,7 +160,8 @@ pub(super) fn off_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
             .key("crew-computer-open")
             .on_press(move |s: &mut State| s.show_computer(&host.id))
     });
-    let buttons: Vec<El> = again.into_iter().chain(other).collect();
+    // The main one is on top on a phone, and at the end of a row on a desktop.
+    let buttons: Vec<El> = if phone { other.into_iter().chain(again).collect() } else { again.into_iter().chain(other).collect() };
     let head = row()
         .grow(1.0)
         .min_w(0.0)

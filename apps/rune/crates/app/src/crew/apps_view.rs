@@ -612,7 +612,7 @@ fn search_field(s: &State, t: &'static Tokens, phone: bool) -> El {
 }
 
 /// "Back to Mia", when the page was opened from her Abilities.
-fn back_link(t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
+fn back_link(t: &'static Tokens, m: &CrewMemberView) -> El {
     let c = &t.colors;
     let label = format!("Back to {}", m.name);
     row()
@@ -621,13 +621,13 @@ fn back_link(t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
         .label(label.clone())
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .h(if phone { 44.0 } else { 24.0 })
+        .h(24.0)
         .gap(6.0)
         .items_center()
         .radius(6.0)
         .child(icon(&theme::icons::ARROW_LEFT, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(label).font(words(phone, 400.0)).color(c.secondary_foreground))
-        .on_press(|s: &mut State| s.crew_apps_back())
+        .child(text(label).font(words(false, 400.0)).color(c.secondary_foreground))
+        .on_press(|s: &mut State| s.leave_crew_page())
 }
 
 /// The teammate whose Abilities opened the page.
@@ -654,7 +654,8 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
         head = head.children(member.map(|m| for_member(t, m, phone)));
         page = page.child(head);
     } else if let Some(m) = member {
-        page = page.child(col().gap(4.0).child(back_link(t, m, phone)).child(for_member(t, m, phone)));
+        // The bar has the way back.
+        page = page.child(for_member(t, m, phone));
     }
     let loaded = s.session.chat.acp.mcp_servers_loaded;
     let counts = [loaded.then(|| s.mcp_servers().len().to_string()), None];
@@ -700,7 +701,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     page.bar(match member {
         Some(m) => {
             let bar = row().key("crew-top").w_full().h(ui::shell::TOP_ROW).px(16.0).items_center().border_sides([0.0, 0.0, 1.0, 0.0], c.border);
-            bar.child(back_link(t, m, phone)).child(el().grow(1.0).h_full().window_drag())
+            bar.child(back_link(t, m)).child(el().grow(1.0).h_full().window_drag())
         }
         None => super::settings_rail::top_bar(t),
     })

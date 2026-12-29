@@ -250,9 +250,11 @@ fn folder_card(
     phone: bool,
     layer: &mut Vec<El>,
 ) -> El {
+    // The arrows stand under those of the files, each of which has a "⋯" after it.
+    let no_more = || made.is_none_or(|made| !made.is_empty()).then(|| files::no_more(phone));
     let file = if s.crew.detailed { "ROLE.md" } else { "" };
     let job = shell("crew-memory-file-role", phone).child(files::badge(t, "ROLE.md", false, phone)).child(words(t, "The job", file, phone));
-    let job = leads(t, job, "The job", false, |s| s.select_about_tab(AboutTab::Job)).child(files::no_more(phone));
+    let job = leads(t, job, "The job", false, |s| s.select_about_tab(AboutTab::Job)).children(no_more());
     let mut rows = vec![job];
     // The notes are a list above, so only the file is worth a row.
     if s.crew.detailed
@@ -273,7 +275,7 @@ fn folder_card(
             }
             None => row,
         };
-        rows.push(row.child(files::no_more(phone)));
+        rows.push(row.children(no_more()));
     }
     if let Some(entries) = made {
         rows.extend(files::rows(s, t, m, entries, phone, layer));

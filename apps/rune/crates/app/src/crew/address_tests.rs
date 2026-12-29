@@ -2,9 +2,10 @@
 
 use model::chat_route::Write;
 use model::crew::{CrewPage, WorkspaceMode};
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::PhoneList;
+use crate::crew::about_state::AboutTab;
 use crate::chat_route::Arrival;
 use crate::tests::{present, runtime_with, showing_alpha, tap};
 use crate::{State, crew};
@@ -210,4 +211,33 @@ fn about_that_was_opened_from_another_page_has_a_way_to_the_chat_on_a_phone() {
     set(&mut rt, |s| s.open_crew_about("mia"));
     assert_eq!(rt.state.leave_crew_page_words(), "Back to the chat");
     assert!(present(&rt, "crew-about-page") && !present(&rt, OPEN), "the arrow goes there");
+}
+
+/// There were two ways back over the apps for one teammate, and the arrow went to Settings.
+#[test]
+fn the_apps_for_a_teammate_lead_back_to_their_abilities() {
+    type Way = fn(&mut Runtime<State>);
+    let ways: [(&str, Way); 3] = [
+        ("the arrow", |rt| tap(rt, "crew-phone-back")),
+        ("Escape", |rt| {
+            rt.on_key = Some(crate::keys::on_key);
+            rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        }),
+        ("the phone's own", |rt| set(rt, |s| moved(s, "#/crew/m/mia/about"))),
+    ];
+    for (name, way) in ways {
+        let mut rt = on_today(PHONE);
+        set(&mut rt, |s| {
+            s.open_about_here("mia");
+            s.select_about_tab(AboutTab::Abilities);
+        });
+        set(&mut rt, |s| s.open_crew_apps(Some("mia")));
+        assert_eq!(label(&rt, "crew-phone-back"), "Back to About");
+        assert!(!present(&rt, "crew-apps-back"), "one way back on a phone");
+        way(&mut rt);
+        set(&mut rt, |_| {});
+        assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() }, "{name}");
+        assert!(rt.state.crew_ui.about && rt.state.crew_ui.about_tab == AboutTab::Abilities, "{name}");
+        assert_eq!(hash(&rt), "#/crew/m/mia/about", "{name}");
+    }
 }

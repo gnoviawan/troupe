@@ -16,7 +16,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 
 use super::form_rows::pressed;
-use super::about::{COLUMN, PAD, column_width, in_place, section, section_meta};
+use super::about::{COLUMN, PAD, column_width, in_place, part};
 use super::group_parts::{
     ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, TOLD, TOLD_NOTE, asks_notes,
     at_once, before_acting, fold, hop_labels, setting, under_words,
@@ -212,8 +212,9 @@ fn members(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phon
     } else if group.members.len() >= MAX_MEMBERS {
         note = format!("{note} {FULL}");
     }
-    section_meta(
+    part(
         t,
+        phone,
         "crew-group-members",
         "Who's in it",
         &group.members.len().to_string(),
@@ -389,7 +390,7 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
     if !under.is_empty() {
         body.push(col().key("crew-group-asks").w_full().gap(4.0).items_start().children(under));
     }
-    section(t, "crew-group-rules", "How it works", "", body)
+    part(t, phone, "crew-group-rules", "How it works", "", "", body)
 }
 
 /// One line for whom "Ask me first" does not hold, and the way to what the user can do about it.
@@ -511,7 +512,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
             );
         }
     }
-    section(t, "crew-group-brief-section", "What everyone here knows", &note, body)
+    part(t, phone, "crew-group-brief-section", "What everyone here knows", "", &note, body)
 }
 
 /// Archive and Delete, under the right-hand column.

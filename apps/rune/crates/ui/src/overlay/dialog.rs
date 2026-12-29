@@ -33,6 +33,7 @@ pub struct Dialog {
     description: Option<String>,
     body: Vec<El>,
     footer: Vec<El>,
+    stacked: bool,
     open: bool,
     width: f32,
     max_h: Option<f32>,
@@ -51,6 +52,7 @@ impl Dialog {
             description: None,
             body: Vec::new(),
             footer: Vec::new(),
+            stacked: false,
             open: false,
             width: 512.0,
             max_h: None,
@@ -89,6 +91,11 @@ impl Dialog {
     /// A footer button, right-aligned in order (Cancel, then the action).
     pub fn footer(mut self, e: El) -> Self {
         self.footer.push(e);
+        self
+    }
+    /// The footer of a phone: each button over the whole width, the action over Cancel.
+    pub fn stacked(mut self, on: bool) -> Self {
+        self.stacked = on;
         self
     }
     /// The widest the panel grows (`max-w-lg`, 512, by default).
@@ -154,7 +161,12 @@ impl Dialog {
             .child(header)
             .children(self.body);
         if !self.footer.is_empty() {
-            panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
+            let footer = if self.stacked {
+                col().children(self.footer.into_iter().rev().map(|button| button.w_full().radius(10.0)))
+            } else {
+                row().justify_end().children(self.footer)
+            };
+            panel = panel.child(footer.key("footer").w_full().gap(8.0));
         }
         if !alert && !own_header {
             // A 32 px ghost ✕ whose glyph keeps the old 16 px spot (17 in from the top and the

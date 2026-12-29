@@ -316,6 +316,8 @@ mod crew_activity_told_tests;
 #[cfg(test)]
 mod crew_small_phone_tests;
 #[cfg(test)]
+mod crew_phone_feet_tests;
+#[cfg(test)]
 mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
+use crate::crew_groups_tests::as_read;
 use crate::notify::Permission;
 use crate::privacy::PrivacyFetch;
 use crate::settings_troupe_connect::ConnectFetch;
@@ -129,7 +130,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 }
 
 fn shows(rt: &Runtime<State>, words: &str) -> bool {
-    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| as_read(text) == words))
 }
 
 #[test]

@@ -26,6 +26,14 @@ pub(super) fn is_tight(s: &State, phone: bool) -> bool {
     phone || is_narrow(s.crew_ui.pane_width.get())
 }
 
+/// Under this a phone has no room for a sentence beside a button.
+const SMALL_PHONE: f32 = 360.0;
+
+/// Whether a phone is one of the narrowest. Before the first layout it is not.
+pub(super) fn is_small_phone() -> bool {
+    rune::memo::layout_size("overlay-root").is_some_and(|[w, _]| w < SMALL_PHONE)
+}
+
 /// The space at the sides of a page that has `wide` in a pane with room for it.
 pub(super) fn side(s: &State, phone: bool, wide: f32) -> f32 {
     if is_tight(s, phone) { NARROW_SIDE } else { wide }
