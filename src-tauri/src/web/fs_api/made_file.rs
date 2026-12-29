@@ -9,6 +9,7 @@ use axum::Json;
 use serde::Deserialize;
 
 use super::media_raw::{raw_permits, refuse, served, window_of};
+use super::IpcBody;
 use crate::crew::made::{hand_out, Handed, Wanted};
 use crate::media_bytes::{MediaErrorCode, MediaReadError};
 
@@ -51,7 +52,8 @@ pub async fn made_file(query: Result<Query<MadeFileQuery>, QueryRejection>) -> R
     };
     match hand_out(&crew, wanted).await {
         Ok(Handed::Items(items)) => {
-            ([(header::CACHE_CONTROL, "no-store")], Json(items)).into_response()
+            let list = Json(IpcBody::ok(items));
+            ([(header::CACHE_CONTROL, "no-store")], list).into_response()
         }
         Ok(Handed::Bytes(window)) => {
             let is_shown = window.mime.starts_with("image/") || window.mime == "application/pdf";

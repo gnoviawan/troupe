@@ -1287,7 +1287,7 @@ When a turn of a member has ended, the host looks once for the files that are ne
 
 `GET /fs/made-file?id=<id>&mark=<mark>` answers the bytes of a row, with `offset` and `length` for one window as in `GET /fs/raw`, behind the same sign-in. A device that may only look may read them too. No path is taken. The host opens the file and then checks what it opened: that it is where the row says, that the file routes may serve it, and that its bytes are those of `mark`. Links are not followed. A picture and a PDF have their own type; everything else is `application/octet-stream` with `Content-Disposition: attachment`.
 
-For a `folder` or a `list`, `?id=<id>` answers `CrewMadeItems` as JSON: `{count, items: CrewMadeItem[]}`, the first 100 files as they are at that moment. `mark` is not looked at. `?id=<id>&item=<item>&mark=<mark of the item>` answers the bytes of one of them.
+For a `folder` or a `list`, `?id=<id>` answers `{success: true, data: CrewMadeItems}`, which is `{count, items: CrewMadeItem[]}`: the first 100 files as they are at that moment. `mark` is not looked at. `?id=<id>&item=<item>&mark=<mark of the item>` answers the bytes of one of them.
 
 | Status | `code` | When |
 |---|---|---|
@@ -1301,7 +1301,7 @@ For a `folder` or a `list`, `?id=<id>` answers `CrewMadeItems` as JSON: `{count,
 
 - **For one browser, for ten minutes.** The first browser that opens the link gets a cookie for it. Another one is answered 403. The one that has it can load the page again for ten minutes, then it is 404. The links also end with the remote token and with the host.
 - **Always those bytes.** The page is read each time. When the row is gone or stands for another file, the tab says so and shows nothing of it.
-- **Cut off.** `GET /preview/alone/<token>/` answers a frame without a script, and the page stands in an `iframe` of it. The page runs the scripts written in it and draws the pictures and fonts it carries. It has an origin of its own and so no storage, and it can load no address, no file beside it and no page of the host. It cannot leave its frame, send a form, open a window or start a download.
+- **Cut off.** `GET /preview/alone/<token>/` answers a frame without a script, and the page stands in an `iframe` of it. The page draws the pictures and fonts it carries, and runs the scripts written in it where the browser holds back calls (WebRTC) as well, which no policy does: `Connection-Allowlist: ()` in Chrome and Edge from version 152 on, told by "Chrome/N" in `User-Agent` (not in an Android WebView, "; wv"). Every other browser gets it without scripts, without its `<link>` and `<meta>`, without the page in a `srcdoc` and without the address of a link that leads out of the page (a browser may call it when the pointer is over the link), with one line over it when something in it needs a script; a page that is not UTF-8 is answered 415 there. It has an origin of its own and so no storage, and it can load no address, no file beside it and no page of the host. It cannot leave its frame, send a form, open a window or start a download.
 - Nothing of this is shared with the previews of the editor (`/html-preview/open` and `/preview/<token>/<file>`), which serve the files beside a page.
 
 ### One seq authority per session log

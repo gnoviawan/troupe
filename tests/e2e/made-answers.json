@@ -1,0 +1,194 @@
+[
+  {
+    "in": "English",
+    "files": ["invoice-0412.pdf"],
+    "answer": "Done. I created the invoice for **Kopi Senja**.\n\n**File:** `invoice-0412.pdf`\n\n- 24 kg of Gayo\n- Due in 14 days\n\nWould you like me to send it?",
+    "wants": ["invoice-0412.pdf"]
+  },
+  {
+    "in": "English",
+    "files": ["quote-senja.pdf", "make_quote.py"],
+    "answer": "I wrote a small script, `make_quote.py`, and ran it. Your quote is in `quote-senja.pdf`.",
+    "wants": ["quote-senja.pdf"]
+  },
+  {
+    "in": "English",
+    "files": ["contract.docx", "contract.pdf"],
+    "answer": "The contract is in `contract.docx`. I also saved a PDF version next to it.",
+    "wants": ["contract.docx", "contract.pdf"]
+  },
+  {
+    "in": "English",
+    "files": ["report.pdf", "chart.png", "numbers.csv", "sources.txt"],
+    "answer": "Your report is ready, with a chart and the numbers behind it.",
+    "wants": ["report.pdf", "chart.png", "numbers.csv", "+1"]
+  },
+  {
+    "in": "English",
+    "files": ["logo-v1.png", "logo-v2.png", "logo-v3.png", "logo-v4.png"],
+    "answer": "I drew four logos. I would go with `logo-v2.png`, it still reads well when it is small. The other three are next to it.",
+    "wants": ["logo-v2.png", "logo-v1.png", "logo-v3.png", "+1"]
+  },
+  {
+    "in": "English",
+    "files": ["index.html", "style.css", "app.js"],
+    "answer": "I've built the page.\n\n## Files\n\n- `index.html`: the page\n- `style.css`: how it looks\n- `app.js`: the menu that opens\n\nOpen `index.html` in your browser to see it.",
+    "wants": ["index.html"]
+  },
+  {
+    "in": "English",
+    "files": ["plan.md"],
+    "answer": "I put the plan in [plan.md]({home}/plan.md:1). The first two weeks are fixed, the rest is open.",
+    "wants": ["plan.md"]
+  },
+  {
+    "in": "English",
+    "files": ["posts/mon.png", "posts/tue.png", "posts/wed.png", "posts/thu.png", "posts/fri.png"],
+    "answer": "I created the following:\n\n```\nposts/\n├── mon.png\n├── tue.png\n├── wed.png\n├── thu.png\n└── fri.png\n```",
+    "wants": ["posts"]
+  },
+  {
+    "in": "English",
+    "files": ["prices.png"],
+    "answer": "Gayo is the cheapest at the moment:\n\n![Prices of three roasters](prices.png)",
+    "wants": []
+  },
+  {
+    "in": "English",
+    "files": ["scratch.txt"],
+    "answer": "The three roasters ask for 176,500 to 195,000 rupiah for a kilo. North Coffee is the cheapest.",
+    "wants": []
+  },
+  {
+    "in": "Indonesian",
+    "files": ["Faktur-Budi.pdf"],
+    "answer": "Fakturnya sudah jadi ya, Kak. Saya simpan di **Faktur-Budi.pdf**. Totalnya Rp 4.080.000, jatuh tempo 12 Januari.",
+    "wants": ["Faktur-Budi.pdf"]
+  },
+  {
+    "in": "Indonesian",
+    "files": ["ig-1.png", "ig-2.png", "ig-3.png", "ig-4.png", "ig-5.png"],
+    "answer": "Saya sudah buat 5 gambar untuk Instagram minggu depan. Semuanya ukuran 1080 x 1080.",
+    "wants": ["ig-1.png", "ig-2.png", "ig-3.png", "+2"]
+  },
+  {
+    "in": "Indonesian",
+    "files": ["menu.docx", "menu-lama.docx"],
+    "answer": "Menu sudah saya ubah di `menu.docx`. Versi lama saya simpan sebagai `menu-lama.docx`, jaga-jaga kalau mau dikembalikan.",
+    "wants": ["menu.docx", "menu-lama.docx"]
+  },
+  {
+    "in": "Indonesian",
+    "files": ["Daftar Harga Desember.xlsx"],
+    "answer": "Sip! Daftar Harga Desember.xlsx sudah saya perbarui, 14 harga berubah.",
+    "wants": ["Daftar Harga Desember.xlsx"]
+  },
+  {
+    "in": "Indonesian",
+    "files": [
+      "Laporan/januari.pdf",
+      "Laporan/februari.pdf",
+      "Laporan/maret.pdf",
+      "Laporan/april.pdf"
+    ],
+    "answer": "Laporan bulanan sudah siap semua, dari januari.pdf sampai april.pdf. Ada di folder Laporan.",
+    "wants": ["Laporan"]
+  },
+  {
+    "in": "Indonesian",
+    "files": ["Faktur Toko A.pdf", "Faktur Toko B.pdf", "Faktur Toko C.pdf", "Faktur Toko D.pdf"],
+    "answer": "Empat faktur sudah selesai:\n1. Faktur Toko A\n2. Faktur Toko B\n3. Faktur Toko C\n4. Faktur Toko D",
+    "wants": ["Faktur Toko A.pdf", "Faktur Toko B.pdf", "Faktur Toko C.pdf", "+1"]
+  },
+  {
+    "in": "Indonesian",
+    "files": ["ringkasan.md"],
+    "answer": "Saya sudah baca kontraknya dan tulis ringkasannya, satu halaman saja.",
+    "wants": ["ringkasan.md"]
+  },
+  {
+    "in": "Indonesian",
+    "files": ["stok.csv", "stok.xlsx", "stok.json"],
+    "answer": "Stok sudah saya rapikan. Untuk dibuka di Excel pakai `stok.xlsx`, ada juga `stok.csv`. `stok.json` hanya untuk program kasir.",
+    "wants": ["stok.xlsx", "stok.csv", "stok.json"]
+  },
+  {
+    "in": "German",
+    "files": ["Rechnung_2026-12.pdf", "Rechnung_2026-12.docx"],
+    "answer": "Ich habe die Rechnung zweimal abgelegt: als `Rechnung_2026-12.pdf` zum Verschicken und als `Rechnung_2026-12.docx`, falls du noch etwas ändern willst.",
+    "wants": ["Rechnung_2026-12.pdf", "Rechnung_2026-12.docx"]
+  },
+  {
+    "in": "German",
+    "files": ["Angebot Müller.pdf"],
+    "answer": "Das Angebot liegt in „Angebot Müller.pdf“. Die Frist habe ich auf vier Wochen gesetzt.",
+    "wants": ["Angebot Müller.pdf"]
+  },
+  {
+    "in": "German",
+    "files": [
+      "etikett-1.pdf",
+      "etikett-2.pdf",
+      "etikett-3.pdf",
+      "etikett-4.pdf",
+      "etikett-5.pdf",
+      "etikett-6.pdf"
+    ],
+    "answer": "Alle sechs Etiketten sind fertig (`etikett-*.pdf`).",
+    "wants": ["etikett-1.pdf", "etikett-2.pdf", "etikett-3.pdf", "+3"]
+  },
+  {
+    "in": "German",
+    "files": ["Umsatz.xlsx", "umsatz.png"],
+    "answer": "Die Tabelle ist `Umsatz.xlsx`. Dazu gibt es ein Diagramm, das du in die Präsentation legen kannst.",
+    "wants": ["Umsatz.xlsx", "umsatz.png"]
+  },
+  {
+    "in": "German",
+    "files": ["Fotos/1.jpg", "Fotos/2.jpg", "Fotos/3.jpg", "Fotos/4.jpg", "Fotos.zip"],
+    "answer": "Die vier Fotos sind im Ordner Fotos, und alle zusammen in Fotos.zip.",
+    "wants": ["Fotos", "Fotos.zip"]
+  },
+  {
+    "in": "German",
+    "files": ["Brief.pdf", "brief.log", "brief.aux", "brief.tex"],
+    "answer": "Der Brief ist fertig und passt auf eine Seite.",
+    "wants": ["Brief.pdf"]
+  },
+  {
+    "in": "Japanese",
+    "files": ["請求書_2026年12月.pdf"],
+    "answer": "請求書_2026年12月.pdfを作成しました。合計は4,080,000ルピアです。ご確認ください。",
+    "wants": ["請求書_2026年12月.pdf"]
+  },
+  {
+    "in": "Japanese",
+    "files": ["写真/1.jpg", "写真/2.jpg", "写真/3.jpg", "写真/4.jpg", "写真/5.jpg"],
+    "answer": "「写真」フォルダに5枚まとめました。",
+    "wants": ["写真"]
+  },
+  {
+    "in": "Japanese",
+    "files": ["売上.xlsx", "グラフ.png"],
+    "answer": "売上の表とグラフができました。グラフはそのままスライドに貼れます。",
+    "wants": ["売上.xlsx", "グラフ.png"]
+  },
+  {
+    "in": "Japanese",
+    "files": ["ラベル1.png", "ラベル2.png", "ラベル3.png", "ラベル4.png"],
+    "answer": "ラベルを4種類作りました(ラベル1〜4)。おすすめは3番です。",
+    "wants": ["ラベル1.png", "ラベル2.png", "ラベル3.png", "+1"]
+  },
+  {
+    "in": "Japanese",
+    "files": ["メニュー.pdf", "メニュー.png"],
+    "answer": "新しいメニューはこちらです。\n\n![メニュー](メニュー.png)\n\n印刷用は[メニュー.pdf](メニュー.pdf)をお使いください。",
+    "wants": ["メニュー.pdf"]
+  },
+  {
+    "in": "Japanese",
+    "files": ["議事録.docx", "議事録_下書き.docx"],
+    "answer": "議事録.docxにまとめました。決定事項は3つです。",
+    "wants": ["議事録.docx"]
+  }
+]
