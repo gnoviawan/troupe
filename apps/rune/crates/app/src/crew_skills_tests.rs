@@ -58,7 +58,7 @@ fn every_row_says_what_a_person_has_to_know_of_it() {
         assert!(says(&rt, "Only for Board team"));
         assert!(tells(&rt, "Not used since"));
         assert!(says(&rt, "Its file was changed on your computer"));
-        assert!(says(&rt, "Bima suggests this skill. There is an address in it that you never wrote."));
+        assert!(says(&rt, "Bima suggests this skill. An address or a number in it is not from you."));
         assert!(!tells(&rt, "skills/monthly-invoices"), "the folder is for Detailed");
         assert!(says(&rt, "Bima wants to change this skill. It changes or takes out a line of yours."));
         for key in ["crew-skill-check-stock", "crew-skill-check-tax", "crew-skill-offer-check-offer-2", "crew-skill-switch-invoices"] {

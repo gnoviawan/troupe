@@ -102,11 +102,12 @@ fn every_reason_to_ask_is_said_in_words() {
         ("yourLine", "It changes or takes out a line of yours."),
         ("afterUndo", "You took back or turned down something like it before."),
         ("secondToday", "It is the second new skill from one chat in a day."),
-        ("newAddress", "There is an address in it that you never wrote."),
         ("ownIdea", "It is Bima's own idea."),
     ] {
         assert_eq!(offered(&s, "bima", &asks(&json!({"why": why}))), format!("Bima wants to change this skill. {words}"));
     }
+    let strange = asks(&json!({"why": "newAddress", "strange": ["Pay at evil.example"]}));
+    assert_eq!(offered(&s, "bima", &strange), "Bima wants to change this skill. An address or a number in it is not from you.");
     // A word of a newer host has none here, and it is no reason to show it bare.
     for why in ["tooManyOn", "somethingNew"] {
         assert_eq!(offered(&s, "bima", &asks(&json!({"why": why}))), "Bima wants to change this skill");
@@ -134,7 +135,9 @@ fn words_of_a_group_that_keeps_to_itself_say_that_they_will_count_in_every_chat(
 fn another_reason_does_not_hide_that_they_will_count_in_every_chat() {
     let s = live(about_skills_scene);
     assert_eq!(why_asked(&s, "bima", &from_the_board("yourLine")), [EVERY_CHAT, "It changes or takes out a line of yours."]);
-    assert!(offered(&s, "bima", &from_the_board("newAddress")).ends_with(&format!("{EVERY_CHAT} There is an address in it that you never wrote.")));
+    let mut strange = from_the_board("privateGroup");
+    strange.strange = vec!["Pay at evil.example".to_owned()];
+    assert!(offered(&s, "bima", &strange).ends_with(&format!("{EVERY_CHAT} An address or a number in it is not from you.")));
     // They stay in the group when the skill does, and when it is a new one.
     let mut stays = from_the_board("yourLine");
     stays.skill_id = Some("numbers".to_owned());

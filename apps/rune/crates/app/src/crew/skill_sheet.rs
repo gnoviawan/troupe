@@ -7,7 +7,7 @@ use model::crew::{CrewMemberView, MemoryNote};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteFrom, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText, CrewSkillWhy};
+use troupe_protocol::ws::{CrewNoteFrom, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText};
 use ui::ThinBar as _;
 use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Placement, Sheet};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
@@ -70,11 +70,6 @@ fn save(s: &mut State, tx: &mut Tx) {
     if let Some(field) = s.save_skill_sheet() {
         tx.focus(field, false);
     }
-}
-
-/// Whether a line has an address or a long number in it.
-fn strange(line: &str) -> bool {
-    ["@", "://", "www."].iter().any(|mark| line.contains(mark)) || line.chars().filter(char::is_ascii_digit).count() >= 6
 }
 
 /// The sheet itself, around a skill or around who it is given to.
@@ -242,20 +237,18 @@ impl Page<'_> {
                     .children(new.iter().map(|line| said(format!("New: \u{201c}{line}\u{201d}")))),
             };
         }
-        // The host does not say which line it is, so with several this stands over all of them.
-        let many = offer.why == CrewSkillWhy::NewAddress && self.strange_line(offer).is_none();
-        out.children(many.then(|| self.warning("There is an address in here that you never wrote. Check it before you keep it.")))
+        out
     }
 
-    /// The line with the address nobody wrote, when it can only be that one.
-    fn strange_line<'o>(&self, offer: &'o CrewSkillOffer) -> Option<&'o str> {
-        let mut found = offer.added.iter().filter(|line| strange(line));
-        let one = found.next().filter(|_| offer.why == CrewSkillWhy::NewAddress)?;
-        found.next().is_none().then_some(one.as_str())
-    }
-
-    fn warning(&self, words: &str) -> El {
-        self.quiet(words).color(self.t.colors.warning).role("status")
+    /// Under what the teammate suggests, when it has an address or a number that the person never wrote.
+    /// It goes once the person writes something else there.
+    fn stranger(&self, field: Field) -> Option<El> {
+        let Of::Offer(id) = &self.sheet.of else { return None };
+        let offer = self.s.crew_ui.skills.list.offer(&self.m.id, id)?;
+        let here = &self.sheet.shown(field)?.text;
+        let words = "This address or number is not from you. Check it before you keep it.";
+        let out = || self.quiet(words).color(self.t.colors.warning).role("status").key(format!("{}-stranger", field.key()));
+        offer.strange.contains(here).then(out)
     }
 
     /// The file was changed on the computer: what it says now, and which words count.
@@ -327,7 +320,8 @@ impl Page<'_> {
 
     fn labelled(&self, label: &str, field: Field, hint: &str) -> El {
         let wrong = self.sheet.too_long(field).map(|why| error(self.t, &why, self.touch));
-        col().w_full().gap(6.0).child(self.label(label)).child(self.field(field, label, hint)).children(wrong)
+        let under = wrong.into_iter().chain(self.stranger(field));
+        col().w_full().gap(6.0).child(self.label(label)).child(self.field(field, label, hint)).children(under)
     }
 
     fn field(&self, field: Field, label: &str, hint: &str) -> El {
@@ -373,22 +367,18 @@ impl Page<'_> {
 
     /// One row for each line, and an empty one for the next. `hints` are for the first and the others.
     fn list(&self, label: &str, part: Part, hints: [&str; 2]) -> El {
-        let warned = match &self.sheet.of {
-            Of::Offer(id) => self.s.crew_ui.skills.list.offer(&self.m.id, id).and_then(|offer| self.strange_line(offer)),
-            _ => None,
-        };
         let rows = self.sheet.part(part).iter().enumerate().map(|(n, edit)| {
+            let field = Field::Line(part, n);
             let line = self.line(label, part, n, edit, hints[n.min(1)]);
-            let under = self.sheet.too_long(Field::Line(part, n)).map(|why| error(self.t, &why, self.touch));
-            let strange = (warned == Some(edit.text.as_str()))
-                .then(|| self.warning("You never wrote this address. Check it before you keep it.").key("crew-skill-strange"));
+            let wrong = self.sheet.too_long(field).map(|why| error(self.t, &why, self.touch));
+            let under = wrong.into_iter().chain(self.stranger(field));
             col()
-                .key(format!("crew-skill-row-{}", Field::Line(part, n).key()))
+                .key(format!("crew-skill-row-{}", field.key()))
                 .role("listitem")
                 .w_full()
                 .gap(4.0)
                 .child(line)
-                .children(under.into_iter().chain(strange).map(|words| row().w_full().pl(lead_width(self.touch)).child(words.w_full())))
+                .children(under.map(|words| row().w_full().pl(lead_width(self.touch)).child(words.w_full())))
         });
         let rows: Vec<El> = rows.collect();
         let many = self.sheet.too_many(part).map(|why| error(self.t, &why, self.touch));

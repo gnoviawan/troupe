@@ -41,8 +41,8 @@ pub(super) fn offered(s: &State, member: &str, offer: &CrewSkillOffer) -> String
     let does = if offer.skill_id.is_some() { "wants to change this skill" } else { "suggests this skill" };
     let does = format!("{} {does}", s.crew_name(member));
     let mut why = why_asked(s, member, offer);
-    if offer.why == CrewSkillWhy::NewAddress {
-        why.push("There is an address in it that you never wrote.".to_owned());
+    if !offer.strange.is_empty() {
+        why.push("An address or a number in it is not from you.".to_owned());
     }
     if why.is_empty() { does } else { format!("{does}. {}", why.join(" ")) }
 }

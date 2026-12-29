@@ -386,14 +386,18 @@ impl SkillSheet {
         room(rows, part);
     }
 
-    /// What is wrong with the length of `field`.
-    pub fn too_long(&self, field: Field) -> Option<String> {
-        let edit = match field {
+    /// What stands in `field`.
+    pub fn shown(&self, field: Field) -> Option<&TextEdit> {
+        match field {
             Field::Name => Some(&self.name),
             Field::When => Some(&self.when),
             Field::Line(part, n) => self.part(part).get(n),
-        }?;
-        match one_line(&edit.text).chars().count().saturating_sub(field.most()) {
+        }
+    }
+
+    /// What is wrong with the length of `field`.
+    pub fn too_long(&self, field: Field) -> Option<String> {
+        match one_line(&self.shown(field)?.text).chars().count().saturating_sub(field.most()) {
             0 => None,
             1 => Some("This is 1 letter too long.".to_owned()),
             over => Some(format!("This is {over} letters too long.")),

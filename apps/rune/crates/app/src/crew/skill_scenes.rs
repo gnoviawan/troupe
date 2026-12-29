@@ -142,8 +142,11 @@ fn new_offer() -> Value {
         "steps": [line("Write a short mail in their own language.", "member"), line("Put sales@kopi-arunika.example in copy.", "member")],
         "lookOut": [],
     });
-    let added = json!(["Write a short mail in their own language.", "Put sales@kopi-arunika.example in copy."]);
-    offer("offer-2", &json!({"skillId": null, "text": words, "added": added, "removed": [], "because": "thank them when they are new", "why": "newAddress"}))
+    let copy = "Put sales@kopi-arunika.example in copy.";
+    let added = json!(["Write a short mail in their own language.", copy]);
+    let because = "thank them when they are new";
+    let why = json!({"skillId": null, "text": words, "added": added, "removed": [], "because": because, "why": "newAddress", "strange": [copy]});
+    offer("offer-2", &why)
 }
 
 /// `--scene crew-about-skills-detailed`: the same with where each comes from, and its folder.
