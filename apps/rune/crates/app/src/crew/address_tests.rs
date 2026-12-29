@@ -214,30 +214,57 @@ fn about_that_was_opened_from_another_page_has_a_way_to_the_chat_on_a_phone() {
 }
 
 /// There were two ways back over the apps for one teammate, and the arrow went to Settings.
+/// "Add an app" of a new routine opens them from Schedule, where the filled form waits.
 #[test]
-fn the_apps_for_a_teammate_lead_back_to_their_abilities() {
-    type Way = fn(&mut Runtime<State>);
+fn the_apps_for_a_teammate_lead_back_to_the_page_that_opened_them() {
+    type Way = fn(&mut Runtime<State>, &'static str);
     let ways: [(&str, Way); 3] = [
-        ("the arrow", |rt| tap(rt, "crew-phone-back")),
-        ("Escape", |rt| {
-            rt.on_key = Some(crate::keys::on_key);
-            rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        ("the arrow", |rt, _| tap(rt, "crew-phone-back")),
+        ("Escape", |rt, _| {
+            let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
+            rt.update_if(|s, tx| crate::keys::on_key(s, &escape, tx));
         }),
-        ("the phone's own", |rt| set(rt, |s| moved(s, "#/crew/m/mia/about"))),
+        ("the phone's own", |rt, from| set(rt, |s| moved(s, from))),
     ];
-    for (name, way) in ways {
-        let mut rt = on_today(PHONE);
-        set(&mut rt, |s| {
-            s.open_about_here("mia");
-            s.select_about_tab(AboutTab::Abilities);
-        });
-        set(&mut rt, |s| s.open_crew_apps(Some("mia")));
-        assert_eq!(label(&rt, "crew-phone-back"), "Back to About");
-        assert!(!present(&rt, "crew-apps-back"), "one way back on a phone");
-        way(&mut rt);
-        set(&mut rt, |_| {});
-        assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() }, "{name}");
-        assert!(rt.state.crew_ui.about && rt.state.crew_ui.about_tab == AboutTab::Abilities, "{name}");
-        assert_eq!(hash(&rt), "#/crew/m/mia/about", "{name}");
+    let mia = CrewPage::Member { id: "mia".into() };
+    for (from, words, page) in [("#/crew/m/mia/about", "Back to About", mia.clone()), ("#/crew/schedule", "Back to Schedule", CrewPage::Schedule)] {
+        for (name, way) in ways {
+            let mut rt = on_today(PHONE);
+            set(&mut rt, |s| match &page {
+                CrewPage::Schedule => s.open_crew_page(CrewPage::Schedule),
+                _ => {
+                    s.open_about_here("mia");
+                    s.select_about_tab(AboutTab::Abilities);
+                }
+            });
+            assert_eq!(hash(&rt), from);
+            set(&mut rt, |s| s.open_crew_apps(Some("mia")));
+            assert_eq!(label(&rt, "crew-phone-back"), words);
+            assert!(!present(&rt, "crew-apps-back"), "one way back on a phone");
+            way(&mut rt, from);
+            set(&mut rt, |_| {});
+            assert_eq!(rt.state.crew.crew_page, page, "{name} to {from}");
+            assert_eq!(hash(&rt), from, "{name}");
+            if page == mia {
+                assert!(rt.state.crew_ui.about && rt.state.crew_ui.about_tab == AboutTab::Abilities, "{name}");
+            }
+        }
     }
+
+    let mut rt = on_today(DESKTOP);
+    set(&mut rt, |s| s.open_crew_page(CrewPage::Schedule));
+    set(&mut rt, |s| s.open_crew_apps(Some("mia")));
+    assert_eq!(label(&rt, "crew-apps-back"), "Back to Schedule", "a computer says the same");
+    tap(&mut rt, "crew-apps-back");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Schedule);
+
+    // Opened on this page, there is none before it.
+    let mut rt = on_today(PHONE);
+    set(&mut rt, |s| s.open_crew_apps(Some("mia")));
+    rt.state.crew_address.behind.clear();
+    set(&mut rt, |_| {});
+    assert_eq!(label(&rt, "crew-phone-back"), "Back to About");
+    tap(&mut rt, "crew-phone-back");
+    assert_eq!(rt.state.crew.crew_page, mia);
+    assert!(rt.state.crew_ui.about && rt.state.crew_ui.about_tab == AboutTab::Abilities);
 }

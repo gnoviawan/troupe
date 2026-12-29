@@ -249,13 +249,12 @@ impl State {
     /// Where the back arrow of the page goes: to the page the user came from, else to the one this
     /// page belongs to.
     pub(super) fn crew_back_place(&self) -> Place {
-        if let Some(id) = self.apps_opened_for() {
-            return Place::Member { id, about: true };
-        }
         let here = self.crew_place_under();
         let before = self.crew_address.behind.last().and_then(|hash| Place::of(hash));
         before
             .filter(|last| *last != here && *last != Place::Hire && last.parent().as_ref() != Some(&here) && self.crew_has(last))
+            // The apps for a teammate belong to their Abilities.
+            .or_else(|| self.apps_opened_for().map(|id| Place::Member { id, about: true }))
             .or_else(|| here.parent())
             .unwrap_or(Place::Today)
     }

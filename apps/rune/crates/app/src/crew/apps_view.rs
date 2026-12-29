@@ -4,6 +4,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_apps::{self, ShelfApp, Tint, hidden_line, plain_name};
+use model::crew_route::Place;
 use model::settings::mcp::{self as servers, Object, Tone};
 use model::settings::mcp_catalog::{self as catalog, Block, More, Row, Search};
 use rune::{Color, El, TextEdit, col, el, icon, row, text, text_input};
@@ -611,10 +612,11 @@ fn search_field(s: &State, t: &'static Tokens, phone: bool) -> El {
     out
 }
 
-/// "Back to Mia", when the page was opened from her Abilities.
-fn back_link(t: &'static Tokens, m: &CrewMemberView) -> El {
+/// "Back to Mia", when it leads to her Abilities, else to the page that opened this one.
+fn back_link(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
     let c = &t.colors;
-    let label = format!("Back to {}", m.name);
+    let to_them = s.page_from_code().is_some() || s.crew_back_place() == Place::Member { id: m.id.clone(), about: true };
+    let label = if to_them { format!("Back to {}", m.name) } else { s.leave_crew_page_words().to_owned() };
     row()
         .key("crew-apps-back")
         .role("button")
@@ -630,7 +632,7 @@ fn back_link(t: &'static Tokens, m: &CrewMemberView) -> El {
         .on_press(|s: &mut State| s.leave_crew_page())
 }
 
-/// The teammate whose Abilities opened the page.
+/// The teammate for whom the page adds apps.
 fn page_member(s: &State) -> Option<&CrewMemberView> {
     let id = s.crew_apps.member.as_ref()?;
     s.crew.members.iter().find(|m| &m.id == id)
@@ -701,7 +703,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     page.bar(match member {
         Some(m) => {
             let bar = row().key("crew-top").w_full().h(ui::shell::TOP_ROW).px(16.0).items_center().border_sides([0.0, 0.0, 1.0, 0.0], c.border);
-            bar.child(back_link(t, m)).child(el().grow(1.0).h_full().window_drag())
+            bar.child(back_link(s, t, m)).child(el().grow(1.0).h_full().window_drag())
         }
         None => super::settings_rail::top_bar(t),
     })
