@@ -740,6 +740,7 @@ fn seeded_start(engine: &OrchestratorEngine, parent: &str) -> tokio_util::sync::
             root: CHAT.to_string(),
             parent_agent: AgentId(parent.to_string()),
             parent_run: None,
+            work: Default::default(),
             cancel: cancel.clone(),
         },
     );
@@ -860,6 +861,7 @@ async fn stopping_a_run_that_is_still_starting_cancels_the_start() {
                 root: CHAT.to_string(),
                 parent_agent: AgentId("agent-parent".to_string()),
                 parent_run: None,
+                work: Default::default(),
                 cancel: cancel.clone(),
             },
         );

@@ -271,7 +271,8 @@ async fn a_stop_in_words_lets_the_round_finish_its_reply() {
     assert_eq!(ana.lock().len(), 2, "nobody is told of ben's");
 }
 
-/// Its report begins a turn that goes on with the round, and ends well.
+/// Its report may have begun a turn that goes on with the round. That ends well,
+/// or is stopped with the job.
 #[tokio::test]
 async fn a_stop_in_the_chat_counts_while_a_sub_agent_still_works() {
     let host = host(&["ana"], Some("ana"));
@@ -290,7 +291,7 @@ async fn a_stop_in_the_chat_counts_while_a_sub_agent_still_works() {
 
     host.goes_on_in(&chat, "ana", "subagent-wake-1").await;
     drop(helper);
-    release(&mut ends);
+    let _ = ends.pop_front().unwrap().send(());
     let is_over = |job: &Work| job.state == CrewWorkState::Ended;
     let job = host.until_job("ana", "the stop", is_over).await;
     assert_eq!(job.why, Some(CrewWorkWhy::Stopped));

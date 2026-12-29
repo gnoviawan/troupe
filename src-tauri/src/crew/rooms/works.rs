@@ -185,6 +185,12 @@ impl Work {
         self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::Asks)
     }
 
+    /// A person ended it before it was done.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.why == Some(CrewWorkWhy::Stopped)
+    }
+
     /// It stands still until the members may hand off again.
     #[must_use]
     pub fn halted_by_hand_offs(&self) -> bool {

@@ -35,6 +35,7 @@ mod run;
 mod send;
 mod settings;
 mod sinks;
+mod stop_work;
 mod stored_agents;
 mod task_engine;
 mod tasks;

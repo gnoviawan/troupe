@@ -2588,6 +2588,11 @@ connection without write access may watch and does not count, because it cannot 
   own idea is `not_here`, and until a client has watched `works` it is `not_shown`, and no member is
   told to use it. Only a session that runs in a member's home has the tool, as with
   `crew_skill_save`.
+- **A stop by the person**, with `stop`, in words, or with the chat's own Stop while a round runs,
+  also stops the sub-agents that `turnId` and the rounds started: started with `subagent_start`,
+  waiting as a task, or inside the member's own agent where that one lets the host stop them. What
+  they reported and nobody read, and what they still report, starts no turn. A sub-agent of
+  another turn of the chat works on.
 - **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
   says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
 - **Push and unread:** while another round follows, the end of a turn of the work sends no push and

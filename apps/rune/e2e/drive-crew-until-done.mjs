@@ -365,9 +365,11 @@ async function stopWithSubAgent() {
     await poll('Stop in the message box', { key: `${base}-send`, text: 'Stop Ana' }, 10_000)
     await clickKey(`${base}-send`)
     await says(STOCK, 'Stopped by you at 1 of 3', 60_000)
-    // The sub-agent ends after 12 s and tells Ana so. That must begin no round.
+    // The sub-agent works for 12 s and is stopped with the job. Ana says nothing more.
     await sleep(25_000)
     await says(STOCK, 'Stopped by you at 1 of 3', 1_000)
+    if (await countElements({ contains: '1 update from a helper' }))
+      throw new Error('the sub-agent told Ana something after the stop')
     return `${works}, ${await snapSettled('sub-agent-stopped')}`
   })
 }
