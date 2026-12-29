@@ -193,7 +193,8 @@ impl State {
             }
             giving.came.insert(id, came);
         }
-        if giving.came.values().any(|came| *came != Came::Has) {
+        // Somebody still has a question, a reason or a tick.
+        if !giving.picked.is_empty() || giving.came.values().any(|came| *came != Came::Has) {
             return;
         }
         let have: Vec<String> = giving.came.keys().cloned().collect();

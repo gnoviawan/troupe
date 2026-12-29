@@ -98,6 +98,21 @@ fn one_who_cannot_have_it_says_why_and_can_be_asked_again() {
 }
 
 #[test]
+fn a_tick_outlives_the_answer_to_a_question() {
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, GO);
+    reply(&mut rt, Ok(gifts(&[("mia", "given"), ("raka", "sameName")])));
+    tap(&mut rt, "crew-skill-give-to-leo");
+    tap(&mut rt, "crew-skill-give-both-raka");
+    reply(&mut rt, Ok(gifts(&[("raka", "given")])));
+    assert!(present(&rt, PAGE) && !disabled(&rt, GO), "Leo has a tick and nothing yet");
+    tap(&mut rt, GO);
+    assert_eq!(sent(&rt)["to"], json!(["leo"]));
+    reply(&mut rt, Ok(gifts(&[("leo", "given")])));
+    assert!(!present(&rt, PAGE) && says(&rt, "Leo, Mia and Raka have it too."));
+}
+
+#[test]
 fn a_skill_for_one_group_is_not_given_and_the_sheet_says_why() {
     let mut rt = drawn(crew::skill_give_only_in_group_scene, DESKTOP);
     assert!(says(&rt, "Bima uses this only for Board team.") && says(&rt, "Press “Use everywhere” first"));
