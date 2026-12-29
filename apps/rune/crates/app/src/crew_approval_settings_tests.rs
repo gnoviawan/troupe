@@ -568,8 +568,9 @@ fn what_always_asks_is_said_the_same_way_in_all_three_places() {
         for place in places {
             let mut s = State::default();
             place(&mut s);
+            let honest = crew::approval_settings::always_asks_words(&s);
             let words = texts(&runtime_with(s, size));
-            assert!(words.iter().any(|w| w.contains(crew::approval_settings::ALWAYS_ASKS)), "{words:?}");
+            assert!(words.iter().any(|w| w.contains(honest)), "{words:?}");
             assert!(!words.iter().any(|w| w.contains("always set to ask") || w.contains("ask you every time")));
         }
     }

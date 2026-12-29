@@ -39,6 +39,7 @@ fn every_host_category_has_its_icon_and_a_new_one_gets_the_lock() {
     let list = always_asks(&json!([{"id":"payments","label":"Paying"},{"id":"new","label":"New"}])).unwrap();
     assert_eq!(always_icon(&list[0].id), "Banknote");
     assert_eq!(always_icon(&list[1].id), "Lock");
+    assert_eq!(always_icon(CHECK_FIRST), "AlertTriangle");
 }
 
 #[test]

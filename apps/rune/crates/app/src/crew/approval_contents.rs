@@ -57,6 +57,17 @@ fn folded(words: El, line: f32, lines: usize, fold: bool) -> El {
         .child(words)
 }
 
+/// What goes out stands on a ground of its own, apart from what the card says about it.
+fn tile(t: &Tokens, words: El) -> El {
+    col()
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .radius(8.0)
+        .fill(t.colors.muted)
+        .child(words)
+}
+
 /// The contents, or None when the title says everything. `away` is a card outside the member's
 /// own chat, where the chat can show more.
 pub(super) fn view(
@@ -90,15 +101,7 @@ pub(super) fn view(
             fold.lines,
             cut && !open,
         );
-        parts.push(
-            col()
-                .w_full()
-                .px(12.0)
-                .py(10.0)
-                .radius(8.0)
-                .fill(c.muted)
-                .child(line),
-        );
+        parts.push(tile(t, line));
     }
     if !words.facts.is_empty() {
         long |= words.facts.len() > fold.facts
@@ -144,19 +147,22 @@ pub(super) fn view(
     if let Some(said) = &words.text {
         let cut = fold.is_long(said);
         long |= cut;
-        let line = if phone { 22.0 } else { 24.0 };
+        let line = if phone { 24.0 } else { 22.0 };
         let font = if phone {
             sans(15.0, 400.0, line)
         } else {
-            sans(16.0, 400.0, line)
+            sans(14.0, 400.0, line)
         };
         let said = text(said.clone())
             .font(font)
-            .color(c.foreground)
+            .color(c.secondary_foreground)
             .wrap_anywhere()
             .w_full()
             .key(format!("crew-approval-preview-{id}"));
-        parts.push(folded(said, line, fold.lines, cut && !open));
+        parts.push(
+            tile(t, folded(said, line, fold.lines, cut && !open))
+                .key(format!("crew-approval-letter-{id}")),
+        );
     }
     if long {
         let id = id.clone();

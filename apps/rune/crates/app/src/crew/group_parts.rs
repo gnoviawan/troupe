@@ -118,7 +118,7 @@ pub(super) fn before_acting(
 
 /// What "Without asking" lets happen, as a teammate's Brain tab warns of it. It speaks of those who
 /// are set to it as well, because the others still ask.
-pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
+pub(super) fn at_once(s: &State, t: &Tokens, key: &str, phone: bool) -> El {
     const FIRST: &str = "Teammates set to Without asking start at once and don't ask you first.";
     row()
         .key(key.to_owned())
@@ -128,12 +128,12 @@ pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
         .gap(12.0)
         .items_start()
         .child(icon(&i::ALERT_TRIANGLE, 14.0).color(t.colors.warning).mt(2.0).a11y_hidden())
-        .child(warned(t, FIRST, phone))
+        .child(warned(s, t, FIRST, phone))
 }
 
 /// `first` in amber, and in quiet words after it what always asks all the same.
-pub(super) fn warned(t: &Tokens, first: &str, phone: bool) -> El {
-    text(format!("{first} {}", super::approval_settings::ALWAYS_ASKS))
+pub(super) fn warned(s: &State, t: &Tokens, first: &str, phone: bool) -> El {
+    text(format!("{first} {}", super::approval_settings::always_asks_words(s)))
         .font(if phone { sans(15.0, 400.0, 22.0) } else { sans(12.0, 400.0, 18.0) })
         .color(t.colors.muted_foreground)
         .spans(vec![Span::new(0, first.len()).color(t.colors.warning)])

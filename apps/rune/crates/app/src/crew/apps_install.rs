@@ -17,7 +17,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use super::app_sheet::{details, problem};
-use super::approval_settings::ALWAYS_ASKS;
+use super::approval_settings::always_asks_words;
 use super::apps::Step;
 use super::apps_view::{SIGN_IN_FAILED, button, host_of, member_card, member_row, quiet, tile, waiting, words};
 use crate::State;
@@ -251,7 +251,7 @@ fn facts(s: &State, t: &'static Tokens, filling: &Filling, view: &Value, warning
             .child(text(line).font(words(phone, 400.0)).color(t.colors.foreground).wrap_anywhere().grow(1.0).min_w(0.0))
     };
     let mut rows: Vec<El> = lines.into_iter().enumerate().map(|(n, (glyph, line))| fact(format!("crew-app-fact-{n}"), glyph, line)).collect();
-    rows.push(fact("crew-app-always-asks".into(), &i::LOCK, ALWAYS_ASKS.into()));
+    rows.push(fact("crew-app-always-asks".into(), &i::LOCK, always_asks_words(s).into()));
     card(t, "crew-app-facts", rows)
 }
 

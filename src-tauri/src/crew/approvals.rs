@@ -210,7 +210,7 @@ impl GuardContext {
 }
 
 /// Whether an argument of this name holds an action or a tool name.
-fn action_key(key: &str) -> bool {
+pub(super) fn action_key(key: &str) -> bool {
     matches!(word_parts(key).concat().as_str(),
         "action" | "actions" | "actionname" | "actionslug" | "actiontype" | "operation" | "operations" | "operationname"
         | "operationtype" | "op" | "method" | "methodname" | "verb" | "function" | "functionname" | "tool" | "tools"
@@ -218,7 +218,7 @@ fn action_key(key: &str) -> bool {
 }
 
 /// Arguments that hold the arguments of another call.
-const ARGUMENT_KEYS: [&str; 5] = ["arguments", "args", "input", "params", "parameters"];
+pub(super) const ARGUMENT_KEYS: [&str; 5] = ["arguments", "args", "input", "params", "parameters"];
 
 /// Conservative: a false positive only costs one extra ask.
 const PAYMENT_WORDS: [&str; 12] = [
@@ -234,7 +234,7 @@ pub fn mentions_payment(text: &str) -> bool {
 /// More recipients than this in one call is mass messaging.
 const MAX_RECIPIENTS: usize = 10;
 
-fn recipient_key(key: &str) -> bool {
+pub(super) fn recipient_key(key: &str) -> bool {
     let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
     key.contains("recipient") || matches!(key.as_str(),
         "to" | "cc" | "bcc" | "emails" | "emailaddresses" | "addresses" | "phonenumbers" | "phones"
