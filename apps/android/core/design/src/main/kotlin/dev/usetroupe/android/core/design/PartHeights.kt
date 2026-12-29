@@ -11,9 +11,9 @@ import kotlin.math.ceil
 
 // Heights of parts that are not drawn yet, for a sheet that decides once how tall it is.
 
-/** One line of [style], at the text size of the phone. */
+/** One line of [style] as it is drawn: its `sp` say less than that in larger text. */
 @Composable
-fun lineHeightOf(style: TextStyle): Dp = with(LocalDensity.current) { whole(style.lineHeight.toDp()) }
+fun lineHeightOf(style: TextStyle): Dp = sizeOf("A", style).height
 
 /** A `SheetRow` with a line under its name. */
 @Composable
