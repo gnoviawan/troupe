@@ -1801,6 +1801,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-today-link-back", crew::today_link_back_scene),
             ("crew-today-menu", crew::today_menu_scene),
             ("crew-today-paused", crew::today_paused_scene),
+            ("crew-today-paused-light", crew::today_paused_light_scene),
             ("crew-today-quiet", crew::today_quiet_scene),
             ("crew-today-routines", crew::today_columns_scene),
             ("crew-today-routines-all", crew::today_all_scene),

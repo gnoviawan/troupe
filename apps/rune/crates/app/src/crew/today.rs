@@ -199,8 +199,10 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let working = super::today_rows::working(s, t, phone);
     let hello = super::intro::hello_list(s, t, phone);
     let quiet = quiet && ideas.is_none() && working.is_none();
-    // Whether a day is quiet, or the first, is known only then.
-    let try_these = heard.known().then(|| super::intro::or_try(s, t, phone, quiet)).flatten();
+    // Whether a day is quiet, or the first, is known only then. A crew that is paused is not asked to
+    // start something new.
+    let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
+    let try_these = (heard.known() && !paused).then(|| super::intro::or_try(s, t, phone, quiet)).flatten();
     let side = super::today_routines::columns(s, t, phone);
     if phone {
         // A person on a phone writes to someone on that one's page, so there is no box here.

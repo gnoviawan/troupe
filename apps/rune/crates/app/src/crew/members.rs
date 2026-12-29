@@ -26,6 +26,8 @@ pub(crate) struct Feeds {
     /// Activity keeps one member's rows.
     pub member: Option<String>,
     pub activity: super::activity_state::Ui,
+    /// Today lists everything that the pause skipped.
+    pub skipped_all: bool,
 }
 
 #[derive(Default)]

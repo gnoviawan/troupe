@@ -405,6 +405,7 @@ crew-today-ideas 320x844
 crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
+crew-today-paused-light
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines

@@ -140,12 +140,37 @@ pub fn today_quiet_scene(s: &mut State) {
     an_empty_day(s);
 }
 
-/// `--scene crew-today-paused`: a full page whose crew starts nothing.
-pub fn today_paused_scene(s: &mut State) {
+/// A crew that was paused two days ago, with `more` runs of before.
+fn paused(s: &mut State, more: Vec<Value>) {
     crew(s);
     show(s, routines());
-    s.crew_ui.routines.fill(RunsOf::Today, &done(Vec::new()));
+    let skipped = |routine: (&str, &str), member: &str, day: i64, hour: i64| {
+        let mut out = run(&format!("s{}-{day}", routine.0), routine, member, "skipped", today(day * DAY + hour * HOUR), Value::Null);
+        out["stopReason"] = json!("paused");
+        out
+    };
+    let sweep = |day| skipped(("sweep", "Morning inbox sweep"), "leo", day, 8);
+    let unpaid = |day| skipped(("unpaid", "Chase the invoices nobody paid since last month"), "bima", day, 9);
+    let promo = skipped(("promo", "Weekend promo"), "raka", -2, 10);
+    let sales = skipped(("sales", "Weekly sales"), "bima", -2, 7);
+    let mut runs = vec![sweep(-1), sweep(-2), unpaid(-1), unpaid(-2), promo, sales];
+    runs.extend(more);
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": runs }));
     s.crew.paused_until = Some(now_ms() as u64 + 86_400_000);
+}
+
+/// `--scene crew-today-paused`: a full page whose crew starts nothing, with what the pause skipped.
+pub fn today_paused_scene(s: &mut State) {
+    let before = run("before", ("sweep", "Morning inbox sweep"), "leo", "succeeded", today(-3 * DAY + 8 * HOUR), json!("42 emails"));
+    paused(s, vec![before]);
+}
+
+/// `--scene crew-today-paused-light`: the same in light mode, on a day with something done.
+pub fn today_paused_light_scene(s: &mut State) {
+    let mut by_hand = run("by-hand", ("sales", "Weekly sales"), "bima", "succeeded", today(0), json!("Up 4%"));
+    by_hand["trigger"] = json!("manual");
+    paused(s, vec![by_hand]);
+    s.dark = false;
 }
 
 /// `--scene crew-today-checking`: the crew and its routines are read, who needs the user is not.
