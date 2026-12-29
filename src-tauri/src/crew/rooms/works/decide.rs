@@ -4,7 +4,7 @@
 
 use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState, CrewWorkWhy};
 
-use super::{told, Counts, LastLook, Wish, Work};
+use super::{told, Counts, LastLook, Wish, Work, MAX_LATE_MS};
 
 /// Rounds in a row that may bring nothing new.
 const MAX_STUCK: u32 = 3;
@@ -132,9 +132,10 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
                 at: now.saturating_add(MINUTE_MS),
             }
         }
-        // One that stands when its time has come is no reason to try for ever.
+        // The chat may still go on a little later. One that stands long after
+        // its time is no reason to try for ever.
         TurnEnd::AiLimit { until: Some(until) }
-            if until > now && work.rounds <= work.rounds_max =>
+            if until.saturating_add(MAX_LATE_MS) > now && work.rounds <= work.rounds_max =>
         {
             return Step::Wait {
                 until,

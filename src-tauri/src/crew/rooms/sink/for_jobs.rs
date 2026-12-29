@@ -6,10 +6,8 @@ use serde_json::Value;
 
 use super::RoomsSink;
 use crate::acp::provider_errors::ProviderErrorKind;
+use crate::crew::rooms::works::MAX_LATE_MS;
 use crate::crew::store::now_ms;
-
-/// How long a chat that is to go on by itself is waited for after its time.
-const MAX_LATE_MS: u64 = 2 * 60 * 1000;
 
 impl RoomsSink {
     /// Whether a job says when the person hears of the turn that ends in `chat`

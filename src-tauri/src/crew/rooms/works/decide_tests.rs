@@ -148,7 +148,11 @@ fn what_stops_a_round_from_outside_says_so() {
     };
     assert_eq!(limit(Some(HOUR)), waits);
     let halted = Step::Halt(CrewWorkWhy::AiLimit);
-    assert_eq!(limit(Some(0)), halted, "it still stands at its time");
+    let known = TurnEnd::AiLimit { until: Some(HOUR) };
+    let late = HOUR + MAX_LATE_MS;
+    let just_passed = decide(&work, known, late - 1);
+    assert_eq!(just_passed, waits, "the chat may be a little late");
+    assert_eq!(decide(&work, known, late), halted, "it does not go on");
     let mut last = in_round();
     last.rounds = last.rounds_max + 1;
     let until = Some(HOUR);
