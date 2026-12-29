@@ -272,6 +272,8 @@ fn a_file_that_changes_while_it_is_open_says_so_and_the_new_one_can_be_shown() {
     assert!(says(&rt, NEW_ONE) && says(&rt, "Deliver on Friday."));
     hears(&mut rt, &json!({"files": [notes(3, "gone", "b2")]}));
     assert!(!says(&rt, NEW_ONE) && says(&rt, "Deliver on Friday."), "what is open stays");
+    hears(&mut rt, &json!({"files": [notes(4, "here", "a1")]}));
+    assert!(!present(&rt, "crew-viewer-changed"), "it is the open one again");
 }
 
 #[test]

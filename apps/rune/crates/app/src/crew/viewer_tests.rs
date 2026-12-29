@@ -536,6 +536,41 @@ fn a_file_that_is_another_one_by_now_is_not_shown_for_the_one_that_was_pressed()
 }
 
 #[test]
+fn a_file_that_came_back_is_there_again() {
+    let mut rt = runtime_with(about(), PHONE);
+    let given = |mark: &str| Handed::of(&row(mark), "orders.csv");
+    let (first, again) = (given("9a"), given("9a"));
+    update(&mut rt, |s| s.view_file(first));
+    reads(&mut rt, &row("9a").key(), Ok(b"Pak Budi,4".to_vec()));
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), None));
+    assert!(says(&rt, "This file is not there any more."));
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(again)));
+    assert!(says(&rt, "Pak Budi,4") && !present(&rt, "crew-viewer-changed"));
+
+    // One that could not be read while it was away from its place is read now.
+    let (first, again) = (given("9a"), given("9a"));
+    update(&mut rt, |s| s.view_file(first));
+    reads(&mut rt, &row("9a").key(), Err(("NOT_FOUND".into(), String::new())));
+    assert!(says(&rt, "This file is not there."));
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(again)));
+    reads(&mut rt, &row("9a").key(), Ok(b"Pak Budi,4".to_vec()));
+    assert!(says(&rt, "Pak Budi,4"));
+}
+
+#[test]
+fn the_new_one_can_be_shown_whatever_kept_the_old_one_from_the_screen() {
+    for code in ["NOT_FOUND", "CREW_FILE_AWAY", "READ_ERROR", "FILE_TOO_LARGE"] {
+        let mut rt = runtime_with(about(), PHONE);
+        update(&mut rt, |s| s.view_file(Handed::of(&row("9a"), "orders.csv")));
+        reads(&mut rt, &row("9a").key(), Err((code.into(), String::new())));
+        update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(Handed::of(&row("9b"), "orders.csv"))));
+        assert!(!present(&rt, "crew-viewer-again"), "{code}: only the new one is worth a press");
+        tap(&mut rt, "crew-viewer-show-new");
+        assert_eq!(fetched(&rt, &row("9b").key()), 1, "{code}");
+    }
+}
+
+#[test]
 fn a_made_file_that_is_too_long_to_show_is_not_fetched_before_a_copy_is_wanted() {
     let mut rt = runtime_with(about(), PHONE);
     let long = Handed { size: Some(30 * 1024 * 1024), ..Handed::of(&row("9a"), "orders.csv") };

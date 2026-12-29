@@ -296,14 +296,23 @@ impl State {
         self.crew.members.iter().find(owner).map(|m| m.name.clone())
     }
 
-    /// The file `was` is another one by now, or gone. One that is open stays as it is and says so, and
-    /// "Show the new one" shows `now`.
+    /// The file `was` is another one by now, gone, or there again. One that is open stays as it is and
+    /// says so, and "Show the new one" shows `now`.
     pub(crate) fn viewed_file_changed(&mut self, was: &Source, now: Option<Handed>) {
         let ui = &mut self.crew_ui.viewer;
         let is_it = |file: &Handed| file.source().is_some_and(|source| source.is_same_file(was));
         if ui.picture.as_ref().is_some_and(is_it) {
             ui.newer = now;
         } else if let Some(open) = ui.open.as_mut().filter(|open| is_it(&open.file)) {
+            if now.as_ref().is_some_and(|now| now.places == open.file.places) {
+                // It is the very file that is open.
+                open.since = Since::Same;
+                ui.newer = None;
+                if matches!(open.stage, Stage::Not(Trouble::Missing | Trouble::Changed)) {
+                    self.read_viewed();
+                }
+                return;
+            }
             // Of a web page nothing is on screen that could stay as it was.
             let is_lost = now.is_none() && matches!(open.stage, Stage::Page(_));
             if open.stage.is_shown() && !is_lost {

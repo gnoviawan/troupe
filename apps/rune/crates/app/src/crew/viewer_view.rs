@@ -284,10 +284,11 @@ impl Frame<'_> {
             let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Sm };
             Button::new(words).variant(variant).size(size).build(self.t).key(key)
         };
-        let again = why.is_for_now().then(|| button(say::TRY_AGAIN, ButtonVariant::Outline, "crew-viewer-again").on_press(State::read_viewed));
         // Without the new one there is nothing to ask for: its ids come with the news of it.
-        let new = (why == Trouble::Changed && self.s.crew_ui.viewer.has_newer())
-            .then(|| button(say::SHOW_NEW, ButtonVariant::Outline, "crew-viewer-show-new").on_press(State::read_viewed));
+        let has_newer = self.s.crew_ui.viewer.has_newer();
+        let new = has_newer.then(|| button(say::SHOW_NEW, ButtonVariant::Outline, "crew-viewer-show-new").on_press(State::read_viewed));
+        let again = (why.is_for_now() && !has_newer)
+            .then(|| button(say::TRY_AGAIN, ButtonVariant::Outline, "crew-viewer-again").on_press(State::read_viewed));
         let saving = self.s.keeps_viewed();
         let save = open.can_save().then(|| {
             let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Sm };

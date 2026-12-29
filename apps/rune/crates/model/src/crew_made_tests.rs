@@ -124,6 +124,9 @@ fn what_became_another_file_is_told_as_it_was() {
     assert!(was(&mut made, "delta.gone").is_empty(), "told once");
     assert!(was(&mut made, "delta.away").is_empty(), "nobody knows that it is another one");
     assert_eq!(was(&mut made, "delta.group_deleted").len(), 1);
+    let mut back = made.get("made-2").expect("a row").clone();
+    (back.rev, back.state) = (back.rev + 1, CrewMadeState::Here);
+    assert_eq!(made.add(&json!({"files": [back]})).others.len(), 1, "it is there again");
 }
 
 #[test]

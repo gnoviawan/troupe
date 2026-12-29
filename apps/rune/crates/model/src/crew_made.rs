@@ -42,7 +42,7 @@ pub struct Made {
 /// What a frame brought besides its rows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Told {
-    /// What is gone or another file by now, as it was.
+    /// What is gone, there again or another file by now, as it was.
     pub others: Vec<CrewMadeFile>,
     /// The chats in which the host looked at a turn whose id it did not know.
     pub chats: Vec<String>,
@@ -87,11 +87,11 @@ impl Made {
         Told { others, chats: self.look(frame) }
     }
 
-    /// The rows that are gone or have other bytes in `files`, as they were.
+    /// The rows that are gone, there again or have other bytes in `files`, as they were.
     fn others(&self, files: &[CrewMadeFile]) -> Vec<CrewMadeFile> {
         let is_other = |had: &&CrewMadeFile| {
             let now = files.iter().find(|file| file.id == had.id && file.rev > had.rev);
-            now.is_some_and(|now| now.mark != had.mark || (now.state == Is::Gone && had.state != Is::Gone))
+            now.is_some_and(|now| now.mark != had.mark || (now.state == Is::Gone) != (had.state == Is::Gone))
         };
         self.files.iter().filter(is_other).cloned().collect()
     }
