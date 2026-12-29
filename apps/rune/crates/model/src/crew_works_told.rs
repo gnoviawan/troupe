@@ -29,6 +29,8 @@ pub enum Stand {
 #[must_use]
 pub fn stand(work: &CrewWork, paused: bool, now: i64) -> Stand {
     match work.state {
+        // A newer computer has a state this app has no word for. What it asks for is still an answer.
+        Is::Unknown if !work.answers.is_empty() => Stand::NeedsYou,
         Is::Offered | Is::Unknown => Stand::Quiet,
         Is::Working if work.phase == Some(Phase::NeedsYou) => Stand::Asks,
         // A pause lets the round that runs end.
@@ -112,11 +114,17 @@ pub fn began_in_run(work: &CrewWork, run: &str) -> bool {
     work.turn_id.strip_prefix("routine-") == Some(run)
 }
 
+/// `turns` in the order they were asked for, as [`handed_on`] reads them for each job.
+#[must_use]
+pub fn oldest_first(turns: &[Turn]) -> Vec<&Turn> {
+    let mut out: Vec<&Turn> = turns.iter().collect();
+    out.sort_by_key(|turn| (turn.created_at, turn.seq));
+    out
+}
+
 /// The ids of the turns that were handed on in the rounds of a job, and of those they handed on.
 #[must_use]
-pub fn handed_on<'a>(turns: &'a [Turn], work: &CrewWork) -> BTreeSet<&'a str> {
-    let mut oldest_first: Vec<&Turn> = turns.iter().collect();
-    oldest_first.sort_by_key(|turn| (turn.created_at, turn.seq));
+pub fn handed_on<'a>(oldest_first: &[&'a Turn], work: &CrewWork) -> BTreeSet<&'a str> {
     let mut out = BTreeSet::new();
     for turn in oldest_first {
         let in_round = turn.from_chat_turn_id.as_deref().is_some_and(|from| has_turn(work, from));

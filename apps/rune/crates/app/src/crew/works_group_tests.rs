@@ -334,7 +334,12 @@ fn a_card_in_view_an_offer_and_a_job_that_is_over_have_no_button() {
 #[test]
 fn a_job_that_stands_still_says_that_it_needs_the_person() {
     for size in [DESKTOP, PHONE] {
-        for state in [json!({"phase": "needs_you"}), json!({"state": "halted", "phase": null, "why": "stuck", "answers": ["go_on", "stop"]})] {
+        // The last is of a newer computer, in a state this app has no word for.
+        for state in [
+            json!({"phase": "needs_you"}),
+            json!({"state": "halted", "phase": null, "why": "stuck", "answers": ["go_on", "stop"]}),
+            json!({"state": "handed_over", "phase": null, "answers": ["go_on", "stop"]}),
+        ] {
             let mut s = live(crew::group_until_away_scene);
             tells_of(&mut s, &[of_group(&state)]);
             let mut rt = drawn(s, size);

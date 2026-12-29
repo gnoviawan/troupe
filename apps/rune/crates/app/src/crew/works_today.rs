@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use model::crew::{CrewMemberView, TodayRow};
 use model::crew_activity::{self as activity, Row};
 use model::crew_groups::CrewGroupView;
-use model::crew_rooms::TurnState;
+use model::crew_rooms::{Turn, TurnState};
 use model::crew_works::{self as works, About};
 use model::crew_works_told::{self as told, Stand};
 use troupe_protocol::ws::{CrewWork, CrewWorkWhy as Why};
@@ -35,14 +35,16 @@ pub(super) enum Whose<'a> {
     Group(&'a str),
 }
 
-impl Job<'_> {
-    fn belongs_to(&self, whose: Whose<'_>) -> bool {
-        match whose {
-            Whose::Member(id) => self.group.is_none() && self.member.id == id,
-            Whose::Group(id) => self.group.is_some_and(|group| group.id == id),
+impl Whose<'_> {
+    fn has(self, work: &CrewWork) -> bool {
+        match self {
+            Whose::Member(id) => work.group_id.is_none() && work.member_id == id,
+            Whose::Group(id) => work.group_id.as_deref() == Some(id),
         }
     }
+}
 
+impl Job<'_> {
     /// Whether another row that tells of its beginning or of its parts would say the same again.
     pub fn speaks_for_its_rounds(&self) -> bool {
         !matches!(self.stand, Stand::Quiet | Stand::Left)
@@ -76,18 +78,23 @@ impl Working<'_> {
 
 pub(super) fn working(s: &State) -> Working<'_> {
     let mut chats = today::board(s).working;
-    let mut jobs = s.jobs();
+    let turns = told::oldest_first(s.crew_ui.hand_offs.rows(&Of::Everyone));
+    let mut jobs: Vec<Job<'_>> = s.jobs().filter(|job| job.stand == Stand::Works).collect();
     jobs.retain(|job| {
-        if job.stand != Stand::Works {
-            return false;
-        }
-        let its = s.chats_of(job.work);
+        let its = chats_of(&turns, job.work);
         chats.retain(|row| !its.contains(row.session_id));
         // While all it can do is wait for the person, "Needs you" has it.
         let waits = |chat: &&str| s.chat_waiting(chat) > 0;
         its.iter().any(|chat| s.busy_in(chat) && !waits(chat)) || !its.iter().any(waits)
     });
     Working { jobs, chats }
+}
+
+/// The chats where a job is at work: its own, and those of the parts it handed on that run now.
+fn chats_of<'a>(oldest_first: &[&'a Turn], work: &'a CrewWork) -> BTreeSet<&'a str> {
+    let parts = told::handed_on(oldest_first, work);
+    let run = oldest_first.iter().filter(|turn| turn.state == TurnState::Running && parts.contains(turn.id.as_str()));
+    run.filter_map(|turn| turn.chat_id.as_deref()).chain([work.chat_id.as_str()]).collect()
 }
 
 impl State {
@@ -98,34 +105,43 @@ impl State {
     }
 
     /// The jobs of everybody on the crew, the oldest first.
-    pub(super) fn jobs(&self) -> Vec<Job<'_>> {
+    pub(super) fn jobs(&self) -> impl Iterator<Item = Job<'_>> {
+        self.crew_ui.works.list.all().iter().filter_map(move |work| self.job_now(work))
+    }
+
+    /// Those of one row of the rail. Every row asks on every drawing, so no other job is looked at.
+    fn jobs_of(&self, whose: Whose<'_>) -> impl Iterator<Item = Job<'_>> {
+        self.crew_ui.works.list.all().iter().filter(move |work| whose.has(work)).filter_map(move |work| self.job_now(work))
+    }
+
+    /// Where a job stands now. None when its teammate or its group is gone.
+    pub(super) fn job_now<'a>(&'a self, work: &'a CrewWork) -> Option<Job<'a>> {
         let now = now_ms() as i64;
-        let all = self.crew_ui.works.list.all().iter();
-        all.filter_map(|work| {
-            let member = self.crew.members.iter().find(|m| m.id == work.member_id)?;
-            let group = match &work.group_id {
-                Some(id) => Some(self.group_named(id)?),
-                None => None,
-            };
-            let stand = match told::stand(work, held(self, &member.id, now), now) {
-                // The person has answered, and the teammate reads it.
-                Stand::NeedsYou if work.why == Some(Why::Asks) && self.busy_in(&work.chat_id) => Stand::Works,
-                stand => stand,
-            };
-            Some(Job { work, member, group, stand })
-        })
-        .collect()
+        let member = self.crew.members.iter().find(|m| m.id == work.member_id)?;
+        let group = match &work.group_id {
+            Some(id) => Some(self.group_named(id)?),
+            None => None,
+        };
+        let stand = match told::stand(work, held(self, &member.id, now), now) {
+            // The person has answered, and the teammate reads it.
+            Stand::NeedsYou if work.why == Some(Why::Asks) && self.busy_in(&work.chat_id) => Stand::Works,
+            stand => stand,
+        };
+        Some(Job { work, member, group, stand })
     }
 
     /// How many jobs stand still until the person answers on their cards. One whose round asks for
     /// something is not among them: that request is counted already.
     pub(super) fn jobs_waiting(&self, whose: Option<Whose<'_>>) -> usize {
-        let ours = |job: &&Job<'_>| job.stand == Stand::NeedsYou && whose.is_none_or(|whose| job.belongs_to(whose));
-        self.jobs().iter().filter(ours).count()
+        let waits = |job: &Job<'_>| job.stand == Stand::NeedsYou;
+        match whose {
+            Some(whose) => self.jobs_of(whose).filter(waits).count(),
+            None => self.jobs().filter(waits).count(),
+        }
     }
 
     pub(super) fn job_running(&self, whose: Whose<'_>) -> Option<&CrewWork> {
-        self.jobs().into_iter().find(|job| job.stand == Stand::Works && job.belongs_to(whose)).map(|job| job.work)
+        self.jobs_of(whose).find(|job| job.stand == Stand::Works).map(|job| job.work)
     }
 
     /// Whether a teammate is at work outside the groups. Between two rounds of a job they still are.
@@ -140,14 +156,6 @@ impl State {
         self.crew_ui.rooms.running(group) > 0 || self.job_running(Whose::Group(group)).is_some()
     }
 
-    /// The chats where a job is at work: its own, and those of the parts it handed on that run now.
-    fn chats_of<'a>(&'a self, work: &'a CrewWork) -> BTreeSet<&'a str> {
-        let turns = self.crew_ui.hand_offs.rows(&Of::Everyone);
-        let parts = told::handed_on(turns, work);
-        let run = turns.iter().filter(|turn| turn.state == TurnState::Running && parts.contains(turn.id.as_str()));
-        run.filter_map(|turn| turn.chat_id.as_deref()).chain([work.chat_id.as_str()]).collect()
-    }
-
     /// Open the talk with the card of a job, at that card.
     pub(super) fn open_job(&mut self, id: &str) {
         let Some(chat) = self.crew_ui.works.list.get(id).map(|work| work.chat_id.clone()) else { return };
@@ -160,7 +168,7 @@ impl State {
 
     /// The rows of Activity with a row for each job, and without those its rounds would add.
     pub(super) fn activity_with_jobs<'a>(&'a self, rows: Vec<Row<'a>>, now: i64, whose: Option<&str>) -> Vec<Row<'a>> {
-        let ours = self.jobs().into_iter().filter(|job| whose.is_none_or(|id| job.member.id == id));
+        let ours = self.jobs().filter(|job| whose.is_none_or(|id| job.member.id == id));
         let jobs: Vec<(&CrewWork, Stand)> = ours.map(|job| (job.work, job.stand)).collect();
         activity::with_jobs(rows, &jobs, self.crew_ui.hand_offs.rows(&Of::Everyone), now)
     }

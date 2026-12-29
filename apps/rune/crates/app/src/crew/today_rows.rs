@@ -195,7 +195,7 @@ impl<'a> Entry<'a> {
 pub(super) fn needs_you(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let chats = today::board(s).needs_you;
     let chats = chats.iter().map(|chat| Entry::waits(s, chat));
-    let jobs = s.jobs().into_iter().filter(|job| job.stand == Stand::NeedsYou);
+    let jobs = s.jobs().filter(|job| job.stand == Stand::NeedsYou);
     chats.chain(jobs.map(|job| Entry::job(s, &job))).map(|entry| entry.needs_you(s, t, phone)).collect()
 }
 

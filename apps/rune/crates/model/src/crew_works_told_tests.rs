@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::CrewWork;
 
-use super::{Stand, handed_on, how_far, reason, result, stand, title, wants};
+use super::{Stand, handed_on, how_far, oldest_first, reason, result, stand, title, wants};
 use crate::crew_rooms::Turn;
 use crate::crew_works::About;
 
@@ -33,6 +33,8 @@ fn a_job_stands_in_one_place_at_a_time() {
     assert_eq!(stands(json!({"state": "waiting", "nextAt": NOW + 5})), Stand::Later(NOW + 5));
     assert_eq!(stands(json!({"state": "waiting", "nextAt": NOW - 5})), Stand::Works, "it is about to begin");
     assert_eq!(stands(json!({"state": "halted", "why": "limit"})), Stand::NeedsYou);
+    assert_eq!(stands(json!({"state": "handed_over", "answers": ["go_on"]})), Stand::NeedsYou, "a newer computer asks for something");
+    assert_eq!(stands(json!({"state": "handed_over"})), Stand::Quiet);
     assert_eq!(stands(json!({"state": "ended", "why": "done"})), Stand::Done);
     assert_eq!(stands(json!({"state": "ended", "why": "stopped"})), Stand::Left);
     assert_eq!(stands(json!({"state": "ended", "why": "declined", "rounds": 0})), Stand::Quiet);
@@ -84,6 +86,6 @@ fn what_a_round_handed_on_is_part_of_the_job_and_so_is_what_that_handed_on() {
     };
     // As the host lists them: newest first.
     let turns = [turn("deeper", 3, "crew-price", "price"), turn("price", 2, "r2", "g2"), turn("other", 1, "u7", "g1")];
-    let ids: Vec<_> = handed_on(&turns, &work(&json!({}))).into_iter().collect();
+    let ids: Vec<_> = handed_on(&oldest_first(&turns), &work(&json!({}))).into_iter().collect();
     assert_eq!(ids, ["deeper", "price"]);
 }
