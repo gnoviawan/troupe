@@ -1079,11 +1079,13 @@ describe('switchAgent (story 3)', () => {
     // The second send fires while the first is still parked in spawn.
     const second = useAcpStore.getState().sendPrompt('s-old', 'second')
     releaseSpawn({ agentId: 'agent-new', capabilities: {}, authMethods: [] })
-    await Promise.all([first, second])
+    // It is refused, not dropped: the composer keeps its text.
+    await expect(second).rejects.toThrow('the agent switch did not happen')
+    await first
     await flushTurnEnd()
 
     const state = useAcpStore.getState()
-    // ONE spawn, ONE marker, ONE remap — the second send was ignored.
+    // ONE spawn, ONE marker, ONE remap — the second send started nothing.
     expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === 'acp_spawn_agent')).toHaveLength(1)
     expect(
       vi.mocked(invoke).mock.calls.filter((c) => c[0] === 'acp_record_agent_switch')
