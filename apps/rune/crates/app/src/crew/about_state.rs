@@ -599,11 +599,14 @@ impl State {
         self.open_about_memory(&id);
     }
 
-    /// Whether no note can be changed now: the crew is only to read, another change is on its way, or
-    /// the host has not all of them.
+    /// Whether the crew is only to read, or another command about the notes is on its way.
+    pub(super) fn notes_busy(&self) -> bool {
+        self.crew.read_only || self.crew_ui.memory.pending.is_some()
+    }
+
+    /// Whether no note can be added or removed now: the host has not all of them, or [`Self::notes_busy`].
     fn notes_wait(&self) -> bool {
-        self.crew.read_only
-            || self.crew_ui.memory.pending.is_some()
+        self.notes_busy()
             || matches!(&self.crew_ui.memory.status, MemoryStatus::Ready(view) if view.truncated)
     }
 
@@ -643,8 +646,9 @@ impl State {
     }
 
     /// A note that a group had to itself counts everywhere from now on, if it still says what `seen` does.
+    /// The file stays as it is, so it can be too long to change.
     pub(crate) fn use_note_everywhere(&mut self, id: &str, seen: &crew::MemoryNote) {
-        if !self.notes_wait() {
+        if !self.notes_busy() {
             let note = json!({"memberId": id, "noteId": seen.id, "text": seen.text});
             self.memory_call("crew_member_memory_everywhere", note, id, MemoryPending::Everywhere, Some(crate::ids::uuid()));
         }

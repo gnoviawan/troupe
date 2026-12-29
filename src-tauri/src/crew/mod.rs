@@ -112,6 +112,7 @@ pub fn view_value(view: &CrewView) -> Value {
         return value;
     };
     fields.remove("placeChats");
+    fields.remove("privateWork");
     let members = fields.get_mut("members").and_then(Value::as_array_mut);
     for (member, of) in members.into_iter().flatten().zip(&view.state.members) {
         member["chats"] = json!(view.state.chats_of(of));

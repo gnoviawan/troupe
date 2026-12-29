@@ -641,7 +641,6 @@ impl CrewStore {
     pub fn delete_group(&self, id: &str) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
-        next.groups.retain(|group| group.id != id);
         next.group_deleted(id, now_ms());
         self.finish(next)
     }
