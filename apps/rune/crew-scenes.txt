@@ -113,7 +113,20 @@ crew-approval-lost
 crew-approval-many
 crew-approval-many-light
 crew-approval-own-answers
+crew-approval-panel 1024x768
 crew-approval-payment
+crew-approval-picture 1440x900 390x844 320x640
+crew-approval-picture-after
+crew-approval-picture-changed
+crew-approval-picture-checks
+crew-approval-picture-coming
+crew-approval-picture-group
+crew-approval-picture-light
+crew-approval-picture-many
+crew-approval-picture-online
+crew-approval-picture-pdf
+crew-approval-picture-today
+crew-approval-picture-unreadable
 crew-approval-sent
 crew-approval-shape
 crew-approval-two

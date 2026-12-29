@@ -14,13 +14,14 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::approval_guard::Aim;
+use super::approval_picture as picture;
 use crate::State;
 
 /// The mark, and the space after it. What stands under a sentence starts where its words do.
 const MARK: f32 = 14.0;
 const GAP: f32 = 8.0;
 
-const fn words_font(phone: bool) -> TextStyle {
+pub(super) const fn words_font(phone: bool) -> TextStyle {
     if phone { sans(15.0, 400.0, 22.0) } else { sans(14.0, 400.0, 20.0) }
 }
 
@@ -142,10 +143,16 @@ pub(super) fn command_note(t: &Tokens, r: &ApprovalRequest, words: &Words, phone
 }
 
 /// The same lines over the chat's own prompt for request `id`, which draws the answers this card
-/// can't.
+/// can't, and over them the files that go along.
 pub(crate) fn over_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool) -> Option<El> {
     let r = s.crew_ui.approvals.get(id)?;
-    let aim = Aim::at(s, super::approval_talk::PROMPT, id);
+    let list = super::approval_talk::PROMPT;
+    let aim = Aim::at(s, list, id);
+    let parts: Vec<El> = picture::beside(s, t, r, None, phone, list)
+        .into_iter()
+        .chain(view(s, t, r, phone, &aim))
+        .chain(picture::lines(s, t, r, phone, list))
+        .collect();
     // The lines tell how wide they are, so the space around them is not theirs.
-    view(s, t, r, phone, &aim).map(|lines| col().w_full().px(16.0).py(10.0).child(lines))
+    (!parts.is_empty()).then(|| col().w_full().px(16.0).py(10.0).gap(12.0).children(parts))
 }

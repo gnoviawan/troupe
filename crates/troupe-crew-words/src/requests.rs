@@ -5,6 +5,7 @@ use serde::Deserialize;
 use crate::changed::{Changed, changed};
 use crate::names::humanize;
 use crate::request_words::Verb;
+use crate::shown_files::RequestFile;
 
 /// The host caps edited text at 8 KiB of UTF-8.
 pub const MAX_EDIT_BYTES: usize = 8192;
@@ -182,6 +183,16 @@ pub struct ApprovalRequest {
     /// The host's sentence for a member that was asked and still uses all of it.
     #[serde(default)]
     pub looked_again: Option<String>,
+    /// The files it would send, only while it waits. None from an older host, which does not look at
+    /// them, and for a request without any.
+    #[serde(default)]
+    pub files: Vec<RequestFile>,
+    /// How many more there are than `files` has.
+    #[serde(default)]
+    pub more_files: usize,
+    /// The host's sentence for a file that was changed right after the yes.
+    #[serde(default)]
+    pub changed_after_yes: Option<String>,
     /// The rule that let it through without a person.
     #[serde(default)]
     pub rule_id: Option<String>,
@@ -291,7 +302,7 @@ impl ApprovalRequest {
     #[must_use]
     pub fn offer(&self, edit_supported: bool) -> Offer {
         let verb = self.verb();
-        let yes = if self.looks_wrong() { verb.anyway() } else { verb.yes() };
+        let yes = if self.looks_wrong() || self.hides_a_file() { verb.anyway() } else { verb.yes() };
         let allow = self.option("allow_once").map(|id| (id, yes));
         let reject = self.option("reject_once").map(|id| (id, verb.no()));
         // Edit gives the member other words, which only makes sense for something with words.

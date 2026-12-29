@@ -5,7 +5,8 @@
 //! it can come to stand where the buttons of a request were, or of the question before it.
 //!
 //! The pause begins again when the card comes to stand somewhere else (`card_places`): what stood
-//! above it grew, a strip came over the message box, the keyboard opened. Scrolling is no move. Two
+//! above it grew, a strip came over the message box, the keyboard opened. It does so too when a file
+//! on the card is another one than before. Scrolling is no move. Two
 //! lists can show the same card, and each has its own pause.
 //!
 //! While it lasts the buttons are dim and do not answer the pointer ([`Aim`]). That begins with the
@@ -38,6 +39,12 @@ fn is_over(at: f64, now: f64) -> bool {
 }
 
 impl Stood {
+    /// The card of `id` holds its buttons back for another moment: a press on it did not count.
+    pub(super) fn again(&mut self, id: &str) {
+        let card = format!("{id} ");
+        self.since.retain(|seen, _| !seen.starts_with(&card));
+    }
+
     /// When the frame was drawn whose places are told now.
     pub(super) fn drawn_at(&self) -> f64 {
         self.looks.map_or(0.0, |[before, _]| before)
@@ -45,11 +52,12 @@ impl Stood {
 }
 
 impl State {
-    /// A card by what it is and which buttons it has.
+    /// A card by what it is, which buttons it has and which files a yes of it is for.
     fn crew_card_seen(&self, id: &str) -> String {
         let editing = self.crew_ui.approval.editing.contains(id);
         let open = self.crew_today_card().is_some_and(|r| r.request_id == id);
-        format!("{id} {editing} {open}")
+        let files = self.crew_ui.approvals.get(id).map(|r| super::approval_picture::stands_for(self, r));
+        format!("{id} {editing} {open}{}", files.unwrap_or_default())
     }
 
     /// The ids of the requests and the questions that stand as cards.

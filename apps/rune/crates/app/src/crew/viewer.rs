@@ -543,8 +543,8 @@ impl State {
         let Some(place) = file.places.first().cloned() else { return };
         if let Some(store) = &self.session.chat.images {
             match file.source() {
-                // Its key stands for its very bytes, and its row may have them.
-                Some(Source::Made { .. }) => store.ask_again(&place),
+                // Its key stands for its very bytes, and its row or its card may have them.
+                Some(Source::Made { .. } | Source::Asked { .. }) => store.ask_again(&place),
                 _ => store.read_anew(&place),
             }
         }
