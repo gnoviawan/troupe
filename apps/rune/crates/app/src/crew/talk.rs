@@ -317,8 +317,8 @@ fn widest(look: Look, el: El, phone: f32) -> El {
     }
 }
 
-/// A person's message with Copy left of it. In Crew it is a whole row, where the narrowest phone has less room than the
-/// bubble may take, so it gives way.
+/// A person's message with Copy left of it. In Crew it is a whole row. The narrowest phone has less
+/// room there than the bubble may take, so it gives way.
 pub(super) fn bubble(look: Look, copy: Option<El>, words: El) -> El {
     if look.code {
         // In a column the bubble is as wide as its longest line, as Code's is. So Copy is beside it.
