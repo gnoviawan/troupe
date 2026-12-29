@@ -312,6 +312,8 @@ mod crew_activity_tests;
 #[cfg(test)]
 mod crew_activity_told_tests;
 #[cfg(test)]
+mod crew_small_phone_tests;
+#[cfg(test)]
 mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;
@@ -1760,6 +1762,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
             ("crew-about-brain-account", crew::about_brain_account_scene),
+            ("crew-about-brain-account-used", crew::about_brain_account_used_scene),
             ("crew-about-brain-go-on", crew::about_brain_go_on_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
             ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
@@ -1806,6 +1809,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-home", crew::code_home_scene),
             ("code-crew-home-light", crew::code_home_light_scene),
             ("code-crew-hire-profile", crew::code_hire_profile_scene),
+            ("code-crew-chat-apps", crew::code_chat_apps_scene),
             ("code-crew-chat-group", crew::code_chat_group_scene),
             ("code-crew-first-chat", crew::code_first_chat_scene),
             ("crew-member-simple", crew::simple_scene),

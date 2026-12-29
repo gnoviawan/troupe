@@ -88,7 +88,8 @@ mod about_saved;
 mod about_scenes;
 pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
-    brain_account_scene as about_brain_account_scene, brain_go_on_scene as about_brain_go_on_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
+    brain_account_scene as about_brain_account_scene, brain_account_used_scene as about_brain_account_used_scene,
+    brain_go_on_scene as about_brain_go_on_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
     brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
     job_saved_scene as about_job_saved_scene, job_shared_scene as about_job_shared_scene,
     let_go_since_scene,
@@ -131,7 +132,7 @@ pub(crate) mod code_home;
 pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
-    apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_folded_scene, code_initiative_scene,
+    apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_chat_apps_scene, code_folded_scene, code_initiative_scene,
     code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
 };
 pub(crate) mod code_tabs;

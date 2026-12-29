@@ -508,7 +508,8 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, if phone { 22.0 } else { 20.0 }))
         .color(t.colors.foreground)
         .wrap()
-        .max_lines(2)
+        // Two lines of a small phone end before what it is for.
+        .max_lines(if phone { 3 } else { 2 })
         .min_w(0.0);
     let check = r.check_short().map(|check| {
         let font = sans(if phone { 15.0 } else { 14.0 }, 400.0, if phone { 22.0 } else { 20.0 });
