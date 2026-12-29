@@ -118,8 +118,8 @@ fn what_became_another_file_is_told_as_it_was() {
     let first = made.get("made-1").expect("a row").clone();
     assert_eq!(was(&mut made, "delta.changed_by_the_member"), [first]);
     assert_eq!(was(&mut made, "delta.gone").len(), 1);
-    assert_eq!(was(&mut made, "delta.gone"), [], "told once");
-    assert_eq!(was(&mut made, "delta.away"), [], "nobody knows that it is another one");
+    assert!(was(&mut made, "delta.gone").is_empty(), "told once");
+    assert!(was(&mut made, "delta.away").is_empty(), "nobody knows that it is another one");
     assert_eq!(was(&mut made, "delta.group_deleted").len(), 1);
 }
 
