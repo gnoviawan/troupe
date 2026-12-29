@@ -311,3 +311,38 @@ fn settings_promises_an_address_only_where_the_computer_looks() {
     s.crew_ui.approval_settings.always.retain(|a| a.id != "check_first");
     assert!(!words(&s).contains("address"));
 }
+
+/// The one line with `address` in it, and how wide the address and what follows it are in its size.
+fn new_here(address: &str, size: (f32, f32)) -> (ElementInfo, f32) {
+    let says = format!("New here: {address}.");
+    let mut rt = runtime_with(with(json!([{ "kind": "new", "about": "to", "value": address, "says": says }])), size);
+    // The first frame tells the lines how wide they are.
+    look(&mut rt);
+    look(&mut rt);
+    let font = if size == DESKTOP { ui::type_::sans(14.0, 400.0, 20.0) } else { ui::type_::sans(15.0, 400.0, 22.0) };
+    let (wide, _) = rune::text::measure(&says["New here: ".len()..], &[], font, None);
+    (at(&rt, &line(0)), wide)
+}
+
+/// The names of the addresses and not the addresses are in what a failed test says.
+#[test]
+fn an_address_stands_on_one_line_where_it_fits_and_breaks_where_it_does_not() {
+    let addresses = [("the scene's", "orders@roaster-pay.example"), ("the widest", "wwwwwwwwww@mmmmmmmmmm.example")];
+    for (name, address) in addresses {
+        for size in [SMALL, PHONE, DESKTOP] {
+            let (line, wide) = new_here(address, size);
+            let drawn = line.text_size.expect("words")[0];
+            assert!(drawn <= line.rect[2] + 0.5, "{name} at {size:?}: nothing hangs over its box");
+            assert!(!line.text_cut, "{name} at {size:?}: and nothing is cut");
+            if wide + 1.0 <= line.rect[2] {
+                // A line as wide as the whole address holds it, as the words before it are shorter.
+                assert!(drawn >= wide - 0.5, "{name} at {size:?}: it is not broken");
+            }
+        }
+    }
+    // The room is there on every phone but the smallest.
+    for size in [PHONE, DESKTOP] {
+        let (line, wide) = new_here(addresses[0].1, size);
+        assert!(wide + 1.0 <= line.rect[2], "{size:?}");
+    }
+}

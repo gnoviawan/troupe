@@ -50,6 +50,10 @@ pub struct RequestAnswer {
     pub device_name: Option<String>,
     #[serde(default)]
     pub edited: bool,
+    /// When the member was asked to look at what is strange again. Only with a no.
+    #[serde(default)]
+    pub check_at: Option<u64>,
+    /// Whether an edit or a check reached the member's chat.
     #[serde(default)]
     pub follow_up: Option<String>,
 }
@@ -174,6 +178,12 @@ pub struct ApprovalRequest {
     /// A yes counts only where the whole card is seen, as here. Not from a notification.
     #[serde(default)]
     pub needs_screen: bool,
+    /// The member can be asked to look at what is strange again. Never from an older host.
+    #[serde(default)]
+    pub can_check: bool,
+    /// The host's sentence for a member that was asked and still uses all of it.
+    #[serde(default)]
+    pub looked_again: Option<String>,
     /// The rule that let it through without a person.
     #[serde(default)]
     pub rule_id: Option<String>,
@@ -420,10 +430,26 @@ impl ApprovalRequest {
         self.drafted().unwrap_or_default().to_owned()
     }
 
-    /// Answered with an edit that still waits to reach its member.
+    /// Answered with an edit or a check that still waits to reach its member.
     #[must_use]
-    pub fn edit_queued(&self) -> bool {
-        !self.is_pending() && self.answer.as_ref().is_some_and(|a| a.edited && a.follow_up.as_deref() == Some("queued"))
+    pub fn is_follow_up_queued(&self) -> bool {
+        self.has_follow_up("queued")
+    }
+
+    fn has_follow_up(&self, state: &str) -> bool {
+        !self.is_pending() && self.answer.as_ref().is_some_and(|a| (a.edited || a.check_at.is_some()) && a.follow_up.as_deref() == Some(state))
+    }
+
+    /// Refused so that the member looks at what is strange again.
+    #[must_use]
+    pub fn is_check(&self) -> bool {
+        self.answer.as_ref().is_some_and(|a| a.check_at.is_some())
+    }
+
+    /// The member could not be asked for that. The host tries once more when it is told to.
+    #[must_use]
+    pub fn check_failed(&self) -> bool {
+        self.is_check() && self.has_follow_up("not_delivered")
     }
 }
 
@@ -551,16 +577,21 @@ impl Approvals {
         self.requests.iter().find(|r| r.request_id == id)
     }
 
-    /// Why an answered request's outcome did not reach the member: its edit was never
-    /// delivered. The host resolves the request before it reports this, so it belongs on the
+    /// Why an answered request's outcome did not reach the member: its edit or its check was
+    /// never delivered. The host resolves the request before it reports this, so it belongs on the
     /// result line, not only on the card.
     #[must_use]
     pub fn failure(&self, r: &ApprovalRequest, name: &str) -> Option<String> {
         if r.is_pending() {
             return None;
         }
-        let undelivered = r.answer.as_ref().is_some_and(|a| a.edited && a.follow_up.as_deref() == Some("not_delivered"));
-        self.errors.get(&r.request_id).cloned().or_else(|| undelivered.then(|| not_delivered_copy(name)))
+        let lost = || {
+            if r.check_failed() {
+                return Some(r.check_not_delivered(name));
+            }
+            r.has_follow_up("not_delivered").then(|| not_delivered_copy(name))
+        };
+        self.errors.get(&r.request_id).cloned().or_else(lost)
     }
 
     /// The rule that let `r` through: the one the host names, or the first that fits when it names none.

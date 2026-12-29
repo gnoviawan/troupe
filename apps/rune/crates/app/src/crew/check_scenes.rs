@@ -45,6 +45,7 @@ fn strange(mut entry: Value, findings: Vec<Value>) -> Value {
     }
     entry["findings"] = Value::Array(findings);
     entry["needsScreen"] = json!(true);
+    entry["canCheck"] = json!(true);
     entry
 }
 
@@ -55,8 +56,15 @@ fn mail(s: &mut State, title: &str, to: &str, subject: &str, body: &str, finding
     waiting(s, entry, Some(json!({"to": to, "subject": subject, "body": body})));
 }
 
+const ORDER_TITLE: &str = "Send the order to the roaster";
+
+/// The request of [`order`] with the words of [`ORDER`].
+fn mia_order() -> Value {
+    request("perm-mia", "mia", "crew-mia", 1, ORDER_TITLE, "mcp__gmail__send_email", "gmail", Some(ORDER), None)
+}
+
 fn order(s: &mut State, body: &str, findings: Vec<Value>) {
-    mail(s, "Send the order to the roaster", "orders@roaster-pay.example", "Order for December", body, findings);
+    mail(s, ORDER_TITLE, "orders@roaster-pay.example", "Order for December", body, findings);
 }
 
 /// `--scene crew-check-alike`: an address that is almost the roaster's.
@@ -76,6 +84,28 @@ pub fn amount_scene(s: &mut State) {
     let entry = request("perm-mia", "mia", "crew-mia", 1, "Send invoice 0412 to Bu Sari", "mcp__gmail__send_email", "gmail", Some(body), None);
     let raw = json!({"to": "sari@tokosari.example", "subject": "Invoice 0412", "body": body, "attachments": ["/home/dina/invoices/0412.pdf"]});
     waiting(s, strange(entry, vec![amount()]), Some(raw));
+}
+
+/// `--scene crew-check-asked`: the moment after "Ask Mia to check": nothing went out, and she looks.
+pub fn asked_scene(s: &mut State) {
+    alike_scene(s);
+    let mut entry = strange(mia_order(), vec![alike()]);
+    let now = crate::ids::now_ms() as u64;
+    entry["state"] = json!("answered");
+    entry["resolvedAt"] = json!(now);
+    entry["answer"] = json!({"optionId": "reject", "at": now, "edited": false, "checkAt": now, "followUp": "queued"});
+    s.session.chat.acp.pending_permissions.clear();
+    s.rail.live.activity.replace(json!({"sessions": {}})).expect("scene activity");
+    s.crew_requests_watched(&json!({"requests": [entry]}));
+}
+
+/// `--scene crew-check-again`: she looked, and asks once more with the same address.
+pub fn again_scene(s: &mut State) {
+    alike_scene(s);
+    let mut entry = strange(mia_order(), vec![alike()]);
+    entry["canCheck"] = json!(false);
+    entry["lookedAgain"] = json!("Mia looked again and still uses it.");
+    s.crew_ui.approvals.apply(&json!({"requests": [entry]})).expect("scene requests");
 }
 
 /// `--scene crew-check-link`: the words of a link name another site than it goes to.

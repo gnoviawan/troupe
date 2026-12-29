@@ -47,6 +47,7 @@ mod app_source_words;
 pub(crate) mod approvals;
 mod approval_card;
 pub(crate) use approval_card::{after_prompt as after_approval_prompt, dock_card as approval_dock_card};
+mod approval_check;
 mod approval_contents;
 mod approval_finding;
 pub(crate) use approval_finding::over_prompt as over_approval_prompt;
@@ -55,8 +56,8 @@ pub use ask_scenes::{code_own_answers_scene, lost_scene as approval_lost_scene, 
 pub(crate) mod approval_guard;
 mod check_scenes;
 pub use check_scenes::{
-    account_scene as check_account_scene, alike_light_scene as check_alike_light_scene, alike_scene as check_alike_scene,
-    amount_scene as check_amount_scene, code_scene as check_code_scene, command_scene as check_command_scene, edit_scene as check_edit_scene,
+    account_scene as check_account_scene, again_scene as check_again_scene, alike_light_scene as check_alike_light_scene, alike_scene as check_alike_scene,
+    amount_scene as check_amount_scene, asked_scene as check_asked_scene, code_scene as check_code_scene, command_scene as check_command_scene, edit_scene as check_edit_scene,
     group_scene as check_group_scene, link_scene as check_link_scene, many_open_scene as check_many_open_scene,
     many_scene as check_many_scene, older_host_scene as check_older_host_scene, rtl_scene as check_rtl_scene,
     several_scene as check_several_scene, today_scene as check_today_scene,

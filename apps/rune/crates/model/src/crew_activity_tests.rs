@@ -163,6 +163,9 @@ fn a_row_says_who_did_what() {
     assert_eq!(What::Answered(&r).title("Leo"), "You allowed Leo to send the reply to Pak Budi");
     r.answer.as_mut().expect("an answer").option_id = Some("no".into());
     assert_eq!(What::Answered(&r).title("Leo"), "You didn't allow Leo to send the reply to Pak Budi");
+    r.answer.as_mut().expect("an answer").check_at = Some(1);
+    assert_eq!(What::Answered(&r).title("Leo"), "You asked Leo to check: Send the reply to Pak Budi");
+    r.answer.as_mut().expect("an answer").check_at = None;
     r.title = "wants to post the promo".into();
     assert_eq!(What::Waiting(&r).title("Leo"), "Leo wants to post the promo");
     r.title = "Pak Budi asked why the order is late.".into();

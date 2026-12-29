@@ -328,3 +328,28 @@ fn ages_read_like_the_mockup() {
     assert_eq!(age(0, 8 * 60_000), "8 min ago");
     assert_eq!(age(0, 3 * 3_600_000), "3 h ago");
 }
+
+#[test]
+fn a_check_reads_as_a_no_and_says_who_looks() {
+    let mut a = Approvals::default();
+    let check = |id: &str, follow_up: &str| {
+        let mut r = entry(id, "answered", 1);
+        r["answer"] = json!({"optionId":"no","at":2,"edited":false,"checkAt":2,"followUp":follow_up});
+        r
+    };
+    let mut phone = check("phone", "queued");
+    phone["answer"]["deviceName"] = json!("Dina's phone");
+    let mut offered = entry("offered", "pending", 3);
+    offered["canCheck"] = json!(true);
+    a.apply(&ledger(vec![check("q", "queued"), check("d", "delivered"), check("n", "not_delivered"), phone, offered, entry("old", "pending", 4)])).unwrap();
+    let line = |id: &str| a.get(id).unwrap().outcome("Leo", None);
+    assert_eq!((line("q"), line("d")), ("Not sent. Leo checks it.".to_owned(), "Not sent. Leo checks it.".to_owned()));
+    assert_eq!(line("phone"), "Not sent. Leo checks it · from Dina's phone");
+    let failure = |id: &str| a.failure(a.get(id).unwrap(), "Leo");
+    assert_eq!(failure("n").as_deref(), Some("Not sent. Leo couldn't be asked."));
+    assert!(failure("q").is_none() && failure("d").is_none());
+    assert!(a.get("n").unwrap().check_failed() && !a.get("q").unwrap().check_failed());
+    assert!(a.get("q").unwrap().is_follow_up_queued() && !a.get("d").unwrap().is_follow_up_queued());
+    // An older computer offers nothing.
+    assert!(a.get("offered").unwrap().can_check && !a.get("old").unwrap().can_check);
+}

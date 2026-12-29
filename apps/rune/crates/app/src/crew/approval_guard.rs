@@ -149,7 +149,7 @@ impl State {
 /// settles there.
 #[derive(Clone, Debug)]
 pub(super) struct Aim {
-    list: String,
+    pub list: String,
     id: String,
     pub settles: bool,
 }
