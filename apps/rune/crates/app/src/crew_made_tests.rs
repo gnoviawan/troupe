@@ -200,6 +200,13 @@ fn a_row_says_what_it_is_and_what_became_of_it() {
 }
 
 #[test]
+fn files_of_one_answer_stand_in_one_order_at_every_size() {
+    for size in SIZES {
+        assert_eq!(rows(&drawn(scenes::changed_scene, size)), [ROW, "crew-made-row-made-prices", "crew-made-row-made-notes"], "at {size:?}");
+    }
+}
+
+#[test]
 fn the_files_stand_first_under_the_answer_they_came_with() {
     for size in SIZES {
         let rt = drawn(scenes::one_scene, size);

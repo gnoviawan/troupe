@@ -71,6 +71,25 @@ fn an_answer_has_the_files_of_its_own_turn_and_the_rest_comes_last() {
 }
 
 #[test]
+fn files_of_one_time_stand_as_the_host_has_them_also_when_one_comes_again() {
+    let of = |id: &str, turn: &str, at: i64, rev: i64| {
+        json!({
+            "id": id, "rev": rev, "memberId": "bima", "from": {"by": "member", "at": at, "chatId": "chat", "turnId": turn}, "name": format!("{}.pdf", &id[..1]),
+            "kind": "pdf", "fits": true, "edited": false, "size": 1, "path": format!("/home/{}.pdf", &id[..1]), "elsewhere": false, "state": "here", "mark": id,
+        })
+    };
+    let mut made = Made::default();
+    // The turn before made `a` too, so its newest row is the last of the three.
+    let frame = json!({"files": [of("a1", "t1", 1, 1), of("c", "t2", 2, 2), of("b", "t2", 2, 3), of("a2", "t2", 2, 4)], "looked": []});
+    assert!(made.replace(&frame).is_some());
+    let folded = [("chat".to_owned(), "t1".to_owned())];
+    let order = |made: &Made| made.under(("chat", "t2"), |_| true, &folded, None).into_iter().map(|row| row.file.id).collect::<Vec<_>>();
+    assert_eq!(order(&made), ["c", "b", "a2"]);
+    made.add(&json!({"files": [of("c", "t2", 2, 9)]}));
+    assert_eq!(order(&made), ["c", "b", "a2"]);
+}
+
+#[test]
 fn the_host_says_which_turns_it_looked_at_also_when_there_is_nothing() {
     let made = after(&["delta.nothing_made"]);
     assert!(made.has_looked("chat-bima", "turn-2"));
@@ -201,6 +220,10 @@ fn each_state_says_what_is_so() {
     for (fields, who, expected) in table {
         assert_eq!(says(fields, who), expected);
     }
+    // A phone has one line for who changed it and whose it is.
+    let changed = row(json!({"edited": true}));
+    assert_eq!(words(&changed, of_another, Room::Wide).as_deref(), Some("PDF \u{b7} changed \u{b7} from Bima"));
+    assert_eq!(words(&changed, of_another, Room::Phone).as_deref(), Some("PDF \u{b7} changed by Bima"));
 }
 
 #[test]

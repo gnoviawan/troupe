@@ -141,18 +141,22 @@ impl Made {
             stands_under(&file.from, at.0, at.1, &placed) || theirs()
         };
         let shown = |file: &&CrewMadeFile| file.only_in.is_empty() || group.is_some_and(|group| file.only_in.iter().any(|id| id == group));
-        let mut rows: Vec<Row> = Vec::new();
-        for file in self.files.iter().filter(here).filter(shown) {
-            let same = |row: &&mut Row| file.path.is_some() && row.file.path == file.path;
+        // Each with its place in the host's list, whose order holds for all that were made at one time.
+        let mut rows: Vec<(usize, Row)> = Vec::new();
+        for (at, file) in self.files.iter().enumerate().filter(|(_, file)| here(file) && shown(file)) {
+            let same = |(_, row): &&mut (usize, Row)| file.path.is_some() && row.file.path == file.path;
             match rows.iter_mut().find(same) {
                 // What was new to the first of them is new to all of them.
-                Some(row) if row.file.from.at <= file.from.at => *row = Row { edited: row.edited && file.edited, file: file.clone() },
-                Some(row) => row.edited &= file.edited,
-                None => rows.push(Row { edited: file.edited, file: file.clone() }),
+                Some((was_at, row)) if row.file.from.at <= file.from.at => {
+                    *was_at = at;
+                    *row = Row { edited: row.edited && file.edited, file: file.clone() };
+                }
+                Some((_, row)) => row.edited &= file.edited,
+                None => rows.push((at, Row { edited: file.edited, file: file.clone() })),
             }
         }
-        rows.sort_by_key(|row| (row.file.kind == Kind::List, Reverse(row.file.from.at)));
-        rows
+        rows.sort_by_key(|(at, row)| (row.file.kind == Kind::List, Reverse(row.file.from.at), *at));
+        rows.into_iter().map(|(_, row)| row).collect()
     }
 }
 
