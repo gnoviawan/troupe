@@ -9,8 +9,9 @@
 //! A place for people is a field such as "from" or "email", and a line such as
 //! "From:" at the top of a mail, before its first empty line. Only an app has
 //! such places: a page, a file and a command are written by anybody, also by
-//! the member itself. In a mail an address at the sender's own site is the
-//! sender's too, unless everybody can get one there.
+//! the member itself. And only an app for mails or messages has a mail: what
+//! others give may begin like one. In a mail an address at the sender's own
+//! site is the sender's too, unless everybody can get one there.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -20,11 +21,15 @@ use serde_json::{Map, Value};
 
 use super::known::Keys;
 use super::words::{addresses_in, heard_in, of_number};
-use super::{alike, amounts, Address, AddressKind, Amount, Source, SourcePlace};
+use super::{amounts, Address, AddressKind, Amount, Source, SourcePlace};
 use crate::acp::events;
 use crate::crew::rooms::works::{names_of, repeats};
-use crate::crew::tool_name::{word_parts, READ_WORDS};
+use crate::crew::tool_name::{holds, word_parts, READ_WORDS};
 use crate::web::sink::AcpEvent;
+
+use mails::{first_mail, head_of, is_mail, is_sender, mail_of, Mail};
+
+pub(super) mod mails;
 
 /// Tool calls followed in one turn.
 const MAX_CALLS: usize = 500;
@@ -34,9 +39,6 @@ const MAX_READ: usize = 4 * 1024 * 1024;
 const MAX_FOUND: usize = 5_000;
 /// Texts in texts: some apps answer with JSON in a text in JSON.
 const MAX_DEPTH: usize = 3;
-/// The lines at the top of a mail.
-const MAX_HEAD_LINES: usize = 60;
-const MAX_NAME: usize = 40;
 
 /// Fields for people, without the signs between their words.
 const PEOPLE: [&str; 13] = [
@@ -64,10 +66,6 @@ const OF_A_PERSON: [&str; 6] = [
     "mobile",
 ];
 const HEAD: [&str; 5] = ["from", "sender", "to", "cc", "replyto"];
-/// One of these beside a sender makes it a mail or a message.
-const OF_A_MAIL: [&str; 9] = [
-    "subject", "body", "snippet", "text", "html", "content", "message", "payload", "headers",
-];
 /// What only holds the answer of an app.
 const HOLDS: [&str; 16] = [
     "content",
@@ -105,24 +103,68 @@ const NO_NUMBER: [&str; 9] = [
     "version",
 ];
 /// Tools that show pages.
-const PAGE_WORDS: [&str; 7] = [
-    "browser", "web", "webpage", "website", "scrape", "crawl", "navigate",
+const PAGE_WORDS: [&str; 13] = [
+    "browser",
+    "chrome",
+    "crawl",
+    "crawling",
+    "navigate",
+    "playwright",
+    "puppeteer",
+    "scrape",
+    "scraping",
+    "selenium",
+    "web",
+    "webpage",
+    "website",
 ];
-/// Tools for what the member may have written itself.
-const OWN_WORDS: [&str; 7] = [
+/// What an input is called that says which page to open. One more "s" is the
+/// same.
+const ADDRESS_ENDS: [&str; 4] = ["href", "link", "uri", "url"];
+/// Tools for mails and messages, next to those with "mail" in a word.
+const MAIL_WORDS: [&str; 13] = [
+    "chat",
+    "conversation",
+    "discord",
+    "dm",
+    "imap",
+    "inbox",
+    "message",
+    "messenger",
+    "outlook",
+    "slack",
+    "sms",
+    "telegram",
+    "whatsapp",
+];
+/// Tools for what the member, or anybody, may have written.
+const OWN_WORDS: [&str; 10] = [
+    "attachment",
+    "canvas",
+    "doc",
+    "document",
     "file",
-    "files",
     "filesystem",
-    "note",
-    "notes",
-    "memory",
     "memories",
+    "memory",
+    "note",
+    "pdf",
 ];
 /// With one of these in its name a call that also looks writes something down:
 /// "get_or_create_contact".
 const WRITE_WORDS: [&str; 20] = [
     "add", "and", "append", "create", "edit", "import", "insert", "new", "or", "post", "put",
     "save", "send", "set", "store", "sync", "then", "update", "upsert", "write",
+];
+
+/// What a database changes something with: a word, another that stands after it,
+/// and how many words after it at most. A tool "query" takes these too.
+const SQL_WRITES: [(&str, &str, usize); 5] = [
+    ("insert", "into", 3),
+    ("replace", "into", 1),
+    ("merge", "into", 1),
+    ("delete", "from", 1),
+    ("update", "set", 8),
 ];
 
 impl Source {
@@ -182,6 +224,8 @@ pub(super) struct Call {
     /// An app's tool. Some agents say of those too that they run a command.
     is_app: bool,
     repeats: bool,
+    /// It is a call of an app that makes different ones at once.
+    is_several: bool,
     /// Its app counts money in hundredths.
     in_cents: bool,
     /// The newest of what it said, in both places where an agent may put it.
@@ -251,9 +295,14 @@ impl Call {
         self.is_app |= input["server"].is_string();
         self.repeats |= repeats(tool, &self.kind);
         // An app for many tools has the name of the one that is meant inside.
-        let inner = ["tool_slug", "tool_name"].map(|name| input[name].as_str());
+        let mut inner = Vec::new();
+        for fields in inputs(input) {
+            let names = ["tool_slug", "tool_name"].map(|name| fields.get(name));
+            inner.extend(names.into_iter().flatten().filter_map(Value::as_str));
+        }
+        self.is_several |= inner.iter().any(|name| *name != inner[0]);
         let names = names_of(tool, &self.kind).into_iter();
-        for name in names.chain(inner.into_iter().flatten()) {
+        for name in names.chain(inner) {
             self.names.extend(word_parts(name));
             self.in_cents |= amounts::counts_in_cents(name);
         }
@@ -271,20 +320,38 @@ impl Call {
         words.iter().any(|word| self.names.contains(*word))
     }
 
-    /// Whether it writes nothing down, by its name.
+    /// Whether its names say that it is about one of `things`, or several.
+    fn is_about(&self, things: &[&str]) -> bool {
+        self.names.iter().any(|word| holds(things, word))
+    }
+
+    /// Whether what it gives surely is a mail or a message, when it is one of
+    /// an app.
+    fn is_for_mails(&self) -> bool {
+        self.names.iter().any(|word| word.contains("mail")) || self.is_about(&MAIL_WORDS)
+    }
+
+    /// Whether it writes nothing down, by its name and what a database is told.
     fn only_looks(&self) -> bool {
         let is_own = !self.is_app && matches!(self.kind.as_str(), "read" | "search" | "fetch");
-        is_own || (self.has_name(&READ_WORDS) && !self.has_name(&WRITE_WORDS))
+        let looks = is_own
+            || (self.has_name(&READ_WORDS) && !self.has_name(&WRITE_WORDS) && !self.is_several);
+        looks && !has_sql_that_writes(&self.input)
     }
 
     /// Reads all of it. That can be a whole page, so lock nothing meanwhile.
     pub(super) fn read(&self) -> Gave {
-        let is_page = (self.kind == "fetch" && !self.is_app) || self.has_name(&PAGE_WORDS);
-        let is_own = self.has_name(&OWN_WORDS);
+        let opens = self.opens();
+        let is_page =
+            opens.is_some() || (self.kind == "fetch" && !self.is_app) || self.has_name(&PAGE_WORDS);
+        let is_for_mails = self.is_for_mails();
+        // An app may have messages to a page of its own.
+        let is_own = self.is_about(&OWN_WORDS) || (self.is_about(&["page"]) && !is_for_mails);
+        let has_people = !is_page && !is_own && (self.is_app || self.kind == "other");
         let source = if is_page {
             Source {
                 place: SourcePlace::Page,
-                id: self.site().unwrap_or(0),
+                id: opens.unwrap_or(0),
             }
         } else {
             Source {
@@ -293,7 +360,8 @@ impl Call {
             }
         };
         let mut reader = Reader {
-            has_people: !is_page && !is_own && (self.is_app || self.kind == "other"),
+            has_people,
+            has_mails: has_people && is_for_mails,
             in_cents: self.in_cents,
             source,
             left: MAX_READ,
@@ -332,27 +400,36 @@ impl Call {
         }
     }
 
-    /// The site of the page that was opened.
-    fn site(&self) -> Option<u64> {
-        let fields = [Some(&self.input), self.input.get("arguments")];
-        let mut fields = fields.into_iter().flatten().filter_map(Value::as_object);
-        fields.find_map(|fields| {
-            let mut links = fields.iter().filter(|(name, _)| {
-                let name = plain(name);
-                name.ends_with("url") || name.ends_with("uri") || name.ends_with("link")
-            });
-            links.find_map(|(_, link)| {
-                let found = addresses_in(link.as_str()?);
+    /// The site of the page that it was to open, whatever the tool is called.
+    /// 0 when that is not one site.
+    fn opens(&self) -> Option<u64> {
+        let mut sites = HashSet::new();
+        for (name, value) in inputs(&self.input).into_iter().flatten() {
+            let name = plain(name);
+            let one = name.strip_suffix('s').unwrap_or(&name);
+            if !ADDRESS_ENDS.iter().any(|end| one.ends_with(end)) {
+                continue;
+            }
+            each_text(value, &mut |link| {
+                if link.trim().is_empty() {
+                    return;
+                }
+                let found = addresses_in(link);
                 let site = found.iter().find(|found| found.kind == AddressKind::Site);
-                site.map(|site| Keys::of(site).number)
-            })
-        })
+                sites.insert(site.map_or(0, |site| Keys::of(site).number));
+            });
+        }
+        let is_one = sites.len() == 1;
+        let first = sites.into_iter().next()?;
+        Some(if is_one { first } else { 0 })
     }
 }
 
 /// Goes through one answer.
 struct Reader {
     has_people: bool,
+    /// What looks like a mail is one.
+    has_mails: bool,
     in_cents: bool,
     source: Source,
     /// Bytes it may still read.
@@ -364,40 +441,6 @@ struct Reader {
     senders: HashMap<u64, Keys>,
     amounts: HashMap<Vec<u64>, Amount>,
     is_cut: bool,
-}
-
-/// The mail that something stands in.
-struct Mail {
-    sender: Keys,
-    source: Source,
-    /// The sender's own, when not everybody can have an address there.
-    site: Option<String>,
-}
-
-impl Mail {
-    fn sent_by(sender: &Address) -> Self {
-        let host = sender.key.rsplit_once('@').map_or("", |(_, host)| host);
-        let site = alike::site(host);
-        let sender = Keys::of(sender);
-        Self {
-            source: Source {
-                place: SourcePlace::Mail,
-                id: sender.number,
-            },
-            sender,
-            site: Some(site).filter(|site| !alike::is_public_mail(site)),
-        }
-    }
-
-    fn is_of_sender(&self, address: &Address) -> bool {
-        let host = match address.kind {
-            AddressKind::Mail => address.key.rsplit_once('@').map(|(_, host)| host),
-            AddressKind::Site => Some(address.key.as_str()),
-            AddressKind::Phone | AddressKind::Account => None,
-        };
-        let site = host.map(alike::site);
-        site.is_some() && site == self.site
-    }
 }
 
 impl Reader {
@@ -441,7 +484,7 @@ impl Reader {
                 return self.answer(&value, depth + 1);
             }
         }
-        let head = self.has_people.then_some(text).and_then(head_of);
+        let head = self.has_mails.then_some(text).and_then(head_of);
         let mail = head.and_then(|head| {
             for (name, value) in &head {
                 if HEAD.contains(&name.as_str()) {
@@ -466,7 +509,7 @@ impl Reader {
         let field = name.map(plain).unwrap_or_default();
         match value {
             Value::Object(fields) => {
-                let is_mail = self.has_people && is_mail(fields);
+                let is_mail = self.has_mails && is_mail(fields);
                 let own = is_mail.then_some(fields).and_then(mail_of);
                 if let Some(own) = &own {
                     self.sent(own.sender.clone());
@@ -476,7 +519,9 @@ impl Reader {
                 let named = fields.get("name").and_then(Value::as_str);
                 let value = fields.get("value").filter(|_| fields.len() == 2);
                 if let (Some(name), Some(value)) = (named, value) {
-                    self.data(Some(name), value, mail);
+                    let is_head = HEAD.contains(&plain(name).as_str());
+                    let name = (self.has_mails || !is_head).then_some(name);
+                    self.data(name, value, mail);
                     return;
                 }
                 let is_people = is_for_people(&field);
@@ -623,72 +668,23 @@ fn is_money(name: Option<&str>) -> bool {
     words.iter().any(|word| MONEY.contains(&word.as_str()))
 }
 
-/// The first mail address in `text`.
-fn first_mail(text: &str) -> Option<Address> {
-    let mut found = addresses_in(text).into_iter();
-    found.find(|address| address.kind == AddressKind::Mail)
-}
-
-fn is_mail(fields: &Map<String, Value>) -> bool {
-    let is_part = |name: &String| OF_A_MAIL.contains(&plain(name).as_str());
-    fields.keys().any(is_part)
-}
-
-fn is_sender(name: &str) -> bool {
-    matches!(plain(name).as_str(), "from" | "sender")
-}
-
-/// Who sent the mail that `fields` are of, when they say so.
-fn mail_of(fields: &Map<String, Value>) -> Option<Mail> {
-    let own = fields.iter().filter(|(name, _)| is_sender(name));
-    let own = own.map(|(_, value)| value);
-    let heads = [
-        Some(fields),
-        fields.get("payload").and_then(Value::as_object),
-    ];
-    let heads = heads.into_iter().flatten();
-    let heads = heads.filter_map(|fields| fields.get("headers")?.as_array());
-    let in_heads = heads.flatten().filter_map(|line| {
-        let name = line["name"].as_str()?;
-        is_sender(name).then(|| &line["value"])
-    });
-    let sender = own.chain(in_heads).find_map(|value| {
-        let mut sender = None;
-        each_text(value, &mut |text| {
-            if sender.is_none() {
-                sender = first_mail(text);
+/// The fields that were put into a call, also those under "arguments" and those
+/// of the calls under "tools", which some apps make at once.
+fn inputs(input: &Value) -> Vec<&Map<String, Value>> {
+    let mut found = Vec::new();
+    let mut left = vec![(input, 0)];
+    while let Some((value, depth)) = left.pop() {
+        match value {
+            Value::Array(values) => left.extend(values.iter().map(|value| (value, depth))),
+            Value::Object(fields) if depth <= MAX_DEPTH => {
+                found.push(fields);
+                let inner = ["arguments", "tools"].map(|name| fields.get(name));
+                left.extend(inner.into_iter().flatten().map(|value| (value, depth + 1)));
             }
-        });
-        sender
-    })?;
-    Some(Mail::sent_by(&sender))
-}
-
-/// The lines at the top of `text`, by their [`plain`] names, when it is a mail:
-/// each has a name, and one says who sent it.
-fn head_of(text: &str) -> Option<Vec<(String, String)>> {
-    let mut head: Vec<(String, String)> = Vec::new();
-    for line in text.trim_start().lines() {
-        if line.trim().is_empty() {
-            break;
+            _ => {}
         }
-        // A long line goes on in the next.
-        if line.starts_with([' ', '\t']) {
-            let (_, value) = head.last_mut()?;
-            value.push_str(line);
-            continue;
-        }
-        let (name, value) = line.split_once(':')?;
-        let is_in_name = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '*');
-        if head.len() >= MAX_HEAD_LINES || name.len() > MAX_NAME || !name.chars().all(is_in_name) {
-            return None;
-        }
-        head.push((plain(name), value.to_string()));
     }
-    let says_who = head
-        .iter()
-        .any(|(name, _)| matches!(name.as_str(), "from" | "sender"));
-    (says_who && head.len() > 1).then_some(head)
+    found
 }
 
 /// Whether `text` is a file packed as text. No address is in one.
@@ -698,6 +694,20 @@ fn is_packed(text: &str) -> bool {
     let packed = data.map_or(text, |(_, packed)| packed);
     let is_sign = |c: u8| c.is_ascii_alphanumeric() || b"+/=-_".contains(&c);
     packed.len() > 4_096 && packed.bytes().all(is_sign)
+}
+
+fn has_sql_that_writes(input: &Value) -> bool {
+    let mut writes = false;
+    each_text(input, &mut |text| {
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words = words.filter(|word| !word.is_empty()).map(str::to_lowercase);
+        let words: Vec<String> = words.collect();
+        writes |= words.iter().enumerate().any(|(at, word)| {
+            let mut writes = SQL_WRITES.iter().filter(|(first, ..)| first == word);
+            writes.any(|(_, then, most)| words[at + 1..].iter().take(*most).any(|it| it == then))
+        });
+    });
+    writes
 }
 
 /// Each text in `value`, and each number as one.
