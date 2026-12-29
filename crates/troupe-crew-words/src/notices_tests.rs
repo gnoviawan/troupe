@@ -1,0 +1,118 @@
+use super::*;
+
+fn both(says: &Says) -> (&str, &str) {
+    (says.on(false), says.on(true))
+}
+
+fn work(fields: Value) -> CrewWork {
+    let mut work = json!({
+        "id": "w", "rev": 3, "memberId": "bima", "chatId": "c", "turnId": "t", "goal": "Five suppliers for Gayo beans",
+        "parts": [], "state": "working", "rounds": 3, "roundsMax": 10, "roundTurns": [], "workedMs": 0, "answers": [], "createdAt": 1,
+    });
+    work.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    serde_json::from_value(work).unwrap()
+}
+
+fn asked(fields: Value) -> ApprovalRequest {
+    let mut request = json!({
+        "requestId": "r", "kind": "other", "title": "Send reply to Pak Budi", "toolName": "mcp__gmail__send_reply", "mcpServer": "gmail",
+    });
+    request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    serde_json::from_value(request).unwrap()
+}
+
+#[test]
+fn an_answer_is_told_by_its_first_words() {
+    let says = answer("Mia", "# Weekly report\n\nSales went **up**.").unwrap();
+    assert_eq!(both(&says), ("Weekly report: Sales went up.", "Mia answered."));
+    let only_code = answer("Mia", "```\nls\n```").unwrap();
+    assert_eq!(both(&only_code), ("Mia answered.", "Mia answered."));
+    assert_eq!(answer("Mia", " \n"), None);
+}
+
+#[test]
+fn a_password_in_an_answer_is_read_in_troupe() {
+    let hidden = "Mia answered.";
+    for said in ["Here it is.\n\nPassword: hunter2", "The pass\u{200b}word: hunter2", "pass**word**: hunter2"] {
+        let says = answer("Mia", said).unwrap();
+        assert_eq!(both(&says), ("There is something like a password in Mia's answer. Read it in Troupe.", hidden));
+    }
+}
+
+#[test]
+fn a_turn_without_an_answer_says_what_became_of_it() {
+    assert_eq!(both(&silent("Mia")), ("Is done, but wrote no answer.", "Mia is done."));
+    assert_eq!(both(&unknown("Mia")), ("Mia is done.", "Mia is done."));
+    assert_eq!(both(&failed("Mia")), ("Something went wrong while Mia was working.", "Mia couldn't answer."));
+    assert_eq!(both(&at_limit("Mia")), ("The AI's limit is reached.", "Mia couldn't answer."));
+}
+
+#[test]
+fn a_job_says_how_it_stands() {
+    let of = |fields: Value| job("Bima", &work(fields));
+    let goal = "“Five suppliers for Gayo beans”";
+    let needs = "Bima needs you.";
+    for (fields, shown, hidden) in [
+        (json!({ "state": "ended", "why": "done" }), format!("Finished {goal}"), "Bima finished a job."),
+        (json!({ "state": "ended", "why": "chat_gone" }), format!("{goal} didn't finish"), "Bima couldn't finish a job."),
+        (json!({ "state": "halted", "why": "asks", "said": "Which size?" }), format!("Has a question about {goal}: Which size?"), needs),
+        (json!({ "state": "halted", "why": "asks" }), format!("Has a question about {goal}"), needs),
+        (json!({ "state": "halted", "why": "limit", "rounds": 10 }), format!("Needs your answer on {goal}: 10 rounds used."), needs),
+        (json!({ "state": "halted", "why": "ai_limit" }), format!("Needs your answer on {goal}: The AI's limit is reached."), needs),
+        (json!({ "phase": "needs_you" }), format!("Needs your answer on {goal}"), needs),
+        (json!({}), format!("Is working on {goal}"), "Bima works on a job."),
+    ] {
+        assert_eq!(both(&of(fields)), (shown.as_str(), hidden));
+    }
+    let long = of(json!({ "state": "halted", "why": "asks", "goal": "beans ".repeat(30), "said": "size ".repeat(100) }));
+    assert!(long.shown.chars().count() <= MOST);
+    assert!(long.shown.contains("…”: size"), "the question has room");
+    assert_eq!(both(&of(json!({ "state": "ended", "why": "done", "goal": "Password: hunter2" }))), ("Bima finished a job.", "Bima finished a job."));
+}
+
+#[test]
+fn a_question_begins_with_its_own_words() {
+    assert_eq!(both(&question("Raka", Some("Which **size**?"))), ("Which size?", "Raka needs you."));
+    assert_eq!(both(&question("Raka", None)), ("Has a question.", "Raka needs you."));
+    assert_eq!(question("Raka", Some("Is the password: hunter2 right?")).shown, "Raka needs you.");
+}
+
+#[test]
+fn a_request_says_what_a_yes_allows() {
+    let says = request("Leo", &asked(json!({})), None);
+    assert_eq!(both(&says), ("Leo wants to send reply to Pak Budi", "Leo needs you."));
+    assert!(says.is_all);
+    let nameless = request("Leo", &asked(json!({ "title": "gmail: send_reply" })), None);
+    assert_eq!(nameless.shown, "Leo wants to use \"Send reply\" in Gmail");
+
+    let runs = |title: &str, live: &str| request("Leo", &asked(json!({ "kind": "execute", "title": title, "toolName": "Bash", "mcpServer": null })), Some(live));
+    let command = runs("npm …", "`npm run build`");
+    assert_eq!((command.shown.as_str(), command.is_all), ("Leo wants to run a command on your computer: npm run build", true));
+    for part in ["npm run …", "npm\u{200b} run build", "Bash", &"npm run build ".repeat(20)] {
+        assert!(!runs("npm …", part).is_all, "{part}");
+    }
+    let secret = runs("curl …", "curl --token abcdef example.com");
+    assert_eq!((secret.shown.as_str(), secret.is_all), ("Leo needs you.", false));
+    let masked = request("Leo", &asked(json!({ "title": "Send [redacted] to Pak Budi" })), None);
+    assert!(!masked.is_all);
+}
+
+#[test]
+fn a_request_to_look_at_first_says_what_to_check() {
+    let finding = json!([{ "kind": "new", "about": "to", "says": "New here: ani@shop.example.com." }]);
+    let says = request("Mia", &asked(json!({ "findings": finding })), None);
+    assert_eq!(both(&says), ("Mia wants to send something. Check who gets it.", "Mia needs you."));
+    assert!(!says.is_all);
+    let files = json!([{ "id": "1", "name": "a.csv", "kind": "file", "state": "nameOnly" }, { "id": "2", "name": "b.png", "kind": "picture", "state": "ready" }]);
+    let says = request("Mia", &asked(json!({ "files": files, "alwaysAsks": "public_posting" })), None);
+    assert_eq!(says.shown, "Mia wants to post something. Check the picture.");
+    let more = request("Mia", &asked(json!({ "moreFiles": 3, "alwaysAsks": "payments" })), None);
+    assert_eq!(more.shown, "Mia wants to pay something. Check the files.");
+}
+
+#[test]
+fn nothing_prints_the_words() {
+    let says = answer("Mia", "The beans cost 90.").unwrap();
+    let printed = format!("{says:?} {:?}", Some(&says));
+    assert!(!printed.contains("beans") && !printed.contains("Mia"));
+}

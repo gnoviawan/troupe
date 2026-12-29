@@ -347,7 +347,7 @@ fn holds_secret(key: &str, value: &Value) -> bool {
 
 /// Whether the host neither cut `title` nor masked something in it (`redact_title` in its
 /// `crew/approvals.rs`).
-fn is_whole(title: &str) -> bool {
+pub(crate) fn is_whole(title: &str) -> bool {
     !title.ends_with('…') && !title.contains("[redacted]")
 }
 
