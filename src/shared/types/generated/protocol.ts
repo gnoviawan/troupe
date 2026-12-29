@@ -332,8 +332,8 @@ export type CrewMessenger = {
   /** What the person made for their crew in the messenger. */
   contact?: CrewMessengerName
   /**
-   * The messenger, as in [`CrewMessengerConnectPayload`]. Absent while
-   * `state` is `none`, like `contact`.
+   * The messenger, as in [`CrewMessengerConnectPayload`]. Absent when
+   * nothing is connected, like `contact`.
    */
   kind?: string
   /** The one who may write. Absent until somebody said hello. */
@@ -417,8 +417,10 @@ export type CrewMessengerSetPayload = {
  * the messenger does not take the key any more. `elsewhere`: another computer
  * or a service reads what comes in. `blocked`: the person blocked the contact
  * in the messenger. `no_key`: this computer cannot read the key it kept.
- * `no_line`: there was no connection for 10 minutes; it goes on by itself. A
- * client shows `unknown` as a connection that does not work.
+ * `no_line`: there was no connection for 10 minutes; it goes on by itself.
+ * `turned_off`: an administrator turned remote access off, so nothing is read
+ * there, whether something is connected or not. A client shows `unknown` as a
+ * connection that does not work.
  */
 export type CrewMessengerState =
   | 'none'
@@ -429,6 +431,7 @@ export type CrewMessengerState =
   | 'blocked'
   | 'no_key'
   | 'no_line'
+  | 'turned_off'
   | 'unknown'
 
 export const CrewMessengerStateValues = [
@@ -440,6 +443,7 @@ export const CrewMessengerStateValues = [
   'blocked',
   'no_key',
   'no_line',
+  'turned_off',
   'unknown'
 ] as const
 

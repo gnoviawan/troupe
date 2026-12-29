@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 /// the messenger does not take the key any more. `elsewhere`: another computer
 /// or a service reads what comes in. `blocked`: the person blocked the contact
 /// in the messenger. `no_key`: this computer cannot read the key it kept.
-/// `no_line`: there was no connection for 10 minutes; it goes on by itself. A
-/// client shows `unknown` as a connection that does not work.
+/// `no_line`: there was no connection for 10 minutes; it goes on by itself.
+/// `turned_off`: an administrator turned remote access off, so nothing is read
+/// there, whether something is connected or not. A client shows `unknown` as a
+/// connection that does not work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CrewMessengerState {
@@ -24,6 +26,7 @@ pub enum CrewMessengerState {
     Blocked,
     NoKey,
     NoLine,
+    TurnedOff,
     #[serde(other)]
     Unknown,
 }
@@ -45,8 +48,8 @@ pub struct CrewMessenger {
     /// two the higher one counts.
     pub rev: u64,
     pub state: CrewMessengerState,
-    /// The messenger, as in [`CrewMessengerConnectPayload`]. Absent while
-    /// `state` is `none`, like `contact`.
+    /// The messenger, as in [`CrewMessengerConnectPayload`]. Absent when
+    /// nothing is connected, like `contact`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// What the person made for their crew in the messenger.

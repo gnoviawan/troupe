@@ -675,7 +675,7 @@
           "description": "What the person made for their crew in the messenger."
         },
         "kind": {
-          "description": "The messenger, as in [`CrewMessengerConnectPayload`]. Absent while\n`state` is `none`, like `contact`.",
+          "description": "The messenger, as in [`CrewMessengerConnectPayload`]. Absent when\nnothing is connected, like `contact`.",
           "type": "string"
         },
         "person": {
@@ -785,7 +785,7 @@
       "type": "object"
     },
     "CrewMessengerState": {
-      "description": "How the connection stands. `none`: nothing is connected. `hello`: the key is\ngood, and nobody said hello with the code yet. `on`: it works. `refused`:\nthe messenger does not take the key any more. `elsewhere`: another computer\nor a service reads what comes in. `blocked`: the person blocked the contact\nin the messenger. `no_key`: this computer cannot read the key it kept.\n`no_line`: there was no connection for 10 minutes; it goes on by itself. A\nclient shows `unknown` as a connection that does not work.",
+      "description": "How the connection stands. `none`: nothing is connected. `hello`: the key is\ngood, and nobody said hello with the code yet. `on`: it works. `refused`:\nthe messenger does not take the key any more. `elsewhere`: another computer\nor a service reads what comes in. `blocked`: the person blocked the contact\nin the messenger. `no_key`: this computer cannot read the key it kept.\n`no_line`: there was no connection for 10 minutes; it goes on by itself.\n`turned_off`: an administrator turned remote access off, so nothing is read\nthere, whether something is connected or not. A client shows `unknown` as a\nconnection that does not work.",
       "enum": [
         "none",
         "hello",
@@ -795,6 +795,7 @@
         "blocked",
         "no_key",
         "no_line",
+        "turned_off",
         "unknown"
       ],
       "type": "string"

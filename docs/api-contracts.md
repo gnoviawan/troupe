@@ -2679,6 +2679,7 @@ A person can write with the crew from Telegram on the phone. The host reads ther
 | `blocked` | The person blocked the contact in the messenger. The host goes on reading and says `on` once it is unblocked. | unblocking there |
 | `no_key` | The host cannot read the key it kept: its keychain does not answer, or the key is gone. While the keychain does not answer it is asked again every minute. | waiting, or a new key |
 | `no_line` | No connection for 10 minutes. `since` says since when. It goes on by itself. | |
+| `turned_off` | The administrator's policy is `off`: the host reads nothing there. `kind`, `contact` and `person` are there when something is connected, so it can be disconnected. | the administrator |
 
 - `rev` is higher for each later change, also after a restart. A reply and a delta may cross: of two the higher one counts.
 - `since` is epoch ms. Except in `no_line` it says since when `person` is connected.
@@ -2717,7 +2718,7 @@ A person can write with the crew from Telegram on the phone. The host reads ther
 | `REMOTE_POLICY_OFF`, `REMOTE_POLICY_VIEW_ONLY` | An administrator turned remote access off, or allows looking only. Only `crew_messenger_connect` and `tells: true` answer this. |
 | `APPROVE_NOT_ALLOWED` | See [Devices that may not approve](#devices-that-may-not-approve). |
 
-Under the policy `off` the host does not read there. Under `view-only` nothing that is written there reaches the crew.
+Under the policy `off` the host does not read there (`turned_off`). Under `view-only` nothing that is written there reaches the crew.
 
 The key is in no answer, error or log line, and no error or log line holds a name or what somebody wrote. Somebody else who writes to the contact gets no answer and is not kept or counted.
 
