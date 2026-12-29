@@ -178,17 +178,34 @@ fn nothing_moves_when_the_first_word_comes() {
         update(&mut rt, |_| {});
         let row = "crew-group-turn-t-mia";
         let name = |rt: &Runtime<State>| find(rt, row, "Mia").rect;
-        let before = name(&rt);
+        let (before, high) = (name(&rt), rect(&rt, row)[3]);
         let waits = find(&rt, row, "Mia is ").rect;
         update(&mut rt, |s| {
             let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
             s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
         });
         assert_eq!(name(&rt), before, "{size:?}");
+        // On a phone the last answer has room for Copy, from before its first word.
+        assert!((rect(&rt, row)[3] - high).abs() < 3.0, "{size:?}: {high} {:?}", rect(&rt, row));
         let words = find(&rt, row, "The first two chats").rect;
         assert!((words[1] - waits[1]).abs() < 3.0, "{size:?}: {waits:?} {words:?}");
         // The words begin under the face, at the edge of the column.
         let edge = rect(&rt, crate::crew::group_transcript::ENTRIES)[0];
         assert!((words[0] - edge).abs() < 1.0 && before[0] > edge + 20.0, "{size:?}: {edge} {words:?} {before:?}");
     }
+}
+
+/// In Crew the line with the name comes with the first word, but not the room for Copy.
+#[test]
+fn on_a_phone_in_crew_only_the_name_comes_with_the_first_word() {
+    let mut rt = runtime_with(scene(crew::group_writing_two_scene), PHONE);
+    update(&mut rt, |_| {});
+    let row = "crew-group-turn-t-mia";
+    let before = rect(&rt, row)[3];
+    update(&mut rt, |s| {
+        let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
+        s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
+    });
+    let after = rect(&rt, row)[3];
+    assert!(after - before < 26.0, "{before} {after}");
 }
