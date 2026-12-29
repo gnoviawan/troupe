@@ -69,6 +69,15 @@ fn the_messenger_has_a_queue_of_its_own() {
     }
 }
 
+/// The system may ask a person first whether Troupe may open the folder.
+#[test]
+fn the_folders_of_members_have_a_queue_of_their_own() {
+    for type_ in ["crew_folder_add", "crew_folder_remove"] {
+        let key = entity_key(&request(type_, json!({"memberId": "ana"})));
+        assert_eq!(key.as_deref(), Some("crew_folders"), "{type_}");
+    }
+}
+
 #[test]
 fn browser_tab_requests_key_by_tab_with_input_on_its_own_queue() {
     let key = |type_, payload| entity_key(&request(type_, payload));

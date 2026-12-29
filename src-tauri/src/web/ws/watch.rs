@@ -156,7 +156,7 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             if scope == crate::crew::made::MADE_SCOPE {
                 crew.look_at_made();
             }
-            hub.try_subscribe(kind, &scope, &env.out_tx, || {
+            let subscribed = hub.try_subscribe(kind, &scope, &env.out_tx, || {
                 let read = match &service {
                     Some(service) if scope == crate::crew::initiative::INITIATIVE_SCOPE => {
                         crate::crew::initiative::watch_value(service, &crew)
@@ -174,7 +174,11 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                 };
                 read.inspect_err(|error| log::warn!("[ws] watch crew could not be read: {error}"))
                     .ok()
-            })
+            });
+            if scope.is_empty() {
+                crew.watch_folders(relay);
+            }
+            subscribed
         }
         WatchKind::Fs => {
             let Some(root) = env.registry.canonical_root(&scope) else {

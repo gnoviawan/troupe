@@ -65,6 +65,9 @@ pub struct Turn<'a> {
     pub proofs: &'a [String],
     /// The files that the tools of this chat named.
     pub tools: &'a [PathBuf],
+    /// The folders of the user that the member works in. Other programs write
+    /// there too, so only a file that is named counts.
+    pub folders: &'a [PathBuf],
     /// The member worked in no other chat during the turn.
     pub is_alone: bool,
 }

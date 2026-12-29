@@ -118,7 +118,7 @@ async fn a_screen_that_may_not_press_is_none_to_offer_a_job_to() {
 async fn a_watching_screen_gets_every_card_and_the_host_knows_that_there_is_one() {
     let mut host = host("rm-cards");
     let member = MemberId::parse("rm-cards").unwrap();
-    let is_told = || role_envelope(&member, "Be kind.").contains("call crew_until_done");
+    let is_told = || role_envelope(&member, "Be kind.", None).contains("call crew_until_done");
     let first = offer("rm-cards", "answer");
     assert!(!is_told());
     let watch = json!({ "watch": "crew", "scope": "works" });

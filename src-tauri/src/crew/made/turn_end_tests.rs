@@ -575,3 +575,63 @@ fn a_file_that_two_name_in_one_group_turn_stands_under_the_first() {
     assert_eq!(shop.names("3"), ["Flyer.pdf"]);
     assert_eq!(shop.only("1").changed_by.as_deref(), Some("raka"));
 }
+
+/// Other programs write there too, so nothing is looked for: what counts is what
+/// the answer names.
+#[tokio::test]
+async fn a_file_in_a_folder_of_the_user_has_a_row_when_the_answer_names_it() {
+    use crate::crew::made::{hand_out, Handed, Wanted};
+    let shop = shop();
+    let folder = shop.dir.path().join("Invoices");
+    let file = |name: &str, hour: u64| {
+        let path = folder.join(name);
+        write(&path, "Gayo", shop.began + hour * HOUR + 1_000);
+        path
+    };
+    file("March.csv", 0);
+    file("Other.csv", 0);
+    let asked = |path: &Path| troupe_protocol::ws::CrewFolderAddPayload {
+        member_id: "bima".to_string(),
+        path: path.to_str().unwrap().to_string(),
+        instead_of: None,
+    };
+    let added = shop.store.add_folder(asked(&folder)).await.unwrap();
+    shop.answers("1", 0, "The totals are in [the list](March.csv).");
+    let row = shop.only("1");
+    assert_eq!((&*row.name, row.elsewhere), ("March.csv", true));
+    let wanted = Wanted {
+        id: row.id,
+        item: None,
+        mark: Some(row.mark),
+        offset: 0,
+        length: 100,
+    };
+    let Ok(Handed::Bytes(window)) = hand_out(&shop.store, wanted).await else {
+        panic!("the file opens");
+    };
+    assert_eq!(window.bytes, b"Gayo");
+
+    // In plain words only what a tool wrote.
+    let mut ended = shop.ended("bima", "2", 1, "I wrote May.csv and June.csv.");
+    ended.tools = vec![file("May.csv", 1)];
+    file("June.csv", 1);
+    shop.look(&ended);
+    assert_eq!(shop.names("2"), ["May.csv"]);
+    let mut silent = shop.ended("bima", "3", 2, "Done.");
+    silent.tools = vec![file("July.csv", 2)];
+    shop.look(&silent);
+    assert!(shop.under("3").is_empty(), "nothing was named");
+
+    let taken = troupe_protocol::ws::CrewFolderRemovePayload {
+        member_id: "bima".to_string(),
+        folder_id: added.folder_id.unwrap(),
+        undone: false,
+    };
+    shop.store.remove_folder(&taken).unwrap();
+    file("March.csv", 3);
+    shop.answers("4", 3, "The totals are in [the list](March.csv).");
+    assert!(
+        shop.under("4").is_empty(),
+        "it is no folder of Bima any more"
+    );
+}

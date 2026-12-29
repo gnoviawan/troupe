@@ -37,6 +37,7 @@ fn raka(role: &str, lines: &[String]) -> Briefing {
         notes: notes(&lines),
         skills: None,
         place: None,
+        folders: None,
     }
 }
 

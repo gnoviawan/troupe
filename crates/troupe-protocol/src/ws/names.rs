@@ -318,6 +318,12 @@ wire_enum! {
         CrewSkillDelete = "crew_skill_delete",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
+        // The folders a member works in: [`super::CrewFolderAddPayload`] and
+        // [`super::CrewFolderRemovePayload`], which also puts one back. Both
+        // answer the [`super::CrewFolders`]. An older host does not say
+        // `takesFolders` in its Crew view and knows neither.
+        CrewFolderAdd = "crew_folder_add",
+        CrewFolderRemove = "crew_folder_remove",
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
