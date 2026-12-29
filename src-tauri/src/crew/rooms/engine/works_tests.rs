@@ -6,6 +6,7 @@ use troupe_protocol::ws::{
 };
 
 use super::*;
+use crate::acp::work_turn::WorkTurn;
 use crate::crew::rooms::works::tests::{by_words, told};
 use crate::crew::rooms::works::{Press, TurnBy, Wish, Work, WorkError};
 
@@ -227,6 +228,34 @@ async fn a_stop_ends_the_round_that_runs_and_the_one_that_waits() {
     release(&mut ben_ends);
     host.quiet().await;
     assert_eq!(ana.lock().len(), 3, "its round never began");
+}
+
+/// Its report begins a turn that goes on with the round, and ends well.
+#[tokio::test]
+async fn a_stop_in_the_chat_counts_while_a_sub_agent_still_works() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(3);
+    let ana = host.agent("ana", turns);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    let chat = chat_of("ana");
+    let helper = Arc::new(WorkTurn::new(round.chat_turn_id));
+    host.engine.sink.helper_works(&chat, &helper);
+    let stop = host
+        .acp
+        .cancel_prompt(&agent_of("ana"), SessionId(chat.clone()));
+    stop.await.unwrap();
+    host.wait("the chat", || host.is_free("ana")).await;
+    drop(ends.pop_front());
+
+    host.goes_on_in(&chat, "ana", "subagent-wake-1").await;
+    drop(helper);
+    release(&mut ends);
+    let is_over = |job: &Work| job.state == CrewWorkState::Ended;
+    let job = host.until_job("ana", "the stop", is_over).await;
+    assert_eq!(job.why, Some(CrewWorkWhy::Stopped));
+    host.quiet().await;
+    assert_eq!(ana.lock().len(), 3, "no round follows");
 }
 
 #[tokio::test]

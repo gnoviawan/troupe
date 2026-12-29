@@ -378,10 +378,11 @@ impl RoomsEngine {
                     Err(error) => done = Err(error),
                 }
             }
-            // The chat went on with it since: only its last end counts.
+            // The chat went on with it since: only its last end counts, unless a
+            // person stopped it before.
             let mut later = left.as_slice().iter();
             let is_same = |other: &EndedWork| other.chat == ended.chat && other.root == ended.root;
-            if later.any(|other| !other.heard && is_same(other)) {
+            if ended.how != How::Cancelled && later.any(|other| !other.heard && is_same(other)) {
                 ended.heard = true;
             }
             // In order: a job hears of no turn before it heard of the one before.

@@ -58,8 +58,12 @@ impl RoomsEngine {
         let Some(work) = works.find(|work| work.is_running() || work.is_asking()) else {
             return Ok(true);
         };
-        // What a sub-agent reports belongs to the same turn.
-        if self.sink.open_root(chat).as_ref() == Some(root) || has_helpers(self, chat) {
+        // What a sub-agent reports belongs to the same turn. A stop does not wait
+        // for that: the person means the job.
+        let is_stop =
+            ended.how == How::Cancelled && (work.last_turn() == root || work.turn_id == *root);
+        let is_open = self.sink.open_root(chat).as_ref() == Some(root) || has_helpers(self, chat);
+        if is_open && !is_stop {
             return Ok(false);
         }
         let mut is_round = work.open_round.as_ref() == Some(root);
