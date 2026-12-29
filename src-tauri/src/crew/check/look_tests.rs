@@ -464,12 +464,12 @@ fn an_address_typed_on_the_phone_is_new_until_a_yes_in_troupe() {
     let answering = shop
         .store
         .answers(CHAT, Some(turn.as_str()), None, Some(said.as_str()));
-    assert_eq!(shop.says("gmail.send_email", mail(OFFICE)), is_new);
     let elsewhere = format!("You wrote {OFFICE}. This goes to agus@kopilain.example.");
     assert_eq!(
         shop.says("gmail.send_email", mail("agus@kopilain.example")),
         [elsewhere]
     );
+    assert_eq!(shop.says("gmail.send_email", mail(OFFICE)), is_new);
     drop(answering);
 
     // Neither does the next answer, nor a no.
