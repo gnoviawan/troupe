@@ -1,10 +1,13 @@
 package dev.usetroupe.android
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import dev.usetroupe.android.core.data.domain.ProjectIcon
@@ -85,15 +89,25 @@ class ProjectIconsOfTheAppTest {
         var shown by mutableStateOf(computer(Fixtures.HOST_A, orange))
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                CompositionLocalProvider(LocalProjectLooks provides HostProjectLooks(shown)) { Box(Modifier.testTag("tile")) { ProjectTile("p-api", "billing-api") } }
+                Column {
+                    BasicText(shown.hostId)
+                    CompositionLocalProvider(LocalProjectLooks provides HostProjectLooks(shown)) { Box(Modifier.testTag("tile")) { ProjectTile("p-api", "billing-api") } }
+                }
             }
         }
         drawn()
         assertTrue(composeRule.onNodeWithTag("tile").orange() > 1_000)
+
         composeRule.mainClock.autoAdvance = false
         shown = computer(Fixtures.HOST_B, null)
-        composeRule.mainClock.advanceTimeByFrame()
-        assertEquals("not for a moment either", 0, composeRule.onNodeWithTag("tile").orange())
+        Snapshot.sendApplyNotifications()
+        // The write is composed a frame or more later. The name comes with the tile, in the same composition.
+        val frames = generateSequence(1) { it + 1 }.take(10).first {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onAllNodesWithText(Fixtures.HOST_B).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("orange in the first frame of the other computer, $frames after the change", 0, composeRule.onNodeWithTag("tile").orange())
+
         composeRule.mainClock.autoAdvance = true
         drawn()
         assertEquals(0, composeRule.onNodeWithTag("tile").orange())
