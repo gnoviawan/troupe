@@ -3,11 +3,16 @@
 //! with `goOn`). Nothing on screen changes until that one is here: then it takes the place of the old
 //! one, with the draft and what waited, and the message that got no answer goes out once more.
 //!
+//! What waits in the old chat is held back from the press on: the computer ends the turn it waits
+//! for, and the old chat takes no message any more. In the new one it goes behind the message that
+//! got no answer.
+//!
 //! A second press, another device and a lost answer all end in the same chat. Only the press that
 //! changed it sends the message again.
 
 use std::collections::BTreeMap;
 
+use model::acp::Event;
 use model::acp::queries::{last_own_user_prompt, opens_turn};
 use model::acp::types::{Role, SessionStatus};
 use model::crew::{CrewMemberView, MemberChat};
@@ -160,6 +165,7 @@ impl State {
         let ui = &mut self.crew_ui.other_ai;
         ui.refused = None;
         ui.going.insert(chat.to_owned(), going);
+        self.acp_step(Event::HoldForLaunch(chat.to_owned()));
         self.call(WsRequestType::CrewMemberOpenChat, payload, Pending::Crew(Call::GoOn(chat.to_owned())));
     }
 
@@ -215,6 +221,7 @@ impl State {
     fn stays_with_its_ai(&mut self, chat: &str, why: String) {
         self.tell_refused(chat, why);
         self.crew_ui.other_ai.going.remove(chat);
+        self.acp_step(Event::LetQueueGo(chat.to_owned()));
     }
 
     /// Says why, in the notice that was pressed. Brain has none.
@@ -268,13 +275,17 @@ impl State {
         let members = &self.crew.members;
         let chat_of = |id: &str| members.iter().find(|m| m.id == id).map(|m| m.chat_id.clone());
         let ui = &mut self.crew_ui.other_ai;
-        ui.going.retain(|_, going| chat_of(&going.member).is_some());
+        let let_go: Vec<String> = ui.going.extract_if(.., |_, going| chat_of(&going.member).is_none()).map(|(from, _)| from).collect();
         // An answer that is lost can be read from the crew. One that still comes says more.
         let landed = ui.going.iter().filter(|(_, going)| going.lost).filter_map(|(from, going)| {
             let to = chat_of(&going.member).flatten().filter(|to| to != from)?;
             Some((from.clone(), to))
         });
-        for (from, to) in landed.collect::<Vec<_>>() {
+        let landed: Vec<_> = landed.collect();
+        for from in let_go {
+            self.acp_step(Event::LetQueueGo(from));
+        }
+        for (from, to) in landed {
             self.went_over(&from, &to, true, false);
         }
         let mut left = Vec::new();
@@ -330,9 +341,10 @@ impl State {
         }
         // The new chat has no row in the chat list yet that names its AI.
         self.session.composer.namespaces.insert(over.to.clone(), format!("config:{}", over.agent));
-        if over.again.is_none() {
-            // What waited goes out as soon as the new chat is open.
-            self.session.chat.acp.move_prompt_queue(&over.from, &over.to);
+        // What waited goes out as soon as the new chat is open, or behind the message that goes first.
+        self.session.chat.acp.move_prompt_queue(&over.from, &over.to);
+        if over.again.is_some() {
+            self.acp_step(Event::HoldForLaunch(over.to.clone()));
         }
         self.read_new_chat(&over.to);
         self.crew_ui.other_ai.over.push(over);
@@ -369,16 +381,17 @@ impl State {
         self.move_session_temps(from, to);
         self.session.composer.replaced.insert(from.to_owned(), to.to_owned());
         self.move_draft(from, to);
+        self.session.chat.acp.move_prompt_queue(from, to);
+        self.acp_step(Event::LetQueueGo(from.to_owned()));
         // Another device can have been first.
         let said = self.session.chat.acp.messages.get(to).and_then(|messages| last_own_user_prompt(messages));
         let said = said.is_some_and(|message| !self.not_typed(to, &message.id));
-        if let Some(turn) = again.filter(|_| !said)
-            && !self.send_unanswered(turn, to)
-        {
+        let Some(turn) = again.filter(|_| !said) else { return self.acp_step(Event::LetQueueGo(to.to_owned())) };
+        if !self.send_unanswered(turn, to) {
             let title = format!("{} did not get your last message again", self.crew_name(&member));
             self.toast_error(&title, "It is still in the chat. Send it once more.");
+            self.acp_step(Event::LetQueueGo(to.to_owned()));
         }
-        self.session.chat.acp.move_prompt_queue(from, to);
     }
 
     fn send_unanswered(&mut self, turn: UserTurn, to: &str) -> bool {

@@ -497,7 +497,10 @@ impl State {
             self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
         }
         log::info!("[chat] send the last turn again in {session_id}");
-        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display), record_display, ..Default::default() })));
+        // What was held back in this chat waits for this turn.
+        let leads_queue = self.session.chat.acp.book.awaiting_launch.contains(session_id);
+        let options = model::acp::prompt::SendOptions { display_blocks: Some(display), record_display, leads_queue };
+        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(options)));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
             messages.iter_mut().rev().find(|m| model::acp::queries::opens_turn(m))

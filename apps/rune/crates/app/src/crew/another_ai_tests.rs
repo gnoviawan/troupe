@@ -2,6 +2,7 @@
 //! nothing lost.
 
 use client::ws::Output;
+use model::acp::Event;
 use model::acp::types::SessionStatus;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
@@ -152,6 +153,50 @@ fn what_still_ran_is_said_to_be_stopped_and_only_then() {
         assert!(says(&rt, "Mia thinks with ChatGPT now, in every chat."));
         assert_eq!(tells(&rt, "What Mia still had running in the background was stopped."), ran);
     }
+}
+
+/// Claude holds the turn open at its limit, and `words` wait behind it.
+fn held_with(rt: &mut Runtime<State>, words: &str) {
+    update(rt, |s| {
+        s.session.chat.acp.sessions.get_mut(FROM).expect("a chat").active_turn = true;
+        s.acp_step(Event::SendPrompt(FROM.into(), words.into()));
+    });
+    settle(rt);
+    assert!(sent(rt).is_empty(), "it waits");
+}
+
+/// The turn that runs in `chat` ends.
+fn ends(rt: &mut Runtime<State>, chat: &str, reason: &str) {
+    let over = json!({"_onPromptComplete": [{"agentId": "other", "sessionId": chat, "stopReason": reason}, null]});
+    update(rt, |s| s.acp_step(serde_json::from_value(over).expect("an event")));
+    settle(rt);
+}
+
+#[test]
+fn what_waits_goes_to_the_new_chat_behind_the_message_that_failed() {
+    let mut rt = drawn(SIZES[0]);
+    held_with(&mut rt, "And ask her for the date.");
+    pick(&mut rt, SIZES[0]);
+    // The computer ends the held turn before the new chat can be read here.
+    ends(&mut rt, FROM, "cancelled");
+    assert!(sent(&rt).is_empty(), "the old chat takes nothing any more");
+    update(&mut rt, |s| new_chat(s, TO, AGENT));
+    answer(&mut rt, went(true));
+    assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+    ends(&mut rt, TO, "end_turn");
+    let both = [ASKED, "And ask her for the date."].map(|words| (TO.to_owned(), words.to_owned()));
+    assert_eq!(sent(&rt), both);
+}
+
+#[test]
+fn what_waits_goes_on_in_the_old_chat_when_nothing_changed() {
+    let mut rt = drawn(SIZES[0]);
+    held_with(&mut rt, "And ask her for the date.");
+    pick(&mut rt, SIZES[0]);
+    answer(&mut rt, Err("CREW_CHAT_FAILED"));
+    assert!(sent(&rt).is_empty(), "the turn still runs");
+    ends(&mut rt, FROM, "end_turn");
+    assert_eq!(sent(&rt), [(FROM.to_owned(), "And ask her for the date.".to_owned())]);
 }
 
 #[test]
