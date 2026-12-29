@@ -389,10 +389,10 @@ fn has_new_address(old: Option<&Skill>, text: &CrewSkillText, said: &Said) -> bo
 /// words of the user's.
 fn touches_the_users(skill: &Skill, text: &CrewSkillText, said: &Said) -> bool {
     let old = &skill.text;
-    let is_renamed = skill.from.by == CrewNoteBy::User
-        && ((old.name != text.name && !said.proves(&text.name))
-            || (old.when != text.when && !said.proves(&text.when)));
-    is_renamed
+    let is_theirs = skill.from.by == CrewNoteBy::User;
+    let changes = |old: &str, new: &str| old != new && !said.proves(new);
+    ((is_theirs || skill.named_by_user) && changes(&old.name, &text.name))
+        || ((is_theirs || skill.when_by_user) && changes(&old.when, &text.when))
         || !keeps_the_users(&old.steps, &text.steps)
         || !keeps_the_users(&old.look_out, &text.look_out)
 }

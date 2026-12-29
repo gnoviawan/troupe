@@ -393,6 +393,41 @@ fn the_name_the_user_gave_asks_too() {
 }
 
 #[test]
+fn what_a_person_changed_in_the_name_or_the_when_asks_too() {
+    let edits: [fn(&mut Case); 2] = [
+        |case| {
+            let text = text("Monthly invoices", "the first comes", &[THEIRS, OURS]);
+            let by = plain(CrewNoteBy::User, 2);
+            let edited = draft(Some(&case.id), text, by.clone());
+            case.book.put(edited, by).unwrap();
+        },
+        |case| {
+            let offered = text("Monthly invoices", "the year ends", &[THEIRS, OURS]);
+            let offered = draft(Some(&case.id), offered, from("old", 2));
+            let why = CrewSkillWhy::OwnIdea;
+            let offer = case.book.offer(offered, why).unwrap();
+            let edited = CrewSkillFields {
+                when: "the first comes".to_string(),
+                ..case.wish.fields.clone()
+            };
+            let by = plain(CrewNoteBy::User, 3);
+            case.book.answer(&offer, true, Some(edited), by).unwrap();
+        },
+    ];
+    for edit in edits {
+        let mut case = change(&[THEIRS, OURS]);
+        edit(&mut case);
+        case.wish.base = Some(2);
+        case.wish.fields.when = "Friday comes".to_string();
+        assert_eq!(case.asks(), CrewSkillWhy::YourLine);
+        // The name is still the member's own.
+        case.wish.fields.when = "the first comes".to_string();
+        case.wish.fields.name = "Invoices".to_string();
+        case.saves();
+    }
+}
+
+#[test]
 fn an_address_nobody_wrote_asks() {
     for (step, asks) in [
         ("Mail it to anna@shop.com", false),

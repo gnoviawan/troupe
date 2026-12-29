@@ -73,6 +73,12 @@ pub struct Skill {
     pub(super) everywhere: bool,
     pub from: CrewNoteFrom,
     pub because: Option<String>,
+    /// A person gave it the name it has, or said when it is used. Of a skill
+    /// that a person wrote both are theirs without that.
+    #[serde(default)]
+    pub(super) named_by_user: bool,
+    #[serde(default)]
+    pub(super) when_by_user: bool,
     pub given_by: Option<String>,
     pub uses: u64,
     pub last_used_at: Option<u64>,
@@ -113,6 +119,8 @@ impl Skill {
             everywhere: false,
             from,
             because,
+            named_by_user: false,
+            when_by_user: false,
             given_by: None,
             uses: 0,
             last_used_at: None,
@@ -120,6 +128,12 @@ impl Skill {
             file_hash: None,
             file_changed: false,
         }
+    }
+
+    /// A person changed `before` to what it says now.
+    fn was_edited(&mut self, before: &CrewSkillText) {
+        self.named_by_user |= self.text.name != before.name;
+        self.when_by_user |= self.text.when != before.when;
     }
 
     pub(super) fn change_to(&mut self, text: CrewSkillText, now: u64) {
@@ -228,6 +242,9 @@ impl Book {
             }
             let before = skill.text.clone();
             skill.change_to(text.clone(), now);
+            if draft.from.by == CrewNoteBy::User {
+                skill.was_edited(&before);
+            }
             (id, Some(before))
         } else {
             if self.skills.len() >= MAX_SKILLS {
@@ -318,7 +335,7 @@ impl Book {
         if keep {
             let text = match fields {
                 Some(fields) => written(fields, Some(&offer.text)),
-                None => offer.text,
+                None => offer.text.clone(),
             };
             let draft = Draft {
                 skill_id: offer.skill_id,
@@ -326,7 +343,9 @@ impl Book {
                 because: offer.because,
                 from: offer.from,
             };
-            skill_id = Some(self.put(draft, by)?);
+            let id = self.put(draft, by)?;
+            self.skill_mut(&id)?.was_edited(&offer.text);
+            skill_id = Some(id);
             self.said_yes();
         } else {
             self.said_no(now);

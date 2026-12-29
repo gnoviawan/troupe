@@ -3,7 +3,8 @@
 //! This is the proof of what a member says the user asked for: it copies the
 //! words of the user, and they must stand in here, word for word
 //! ([`Said::proves`]). A mail, a page, a file or another member cannot make that
-//! match. The words are only ever in memory, and never in a log.
+//! match. Which words of a message are the user's is in [`super::words`]. They
+//! are only ever in memory, and never in a log.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

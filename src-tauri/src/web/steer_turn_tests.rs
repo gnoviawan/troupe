@@ -195,7 +195,10 @@ async fn steer_with_no_running_turn_needs_a_prompt_and_records_nothing() {
         }
     );
     let said = crew.said_in(&h.session_id.0).unwrap();
-    assert!(!said.proves("put the total on top"), "the agent never had it");
+    assert!(
+        !said.proves("put the total on top"),
+        "the agent never had it"
+    );
     h.persistence.flush_all().await.unwrap();
     let records = h
         .persistence
