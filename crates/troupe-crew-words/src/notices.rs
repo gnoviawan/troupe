@@ -10,7 +10,7 @@ use std::fmt;
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkPhase as Phase, CrewWorkState as Is, CrewWorkWhy as Why};
 
-use crate::first_words::{MOST, first_words, one_line};
+use crate::first_words::{MOST, first_words, one_line, opening};
 use crate::request_words::{Words, is_whole};
 use crate::requests::ApprovalRequest;
 use crate::secrets::contains_secret;
@@ -62,7 +62,9 @@ impl Says {
 /// with [`silent`].
 #[must_use]
 pub fn answer(name: &str, said: &str) -> Option<Says> {
-    if said.trim().is_empty() {
+    // The host keeps no more of it, so nobody looks for a password further down.
+    let said = opening(said.trim());
+    if said.is_empty() {
         return None;
     }
     let answered = format!("{name} answered.");

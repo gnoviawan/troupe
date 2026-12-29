@@ -7,14 +7,13 @@ use model::crew::CrewMemberView;
 use model::crew_made;
 use model::crew_notice_words::{self as words, Says};
 use model::crew_requests::ApprovalRequest;
-use model::notify::chat::{Event as ChatEvent, is_failure};
+use model::notify::chat::Event as ChatEvent;
 use model::notify::{Notice, Target, clean, sanitize};
 use serde_json::Value;
 use troupe_protocol::ws::CrewWork;
 use ui::chat::message_text;
 
 use crate::State;
-use crate::crew::failures::Failure;
 use crate::crew::remembered::steered;
 use crate::crew::today::link_live;
 use crate::push::HIDDEN_TITLE;
@@ -85,8 +84,8 @@ impl State {
 
     fn turn_says(&self, chat: &str, member: &CrewMemberView) -> Says {
         let name = member.name.as_str();
-        if self.last_turn_failed(chat) {
-            return if self.stopped_at_limit(chat, member) { words::at_limit(name) } else { words::failed(name) };
+        if let Some(failed) = self.session.chat.acp.last_failure(chat) {
+            return if failed.at_limit { words::at_limit(name) } else { words::failed(name) };
         }
         let Some(answer) = self.newest_words(chat) else { return words::unknown(name) };
         if let Some(says) = words::answer(name, &answer) {
@@ -98,21 +97,6 @@ impl State {
         };
         let made = list.under((chat, turn), |_| false, &[], None);
         crew_made::in_notice(name, &made).unwrap_or_else(|| words::silent(name))
-    }
-
-    pub(crate) fn last_turn_failed(&self, chat: &str) -> bool {
-        let end = self.session.chat.acp.turn_end_notices.get(chat);
-        is_failure(end.and_then(|end| end["stopReason"].as_str()))
-    }
-
-    fn stopped_at_limit(&self, chat: &str, member: &CrewMemberView) -> bool {
-        let says_so = || {
-            let session = self.session.chat.acp.sessions.get(chat)?;
-            let raw = session.last_error.as_ref()?.as_deref()?;
-            let data = session.last_error_data.as_ref().and_then(Option::as_ref);
-            Some(self.member_failure(member, raw, session.last_error_code.flatten(), data) == Failure::AiLimit)
-        };
-        self.at_usage_limit(chat) || self.session.composer.limits.resume.contains_key(chat) || says_so() == Some(true)
     }
 
     /// What the agent said last in the turn that ended in `chat`: after a tool or a thought begins a new
@@ -142,8 +126,9 @@ impl State {
         }
         match event {
             ChatEvent::TurnFinished { .. } | ChatEvent::TurnFinishDeferred { .. } => {
-                let looks = || self.session.chat.acp.ended_turn(chat).is_some_and(|turn| self.made_can_come(chat, turn));
-                !self.last_turn_failed(chat) && looks() && self.newest_words(chat).is_some_and(|said| said.trim().is_empty())
+                let acp = &self.session.chat.acp;
+                let looks = || acp.ended_turn(chat).is_some_and(|turn| self.made_can_come(chat, turn));
+                acp.last_failure(chat).is_none() && looks() && self.newest_words(chat).is_some_and(|said| said.trim().is_empty())
             }
             ChatEvent::NeedsApproval { request_id, .. } => self.crew_ui.approvals.loaded && self.listed_request(request_id).is_none(),
             ChatEvent::HasQuestion { .. } => false,

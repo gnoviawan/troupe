@@ -65,12 +65,8 @@ impl RoomsSink {
 
     /// Notes when the limit of the AI ended `turn`, before that end is told.
     pub(super) fn note_limit(&self, chat: &str, turn: Option<&str>, end: &Value) {
-        let limits = [
-            ProviderErrorKind::QuotaExceeded,
-            ProviderErrorKind::SessionLimit,
-        ];
         let code = end["error"]["providerCode"].as_str();
-        if !limits.iter().any(|limit| code == Some(limit.code())) {
+        if !code.is_some_and(ProviderErrorKind::is_limit) {
             return;
         }
         let mut chats = self.chats.lock();

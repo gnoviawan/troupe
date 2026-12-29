@@ -125,14 +125,22 @@ fn a_turn_that_came_to_nothing_says_so() {
             ["Something went wrong while Mia was working.", hidden]
         );
     }
-    let at_limit = Event {
-        end: End::AtLimit,
-        ..ended("one", "error")
-    };
-    assert_eq!(
-        crew.bodies(&at_limit),
-        ["The AI's limit is reached.", hidden]
-    );
+    // The rooms noted no limit yet, or never do: it is in the end itself.
+    for (code, shown) in [
+        ("provider_quota_exceeded", "The AI's limit is reached."),
+        ("provider_session_limit", "The AI's limit is reached."),
+        (
+            "provider_request_rejected",
+            "Something went wrong while Mia was working.",
+        ),
+    ] {
+        let payload = json!({
+            "turnId": "one", "stopReason": "error",
+            "error": { "message": "No", "providerCode": code },
+        });
+        let event = agent_event(Some(CHAT), "acp:prompt_complete", &payload, None).unwrap();
+        assert_eq!(crew.bodies(&event), [shown, hidden]);
+    }
 }
 
 /// The request `id` for the call `title`, as the driver tells of it.

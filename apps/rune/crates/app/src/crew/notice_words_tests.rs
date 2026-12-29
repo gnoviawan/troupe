@@ -49,6 +49,14 @@ fn ends(s: &mut State, reason: &str) {
     says(s, json!({ "_onPromptComplete": [{ "agentId": "assistant", "sessionId": CHAT, "turnId": "u2", "stopReason": reason }, null] }));
 }
 
+/// The turn fails as the computer tells it: the error first, and then the end of the turn.
+fn fails(s: &mut State, reason: &str, code: Option<&str>) {
+    let error = json!({ "message": "Too many requests", "providerCode": code });
+    says(s, json!({ "_onAgentError": { "agentId": "assistant", "sessionId": CHAT, "message": "Too many requests", "providerCode": code } }));
+    let end = json!({ "agentId": "assistant", "sessionId": CHAT, "turnId": "u2", "stopReason": reason, "error": error });
+    says(s, json!({ "_onPromptComplete": [end, null] }));
+}
+
 fn told(s: &State) -> Told {
     s.notify.sent.iter().map(|notice| (notice.title.clone(), notice.body.clone())).collect()
 }
@@ -88,15 +96,31 @@ fn an_answer_is_told_by_its_first_words() {
 
 #[test]
 fn a_failed_turn_says_so_and_only_a_teammates_does() {
-    let failed = both(|s| ends(s, "error"));
-    assert_eq!(failed, [one("Bima", "Something went wrong while Bima was working."), one("Troupe", "Bima couldn't answer.")]);
-    let limit = both(|s| {
-        let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("his chat");
-        session.last_error = Some(Some("Usage Limit Reached\n\nYou have reached your current quota for this period.".into()));
-        ends(s, "error");
-    });
-    assert_eq!(limit, [one("Bima", "The AI's limit is reached."), one("Troupe", "Bima couldn't answer.")]);
+    let failed = [one("Bima", "Something went wrong while Bima was working."), one("Troupe", "Bima couldn't answer.")];
+    assert_eq!(both(|s| ends(s, "error")), failed);
+    for (reason, code) in [("error", None), ("timeout", None), ("crashed", None), ("error", Some("provider_request_rejected"))] {
+        assert_eq!(both(|s| fails(s, reason, code)), failed, "{reason} {code:?}");
+    }
+    for code in ["provider_quota_exceeded", "provider_session_limit"] {
+        let limit = both(|s| fails(s, "error", Some(code)));
+        assert_eq!(limit, [one("Bima", "The AI's limit is reached."), one("Troupe", "Bima couldn't answer.")]);
+    }
     assert_eq!(both(|s| ends(s, "cancelled")), [Told::new(), Told::new()], "the person stopped it");
+
+    // Once, and the next answer is told by its words again.
+    let mut s = asked();
+    fails(&mut s, "error", None);
+    s.notify_tick(1.0, true);
+    s.notify_tick(2.0, true);
+    assert_eq!(told(&s).len(), 1);
+    let content = json!([{ "type": "text", "text": "And now?" }]);
+    says(&mut s, json!({ "_onUserPrompt": [{ "sessionId": CHAT, "turnId": "u3", "content": content }, null] }));
+    s.notify_tick(3.0, true);
+    writes(&mut s, "a3", "agent", "There are 80 bags left.");
+    says(&mut s, json!({ "_onPromptComplete": [{ "agentId": "assistant", "sessionId": CHAT, "turnId": "u3", "stopReason": "end_turn" }, null] }));
+    s.notify_tick(4.0, true);
+    let last = told(&s).pop();
+    assert_eq!((told(&s).len(), last), (2, one("Bima", "There are 80 bags left.").pop()));
 
     // Any other chat is as it was.
     let mut s = asked();

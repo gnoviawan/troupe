@@ -274,7 +274,15 @@ impl State {
 
         let mut snapshot = chat::snapshot(&self.session.chat.acp, self.watched_chat(), self.notifies_finished(), self.notifies_needs_you());
         for (chat, session) in &mut snapshot.sessions {
-            session.tells_failure = self.last_turn_failed(chat) && self.crew.seat(chat).is_some_and(|seat| seat.member.is_some());
+            if self.crew.seat(chat).is_none_or(|seat| seat.member.is_none()) {
+                continue;
+            }
+            let acp = &self.session.chat.acp;
+            session.tells_failure = true;
+            session.turn_end_seq += acp.unnoted_ends(chat);
+            if acp.last_failure(chat).is_some() {
+                session.stop_reason = Some("error".to_owned());
+            }
         }
         let step = self.notify.chat.step(snapshot, now);
         if !step.deferred.is_empty() {

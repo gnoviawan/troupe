@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::acp::events::{
     EVENT_PERMISSION_REQUEST, EVENT_PROMPT_COMPLETE, EVENT_QUESTION_REQUEST,
 };
+use crate::acp::provider_errors::ProviderErrorKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -187,7 +188,13 @@ fn agent_event_lazy(
                 return None;
             }
             if matches!(stop_reason, "error" | "timeout" | "crashed" | "interrupted") {
-                end = End::Failed;
+                let code = payload.pointer("/error/providerCode");
+                let code = code.and_then(serde_json::Value::as_str);
+                end = if code.is_some_and(ProviderErrorKind::is_limit) {
+                    End::AtLimit
+                } else {
+                    End::Failed
+                };
             }
             (Kind::TurnFinished, "turnId")
         }

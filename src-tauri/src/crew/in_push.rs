@@ -10,8 +10,8 @@ use troupe_crew_words::notices::{self, Says};
 use troupe_crew_words::requests::ApprovalRequest;
 
 use super::made::InPush;
-use super::rooms::{self, Limit, RoomsEngine};
-use super::{CrewMember, CrewStore};
+use super::rooms::{self, RoomsEngine};
+use super::CrewStore;
 use crate::web::push::events::{End, Event, Kind};
 
 /// The words of a push.
@@ -57,24 +57,12 @@ pub(super) fn words_in(
         let asked = rooms.and_then(|rooms| asked_in(rooms, chat, &event.id));
         return Words::Are(notices::question(&member.name, asked.as_deref()));
     }
-    of_turn(crew, &member, chat, event, rooms)
+    of_turn(crew, &member.name, chat, event)
 }
 
-fn of_turn(
-    crew: &CrewStore,
-    member: &CrewMember,
-    chat: &str,
-    event: &Event,
-    rooms: Option<&RoomsEngine>,
-) -> Words {
-    let name = member.name.as_str();
-    let is_own = member.chat_id.as_deref() == Some(chat);
-    let limit = || rooms.map_or(Limit::No, |rooms| rooms.own_limit(&member.id));
+fn of_turn(crew: &CrewStore, name: &str, chat: &str, event: &Event) -> Words {
     match event.end {
         End::AtLimit => return Words::Are(notices::at_limit(name)),
-        End::Failed if is_own && limit() != Limit::No => {
-            return Words::Are(notices::at_limit(name));
-        }
         End::Failed => return Words::Are(notices::failed(name)),
         End::Well => {}
     }
@@ -85,7 +73,7 @@ fn of_turn(
         return Words::Are(says);
     }
     match crew.made_in_push(chat, &event.id) {
-        InPush::NotYet => Words::Waits(notices::silent(name)),
+        InPush::NotYet => Words::Waits(notices::unknown(name)),
         InPush::Files { shown, hidden } => Words::Are(Says::new(shown, hidden)),
         InPush::Nothing => Words::Are(notices::silent(name)),
     }

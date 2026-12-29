@@ -660,9 +660,8 @@ async fn a_turn_without_words_is_told_by_what_it_made_once_that_is_known() {
     clock.advance(100);
     assert_eq!(dispatcher.process_due().await, 2);
     let bodies: Vec<String> = said().into_iter().map(|(_, body)| body).collect();
-    for silent in ["Is done, but wrote no answer.", "Mia is done."] {
-        assert_eq!(bodies.iter().filter(|body| *body == silent).count(), 1);
-    }
+    // Nobody knows yet that it made nothing.
+    assert_eq!(bodies.iter().filter(|body| *body == "Mia is done.").count(), 2);
 
     // The words are looked up when the push goes.
     let words = "# Done\n\nThe *invoice* is paid.";

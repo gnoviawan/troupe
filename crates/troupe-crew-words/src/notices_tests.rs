@@ -39,6 +39,15 @@ fn a_password_in_an_answer_is_read_in_troupe() {
     }
 }
 
+/// The host keeps only the opening, and the app has the whole answer: both say the same.
+#[test]
+fn a_password_far_down_changes_no_word() {
+    let whole = format!("The shop is open. {}\n\nPassword: hunter2", "All is well. ".repeat(400));
+    let says = answer("Mia", &whole);
+    assert_eq!(says, answer("Mia", opening(whole.trim())));
+    assert!(says.unwrap().shown.starts_with("The shop is open."));
+}
+
 #[test]
 fn a_turn_without_an_answer_says_what_became_of_it() {
     assert_eq!(both(&silent("Mia")), ("Is done, but wrote no answer.", "Mia is done."));
