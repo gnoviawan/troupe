@@ -4,7 +4,6 @@ use model::crew_routines::Status;
 use model::crew_schedule::{Skips, skips};
 use rune::{El, col, row, text};
 use theme::Tokens;
-use ui::ThinBar as _;
 use ui::overlay::{Dialog, Minute};
 use ui::settings::card;
 use ui::type_::sans;
@@ -18,8 +17,6 @@ const TITLE: &str = "Pause everyone";
 const NOTE: &str = "Holiday, a busy day, or something looks wrong. You can still chat with anyone.";
 /// The width of one of the times in the row a window has room for.
 const TIME: f32 = 116.0;
-/// What a phone's dialog has over, under and around the part that scrolls, with a note of three lines.
-const AROUND: f32 = 316.0;
 
 const DAY_MS: i64 = 86_400_000;
 /// When work starts again on the day a pause ends.
@@ -130,15 +127,7 @@ pub(super) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
             line(t, "Work under way", "It is finished. Nothing new starts by itself.", phone),
         ],
     );
-    let out = Dialog::new("crew-pause-all", TITLE).width(560.0).header(header(t, phone));
-    let out = if phone {
-        // On a small phone this scrolls, and both buttons stay in sight.
-        let room = (s.rail.window_height.get() - AROUND).max(160.0);
-        let body = col().key("crew-pause-body").w_full().gap(16.0).items_stretch().child(until(t, choices, at, phone)).child(means);
-        out.child(col().key("crew-pause-scroll").w_full().max_h(room).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
-    } else {
-        out.child(until(t, choices, at, phone)).child(means)
-    };
+    let out = Dialog::new("crew-pause-all", TITLE).width(560.0).header(header(t, phone)).child(until(t, choices, at, phone)).child(means);
     out.footer(cancel).footer(go).stacked(phone).open(true).on_close(|s: &mut State| s.crew_ui.pause_all = false).build(t, layer);
 }
 

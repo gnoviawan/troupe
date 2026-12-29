@@ -1,6 +1,7 @@
 //! The sheets, notices and pages of a phone that had kept the form of a desktop: how one ends a
 //! question, writes in a sheet, reads a page and presses what stands at its edge.
 
+use model::settings::mcp_install::Flow;
 use rune::{ElementInfo, Runtime};
 
 use crate::crew_rooms_tests::{rect, says, scene, update};
@@ -129,6 +130,41 @@ fn a_question_on_a_phone_has_its_button_over_cancel_each_as_wide_as_the_other() 
         let rt = settled(open, DESKTOP);
         let (main_at, quiet_at) = (rect(&rt, main), rect(&rt, quiet));
         assert!(quiet_at[0] + quiet_at[2] <= main_at[0] && (main_at[1] - quiet_at[1]).abs() < 2.0, "{main} stays beside {quiet} on a desktop");
+    }
+}
+
+/// An app nobody on the shelf has, with as many words as the registry lets it bring.
+fn a_wordy_app(s: &mut State) {
+    const NAME: &str = "example.com/books";
+    crew::apps_who_scene(s);
+    let Flow::Done { target, .. } = &mut s.mcp_ui.install.flow else { panic!("the last step") };
+    (target.name, target.title) = (NAME.into(), "Accurate Online Bookkeeping for Shops".into());
+    let mut row = s.mcp_ui.catalog.listed.values().next().expect("a listed app").clone();
+    row.name = NAME.into();
+    row.description = "Reads and writes invoices, bills, stock, customers and taxes of the shop, and closes the books monthly".into();
+    s.mcp_ui.catalog.listed.insert(NAME.into(), row);
+}
+
+/// Cancel stood under the edge of a small screen. The room for the middle was a sum of the parts
+/// around it, which went wrong with a longer title.
+#[test]
+fn a_question_higher_than_a_small_phone_scrolls_between_its_title_and_its_buttons() {
+    let (_, high) = PHONES[1];
+    for (open, dialog, main, quiet) in [
+        (crew::pause_scene as Scene, "crew-pause-all-dialog", "crew-pause-save", "crew-pause-cancel"),
+        (crew::apps_connect_scene, "mcp-install-dialog-dialog", "approve", "cancel"),
+        (a_wordy_app, "mcp-install-dialog-dialog", "done", "later"),
+    ] {
+        let rt = settled(open, PHONES[1]);
+        let whole = rect(&rt, dialog);
+        let bottom = |at: [f32; 4]| at[1] + at[3];
+        assert!(whole[1] >= 15.5 && bottom(whole) <= high - 15.5, "{main}: {whole:?} is on the screen");
+        let header = inside(&rt, dialog).into_iter().find(|e| e.key.as_deref() == Some("header")).expect("a header").rect;
+        let (middle, main_at, quiet_at) = (rect(&rt, "middle"), rect(&rt, main), rect(&rt, quiet));
+        assert!((header[1] - whole[1] - 25.0).abs() < 0.5, "{main}: {header:?} in {whole:?}");
+        assert!(bottom(header) <= middle[1] && bottom(middle) <= main_at[1], "{main}: {header:?}, {middle:?}, {main_at:?}");
+        assert!(bottom(main_at) <= quiet_at[1] && bottom(quiet_at) <= bottom(whole) - 24.5, "{main}: {main_at:?}, {quiet_at:?} in {whole:?}");
+        assert!(middle[3] >= 120.0, "{main}: there is something to read, {middle:?}");
     }
 }
 

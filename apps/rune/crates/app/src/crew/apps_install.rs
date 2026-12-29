@@ -54,9 +54,9 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, la
     };
     let head = header(s, t, target, &shown.title, &shown.line, phone);
     let body = col().key("install-body").w_full().gap(16.0).items_stretch().children(shown.body);
-    // The second button of a phone stands in a line of its own, for which the review gives way.
-    let height = if phone && shown.footer.len() > 1 { height - 58.0 } else { height };
-    let mut out = Dialog::new(KEY, shown.title).header(head).width(WIDTH).stacked(phone).child(scroller(t, height, body));
+    // On a phone the dialog itself scrolls what stands between the header and the buttons.
+    let body = if phone { body } else { scroller(t, height, body) };
+    let mut out = Dialog::new(KEY, shown.title).header(head).width(WIDTH).stacked(phone).child(body);
     for button in shown.footer {
         out = out.footer(button);
     }

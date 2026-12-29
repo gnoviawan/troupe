@@ -7,6 +7,7 @@ use rune::{El, Shadow, col, icon, row, text};
 use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, centred_layer, scrim_animated, window_height};
+use crate::ThinBar as _;
 use crate::paint::{clipped, shadows};
 use crate::type_::{TEXT_SM, sans};
 use crate::{Button, ButtonSize, ButtonVariant};
@@ -93,7 +94,8 @@ impl Dialog {
         self.footer.push(e);
         self
     }
-    /// The footer of a phone: each button over the whole width, the action over Cancel.
+    /// The dialog of a phone: each button over the whole width, the action over Cancel. When the
+    /// screen is too low for it, the body scrolls between the header and the buttons.
     pub fn stacked(mut self, on: bool) -> Self {
         self.stacked = on;
         self
@@ -145,6 +147,13 @@ impl Dialog {
             header = header.child(text(d.clone()).key("description").font(TEXT_SM).color(c.muted_foreground).wrap());
         }
         let header = self.header.unwrap_or(header);
+        let window = self.max_h.or_else(window_height);
+        let body = if self.stacked {
+            let middle = col().key("middle").w_full().shrink().min_h(0.0).gap(16.0).items_stretch();
+            vec![middle.scroll(rune::ScrollSpec { stick_bottom: false }).children(self.body).thin_bar(t)]
+        } else {
+            self.body
+        };
         let mut panel = col()
             .key(format!("{}-dialog", self.key))
             .role(role)
@@ -159,7 +168,11 @@ impl Dialog {
             .fill(fill)
             .border(1.0, c.border)
             .child(header)
-            .children(self.body);
+            .children(body);
+        if let Some(h) = window.filter(|_| self.stacked) {
+            // The layer keeps 16 px over and under it.
+            panel = panel.max_h((h - 32.0).max(0.0));
+        }
         if !self.footer.is_empty() {
             let footer = if self.stacked {
                 col().children(self.footer.into_iter().rev().map(|button| button.w_full().radius(10.0)))
@@ -176,7 +189,7 @@ impl Dialog {
         }
         let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(wash)));
-        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.width, self.max_h.or_else(window_height)));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.width, window));
     }
 }
 
