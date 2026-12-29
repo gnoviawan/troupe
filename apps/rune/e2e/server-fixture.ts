@@ -50,7 +50,7 @@ export const SEED = {
     allowTerminal: false
   },
   /** The other AI of E2E_SECOND_AGENT=1. */
-  second: { configId: 'fake-second', name: 'Fake Second' },
+  second: { configId: 'fake-second', name: 'Fake Second', env: { ASKS_LIKE: 'codex' } },
   // Code opens a chat as a tab only in a project.
   project: { id: 'e2e-shop', name: 'shop-site', color: 'blue' },
   /** A sub-agent profile with a mode that a hire must not copy. */
@@ -63,6 +63,13 @@ export const SEED = {
     description: 'Review changes for bugs before they merge.'
   }
 } as const
+
+/** It does the same, and asks for the tools of apps as another AI does. */
+const SECOND = {
+  ...SEED.agent,
+  ...SEED.second,
+  env: { ...SEED.agent.env, ...SEED.second.env }
+}
 
 function required(name: string): string {
   const value = process.env[name]?.trim()
@@ -176,7 +183,7 @@ class Fixture {
     try {
       const key = 'shared/lww/acp/agents'
       const current = await ws.request<{ revision?: number }>('store_read', { key })
-      const agents = [SEED.agent, ...(SECOND_AGENT ? [{ ...SEED.agent, ...SEED.second }] : [])]
+      const agents = [SEED.agent, ...(SECOND_AGENT ? [SECOND] : [])]
       await ws.request('store_write', {
         key,
         value: {

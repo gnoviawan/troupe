@@ -11,6 +11,7 @@ on:
       - 'src-tauri/src/crew/**'
       - 'tests/e2e/fake-longrun-agent.ts'
       - 'tests/e2e/fake-crew-turns.ts'
+      - 'tests/e2e/fake-check-turns.ts'
       - 'tests/e2e/seeded-server-args.ts'
   workflow_dispatch:
     inputs:
@@ -21,7 +22,7 @@ on:
       journey:
         description: Which journey to drive
         type: choice
-        options: [all, crew, first-run, until-done]
+        options: [all, crew, first-run, until-done, check]
         default: all
 
 permissions:
@@ -227,7 +228,7 @@ jobs:
           chmod +x server-bin/troupe-server rune-bin/troupe-rune apps/rune/e2e/run-crew-e2e.sh
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           if [ -n "${MANUAL_REASON:-}" ]; then echo "manual run: $MANUAL_REASON"; fi
-          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1300x1200x24' \
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1500x1200x24' \
             apps/rune/e2e/run-crew-e2e.sh \
             server-bin/troupe-server \
             rune-bin/troupe-rune \
@@ -253,6 +254,7 @@ jobs:
             ${{ runner.temp }}/rune-crew-e2e-artifacts/*.md
             ${{ runner.temp }}/rune-crew-e2e-artifacts/*.log
             ${{ runner.temp }}/rune-crew-e2e-artifacts/failure-*
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/check/sent/*.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/app-logs/
             ${{ runner.temp }}/rune-crew-e2e-artifacts/server/server.log
           retention-days: 14
