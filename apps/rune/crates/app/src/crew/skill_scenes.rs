@@ -215,17 +215,19 @@ pub fn full_scene(s: &mut State) {
     super::skill_calls::leave(s);
 }
 
-/// `--scene crew-about-skills-long`: names as long as they can be, two of which begin with the same
-/// words, beside a switch and beside a button.
+/// `--scene crew-about-skills-long`: names as long as they can be, which begin with the same words,
+/// beside a switch, beside a button and on a suggestion.
 pub fn long_scene(s: &mut State) {
     bima(s);
+    let mut hotels = words("Put the total on top.");
+    hotels["name"] = json!("Monthly invoices for the hotels in Bandung and Jakarta Barat");
     told(
         s,
         &[
             skill("cafes", "Monthly invoices for the cafes in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({})),
             skill("shops", "Monthly invoices for the shops in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({"fileChanged": true})),
         ],
-        &[],
+        &[offer("offer-3", &json!({"skillId": null, "text": hotels, "removed": [], "because": null, "why": "ownIdea"}))],
     );
 }
 
