@@ -6,6 +6,9 @@ use super::*;
 use crate::crew::another_ai::GoOn;
 use crate::crew::messenger::test_host::Shown;
 
+#[path = "made_on_phone_tests.rs"]
+mod made_on_phone_tests;
+
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// A member's turn, which a test ends.

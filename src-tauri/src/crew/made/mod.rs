@@ -43,7 +43,7 @@ use kind::{told, Kind, Told, HEAD_BYTES};
 pub use store::{MadeFiles, MADE_SCOPE};
 pub use turn_end::look_after_a_cut;
 #[cfg(test)]
-pub(crate) use turn_end::{answer_for_test, answers_for_test, looks_for_test};
+pub(crate) use turn_end::{answer_for_test, answers_for_test, looks_for_test, Looking};
 pub(crate) use turn_end::{hears, Making};
 
 /// A turn that has ended.

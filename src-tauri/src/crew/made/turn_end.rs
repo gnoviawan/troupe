@@ -463,7 +463,7 @@ pub(crate) fn answers_for_test(
         tools: Vec::new(),
         is_alone: true,
     };
-    store.look_after(&ended, &Asked::default(), None);
+    store.look_after(&ended, &Asked::of(&ended), None);
     let made: troupe_protocol::ws::CrewMade = serde_json::from_value(store.made.value()).unwrap();
     let rows = made.files.into_iter();
     rows.filter(|row| row.from == ended.from).collect()
