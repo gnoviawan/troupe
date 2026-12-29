@@ -276,7 +276,7 @@ pub(super) async fn handle_crew_member_open_chat(
             };
             let went = go_on_with(acp, &store, member, &picked, &resolve).await;
             went.map(
-                |went| json!({ "memberId": member, "chatId": went.chat, "changed": went.changed }),
+                |went| json!({ "memberId": member, "chatId": went.chat, "changed": went.changed, "stopped": went.stopped }),
             )
         }
     };

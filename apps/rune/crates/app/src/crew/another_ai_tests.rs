@@ -2,6 +2,7 @@
 //! nothing lost.
 
 use client::ws::Output;
+use model::acp::types::SessionStatus;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
@@ -119,6 +120,38 @@ fn until_the_new_chat_is_read_the_old_one_stays_and_takes_no_message() {
     assert_eq!(on_screen(&rt).as_deref(), Some(FROM));
     assert!(rt.state.goes_on_elsewhere(FROM) && !rt.state.only_reads(FROM), "the box and the draft are still there");
     assert!(present(&rt, &format!("{DOCK}-switching")) && sent(&rt).is_empty());
+}
+
+/// The computer stops the old chat with the change, and its answer can come a moment later.
+#[test]
+fn the_old_chat_closes_and_neither_the_talk_nor_the_message_goes_with_it() {
+    for size in SIZES {
+        let mut rt = drawn(size);
+        pick(&mut rt, size);
+        update(&mut rt, |s| s.session.chat.acp.sessions.get_mut(FROM).expect("the old chat").status = SessionStatus::Closed);
+        settle(&mut rt);
+        assert_eq!(on_screen(&rt).as_deref(), Some(FROM));
+        assert!(present(&rt, &format!("{DOCK}-switching")) && !tells(&rt, "was closed"));
+        update(&mut rt, |s| {
+            new_chat(s, TO, AGENT);
+            s.session.chat.acp.messages.remove(FROM);
+        });
+        answer(&mut rt, went(true));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+    }
+}
+
+#[test]
+fn what_still_ran_is_said_to_be_stopped_and_only_then() {
+    for ran in [true, false] {
+        let mut rt = drawn(SIZES[0]);
+        pick(&mut rt, SIZES[0]);
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, Ok(json!({"memberId": "mia", "chatId": TO, "changed": true, "stopped": ran})));
+        assert!(says(&rt, "Mia thinks with ChatGPT now, in every chat."));
+        assert_eq!(tells(&rt, "What Mia still had running in the background was stopped."), ran);
+    }
 }
 
 #[test]

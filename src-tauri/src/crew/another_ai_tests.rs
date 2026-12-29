@@ -144,12 +144,15 @@ async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
     let (first, second) = tokio::join!(press(), press());
     let mut both = [first.unwrap(), second.unwrap()];
     both.sort_by_key(|went| !went.changed);
-    let [WentOn { chat: new, changed }, again] = both;
+    let [first, again] = both;
+    let new = first.chat.clone();
     let only_told = WentOn {
         chat: new.clone(),
         changed: false,
+        stopped: false,
     };
-    assert!(changed);
+    assert!(first.changed);
+    assert!(!first.stopped, "nothing ran there");
     assert_eq!(again, only_told, "the second press only gets the chat");
     assert_ne!(new, old);
     assert_eq!(host.acp.list_agents().len(), 2, "one more agent started");
@@ -159,6 +162,7 @@ async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
 
     let told = store.said_before(&host.acp, &new).await.unwrap();
     assert!(told.contains("\nThe user: ok\n\nYou: hello\n"), "{told}");
+    assert!(told.contains("Start again what is still wanted."), "{told}");
     assert_eq!(store.said_before(&host.acp, &old).await, None);
     kill_all(&host).await;
 }
@@ -226,6 +230,29 @@ async fn a_turn_that_waits_for_the_limit_does_not_keep_the_member_from_going_on(
     let went = press().await.unwrap();
     assert!(went.changed && went.chat != old);
     host.acp.wait_turn_idle(&agent, chat).await.unwrap();
+    kill_all(&host).await;
+}
+
+/// The person is told only of something that ran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_that_still_ran_is_said_to_be_stopped() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let resolve = two_ais(&host);
+    let old = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let old = old.await.unwrap();
+    let chat = SessionId(old.clone());
+    let agent = live_owner(&host.acp, &chat).await.unwrap();
+    host.prompt(&agent, &chat, "leave-open").await;
+
+    let by = picked(OTHER, &old);
+    let went = go_on_with(&host.acp, &store, "ana", &by, &resolve).await;
+    let went = went.unwrap();
+    assert!(went.changed && went.stopped, "{went:?}");
     kill_all(&host).await;
 }
 

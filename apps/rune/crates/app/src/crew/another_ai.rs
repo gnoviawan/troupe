@@ -22,6 +22,7 @@ use ui::overlay::ToastKind;
 use super::about::brain_agent;
 use super::members::Call;
 use crate::State;
+use crate::chat_view::UserTurn;
 use crate::composer::Host;
 use crate::composer_drafts::add_below;
 use crate::new_chat::QuickView;
@@ -35,8 +36,9 @@ struct Going {
     agent: String,
     /// What they thought with before.
     brain: Value,
-    /// The last message got no answer.
-    again: bool,
+    /// The last message, when it got no answer. The old chat stops with the change, and nobody can
+    /// count on its messages after that.
+    again: Option<UserTurn>,
     /// The press was in the chat's own notice, which also has the place for a reason.
     in_notice: bool,
     /// The link closed on the answer.
@@ -49,7 +51,7 @@ struct Over {
     from: String,
     to: String,
     agent: String,
-    again: bool,
+    again: Option<UserTurn>,
 }
 
 /// The way back to what somebody thought with.
@@ -149,7 +151,7 @@ impl State {
             member: member.id.clone(),
             agent: agent.to_owned(),
             brain: member.rest.get("brain").cloned().unwrap_or(Value::Null),
-            again: self.is_unanswered(chat),
+            again: self.last_user_turn(chat).filter(|_| self.is_unanswered(chat)),
             in_notice,
             lost: false,
         };
@@ -165,7 +167,7 @@ impl State {
     /// computer began: that one goes on by itself.
     fn is_unanswered(&self, chat: &str) -> bool {
         let acp = &self.session.chat.acp;
-        let (Some(_), Some(session)) = (self.last_user_blocks(chat), acp.sessions.get(chat)) else { return false };
+        let Some(session) = acp.sessions.get(chat) else { return false };
         let failed = session.last_error.as_ref().and_then(Option::as_deref).is_some_and(|error| !error.is_empty());
         let mut after = acp.messages.get(chat).into_iter().flatten().rev().take_while(|message| !opens_turn(message));
         failed || session.turn_busy() || session.status == SessionStatus::Error || after.all(|message| message.role == Role::User)
@@ -180,7 +182,10 @@ impl State {
                 let answer = answer.unwrap_or_default();
                 match answer["chatId"].as_str() {
                     // An older host does not know what was asked, and names the chat there is.
-                    Some(to) if to != from => self.went_over(from, to, answer["changed"].as_bool().unwrap_or(false)),
+                    Some(to) if to != from => {
+                        let is = |field: &str| answer[field].as_bool().unwrap_or(false);
+                        self.went_over(from, to, is("changed"), is("stopped"));
+                    }
                     Some(_) => self.stays_with_its_ai(from, OLDER.to_owned()),
                     None => self.stays_with_its_ai(from, "Something went wrong. Try again.".to_owned()),
                 }
@@ -224,18 +229,20 @@ impl State {
     }
 
     /// The computer has the teammate in another chat now, after a press here. `changed`: this press
-    /// did it, as far as anybody knows.
-    fn went_over(&mut self, from: &str, to: &str, changed: bool) {
+    /// did it, as far as anybody knows. `stopped`: something still ran in the old chat.
+    fn went_over(&mut self, from: &str, to: &str, changed: bool, stopped: bool) {
         let ui = &mut self.crew_ui.other_ai;
         let Some(Going { member, agent, brain, again, .. }) = ui.going.remove(from) else { return };
         ui.refused = None;
         if changed && brain["agentId"].as_str() != Some(agent.as_str()) {
-            let title = format!("{} thinks with {} now, in every chat.", self.crew_name(&member), self.ai_name(&agent));
-            let toast = self.toasts.push(self.now, ToastKind::Message, title, None);
+            let name = self.crew_name(&member);
+            let title = format!("{name} thinks with {} now, in every chat.", self.ai_name(&agent));
+            let ended = stopped.then(|| format!("What {name} still had running in the background was stopped."));
+            let toast = self.toasts.push(self.now, ToastKind::Message, title, ended.as_deref());
             self.toasts.action(toast, "Undo");
             self.crew_ui.other_ai.back.push(Back { toast, member: member.clone(), agent: agent.clone(), brain });
         }
-        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again && changed });
+        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| changed) });
     }
 
     /// A toast's button was pressed; it does something here when the toast is one of these.
@@ -268,7 +275,7 @@ impl State {
             Some((from.clone(), to))
         });
         for (from, to) in landed.collect::<Vec<_>>() {
-            self.went_over(&from, &to, true);
+            self.went_over(&from, &to, true, false);
         }
         let mut left = Vec::new();
         for m in self.crew.members.iter().filter(|_| self.crew.takes_another_ai) {
@@ -283,7 +290,7 @@ impl State {
             }
         }
         for (member, agent, from, to) in left {
-            self.take_over(Over { member, from, to, agent, again: false });
+            self.take_over(Over { member, from, to, agent, again: None });
         }
         // A link that dropped ended the read.
         let unread = self.crew_ui.other_ai.over.iter().map(|over| over.to.clone());
@@ -323,7 +330,7 @@ impl State {
         }
         // The new chat has no row in the chat list yet that names its AI.
         self.session.composer.namespaces.insert(over.to.clone(), format!("config:{}", over.agent));
-        if !over.again {
+        if over.again.is_none() {
             // What waited goes out as soon as the new chat is open.
             self.session.chat.acp.move_prompt_queue(&over.from, &over.to);
         }
@@ -339,41 +346,44 @@ impl State {
         let here: Vec<Over> = self.crew_ui.other_ai.over.extract_if(.., |over| is_here(&over.to)).collect();
         let changed = !here.is_empty();
         for over in here {
-            self.put_in_place(&over);
+            self.put_in_place(over);
         }
         changed
     }
 
-    fn put_in_place(&mut self, over: &Over) {
+    fn put_in_place(&mut self, over: Over) {
         let Over { member, from, to, again, .. } = over;
+        let (from, to) = (from.as_str(), to.as_str());
         log::info!("[crew] the chat {to} takes the place of {from}");
         if let MemberChat::Open { chat_id, .. } = &mut self.crew.member_chat
             && chat_id == from
         {
-            chat_id.clone_from(to);
+            to.clone_into(chat_id);
         }
         if matches!(&self.new_chat.quick, Some(QuickView::Chat(chat)) if chat == from) {
-            self.new_chat.quick = Some(QuickView::Chat(to.clone()));
+            self.new_chat.quick = Some(QuickView::Chat(to.to_owned()));
         }
         if self.has_tab(from) {
-            self.session.workspace.step(WorkspaceEvent::RemapAgentChatSession(from.clone(), to.clone(), None));
+            self.session.workspace.step(WorkspaceEvent::RemapAgentChatSession(from.to_owned(), to.to_owned(), None));
         }
         self.move_session_temps(from, to);
-        self.session.composer.replaced.insert(from.clone(), to.clone());
+        self.session.composer.replaced.insert(from.to_owned(), to.to_owned());
         self.move_draft(from, to);
         // Another device can have been first.
         let said = self.session.chat.acp.messages.get(to).and_then(|messages| last_own_user_prompt(messages));
         let said = said.is_some_and(|message| !self.not_typed(to, &message.id));
-        if *again && !said && !self.send_unanswered(from, to) {
-            let title = format!("{} did not get your last message again", self.crew_name(member));
+        if let Some(turn) = again.filter(|_| !said)
+            && !self.send_unanswered(turn, to)
+        {
+            let title = format!("{} did not get your last message again", self.crew_name(&member));
             self.toast_error(&title, "It is still in the chat. Send it once more.");
         }
         self.session.chat.acp.move_prompt_queue(from, to);
     }
 
-    fn send_unanswered(&mut self, from: &str, to: &str) -> bool {
+    fn send_unanswered(&mut self, turn: UserTurn, to: &str) -> bool {
         let open = self.session.chat.acp.sessions.get(to).is_some_and(|chat| !matches!(chat.status, SessionStatus::Closed | SessionStatus::Error));
-        open && self.send_last_turn_of(from, to)
+        open && self.send_turn_again(turn, to)
     }
 
     /// What is typed and attached in `from`, now in `to`, under what is there.
