@@ -2602,7 +2602,9 @@ connection without write access may watch and does not count, because it cannot 
   the member is told of the break. After any other step, and when that cannot be told, for example
   after a crash or with a clock that was set back, the work is `halted` with `restarted`. The
   `interrupted` record of the turn says which it was: `atClose` is `true` when the host closed in
-  order and `false` when a later start wrote it. One without `atClose` counts as a crash.
+  order and had saved every record of the turn. It is `false` when a record was lost, on a full disk
+  for example, when another writer began the turn, and when a later start wrote it. One without
+  `atClose` counts as a crash.
 - **The AI's limit:** when the host knows when the chat goes on by itself, the work is `waiting` until
   then with `why: "ai_limit"`, and what the chat goes on with is the same round. While the host
   still reads the accounts or moves the chat to another one, the work stays as it is and nothing is
