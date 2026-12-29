@@ -1883,6 +1883,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-ai-failed", crew::ai_failed_scene),
             ("crew-first-ai-installing", crew::ai_installing_scene),
             ("crew-first-ai-other", crew::ai_other_scene),
+            ("crew-first-ai-sign-in", crew::ai_sign_in_scene),
             ("crew-first-ai-why", crew::ai_why_scene),
             ("crew-first-meet", crew::meet_scene),
             ("crew-first-suggested", crew::suggested_scene),

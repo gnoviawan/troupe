@@ -130,7 +130,7 @@ mod first_run_apps;
 mod first_run_offers;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_why_scene, first_apps_added_scene, first_apps_connect_scene, first_apps_empty_scene,
+    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_sign_in_scene, ai_why_scene, first_apps_added_scene, first_apps_connect_scene, first_apps_empty_scene,
     first_apps_loading_scene, first_apps_offer_scene, first_apps_offers_light_scene, first_apps_offers_scene, apps_step_scene, apps_waiting_scene, hiring_scene,
     meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };

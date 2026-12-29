@@ -91,6 +91,12 @@ pub fn ai_installing_scene(s: &mut State) {
     s.first_run.agents_step.busy.insert("codex-acp".into(), "Installing…".into());
 }
 
+/// `--scene crew-first-ai-sign-in`: Claude is installed, and its sign-in is about to open.
+pub fn ai_sign_in_scene(s: &mut State) {
+    ai(s, signed_out());
+    s.first_run.agents_step.sign_in_after_save = s.onboarding_account("claude-acp");
+}
+
 /// "Other AI" and one "Why?" are open.
 pub fn ai_other_scene(s: &mut State) {
     ai(s, signed_out());

@@ -261,3 +261,38 @@ fn the_apps_step_draws_in_every_state() {
         }
     }
 }
+
+/// The steps of the AI that is being set up, as the page draws them.
+fn steps(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.key.clone()).filter(|key| key.starts_with("step-")).collect()
+}
+
+/// "Set up" says which of its steps runs. A tick is only for what the computer has answered.
+#[test]
+fn setting_up_an_ai_shows_its_steps_and_moves_no_row() {
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(scene(crew::ai_failed_scene), size);
+        assert!(steps(&rt).is_empty(), "nothing is being set up");
+
+        let still = rect(&runtime_with(scene(crew::ai_ready_scene), size), "agent-codex-acp");
+        let rt = runtime_with(scene(crew::ai_installing_scene), size);
+        assert!(shows(&rt, "Get it") && shows(&rt, "Install"), "{size:?}");
+        assert_eq!(steps(&rt), ["step-0-running", "step-1-next", "step-2-next"]);
+        assert_eq!(rect(&rt, "agent-codex-acp")[3], still[3], "the rows under it stay: {size:?}");
+
+        let rt = runtime_with(scene(crew::ai_sign_in_scene), size);
+        assert_eq!(steps(&rt), ["step-0-done", "step-1-done", "step-2-running"], "{size:?}");
+        assert!(!present(&rt, "onboarding-agent-action-claude-acp"), "its sign-in is on the way");
+    }
+}
+
+#[test]
+fn between_the_install_and_the_sign_in_the_ai_is_being_installed() {
+    let mut rt = runtime_with(scene(crew::ai_failed_scene), DESKTOP);
+    let before = rect(&rt, "agent-gemini")[1];
+    tap(&mut rt, "onboarding-agent-action-codex-acp");
+    assert_eq!(steps(&rt), ["step-0-running", "step-1-next", "step-2-next"]);
+    assert!(rect(&rt, "agent-gemini")[1] <= before, "the reason it failed is gone");
+    edit(&mut rt, |s| s.onboarding_installed("codex-acp", Ok(None)));
+    assert_eq!(steps(&rt), ["step-0-done", "step-1-running", "step-2-next"]);
+}

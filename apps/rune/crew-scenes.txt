@@ -170,6 +170,7 @@ crew-first-ai
 crew-first-ai-failed
 crew-first-ai-installing
 crew-first-ai-other
+crew-first-ai-sign-in
 crew-first-ai-why
 crew-first-apps
 crew-first-apps-added
