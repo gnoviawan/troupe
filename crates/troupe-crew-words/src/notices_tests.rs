@@ -98,6 +98,21 @@ fn a_request_says_what_a_yes_allows() {
 }
 
 #[test]
+fn a_request_names_the_file_and_the_thing_that_its_title_names() {
+    let says = |title: &str, tool: &str, server: Value| request("Leo", &asked(json!({ "title": title, "toolName": tool, "mcpServer": server })), None);
+    let file = says("Edit src/__init__.py", "Edit", Value::Null);
+    assert_eq!(file.shown, "Leo wants to edit src/__init__.py");
+    let refund = says("mcp__shop__refund_order (order 1182)", "mcp__shop__refund_order", json!("shop"));
+    assert_eq!(refund.shown, "Leo asks: mcp__shop__refund_order (order 1182)");
+    let bare = says("mcp__shop__refund_order", "mcp__shop__refund_order", json!("shop"));
+    assert_eq!((bare.shown.as_str(), bare.is_all), ("Leo wants to use \"Refund order\" in Shop", true));
+    let masked = says("mcp__shop__refund_order ([redacted])", "mcp__shop__refund_order", json!("shop"));
+    assert!(!masked.is_all);
+    let nothing = says("", "", Value::Null);
+    assert_eq!((nothing.shown.as_str(), nothing.is_all), ("Leo wants to do something Troupe can't name", false));
+}
+
+#[test]
 fn a_request_to_look_at_first_says_what_to_check() {
     let finding = json!([{ "kind": "new", "about": "to", "says": "New here: ani@shop.example.com." }]);
     let says = request("Mia", &asked(json!({ "findings": finding })), None);

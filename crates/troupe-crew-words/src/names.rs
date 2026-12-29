@@ -61,6 +61,13 @@ pub fn arguments<'a>(tool: Option<&str>, raw: &'a Map<String, Value>) -> Option<
     if named.is_some() && named.as_deref() == tool { raw.get("arguments")?.as_object() } else { Some(raw) }
 }
 
+/// Whether a title is a tool's own name and no more, as `mcp__gmail__send_reply` is. A file can have the
+/// same sign in its name: "Edit src/__init__.py".
+#[must_use]
+pub fn is_tool_name(title: &str) -> bool {
+    title.contains("__") && title.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 pub fn runs_commands(tool: &str) -> bool {
     matches!(tool.to_lowercase().as_str(), "bash" | "shell" | "terminal" | "powershell" | "exec" | "exec_command")
 }

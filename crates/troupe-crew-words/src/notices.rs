@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkPhase as Phase, CrewWorkState as Is, CrewWorkWhy as Why};
 
 use crate::first_words::{MOST, first_words, one_line};
-use crate::request_words::is_whole;
+use crate::request_words::{Words, is_whole};
 use crate::requests::ApprovalRequest;
 use crate::secrets::contains_secret;
 use crate::work_words::{About, capital, line, wants};
@@ -160,7 +160,7 @@ pub fn request(name: &str, request: &ApprovalRequest, title: Option<&str>) -> Sa
     let words = request.words(name, call.as_ref());
     let (all, is_all) = match &words.command {
         Some(command) => (format!("{}: {command}", words.title), is_whole(command)),
-        None => (words.title.clone(), is_whole(&words.title) && !request.is_command()),
+        None => (words.title.clone(), !request.is_command() && names_it(request, &words)),
     };
     let shown = one_line(&all, REQUEST);
     // Nothing was cut, and nothing that nobody sees was taken out.
@@ -168,6 +168,14 @@ pub fn request(name: &str, request: &ApprovalRequest, title: Option<&str>) -> Sa
     let says = Says::careful(shown, needs_you(name));
     let is_all = is_all && says.shown != says.hidden;
     Says { is_all, ..says }
+}
+
+/// Whether the sentence of a request has the whole title in it, or the name of the tool where the title
+/// is no more than that.
+fn names_it(request: &ApprovalRequest, words: &Words) -> bool {
+    let title = request.title.trim();
+    let is_title = !title.is_empty() && is_whole(title) && words.title.to_lowercase().ends_with(&title.to_lowercase());
+    is_title || request.uses().is_some_and(|uses| words.title.ends_with(&uses))
 }
 
 /// "Mia wants to send something. Check who gets it.", for a request that needs a screen. The host says

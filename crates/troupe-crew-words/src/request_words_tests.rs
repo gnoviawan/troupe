@@ -103,6 +103,15 @@ fn the_title_says_who_wants_to_do_what() {
     );
     assert_eq!(title("Write", "Write", None), "Raka wants to write a file");
     assert_eq!(
+        title("Edit src/__init__.py", "Edit", None),
+        "Raka wants to edit src/__init__.py",
+        "a file with the sign of a tool's name"
+    );
+    assert_eq!(
+        title("mcp__shop__refund_order (order 1182)", "mcp__shop__refund_order", Some("shop")),
+        "Raka asks: mcp__shop__refund_order (order 1182)"
+    );
+    assert_eq!(
         title("", "", None),
         "Raka wants to do something Troupe can't name"
     );
