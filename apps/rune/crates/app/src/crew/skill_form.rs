@@ -261,7 +261,12 @@ impl SkillSheet {
         let known = self.detail.as_ref().map(|known| known.skill.rev);
         if known.is_none() && self.was == Some(Was::Offer) {
             self.over(&detail.text);
-            self.detail = Some(detail);
+            // It has these words already.
+            if self.filled() {
+                self.detail = Some(detail);
+            } else {
+                self.show(detail);
+            }
             return;
         }
         if known == Some(detail.skill.rev) {

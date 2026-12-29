@@ -344,7 +344,9 @@ impl State {
             if let Some((doing, _)) = sheet.sent.take_if(|(_, sent)| sent.lost) {
                 // Only the answer was lost.
                 sheet.fault = None;
-                if matches!((doing, state), (Doing::Keep, Offered::Kept) | (Doing::Refuse, Offered::Refused)) {
+                // One that somebody else kept has not the words that were typed here.
+                let kept = doing == Doing::Keep && state == Offered::Kept && !sheet.filled();
+                if kept || doing == Doing::Refuse && state == Offered::Refused {
                     landed.push(sheet.id);
                     continue;
                 }

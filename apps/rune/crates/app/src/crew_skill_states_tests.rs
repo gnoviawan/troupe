@@ -106,6 +106,34 @@ fn an_answer_that_did_land_closes_its_sheet_once_the_list_says_so() {
     }
 }
 
+/// "Keep it" got lost on its way, and another device kept the suggestion as it was.
+#[test]
+fn changed_words_stay_when_somebody_else_kept_the_suggestion() {
+    let kept = |name: &str| {
+        let mut rt = drawn(crew::skill_sheet_offer_scene, DESKTOP);
+        write(&mut rt, "crew-skill-name", "s");
+        tap(&mut rt, "crew-skill-keep");
+        reply(&mut rt, "crew_skill_answer", Err((CLOSED, "")));
+        let fields = rt.state.crew_ui.skill_work.sheets[0].fields();
+        let new = skill_row("cafes", name, &fields.when, &json!({}));
+        let line = |text: &String| json!({"text": text, "by": "member"});
+        let text = json!({"name": name, "when": fields.when, "steps": fields.steps.iter().map(line).collect::<Vec<_>>(), "lookOut": []});
+        let answered = offer("offer-2", &json!({"skillId": "cafes", "state": "kept", "added": []}));
+        update(&mut rt, |s| {
+            s.crew_skills_watched(&frame(std::slice::from_ref(&new), &[answered]));
+            s.skill_sheets_tick();
+        });
+        reply(&mut rt, "crew_skill_get", Ok(detail(&new, &text)));
+        assert!(sheet_open(&rt) && says(&rt, "Bima's skill"));
+        (rt, fields.name)
+    };
+    let (rt, typed) = kept("Thank a new cafe");
+    assert_eq!(rt.state.crew_ui.skill_work.sheets[0].fields().name, typed);
+    assert!(rt.state.crew_ui.skill_work.unsaved() && says(&rt, "This suggestion isn't open any more. Save changes the skill to these words."));
+    let (rt, _) = kept(&typed);
+    assert!(!rt.state.crew_ui.skill_work.unsaved() && !tells(&rt, "isn't open any more"), "it has them already");
+}
+
 /// These two leave the number of the skill as it is, so only the list tells that they happened.
 #[test]
 fn an_answer_that_got_lost_is_no_fault_any_more_once_the_list_has_it() {
