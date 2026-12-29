@@ -30,23 +30,32 @@ struct Message {
     text: String,
     /// The same as [`plain`] makes it.
     plain: String,
+    /// They typed it on their phone, into a question.
+    is_from_phone: bool,
 }
 
 impl Said {
     #[cfg(test)]
     pub(super) fn of(message: &str) -> Self {
         let mut said = Self::default();
-        said.add(message);
+        said.add(message, false);
         said
     }
 
-    fn add(&mut self, message: &str) {
+    fn add(&mut self, message: &str, is_from_phone: bool) {
         if says_something(message) {
             self.0.push(Message {
                 text: message.to_string(),
                 plain: plain(message),
+                is_from_phone,
             });
         }
+    }
+
+    /// Whether the user typed any of it on their phone, in the middle of work
+    /// that began in Troupe.
+    pub(super) fn has_from_phone(&self) -> bool {
+        self.0.iter().any(|message| message.is_from_phone)
     }
 
     /// Whether `quote` stands in one of the messages and says something. "OK"
@@ -294,7 +303,7 @@ impl CrewStore {
         answer.number = number;
         answer.is_running = true;
         if let Some(said) = said {
-            answer.said.add(said);
+            answer.said.add(said, false);
         }
         chats.insert(chat.to_string(), answer);
         drop(chats);
@@ -339,7 +348,7 @@ impl CrewStore {
     /// The user wrote more while the member answers in `chat`.
     pub(crate) fn user_adds(&self, chat: &str, content: &[ContentBlock]) {
         let words = typed(content);
-        self.add_words(chat, &words);
+        self.add_words(chat, &words, false);
         self.known.adds(chat, &words);
     }
 
@@ -348,8 +357,9 @@ impl CrewStore {
     /// member.
     pub(crate) fn user_answers(&self, chat: &str, question: &str, text: &str) {
         let words = own_words(text);
-        self.add_words(chat, &words);
-        if self.not_on_phone(question) {
+        let is_from_phone = self.not_on_phone(question);
+        self.add_words(chat, &words, is_from_phone);
+        if is_from_phone {
             self.known.adds_from_phone(chat, &words);
         } else {
             self.known.adds(chat, &words);
@@ -373,11 +383,11 @@ impl CrewStore {
         at.and_then(|at| on_phone.remove(at)).is_some()
     }
 
-    fn add_words(&self, chat: &str, words: &str) {
+    fn add_words(&self, chat: &str, words: &str, is_from_phone: bool) {
         let mut chats = self.skills.answers.chats.lock();
         let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
         if let Some(answer) = answer.filter(|_| says_something(words)) {
-            answer.said.add(words);
+            answer.said.add(words, is_from_phone);
             answer.has_saved = false;
         }
     }

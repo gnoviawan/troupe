@@ -310,6 +310,9 @@ fn why_ask(
         Some(CrewSkillWhy::FromPhone)
     } else if moment.has_unseen {
         Some(CrewSkillWhy::UnseenWords)
+    } else if moment.said.has_from_phone() {
+        // Somebody looked meanwhile. That is no yes to a skill.
+        Some(CrewSkillWhy::FromPhone)
     } else if is_strange {
         Some(CrewSkillWhy::NewAddress)
     } else if old.is_some_and(|skill| touches_the_users(skill, text, moment.said)) {
