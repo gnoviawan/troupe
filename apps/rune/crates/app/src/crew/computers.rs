@@ -8,7 +8,6 @@ use model::remote_access::copy;
 use model::remote_cache::LOCAL_HOST_LABEL;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
-use theme::icons as i;
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
