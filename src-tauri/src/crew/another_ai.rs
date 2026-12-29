@@ -7,9 +7,9 @@
 //! the member's any more, as a second press does, gets the one it has now.
 //!
 //! The old chat is only to be read. The queue of the crew stops what still works
-//! for it (`rooms/engine/clean_up.rs`), and the new AI is told so. Its transcript is told to clients as what
-//! came before the new one (`continuedFrom`), and the new AI is told the last
-//! of it word for word ([`said_before`]). Nobody sums anything up: the old AI
+//! for it (`rooms/engine/clean_up.rs`), and the new AI is told so. Its transcript
+//! is told to clients as what came before the new one (`continuedFrom`), and the
+//! new AI is told the last of it word for word ([`said_before`]). Nobody sums anything up: the old AI
 //! may not answer any more, and the new one would take a summary for fact.
 
 use std::sync::Arc;
