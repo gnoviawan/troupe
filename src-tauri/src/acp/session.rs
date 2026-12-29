@@ -638,6 +638,12 @@ impl DriverState {
         self.tool_policies.crew_arguments(session, call)
     }
 
+    /// Put the arguments of a crew member's call into the request for it, when the agent left them
+    /// out. The devices and the phone show what stands there, and a yes counts for that.
+    pub(crate) fn fill_in_arguments(&self, session: &str, call: &mut agent_client_protocol::schema::v1::ToolCallUpdate) {
+        if let Some(arguments) = self.tool_policies.arguments_left_out(session, call) { call.fields.raw_input = Some(arguments); }
+    }
+
     fn canonical_root(&self, session_id: &str) -> Option<PathBuf> {
         self.session_root(session_id).map(|root| root.canonicalize().unwrap_or(root))
     }

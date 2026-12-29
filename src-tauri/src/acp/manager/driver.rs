@@ -827,7 +827,7 @@ pub(super) async fn drive_connection(
                         _cx| {
                 let agent_client_protocol::schema::v1::RequestPermissionRequest {
                     session_id,
-                    tool_call,
+                    mut tool_call,
                     options,
                     meta,
                     ..
@@ -1008,6 +1008,9 @@ pub(super) async fn drive_connection(
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
                 crew_request.resolved_at = None;
+                if crew_request.member_id.is_some() {
+                    perm_state.lock().fill_in_arguments(session_id.0.as_ref(), &mut tool_call);
+                }
                 crew_request.attach_draft(tool_call.fields.raw_input.as_ref());
                 // History only: a ledger failure never keeps the card from the
                 // user. A turn that ended between registering and recording

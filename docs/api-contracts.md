@@ -3117,7 +3117,9 @@ is when the member was asked to look again, only with a no, and `followUp` is pr
 edits and checks.
 The call of an app's tool has the same `toolName` (`mcp__<server>__<tool>`), `mcpServer` and
 `kind` (`other`) whichever agent makes it. Codex's adapter reports it as `execute`, with
-`{server, tool, arguments}` as its input, and the host knows it by `_meta.is_mcp_tool_call`. When
+`{server, tool, arguments}` as its input, and the host knows it by `_meta.is_mcp_tool_call`. Its
+permission request has no input, so for a crew member the host puts the arguments of the call into
+`toolCall.rawInput` of `acp:permission_request`, unless they were too long to keep whole. When
 two calls of one app run at once, that adapter can't tell which one its request is for: then
 `toolName` and `mcpServer` are null, `title` is Codex's own question, and `findings` says that
 nobody could read it.
