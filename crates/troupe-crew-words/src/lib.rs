@@ -13,6 +13,7 @@ pub mod names;
 pub mod programs;
 pub mod request_words;
 pub mod requests;
+pub mod secrets;
 pub mod shown_files;
 pub mod talks;
 pub mod work_words;

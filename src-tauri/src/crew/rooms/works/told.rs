@@ -3,8 +3,7 @@
 use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState, CrewWorkWhy};
 
 use super::{Counts, LastLook, Wish, Work, ROUNDS, WORK_MS};
-use crate::crew::approvals::TOKEN_PREFIXES;
-use crate::crew::secrets::contains_secret;
+use crate::crew::secrets::{contains_secret, TOKEN_PREFIXES};
 
 const MAX_PARTS: usize = 20;
 /// In characters, as the tool names them to the member.

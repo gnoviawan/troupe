@@ -2,15 +2,24 @@
 //! never shown. A detector, not a redactor: a miss would put a secret on every
 //! watching device, a false positive only costs the preview. Ordinary prose
 //! ("the Basic plan") and ordinary links must still pass.
-use super::approvals::TOKEN_PREFIXES;
-use super::tool_name::word_parts;
 
-pub(super) fn contains_secret(text: &str) -> bool {
+use crate::names::word_parts;
+
+/// How well-known credentials start.
+pub const TOKEN_PREFIXES: [&str; 22] = [
+    "sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xox", "glpat-", "AKIA", "ASIA",
+    "AIza", "eyJ", "SG.", "ya29.", "npm_", "hf_", "whsec_", "shpat_",
+];
+
+/// Whether `text` may hold a password, a key or something like it.
+#[must_use]
+pub fn contains_secret(text: &str) -> bool {
     text.contains("-----BEGIN") || url_with_credentials(text) || token_like(text) || labelled(text)
 }
 
 /// Whether a field of this name holds a credential.
-pub(super) fn names_secret(name: &str) -> bool {
+#[must_use]
+pub fn names_secret(name: &str) -> bool {
     label("", name).is_some()
 }
 
