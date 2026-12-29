@@ -112,6 +112,8 @@ pub(crate) struct SkillSheet {
     pub member: String,
     pub of: Of,
     pub over: Over,
+    /// Closed with words in it that could not be saved then. It is not on screen until it is asked for.
+    pub aside: bool,
     pub read: Read,
     /// The skill as the host told it, and what a save goes over.
     pub detail: Option<CrewSkillDetail>,
@@ -182,6 +184,7 @@ impl SkillSheet {
             read: if matches!(of, Of::Skill(_)) { Read::Wanted } else { Read::Done },
             of,
             over: Over::default(),
+            aside: false,
             detail: None,
             name: TextEdit::default(),
             when: TextEdit::default(),

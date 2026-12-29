@@ -1,8 +1,8 @@
 //! What the list and the sheet say about a skill: who made it and when, whether it was used, and why it
 //! waits for the person.
 
-use model::crew_skills::MAX_ON;
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillOffer, CrewSkillWhy};
+use model::crew_skills::{MAX_ON, MAX_SKILLS};
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillOffer, CrewSkillRefusal, CrewSkillWhy};
 
 use super::local_time;
 use crate::State;
@@ -85,6 +85,14 @@ fn gets_out(s: &State, member: &str, offer: &CrewSkillOffer) -> Option<String> {
 /// Whether a teammate follows as many skills as is possible at a time.
 pub(super) fn follows_enough(s: &State, member: &str) -> bool {
     s.crew_ui.skills.list.list(member).iter().filter(|skill| skill.on).count() >= MAX_ON
+}
+
+/// Why a teammate can get no new skill now, as the host would say it.
+pub(super) fn no_room(s: &State, member: &str) -> Option<CrewSkillRefusal> {
+    if s.crew_ui.skills.list.list(member).len() >= MAX_SKILLS {
+        return Some(CrewSkillRefusal::Full);
+    }
+    follows_enough(s, member).then_some(CrewSkillRefusal::TooManyOn)
 }
 
 /// Whether a skill was used, once in one line.

@@ -110,6 +110,11 @@ impl SkillWork {
         self.faults.retain(|_, (_, lost)| !*lost);
     }
 
+    /// A new skill for the teammate was written and could not be saved so far.
+    pub fn waits_for_room(&self, member: &str) -> bool {
+        self.sheets.iter().any(|sheet| sheet.aside && sheet.of == Of::New && sheet.member == member)
+    }
+
     pub fn leaves(&self, member: &str, skill: &str) -> bool {
         self.leaving.iter().any(|(of, id)| of == member && id.as_deref() == Some(skill))
     }
@@ -142,9 +147,10 @@ pub(super) fn leave(s: &mut State) {
         return;
     }
     let id = s.shown_skill_sheet().filter(|sheet| sheet.versions).map(|sheet| sheet.id);
-    match id.and_then(|id| s.crew_ui.skill_work.sheet(id)) {
-        Some(sheet) => sheet.versions = false,
-        None => super::keep_draft::leave(s, &FORM),
+    if let Some(sheet) = id.and_then(|id| s.crew_ui.skill_work.sheet(id)) {
+        sheet.versions = false;
+    } else if !s.put_skill_aside() {
+        super::keep_draft::leave(s, &FORM);
     }
 }
 
@@ -162,7 +168,7 @@ impl State {
     /// The sheet that is on screen: the newest one of those whose page or answer is.
     pub(super) fn shown_skill_sheet(&self) -> Option<&SkillSheet> {
         let member = self.about_member_id().filter(|_| self.crew_ui.about_tab == AboutTab::Abilities);
-        self.crew_ui.skill_work.sheets.iter().rev().find(|sheet| match &sheet.over {
+        self.crew_ui.skill_work.sheets.iter().rev().filter(|sheet| !sheet.aside).find(|sheet| match &sheet.over {
             Over::Abilities => member.as_ref() == Some(&sheet.member),
             Over::Chat(chat) => self.answers_on_screen(chat),
             Over::Today => self.on_today(),
@@ -183,6 +189,9 @@ impl State {
         let under = work.sheets.iter().position(|old| old.member == sheet.member && old.of == sheet.of);
         let mut sheet = under.map_or(sheet, |at| work.sheets.remove(at));
         sheet.over = over;
+        if std::mem::take(&mut sheet.aside) {
+            sheet.fault = None;
+        }
         work.sheets.push(sheet);
         self.skill_sheets_tick();
     }
@@ -197,7 +206,8 @@ impl State {
 
     /// "Teach Bima a skill".
     pub(crate) fn teach_skill(&mut self, member: &str) {
-        if !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
+        let room = super::skill_words::no_room(self, member).is_none();
+        if room && !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
             self.put_skill_sheet(Over::Abilities, |id| SkillSheet::new(id, member, Of::New));
         }
     }
@@ -210,6 +220,26 @@ impl State {
     pub(super) fn open_skill_offer_over(&mut self, over: Over, member: &str, offer: &str) {
         let Some(offer) = self.crew_ui.skills.list.offer(member, offer).cloned() else { return };
         self.put_skill_sheet(over, |id| SkillSheet::offered(id, member, &offer));
+    }
+
+    /// A new skill cannot be saved while there is no room for one, and what makes room is under the
+    /// sheet. So the words wait, and nobody has to throw them away to get there.
+    fn put_skill_aside(&mut self) -> bool {
+        let Some(sheet) = self.shown_skill_sheet().filter(|sheet| sheet.filled() && !sheet.busy()) else { return false };
+        let new = match &sheet.of {
+            Of::New => true,
+            Of::Skill(_) => false,
+            Of::Offer(id) => self.crew_ui.skills.list.offer(&sheet.member, id).is_some_and(|offer| offer.skill_id.is_none()),
+        };
+        if !new || super::skill_words::no_room(self, &sheet.member).is_none() {
+            return false;
+        }
+        let id = sheet.id;
+        if let Some(sheet) = self.crew_ui.skill_work.sheet(id) {
+            sheet.aside = true;
+        }
+        closed(self);
+        true
     }
 
     pub(crate) fn close_skill_sheet(&mut self) {

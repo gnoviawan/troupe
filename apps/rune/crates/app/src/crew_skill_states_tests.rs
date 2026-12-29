@@ -1,12 +1,12 @@
 //! What the sheet of a skill says of its state: switched off, a request that got lost, a suggestion that
 //! closed while its words were being changed, and what a device that may only look sees of all that.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer};
-use crate::crew_groups_tests::{live, says, tells};
+use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer, skill_row};
+use crate::crew_groups_tests::{disabled, live, says, tells};
 use crate::crew_routines_tests::calls;
-use crate::crew_skill_sheet_tests::{drawn, rect, refuse, reply, sheet_open, update};
+use crate::crew_skill_sheet_tests::{drawn, rect, refuse, reply, sheet_open, update, write};
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -14,6 +14,8 @@ use crate::{State, crew};
 const DESKTOP: (f32, f32) = (1440.0, 1400.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const SET: &str = "crew_skill_set";
+const QUESTION: &str = "crew-skill-throw-away-dialog";
+const FULL: &str = "Bima can follow 20 skills at a time. Switch one off first.";
 const OFF: &str = "Switched off, so Bima doesn't use it.";
 
 #[test]
@@ -102,4 +104,53 @@ fn the_other_skill_of_that_name_opens_wherever_the_suggestion_was_opened() {
         assert!(says(&rt, "Bima's skill"), "{check}");
         assert_eq!(calls(&rt.state, "crew_skill_get")[0].1, json!({"memberId": "bima", "skillId": "invoices"}));
     }
+}
+
+fn shelves(count: usize) -> Vec<Value> {
+    (0..count).map(|n| skill_row(&format!("s{n}"), &format!("Count shelf {n}"), "It is Friday", &json!({}))).collect()
+}
+
+/// It was said by the computer, after everything was written.
+#[test]
+fn with_20_on_a_new_skill_is_refused_before_it_is_written() {
+    let mut s = live(crew::about_skills_empty_scene);
+    s.crew_skills_watched(&frame(&shelves(20), &[]));
+    let mut rt = runtime_with(s, (1440.0, 2600.0));
+    assert!(disabled(&rt, "crew-skill-teach") && says(&rt, FULL));
+    tap(&mut rt, "crew-skill-teach");
+    assert!(!sheet_open(&rt));
+    update(&mut rt, |s| s.crew_skills_watched(&frame(&shelves(19), &[])));
+    assert!(!disabled(&rt, "crew-skill-teach") && !says(&rt, FULL));
+    tap(&mut rt, "crew-skill-teach");
+    assert!(sheet_open(&rt));
+
+    let off: Vec<Value> = shelves(60).into_iter().map(|mut skill| { skill["on"] = json!(false); skill }).collect();
+    let mut s = live(crew::about_skills_empty_scene);
+    s.crew_skills_watched(&frame(&off, &[]));
+    assert!(says(&runtime_with(s, (1440.0, 6000.0)), "Bima has no room for another skill. Delete one first."));
+}
+
+/// The switches are under the sheet, so it has to be closed before one can be moved.
+#[test]
+fn words_that_found_no_room_wait_until_there_is_some() {
+    let mut rt = drawn(crew::skill_sheet_new_scene, (1440.0, 2600.0));
+    for (field, words) in [("crew-skill-name", "Monthly invoices"), ("crew-skill-when", "The month ends"), ("crew-skill-step-0", "Take the list")] {
+        write(&mut rt, field, words);
+    }
+    update(&mut rt, |s| s.crew_skills_watched(&frame(&shelves(20), &[])));
+    tap(&mut rt, "crew-skill-save");
+    refuse(&mut rt, "crew_skill_write", "VALIDATION_ERROR", json!({"reason": "tooManyOn"}));
+    assert!(tells(&rt, FULL));
+    update(&mut rt, |s| assert!(s.close_crew_sheet()));
+    assert!(!sheet_open(&rt) && !present(&rt, QUESTION), "nothing is thrown away, so nothing is asked");
+    update(&mut rt, State::skill_sheets_tick);
+    assert!(says(&rt, &format!("{FULL} What you wrote is still here.")));
+
+    update(&mut rt, |s| s.crew_skills_watched(&frame(&shelves(19), &[])));
+    assert!(says(&rt, "What you wrote is still here."));
+    tap(&mut rt, "crew-skill-teach");
+    let sheet = rt.state.crew_ui.skill_work.sheets.last().expect("the sheet");
+    assert_eq!((sheet.fields().name.as_str(), sheet.fault.is_none()), ("Monthly invoices", true));
+    update(&mut rt, |s| assert!(s.close_crew_sheet()));
+    assert!(present(&rt, QUESTION), "with room for it, it can be thrown away");
 }

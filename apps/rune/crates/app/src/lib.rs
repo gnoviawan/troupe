@@ -2015,6 +2015,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-detailed", crew::about_skills_detailed_scene),
             ("crew-about-skills-empty", crew::about_skills_empty_scene),
             ("crew-about-skills-failed", crew::about_skills_failed_scene),
+            ("crew-about-skills-full", crew::about_skills_full_scene),
             ("crew-about-skills-light", crew::about_skills_light_scene),
             ("crew-about-skills-loading", crew::about_skills_loading_scene),
             ("crew-about-skills-older", crew::about_skills_older_scene),

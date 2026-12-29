@@ -333,6 +333,7 @@ pub use skill_scenes::{
     detailed_scene as about_skills_detailed_scene,
     empty_scene as about_skills_empty_scene,
     failed_scene as about_skills_failed_scene,
+    full_scene as about_skills_full_scene,
     light_scene as about_skills_light_scene,
     loading_scene as about_skills_loading_scene,
     older_scene as about_skills_older_scene,

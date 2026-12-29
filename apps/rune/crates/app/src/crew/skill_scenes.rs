@@ -199,6 +199,22 @@ pub fn unreadable_scene(s: &mut State) {
     s.crew_skills_watched(&list);
 }
 
+/// As many that Bima follows as is possible.
+fn twenty() -> Vec<Value> {
+    (1..=20).map(|n| skill(&format!("shelf-{n}"), &format!("Count shelf {n}"), "It is Friday afternoon", &json!({}))).collect()
+}
+
+/// `--scene crew-about-skills-full`: no room for another one, with the words of one that waits for it.
+pub fn full_scene(s: &mut State) {
+    bima(s);
+    told(s, &[], &[]);
+    s.teach_skill("bima");
+    let sheet = s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet");
+    sheet.fill(&serde_json::from_value(words("Put the total on top.")).expect("scene words"));
+    told(s, &twenty(), &[]);
+    super::skill_calls::leave(s);
+}
+
 /// `--scene crew-about-skills-view-only`: a device that may only look.
 pub fn view_only_scene(s: &mut State) {
     list_scene(s);
@@ -306,13 +322,12 @@ pub fn sheet_change_private_scene(s: &mut State) {
 /// is possible.
 pub fn sheet_offer_full_scene(s: &mut State) {
     bima(s);
-    let on: Vec<Value> = (1..=20).map(|n| skill(&format!("shelf-{n}"), &format!("Count shelf {n}"), "It is Friday afternoon", &json!({}))).collect();
     let words = json!({
         "name": "Thank a new cafe", "when": "A cafe orders for the first time",
         "steps": [line("Write a short mail in their own language.", "member")], "lookOut": [],
     });
     let own = json!({"skillId": null, "text": words, "added": [], "removed": [], "because": null, "why": "tooManyOn"});
-    told(s, &on, &[offer("offer-3", &own)]);
+    told(s, &twenty(), &[offer("offer-3", &own)]);
     s.open_skill_offer("bima", "offer-3");
 }
 

@@ -15,6 +15,8 @@ pub const MAX_WHEN: usize = 120;
 pub const MAX_LINE: usize = 240;
 pub const MAX_STEPS: usize = 12;
 pub const MAX_LOOK_OUT: usize = 6;
+/// How many skills a teammate can have.
+pub const MAX_SKILLS: usize = 60;
 /// How many skills a teammate can have switched on.
 pub const MAX_ON: usize = 20;
 
