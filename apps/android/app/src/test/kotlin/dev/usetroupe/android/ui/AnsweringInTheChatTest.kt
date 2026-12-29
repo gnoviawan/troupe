@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
+import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.ElicitationAsk
 import dev.usetroupe.android.core.data.domain.ElicitationCard
 import dev.usetroupe.android.core.data.domain.ElicitationReply
@@ -9,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.InstallCardReview
 import dev.usetroupe.android.core.data.domain.InstallEnded
+import dev.usetroupe.android.core.data.domain.KnownSettings
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.PromptState
@@ -27,6 +29,7 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -40,10 +43,12 @@ import dev.usetroupe.android.feature.chat.composer.canAnswer
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -65,8 +70,8 @@ class AnsweringInTheChatTest {
     private val agent = AgentId("agent-1")
     private val ws = FakeWorkspace()
 
-    private fun TestScope.open(): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, computerName = flowOf("Studio"))
+    private fun TestScope.open(compute: CoroutineDispatcher = main.dispatcher): ChatViewModel {
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = compute, computerName = flowOf("Studio"))
         backgroundScope.launch { vm.composer.collect {} }
         backgroundScope.launch { vm.status.collect {} }
         vm.show("c1")
@@ -645,5 +650,17 @@ class AnsweringInTheChatTest {
         runCurrent()
         assertEquals("f2", vm.composer.value.elicitation?.requestId)
         assertEquals(1, vm.composer.value.elicitation?.values?.size)
+    }
+
+    @Test
+    fun twoQuickPicksBothCountWhileTheModelPickerIsMade() = runTest(main.dispatcher) {
+        ws.live("c1")
+        model { copy(pendingQuestions = listOf(question("q1").copy(multiSelect = true))) }
+        val vm = open(compute = StandardTestDispatcher(testScheduler))
+        ws.agentCatalogs.value = mapOf(Fixtures.claude.configId to AgentCatalog(settings = mapOf("opus" to KnownSettings(emptyList(), at = 1))))
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("a")))
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("b")))
+        runCurrent()
+        assertEquals(setOf("a", "b"), vm.composer.value.question?.steps?.single()?.selected)
     }
 }

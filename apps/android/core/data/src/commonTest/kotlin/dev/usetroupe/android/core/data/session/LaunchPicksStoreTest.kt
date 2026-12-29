@@ -2,7 +2,9 @@ package dev.usetroupe.android.core.data.session
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,6 +36,14 @@ class LaunchPicksStoreTest {
         assertEquals(quick, again.last("host-1", null))
         assertNull(again.last("host-2", "p-web"))
         assertNull(again.last("host-1", "p-api"))
+    }
+
+    @Test
+    fun theLevelAnOlderAppSavedIsStillThere() = runTest {
+        val disk = MemoryStore()
+        disk.edit { it[stringPreferencesKey("launch_picks")] = """{"host-1/p-web":{"agentId":"claude","modelId":"opus","effort":"high","modeId":"plan"}}""" }
+
+        assertEquals(LaunchPicks("claude", modelId = "opus", modeId = "plan", effort = "high"), DataStoreLaunchPicksStore.load(disk).last("host-1", "p-web"))
     }
 
     @Test
