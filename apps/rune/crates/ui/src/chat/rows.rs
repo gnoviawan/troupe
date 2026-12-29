@@ -169,7 +169,7 @@ fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El
 
 /// The hire as a work row, drawn as the Crew transcript draws it.
 fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
-    super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}"))
+    col().w_full().pb(12.0).child(super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}")))
 }
 
 /// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).

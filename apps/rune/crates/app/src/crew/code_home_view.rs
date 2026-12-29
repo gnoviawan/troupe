@@ -202,7 +202,7 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
         .key("code-crew-first-run")
         .w_full()
         .gap(20.0)
-        .child(heading(t, "Teammates with a role, their own apps, memory and routines.".to_owned(), phone))
+        .child(heading(t, "Hire teammates. Each has a job, its own apps and a memory.".to_owned(), phone))
         .child(cards.key("code-crew-starts").w_full())
         .child(ways)
 }

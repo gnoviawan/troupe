@@ -42,7 +42,8 @@ pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<
     }
     let group = super::today_routines::section(t, "crew-waiting", "Needs you", count, phone).role("region").label("Needs you");
     let group = group.children(open.map(|r| stands(today_card(s, t, r, phone), TODAY, &r.request_id)));
-    let mut list = col().w_full().pt(4.0).gap(if phone { 4.0 } else { 0.0 });
+    // The rows under the card are requests of their own, so it keeps more from them than they do.
+    let mut list = col().w_full().pt(if open.is_some() { 8.0 } else { 4.0 }).gap(if phone { 4.0 } else { 0.0 });
     for r in s.crew_requests().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
         list = list.child(compact_row(s, t, r, phone));
     }
