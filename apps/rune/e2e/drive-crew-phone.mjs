@@ -51,6 +51,7 @@ import {
   hasNot,
   inSteps,
   isConnected,
+  isFromPhone,
   KEY,
   offFor,
   onceInApp,
@@ -466,6 +467,7 @@ async function withoutAsking() {
     await becomes('lost its buttons', asks.id, (one) => one.buttons.length === 0)
     await openChat('ana')
     await poll('it in Troupe', { contains: 'I order Glass, the big ones.' }, 20_000)
+    await isFromPhone('Glass, the big ones')
     return await snapStill('own-words')
   })
 }

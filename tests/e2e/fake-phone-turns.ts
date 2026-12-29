@@ -175,7 +175,11 @@ const SCENES: Array<{ words: string; steps: CheckStep[] }> = [
     ]
   },
   { words: 'write the price first on every label', steps: [learns] },
-  { words: 'order the beans for the week', steps: orders(RIGHT, '7 kg of Bali') },
+  {
+    // Two mails, so that a look between them can free the second one.
+    words: 'order the beans for the week',
+    steps: [...orders(RIGHT, '7 kg of Bali'), ...orders(RIGHT, '9 kg of Java')]
+  },
   { words: 'are you still there after a week', steps: [{ say: 'I am, and the shop is fine.' }] }
 ]
 

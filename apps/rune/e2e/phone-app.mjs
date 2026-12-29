@@ -184,6 +184,27 @@ export async function onceInApp(what, contains) {
   if (count !== 1) throw new Error(`${what} is in the app ${count} times`)
 }
 
+/** Turns the wheel over the talk, slowly enough to read, until `match` stands over the message box. */
+export async function readsOnTo(match) {
+  await xdotool(['mousemove', '800', '400'])
+  for (let n = 0; n < 80; n += 1) {
+    const el = findElement(await tree(), match)
+    if (el && el.rect[1] + el.rect[3] <= WIDE[1] - 160) return el
+    await xdotool(['click', '--repeat', '2', '--delay', '15', '5'])
+    await sleep(400)
+  }
+  throw new Error('the end of the talk does not come')
+}
+
+/** That `text` is a message of the person in the talk that is open, with the line where it is from. */
+export async function isFromPhone(text) {
+  const { rect } = await poll(`the message ${text}`, { text }, 20_000)
+  const under = (el) => el.rect[1] - (rect[1] + rect[3])
+  const lines = (await tree()).filter((el) => findElement([el], { text: 'from Telegram' }))
+  if (!lines.some((el) => under(el) >= 0 && under(el) < 40))
+    throw new Error(`nothing says where ${text} is from`)
+}
+
 /** In the talk that is open the last thing somebody did stands under the last message of the person. */
 export async function stepsUnderMessage() {
   const elements = await tree()

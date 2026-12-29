@@ -8,7 +8,6 @@ import {
   appears,
   clickElement,
   clickKey,
-  countElements,
   poll,
   pollGone,
   pollStill,
@@ -22,8 +21,8 @@ import {
   asksWith,
   has,
   openChat,
-  REJECT,
   RIGHT,
+  readsOnTo,
   refuses,
   SEND,
   same,
@@ -124,49 +123,70 @@ export async function notFromThere() {
 }
 
 export async function countsLater() {
-  const what = '7 kg of Bali'
+  const last = '9 kg of Java'
   const because = "Bo asks because you haven't seen what was written in Telegram."
+  const way = { keyPrefix: 'crew-approval-read-' }
 
-  await both('have a routine of Bo, who acts without asking, send a mail by itself', async () => {
-    await openChat('bo')
-    await sleep(2_000)
-    await makesRoutine('Order the beans for the week')
-    const count = sent('mail').length
-    await runsRoutine()
-    has({ text: (await wasSent(count + 1)).subject }, what)
-    return await snapSettled('routine-by-itself')
-  })
+  await both(
+    'have a routine of Bo, who acts without asking, send two mails by itself',
+    async () => {
+      await openChat('bo')
+      await sleep(2_000)
+      await makesRoutine('Order the beans for the week')
+      const count = sent('mail').length
+      await runsRoutine()
+      has({ text: (await wasSent(count + 2)).subject }, last)
+      return await snapSettled('routine-by-itself')
+    }
+  )
 
-  await both('have it ask after a message nobody has seen in Troupe', async () => {
-    const count = sent('mail').length
-    await writes('Bo, how many cups did we sell today?')
-    await hears('answer', 'We sold 48 cups')
-    await runsRoutine()
-    await clickKey('crew-nav-Today')
-    await stands('the card on Today', { keyPrefix: SEND }, 40_000)
-    await poll('why he asks', { contains: because }, 10_000)
-    const read = await stands('the way to it', { keyPrefix: 'crew-approval-read-' }, 10_000)
-    const today = await snapStill('unseen-asks')
-    await stillSent(count)
-    await clickKey(read.key)
-    await poll('what was written', { contains: 'how many cups did we sell today?' }, 20_000)
-    // It has to be in view for a moment.
-    await sleep(2_500)
-    const talk = await snapStill('unseen-read')
-    await clickKey((await stands("Don't send", { keyPrefix: REJECT }, 20_000)).key)
-    await poll('that it was not sent', { contains: 'All right, I did not send it.' }, 30_000)
-    await stillSent(count)
-    return `${today}, ${talk}`
-  })
+  await both(
+    'have it ask after messages nobody has seen, until all of them were read',
+    async () => {
+      const count = sent('mail').length
+      await writes('Bo, how many cups did we sell today?')
+      await hears('answer', 'We sold 48 cups')
+      // These push the first one out of sight.
+      for (let n = 1; n < 4; n += 1) {
+        await writes('Bo, what did the two roasters ask for?')
+        await hears('table', 'North Coffee is cheaper for Gayo.', 60_000, n)
+      }
+      await runsRoutine()
+      await clickKey('crew-nav-Today')
+      await stands('the card on Today', { keyPrefix: SEND }, 40_000)
+      await poll('why he asks', { contains: because }, 10_000)
+      await stands('the way to it', way, 10_000)
+      const today = await snapStill('unseen-asks')
 
-  await both('have it send by itself again after a look at that talk', async () => {
+      // The rail opens the end of the talk, where the first message is not in sight.
+      await openChat('bo')
+      await sleep(2_000)
+      const end = await snapStill('unseen-end-of-talk')
+      await clickKey((await stands('the way in the talk', way, 10_000)).key)
+      await sleep(1_500)
+      const first = await poll('the first one', { text: 'Bo, how many cups did we sell today?' })
+      if (first.rect[1] < 44 || first.rect[1] > 700)
+        throw new Error('the first one is not in sight')
+      const read = await snapStill('unseen-first')
+      await stillSent(count)
+      await readsOnTo({ keyPrefix: SEND })
+      await pollGone('the way to it', way, 10_000)
+      await poll('why he asked', { contains: because }, 5_000)
+      const all = await snapStill('unseen-all-read')
+      await clickKey((await stands('Send', { keyPrefix: SEND }, 20_000)).key)
+      // The look freed the turn, so the second mail needs no yes.
+      has({ text: (await wasSent(count + 2)).subject }, last)
+      return `${today}, ${end}, ${read}, ${all}`
+    }
+  )
+
+  await both('have the routine send by itself again', async () => {
     const count = sent('mail').length
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-routines')
     await runsRoutine()
-    has({ text: (await wasSent(count + 1)).subject }, what)
+    has({ text: (await wasSent(count + 2)).subject }, last)
     if (await appears({ keyPrefix: SEND }, 1_000)) throw new Error('he still asks')
-    if (await countElements({ contains: because })) throw new Error('he still says why he asks')
     return await snapSettled('seen-by-itself')
   })
 }
