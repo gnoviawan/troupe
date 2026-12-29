@@ -65,6 +65,8 @@ pub struct Ui {
     pub let_go: Option<String>,
     /// The filled form that asks whether to throw it away.
     pub(crate) throw_away: Option<&'static super::keep_draft::Form>,
+    /// When the numbers of "Plan usage" are read next, while Crew's page is on screen in Code.
+    pub(crate) plans_due: Option<f64>,
     pub(crate) routines: super::routines::RoutinesUi,
     /// Takes a key press that lands after an app source picker closed.
     pub(crate) source_scratch: rune::TextEdit,

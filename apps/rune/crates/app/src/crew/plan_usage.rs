@@ -13,9 +13,10 @@ use ui::type_::sans;
 
 use super::about::brain_agent;
 use super::code_home_view::{boxed, card_title, small};
+use super::today::link_live;
 use crate::State;
 use crate::composer::Host;
-use crate::settings_accounts::{bar, provider_data};
+use crate::settings_accounts::{USAGE_POLL, bar, provider_data};
 
 const BAR: f32 = 72.0;
 /// More teammates than this on one account are a number.
@@ -35,9 +36,27 @@ fn provider_of(m: &CrewMemberView) -> Option<Provider> {
 }
 
 impl State {
-    /// The providers whose plans the teammates use.
-    pub(crate) fn crew_providers(&self) -> Vec<Provider> {
-        Provider::ALL.into_iter().filter(|p| self.crew.members.iter().any(|m| provider_of(m) == Some(*p))).collect()
+    /// Reads the accounts of the teammates again as Crew's page comes on screen in Code, whatever
+    /// brought it there, and as often as Settings does while it stands there. Returns the next time.
+    pub(crate) fn plan_usage_tick(&mut self, now: f64, watched: bool) -> Option<f64> {
+        if !(self.code_home_on() && self.crew.loaded && link_live(self)) {
+            self.crew_ui.plans_due = None;
+            return None;
+        }
+        // Behind another window it waits, and is read when somebody looks at it.
+        if !watched {
+            return None;
+        }
+        if self.crew_ui.plans_due.is_none_or(|due| due <= now) {
+            let used = |p: &Provider| self.crew.members.iter().any(|m| provider_of(m) == Some(*p)) && !self.account_group(*p).refreshing;
+            let providers: Vec<Provider> = Provider::ALL.into_iter().filter(used).collect();
+            for provider in providers {
+                self.accounts_reload(provider);
+                self.accounts_usage(provider, false);
+            }
+            self.crew_ui.plans_due = Some(now + USAGE_POLL);
+        }
+        self.crew_ui.plans_due
     }
 }
 

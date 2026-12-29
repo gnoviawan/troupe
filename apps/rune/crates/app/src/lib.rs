@@ -1495,6 +1495,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
+    let next_plans = state.plan_usage_tick(now, tx.window_visible());
     let next_limits = state.limits_tick(now);
     let (target_ended, next_target) = state.settings_target_tick(now);
     changed |= target_ended;
@@ -1616,6 +1617,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_accounts,
         next_codex_auth,
         next_chips,
+        next_plans,
         next_limits,
         next_target,
         next_clock,

@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::crew;
+use crate::tests::{runtime_with, tap};
 
 type Told = (String, Vec<String>, i64);
 
@@ -51,16 +52,29 @@ fn many_users_are_a_number() {
     assert_eq!(who(&["Mia", "Leo", "Raka"]), "3 teammates");
 }
 
-/// Opening the page reads what the menu of accounts reads as it opens, and once.
+/// By the tab strip, which the rail's row and the way back do not go through.
 #[test]
-fn opening_the_page_reads_the_accounts_again() {
-    let mut s = scene();
+fn the_page_reads_the_accounts_as_it_comes_on_screen_and_while_it_stands_there() {
     let asked = |s: &State| s.account_group(Provider::Claude).list_asked;
-    let before = asked(&s);
-    s.open_crew_home();
-    assert_eq!(asked(&s), before, "it was open");
+    let answered = |s: &mut State| Provider::ALL.into_iter().for_each(|p| s.account_group_mut(p).refreshing = false);
+    let mut s = scene();
     s.open_code_page(model::workspace::CrewTab::Activity);
-    s.open_crew_home();
+    assert_eq!(s.plan_usage_tick(10.0, true), None, "another page is in front");
+    let before = asked(&s);
+
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    tap(&mut rt, "tab-crew-home");
+    let mut s = rt.state;
+    assert!(s.code_home_on());
+    assert_eq!(s.plan_usage_tick(20.0, true), Some(20.0 + USAGE_POLL));
     assert_eq!(asked(&s), before + 1);
-    assert!(s.account_group(Provider::Claude).refreshing);
+    assert_eq!(s.account_group(Provider::Antigravity).list_asked, 0, "nobody thinks with that one");
+
+    answered(&mut s);
+    s.plan_usage_tick(30.0, true);
+    assert_eq!(asked(&s), before + 1, "it was read just now");
+    assert_eq!(s.plan_usage_tick(400.0, false), None, "nobody looks at the window");
+    assert_eq!(asked(&s), before + 1);
+    s.plan_usage_tick(401.0, true);
+    assert_eq!(asked(&s), before + 2, "five minutes are over");
 }
