@@ -81,7 +81,7 @@ pub(crate) enum Refused {
     /// There is no key in what was pasted. The messenger was not asked.
     NotAKey,
     /// The messenger does not know the key.
-    KeyRefused,
+    WrongKey,
     /// A service is told what comes in for this contact.
     InUse,
     /// The messenger could not be asked.
@@ -100,7 +100,7 @@ pub(crate) enum Refused {
 impl From<Failed> for Refused {
     fn from(failed: Failed) -> Self {
         match failed {
-            Failed::KeyRefused => Self::KeyRefused,
+            Failed::KeyRefused => Self::WrongKey,
             Failed::ReadElsewhere(By::Service) => Self::InUse,
             _ => Self::NoLine,
         }

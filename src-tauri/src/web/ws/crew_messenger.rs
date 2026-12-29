@@ -110,7 +110,7 @@ fn refusal(id: String, why: Refused) -> WsReply {
     info!("[crew-messenger] refused: {why:?}");
     let (code, message) = match why {
         Refused::NotAKey => ("VALIDATION_ERROR", "there is no whole key in it"),
-        Refused::KeyRefused => (
+        Refused::WrongKey => (
             "CREW_MESSENGER_KEY_REFUSED",
             "the messenger does not know this key",
         ),

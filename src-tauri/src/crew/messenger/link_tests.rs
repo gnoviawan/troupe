@@ -126,7 +126,7 @@ async fn nothing_changes_before_the_messenger_took_the_key() {
     let host = TestHost::with_dina(&telegram).await;
     let other = "987654321:not-a-real-key-not-a-real-key-yyy";
     let refused = connect(&host, Some(other)).await.unwrap_err();
-    assert_eq!(refused, Refused::KeyRefused);
+    assert_eq!(refused, Refused::WrongKey);
 
     telegram.has_webhook("https://example.com/hook");
     let refused = connect(&host, Some(KEY)).await.unwrap_err();

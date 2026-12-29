@@ -22,9 +22,9 @@ use super::{Address, Contact, Kind, Mark, Person};
 use crate::web::host_secrets;
 
 mod inbox;
-pub use inbox::{Begun, Inbound, Kept};
+pub use inbox::{Inbound, Kept};
 mod outbox;
-pub use outbox::{About, Outbound, Parcel, PressFor, Pressed, Say};
+pub use outbox::{About, Parcel, PressFor, Say};
 
 pub const DB_FILE_NAME: &str = "crew-messenger.sqlite";
 

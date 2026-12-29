@@ -5,6 +5,7 @@
 
 use super::super::test_server::{dina, talk, DINA, STRANGER};
 use super::super::{Button, Came, Command, Does, MessageRef, Out, PersonId, What, Words, Written};
+use super::outbox::Pressed;
 use super::*;
 
 const NOW: i64 = 1_800_000_000_000;

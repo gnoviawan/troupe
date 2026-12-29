@@ -23,11 +23,26 @@ pub struct Given {
     pub is_too_large: bool,
 }
 
+/// How [`names_line`] begins.
+const NAMES: &str = "Files: ";
+
 /// The names of `files` under a message, as the member's chat shows them.
 #[must_use]
 pub fn names_line(files: &[RoomFile]) -> String {
     let names: Vec<String> = files.iter().map(|file| one_line(&file.name)).collect();
-    format!("Files: {}", names.join(", "))
+    format!("{NAMES}{}", names.join(", "))
+}
+
+/// `text` without the [`names_line`] at its end. Somebody else may have given
+/// the names.
+#[must_use]
+pub fn without_names_line(text: &str) -> &str {
+    let (before, last) = text.rsplit_once('\n').unwrap_or(("", text));
+    if last.starts_with(NAMES) {
+        before
+    } else {
+        text
+    }
 }
 
 /// The words of a message as they are `quoted` where its group is not, with the
