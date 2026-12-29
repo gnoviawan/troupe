@@ -277,15 +277,17 @@ export function crewTurn(text: string, whole: string): CrewTurn | null {
     const name = marker.exec(text)?.[1]
     return name === undefined ? undefined : all[name]
   }
+  // A round before any marker: after a change of the AI its prompt repeats what was said before it,
+  // with the markers in it.
+  const block = ROUND_BLOCK.exec(whole)
+  const job = block && Object.values(JOBS).find((one) => one.goal === block[1])
+  if (block && job) return round(job, Number(block[2]), block[0])
   const began = known(JOB_MARKER, JOBS)
   if (began) return offer(began)
   const learned = known(LEARN_MARKER, SKILLS)
   if (learned) return learn(learned)
   const followed = known(FOLLOW_MARKER, SKILLS)
-  if (followed) return follow(followed)
-  const block = ROUND_BLOCK.exec(whole)
-  const job = block && Object.values(JOBS).find((one) => one.goal === block[1])
-  return block && job ? round(job, Number(block[2]), block[0]) : null
+  return followed ? follow(followed) : null
 }
 
 const BLOCK = /<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi

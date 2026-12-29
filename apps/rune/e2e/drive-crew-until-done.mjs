@@ -547,12 +547,16 @@ async function privateGroup() {
     const runs = { key: 'crew-brain-agent' }
     await pollWithin('the other AI on his page', runs, { contains: 'Fake Second' }, 20_000)
     await openGroup()
-    await says(MENU, 'Done, 3 of 3 ·', 150_000)
+    await says(MENU, 'Done, 3 of 3 · 2 rounds', 150_000)
+    // The job went on in a new chat, and its first round is behind the row as ever.
+    await says(MENU, 'What Bo did · 1 earlier round')
+    if (await countElements({ contains: 'New: Tea.' }))
+      throw new Error('the first round stands in the talk, beside its row on the card')
     await poll('the whole menu', { contains: 'All 3 are here: Coffee, Tea, Cakes' }, 20_000)
     const done = await snapStill('other-ai-done')
-    // Detailed names the AI of each answer.
+    // Detailed names what he thinks with now, also beside what he said before.
     await clickKey('crew-mode/1')
-    await poll('an answer of the other AI', { contains: 'Fake Second' }, 15_000)
+    await poll('the other AI beside his name', { contains: 'Fake Second' }, 15_000)
     const detailed = await snapStill('other-ai-detailed')
     await clickKey('crew-mode/0')
     return `${pick}, ${done}, ${detailed}`
