@@ -412,14 +412,14 @@ class LauncherChoicesTest {
     fun aModeThatNeverAsksIsNotKeptForTheNextChat() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = Fixtures.controls
         on(launcher(), pick(ModelPickerEvent.SelectModel("opus")), bypass, type, LauncherEvent.Launch)
-        assertEquals(LaunchPicks(Fixtures.claude.configId, modelId = "opus"), picks.last(ws.hostId, "p-web"))
+        assertEquals(LaunchPicks(Fixtures.claude.configId, modelId = "opus"), picks.last(ws.hostId, "p-web")?.copy(settings = emptyMap()))
 
         val (entry, devin) = agent("devin", "accept-edits", "bypass")
         val vm = launcher(FakeSessions(devin))
         assertEquals(listOf(false, true), vm.state.value.picker.launcherModes.map { it.risky })
         on(vm, pick(ModelPickerEvent.SetOption("mode", "bypass")), type, LauncherEvent.Launch)
         assertEquals(null to "bypass", devin.newChatPlaces.single())
-        assertEquals(LaunchPicks(entry.configId), picks.last(devin.hostId, "p-web"))
+        assertEquals(LaunchPicks(entry.configId), picks.last(devin.hostId, "p-web")?.copy(settings = emptyMap()))
     }
 
     @Test

@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ControlPick
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
 import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
 import dev.usetroupe.android.core.data.session.ModelUse
 import dev.usetroupe.android.core.model.ConfigOptionCategory
@@ -90,9 +91,10 @@ class ModelSettingsViewModelTest {
 
     private val ws = FakeWorkspace().apply { byModel.keys.forEach { askResults[it] = AskResult.Offered(on(it)) } }
     private val uses = InMemoryModelUsesStore()
+    private val lastPicks = InMemoryLaunchPicksStore()
 
     private fun TestScope.launcher(sessions: FakeSessions = FakeSessions(ws), projectId: String? = "p-web"): LauncherViewModel {
-        val vm = LauncherViewModel(sessions, clock = { now }, modelUses = uses)
+        val vm = LauncherViewModel(sessions, clock = { now }, lastPicks = lastPicks, modelUses = uses)
         backgroundScope.launch { vm.state.collect {} }
         vm.open(projectId)
         runCurrent()
@@ -257,6 +259,46 @@ class ModelSettingsViewModelTest {
         val rows = (picker.models as ModelListState.Loaded).models
         assertEquals(listOf(null, "Medium", null), rows.map { it.lastEffort })
         assertEquals("opus Medium", uses.uses.value.take(5).joinToString { "${it.modelId} ${it.effort}" })
+    }
+
+    @Test
+    fun theListSaysWhichModelsHaveSomethingToSet() = runTest(main.dispatcher) {
+        fun ModelPickerState.has() = (models as ModelListState.Loaded).models.map { it.hasSettings }
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now))
+        val vm = launcher()
+        assertEquals("only the first was asked", listOf(true, null, null), vm.state.value.picker.has())
+        assertEquals(listOf(true, null, false), on(vm, ModelPickerEvent.SelectModel("auto")).has())
+        assertEquals("a quick chat asks nobody", listOf(true, false, false), launcher(projectId = null).state.value.picker.has())
+        val looks = launcher(FakeSessions(ws, link = LinkState.Connected(write = false)))
+        assertEquals(listOf(true, false, false), looks.state.value.picker.has())
+    }
+
+    @Test
+    fun aSheetThatOpensOnAnotherPageAsksToo() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe").copy(modes = Fixtures.controls.modes)
+        on(launcher(), ModelPickerEvent.OpenMode)
+        assertEquals(listOf(agent to "swe"), ws.asked)
+        assertEquals(listOf(true), ws.keptAsking)
+    }
+
+    @Test
+    fun aProjectKeepsTheEffortAModelHadThere() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        val web = launcher()
+        on(web, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SetOption("effort", "low"))
+        send(web)
+        val api = launcher(projectId = "p-api")
+        on(api, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SetOption("effort", "medium"))
+        send(api)
+
+        val later = launcher()
+        assertEquals("Opus 5.6. Low. Claude Code", pillDescription(later.state.value.picker))
+        on(later, ModelPickerEvent.SelectModel("swe"))
+        assertEquals("also after a look at another model", "Low", on(later, ModelPickerEvent.SelectModel("opus")).effortLabel)
+        on(later, ModelPickerEvent.SetOption("effort", "medium"))
+        send(later)
+        assertEquals("the next chat goes on with it", "Medium", later.state.value.picker.effortLabel)
+        assertEquals("Medium", launcher().state.value.picker.effortLabel)
     }
 
     @Test

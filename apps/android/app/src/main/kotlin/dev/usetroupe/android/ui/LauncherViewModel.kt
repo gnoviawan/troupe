@@ -165,6 +165,8 @@ private data class LauncherData(
     val listed: Boolean = false,
     /** The computer is there and [entries] could not be read. */
     val unread: Boolean = false,
+    /** This phone may only look. */
+    val viewOnly: Boolean = false,
 )
 
 /** What [chatId] on [host] runs with. */
@@ -298,8 +300,8 @@ class LauncherViewModel(
         if (ws == null) return@flatMapLatest flowOf(LauncherData())
         combine(ws.projects, ws.agentEntries, ws.chats, combine(ws.agentsLoaded, ws.chatsLoaded) { agents, chats -> agents && chats }) { p, e, c, listed ->
             LauncherData(ws.hostId, p, e, c, listed)
-        }.combine(combine(ws.agentsUnread, sessions.links) { unread, links -> unread && links[ws.hostId] is LinkState.Connected }) { d, unread ->
-            d.copy(unread = unread)
+        }.combine(combine(ws.agentsUnread, sessions.links) { unread, links -> unread to links[ws.hostId] }.distinctUntilChanged()) { d, (unread, link) ->
+            d.copy(unread = unread && link is LinkState.Connected, viewOnly = (link as? LinkState.Connected)?.write == false)
         }
     }
 
@@ -528,6 +530,11 @@ class LauncherViewModel(
                 assist = next.assist.local,
             )
         }
+        // Whichever tap opened it, and on whichever of its pages.
+        if (next.picker.sheetOpen && !current.picker.sheetOpen) {
+            askIfUnknown()
+            AccountProvider.forConfig(current.picker.agentId)?.let(::loadAccounts)
+        }
         when (event) {
             is LauncherEvent.Assist -> {
                 assistSource.onEvent(event.event)
@@ -567,14 +574,10 @@ class LauncherViewModel(
                 is ModelPickerEvent.SetOption ->
                     if (e.optionId == ChatMapping.MODE_OPTION_ID) pick(current) { it.copy(modeId = e.value) } else set(current, e.optionId, JsonPrimitive(e.value))
                 is ModelPickerEvent.ToggleOption -> controlsShown(current)?.switched(e.optionId, e.checked)?.let { set(current, e.optionId, it) }
-                ModelPickerEvent.Open -> {
-                    askIfUnknown()
-                    AccountProvider.forConfig(current.picker.agentId)?.let(::loadAccounts)
-                }
                 ModelPickerEvent.OpenAgents -> _nav.tryEmit(LauncherNav.Agents)
                 ModelPickerEvent.OpenAccounts -> _nav.tryEmit(LauncherNav.Accounts)
                 is ModelPickerEvent.ListAction -> if (e.label == OPEN_AGENTS) onEvent(LauncherEvent.Picker(ModelPickerEvent.OpenAgents)) else askIfUnknown()
-                ModelPickerEvent.OpenMode, ModelPickerEvent.AskSettings -> askIfUnknown()
+                ModelPickerEvent.AskSettings -> askIfUnknown()
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {
@@ -755,13 +758,17 @@ class LauncherViewModel(
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId)) }
                     connectors?.started(ws, entry.name, result.connectors)
                     val use = controls.use(ws.hostId, entry.configId, ws.agentCatalogs.value[entry.configId]?.effortNames.orEmpty())
+                    val had = if (use == null) picks.settings else picks.settings + (use.modelId to use.settings)
                     if (use != null) {
                         modelUses.used(use)
                         // It is remembered now, and a later chat can change what it is.
                         val key = entry.configId to use.modelId
-                        local.update { if (it.set[key] == l.set[key]) it.copy(set = it.set - key) else it }
+                        local.update {
+                            val here = it.projectId == l.projectId && it.picks?.agentId == entry.configId
+                            it.copy(set = if (it.set[key] == l.set[key]) it.set - key else it.set, picks = if (here) it.picks?.copy(settings = had) else it.picks)
+                        }
                     }
-                    lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk(listOf(entry)))
+                    lastPicks.save(ws.hostId, l.projectId, picks.copy(settings = had).withoutRisk(listOf(entry)))
                 }
                 is NewChatResult.Failed -> {
                     // The worktree is there now, so Retry runs in it and does not make a second one.
@@ -839,9 +846,9 @@ class LauncherViewModel(
         }
     }
 
-    /** What [model] is to be set to: what was set on it here, and for the rest what it last ran with. */
+    /** What [model] is to be set to: what was set on it here, then what it had in this project, and for the rest what it last ran with. */
     private fun remembered(uses: List<ModelUse>, hostId: String, agent: String, model: String, l: LauncherLocal): Map<String, JsonPrimitive> =
-        uses.last(hostId, agent, model)?.settings.orEmpty() + l.set[agent to model].orEmpty()
+        uses.last(hostId, agent, model)?.settings.orEmpty() + l.picksOn(agent).settings[model].orEmpty() + l.set[agent to model].orEmpty()
 
     /** Until the newest chat's own controls arrive, this can be an older chat's: null then. */
     private fun LastUsed.of(chats: List<ChatSummary>, entry: ComposerAgentEntry?): SessionControls? = controls.takeIf { chatId == newestChat(chats, entry) }
@@ -870,6 +877,7 @@ class LauncherViewModel(
                     // A model that went, as far as this phone has heard.
                     (use.agentId != entry?.configId || controls.modelChoices.isEmpty() || controls.modelChoices.any { it.first == use.modelId })
             },
+            canAsk = project?.path != null && !d.viewOnly,
         ).let { known ->
             known.copy(
                 // No chat on this agent yet: it starts on its default model.

@@ -446,18 +446,23 @@ object ChatMapping {
         catalog: AgentCatalog? = null,
         /** What chats ran with on this computer, the newest first. */
         uses: List<ModelUse> = emptyList(),
+        /** Whether the agent can be asked here what a model can be set to. */
+        canAsk: Boolean = true,
     ): ModelPickerState {
         val choices = controls.modelChoices
         val drawn = controls.drawnNames(catalog?.effortNames.orEmpty())
         val groups = controls.modelGroups
         val lastEfforts = uses.lastEfforts(agentKey)
         val current = controls.currentModelId
+        val asksInVain = !canAsk || catalog?.setsEffortItself == true && !catalog.hasOthers
+        fun hasSettings(model: String): Boolean? =
+            (controls.modelSettings.takeIf { model == current && !controls.settingsUnknown } ?: catalog?.settingsOf(model)?.options)?.isNotEmpty() ?: if (asksInVain) false else null
         val models = if (choices.isEmpty()) {
             ModelListState.NoChoice
         } else {
             val about = controls.models?.availableModels?.associate { it.modelId to it.description }
                 ?: controls.modelOption?.flatOptions.orEmpty().associate { it.value to it.description }
-            val rows = choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }, drawn[id] ?: name, groups[id], lastEfforts[id]) }
+            val rows = choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }, drawn[id] ?: name, groups[id], lastEfforts[id], hasSettings(id)) }
             ModelListState.Loaded(rows, current)
         }
         val own = if (controls.settingsUnknown) ModelSettings.Unknown() else settings(controls.modelSettings)
