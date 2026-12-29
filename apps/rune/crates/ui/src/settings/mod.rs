@@ -278,20 +278,26 @@ pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
     toned_notice_with(t, key, tone, body, None)
 }
 
-/// [`toned_notice`] with its `action`, a button that resolves it, centred at the right.
+/// [`toned_notice`] with its `action`, a button that resolves it, at the right. The lower of the two
+/// is centred on the other: one line stands beside the button's words, and a button in the middle of
+/// many lines.
 pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
     let words = text(body).font(TEXT_XS_RELAXED).color(t.colors.secondary_foreground).wrap_anywhere();
-    notice_frame(t, key, tone, words).children(action.map(|a| row().key("action").self_center().child(a)))
+    let said = notice_said(t, tone, words);
+    match action {
+        Some(action) => notice_frame(t, key, tone).items_center().child(said).child(row().key("action").child(action)),
+        None => notice_frame(t, key, tone).child(said),
+    }
 }
 
 /// [`toned_notice_with`] for a phone: 15 px words, and the `action` under them.
 pub fn touch_notice(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
     let words = text(body).font(sans(15.0, 400.0, 20.0)).color(t.colors.secondary_foreground).wrap_anywhere().w_full();
-    notice_frame(t, key, tone, col().key("words").gap(10.0).items_start().child(words).children(action))
+    notice_frame(t, key, tone).child(notice_said(t, tone, col().key("words").gap(10.0).items_start().child(words).children(action)))
 }
 
-fn notice_frame(t: &Tokens, key: &str, tone: Tone, words: El) -> El {
-    let (g, ink, edge, wash) = tone_look(t, tone);
+fn notice_frame(t: &Tokens, key: &str, tone: Tone) -> El {
+    let (_, _, edge, wash) = tone_look(t, tone);
     row()
         .key(key.to_owned())
         .role(if tone == Tone::Danger { "alert" } else { "status" })
@@ -302,6 +308,15 @@ fn notice_frame(t: &Tokens, key: &str, tone: Tone, words: El) -> El {
         .radius(8.0)
         .border(1.0, edge)
         .fill(wash)
+}
+
+/// The tone's glyph beside the first line of `words`.
+fn notice_said(t: &Tokens, tone: Tone, words: El) -> El {
+    let (g, ink, ..) = tone_look(t, tone);
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(10.0)
         .items_start()
         .child(icon(g, 14.0).color(ink).mt(2.0).a11y_hidden())
         .child(words.grow(1.0).min_w(0.0))

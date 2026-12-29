@@ -16,7 +16,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     let c = &t.colors;
     let column = col().key("crew-today-zero").w_full().px(pad).pt(if phone { 24.0 } else { 36.0 }).pb(24.0);
     if let Some(reason) = &s.crew.unavailable {
-        return column.child(super::member_view::unavailable(t, reason, phone));
+        return column.child(super::member_view::unavailable(s, t, reason, phone));
     }
     let head = heading(
         t,

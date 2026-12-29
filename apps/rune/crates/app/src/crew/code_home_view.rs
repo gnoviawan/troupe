@@ -45,7 +45,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
         (false, false) => (28.0, 1120.0),
     };
     let body = if let Some(reason) = &s.crew.unavailable {
-        member_view::unavailable(t, reason, phone)
+        member_view::unavailable(s, t, reason, phone)
     } else if !s.crew.loaded {
         quiet(t, "Loading crew…", phone)
     } else if s.crew.members.is_empty() {

@@ -339,14 +339,13 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
 
 /// What a page keeps at the window's bottom edge: its own buttons, the tabs of a phone, or what
 /// stands where a chat has its message box.
-const PAGE_FEET: [&str; 5] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot", "crew-skill-foot"];
+const PAGE_FEET: [&str; 6] = ["crew-hire-foot", "crew-edit-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot", "crew-skill-foot"];
 
 /// What else a phone has at that edge, where the toasts are as wide as the window: the message boxes
 /// that are not a composer's, and the buttons under an open sheet.
-const PHONE_FEET: [&str; 11] = [
+const PHONE_FEET: [&str; 10] = [
     "crew-group-composer",
     "crew-chat-waiting-box",
-    "crew-edit-foot",
     "crew-look-foot",
     "crew-routine-foot",
     "crew-group-form-foot",

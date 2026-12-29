@@ -197,7 +197,7 @@ impl State {
             Err(error) => {
                 log::warn!("[crew.skills] not given: {}", error.code);
                 let why = if error.code == "not_implemented" {
-                    "Your computer has an older Troupe. Update it to give skills.".to_owned()
+                    super::member_view::older_words(self, "give skills")
                 } else {
                     self.skill_fault(&gift.member, "Could not give it.", &error).words
                 };
@@ -366,7 +366,7 @@ impl Page<'_> {
     /// What is given and to whom, and whether it can be.
     fn body(&self, others: &[&CrewMemberView]) -> (El, bool) {
         let name = text(self.skill.name.clone()).font(words(self.touch, 500.0)).color(self.t.colors.foreground).wrap_anywhere();
-        let out = part(self.t, self.touch, "crew-skill-give-who").child(name);
+        let out = part(self.touch, "crew-skill-give-who").child(name);
         // Another device can have changed the group while this was open.
         if let Some(group) = &self.skill.only_in {
             let giver = &self.giver;
@@ -474,6 +474,6 @@ impl Page<'_> {
         if self.touch {
             return out.children(give.into_iter().chain([back]).map(|button| button.w_full()).collect::<Vec<_>>());
         }
-        out.child(row().w_full().gap(8.0).items_center().children(give).child(back))
+        out.child(row().w_full().gap(8.0).items_center().justify_end().child(back).children(give))
     }
 }

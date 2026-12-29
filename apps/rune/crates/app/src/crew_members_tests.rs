@@ -326,9 +326,14 @@ fn a_half_filled_hire_in_crew_outlives_a_reconnect() {
     // Hire was pressed before the link went. The fresh crew says whether it landed.
     let mut s = half();
     s.save_crew_member(false);
+    let first = last_upsert(&s)["member"]["id"].clone();
     back(&mut s, &["mia"]);
     let e = s.crew_ui.editor.as_ref().expect("the form");
-    assert!(!e.saving && e.error.is_some(), "it can be pressed again, and says why");
+    assert_eq!((e.saving, e.error.as_deref()), (false, Some("The connection dropped before Sari was hired.")));
+    // Pressed again it is the same teammate for the computer, so it can't be two of them.
+    s.save_crew_member(false);
+    assert_eq!(last_upsert(&s)["member"]["id"], first);
+    assert!(s.crew_ui.editor.as_ref().is_some_and(|e| e.saving && e.error.is_none()));
     let mut s = half();
     s.save_crew_member(false);
     back(&mut s, &["mia", "sari"]);
@@ -401,7 +406,7 @@ fn a_host_without_crew_says_so_and_blocks_hire_with_the_reason() {
     });
     assert_eq!(
         s.crew.hire_blocked().as_deref(),
-        Some("Crew needs a newer Troupe on your computer")
+        Some("Your computer has an older Troupe. Update it to use Crew.")
     );
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crew-how-to-update"), "Today says what to do");
@@ -448,7 +453,7 @@ fn a_save_cut_off_by_a_closed_link_leaves_the_sheet_usable() {
     assert!(!editor.saving);
     assert_eq!(
         editor.error.as_deref(),
-        Some("The change may not have finished. It will show when the crew reloads.")
+        Some("The connection dropped. If Sari is in your crew, the hire worked.")
     );
 }
 

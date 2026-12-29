@@ -12,6 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_side::{Panel, TOGGLE_INSET};
 use super::groups::MENU;
+use super::member_view::{older_ways, older_words};
 use super::page::Page;
 use crate::State;
 
@@ -21,7 +22,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: 
     let out = if phone || s.in_crew() { out } else { out.bar(el()) };
     let Some(group) = s.shown_group(id) else {
         if let Some(reason) = &s.crew.unavailable {
-            return out.child(super::member_view::unavailable(t, reason, phone).px(16.0).py(16.0));
+            return out.child(super::member_view::unavailable(s, t, reason, phone).px(16.0).py(16.0));
         }
         return out.child(quiet(t, "Loading crew…", phone));
     };
@@ -37,20 +38,16 @@ pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: 
     if panel == Panel::Open { super::group_side::beside(out, s, t, &group, layer) } else { out }
 }
 
-/// A computer whose Troupe does not know groups, by its name when it is not this one.
+/// A computer whose Troupe does not know groups.
 fn older(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool) -> El {
-    let computer = s.session.remote_host.as_ref().map(|host| host.display_name.trim()).filter(|name| !name.is_empty());
     let id = group.id.clone();
-    quiet(t, &format!("{} has an older Troupe. Update it to use groups.", computer.unwrap_or("Your computer")), phone)
-        .gap(8.0)
-        .child(
-            Button::new("Check again")
-                .variant(ButtonVariant::Secondary)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                .build(t)
-                .key("crew-group-check-again")
-                .on_press(move |s: &mut State| s.check_groups_again(&id)),
-        )
+    let again = Button::new("Check again")
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .build(t)
+        .key("crew-group-check-again")
+        .on_press(move |s: &mut State| s.check_groups_again(&id));
+    quiet(t, &older_words(s, "use groups"), phone).gap(8.0).child(older_ways(t, again, phone))
 }
 
 /// The transcript, or why there is none yet.

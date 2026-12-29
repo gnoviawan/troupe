@@ -423,7 +423,7 @@ fn a_left_hire_that_landed_after_all_is_not_offered_again() {
         let mut rt = runtime_with(s, DESKTOP);
         settle(&mut rt);
         back(&mut rt);
-        assert!(says(&rt, "Sari may be hired already. What is in this form is lost."));
+        assert!(says(&rt, "Sari isn't hired yet, and what you filled in is lost."), "the crew was read since");
         tap_settled(&mut rt, "cancel");
         let mut s = rt.state;
         s.open_crew_page(CrewPage::Today);

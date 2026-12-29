@@ -151,7 +151,7 @@ pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
     let crew_line = match &offer {
         CrewCard::On => "Hire teammates for your business. Each has a job, its own apps and a memory. You choose what each may do without asking.".to_owned(),
         CrewCard::Loading => "Loading…".to_owned(),
-        CrewCard::Off(reason) => reason.clone(),
+        CrewCard::Off(reason) => super::member_view::no_crew_words(s, reason),
     };
     let mark = row()
         .key("mark")
@@ -185,7 +185,7 @@ pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
         .build(t)
         .key("onboarding-start")
         .on_press(|s: &mut State| s.start_first_run());
-    let update = (offer == CrewCard::Off(OUTDATED.to_owned())).then(|| super::member_view::how_to_update(t, phone));
+    let update = (offer == CrewCard::Off(OUTDATED.to_owned())).then(|| super::member_view::how_to_update(t, button_size(phone, ButtonSize::Sm)));
     let mut body = col()
         .gap(20.0)
         .child(heading(t, "How do you want to use Troupe?", note(t, "You can switch any time.", phone)))

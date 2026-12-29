@@ -36,7 +36,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let runs: &[RoutineRun] = read.map_or(&[][..], |runs| runs.rows.as_slice());
     let no_routines = routines.list.status == Status::Unsupported;
     if no_routines && approvals.unsupported {
-        let empty = older(t, "crew-activity-unsupported", "Update it to see what your crew did.", phone);
+        let empty = older(s, t, "crew-activity-unsupported", "see what your crew did", phone);
         return frame(s, "crew-activity", "Activity", None, vec![empty], phone, GAP);
     }
     // A member who left since takes their filter with them.

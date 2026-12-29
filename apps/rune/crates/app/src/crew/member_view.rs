@@ -314,9 +314,31 @@ pub(super) fn about_button(s: &State, t: &'static Tokens, glyph: &'static rune::
     if phone { icon.min_w(44.0) } else { icon.min_w(28.0).help(words) }
 }
 
+/// "Studio PC has an older Troupe": the computer by its name when it is not this one.
+pub(super) fn older_title(s: &State) -> String {
+    let computer = s.session.remote_host.as_ref().map(|host| host.display_name.trim()).filter(|name| !name.is_empty());
+    format!("{} has an older Troupe", computer.unwrap_or("Your computer"))
+}
+
+/// [`older_title`] and what an update lets a person do. `it` is that from its verb on.
+pub(super) fn older_words(s: &State, it: &str) -> String {
+    format!("{}. Update it to {it}.", older_title(s))
+}
+
+/// What stands under [`older_words`]: the way to a newer Troupe, and `again` for after it.
+pub(super) fn older_ways(t: &Tokens, again: El, phone: bool) -> El {
+    let how = how_to_update(t, if phone { ui::ButtonSize::Touch } else { ui::ButtonSize::Xs });
+    row().key("crew-older-ways").gap(8.0).flex_wrap().child(how).child(again)
+}
+
+/// Why there is no crew, with the computer's name where its Troupe is the reason.
+pub(super) fn no_crew_words(s: &State, reason: &str) -> String {
+    if reason == model::crew::OUTDATED { older_words(s, "use Crew") } else { reason.to_owned() }
+}
+
 /// No crew from this computer: why, and the way out where there is one.
-pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
-    let words = text(reason.to_owned())
+pub fn unavailable(s: &State, t: &Tokens, reason: &str, phone: bool) -> El {
+    let words = text(no_crew_words(s, reason))
         .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, if phone { 24.0 } else { 20.0 }))
         .color(t.colors.foreground)
         .wrap()
@@ -324,18 +346,19 @@ pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
         .role("heading");
     let mut out = col().key("crew-unavailable").w_full().gap(12.0).items_start().child(words);
     if reason == model::crew::OUTDATED {
-        out = out.child(how_to_update(t, phone));
+        out = out.child(how_to_update(t, if phone { ui::ButtonSize::Touch } else { ui::ButtonSize::Sm }));
     }
     out
 }
 
 /// Opens the page the newest Troupe comes from.
-pub(super) fn how_to_update(t: &Tokens, phone: bool) -> El {
+pub(super) fn how_to_update(t: &Tokens, size: ui::ButtonSize) -> El {
     Button::new("How to update")
         .variant(ButtonVariant::Secondary)
-        .size(if phone { ui::ButtonSize::Touch } else { ui::ButtonSize::Sm })
+        .size(size)
         .build(t)
         .key("crew-how-to-update")
+        .shrink_by(0.0)
         .on_press(|s: &mut State, tx: &mut rune::Tx| s.add_computer_open_download(tx))
 }
 
@@ -362,7 +385,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
     let mut out = Page::new("crew-member-chat");
     let Some(m) = s.crew.members.iter().find(|m| m.id == id) else {
         if let Some(reason) = &s.crew.unavailable {
-            return out.child(unavailable(t, reason, phone).px(16.0).py(16.0));
+            return out.child(unavailable(s, t, reason, phone).px(16.0).py(16.0));
         }
         return out.child(
             text(if s.crew.loaded {

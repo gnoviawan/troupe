@@ -212,8 +212,7 @@ fn the_line_about_an_older_troupe_is_whole_on_a_phone() {
     let rt = drawn(crew::about_skills_older_scene, (320.0, 844.0));
     let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Your computer has an older Troupe")).expect("the line");
     let button = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-about-skills-retry")).expect("the button");
-    assert!(title.rect[3] >= 40.0, "it takes a second line");
-    assert!(title.rect[0] + title.rect[2] <= button.rect[0]);
+    assert!(title.rect[0] + title.rect[2] <= 304.0 && title.rect[1] + title.rect[3] <= button.rect[1], "over the buttons: {title:?}");
 }
 
 /// The picture of the whole tab has skills in it too, and not a page that still loads.

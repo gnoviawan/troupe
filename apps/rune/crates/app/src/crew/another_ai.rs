@@ -232,7 +232,7 @@ impl State {
                     Some(_) => {
                         let member = self.crew_ui.other_ai.going.get(from).map_or("", |going| going.member.as_str());
                         let name = self.crew_name(member);
-                        let why = format!("Your computer has an older Troupe. Update it, and {name} can go on with another AI here.");
+                        let why = super::member_view::older_words(self, &format!("let {name} go on with another AI here"));
                         self.stays_with_its_ai(from, why);
                     }
                     None => self.stays_with_its_ai(from, "Something went wrong. Try again.".to_owned()),

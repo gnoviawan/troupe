@@ -80,9 +80,9 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
     let short = phone && name.chars().count() > SHORT_NAME;
     let confirm = Button::new(if short { "Let go".to_owned() } else { go.clone() })
         .variant(ButtonVariant::Destructive)
-        .fill(t.colors.destructive)
-        .ink(t.colors.primary_foreground)
         .disabled(locked);
+    // The red of the shared question, which is another one on a phone.
+    let confirm = if phone { confirm.fill(t.colors.destructive).ink(t.colors.primary_foreground) } else { confirm };
     let size = |button: Button| {
         // A phone's questions have two buttons of one width.
         if phone { button.size(ButtonSize::Touch).build(t).radius(10.0).grow(1.0) } else { button.size(ButtonSize::Sm).build(t) }

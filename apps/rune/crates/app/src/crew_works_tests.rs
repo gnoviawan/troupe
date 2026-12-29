@@ -288,11 +288,41 @@ fn a_page_that_proves_a_part_opens_only_after_a_question() {
     assert!(rt.take_url_requests().is_empty());
 }
 
+/// The first part, proved by a file the way teammates write one, and what proves it is open.
+fn by_file(scene: fn(&mut State), proof: &str) -> Runtime<State> {
+    let mut s = live(scene);
+    s.session.host = Some(crate::host::Host::quiet());
+    let chat = json!({"sessionId": "crew-bima", "projectId": "__unassigned__", "title": "Bima", "lastActivityAt": 0.0, "cwd": BIMAS});
+    s.session.chats.replace(vec![serde_json::from_value(chat).expect("a chat")]);
+    let parts = json!([{"text": "The list", "done": true, "found": "seen", "proof": proof, "doneAt": 1}]);
+    s.crew_works_watched(&json!({"works": [until_at_end(parts.as_array().expect("parts"))]}), false);
+    s.session.chat.reader.toggle_tool("crew-work-part-beans-0");
+    let mut rt = runtime_with(s, DESKTOP);
+    rt.settle_all();
+    rt.frame(0.1);
+    rt
+}
+
+const BIMAS: &str = "/home/owner/.troupe/crew/bima";
+
 #[test]
-fn a_file_that_proves_a_part_opens_in_code() {
-    let mut rt = drawn(crew::until_proof_scene, DESKTOP);
+fn a_file_that_proves_a_part_opens_over_the_talk() {
+    for proof in ["prices.md", "`./prices.md`", "[the prices](prices.md)", "~/.troupe/crew/bima/prices.md"] {
+        let mut rt = by_file(crew::until_done_scene, proof);
+        assert!(says(&rt, "Open") && !says(&rt, "Open in Code"));
+        tap(&mut rt, "crew-work-open-beans-0");
+        assert!(rt.state.crew.mode == WorkspaceMode::Crew && present(&rt, "crew-viewer"), "{proof}");
+        let looks = format!("/fs/info?path={}", ui::composer::encode_query(&format!("{BIMAS}/prices.md")));
+        assert_eq!(rt.state.session.host.as_ref().expect("a host").asked(&looks).len(), 1, "the very file of {proof}");
+    }
+}
+
+#[test]
+fn a_file_that_proves_a_part_is_open_file_in_code() {
+    let mut rt = by_file(crew::code_until_scene, "prices.md");
+    assert!(says(&rt, "Open file"));
     tap(&mut rt, "crew-work-open-beans-0");
-    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    assert!(rt.state.crew.mode == WorkspaceMode::Code && !present(&rt, "crew-viewer"));
 }
 
 #[test]

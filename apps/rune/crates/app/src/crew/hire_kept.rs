@@ -34,7 +34,7 @@ fn lost(s: &State) -> String {
     let e = s.crew_ui.editor.as_ref();
     let name = e.map_or("", |e| e.name.text.trim());
     // The link closed on it, so the host may have them.
-    if e.is_some_and(|e| e.sent.is_some()) {
+    if e.is_some_and(Editor::may_be_hired) {
         let who = if name.is_empty() { NAMELESS } else { name };
         return format!("{who} may be hired already. What is in this form is lost.");
     }
@@ -47,7 +47,7 @@ pub(super) fn note(t: &'static Tokens, e: &Editor, phone: bool) -> Option<El> {
     let Instead { job, name } = e.instead.as_ref()?;
     let job = *job;
     // The link closed on it, so the host may have them.
-    let before = match (e.sent.is_some(), name.as_str()) {
+    let before = match (e.may_be_hired(), name.as_str()) {
         (true, "") => format!("{NAMELESS} may be hired already"),
         (true, name) => format!("{name} may be hired already"),
         (false, "") => "You were hiring somebody".to_owned(),
@@ -292,12 +292,20 @@ impl State {
         self.crew_job(job);
     }
 
-    /// The link closed on a hire, the form was left, and the crew has them now: nothing is left to
-    /// go on with.
-    pub(super) fn drop_landed_hire(&mut self) {
+    /// The link closed on a hire, and the crew was read again. One that is in it landed: its form
+    /// shows them as after any hire, and one that was left has nothing to go on with.
+    pub(super) fn settle_lost_hires(&mut self) {
+        let open = self.crew_ui.editor.as_ref().filter(|e| e.id.is_none() && !e.saving).and_then(|e| e.sent.clone());
+        if let Some(id) = open.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
+            self.hire_landed(&id);
+        }
         let members = &self.crew.members;
         let landed = |e: &mut Editor| e.sent.as_ref().is_some_and(|id| members.iter().any(|m| m.id == *id));
-        let Some(hired) = self.crew_ui.code_tabs.left.take_if(landed) else { return };
+        let left = self.crew_ui.code_tabs.left.take_if(landed);
+        for e in self.crew_ui.editor.iter_mut().chain(&mut self.crew_ui.code_tabs.left) {
+            e.did_not_land();
+        }
+        let Some(hired) = left else { return };
         self.hire_is_back();
         let words = format!("{} joined your crew", hired.name.text.trim());
         self.toasts.push(self.now, ToastKind::Success, words, None);

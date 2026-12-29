@@ -319,6 +319,27 @@ pub fn proof(part: &CrewWorkPart) -> Option<Proof<'_>> {
     Some(if is_seen(part) { Proof::File(words) } else { Proof::Words(words) })
 }
 
+/// The file that the `words` of a [`Proof::File`] name, below `home` when they write the user's folder
+/// as `~`. It takes off the same marks as the host, which found the file by them
+/// (`crew/rooms/works/proofs.rs`, `file_in`).
+#[must_use]
+pub fn file_in<'a>(words: &'a str, home: &str) -> &'a str {
+    let words = words.trim();
+    let linked = words.strip_suffix(')').and_then(|words| words.split_once("](")).map(|(_, target)| target);
+    let name = linked.unwrap_or(words).trim_matches(|c: char| matches!(c, '`' | '"' | '\'' | '<' | '>' | '*'));
+    let name = name.strip_prefix("file://").unwrap_or(name);
+    let is_line = |line: &str| !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit());
+    let name = match name.rsplit_once(':') {
+        Some((file, line)) if !file.is_empty() && is_line(line) => file,
+        _ => name,
+    };
+    // Where the user's folder is nobody here knows, but `home` is in it.
+    let Some(below) = name.strip_prefix('~').filter(|below| below.starts_with('/')) else { return name };
+    let home = home.trim_end_matches('/');
+    let ends = below.rmatch_indices('/').map(|(at, _)| at).find(|at| *at > 0 && home.ends_with(&below[..*at]));
+    ends.map_or(name, |at| &below[at + 1..])
+}
+
 /// The first web address in `words`, without the marks of the sentence around it.
 fn address(words: &str) -> Option<&str> {
     let found = words.split_whitespace().find_map(|word| Some(&word[word.find("https://").or_else(|| word.find("http://"))?..]))?;

@@ -148,13 +148,14 @@ pub fn hire_signed_out_scene(s: &mut State) {
     }
 }
 
-/// `--scene crew-hire-reconnected`: Hire was pressed, "Reconnect" came between, and what was typed
-/// is still there.
+/// `--scene crew-hire-reconnected`: Hire was pressed, the link closed, and the crew that was read
+/// after it has no Sari. What was typed is still there.
 pub fn hire_reconnected_scene(s: &mut State) {
     hire_scene(s);
     if let Some(e) = &mut s.crew_ui.editor {
-        e.saving = true;
+        (e.saving, e.sent) = (true, Some("sari".into()));
         e.link_lost();
+        e.did_not_land();
     }
 }
 

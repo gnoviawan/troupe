@@ -22,7 +22,7 @@ use crate::workspace::GroupPlace;
 pub const KEY: &str = "crew/workspace";
 
 /// Shown where the user's computer has a Troupe from before Crew.
-pub const OUTDATED: &str = "Crew needs a newer Troupe on your computer";
+pub const OUTDATED: &str = "Your computer has an older Troupe. Update it to use Crew.";
 
 /// Shown when the computer gives no crew for any other reason.
 pub const UNAVAILABLE: &str = "Your crew couldn't be opened. Troupe looks again when it reconnects.";

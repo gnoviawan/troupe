@@ -142,11 +142,81 @@ fn a_sheet_that_changes_a_teammate_looks_like_every_other_sheet() {
             assert!(rt.state.crew_ui.editor.is_none() && !present(&rt, "crew-hire-sheet"), "{size:?}");
         }
     }
-    let mut rt = runtime_with(scene(crew::edit_brain_scene), (1440.0, 900.0));
+}
+
+/// The panels of a desktop are of one kind: one width, a bar, and a foot whose main button is at the right.
+#[test]
+fn every_panel_of_a_desktop_has_its_main_button_at_the_right_of_one_foot() {
+    let panels: [(fn(&mut State), &str, &str, Option<&str>); 6] = [
+        (crew::edit_name_scene, "crew-hire-dialog", "crew-hire-save", Some("crew-hire-cancel")),
+        (crew::edit_brain_scene, "crew-hire-dialog", "crew-hire-save", Some("crew-hire-cancel")),
+        (crew::skill_sheet_new_scene, "crew-skill-sheet-dialog", "crew-skill-save", None),
+        (crew::skill_sheet_scene, "crew-skill-sheet-dialog", "crew-skill-save", Some("crew-skill-more")),
+        (crew::skill_sheet_offer_scene, "crew-skill-sheet-dialog", "crew-skill-keep", Some("crew-skill-refuse")),
+        (crew::skill_give_scene, "crew-skill-sheet-dialog", "crew-skill-give-go", Some("crew-skill-give-back")),
+    ];
+    for (scene_of, panel, main, other) in panels {
+        let mut rt = runtime_with(scene(scene_of), (1440.0, 900.0));
+        rt.settle_all();
+        let (side, main_at) = (rect(&rt, panel), rect(&rt, main));
+        assert_eq!([side[0], side[1], side[2]], [1020.0, 0.0, 420.0], "{main}");
+        assert!((main_at[0] + main_at[2] - 1420.0).abs() < 1.0 && main_at[1] > 840.0, "{main} is at the right of the foot: {main_at:?}");
+        if let Some(other) = other {
+            let other_at = rect(&rt, other);
+            let middle = |rect: [f32; 4]| rect[1] + rect[3] / 2.0;
+            assert!(other_at[0] + other_at[2] <= main_at[0] - 7.5 && (middle(other_at) - middle(main_at)).abs() < 1.0, "{other} comes before it: {other_at:?}");
+        }
+    }
+    let mut rt = runtime_with(scene(crew::panel_scene), (1440.0, 900.0));
     rt.settle_all();
-    let (side, save) = (rect(&rt, "crew-hire-dialog"), rect(&rt, "crew-hire-save"));
-    assert!(present(&rt, "crew-hire-cancel") && side[1] == 0.0 && side[0] + side[2] == 1440.0, "a desktop keeps its side sheet: {side:?}");
-    assert!(save[2] < side[2] / 2.0, "{save:?}");
+    assert!(rect(&rt, "crew-routine-panel-delete")[0] < 1050.0, "a delete stays at the other end");
+}
+
+/// A line stood under the last part with nothing beneath it, and the bar had an edge of its own.
+#[test]
+fn a_panel_has_lines_only_between_its_parts_and_one_edge() {
+    const DESKTOP: (f32, f32) = (1440.0, 900.0);
+    let panels: [(fn(&mut State), (f32, f32), &[&str]); 8] = [
+        (crew::edit_name_scene, DESKTOP, &["crew-edit-form"]),
+        (crew::skill_sheet_scene, DESKTOP, &["crew-skill-fields", "crew-skill-about"]),
+        (crew::approval_rule_scene, DESKTOP, &["crew-rule-sheet-about", "crew-rule-sheet-change"]),
+        (crew::approval_rule_scene, PHONES[0], &["crew-rule-sheet-about", "crew-rule-sheet-change"]),
+        (crew::apps_sheet_scene, DESKTOP, &["crew-app-sheet-about", "crew-app-sheet-who", "crew-app-sheet-remove"]),
+        (crew::apps_sheet_scene, PHONES[0], &["crew-app-sheet-about", "crew-app-sheet-who", "crew-app-sheet-remove"]),
+        (crew::panel_scene, DESKTOP, &["crew-routine-panel-about", "crew-routine-panel-asleep", "crew-routine-panel-runs"]),
+        (crew::panel_scene, PHONES[0], &["crew-routine-panel-about", "crew-routine-panel-asleep", "crew-routine-panel-runs"]),
+    ];
+    for (scene_of, size, parts) in panels {
+        let mut rt = runtime_with(scene(scene_of), size);
+        rt.settle_all();
+        let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("-dialog")).collect();
+        let lines: Vec<f32> = all.iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("rule-"))).map(|e| e.rect[1]).collect();
+        let tops: Vec<f32> = parts.iter().map(|part| rect(&rt, part)[1]).collect();
+        assert_eq!(lines.len(), parts.len() - 1, "{parts:?} at {size:?}");
+        for (line, top) in lines.iter().zip(&tops[1..]) {
+            assert!((top - line - 0.5).abs() < 0.6, "the line at {line} is over the part at {top}: {parts:?} at {size:?}");
+        }
+        let title = all.iter().find(|e| e.key.as_deref() == Some("title")).expect("the title").rect;
+        assert!((title[0] - rect(&rt, parts[0])[0] - 20.0).abs() < 0.5, "{title:?}: {parts:?} at {size:?}");
+    }
+}
+
+/// What takes something away for good is red in the panel of an app, of a rule and of a routine.
+#[test]
+fn what_a_panel_takes_away_has_one_look() {
+    let ways = [
+        (crew::panel_scene as fn(&mut State), "Delete routine…"),
+        (crew::apps_sheet_scene, "Remove app…"),
+        (crew::approval_rule_scene, "Delete this rule"),
+    ];
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        for (panel, words) in ways {
+            let rt = runtime_with(scene(panel), size);
+            let drawn = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+            let drawn = drawn.unwrap_or_else(|| panic!("nothing says {words} at {size:?}"));
+            assert_eq!(drawn.text_color, Some(rt.state.tokens().colors.destructive), "{words} at {size:?}");
+        }
+    }
 }
 
 /// "On  For Leo, Mia" read as one sentence.

@@ -520,7 +520,7 @@ fn older(page: CrewPage) -> State {
 #[test]
 fn a_host_without_routines_says_so_and_keeps_what_it_has() {
     let rt = runtime_with(older(CrewPage::Schedule), DESKTOP);
-    assert!(says(&rt, "Your computer has an older Troupe.") && says(&rt, "Check again"));
+    assert!(says(&rt, "Your computer has an older Troupe") && says(&rt, "Check again"));
     assert!(!present(&rt, "crew-routine-ask") && !present(&rt, "crew-schedule-view/0"));
 
     let mut s = older(CrewPage::Activity);
