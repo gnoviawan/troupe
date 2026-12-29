@@ -113,6 +113,9 @@ fn what_was_handed_on_in_a_round_is_a_row_of_the_card_and_of_nothing_else() {
             // The second round said nothing, so it is only its row.
             assert!(present(&rt, "crew-group-turn-t-r1") && !present(&rt, "crew-group-turn-t-r2"));
             assert!(!tells(&rt, "finished without a message"));
+            // Nobody was asked before it: it is a round of the job.
+            assert!(!tells(&rt, "after the replies"));
+            assert_eq!(tells(&rt, "round 1 of 10"), rt.state.crew.detailed);
             press(&mut rt, "crew-group-row-t-mia");
             assert!(is_in_card(&rt, "crew-group-opened-t-mia"), "the row opens as in a plan card");
         }

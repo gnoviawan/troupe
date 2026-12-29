@@ -177,6 +177,9 @@ pub struct Turn {
     /// The message or turn that began it all.
     #[serde(default)]
     pub request_id: String,
+    /// The job that this is a round of. None on an older host.
+    #[serde(default)]
+    pub work_id: Option<String>,
     #[serde(default)]
     pub member_id: String,
     /// The name when the turn was made; it outlives the member.

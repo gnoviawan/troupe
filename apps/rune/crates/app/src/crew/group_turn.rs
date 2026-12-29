@@ -6,8 +6,10 @@ use std::rc::Rc;
 use model::crew_knows::looked_words;
 use model::crew_room_words as words;
 use model::crew_rooms::{Question, Turn, TurnState};
+use model::crew_works::round_words;
 use rune::{El, col, row, text};
 use theme::icons as i;
+use troupe_protocol::ws::CrewWork;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::card_places::Side;
@@ -116,8 +118,11 @@ fn name(p: &Page, turn: &Turn, copy: Option<El>) -> NameLine {
     if runs.first().is_some_and(|agent| !p.s.session.composer.agents.iter().any(|a| a.name == *agent)) {
         runs.remove(0);
     }
-    let after: Vec<String> =
-        runs.into_iter().chain(words::cause_words(turn, leads, p.detailed())).map(|part| format!("· {part}")).collect();
+    let why = match round_of(p, turn) {
+        Some(work) => turn.chat_turn_id.as_deref().filter(|_| p.detailed()).and_then(|turn| round_words(work, turn)),
+        None => words::cause_words(turn, leads, p.detailed()),
+    };
+    let after: Vec<String> = runs.into_iter().chain(why).map(|part| format!("· {part}")).collect();
     let name = if p.left(&turn.member_id) { format!("{}, left the crew", turn.member_name) } else { turn.member_name.clone() };
     NameLine {
         name,
@@ -126,6 +131,13 @@ fn name(p: &Page, turn: &Turn, copy: Option<El>) -> NameLine {
         after: (!after.is_empty()).then(|| after.join(" ")),
         copy,
     }
+}
+
+/// The job that this turn is a round of. An older host says so only in the job.
+fn round_of<'a>(p: &'a Page, turn: &Turn) -> Option<&'a CrewWork> {
+    let (chat, turn) = (turn.chat_id.as_deref()?, turn.chat_turn_id.as_deref()?);
+    let work = p.s.crew_ui.works.list.of_turn(chat, turn)?;
+    work.round_turns.iter().any(|round| round == turn).then_some(work)
 }
 
 fn note(p: &Page, words: String) -> El {
