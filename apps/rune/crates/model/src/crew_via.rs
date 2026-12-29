@@ -1,6 +1,8 @@
-//! Where a person wrote a message that they did not write in Troupe.
+//! Where a person wrote a message that they did not write in Troupe, and whose words besides their own
+//! are in one.
 
 use serde_json::Value;
+pub use troupe_crew_words::quote::{Part, Reply, parts, split};
 
 use crate::acp::types::{ChatMessage, Object};
 
@@ -29,33 +31,6 @@ pub fn of(message: &ChatMessage) -> Option<&'static str> {
 #[must_use]
 pub fn is_elsewhere(message: &ChatMessage) -> bool {
     message.rest.contains_key(KEY)
-}
-
-/// A run of lines of a message.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Part {
-    Typed(String),
-    /// Somebody else's words: forwarded, or what the message answers. Without the sign that begins
-    /// each line of a quote.
-    Quoted(String),
-}
-
-/// All the words of `text`, with each quote by itself. What stands between two parts keeps its
-/// distance, so blank lines around one are not in it.
-#[must_use]
-pub fn parts(text: &str) -> Vec<Part> {
-    let mut parts: Vec<(bool, Vec<&str>)> = Vec::new();
-    for line in text.split('\n') {
-        let quoted = line.strip_prefix('>');
-        let line = quoted.map_or(line, |line| line.strip_prefix(' ').unwrap_or(line));
-        match parts.last_mut() {
-            Some((is_quote, lines)) if *is_quote == quoted.is_some() => lines.push(line),
-            _ => parts.push((quoted.is_some(), vec![line])),
-        }
-    }
-    let parts = parts.into_iter().map(|(is_quote, lines)| (is_quote, lines.join("\n").trim_matches('\n').to_owned()));
-    let parts = parts.filter(|(_, words)| !words.is_empty());
-    parts.map(|(is_quote, words)| if is_quote { Part::Quoted(words) } else { Part::Typed(words) }).collect()
 }
 
 #[cfg(test)]
