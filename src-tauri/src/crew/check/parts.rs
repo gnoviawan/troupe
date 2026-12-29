@@ -192,6 +192,13 @@ impl Field {
     }
 }
 
+/// Words and amounts, in the order of the call: in `{quantity, price}` the
+/// first says how often the second counts.
+enum Left {
+    Words(String),
+    Amount(Amount),
+}
+
 #[derive(Default)]
 struct Reader {
     parts: Parts,
@@ -200,9 +207,9 @@ struct Reader {
     names: Vec<String>,
     /// Paths of an API, which also say what is done.
     paths: Vec<String>,
-    /// Texts and numbers that no other field took.
-    words: Vec<String>,
-    /// How much is in `words`, and how much was read for who gets it.
+    /// Not looked at before it is clear that the call goes to somebody.
+    left: Vec<Left>,
+    /// How much text is in `left`, and how much was read for who gets it.
     words_read: usize,
     to_read: usize,
     is_api: bool,
@@ -251,7 +258,7 @@ impl Reader {
             }
             (Field::Files, Value::String(text)) => self.add_file(text),
             (Field::Amount, _) => match amounts::of_field(value) {
-                Some(amount) => self.add_amount(amount),
+                Some(amount) => self.left.push(Left::Amount(amount)),
                 None => self.read_text(value, Field::Words),
             },
             _ => self.read_text(value, field),
@@ -315,7 +322,7 @@ impl Reader {
         let text = &text[..forms::cut(text, MAX_TEXT - self.words_read)];
         if !text.trim().is_empty() {
             self.words_read += text.len();
-            self.words.push(text.to_string());
+            self.left.push(Left::Words(text.to_string()));
         }
     }
 
@@ -384,13 +391,6 @@ impl Reader {
         }
     }
 
-    fn add_amount(&mut self, amount: Amount) {
-        let key = (amount.readings.clone(), amount.is_money);
-        if self.seen.amounts.insert(key) {
-            self.parts.amounts.push(amount);
-        }
-    }
-
     fn add_link(&mut self, link: Link) {
         if self.seen.is_new_link(&link) {
             self.parts.links.push(link);
@@ -432,8 +432,14 @@ impl Reader {
     }
 
     fn finish(mut self, tool_name: &str) -> Parts {
-        for text in std::mem::take(&mut self.words) {
-            let found = words::read(&text);
+        for left in std::mem::take(&mut self.left) {
+            let found = match left {
+                Left::Words(text) => words::read(&text),
+                Left::Amount(amount) => {
+                    self.parts.amounts.push(amount);
+                    continue;
+                }
+            };
             for link in found.links {
                 self.add_link(link);
             }
@@ -446,9 +452,7 @@ impl Reader {
                     self.parts.mentioned.push(person);
                 }
             }
-            for amount in found.amounts {
-                self.add_amount(amount);
-            }
+            self.parts.amounts.extend(found.amounts);
         }
         let pays = self.all_names(split(tool_name).1).any(moves_money_out);
         let in_cents = amounts::counts_in_cents(tool_name)
@@ -522,7 +526,8 @@ fn moves_money_out(name: &str) -> bool {
     (is_sent || pays) && !has(&["link", "request"])
 }
 
-/// What was found already, so that each thing is in [`Parts`] once.
+/// What was found already, so that each thing is in [`Parts`] once. Amounts are
+/// there as often as the call has them: they are added up.
 #[derive(Default)]
 struct Seen {
     addresses: HashSet<(AddressKind, String)>,
@@ -530,7 +535,6 @@ struct Seen {
     /// What the numbers in `phones` end with, themselves too.
     phone_ends: HashSet<String>,
     links: HashSet<(String, Option<String>)>,
-    amounts: HashSet<(Vec<u64>, bool)>,
     files: HashSet<String>,
 }
 

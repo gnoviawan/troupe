@@ -55,7 +55,10 @@ impl Words {
     /// `text` as a person sees it: the words of its links, without their
     /// targets and without HTML.
     fn take_marks(&mut self, text: String) -> String {
-        if !["<", "](", "&nbsp;"].iter().any(|mark| text.contains(mark)) {
+        if !["<", "](", "&nbsp;"]
+            .iter()
+            .any(|mark| text.contains(*mark))
+        {
             return text;
         }
         let mut seen = Seen::default();
@@ -67,8 +70,8 @@ impl Words {
             let after = at + sign.len_utf8();
             match sign {
                 '<' => {
-                    let next = next_tag.from(after);
-                    let end = tag_ends.from(after);
+                    let next = next_tag.next_at(after);
+                    let end = tag_ends.next_at(after);
                     let end = end.filter(|end| next.is_none_or(|next| next > *end));
                     let tag = end.and_then(|end| Some((end, Tag::read(&text[after..end])?)));
                     if let Some((end, tag)) = tag {
@@ -82,7 +85,7 @@ impl Words {
                     let begin = seen.brackets.pop();
                     let has_target = begin.is_some() && text[after..].starts_with('(');
                     let end = if has_target {
-                        target_ends.from(after)
+                        target_ends.next_at(after)
                     } else {
                         None
                     };
@@ -228,7 +231,7 @@ impl Words {
                 continue;
             }
             let is_phone = has_plus
-                || (digits.len() >= 9 && ["0", "62"].iter().any(|p| digits.starts_with(p)));
+                || (digits.len() >= 9 && ["0", "62"].iter().any(|p| digits.starts_with(*p)));
             let before = near(&text[..number.start]);
             let is_account = match named_by(before) {
                 Some(Name::Bank) => !has_plus && !is_money(before, shown),
@@ -268,7 +271,7 @@ impl<'a> Ahead<'a> {
         Self { text, sign, at }
     }
 
-    fn from(&mut self, start: usize) -> Option<usize> {
+    fn next_at(&mut self, start: usize) -> Option<usize> {
         if self.at.is_some_and(|at| at < start) {
             self.at = self.text[start..].find(self.sign).map(|at| start + at);
         }
@@ -296,7 +299,7 @@ impl<'a> Tag<'a> {
         if let Some((target, words)) = inside.split_once('|') {
             let is_target = ["://", "mailto:", "tel:"]
                 .iter()
-                .any(|kind| target.contains(kind));
+                .any(|kind| target.contains(*kind));
             if is_target && !target.contains(' ') {
                 return Some(Tag::Whole { target, words });
             }

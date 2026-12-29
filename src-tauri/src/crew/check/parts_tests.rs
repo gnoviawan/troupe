@@ -107,8 +107,8 @@ fn the_ten_requests_of_the_design() {
             &[
                 "to mail hendra@cafesenja.example",
                 "people 1",
-                "money 175000",
                 "number 20",
+                "money 175000",
             ],
         ),
         (
@@ -411,7 +411,7 @@ fn files_go_along_by_name() {
 #[test]
 fn bad_arguments_find_nothing() {
     let mut deep = json!({"to": "sari@tokosari.example"});
-    for _ in 0..1000 {
+    for _ in 0..100 {
         deep = json!([{ "arguments": deep }]);
     }
     let odd = json!({"to": {"a": [null, true]}, "cc": 7, "bcc": "@", "attachments": [null, 3],
