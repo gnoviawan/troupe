@@ -1,7 +1,8 @@
 //! A file link in a chat reply (`TermulFilePathButton` / `openFilePathFromTerminal`): resolved
 //! only under the chat's folder or its project's root (`model::file_links`), then checked on
 //! the host (`GET /fs/info`, `GET /fs/read` when the info route is refused) before an editor
-//! tab opens. A failure shows React's toast.
+//! tab opens. A failure shows React's toast. In Crew the file opens in its viewer instead
+//! (`crew::viewer`), and so does what is wrong with it.
 
 use client::http::HttpError;
 use model::file_links::{self, Answer, Failure, Probe, Step};
@@ -9,6 +10,21 @@ use serde_json::Value;
 
 use crate::State;
 use crate::host::Fetch;
+
+/// What the host said to the question a [`Probe`] asked. `reading` when that was a `/fs/read`.
+pub(crate) fn answer(reading: bool, result: &Result<Value, HttpError>) -> Answer {
+    match (reading, result) {
+        (false, Ok(info)) => match info.get("type").and_then(Value::as_str) {
+            Some("file") => Answer::File,
+            _ => Answer::Folder,
+        },
+        (false, Err(HttpError::Refused { code, .. })) if code == "FORBIDDEN" => Answer::Forbidden,
+        (false, Err(_)) => Answer::Missing,
+        (true, Ok(_)) => Answer::ReadOk,
+        (true, Err(HttpError::Refused { message, .. })) => file_links::read_failure(message),
+        (true, Err(e)) => file_links::read_failure(&e.to_string()),
+    }
+}
 
 impl State {
     /// The folders a link of `session` may resolve under: the chat's folder, then its
@@ -47,6 +63,9 @@ impl State {
     pub(crate) fn open_file_link_in(&mut self, session: Option<&str>, workspace: Option<&str>, path: &str) {
         log::info!("[chat] open file link");
         let (cwd, root) = self.link_roots(session, workspace);
+        if self.in_crew() {
+            return self.view_linked_file(session, path, (cwd.as_deref(), root.as_deref()));
+        }
         let paths = match file_links::candidates(path, cwd.as_deref(), root.as_deref()) {
             Ok(paths) => paths,
             Err(failure) => return self.file_link_failed(path, failure),
@@ -96,19 +115,7 @@ impl State {
     /// The host's answer for a link's current candidate.
     pub(crate) fn file_link_answered(&mut self, request: u64, result: Result<Value, HttpError>) {
         let Some((_, probe)) = self.session.chat.file_links.get_mut(&request) else { return };
-        let reading = probe.reading();
-        let answer = match (reading, result) {
-            (false, Ok(info)) => match info.get("type").and_then(Value::as_str) {
-                Some("file") => Answer::File,
-                _ => Answer::Folder,
-            },
-            (false, Err(HttpError::Refused { code, .. })) if code == "FORBIDDEN" => Answer::Forbidden,
-            (false, Err(_)) => Answer::Missing,
-            (true, Ok(_)) => Answer::ReadOk,
-            (true, Err(HttpError::Refused { message, .. })) => file_links::read_failure(&message),
-            (true, Err(e)) => file_links::read_failure(&e.to_string()),
-        };
-        let step = probe.answer(answer);
+        let step = probe.answer(answer(probe.reading(), &result));
         self.file_link_step(request, step);
     }
 

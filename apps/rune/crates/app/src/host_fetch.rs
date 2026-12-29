@@ -104,6 +104,8 @@ pub enum Fetch {
     Browse { session: u64, path: String },
     /// `/fs/ls` of a crew member's own folder, for their About page.
     CrewFolder(String),
+    /// What Crew's viewer asks about the file it shows, by the number of the opening.
+    CrewViewer(u64, crate::crew::viewer::Ask),
     /// `/fs/ls` of the new project's folder: is it empty?
     FolderEmpty(String),
     /// A step of a new project's creation run.

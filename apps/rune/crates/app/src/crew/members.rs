@@ -55,6 +55,8 @@ pub struct Ui {
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
     pub(crate) folder: super::about_folder::Folder,
+    /// The file that is open over the page.
+    pub(crate) viewer: super::viewer::ViewerUi,
     /// Whether Abilities has asked for the MCP registry on this link.
     pub abilities_requested: bool,
     pub pause_all: bool,

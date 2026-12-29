@@ -1,5 +1,6 @@
-//! A `GET /fs/raw` read, or one of a file in a group (`GET /fs/group-file`), window by window: a relay carries each reply as one socket message
-//! (`http.invoke` caps it at 3 MiB), so a large image or video is read in pieces and joined.
+//! A `GET /fs/raw` read, or one of a file that is asked for by ids (`model::crew_sources`), window
+//! by window: a relay carries each reply as one socket message (`http.invoke` caps it at 3 MiB), so
+//! a large image or video is read in pieces and joined.
 //! React's `readWeb` in `src/renderer/lib/media-bytes-api.ts`.
 
 use std::future::Future;
@@ -38,10 +39,8 @@ impl MediaRead {
     /// The request for the next window.
     pub(crate) fn window_path(&self) -> String {
         use ui::composer::encode_query as encoded;
-        let of = match model::crew_group_files::of_key(&self.path) {
-            Some((group, file)) => {
-                format!("group-file?group={}&file={}", encoded(group), encoded(file))
-            }
+        let of = match model::crew_sources::Source::of_key(&self.path) {
+            Some(source) => source.route(encoded),
             None => format!("raw?path={}", encoded(&self.path)),
         };
         let offset = self.offset;
