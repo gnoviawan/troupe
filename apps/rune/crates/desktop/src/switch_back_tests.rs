@@ -329,12 +329,11 @@ fn switch_back_launch_starts_the_exe_detached() {
 
 #[test]
 fn the_launch_itself_cleans_the_variables_it_inherits() {
-    // Any folder on this process's own PATH stands in for the old mount.
-    let path = std::env::var("PATH").expect("a PATH");
-    let stale = path.split(':').find(|dir| dir.starts_with('/')).expect("a folder on it");
-    let pending = Pending { exe: "/opt/troupe".into(), stale: vec![stale.into()] };
-    let command = launch_command(&pending, &[]);
-    let given = command.get_envs().find(|(name, _)| *name == "PATH").expect("PATH is set anew or removed");
-    let left = given.1.map(|value| value.to_string_lossy().into_owned()).unwrap_or_default();
-    assert!(!left.split(':').any(|dir| dir == stale), "{stale} is still in {left}");
+    let pending = Pending { exe: "/opt/troupe".into(), stale: vec!["/tmp/.mount_old".into()] };
+    let inherited = [("PATH", "/tmp/.mount_old/usr/bin:/usr/local/bin:/usr/bin"), ("GTK_PATH", "/tmp/.mount_old/gtk"), ("HOME", "/home/u")];
+    let command = super::launch_command_from(&pending, &[], inherited.into_iter().map(|(name, value)| (name.into(), value.into())));
+    let given = |wanted: &str| command.get_envs().find(|(name, _)| *name == wanted).map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+    assert_eq!(given("PATH"), Some(Some("/usr/local/bin:/usr/bin".to_owned())), "the rest of it stays");
+    assert_eq!(given("GTK_PATH"), Some(None), "nothing is left of it");
+    assert_eq!(given("HOME"), None, "it is inherited as it is");
 }

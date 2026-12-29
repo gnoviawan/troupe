@@ -300,12 +300,21 @@ pub fn launch_with(pending: &Pending, extra: &[(&str, &str)]) -> std::io::Result
 
 /// The start [`launch_with`] spawns.
 pub fn launch_command(pending: &Pending, extra: &[(&str, &str)]) -> Command {
+    launch_command_from(pending, extra, std::env::vars_os())
+}
+
+/// [`launch_command`] with the variables the start inherits.
+fn launch_command_from(
+    pending: &Pending,
+    extra: &[(&str, &str)],
+    inherited: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Command {
     let mut command = Command::new(&pending.exe);
     for name in APPIMAGE_VARS {
         command.env_remove(name);
     }
     let mut vars = Vec::new();
-    for (name, value) in std::env::vars_os() {
+    for (name, value) in inherited {
         let Some(name) = name.to_str().map(str::to_owned) else {
             continue;
         };

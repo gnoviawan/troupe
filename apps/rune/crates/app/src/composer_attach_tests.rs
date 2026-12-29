@@ -883,12 +883,12 @@ fn a_drop_whose_chat_closed_while_it_was_read_is_dropped() {
     s.invalidate_pending_attach_reads(&host);
     assert_ne!(s.host_mount_epoch(&host), mounted);
     let started = std::time::Instant::now();
-    while s.session.composer.attach.inbox.borrow().is_empty() && started.elapsed() < std::time::Duration::from_secs(5) {
+    while s.session.composer.attach.reads.lock().expect("the reads").is_empty() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the file is read");
         std::thread::sleep(std::time::Duration::from_millis(10));
-        s.drain_attachments();
     }
-    std::thread::sleep(std::time::Duration::from_millis(50));
     s.drain_attachments();
+    assert!(s.session.composer.attach.reads.lock().expect("the reads").is_empty(), "the read was taken");
     assert!(staged(&s, &host).is_empty(), "the kept draft takes nothing");
 }
 

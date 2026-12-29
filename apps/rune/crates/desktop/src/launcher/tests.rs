@@ -342,5 +342,8 @@ fn a_reused_servers_host_id_is_handed_to_the_app() {
     record_for(&paths, 4_000_000, port);
     let _held = hold_lock(&paths, 4_000_000);
     let started = super::start(&paths).unwrap_or_else(|_| panic!("reused"));
-    assert_eq!(started.local_host_id.as_deref(), Some("host-self"));
+    let id = started.local_host_id.clone();
+    // The runner would go on asking the port after the test.
+    started.control.expect("a runner").stop();
+    assert_eq!(id.as_deref(), Some("host-self"));
 }

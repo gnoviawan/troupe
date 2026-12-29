@@ -878,4 +878,5 @@ fn on_a_short_phone_the_git_sheet_scrolls_to_commit() {
     }
     let (commit, _) = rt.presented("git-commit").expect("the commit button");
     assert!(commit[1] >= 0.0 && commit[1] + commit[3] <= 400.5, "{commit:?}");
+    assert!(commit[3] >= 40.0, "the whole button: {commit:?}");
 }
