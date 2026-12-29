@@ -127,6 +127,8 @@ impl RoomsEngine {
     /// what the member asked is still open.
     ///
     /// The person hears here what the job made of the turn, and nowhere else.
+    /// No round follows an answer to them while the member is paused, so that
+    /// one is told as in any chat.
     pub fn work_turn_over(
         &self,
         chat: &str,
@@ -135,6 +137,7 @@ impl RoomsEngine {
         how: TurnEnd,
     ) -> Result<Option<Work>, WorkError> {
         let mut telling = Telling::Later;
+        let mut is_answer = false;
         let work = self.change_work(Works::Chat(chat), |works, now| {
             let at = works
                 .iter()
@@ -161,11 +164,15 @@ impl RoomsEngine {
                 let of_it = work.turn_over(how, now);
                 if is_over {
                     telling = of_it;
+                    is_answer = !is_its_own;
                 }
             }
             Ok(at)
         })?;
         if let Some(work) = &work {
+            if telling == Telling::Later && is_answer && work.is_paused(&self.crew().state()) {
+                telling = Telling::OfTheTurn;
+            }
             let id = match telling {
                 Telling::Over | Telling::Asks => work.notice_id(),
                 Telling::Later | Telling::OfTheTurn => turn.to_string(),

@@ -2591,7 +2591,9 @@ connection without write access may watch and does not count, because it cannot 
   then, not the id of a turn: one turn can halt a work and end it, and both are heard. A stop by the
   person sends none, also when a sub-agent of the last round ends later. In a group only the turn
   `turnId` and the rounds wait for that. What the member answers there in between makes the group
-  unread at once and sends no push, as every turn of a group. The `prompt_complete` of
+  unread at once and sends no push, as every turn of a group. While the member or the crew is paused no
+  round follows, so an answer to the person in the member's own chat is told at once too, with the
+  id of that turn. The work itself tells nothing until it ends or is `halted`. The `prompt_complete` of
   each round is sent as ever: a client that notifies on its own has to leave out the turns of a work
   that is `working`, and the turn that made it `waiting`, and tells the end or the halt from the
   change of the work. The React app draws no works, so it leaves out every turn the host began

@@ -374,6 +374,65 @@ async fn a_job_that_needs_the_person_is_told_and_what_a_round_follows_is_not() {
     assert_eq!(room.job().state, CrewWorkState::Waiting);
 }
 
+/// No round follows it for as long as the pause lasts.
+#[tokio::test]
+async fn an_answer_in_a_pause_is_told_at_once() {
+    let (turns, ends) = holds(3);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    room.host.begins_job("ana", &mut room.ends).await;
+    let heard = |job: &Work| job.ended_turn.is_some();
+    room.until("the end of the answer", heard).await;
+    room.host.quiet().await;
+    assert!(room.pushes.kinds().is_empty(), "the job tells nothing");
+    assert!(!room.is_unread());
+
+    let answer = room.host.writes("ana").await;
+    release(&mut room.ends);
+    answer.await.unwrap();
+    let told = || !room.pushes.kinds().is_empty();
+    room.host.wait("the push of the answer", told).await;
+    assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
+    let id = room.pushes.heard.lock()[0].id.clone();
+    assert_eq!(Some(id), room.job().ended_turn);
+    assert!(room.is_unread());
+    assert_eq!(room.job().state, CrewWorkState::Working);
+
+    room.host.set_paused("ana", false);
+    room.host.in_round("ana", 1).await;
+    room.host
+        .reports(&chat_of("ana"), TurnBy::Round, 3, Wish::Done);
+    release(&mut room.ends);
+    let both = || room.pushes.kinds().len() == 2;
+    room.host.wait("the push of the end", both).await;
+}
+
+/// A turn of a group sends no push, and no more so in a pause.
+#[tokio::test]
+async fn an_answer_in_a_group_in_a_pause_is_unread_at_once() {
+    let (turns, ends) = holds(2);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    let chat = group_chat_of("ana");
+    let is_unread = |room: &Room| {
+        let mark = room.host.engine.store.read_mark(GROUP);
+        mark.unwrap().is_unread()
+    };
+    for is_job in [true, false] {
+        let asked = room.host.send("Three suppliers", &[]).remove(0);
+        room.host.runs(&asked).await;
+        room.host.say_in(&chat, "ana", "The first one");
+        if is_job {
+            room.tells(&chat, by_words(), (1, 3), Wish::GoOn);
+        }
+        release(&mut room.ends);
+        room.host.ended(&asked.id).await;
+        room.host.quiet().await;
+        assert_eq!(is_unread(&room), !is_job);
+    }
+    assert!(room.pushes.kinds().is_empty());
+}
+
 /// The round's own turn is over by then. Only its helper is still at it.
 #[tokio::test]
 async fn the_persons_own_stop_is_no_news_while_a_helper_works() {
