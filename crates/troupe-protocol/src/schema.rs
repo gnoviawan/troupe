@@ -194,6 +194,10 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewWorksWatchDelta>(g);
     add::<ws::CrewWorkAnswerPayload>(g);
     add::<ws::CrewWorkReply>(g);
+    add::<ws::CrewMessengerWatchState>(g);
+    add::<ws::CrewMessengerConnectPayload>(g);
+    add::<ws::CrewMessengerSetPayload>(g);
+    add::<ws::CrewMessengerReply>(g);
     add::<ws::AccountEnrollmentGrantClaims>(g);
     add::<ws::EphemeralGithubCloneToken>(g);
     add::<ws::EnsureGithubRepoRequest>(g);

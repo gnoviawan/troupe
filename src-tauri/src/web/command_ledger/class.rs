@@ -177,6 +177,10 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_turn_retry", CommandClass::command(Replay::Payload)),
     ("crew_turn_continue", CommandClass::command(Replay::Payload)),
     ("crew_work_answer", CommandClass::command(Replay::Payload)),
+    // The key goes in and the code of a hello comes out: nothing of it is kept.
+    ("crew_messenger_connect", CommandClass::command(Replay::Never)),
+    ("crew_messenger_set", CommandClass::idempotent()),
+    ("crew_messenger_disconnect", CommandClass::idempotent()),
     ("crew_handoffs", CommandClass::read()),
     ("crew_set_paused", CommandClass::idempotent()),
     // Answers the member's one home chat; a repeat finds the chat the first

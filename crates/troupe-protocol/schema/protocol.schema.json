@@ -667,6 +667,148 @@
       "required": ["memberId", "learns", "skills", "offers", "lastUses"],
       "type": "object"
     },
+    "CrewMessenger": {
+      "description": "The connection with the messenger, for every device that may look. Neither\nthe key nor the code of a hello is ever in it.",
+      "properties": {
+        "contact": {
+          "$ref": "#/$defs/CrewMessengerName",
+          "description": "What the person made for their crew in the messenger."
+        },
+        "kind": {
+          "description": "The messenger, as in [`CrewMessengerConnectPayload`]. Absent while\n`state` is `none`, like `contact`.",
+          "type": "string"
+        },
+        "person": {
+          "$ref": "#/$defs/CrewMessengerName",
+          "description": "The one who may write. Absent until somebody said hello."
+        },
+        "rev": {
+          "description": "Higher for each later change, also after the host was started again. Of\ntwo the higher one counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "Epoch ms. With `no_line` it says when the connection was lost, else\nsince when `person` is connected.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CrewMessengerState"
+        },
+        "tells": {
+          "description": "Whether the crew tells there what nobody asked for there: that somebody\nneeds the person, or that a routine is done.",
+          "type": "boolean"
+        }
+      },
+      "required": ["rev", "state", "tells"],
+      "type": "object"
+    },
+    "CrewMessengerCode": {
+      "description": "How a person says hello. Whoever sends it first is the one who may write.",
+      "properties": {
+        "link": {
+          "description": "Opens the talk with the contact, with the code in it.",
+          "type": "string"
+        },
+        "typed": {
+          "description": "The code itself, to type into that talk.",
+          "type": "string"
+        },
+        "until": {
+          "description": "It works until then (epoch ms), and once.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["link", "typed", "until"],
+      "type": "object"
+    },
+    "CrewMessengerConnectPayload": {
+      "description": "Payload of `crew_messenger_connect`.",
+      "properties": {
+        "key": {
+          "description": "What the person pasted: the key, or a whole message with the key in it.\nWithout it the key that is kept is used again: for a new code, to take\nthe contact back from another computer, or to try once more after a\nblock.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`telegram`.",
+          "type": "string"
+        }
+      },
+      "required": ["kind"],
+      "type": "object"
+    },
+    "CrewMessengerName": {
+      "description": "What somebody is called in the messenger.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "username": {
+          "description": "Without the `@`. A person may have none, a contact always has one.",
+          "type": "string"
+        }
+      },
+      "required": ["name"],
+      "type": "object"
+    },
+    "CrewMessengerReply": {
+      "description": "The reply to `crew_messenger_connect`, `crew_messenger_set` and\n`crew_messenger_disconnect`.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/CrewMessengerCode",
+          "description": "Only after `crew_messenger_connect`, and only while nobody is\nconnected. It is in no other answer: whoever lost it asks for a new one."
+        },
+        "keyLeft": {
+          "description": "Only after `crew_messenger_disconnect`: this computer's keychain did not\ngive the key up. Only a new key made in the messenger ends the old one\nfor sure then.",
+          "type": "boolean"
+        },
+        "messenger": {
+          "$ref": "#/$defs/CrewMessenger"
+        }
+      },
+      "required": ["messenger"],
+      "type": "object"
+    },
+    "CrewMessengerSetPayload": {
+      "description": "Payload of `crew_messenger_set`.",
+      "properties": {
+        "tells": {
+          "description": "See [`CrewMessenger::tells`].",
+          "type": "boolean"
+        }
+      },
+      "required": ["tells"],
+      "type": "object"
+    },
+    "CrewMessengerState": {
+      "description": "How the connection stands. `none`: nothing is connected. `hello`: the key is\ngood, and nobody said hello with the code yet. `on`: it works. `refused`:\nthe messenger does not take the key any more. `elsewhere`: another computer\nor a service reads what comes in. `blocked`: the person blocked the contact\nin the messenger. `no_key`: this computer cannot read the key it kept.\n`no_line`: there was no connection for 10 minutes; it goes on by itself. A\nclient shows `unknown` as a connection that does not work.",
+      "enum": [
+        "none",
+        "hello",
+        "on",
+        "refused",
+        "elsewhere",
+        "blocked",
+        "no_key",
+        "no_line",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "CrewMessengerWatchState": {
+      "description": "State and every delta of the `messenger` scope of the `crew` watch: all of\nit each time.",
+      "properties": {
+        "messenger": {
+          "$ref": "#/$defs/CrewMessenger"
+        }
+      },
+      "required": ["messenger"],
+      "type": "object"
+    },
     "CrewNoteBy": {
       "description": "Who changed a note, as far as the host can tell: the member, in the chat\nthat is named beside it, or a person on the page with the notes. `unclear`\nwhen two chats of the member worked in the same moment; only the time is\nknown then.",
       "enum": ["member", "user", "unclear"],
@@ -4747,6 +4889,9 @@
         "crew_turn_retry",
         "crew_turn_continue",
         "crew_work_answer",
+        "crew_messenger_connect",
+        "crew_messenger_set",
+        "crew_messenger_disconnect",
         "crew_handoffs",
         "crew_set_paused",
         "crew_member_open_chat",

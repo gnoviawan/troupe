@@ -648,6 +648,9 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
 | `crew_turn_continue` | command | Write access and `command_id`; `{turnId}` of a turn with `canContinue` lets the members hand off again after they reached the limit and returns the new `{turn}`. |
 | `crew_work_answer` | command | Write access and `command_id`; `{workId, rev, answer, rounds?}` (`CrewWorkAnswerPayload`) is a press on the card of a job that goes on until it is done and returns `{work}`. See [Work until it is done](#work-until-it-is-done). |
+| `crew_messenger_connect` | command, never replayed | Write access and a device that may approve; `{kind: "telegram", key?}` connects a messenger on the phone, or with the kept key makes a new code or takes the contact back. Returns `{messenger, code?}`. Neither the key nor the code is in the ledger. See [Writing with the crew from a messenger](#writing-with-the-crew-from-a-messenger). |
+| `crew_messenger_set` | idempotent | Write access; `{tells}` says whether the crew tells there what nobody asked for there. `tells: true` needs a device that may approve. Returns `{messenger}`. |
+| `crew_messenger_disconnect` | idempotent | Write access; `{}` ends the connection, takes the key and all that was kept out of the host and returns `{messenger, keyLeft?}`. |
 | `crew_handoffs` | read | `{memberId?, before?, limit?}` → `{turns}`: hand-offs and reached limits, in groups and outside them, newest first; `before` is epoch ms, `limit` is 1 to 100, default 50. |
 | `crew_set_paused` | idempotent | Payload `{ pausedUntil }` (epoch ms, or `null` to resume). Replies the new view. Every Crew change also reaches each `crew` watcher; a change to a read-only record is `CREW_READ_ONLY`, a failed write `CREW_WRITE_FAILED`. |
 | `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?,from?,onlyIn?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. `from` (`CrewNoteFrom`) says who wrote the note as it is now, when and in which chat; it is left out when the host did not see it written, and by older hosts (see [What a member remembers](#what-a-member-remembers)). `onlyIn` has the groups that keep the note to themselves (see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself)). Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Bytes that are not UTF-8 read as replacement characters. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
@@ -1231,7 +1234,7 @@ Every session subscription holds a bounded channel (256 items, plus room for the
 
 The project list, the chat-history index, the agent roster, a project's file changes, shared store keys and a project's terminal set are state, not session logs. They reach a client through `watch` instead of `seq = 0` broadcasts, which a client could miss, receive twice or never receive on a socket without a session subscription.
 
-- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `skills`, `works`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
+- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `skills`, `works`, `messenger`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
 - Each change is a delta frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n"},"delta":...}`. `n` counts per connection and watch, and a socket receives each watch once, whatever sessions it subscribed to. A second `watch` of the same watch replaces the subscription and restarts at `n = 1` with fresh state.
 - State and deltas: `projects` — state `{projects, defaultProjectId}` (what `GET /projects` returns), delta the replacement state; `chat_history` — state the persisted-session index (what `list_persisted_sessions` returns, empty without durable history), delta `{changed: [sessionId]}` (empty list: changed in bulk) which the client answers by refetching; `agents` — state the live agent summaries, delta `{event, payload}` for `agent_spawned`, `agent_crashed`, `agent_error` and `agent_disconnected` (a kill or an idle reap arrives as `agent_disconnected` with a `reason`; applying one is idempotent). `agents` also carries the transient `{event: "browser_open_request", payload: {agentId, url}}`, which is not roster state, so a delta lost to a gap is lost. `chat_history` also carries `{changed: [], event: "worktree_branch_renamed", payload: {worktreePath, oldBranch, newBranch}}` for a branch rename. `fs` — state `{root}` (a state after the first one tells the client to refresh its trees), delta `{root, paths}` for one debounced batch of changes, and a last delta `{ended: true, reason}` when the project is no longer watchable (the host then releases the subscription; the client asks again). `store` — state and delta `{exists, value?}`, the value the key holds after a write or delete from any connection. `terminals` — state and delta `{terminals: [{terminalId, projectId, cwd, attached}]}`, the project's terminals including detached ones, replaced after each spawn, kill, reap, first attach or last detach, with no claim credential (`list_preserved` still issues claims). `chat_activity` — state `{sessions: {sessionId: {busy, needsYou, unread, turnEnd, projectId}}}`, delta `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one chat's record as it stands. The relay derives the record from the session events it numbers, so a connection with no subscription to the session gets it too: `busy` while a prompt turn is open (`user_prompt` without its `prompt_complete`) or `agent_working` is true, cleared by `session_closed` and by the agent's `agent_crashed` or `agent_disconnected`; `needsYou` while the relay holds a pending permission, question or elicitation of the session (host `host:` tickets are not counted); `unread` while the newest `prompt_complete` the host saw (`turnEnd`, `{seq, logEpoch}`) is past the session's last-read marker (`mark_chat_read`), and never for a chat a crew member has besides its personal one; `projectId` is the project in the session's persisted record (`null` without one), so a surface counts a chat it never opened under its project. A record with every flag false means the chat has nothing to show and leaves the state (a read turn end is not kept, so `turnEnd` is `null` then). Records live in memory, and a deleted session's record is dropped along with any later event of it. A host restart starts with no records: the agents it ran are gone, so nothing is busy or needs the user, and the New activity of turns that ended before the restart is lost, because the last-read markers it is compared with live in memory too (rebuilding the turn ends from the session logs without them would flag every chat ever answered). Every chat list (the desktop Chats panel and tab chrome, the phone drawer) and every project-level count (the rail's Needs you badges and activity marks, the status bar pill, the phone's Needs you count and its screen-reader announcements) reads this watch; a surface showing an unread chat sends `mark_chat_read` at `turnEnd`. `crew` — state and delta the Crew view (what `crew_list` returns), the whole view after each change.
 - The host never waits to queue a delta. A delta that finds the connection queue full is dropped but keeps its `n`, so the next frame shows the hole. A `{"resync":true}` marker then takes the next `n` and is queued as soon as there is room, so a hole shows even when no later change comes.
@@ -2647,6 +2650,77 @@ over answers as it is.
 
 A group's turn that is a round has `workId`.
 
+### Writing with the crew from a messenger
+
+A person can write with the crew from Telegram on the phone. The host reads there itself; no server of Troupe is in between. One contact, one messenger and one person for each host.
+
+**Not offered yet.** Every host answers the three requests and the watch scope with `unsupported` until the last part of the feature is in. An older host does the same, so a client shows then that the computer needs an update.
+
+`watch {watch: "crew", scope: "messenger"}` sends `{messenger}` as its state and with every delta. View-only connections may watch it.
+
+```json
+{
+  "messenger": {
+    "rev": 1766966460000, "state": "on", "kind": "telegram",
+    "contact": { "name": "Kopi Arunika crew", "username": "kopi_arunika_crew_bot" },
+    "person": { "name": "Dina", "username": "dina_kopi" },
+    "since": 1766966455000, "tells": true
+  }
+}
+```
+
+| `state` | Means | What helps |
+|---|---|---|
+| `none` | Nothing is connected. `kind`, `contact`, `person` and `since` are absent. | `crew_messenger_connect` with a key |
+| `hello` | The key is good, and nobody said hello yet. `person` is absent. | the hello, or a new code |
+| `on` | `person` can write with the crew. | |
+| `refused` | The messenger does not take the key any more. | a new key |
+| `elsewhere` | Another computer, or a service, reads what comes in. The host stopped reading and does not begin again by itself. | `crew_messenger_connect` without a key |
+| `blocked` | The person blocked the contact in the messenger. The host goes on reading and says `on` once it is unblocked. | unblocking there |
+| `no_key` | The host cannot read the key it kept: its keychain does not answer, or the key is gone. While the keychain does not answer it is asked again every minute. | waiting, or a new key |
+| `no_line` | No connection for 10 minutes. `since` says since when. It goes on by itself. | |
+
+- `rev` is higher for each later change, also after a restart. A reply and a delta may cross: of two the higher one counts.
+- `since` is epoch ms. Except in `no_line` it says since when `person` is connected.
+- A word for `state` that a client does not know is a connection that does not work.
+
+**Connecting.** The key that the person pasted goes in `key`, also as the whole message that it stands in. The host asks the messenger whether it is good before anything is changed: when it refuses, or cannot be asked, what was connected before stays so.
+
+```json
+{ "id": "req-1", "type": "crew_messenger_connect", "payload": { "kind": "telegram", "key": "<key>" } }
+```
+
+```json
+{
+  "messenger": { "rev": 1766966400000, "state": "hello", "kind": "telegram", "contact": { "name": "Kopi Arunika crew", "username": "kopi_arunika_crew_bot" }, "tells": true },
+  "code": { "link": "https://t.me/kopi_arunika_crew_bot?start=K7QM3XPD", "typed": "K7QM3XPD", "until": 1766967000000 }
+}
+```
+
+- The first private message with the code makes its sender the one who may write. The code works once, and until `until`, which is 10 minutes away. It is only in this answer: not in the watch, which view-only devices read too, and it is gone when the host is started again.
+- Without `key` the host uses the one it keeps. While nobody is connected that gives a new code, and the old one ends. With a person it gives no code: it takes the contact back from another computer, and tries again after any other trouble.
+- A new key for the same contact keeps the person and what waits. Another contact begins from nothing.
+- While `state` is `hello` the host reads only until the code ends.
+- To end a connection with somebody else ("That's not me"), disconnect and make a new key in the messenger: whoever has the key can still write as the contact.
+- `crew_messenger_disconnect` succeeds also when nothing is connected. `keyLeft: true` says that the host's keychain did not give the key up; then only a new key made in the messenger ends the old one for sure.
+
+| Error | Means |
+|---|---|
+| `VALIDATION_ERROR` | `kind` is not known, `key` has no key in it, or the payload has another form. The messenger was not asked. |
+| `CREW_MESSENGER_KEY_REFUSED` | The messenger does not know the key. |
+| `CREW_MESSENGER_IN_USE` | A service already uses the contact. The host changes nothing there. |
+| `CREW_MESSENGER_NO_LINE` | The messenger could not be asked right now. |
+| `CREW_MESSENGER_NOT_CONNECTED` | No `key` was given and none is kept, or `crew_messenger_set` while nothing is connected. |
+| `CREW_MESSENGER_NO_KEY` | The keychain did not give the kept key. A new one can be given. |
+| `CREW_MESSENGER_UNAVAILABLE` | The host's records of the messenger cannot be read, for example since a newer Troupe wrote them. The watch scope answers this too. |
+| `CREW_WRITE_FAILED` | The host could not save. |
+| `REMOTE_POLICY_OFF`, `REMOTE_POLICY_VIEW_ONLY` | An administrator turned remote access off, or allows looking only. Only `crew_messenger_connect` and `tells: true` answer this. |
+| `APPROVE_NOT_ALLOWED` | See [Devices that may not approve](#devices-that-may-not-approve). |
+
+Under the policy `off` the host does not read there. Under `viewOnly` nothing that is written there reaches the crew.
+
+The key is in no answer, error or log line, and no error or log line holds a name or what somebody wrote. Somebody else who writes to the contact gets no answer and is not kept or counted.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.
@@ -2661,6 +2735,8 @@ A signed full-control device whose approving is off keeps write access, but the 
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking; the start mode of another agent is no excuse when it never asks); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
 | `set_mode`, `set_config_option` | a mode or approval option that asks less | one that asks as much or more, and options that are not about approval |
 | `connect.link`, `POST /connect/link` | always | `connect.unlink`, `connect.settings` |
+| `crew_messenger_connect` | always | `crew_messenger_disconnect` |
+| `crew_messenger_set` | `tells: true` | `tells: false` |
 | `devices.forget` | a removed or rejected device whose approving is explicitly off | every other removed or rejected device |
 | `POST /host/troupe-mcp/settings` | `allowApprovals` turned on; `enabled` turned on while `allowApprovals` is saved on | turning either off, `port` |
 | `POST /host/browser-policy/*`, `POST /host/comu/policy/*` | `add_origin`, `add_preapproval`, `add_app`; `set_ask_before_*` with `enabled: false`; Computer Use `set_enabled` with `enabled: true` | every other operation |
@@ -2932,8 +3008,9 @@ initial state and each replacement delta, with the existing watch revisions.
 Changes publish only at permission lifecycle boundaries. Scope `routines` is
 described under Crew routines, `initiative` under Crew initiative, `skills` under
 [What a member knows how to do](#what-a-member-knows-how-to-do), `remembered` under
-[What a member remembers](#what-a-member-remembers), and `works` under
-[Work until it is done](#work-until-it-is-done). The unscoped `crew`
+[What a member remembers](#what-a-member-remembers), `works` under
+[Work until it is done](#work-until-it-is-done), and `messenger` under
+[Writing with the crew from a messenger](#writing-with-the-crew-from-a-messenger). The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
 
