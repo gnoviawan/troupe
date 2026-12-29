@@ -65,7 +65,7 @@ impl<'a> Under<'a> {
 fn room(look: Look) -> Room {
     if !look.phone {
         Room::Wide
-    } else if super::page::is_small_phone() {
+    } else if crate::crew::page::is_small_phone() {
         Room::Narrow
     } else {
         Room::Phone

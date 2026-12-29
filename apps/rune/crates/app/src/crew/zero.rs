@@ -26,7 +26,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     let blocked = s.crew.hire_blocked();
     // The cards' hover fill stands outside their faces, so the faces are in line with the page.
     // Custom has nobody to show: the rail's "Hire someone" opens a blank hire.
-    let mut tiles = JOBS.iter().filter_map(|(job, ..)| Some((*job, person(job)?))).map(|(job, who)| job_tile(s, t, job, who.face, who.line, phone));
+    let mut tiles = JOBS.into_iter().filter_map(|(job, ..)| Some((job, person(job)?))).map(|(job, who)| job_tile(s, t, job, who.face, who.line, phone));
     let jobs = if phone {
         // Two to a line, each half of it on every phone.
         let mut lines = col().gap(4.0);
