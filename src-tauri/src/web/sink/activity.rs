@@ -168,4 +168,5 @@ fn announce_question(sid: &str) {
     if let Some(rooms) = crate::crew::rooms::installed() {
         rooms.question_changed(sid);
     }
+    crate::crew::messenger::look();
 }

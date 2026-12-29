@@ -13,11 +13,13 @@
 //! write, and [`inbox`] brings it to the teammate it is for, whom [`routing`]
 //! finds. What the teammates say to it becomes messages in [`text`], with the
 //! files of [`files_out`], and [`outbox`] sends all that waits. [`at_work`] shows
-//! that somebody works on it. [`start`] begins it all, once nothing is missing any more
+//! that somebody works on it. [`asks`] tells what the crew asks and takes the
+//! answer. [`start`] begins it all, once nothing is missing any more
 //! ([`IS_OFFERED`]).
-// The buttons under a request have no user before the requests go out.
+// Some of what the crew's news will need has no user yet.
 #![allow(dead_code)]
 
+mod asks;
 mod at_work;
 pub mod courier;
 mod files_in;
@@ -36,6 +38,7 @@ pub(crate) mod test_host;
 #[cfg(test)]
 pub(crate) mod test_server;
 mod text;
+mod troupe_at;
 mod words;
 
 use std::fmt;
@@ -68,10 +71,20 @@ pub fn start(data_dir: &Path, relay: Arc<WsRelaySink>, runtime: &tokio::runtime:
     if !IS_OFFERED || INSTALLED.get().is_some() {
         return;
     }
-    let host = link::Host::of_this_computer(relay, runtime.clone());
+    let host = link::Host::of_this_computer(data_dir, relay, runtime.clone());
     let messenger = Messenger::open(data_dir, host);
     if INSTALLED.set(Arc::clone(&messenger)).is_ok() {
         messenger.go_on();
+        if let Some(crew) = super::installed() {
+            crew.requests.on_change(|_| look());
+        }
+    }
+}
+
+/// Something that the crew asked may be new or over.
+pub(crate) fn look() {
+    if let Some(messenger) = installed() {
+        messenger.queue.look();
     }
 }
 

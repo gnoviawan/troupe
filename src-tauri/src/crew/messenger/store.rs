@@ -22,16 +22,19 @@ use tokio::sync::Notify;
 use super::{Address, Contact, Kind, Mark, Person};
 use crate::web::host_secrets;
 
+mod asks;
+pub use asks::{Ask, Asks, Told};
 mod inbox;
 pub use inbox::{Inbound, Kept};
 mod outbox;
-pub use outbox::{About, Outbound, Parcel, PressFor, ReadUpTo, Say};
+pub use outbox::{About, Outbound, Parcel, PressFor, Pressed, ReadUpTo, Say, CODE_LENGTH};
 
 pub const DB_FILE_NAME: &str = "crew-messenger.sqlite";
 
 /// Each entry upgrades `user_version` N to N+1. Append only. What is kept as
 /// JSON needs one too when an older Troupe could not read it any more.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE link (
     id INTEGER PRIMARY KEY CHECK (id = 0),
     kind TEXT NOT NULL,
@@ -86,7 +89,17 @@ CREATE TABLE press (
     taken INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_press_offer ON press(offer);
-"#];
+"#,
+    r#"
+CREATE TABLE asked (
+    id TEXT PRIMARY KEY,
+    asks TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    told TEXT,
+    over_at INTEGER
+);
+"#,
+];
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long it is known what came in, what went out and what a button does.
@@ -305,7 +318,7 @@ impl MessengerStore {
                 "DELETE FROM shown WHERE at < ?1 OR seq <= (SELECT MAX(seq) FROM shown) - ?2",
                 [old, MAX_SHOWN],
             )?;
-            Ok(())
+            asks::tidy(tx, now - DAY_MS, old)
         })
     }
 
@@ -337,7 +350,7 @@ fn make_private(path: &Path) -> Result<()> {
 fn clear(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "DELETE FROM link; DELETE FROM inbox; DELETE FROM outbox; DELETE FROM shown;
-         DELETE FROM press;",
+         DELETE FROM press; DELETE FROM asked;",
     )?;
     Ok(())
 }
