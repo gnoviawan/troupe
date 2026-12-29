@@ -523,8 +523,9 @@ impl Page<'_> {
         let fault = sheet.fault.as_ref().map(|fault| {
             let why = error(self.t, &fault.words, self.touch).key("crew-skill-fault").grow(1.0).shrink().min_w(0.0);
             let open = fault.open.clone().map(|id| {
-                let member = sheet.member.clone();
-                self.button("crew-skill-open-other", "Open it", ButtonVariant::Secondary, move |s| s.open_skill(&member, &id))
+                // Over the same page as this one, or it is not on screen.
+                let (member, over) = (sheet.member.clone(), sheet.over.clone());
+                self.button("crew-skill-open-other", "Open it", ButtonVariant::Secondary, move |s| s.open_skill_over(over.clone(), &member, &id))
             });
             row().w_full().gap(8.0).items_center().child(why).children(open)
         });

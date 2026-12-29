@@ -8,8 +8,8 @@ use crate::crew_groups_tests::{live, says, tells};
 use crate::crew_routines_tests::calls;
 use crate::crew_skill_sheet_tests::{drawn, rect, refuse, reply, sheet_open, update};
 use crate::sync::CLOSED;
-use crate::tests::{present, runtime_with, tap};
-use crate::crew;
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
 
 const DESKTOP: (f32, f32) = (1440.0, 1400.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
@@ -84,5 +84,22 @@ fn an_answer_that_did_land_closes_its_sheet_once_the_list_says_so() {
         assert!(!sheet_open(&after(state)), "{press}");
         let rt = after("gone");
         assert!(says(&rt, "This suggestion isn't open any more.") && !present(&rt, "crew-skill-fault"), "nothing is saved, and nothing failed");
+    }
+}
+
+#[test]
+fn the_other_skill_of_that_name_opens_wherever_the_suggestion_was_opened() {
+    for (scene, check) in [
+        (crew::chat_skill_offer_scene as fn(&mut State), "crew-talk-skill-check-offer-2"),
+        (crew::today_skill_offer_scene, "crew-talk-skill-check-offer-2"),
+        (crew::about_skills_scene, "crew-skill-offer-check-offer-2"),
+    ] {
+        let mut rt = drawn(scene, DESKTOP);
+        tap_settled(&mut rt, check);
+        tap(&mut rt, "crew-skill-keep");
+        refuse(&mut rt, "crew_skill_answer", "VALIDATION_ERROR", json!({"reason": "nameTaken", "field": "name", "skillId": "invoices"}));
+        tap(&mut rt, "crew-skill-open-other");
+        assert!(says(&rt, "Bima's skill"), "{check}");
+        assert_eq!(calls(&rt.state, "crew_skill_get")[0].1, json!({"memberId": "bima", "skillId": "invoices"}));
     }
 }
