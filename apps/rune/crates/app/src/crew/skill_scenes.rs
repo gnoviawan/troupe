@@ -210,12 +210,6 @@ fn heard(s: &mut State, detail: Value) {
     s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").heard(detail);
 }
 
-/// The words of "Monthly invoices" come to its open sheet.
-#[cfg(test)]
-pub(crate) fn heard_invoices(s: &mut State) {
-    heard(s, detail(&invoices(&json!({})), &words("Put the total on top.")));
-}
-
 /// `--scene crew-skill-sheet`: a skill with a line of the person's.
 pub fn sheet_scene(s: &mut State) {
     list_scene(s);
@@ -223,8 +217,8 @@ pub fn sheet_scene(s: &mut State) {
     heard_invoices(s);
 }
 
-/// The computer told all of "Monthly invoices".
-pub(super) fn heard_invoices(s: &mut State) {
+/// The words of "Monthly invoices" come to its open sheet.
+pub(crate) fn heard_invoices(s: &mut State) {
     heard(s, detail(&invoices(&json!({})), &words("Put the total on top.")));
 }
 
