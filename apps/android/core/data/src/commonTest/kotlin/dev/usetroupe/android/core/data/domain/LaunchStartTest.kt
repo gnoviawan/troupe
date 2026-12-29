@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -53,6 +54,7 @@ class LaunchStartTest : PlatformTest() {
         respond(WsRequestType.SetMode, Empty)
         respond(WsRequestType.DeleteSession, DeleteSessionReply(deleted = true))
         respond(WsRequestType.DisposeEphemeralSession, Empty)
+        respond(WsRequestType.StoreRead, StoreReadReply(JsonNull, revision = 0))
         respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
     }
 

@@ -21,6 +21,8 @@ data class LaunchPicks(
     val modeId: String? = null,
     /** What each model was set to in this project, by option id. For a model that is not here [ModelUse] knows what it ran with elsewhere. */
     val settings: Map<String, Map<String, JsonPrimitive>> = emptyMap(),
+    /** The level of [modelId] as an older app saved it, without the option it is of. It goes with the next chat. */
+    val effort: String? = null,
 )
 
 /** The last picks of each project, kept on this phone. A null project is the quick chats. */

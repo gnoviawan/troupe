@@ -121,13 +121,10 @@ class ModelAsker internal constructor(
         // Without a model option nothing says that the settings go with the model.
         if (modelId == null || option == null || controls.currentModelId == modelId) return AskResult.Offered(controls)
         val reply = link.request(WsMethods.SetConfigOption, SetConfigOptionPayload(open.agent, open.id, option.id, JsonPrimitive(modelId)))
-        val list = reply.okOrNull()
-        controls = when {
-            list != null -> controls.copy(configOptions = list).onItsModelOption()
-            // It took the model and sent no list ([PickerRepository.set]).
-            reply.requestFailureOrNull() == RequestFailure.Malformed -> controls.with(ControlPick.Model(modelId))
-            else -> return AskResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
-        }
+        // It took the model and sent no list ([PickerRepository.set]): the settings are those of the model before.
+        if (reply.requestFailureOrNull() == RequestFailure.Malformed) return AskResult.Failed(null, "${entry.name} did not say what this model can be set to.")
+        val list = reply.okOrNull() ?: return AskResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        controls = controls.copy(configOptions = list).onItsModelOption()
         val now = controls
         now.currentModelId?.let { heard += { catalogs.learn(entry.configId, it, now.modelSettings) } }
         return if (controls.currentModelId == modelId) AskResult.Offered(controls) else AskResult.Failed(null, "${entry.name} did not take this model.")
