@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use model::chat_media::ImageSource;
-use model::crew_group_files::of_key;
+use model::crew_sources::Source;
 use model::picture_bytes::picture_bytes;
 use rune::{Image, ImageCache, Waker};
 
@@ -220,10 +220,10 @@ impl ChatImages {
         true
     }
 
-    /// A new link: the files of a group that could not be read on the old one are asked for again
+    /// A new link: the files of the crew that could not be read on the old one are asked for again
     /// when they show.
     pub fn ask_refused_again(&self) {
-        self.seen.borrow_mut().retain(|key, image| image.is_some() || of_key(key).is_none());
+        self.seen.borrow_mut().retain(|key, image| image.is_some() || Source::of_key(key).is_none());
     }
 
     /// Whether the read of `key` failed. One that is on its way did not.
@@ -241,6 +241,15 @@ impl ChatImages {
         log::info!("[chat] a picture is asked for again");
         self.seen.borrow_mut().remove(key);
         self.bytes.borrow_mut().remove(key);
+    }
+
+    /// Somebody opens the file of `key`, which may have changed since it was read: it is asked for
+    /// when it is drawn next.
+    pub fn read_anew(&self, key: &str) {
+        if !self.is_reading(key) {
+            self.seen.borrow_mut().remove(key);
+            self.bytes.borrow_mut().remove(key);
+        }
     }
 
     /// Whether a read or fetch of `key` is on its way.

@@ -107,8 +107,12 @@ impl State {
         self.session.composer.drafts.remove(&host);
     }
 
-    /// Open a file of the conversation under its message, or close it.
+    /// Open a file of the conversation: in Crew over it, and in Code under its message, where another
+    /// press closes it.
     pub(super) fn press_group_file(&mut self, group: &str, file: &str) {
+        if self.in_crew() {
+            return self.view_group_file(group, file);
+        }
         let opened = &mut self.crew_ui.rooms.group_mut(group).opened;
         if matches!(opened.remove(file), Some(Opened::Reading | Opened::Here(_))) {
             return;
