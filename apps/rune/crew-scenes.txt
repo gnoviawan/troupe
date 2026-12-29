@@ -346,6 +346,7 @@ crew-made-folder 1440x900 390x844 320x640
 crew-made-gone 1440x900 390x844 320x640
 crew-made-group-detailed
 crew-made-group-simple 1440x900 390x844 320x640
+crew-made-hand-off
 crew-made-job
 crew-made-list
 crew-made-one 1440x900 390x844 320x640

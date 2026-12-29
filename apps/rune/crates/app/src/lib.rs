@@ -2149,6 +2149,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-made-picture-coming", crew::made_scenes::picture_coming_scene),
             ("crew-made-group-simple", crew::made_scenes::group_simple_scene),
             ("crew-made-group-detailed", crew::made_scenes::group_detailed_scene),
+            ("crew-made-hand-off", crew::made_scenes::hand_off_scene),
             ("crew-made-job", crew::made_scenes::job_scene),
             ("crew-made-code", crew::made_scenes::code_scene),
             ("code-crew-about-skills", crew::code_about_skills_scene),

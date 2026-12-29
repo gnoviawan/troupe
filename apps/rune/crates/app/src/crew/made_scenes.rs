@@ -187,6 +187,21 @@ pub fn group_detailed_scene(s: &mut State) {
     s.crew.detailed = true;
 }
 
+/// `--scene crew-made-hand-off`: Bima asked Raka for the label, and his own answer has it.
+pub fn hand_off_scene(s: &mut State) {
+    talk(s, "Make the invoice for Pak Budi, and a label for his bags.", "Both are ready. Raka made the label.");
+    let to = json!({
+        "memberId": "raka", "memberName": "Raka", "chatId": "raka-teammates", "fromChatTurnId": "u1", "fromTurnId": null, "text": "The label is ready.",
+    });
+    super::apart_scenes::hand_offs(s, vec![super::apart_scenes::asked(1, "t-label", "Bima", "Make a label for Pak Budi's bags", &to)]);
+    let mut label = flyer();
+    label["memberId"] = json!("raka");
+    label["from"] = json!({"by": "member", "at": 1, "chatId": "raka-teammates", "turnId": "crew-t-label"});
+    tells(s, &[label.clone(), file(&json!({}))]);
+    picture(s, &label);
+    page(s, INVOICE);
+}
+
 /// `--scene crew-made-job`: two rounds of a job are folded away, and what they made is under the last.
 pub fn job_scene(s: &mut State) {
     super::works_halt_scenes::until_limit_scene(s);

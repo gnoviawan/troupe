@@ -30,7 +30,7 @@ const NEW_ONE: &str = "Show the new one";
 /// What says that a teammate is at work.
 const AT_WORK: &str = "crew-now";
 
-const ALL: [fn(&mut State); 12] = [
+const ALL: [fn(&mut State); 13] = [
     scenes::one_scene,
     scenes::one_light_scene,
     scenes::one_indonesian_scene,
@@ -41,6 +41,7 @@ const ALL: [fn(&mut State); 12] = [
     scenes::gone_scene,
     scenes::group_simple_scene,
     scenes::group_detailed_scene,
+    scenes::hand_off_scene,
     scenes::job_scene,
     scenes::code_scene,
 ];
@@ -153,6 +154,15 @@ fn in_simple_what_others_made_is_under_the_answer_that_has_their_work() {
     assert!(says(&simple, "Picture \u{b7} from Raka") && says(&simple, "Table \u{b7} changed \u{b7} from Bima"));
     let detailed = drawn(scenes::group_detailed_scene, DESKTOP);
     assert!(says(&detailed, "Picture") && !tells(&detailed, "from Raka"), "under his own words nobody says whose it is");
+}
+
+#[test]
+fn the_own_answer_has_what_somebody_else_made_for_it() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(scenes::hand_off_scene, size);
+        assert_eq!(rows(&rt), [ROW, "crew-made-row-made-label"], "at {size:?}");
+        assert!(says(&rt, "Picture \u{b7} from Raka"));
+    }
 }
 
 #[test]
