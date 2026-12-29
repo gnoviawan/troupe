@@ -331,6 +331,10 @@ impl MadeFiles {
         rows.collect()
     }
 
+    pub(super) fn groups(&self) -> Groups {
+        self.held.lock().groups.clone()
+    }
+
     pub(super) fn cut(&self) -> Vec<AtWork> {
         self.held.lock().cut.clone()
     }

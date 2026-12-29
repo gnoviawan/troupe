@@ -6,6 +6,8 @@ use super::*;
 use crate::crew::another_ai::GoOn;
 use crate::crew::messenger::test_host::Shown;
 
+#[path = "made_on_phone_tests.rs"]
+mod made_on_phone_tests;
 #[path = "news_on_phone_tests.rs"]
 mod news_on_phone_tests;
 

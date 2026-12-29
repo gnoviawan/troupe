@@ -9,7 +9,8 @@
 //! [`turn_end`] calls it, for the work that [`at_work`] knows of. [`store`] keeps
 //! the rows ([`record`], [`one`]) in `crew-made.json`, next to the crew record,
 //! and tells the watchers of the `made` scope. [`later`] looks at the files again,
-//! and [`hand_out`] gives their bytes to a client.
+//! and [`hand_out`] gives their bytes to a client. [`for_phone`] says what the
+//! person's phone gets of them.
 //!
 //! Files are looked at on threads of their own with a limit of time, and those of
 //! one member by one of them at a time. A row stands for the bytes that the answer
@@ -24,6 +25,7 @@ use tokio::runtime::Handle;
 use crate::crew::requests::in_time;
 
 mod at_work;
+mod for_phone;
 mod hand_out;
 mod kind;
 mod later;
@@ -35,12 +37,13 @@ mod rule;
 mod store;
 mod turn_end;
 
+pub(crate) use for_phone::{ByMark, InPush, TurnsOf, Under};
 pub(crate) use hand_out::{hand_out, Handed, Wanted};
 use kind::{told, Kind, Told, HEAD_BYTES};
 pub use store::{MadeFiles, MADE_SCOPE};
-#[cfg(test)]
-pub(crate) use turn_end::answer_for_test;
 pub use turn_end::look_after_a_cut;
+#[cfg(test)]
+pub(crate) use turn_end::{answer_for_test, answers_for_test, looks_for_test, Looking};
 pub(crate) use turn_end::{hears, Making};
 
 /// A turn that has ended.

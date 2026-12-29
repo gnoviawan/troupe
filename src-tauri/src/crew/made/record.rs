@@ -98,19 +98,24 @@ impl Record {
         }
     }
 
+    /// The group it was made for, while that keeps to itself.
+    pub fn only_in(&self, groups: &Groups) -> Vec<String> {
+        let of_group: Vec<String> = self.group.iter().cloned().collect();
+        groups.keeping(&of_group)
+    }
+
     pub fn view(
         &self,
         path: Option<&Path>,
         groups: &Groups,
         changed_by: Option<String>,
     ) -> CrewMadeFile {
-        let of_group: Vec<String> = self.group.iter().cloned().collect();
         let row = CrewMadeFile {
             id: self.id.clone(),
             rev: self.rev,
             member_id: self.member_id.clone(),
             from: self.from.clone(),
-            only_in: groups.keeping(&of_group),
+            only_in: self.only_in(groups),
             name: String::new(),
             was_name: None,
             kind: Kind::List,

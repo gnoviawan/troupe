@@ -55,7 +55,29 @@ impl Making {
 
 impl Drop for Making {
     fn drop(&mut self) {
-        self.store.made.works.end(self.number);
+        self.store.made.works.never_began(self.number);
+    }
+}
+
+/// Somebody looks for what the work from `from` made. Dropped, also by a look
+/// that broke off, nobody does any more.
+pub(crate) struct Looking {
+    store: Arc<CrewStore>,
+    from: CrewNoteFrom,
+}
+
+impl Looking {
+    fn of(store: &Arc<CrewStore>, ended: &Ended) -> Self {
+        Self {
+            store: Arc::clone(store),
+            from: ended.from.clone(),
+        }
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.store.made.works.looked_at(&self.from);
     }
 }
 
@@ -119,13 +141,17 @@ impl Asked {
 /// Looks at what the turn made and tells that it was looked at, once, whatever
 /// comes of it.
 async fn look_and_tell(store: Arc<CrewStore>, ended: Ended) {
+    let looking = Looking::of(&store, &ended);
     let looked = Arc::new(Looked::new(CrewMadeLooked {
         chat_id: ended.from.chat_id.clone().unwrap_or_default(),
         turn_id: ended.from.turn_id.clone(),
     }));
     let asked = Asked::of(&ended);
     let (its, turn) = (Arc::clone(&store), Arc::clone(&looked));
-    let look = in_time(LOOK, move |_| its.look_after(&ended, &asked, Some(&turn)));
+    let look = in_time(LOOK, move |_| {
+        let _looking = looking;
+        its.look_after(&ended, &asked, Some(&turn));
+    });
     if look.await.is_none() {
         log::warn!("[crew] nobody waits any more for a look at what a turn made");
     }
@@ -134,9 +160,13 @@ async fn look_and_tell(store: Arc<CrewStore>, ended: Ended) {
 
 /// Work without a turn is over, and nobody waits to hear that.
 fn look_later(store: &Arc<CrewStore>, ended: Ended) {
+    let looking = Looking::of(store, &ended);
     let asked = Asked::of(&ended);
     let store = Arc::clone(store);
-    aside(move || store.look_after(&ended, &asked, None));
+    aside(move || {
+        let _looking = looking;
+        store.look_after(&ended, &asked, None);
+    });
 }
 
 /// What stands under the answer of a turn.
@@ -405,13 +435,26 @@ pub(crate) fn answer_for_test(
     chat: &str,
     answer: &str,
 ) -> Vec<troupe_protocol::ws::CrewMadeFile> {
+    let turn = uuid::Uuid::new_v4().to_string();
+    answers_for_test(store, member, chat, &turn, answer)
+}
+
+/// The same for the turn `turn`.
+#[cfg(test)]
+pub(crate) fn answers_for_test(
+    store: &CrewStore,
+    member: &str,
+    chat: &str,
+    turn: &str,
+    answer: &str,
+) -> Vec<troupe_protocol::ws::CrewMadeFile> {
     let now = crate::crew::store::now_ms();
     let hire = store.state().member(member).unwrap().created_at;
     let ended = Ended {
         hire: (member.to_string(), hire),
         from: CrewNoteFrom {
             at: now,
-            turn_id: Some(uuid::Uuid::new_v4().to_string()),
+            turn_id: Some(turn.to_string()),
             ..store.origin_in(chat).unwrap()
         },
         since: now,
@@ -420,10 +463,37 @@ pub(crate) fn answer_for_test(
         tools: Vec::new(),
         is_alone: true,
     };
-    store.look_after(&ended, &Asked::default(), None);
+    store.look_after(&ended, &Asked::of(&ended), None);
     let made: troupe_protocol::ws::CrewMade = serde_json::from_value(store.made.value()).unwrap();
     let rows = made.files.into_iter();
     rows.filter(|row| row.from == ended.from).collect()
+}
+
+/// `member` has just ended the turn `turn` of `chat`, and said `words` last.
+/// Until what this answers is dropped, somebody looks for its files.
+#[cfg(test)]
+pub(crate) fn looks_for_test(
+    store: &Arc<CrewStore>,
+    member: &str,
+    chat: &str,
+    turn: &str,
+    words: &str,
+) -> Looking {
+    let hire = store.state().member(member).unwrap().created_at;
+    let from = CrewNoteFrom {
+        turn_id: Some(turn.to_string()),
+        ..store.origin_in(chat).unwrap()
+    };
+    let works = &store.made.works;
+    let hire = (member.to_string(), hire);
+    let (number, _) = works.begin(&hire, chat, from, true).unwrap();
+    let said = AcpEvent {
+        sid: Some(chat.to_string()),
+        type_: events::EVENT_MESSAGE_CHUNK,
+        payload: serde_json::json!({ "role": "agent", "content": { "text": words } }),
+    };
+    works.hear(chat, &said);
+    Looking::of(store, &works.end(number).unwrap())
 }
 
 #[cfg(test)]

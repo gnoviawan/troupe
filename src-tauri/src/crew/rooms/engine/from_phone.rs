@@ -177,7 +177,14 @@ impl RoomsEngine {
         if cut_off && !self.is_shutting_down() {
             if let Some((end, last)) = self.after_move(&root, chat, over, cancel).await {
                 return Ok(match end {
-                    End::Done(_) => PhoneEnd::Said(self.said_in(chat, &last, is_read).await),
+                    End::Done(_) => {
+                        let said = self.said_in(chat, &last, is_read).await;
+                        PhoneEnd::Said(said.map(|mut said| {
+                            // It may have made some before it was cut off.
+                            said.said_in.turns.push(root);
+                            said
+                        }))
+                    }
                     End::Stopped => PhoneEnd::Stopped,
                     End::Failed(_) if self.is_shutting_down() => PhoneEnd::HostStopped,
                     End::Failed(_) => PhoneEnd::Failed,

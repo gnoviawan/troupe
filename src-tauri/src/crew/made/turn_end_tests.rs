@@ -10,6 +10,7 @@ use serde_json::json;
 use troupe_protocol::ws::{CrewMade, CrewMadeFile, CrewMadeKind};
 
 use super::*;
+use crate::crew::made::TurnsOf;
 use crate::crew::store::now_ms;
 use crate::crew::test_member;
 
@@ -354,6 +355,15 @@ fn a_changed_file_says_who_changed_it_when_an_answer_did() {
     assert!(old.rev > first.rev);
     assert_eq!((&old.mark, old.size), (&new.mark, new.size));
     assert!(new.edited && new.state == CrewMadeState::Here);
+    let under = shop.store.made.under(&TurnsOf::one("bima", "2"));
+    let said = under.sentence("Bima");
+    assert_eq!(said.as_deref(), Some("Bima changed Invoice.pdf"));
+    let both = TurnsOf {
+        turns: ["1", "2"].map(str::to_string).to_vec(),
+        ..TurnsOf::one("bima", "")
+    };
+    let said = shop.store.made.under(&both).sentence("Bima");
+    assert_eq!(said.as_deref(), Some("Bima made Invoice.pdf"));
     let told = std::mem::take(&mut *shop.told.lock());
     assert_eq!(told.len(), 1, "both in one delta");
     assert_eq!(told[0].files.len(), 2);

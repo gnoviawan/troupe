@@ -175,6 +175,11 @@ pub(super) fn file_not_sent(name: &str) -> String {
     format!("{name} could not be sent. Look for it in Troupe.")
 }
 
+/// One that is another file by now than the one that the answer made.
+pub(super) fn file_changed(name: &str) -> String {
+    format!("{name} has changed since then. It is on your computer.")
+}
+
 /// A turn takes long. [`STOP`] stands under it.
 pub(super) fn still_works(who: &str) -> String {
     format!("{who} is still working on it.")

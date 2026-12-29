@@ -1,7 +1,8 @@
 //! Which member works in which chat now, and what is heard of it: its last words
-//! and the files its tools name.
+//! and the files its tools name. Work that is over is known until somebody has
+//! looked at what it made.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -18,6 +19,8 @@ use crate::web::sink::AcpEvent;
 
 const MAX_ANSWER_BYTES: usize = 256 * 1024;
 const MAX_TOOL_FILES: usize = 500;
+/// So much work that is over is known, the newest.
+const MAX_OVER: usize = 100;
 
 /// A turn that runs, as the file has it for a host that finds it cut off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,10 +110,42 @@ impl Work {
     }
 }
 
+/// Work that is over, and whose files somebody looks for or has looked for.
+struct Over {
+    from: CrewNoteFrom,
+    said_nothing: bool,
+    is_looked_at: bool,
+}
+
 #[derive(Default)]
 struct Running {
     all: Vec<Work>,
     count: u64,
+    /// The oldest first.
+    over: VecDeque<Over>,
+}
+
+impl Running {
+    /// Ends the work `at`, whose files are looked for from now on.
+    fn end(&mut self, at: usize) -> Ended {
+        let ended = self.all.swap_remove(at).end();
+        self.over.push_back(Over {
+            from: ended.from.clone(),
+            said_nothing: ended.answer.trim().is_empty(),
+            is_looked_at: false,
+        });
+        if self.over.len() > MAX_OVER {
+            self.over.pop_front();
+        }
+        ended
+    }
+}
+
+/// Whether work from `from` is one of the turns `turns` of `chat`, or goes on
+/// with one.
+pub(super) fn is_of(from: &CrewNoteFrom, chat: &str, turns: &[String]) -> bool {
+    let mut names = from.turn_id.iter().chain(&from.goes_on_with);
+    from.chat_id.as_deref() == Some(chat) && names.any(|turn| turns.contains(turn))
 }
 
 /// Its lock is held for a moment only: every word an agent says takes it.
@@ -136,7 +171,7 @@ impl Works {
         }
         let is_replaced = |at: &usize| running.all[*at].heard.is_some();
         let before = at.filter(is_replaced);
-        let before = before.map(|at| running.all.swap_remove(at).end());
+        let before = before.map(|at| running.end(at));
         let mut is_alone = true;
         let others = running.all.iter_mut();
         for other in others.filter(|other| other.hire == *hire && other.chat != chat) {
@@ -160,11 +195,51 @@ impl Works {
         Some((number, before))
     }
 
-    /// The turn `number` is over.
+    /// The turn `number` is over. Say with [`Self::looked_at`] when somebody has
+    /// looked at what it made.
     pub fn end(&self, number: u64) -> Option<Ended> {
         let mut running = self.0.lock();
         let at = running.all.iter().position(|work| work.number == number)?;
-        Some(running.all.swap_remove(at).end())
+        Some(running.end(at))
+    }
+
+    /// The agent never got the turn `number`, unless that is over already.
+    pub fn never_began(&self, number: u64) {
+        self.0.lock().all.retain(|work| work.number != number);
+    }
+
+    /// Nobody looks any more for what the work from `from` made.
+    pub fn looked_at(&self, from: &CrewNoteFrom) {
+        let mut running = self.0.lock();
+        let mut open = running.over.iter_mut().filter(|over| !over.is_looked_at);
+        if let Some(over) = open.find(|over| over.from == *from) {
+            over.is_looked_at = true;
+        }
+    }
+
+    /// Whether it is still to be found out what the turns `turns` of `chat`
+    /// made: one of them runs, or somebody looks for its files.
+    pub fn are_open(&self, chat: &str, turns: &[String]) -> bool {
+        let running = self.0.lock();
+        let mut works = running.all.iter().filter(|work| work.heard.is_none());
+        let mut over = running.over.iter().filter(|over| !over.is_looked_at);
+        works.any(|work| is_of(&work.from, chat, turns))
+            || over.any(|over| is_of(&over.from, chat, turns))
+    }
+
+    /// Whether the turn `turn` of `chat`, which ended lately or ends now, said
+    /// nothing.
+    pub fn said_nothing(&self, chat: &str, turn: &str) -> bool {
+        let is_it = |from: &CrewNoteFrom| {
+            from.chat_id.as_deref() == Some(chat) && from.turn_id.as_deref() == Some(turn)
+        };
+        let running = self.0.lock();
+        let mut works = running.all.iter().filter(|work| is_it(&work.from));
+        let mut over = running.over.iter().rev().filter(|over| is_it(&over.from));
+        match works.next() {
+            Some(work) => work.answer.trim().is_empty(),
+            None => over.next().is_some_and(|over| over.said_nothing),
+        }
     }
 
     /// The agent of `chat` no longer goes on without a turn.
@@ -172,8 +247,11 @@ impl Works {
         let mut running = self.0.lock();
         let is_it = |work: &Work| work.chat == chat && work.heard.is_some();
         let at = running.all.iter().position(is_it)?;
-        let work = running.all.swap_remove(at);
-        (!work.is_silent()).then(|| work.end())
+        if running.all[at].is_silent() {
+            running.all.swap_remove(at);
+            return None;
+        }
+        Some(running.end(at))
     }
 
     /// Something happens in `chat`.

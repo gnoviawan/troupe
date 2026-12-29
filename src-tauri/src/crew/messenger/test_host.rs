@@ -132,12 +132,18 @@ impl Shown {
             let (_, rest) = body.split_once(from).unwrap();
             rest.split_once(to).unwrap().0.to_string()
         };
+        const REPLY: &str = "name=\"reply_parameters\"\r\n\r\n";
+        let answers = || {
+            let reply = body.contains(REPLY).then(|| between(REPLY, "\r\n"))?;
+            let reply: Value = serde_json::from_str(&reply).unwrap();
+            reply["message_id"].as_i64()
+        };
         Self {
             id: call.message.unwrap(),
             who: None,
             text: between("filename=\"", "\""),
             buttons: Vec::new(),
-            answers: None,
+            answers: answers(),
             silent: between("name=\"disable_notification\"\r\n\r\n", "\r\n") == "true",
             is_changed: false,
             file: Some(between("octet-stream\r\n\r\n", "\r\n--")),
