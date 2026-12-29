@@ -1,5 +1,5 @@
-# Ends on Home (its "Search chats" is on screen). A cold start puts the last chat back on
-# screen, so a chat on top is left with its Back.
+# Ends on Home (its "Search chats" is on screen). A cold start comes back on the chat that was
+# on screen when the app was closed, so a chat on top is left with its Back.
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:

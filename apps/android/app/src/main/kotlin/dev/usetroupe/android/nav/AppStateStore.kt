@@ -12,7 +12,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-/** Where the user was: restored after process death (host, project, open chat). Not secret. */
+/** Where the user was: restored after process death (host, project, and the chat that was open, null when Home was). Not secret. */
 data class LastPlace(val hostId: String? = null, val projectId: String? = null, val chatId: String? = null)
 
 /** What this phone saw of a computer last, for the room a page keeps before that computer speaks. */
