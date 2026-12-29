@@ -227,7 +227,7 @@ fn a_message_that_waited_a_day_is_given_up_and_the_person_is_told_once() {
     assert!(store.finish_with(&[Mark(1)], Some(&say), NOW).unwrap());
     assert!(!store.finish_with(&[Mark(1)], Some(&say), NOW).unwrap());
     assert!(store.given_up(NOW + DAY_MS + 1).unwrap().is_empty());
-    assert_eq!(store.next_out().unwrap().unwrap().parcel, say.parcel);
+    assert_eq!(store.next_out(NOW).unwrap().unwrap().parcel, say.parcel);
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn what_goes_out_goes_once_and_in_order() {
     store.try_later("ask:perm-1", NOW + 5000).unwrap();
     drop(store);
     let store = MessengerStore::open(dir.path()).unwrap();
-    let first = store.next_out().unwrap().unwrap();
+    let first = store.next_out(NOW).unwrap().unwrap();
     assert_eq!((&*first.id, first.tries), ("ask:perm-1", 1));
     assert_eq!(first.not_before, NOW + 5000);
     assert_eq!(first.parcel, out("send it?"));
@@ -306,9 +306,9 @@ fn what_goes_out_goes_once_and_in_order() {
         .unwrap());
     assert_eq!(store.about(&message).unwrap(), Some(about));
     assert_eq!(store.shown_for("perm-1").unwrap(), [message]);
-    assert_eq!(store.next_out().unwrap().unwrap().id, "turn:2");
+    assert_eq!(store.next_out(NOW).unwrap().unwrap().id, "turn:2");
     store.not_sent("turn:2").unwrap();
-    assert_eq!(store.next_out().unwrap(), None);
+    assert_eq!(store.next_out(NOW).unwrap(), None);
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn a_disconnect_leaves_nothing_behind() {
     store.disconnect().unwrap();
     assert_eq!(store.link().unwrap(), None);
     assert!(store.new_ones().unwrap().is_empty());
-    assert_eq!(store.next_out().unwrap(), None);
+    assert_eq!(store.next_out(NOW).unwrap(), None);
     // The last connection that closes writes everything into the one file.
     drop(store);
     for text in ["about the roaster", "roaster said yes", "Dina Kopi"] {
@@ -405,9 +405,9 @@ fn what_is_old_goes_and_what_waits_stays() {
     let codes = store.offer(&[stop], NOW).unwrap();
 
     store.tidy(NOW + WAITS_FOR_MS).unwrap();
-    assert!(store.next_out().unwrap().is_some());
+    assert!(store.next_out(NOW).unwrap().is_some());
     store.tidy(NOW + WAITS_FOR_MS + 1).unwrap();
-    assert!(store.next_out().unwrap().is_none());
+    assert!(store.next_out(NOW).unwrap().is_none());
     assert!(store.about(&message).unwrap().is_some());
 
     store.tidy(NOW + KNOWN_FOR_MS + 1).unwrap();

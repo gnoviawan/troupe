@@ -9,6 +9,11 @@
 //! comes leaves the person waiting at the market. A request in two messages is
 //! still answered once, since its buttons are the same.
 //!
+//! News get their words only here, when their time has come
+//! ([`news`](super::news)): until then they may be read or over. Whatever a
+//! phone of the person rang for already comes without a sound
+//! ([`rings`](super::rings)), and so does a routine soon after another one.
+//!
 //! Only a message that breaks the line every time, while the reader gets
 //! through, is given up ([`MOST_IN_DOUBT`]): it may have arrived each time, and
 //! it holds up all that is behind it.
@@ -20,11 +25,15 @@ use tokio::time::Instant;
 
 use super::files_out;
 use super::link::{plain, Messenger};
+use super::news::{self, Look};
 use super::reader::OFF_FROM_MS;
 use super::routing::To;
-use super::store::{self, About, LinkState, MessengerStore, Outbound, Parcel, WAITS_FOR_MS};
+use super::store::{
+    self, About, Happened, Happening, LinkState, MessengerStore, Outbound, Parcel, Say,
+    WAITS_FOR_MS,
+};
 use super::text::beginning;
-use super::{now, words, Address, Courier, Failed, FileOut, MessageRef, NotTaken, Out, Words};
+use super::{now, rings, words, Address, Courier, Failed, FileOut, MessageRef, NotTaken, Out, Words};
 use crate::crew::rooms::{self, RoomsEngine};
 use crate::crew::MemberId;
 
@@ -38,6 +47,10 @@ const LONGEST: Duration = Duration::from_secs(60 * 60);
 const HOLDS_FOR: Duration = Duration::from_secs(60);
 /// So often a message may have arrived without anybody knowing.
 const MOST_IN_DOUBT: u32 = 5;
+/// So long after a routine that rang the others come without a sound: twenty of
+/// them at eight in the morning ring once, and one that runs every five minutes
+/// rings every ten.
+const ROUTINES_RING_EVERY_MS: i64 = 10 * 60 * 1000;
 
 pub(super) struct Sender {
     messenger: Arc<Messenger>,
@@ -48,6 +61,8 @@ pub(super) struct Sender {
     in_doubt: Option<(String, u32)>,
     /// Since then the news that the computer was off is awaited.
     held_at: Option<Instant>,
+    /// When a routine rang last (epoch ms).
+    routine_rang_at: Option<i64>,
 }
 
 /// What became of one.
@@ -68,6 +83,7 @@ impl Sender {
             free_at: None,
             in_doubt: None,
             held_at: None,
+            routine_rang_at: None,
         }
     }
 
@@ -101,10 +117,12 @@ impl Sender {
         if self.is_held(store)? {
             return Ok(SHORT);
         }
-        let Some(next) = store.next_out()? else {
-            return Ok(LONG);
-        };
         let at = now();
+        let Some(mut next) = store.next_out(at)? else {
+            let left = store.next_at(at)?.map(|next| next - at);
+            let left = left.map(|left| Duration::from_millis(left.unsigned_abs()));
+            return Ok(left.map_or(LONG, |left| left.min(LONG)));
+        };
         if at - next.kept_at > WAITS_FOR_MS {
             log::info!("[crew-messenger] one that waited for a day is not sent");
             store.not_sent(&next.id)?;
@@ -128,12 +146,82 @@ impl Sender {
             // Nobody knows the crew yet.
             None => return Ok(SHORT),
         }
+        let mut others = Vec::new();
+        let mut is_routine = false;
+        if let Parcel::News(happened) = &next.parcel {
+            let Some(rooms) = &rooms else {
+                return Ok(SHORT);
+            };
+            is_routine = matches!(happened.what, Happening::Routine { .. });
+            let words = self.words_of(store, rooms, &next, happened, at).await?;
+            let Some((first, rest)) = words else {
+                return Ok(Duration::ZERO);
+            };
+            next.parcel = first;
+            others = rest;
+        }
+        let rings = self.lets_ring(store, &mut next, is_routine)?;
         let done = self.bring(store, &talk, &next, rooms.as_deref()).await?;
         match done {
-            Ok(done) => self.is_done(store, &next, done, rooms.as_deref())?,
+            Ok(done) => {
+                store.post_first(&others, now())?;
+                if is_routine && rings {
+                    self.routine_rang_at = Some(now());
+                }
+                self.is_done(store, &next, done, rooms.as_deref())?;
+            }
             Err(failed) => return self.failed(store, &next, failed),
         }
         Ok(Duration::ZERO)
+    }
+
+    /// What `happened` is told with, and what goes right behind it. `None` when
+    /// it does not go now, which is noted.
+    async fn words_of(
+        &self,
+        store: &MessengerStore,
+        rooms: &RoomsEngine,
+        next: &Outbound,
+        happened: &Happened,
+        at: i64,
+    ) -> store::Result<Option<(Parcel, Vec<Say>)>> {
+        match news::look(store, rooms, next, happened, at).await? {
+            Look::Goes(says) => {
+                let mut says = says.into_iter();
+                if let Some(first) = says.next() {
+                    return Ok(Some((first.parcel, says.collect())));
+                }
+                store.not_sent(&next.id)?;
+            }
+            Look::Waits(until) => store.wait_until(&next.id, until)?,
+            Look::Not(why) => {
+                log::info!("[crew-messenger] news are not told: {why:?}");
+                store.not_sent(&next.id)?;
+            }
+        }
+        Ok(None)
+    }
+
+    /// Takes the sound from `next` when the person was rung for already. Answers
+    /// whether it makes one.
+    fn lets_ring(
+        &self,
+        store: &MessengerStore,
+        next: &mut Outbound,
+        is_routine: bool,
+    ) -> store::Result<bool> {
+        let was_rung = match rings::cause(&next.id) {
+            Some(cause) => store.was_pushed(cause)?,
+            None => false,
+        };
+        let rang_at = self.routine_rang_at.filter(|_| is_routine);
+        let since = rang_at.map(|at| now() - at);
+        let is_one_of_many = since.is_some_and(|since| (0..ROUTINES_RING_EVERY_MS).contains(&since));
+        let Parcel::Message(out) = &mut next.parcel else {
+            return Ok(false);
+        };
+        out.silent |= was_rung || is_one_of_many;
+        Ok(!out.silent)
     }
 
     /// Whether the person has to hear first that this computer was off. That is
@@ -246,6 +334,8 @@ impl Sender {
     ) -> store::Result<Result<Done, Failed>> {
         Ok(match &next.parcel {
             Parcel::Message(out) => self.say(talk, out).await,
+            // It has its words by now.
+            Parcel::News(_) => Ok(Done::Dropped),
             Parcel::Change(message, out) => self.change(talk, message, out).await,
             Parcel::ChangeAbout(id, out) => {
                 for message in store.shown_for(id)? {

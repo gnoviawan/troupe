@@ -293,7 +293,7 @@ impl TestHost {
     /// Whether something came that nobody looked at, and all went out.
     fn has_news(&self) -> bool {
         let new = without_lines(&(self.calls)(), *self.seen.lock());
-        !new.is_empty() && self.store().next_out().unwrap().is_none()
+        !new.is_empty() && self.store().next_out(now()).unwrap().is_none()
     }
 
     /// Waits until the crew says something, and answers all of it.
@@ -400,7 +400,7 @@ impl Phone {
         is_so: impl Fn(&[String]) -> bool,
     ) -> Vec<String> {
         for _ in 0..1000 {
-            let is_all = host.store().next_out().unwrap().is_none();
+            let is_all = host.store().next_out(now()).unwrap().is_none();
             let talk = self.reads(host);
             if is_all && is_so(&talk) {
                 return talk;

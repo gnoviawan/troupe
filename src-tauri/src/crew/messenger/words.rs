@@ -104,14 +104,24 @@ pub(super) fn waits_for_answer(who: &str, is_above: bool) -> String {
 
 /// The AI of `who` reached its limit, until `at` (epoch ms).
 pub(super) fn can_go_on(who: &str, at: u64, now: i64) -> String {
+    match i64::try_from(at).ok().and_then(|at| time(at, now)) {
+        Some(at) => format!("{who} can go on at {at}."),
+        None => format!("{who} is at a limit now. This comes after it."),
+    }
+}
+
+/// The time `at`, with its day when that is not today. Both are in epoch ms.
+fn time(at: i64, now: i64) -> Option<String> {
     let local = |ms: i64| Local.timestamp_millis_opt(ms).single();
-    let at = i64::try_from(at).ok().and_then(local);
-    let Some(at) = at else {
-        return format!("{who} is at a limit now. This comes after it.");
-    };
+    let at = local(at)?;
     let is_today = local(now).is_some_and(|now| now.date_naive() == at.date_naive());
     let format = if is_today { "%H:%M" } else { "%H:%M on %-d %B" };
-    format!("{who} can go on at {}.", at.format(format))
+    Some(at.format(format).to_string())
+}
+
+/// Stands over news that could not come at once: they are from `at`.
+pub(super) fn from_then(at: i64, now: i64) -> String {
+    time(at, now).map_or_else(|| "From before.".to_string(), |at| format!("From {at}."))
 }
 
 pub(super) fn did_not_work(who: &str) -> String {
