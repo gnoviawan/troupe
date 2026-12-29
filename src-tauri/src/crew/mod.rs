@@ -58,6 +58,7 @@ mod let_go;
 mod load;
 pub mod model;
 pub mod memory;
+mod messenger;
 pub mod offers;
 mod open_agents;
 pub(crate) mod picks;
