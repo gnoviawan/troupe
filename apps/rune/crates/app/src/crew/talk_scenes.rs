@@ -44,6 +44,64 @@ pub fn doing_scene(s: &mut State) {
     s.session.chat.acp.sessions.insert("crew-mia".into(), serde_json::from_value(session).expect("scene session"));
 }
 
+/// Mia's chat after a question that nobody answered: it runs on `agent`, which failed with `error`.
+fn unanswered(s: &mut State, agent: &str, name: &str, error: &str) {
+    let now = crate::ids::now_ms() as i64;
+    let messages = [
+        ("u1", "user", "Good morning Mia. Anything urgent from the weekend?", now - 12 * MINUTE),
+        ("a1", "agent", "Two things: Kopi Senja wants 20 kg by Friday, and Bu Sinta asks where her parcel is.", now - 11 * MINUTE),
+        ("u2", "user", "Find Bu Sinta's order and write her a reply.", now - MINUTE),
+    ];
+    chat(s, &messages, &json!([]));
+    s.session.composer.agents = vec![crate::composer::AgentConfig { id: agent.into(), name: name.into(), raw: json!({"id": agent, "name": name}) }];
+    let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("the scene's teammate");
+    mia.rest.insert("brain".into(), json!({"agentId": agent}));
+    let session = json!({"id": "crew-mia", "agentId": "assistant", "status": "active", "title": null, "activeTurn": false, "openTurnId": null});
+    let mut session = serde_json::from_value::<model::acp::types::Session>(session).expect("scene session");
+    session.last_error = Some(Some(error.to_owned()));
+    s.session.chat.acp.sessions.insert("crew-mia".into(), session);
+    s.session.composer.namespaces.insert("crew-mia".into(), format!("config:{agent}"));
+    s.rail.live.activity.replace(json!({"sessions": {}})).expect("scene activity");
+}
+
+/// Mia thinks with Claude, whose plan is used up for two more hours. `other`: a second account has
+/// room.
+fn claude_used_up(s: &mut State, other: bool) {
+    unanswered(s, "acp-registry:claude-acp", "Claude Agent", "Internal error: You've hit your session limit");
+    let place = crate::composer::Launched { project_id: "__unassigned__".into(), cwd: "/crew/mia".into() };
+    s.session.composer.launched.insert("crew-mia".into(), place);
+    let group = s.account_group_mut(model::settings::accounts::Provider::Claude);
+    group.snapshot = Some(json!({
+        "accounts": [
+            {"id": "shop", "name": "Shop", "builtin": true, "signedIn": true},
+            {"id": "home", "name": "Home", "builtin": false, "signedIn": other},
+        ],
+        "defaultAccountId": "shop", "projectAccounts": {}, "chatAccounts": {}, "autoSwitch": false,
+    }));
+    let window = json!({"kind": "session", "group": "session", "scope": null, "percent": 12, "resetsAt": null, "severity": null});
+    let used = json!({"accountId": "home", "status": "ok", "subscriptionType": "max", "checkedAt": 0, "message": null, "windows": [window]});
+    group.usage.insert("home".into(), used);
+    let resets = (crate::ids::now_ms() / 1000.0).floor() + 7200.0;
+    let limit = json!({"status": "rejected", "kind": "five_hour", "resetsAt": resets});
+    let usage = json!({"used": 50_000, "size": 200_000, "baselineUsed": 0, "updatedAt": 1.0, "source": "acp", "rateLimit": limit});
+    s.session.chat.acp.session_usage.insert("crew-mia".into(), serde_json::from_value(usage).expect("scene usage"));
+}
+
+/// `--scene crew-member-limit`: Claude's plan is used up, and another account has room.
+pub fn limit_scene(s: &mut State) {
+    claude_used_up(s, true);
+}
+
+/// `--scene crew-member-limit-wait`: the same with one account, so Mia can only wait or change.
+pub fn limit_wait_scene(s: &mut State) {
+    claude_used_up(s, false);
+}
+
+/// `--scene crew-member-limit-told`: an AI whose accounts Troupe does not have says it in its error.
+pub fn limit_told_scene(s: &mut State) {
+    unanswered(s, "assistant", "Assistant", "Internal error: usage limit");
+}
+
 /// `--scene crew-member-days`: a talk over two days, with what came in since the person last looked.
 pub fn days_scene(s: &mut State) {
     let at = |ms: i64| today(ms);

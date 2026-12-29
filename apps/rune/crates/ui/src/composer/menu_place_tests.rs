@@ -91,6 +91,7 @@ fn dock(s: &S, at_limit: bool) -> El {
         body: Some("Resets in 28m.".into()),
         scheduled: None,
         next,
+        teammate: None,
         phone: s.place == Place::Phone,
     };
     limit_dock(t, &dock, &(Rc::new(|_: &mut S, _| {}) as OnLimit<S>))

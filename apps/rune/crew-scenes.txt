@@ -296,6 +296,9 @@ crew-member-arrived
 crew-member-days
 crew-member-detailed
 crew-member-doing
+crew-member-limit
+crew-member-limit-told
+crew-member-limit-wait
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
