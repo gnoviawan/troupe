@@ -129,6 +129,11 @@ fn a_row_says_what_to_check_and_the_edit_what_it_leaves() {
     assert_eq!(of("amount"), (Some("Check the amount"), false));
     assert_eq!(of("words"), (Some("Check the link"), false));
     assert_eq!(request(json!([])).check_short(), None);
+    // An account to pay is who gets it, but there is one thing in it to compare.
+    let short = |kind: &str, about: &str| request(one(kind, about, None, "New here.")).check_short();
+    assert_eq!(short("account", "to"), Some("Check the account number"));
+    assert_eq!(short("account", "words"), Some("Check the account number"));
+    assert_eq!(short("alike", "words"), Some("Check the address"));
 }
 
 #[test]

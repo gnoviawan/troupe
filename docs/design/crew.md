@@ -161,8 +161,30 @@ A request to approve is one card (`crew/approval_card.rs`, `crew/approval_conten
 - Three lines at most, then "2 more to check", which opens the rest in place and then is gone. The buttons may move with it, so the 0.4 s begin again. What the host only counted (`moreFindings`) is said in a quiet line.
 - The finding is the reason, so nothing says it twice: no "Always asks" mark, no switch and no sentence for `check_first`. "This can move money. Troupe can't undo it." stays, because it is something else.
 - While Edit is open the line stays. When it is about who gets it, the field has "This changes the words, not who gets it." under it.
-- A row on Today says "Check who gets it", "Check the amount" or "Check the link" behind its title, on a phone under it.
+- A row on Today says what to look at first behind its title, on a phone under it: "Check who gets it", "Check the amount", "Check the link", "Check the account number", or "Check the address" for one in the words that is almost a known one. A notification has the same words: "Mia wants to send something. Check who gets it." It names no address and no amount, and only Reject.
 - The chat's own prompt, for answers the card has no button for, has the lines over it.
+
+The host writes the sentences (`src-tauri/src/crew/check/says.rs`). Each says what the host saw, and no more:
+
+| Seen | Sentence |
+|---|---|
+| Almost a known address | "New here: orders@roaster-pay.example. It looks like roaster.example, which you know, but is not the same." |
+| The same, and the known one is from a group that keeps to itself | "New here: orders@roaster-pay.example. It looks like one you know, but is not the same." |
+| Almost a big mail service | "New here: agus@gmial.com. It is almost gmail.com, but not the same." |
+| Letters of another script | "New here: orders@xn--raster-wqf.example. It has letters that look like others." |
+| Not where the person said | "You wrote sari@tokosari.example. This goes to agus@kopilain.example." |
+| Words of a link | "The link says kopiarunika.example/pay but goes to pay.arunika-kopi.example." |
+| A bank account | "First time to account 8877 001 223." |
+| An amount | "Rp 2.040.000 is ten times the Rp 204.000 you wrote.", with "100 times", "1,000 times", "a tenth of", "a hundredth of" and "a thousandth of". "Rp 540.000 is not the Rp 450.000 you wrote. Two digits are swapped." |
+| Another amount to pay than the one the person wrote | "You wrote Rp 204.000. This pays Rp 350.000." |
+| An amount to pay that stands nowhere | "You didn't write Rp 612.500, and Troupe didn't see where Mia got it." |
+| A new address, a new link | "New here: jual@biji.example.", "New here: a link to pay.arunika-kopi.example." |
+| A short link | "bit.ly/3kopi is a short link. It hides where it goes." |
+
+- A new address and an account say where they stood: "It stood in a mail Mia read.", "on a page", "in something", or "Troupe didn't see where Mia got it." When the host has not heard the whole chat it says neither, because it can't tell. An amount that the teammate read reads "the Rp 204.000 Mia read".
+- Three new addresses or more are one line, for who gets it and for links apart: "12 addresses are new here, such as a@x.example and b@y.example. They stood in something Mia read." It says "phone numbers" or "links" when all are that, and leaves out where they stood when some stood nowhere. Two stand for themselves. Whatever is almost a known one has its own line and is never only counted.
+- What may be a secret is not repeated: "A number in it is new here.", "An address in it is new here."
+- One line is enough for a request that goes elsewhere than the person wrote, whoever else gets it.
 
 A request without a finding has the card it always had. **Nothing on screen may say that something was checked or is safe**, and no code may read "no finding" as a reason to allow. An older host sends none, and the client can't tell that from a request in which nothing looks wrong. No sentence, address or amount of a finding goes to a log.
 
