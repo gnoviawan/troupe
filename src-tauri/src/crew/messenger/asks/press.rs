@@ -69,6 +69,11 @@ impl Asks<'_> {
                     press_again(&messenger, &code);
                     words::ANSWER_IN_TROUPE
                 }
+                // It came to need its card since the press was judged.
+                Err(RespondError::Unseen(_)) => {
+                    press_again(&messenger, &code);
+                    words::OPEN_TROUPE
+                }
                 Err(
                     RespondError::NotFound
                     | RespondError::AlreadyResolved
