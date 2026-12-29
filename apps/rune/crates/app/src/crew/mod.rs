@@ -6,6 +6,7 @@ mod about;
 mod activity;
 mod activity_rows;
 mod activity_state;
+mod activity_told;
 pub(crate) mod address;
 mod address_scenes;
 pub use address_scenes::{

@@ -1,7 +1,7 @@
 //! Under the table on Crew's page in Code: the groups, the latest of what the crew did, and the ⋯
 //! of the page.
 
-use model::crew_activity::{self as activity, Filter, Row};
+use model::crew_activity::Filter;
 use model::crew_requests::ApprovalRequest;
 use model::crew_routines::RoutineRun;
 use model::workspace::CrewTab;
@@ -125,11 +125,9 @@ pub(super) fn latest(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     } else {
         approvals.requests.as_slice()
     };
-    let hand_offs = s.crew_hand_offs();
-    let owner = |r: &ApprovalRequest| s.crew_approval_member(r).map(|m| m.id.as_str());
     let now = crate::ids::now_ms() as i64;
-    let rows: Vec<Row> = activity::feed(asked, runs, &hand_offs, now, None, owner);
-    let mut rows = s.activity_with_jobs(rows, now, None);
+    let (hand_offs, told) = (s.crew_hand_offs(), s.crew_told());
+    let mut rows = s.activity_feed(asked, runs, &hand_offs, &told, now, None);
     rows.retain(|row| !Filter::NeedsYou.takes(row));
     if rows.is_empty() {
         return None;

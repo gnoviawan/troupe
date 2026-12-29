@@ -1,9 +1,11 @@
 //! The Activity feed: what the crew asked, sent, finished and failed at over the last days, read
-//! from the approval ledger, the routine runs, the hand-offs and the jobs.
+//! from the approval ledger, the routine runs, the hand-offs and the jobs. What a teammate remembered
+//! or learned, another AI and a limit are in [`crate::crew_activity_told`].
 
 pub use troupe_crew_words::names::act;
 use troupe_protocol::ws::{CrewWork, CrewWorkWhy};
 
+use crate::crew_activity_told::{Learned, Limited, Moved, Noted};
 use crate::crew_handoffs::{Capped, HandOffs, Handed, failed_words};
 use crate::crew_requests::{ApprovalRequest, RequestState};
 use crate::crew_rooms::Turn;
@@ -49,7 +51,7 @@ impl Filter {
             Filter::Sent => matches!(row.what, What::Auto(_)),
             Filter::Failed => match row.what {
                 What::Job(work, Stand::NeedsYou) => work.why == Some(CrewWorkWhy::Failed),
-                What::Failed(_) | What::NotDone(_) => true,
+                What::Failed(_) | What::NotDone(_) | What::Limited(_) => true,
                 _ => false,
             },
         }
@@ -79,6 +81,14 @@ pub enum What<'a> {
     NotDone(&'a Turn),
     /// What a teammate goes on with, round after round, until it is done.
     Job(&'a CrewWork, Stand),
+    /// What one answer changed in the notes of a teammate.
+    Noted(&'a Noted<'a>),
+    /// What they learned to do in one answer, or got from somebody.
+    Learned(&'a Learned<'a>),
+    /// They went on with another AI.
+    Moved(&'a Moved),
+    /// The limit of their AI stopped them.
+    Limited(&'a Limited),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,6 +107,10 @@ impl<'a> Row<'a> {
             What::Capped(capped) => &capped.turn.id,
             What::NotDone(turn) => &turn.id,
             What::Job(work, _) => &work.id,
+            What::Noted(noted) => &noted.first().id,
+            What::Learned(learned) => &learned.first().id,
+            What::Moved(moved) => &moved.chat,
+            What::Limited(limited) => &limited.chat,
         }
     }
 }
@@ -260,7 +274,8 @@ enum Same<'a> {
     Auto(Option<&'a str>, &'a str, Option<&'a str>),
 }
 
-/// None for what a person did or has to do, for a hand-off and for a job: each of those is its own line.
+/// None for what a person did or has to do, for a hand-off, for a job, and for what one answer left
+/// behind: each of those is its own line.
 fn same<'a>(what: &What<'a>) -> Option<Same<'a>> {
     match *what {
         What::Done(run) => Some(Same::Done(&run.member_id, &run.routine_id)),
@@ -269,6 +284,7 @@ fn same<'a>(what: &What<'a>) -> Option<Same<'a>> {
         What::Auto(r) => Some(Same::Auto(r.member_id.as_deref(), &r.title, r.rule_id.as_deref())),
         What::Waiting(_) | What::Answered(_) | What::Expired(_) | What::Stopped(_) => None,
         What::Handed(_) | What::Capped(_) | What::NotDone(_) | What::Job(..) => None,
+        What::Noted(_) | What::Learned(_) | What::Moved(_) | What::Limited(_) => None,
     }
 }
 
@@ -338,6 +354,10 @@ impl What<'_> {
             What::Capped(capped) => capped.title(),
             What::NotDone(turn) => failed_words(turn),
             What::Job(work, stand) => works::title(work, *stand, name),
+            What::Noted(noted) => noted.title(name),
+            What::Learned(learned) => learned.title(name),
+            What::Moved(moved) => moved.title(name),
+            What::Limited(limited) => limited.title(name),
         }
     }
 }
