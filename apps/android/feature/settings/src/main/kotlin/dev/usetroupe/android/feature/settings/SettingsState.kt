@@ -71,11 +71,16 @@ enum class SettingsLink(
 /**
  * What stands at the end of a [SettingsLink]'s row.
  *
- * @param value null while it is not known: an empty place, never a guess
+ * @param value null while it is not known, an empty place and never a guess, or when there is nothing to say
  * @param needsYou the value asks for something, in amber
+ * @param known whether the computer has said it; without a [value] that is [Nothing]
  */
 @Immutable
-data class SettingsRow(val value: String? = null, val needsYou: Boolean = false)
+data class SettingsRow(val value: String? = null, val needsYou: Boolean = false, val known: Boolean = value != null) {
+    companion object {
+        val Nothing = SettingsRow(known = true)
+    }
+}
 
 /**
  * Report a bug (`components/bug-report/ReportBugDialog.tsx`): the title and description, then the
@@ -209,7 +214,7 @@ object SettingsCopy {
 
     const val CARDS = "Cards in replies"
     const val CARDS_DETAIL = "Charts and forms instead of plain text"
-    const val CARDS_NOT_SAVED = "The computer did not save this. Try again."
+    const val CARDS_NOT_SAVED = "Not saved on the computer. Try again."
 
     const val THIS_PHONE = "This phone"
     const val APPEARANCE = "Appearance"

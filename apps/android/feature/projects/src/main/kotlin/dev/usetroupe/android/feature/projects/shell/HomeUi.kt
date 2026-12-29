@@ -84,6 +84,8 @@ data class AskCardUi(
     val said: Said? = null,
     /** Why the answer did not count. */
     val problem: String? = null,
+    /** What it asks is on its way: the card has the size it will have. */
+    val coming: Boolean = false,
 )
 
 sealed interface CardButton {
@@ -138,6 +140,8 @@ data class HomeInput(
     val canAnswer: Boolean = true,
     /** By chat id; empty on an older computer. */
     val details: Map<String, ChatDetail> = emptyMap(),
+    /** [details] were asked for and are not here yet. */
+    val detailsComing: Boolean = false,
     /** By chat id. */
     val answers: Map<String, HomeAnswer> = emptyMap(),
 )

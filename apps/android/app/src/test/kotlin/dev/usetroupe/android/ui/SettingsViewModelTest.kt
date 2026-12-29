@@ -199,6 +199,10 @@ class SettingsViewModelTest {
         runCurrent()
         assertNull("the computer lets no phone change it", watch()?.ask)
 
+        sessions.setLink(LinkState.Reconnecting(attempt = 1, write = false))
+        runCurrent()
+        assertEquals("a drop leaves the card where it is", true, watch() != null)
+
         sessions.setLink(LinkState.Connected(write = true))
         runCurrent()
         assertNull(watch())

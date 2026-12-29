@@ -260,7 +260,7 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("Cards in replies").performScrollTo().assertIsOn().performClick()
         assertEquals(listOf<SettingsEvent>(SettingsEvent.SetCards(false)), events)
         state = ready.copy(cardsNotSaved = true)
-        composeRule.onNodeWithText("The computer did not save this. Try again.").performScrollTo()
+        composeRule.onNodeWithText("Not saved on the computer. Try again.").performScrollTo()
         shot("s-root_cards_not_saved_dark")
     }
 

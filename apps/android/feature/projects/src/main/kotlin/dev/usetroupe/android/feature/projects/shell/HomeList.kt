@@ -208,7 +208,7 @@ private fun FirstDay(day: HomeBody.FirstDay, onEvent: (ShellEvent) -> Unit) {
     }
 }
 
-/** Seven rows where the chats will be. */
+/** A label and seven rows where the chats will be. */
 @Composable
 private fun Skeleton() {
     val fill = TroupeTheme.colors.muted
@@ -216,6 +216,7 @@ private fun Skeleton() {
     fun Bar(width: Int, modifier: Modifier = Modifier) =
         Box(modifier.fillMaxWidth(width / 100f).height(12.dp).background(fill, RoundedCornerShape(6.dp)))
     Column(Modifier.clearAndSetSemantics { contentDescription = "Loading" }) {
+        Box(Modifier.height(40.dp).padding(start = TroupeLayout.TextEdge, bottom = 8.dp), contentAlignment = Alignment.BottomStart) { Bar(20) }
         listOf(62, 48, 71, 55, 66, 44, 58).forEach { width ->
             Column(
                 Modifier

@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = shellVm,
-                    home = viewModel { HomeViewModel(c.sessions, shellVm.state, shellVm.projectChanges, shellVm.failures) },
+                    home = viewModel { HomeViewModel(c.sessions, shellVm.state, shellVm.projectChanges, shellVm.failures, shellVm.seen) },
                     chat = viewModel {
                         ChatViewModel(
                             c.sessions,

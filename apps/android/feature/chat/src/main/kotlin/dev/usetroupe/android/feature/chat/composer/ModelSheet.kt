@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
-import androidx.compose.ui.unit.min
 import dev.usetroupe.android.core.design.LocalRowEnd
 import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.RowNote
@@ -62,6 +61,7 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.FramedSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
+import dev.usetroupe.android.core.design.sheet.sheetFrameHeight
 import dev.usetroupe.android.core.design.softEdges
 import kotlinx.coroutines.delay
 
@@ -78,7 +78,6 @@ private const val RECENT_FROM = 2
 private const val SEEN_MS = 260L
 
 private val GrabHandleHeight = 22.dp
-private val MostHeight = 600.dp
 
 /** What is free at the bottom under the last line, also on a phone that says nothing of its own bar. */
 private val LeastBottom = 28.dp
@@ -161,7 +160,7 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
         visible = open,
         onDismissRequest = { onEvent(ModelPickerEvent.Close) },
         height = { room, screen ->
-            val still = max(min(screen * 0.72f, MostHeight), needed).coerceAtMost(screen * 0.9f).coerceAtMost(room - top)
+            val still = max(sheetFrameHeight(room, screen), needed).coerceAtMost(screen * 0.9f).coerceAtMost(room - top)
             still + (room - top - still) * searching
         },
         modifier = Modifier.semantics { paneTitle = "Model" },

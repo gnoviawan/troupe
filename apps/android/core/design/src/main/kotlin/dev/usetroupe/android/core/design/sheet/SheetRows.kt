@@ -49,6 +49,7 @@ import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
+import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.annotated
@@ -283,6 +284,7 @@ fun SheetSearchField(
     placeholder: String,
     label: String,
     modifier: Modifier = Modifier,
+    busy: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.field.copy(color = colors.foreground)
@@ -296,7 +298,11 @@ fun SheetSearchField(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(TroupeIcons.Search, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+        if (busy) {
+            TroupeSpinner(Modifier.semantics { contentDescription = "Searching" }, size = 16.dp)
+        } else {
+            Icon(TroupeIcons.Search, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+        }
         WordsField(
             value = value,
             onValueChange = onValueChange,

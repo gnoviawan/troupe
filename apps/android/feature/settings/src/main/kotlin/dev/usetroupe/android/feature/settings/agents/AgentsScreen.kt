@@ -172,7 +172,8 @@ private fun LazyListScope.agents(
     items(agents, key = { it.id }) { agent ->
         SheetRow(
             agent.name,
-            subtitle = agent.says?.let { stateLine(it, agent.warns) },
+            // An installed agent always says something, a moment after its name is here.
+            subtitle = agent.says?.let { stateLine(it, agent.warns) } ?: " ".takeIf { agent.place != AgentPlace.NotInstalled },
             leading = { RowTile { AgentMark(agent.logo, 18.dp) } },
             chevron = agent.task == null,
             end = agent.task?.let { task -> { TaskButton(agent.id, task, canChange, onEvent) } },

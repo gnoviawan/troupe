@@ -25,17 +25,20 @@ private data class Place(val left: Float, val top: Float, val width: Float?, val
  * What moved or changed its size while [change] ran, one line each: `Quick chats: 53 down`, in dp. Every
  * text, label and test tag on the screen counts. A text that became another one is another thing, so words
  * that grew are no fault, and whatever they pushed is. The width of a text is the room it got, which nobody
- * sees. What came or went is in neither picture.
+ * sees. What came or went is not compared, and it fails when that leaves nothing.
  *
  * @param except things that are meant to move: a list that is scrolled, the button under a finger
+ * @param stays a name that is there before and after, so a sheet that did not open is no sheet that stood still
  */
-fun ComposeTestRule.shiftsWhen(except: (String) -> Boolean = { false }, change: () -> Unit): List<String> {
+fun ComposeTestRule.shiftsWhen(except: (String) -> Boolean = { false }, stays: String? = null, change: () -> Unit): List<String> {
     waitForIdle()
     val before = places()
     change()
     waitForIdle()
     val after = places()
-    return before.keys.filter { it in after && !except(it) }.mapNotNull { name -> shift(before.getValue(name), after.getValue(name))?.let { "$name: $it" } }
+    val both = before.keys.filter { it in after && !except(it) }
+    if (both.isEmpty() || (stays != null && stays !in both)) throw AssertionError("Not on both pictures: ${stays ?: "anything"}. Before: ${before.keys}. After: ${after.keys}")
+    return both.mapNotNull { name -> shift(before.getValue(name), after.getValue(name))?.let { "$name: $it" } }
 }
 
 /** [shiftsWhen] a screen that [draw]s goes from one state to the next. [open] is what the user does before. */
@@ -44,6 +47,7 @@ fun <T> ComposeContentTestRule.shiftsBetween(
     to: T,
     textScale: Float = 1f,
     except: (String) -> Boolean = { false },
+    stays: String? = null,
     open: () -> Unit = {},
     draw: @Composable (T) -> Unit,
 ): List<String> {
@@ -55,7 +59,7 @@ fun <T> ComposeContentTestRule.shiftsBetween(
     }
     waitForIdle()
     open()
-    return shiftsWhen(except) { shown = to }
+    return shiftsWhen(except, stays) { shown = to }
 }
 
 /** Where every named thing is, in dp from the corner of the screen, also the part a list has scrolled away. */
