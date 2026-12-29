@@ -184,3 +184,27 @@ fn a_relative_link_resolves_in_the_subagent_checkout_else_the_chats_folders() {
     assert_eq!(first(s.link_roots(Some("chat-w"), None)).as_deref(), Some(format!("{ONE}/src/router.rs").as_str()), "no workspace: the chat's folder");
 }
 
+/// A link to `raw` in a reply that the host calls a file, and what the editor then waits to show.
+fn waiting_line(s: &mut State, raw: &str) -> Option<usize> {
+    let request = pending(s, "chat-a", raw);
+    s.file_link_answered(request, Ok(json!({ "type": "file" })));
+    let path = format!("/w/alpha/{}", model::file_links::extract_candidate(raw));
+    s.session.editors.lines.get(&path).copied()
+}
+
+#[test]
+fn a_link_that_cites_a_line_opens_there() {
+    let mut s = state();
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.workspace.ready = true;
+    assert_eq!(waiting_line(&mut s, "src/a.rs:4"), Some(4));
+    assert_eq!(waiting_line(&mut s, "src/b.rs#L12-L20"), Some(12));
+    assert_eq!(waiting_line(&mut s, "src/c.rs"), None, "it opens where it was left");
+    assert_eq!(waiting_line(&mut s, "logo.png:4"), None, "a picture has no lines");
+    for (raw, path) in [("README.md:9", "/w/alpha/README.md"), ("logo.svg:9", "/w/alpha/logo.svg")] {
+        assert_eq!(waiting_line(&mut s, raw), Some(9));
+        assert!(!s.session.editors.previewing(path), "the source has the line");
+        let file = s.session.workspace.files.get(path).expect("a file");
+        assert_eq!(file.view_mode, model::persistence::ViewMode::Code, "after a restart too");
+    }
+}

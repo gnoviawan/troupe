@@ -6,7 +6,8 @@
 //!
 //! - the user writes: [`Known::begins`], [`Known::adds`] and [`Known::edits`]
 //!   for the running answer of a chat, [`Known::wrote`] for a role, a routine or
-//!   a line of a skill, [`Known::wrote_before`] for a saved talk;
+//!   a line of a skill, [`Known::wrote_before`] for a saved talk, but none of
+//!   what they typed on their phone ([`on_phone`]);
 //! - a request is let through: [`Known::went`];
 //! - a tool answers: [`Known::hears`], see [`super::heard`].
 //!
@@ -47,6 +48,7 @@ mod chats;
 mod hearing;
 mod like;
 mod list;
+pub(super) mod on_phone;
 mod record;
 mod table;
 mod talk;
@@ -137,6 +139,8 @@ struct Chat {
     /// All that its tools gave was heard and is still here.
     is_whole: bool,
     stood: Table<Stood>,
+    /// What the user typed on their phone.
+    on_phone: Table<()>,
     talk: ChatTalk,
     /// What the member was asked to look at again: `Again::ids`. Until an answer
     /// begins that is about something else.
@@ -421,7 +425,9 @@ impl Known {
                 is_quiet: held.is_quiet(stood.source),
             };
         }
-        if held.knows_all() && chat.is_some_and(|chat| chat.is_whole) {
+        if chat.is_some_and(|chat| chat.on_phone.get(&keys).is_some()) {
+            Heard::OnPhone
+        } else if held.knows_all() && chat.is_some_and(|chat| chat.is_whole) {
             Heard::Nowhere
         } else {
             Heard::CannotTell

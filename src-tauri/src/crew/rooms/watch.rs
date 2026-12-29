@@ -34,7 +34,9 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 /// The state and every delta of the `groups` scope. A group nobody wrote in
 /// has `lastAt` 0 and no `last`. `unread`, `readRev` and `saidRev` are how far
 /// it was read, and are left out when that is not known. `handoffsRev` changes
-/// when a hand-off is stored or ends.
+/// when a hand-off is stored or ends. `unseen` are the talks with words from the
+/// messenger that nobody looked at in Troupe; a client names one of them in
+/// `crew_talk_seen` once a person did.
 #[must_use]
 pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     let groups: Vec<Value> = crew
@@ -77,7 +79,12 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
         log::warn!("[crew-rooms] the hand-offs could not be read: {error}");
         0
     });
-    json!({ "groups": groups, "handoffsRev": hand_offs })
+    let mut value = json!({ "groups": groups, "handoffsRev": hand_offs });
+    match store.unseen() {
+        Ok(unseen) => value["unseen"] = json!(unseen),
+        Err(error) => log::warn!("[crew-rooms] unseen words could not be read: {error}"),
+    }
+    value
 }
 
 /// The newest entries of a `group:<id>` scope, and that this host takes a

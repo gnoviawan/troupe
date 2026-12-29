@@ -101,6 +101,7 @@ fn every_reason_to_ask_is_said_in_words() {
     for (why, words) in [
         ("yourLine", "It changes or takes out a line of yours."),
         ("afterUndo", "You took back or turned down something like it before."),
+        ("fromPhone", "You wrote it in Telegram, so it waits for your yes here."),
         ("secondToday", "It is the second new skill from one chat in a day."),
         ("ownIdea", "It is Bima's own idea."),
     ] {

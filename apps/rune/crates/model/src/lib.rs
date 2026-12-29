@@ -121,7 +121,7 @@ pub mod working_copies;
 pub mod worktrees;
 
 use serde::{Deserialize, Serialize};
-pub use troupe_crew_words::{finding_words as crew_finding_words, request_words as crew_request_words};
+pub use troupe_crew_words::{finding_words as crew_finding_words, request_words as crew_request_words, talks as crew_talks};
 
 /// Where new ids come from. The app passes a random source; a replay passes
 /// the ids the TypeScript store drew.

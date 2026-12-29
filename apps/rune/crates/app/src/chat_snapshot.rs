@@ -193,6 +193,7 @@ impl State {
             }
             self.chat_event(event.clone());
         }
+        self.session.chat.acp.drop_hidden_turns(session_id, |id| id.starts_with(SPLICE));
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
         self.session.chat.deferred.truncate(deferred);

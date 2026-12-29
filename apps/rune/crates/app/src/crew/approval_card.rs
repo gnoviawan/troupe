@@ -96,6 +96,7 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         // The call shows who gets it, which the ledger does not have.
         s.crew_call(id).is_some(),
         s.crew_ui.approvals.changed(id).is_some(),
+        r.unseen.as_ref().is_some_and(|talk| s.talk_on_screen(talk)),
     ];
     let files = (picture::stands_for(s, r), r.changed_after_yes.is_some());
     format!("{id} {parts:?} {} {} {files:?}", r.findings.len(), s.crew_queue(r, false).count())
@@ -252,10 +253,15 @@ pub(crate) fn after_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool)
 }
 
 /// What to know before the answer, the most pressing first: what looks wrong, what is new about the
-/// files, that nobody looks into a command, and what can follow from a yes.
+/// files, that nobody looks into a command, that it waits for the person to read Telegram's words,
+/// and what can follow from a yes.
 fn before_buttons(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, aim: &Aim) -> impl Iterator<Item = El> + use<> {
     let files = picture::lines(s, t, r, phone, &aim.list);
-    let follows = [finding::command_note(t, r, words, phone), consequence(s, t, r, phone)];
+    let follows = [
+        finding::command_note(t, r, words, phone),
+        finding::unseen_note(s, t, r, phone),
+        consequence(s, t, r, phone),
+    ];
     finding::view(s, t, r, phone, aim).into_iter().chain(files).chain(follows.into_iter().flatten())
 }
 

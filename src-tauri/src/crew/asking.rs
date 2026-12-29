@@ -55,7 +55,7 @@ pub use super::cannot_ask::{CannotAsk, CannotAskWhy};
 use super::chat_modes::{decide, ChatModes, Modes, Needs};
 use super::model::{CrewGroup, CrewMember, CrewState, MemberBrain};
 use super::place::Place;
-use super::rooms::{open_work_asks_for, turn_asks_for, AsksFor};
+use super::rooms::{may_be_unseen, open_work_asks_for, turn_asks_for, AsksFor};
 use super::session_asking::option_after_switch;
 use super::store::CrewStore;
 use crate::acp::approval_reach::{
@@ -755,9 +755,10 @@ fn own_reach(member: &CrewMember) -> Option<u8> {
 /// What a chat of `member` for `place` is opened to ask about. A group that has
 /// its members ask is known by then, so its chat asks from its first turn on
 /// and is not reopened for it. So does a chat for the member's own ideas, and
-/// one for teammates while anyone on the crew asks first: an agent cannot
-/// always open a chat again that has nothing in it, so its first turn could
-/// not get the rules it needs.
+/// one for teammates while anyone on the crew asks first, and any while the user
+/// has not seen all they wrote on their phone: an agent cannot always open a
+/// chat again that has nothing in it, so its first turn could not get the rules
+/// it needs.
 pub(super) fn opening_ask_rules(crew: &CrewState, member: &CrewMember, place: &Place) -> AskRules {
     let asks = match place {
         Place::Personal => false,
@@ -767,7 +768,7 @@ pub(super) fn opening_ask_rules(crew: &CrewState, member: &CrewMember, place: &P
         Place::Teammates => anyone_asks(crew),
         Place::Initiative => true,
     };
-    if asks {
+    if asks || may_be_unseen() {
         return AskRules::for_reach(ASKS);
     }
     own_ask_rules(member)

@@ -106,7 +106,7 @@ fn a_member_saves_what_the_user_said_and_reads_it_again() {
     let _next = crew.answers("mcp-skills-chat", Some("turn-2"), None, Some("Thanks"));
     assert_eq!(
         ask("crew_skill_save", another).unwrap(),
-        "waits for the user's yes; go on without it"
+        "waits for the user's yes at a screen of Troupe; go on without it"
     );
     let unknown = ask("crew_skill_read", json!({ "skill": "Shop reviews" }));
     assert_eq!(unknown.unwrap_err(), "no_such_skill");

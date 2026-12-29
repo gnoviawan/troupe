@@ -21,6 +21,65 @@ fn a_line_suffix_or_fragment_is_not_part_of_the_path() {
 }
 
 #[test]
+fn a_link_asks_for_the_line_it_cites() {
+    let cited = [("a.rs:12:3", 12), ("`a.rs:12`", 12), ("a.rs#L4C2-L9", 4), ("a.rs#l7", 7), ("a:1:2:3", 2), ("a.rs:5#L3", 3)];
+    for (raw, line) in cited {
+        assert_eq!(super::line(raw), Some(line), "{raw}");
+    }
+    for raw in ["a.rs", "a.rs:0", "a.rs#intro", "a.rs#L", "L12", "a.rs:12a", ""] {
+        assert_eq!(super::line(raw), None, "{raw}");
+    }
+}
+
+/// The rows of `localLinkPath` in `chat-markdown-file-links.test.ts`, and more.
+#[test]
+fn a_markdown_link_names_a_local_file_or_stays_a_link() {
+    let files = [
+        ("src/e.md#L12", "src/e.md:12"),
+        ("src/e.md#L12C3-L20", "src/e.md:12"),
+        ("src/e.md:4#L12", "src/e.md:4"),
+        ("src/e.md#usage", "src/e.md"),
+        ("src/a%20b.ts?raw", "src/a b.ts"),
+        ("App.tsx:12", "App.tsx:12"),
+        ("App.tsx:12:3", "App.tsx:12:3"),
+        ("src/Makefile:12", "src/Makefile:12"),
+        ("C:/w/a.ts", "C:/w/a.ts"),
+        ("C:%5Cw%5Ca.ts", "C:\\w\\a.ts"),
+        ("file:///tmp/x.txt#L3", "/tmp/x.txt:3"),
+        ("FILE://LocalHost/tmp/x.txt", "/tmp/x.txt"),
+        ("file:/tmp/x.txt", "/tmp/x.txt"),
+        ("file:///C:/w/a.ts", "C:/w/a.ts"),
+    ];
+    for (url, path) in files {
+        assert_eq!(local_link_path(url).as_deref(), Some(path), "{url}");
+    }
+    let links = [
+        "https://a.dev/x.ts:12",
+        "mailto:a@b.c",
+        "tel:123",
+        "sms:555:1",
+        "#L12",
+        "",
+        "//host/a.ts",
+        "/%2Fhost/a.ts",
+        "%5C%5Cserver%5Cshare",
+        "file://server/share/x.txt",
+        "file:////server/share/x.txt",
+        "file:///",
+        "file://",
+        "file:x.txt",
+        "src/%zz.ts",
+        "src/%2",
+        "src/%ff.ts",
+        "src/a%0Ab.ts",
+        "?q=1",
+    ];
+    for url in links {
+        assert_eq!(local_link_path(url), None, "{url}");
+    }
+}
+
+#[test]
 fn a_dotdot_escape_is_refused() {
     assert_eq!(candidates("../../../.ssh/config", Some("/home/u/p/.wt/one"), Some("/home/u/p")), Err(Failure::NotFound));
     assert_eq!(candidates("src/../../x", Some("/w/p"), None), Err(Failure::NotFound));

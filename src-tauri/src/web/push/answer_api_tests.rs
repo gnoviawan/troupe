@@ -184,6 +184,7 @@ async fn a_push_answer_records_the_device_on_the_crew_approval_ledger() {
         rule_id: None,
         beyond_offer: false,
         found: Default::default(),
+        unseen: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,

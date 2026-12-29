@@ -282,9 +282,11 @@ impl Asks<'_> {
         };
         let last = self.ends(&told, &answer.says);
         let (relay, now) = (Arc::clone(self.rooms.screens()), self.now);
+        let crew = Arc::clone(self.rooms.crew_store());
         self.messenger.host.runtime.spawn(async move {
             let values = [answer.value];
             let id = under_way.id.as_str();
+            crew.answers_on_phone(id);
             let given = questions.try_respond(ClientId::new(), id, Some(&values));
             let is_given = matches!(given.await, Ok(QuestionRespondOutcome::Resolved));
             if is_given {
@@ -292,6 +294,8 @@ impl Asks<'_> {
                     log::error!("[crew-messenger] an answer could not be noted: {error:?}");
                 }
                 relay.refresh_pending_chat_activity();
+            } else {
+                crew.not_on_phone(id);
             }
             drop(under_way);
             if let Some(notice) = answer.notice {
