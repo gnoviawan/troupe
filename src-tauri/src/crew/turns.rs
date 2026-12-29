@@ -74,11 +74,8 @@ impl EndedChat {
 
 impl std::fmt::Display for EndedChat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "this chat of crew member {} has ended and takes no new messages",
-            self.member
-        )
+        // Every client shows this to the person who wrote.
+        f.write_str("This chat is over and can only be read. Nothing was sent.")
     }
 }
 
