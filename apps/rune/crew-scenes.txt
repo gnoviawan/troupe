@@ -53,7 +53,7 @@ crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-from
-crew-about-memory-kept
+crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
