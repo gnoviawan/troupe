@@ -3136,34 +3136,6 @@ harmless in work the member began by itself, goes on waiting. Each becomes `auto
 with the rule's id in `ruleId`, and clients get `acp:permission_resolved` for it. The reply
 does not wait for that.
 
-#### The addresses Troupe knows
-
-A new address is one of the things that get a request `findings`. An address is known after the
-user wrote it, or after they allowed something to it. `crew_addresses` lists those of which the host has the
-text. It does not have it of a phone number or an account the user only typed, which can be a code,
-nor of anything that looks like a secret, so these are neither listed nor counted.
-
-`KnownAddress` has `address`, `how: "wrote" | "went"` (the user wrote it, or something was sent to
-it), `lastAt` (epoch ms), `onlyIn` with the ids of the groups it is from when it is from nowhere
-else and each of them keeps to itself, and `stays: true` on a site at which a mail address is known
-as well. `onlyIn` and `stays` are left out when they say nothing. `query` finds a part of an address
-in any case, and the digits of a phone number however it is written. `total` counts all listed addresses, whatever
-the query. `next` is there when more follow; it goes back as `after` with the same query, and means
-nothing else. An address that is used between two pages moves to the top, so a page never has one
-twice, but a client can have it from an earlier page.
-
-`crew_address_forget` takes one `address`, as the list has it, out of all the host knows, and saves
-that before it answers. One that is not known is no error. A site stays known
-while a mail address there is, so its row says `stays` before and the mail address has to go too.
-What is taken out while the host still reads the old chats for the first time is not learned from them again; for that
-the file `crew-addresses.json` keeps hashes until that reading is done. `undone: true`
-puts the address back with its `how` and its time. The host keeps what was taken out in memory only, for
-10 minutes and at most 20 of them, and drops it when a group is made or deleted; after that the answer is
-`not_found`. Sent twice, either way does nothing more.
-
-Neither request, nor an address, nor a query is in a log or in an error text. The command ledger is
-in memory; it has a digest of `address` and `undone`, and the answer `{total}`.
-
 Editing requires nonblank text of at most 8192 UTF-8 bytes and a pending id.
 It answers `reject_once` (or cancel), records `edited:true`, then queues a user
 follow-up through shared prompt admission on the same chat with the exact prefix
@@ -3310,3 +3282,35 @@ categories and their settings labels. Ordinary answers continue through
 ---
 
 _Generated using BMAD Method `document-project` workflow_
+
+#### The addresses Troupe knows
+
+A new address is one of the things that get a request `findings`. An address is known
+after the user wrote it, or after they allowed something to it. `crew_addresses` lists
+those of which the host has the text. It does not have it of a phone number or an
+account the user only typed, which can be a code, nor of anything that looks like a
+secret, so these are neither listed nor counted.
+
+`KnownAddress` has `address`, `how: "wrote" | "went"` (the user wrote it, or something
+was sent to it), `lastAt` (epoch ms), `onlyIn` with the ids of the groups it is from
+when it is from nowhere else and each of them keeps to itself, and `stays: true` on a
+site at which a mail address is known as well. `onlyIn` and `stays` are left out when
+they say nothing. `query` finds a part of an address in any case, and the digits of a
+phone number however it is written. `total` counts all listed addresses, whatever the
+query. `next` is there when more follow; it goes back as `after` with the same query,
+and means nothing else. An address that is used between two pages moves to the top, so a
+page never has one twice, but a client can have it from an earlier page.
+
+`crew_address_forget` takes one `address`, as the list has it, out of all the host
+knows, and saves that before it answers. One that is not known is no error. A site stays
+known while a mail address there is, so its row says `stays` before and the mail address
+has to go too. What is taken out while the host still reads the old chats for the first
+time is not learned from them again; for that the file `crew-addresses.json` keeps
+hashes until that reading is done. `undone: true` puts the address back with its `how`
+and its time. The host keeps what was taken out in memory only, for 10 minutes and at
+most 20 of them, and drops it when a group is made or deleted; after that the answer is
+`not_found`. Sent twice, either way does nothing more.
+
+Neither request, nor an address, nor a query is in a log or in an error text. The
+command ledger is in memory; it has a digest of `address` and `undone`, and the answer
+`{total}`.
