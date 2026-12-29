@@ -365,7 +365,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
     }
     content = content.children(media(ctx, id, &m.blocks, Stands::Own));
     if !words.is_empty() {
-        content = content.child(bubble);
+        content = content.child(via.and_then(|_| super::via::quote(ctx, id, words)).unwrap_or(bubble));
     }
     let bar = actions(ctx, id, copy, edit, last, sheet.clone());
     let content = content.child(match via {

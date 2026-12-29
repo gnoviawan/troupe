@@ -116,24 +116,31 @@ fn it_takes_eight_px_in_a_group() {
 
 #[test]
 fn what_was_forwarded_reads_as_a_quote_with_its_lines() {
-    for scene_of in [crew::chat_via_scene as Scene, crew::group_via_scene] {
+    for scene_of in [crew::chat_via_scene as Scene, crew::group_via_scene, crew::code_chat_via_scene] {
         for size in SIZES {
             let rt = runtime_with(scene(scene_of), size);
             assert!(tells(&rt, "Forwarded from Rudi:\nStock this morning:\nGayo Wine 14 kg\nToraja 6 kg\n"), "{size:?}");
             assert!(!tells(&rt, "> "), "{size:?}: no marks of a quote");
         }
     }
-    // Code shows what a person wrote as it was typed.
-    let rt = runtime_with(scene(crew::code_chat_via_scene), DESKTOP);
+}
+
+#[test]
+fn what_a_person_types_in_code_stays_as_typed() {
+    let mut s = scene(crew::code_chat_via_scene);
+    all_from(&mut s, "pigeon");
+    let rt = runtime_with(s, DESKTOP);
     assert!(tells(&rt, "> Forwarded from Rudi:\n> Stock this morning:"));
 }
 
 #[test]
 fn a_message_from_the_phone_is_copied_as_it_was_written() {
     let in_group = crew::FORWARDED.replace("Put only", "@Raka put only");
-    for (scene_of, key, words) in
-        [(crew::chat_via_scene as Scene, "crew-copy-turn:u2", crew::FORWARDED), (crew::group_via_scene, "crew-copy-m2", in_group.as_str())]
-    {
+    for (scene_of, key, words) in [
+        (crew::chat_via_scene as Scene, "crew-copy-turn:u2", crew::FORWARDED),
+        (crew::group_via_scene, "crew-copy-m2", in_group.as_str()),
+        (crew::code_chat_via_scene, "copy:message:crew-raka:turn:u2-action", crew::FORWARDED),
+    ] {
         let clipboard = rune::clipboard::memory();
         let mut rt = runtime_with(scene(scene_of), DESKTOP);
         rt.use_clipboard(&clipboard);
