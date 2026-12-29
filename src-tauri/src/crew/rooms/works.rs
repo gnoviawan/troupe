@@ -145,6 +145,10 @@ pub struct Work {
     pub next_at: Option<u64>,
     /// The command of the last press.
     pub command_id: Option<String>,
+    /// The command of the last stop. It may come again after a person let the
+    /// job go on, and is not for that.
+    #[serde(default)]
+    pub stopped_by: Option<String>,
     pub created_at: u64,
     pub changed_at: u64,
     pub ended_at: Option<u64>,
