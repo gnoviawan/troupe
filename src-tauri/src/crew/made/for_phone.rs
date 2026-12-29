@@ -124,14 +124,14 @@ pub(crate) enum InPush {
 
 impl Record {
     /// Its files, those of a row for many with their numbers.
-    fn ones(&self) -> impl Iterator<Item = (Option<u32>, &One)> {
+    pub(super) fn ones(&self) -> impl Iterator<Item = (Option<u32>, &One)> {
         let many = self.many().into_iter().flat_map(|many| &many.files);
         let many = many.zip(0..).map(|(file, item)| (Some(item), file));
         self.file().map(|file| (None, file)).into_iter().chain(many)
     }
 
     /// How many it stands for that it does not keep by themselves.
-    fn others(&self) -> usize {
+    pub(super) fn others(&self) -> usize {
         let others = |many: &Many| (many.count as usize).saturating_sub(many.files.len());
         self.many().map_or(0, others)
     }
@@ -238,13 +238,17 @@ impl MadeFiles {
     }
 
     /// Whether the file at the real path `path` was made for a group that keeps
-    /// to itself by now, whoever names it later.
+    /// to itself by now, or did when it was deleted, whoever names it later.
     pub(crate) fn keeps(&self, path: &Path) -> bool {
         let groups = self.groups();
         let rows = self.rows(|record, home| record.has(home, path));
         // The newest row says for whom it is now.
-        let newest = rows.last();
-        newest.is_some_and(|(record, _)| !record.only_in(&groups).is_empty())
+        let newest = rows.last().map(|(record, _)| record);
+        if newest.is_some_and(|record| !record.only_in(&groups).is_empty()) {
+            return true;
+        }
+        let since = self.kept_since(path);
+        since.is_some_and(|since| newest.is_none_or(|record| record.from.at <= since))
     }
 
     /// Where `file` is now, and the home of its member. `None` for one that is

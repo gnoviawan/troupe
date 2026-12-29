@@ -23,7 +23,9 @@ pub fn rows(walk: &Walk, named: &Named, tools: &HashSet<PathBuf>, is_alone: bool
     for folder in named.folders.iter().filter(|_| walk.is_whole) {
         let is_inside = |file: &&Stamped| {
             let below = file.below.as_ref();
-            is_for_people(file) && below.is_some_and(|below| below.starts_with(folder))
+            !file.is_doubtful
+                && is_for_people(file)
+                && below.is_some_and(|below| below.starts_with(folder))
         };
         let inside: Vec<&Stamped> = walk.files.iter().filter(is_inside).collect();
         if inside.len() > MAX_ROWS {
@@ -59,7 +61,8 @@ fn not_named(
 ) -> Made {
     let counts = |file: &&Stamped| {
         let is_from_here = is_alone || tools.contains(&file.path);
-        file.in_turn && file.how != How::Placed && is_from_here && is_for_people(file)
+        let is_of_turn = file.in_turn && !file.is_doubtful;
+        is_of_turn && file.how != How::Placed && is_from_here && is_for_people(file)
     };
     let files = walk.files.iter().filter(|_| walk.is_whole).filter(counts);
     let files: Vec<&Stamped> = files.collect();

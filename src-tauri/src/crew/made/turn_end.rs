@@ -190,6 +190,7 @@ fn find(home: PathBuf, member: &Path, folders: &[PathBuf], ended: &Ended, asked:
         tools: &ended.tools,
         folders,
         is_alone: ended.is_alone,
+        follows_others: ended.follows_others,
     });
     let of_folder = |below: &Path, files: &[Stamped]| {
         let (many, at) = many(&home, files.iter().collect())?;
@@ -415,6 +416,7 @@ async fn cut_off(acp: &AcpManager, work: &AtWork) -> Ended {
         answer: String::new(),
         tools: Vec::new(),
         is_alone: work.is_alone,
+        follows_others: work.follows_others,
     };
     let turn = work.from.chat_id.as_ref().zip(work.from.turn_id.as_ref());
     if let Some((saved, (chat, turn))) = acp.persistence().zip(turn) {
@@ -464,6 +466,7 @@ pub(crate) fn answers_for_test(
         answer: answer.to_string(),
         tools: Vec::new(),
         is_alone: true,
+        follows_others: false,
     };
     store.look_after(&ended, &Asked::of(&ended), None);
     let made: troupe_protocol::ws::CrewMade = serde_json::from_value(store.made.value()).unwrap();

@@ -13,7 +13,7 @@ use crate::path_validation::{is_on_this_computer, strip_verbatim_prefix};
 use crate::web::host_secrets;
 
 /// Some disks keep the time of a file only in steps of two seconds.
-const CLOCK_STEP_MS: u64 = 2_000;
+pub(super) const CLOCK_STEP_MS: u64 = 2_000;
 const MAX_ENTRIES: usize = 5_000;
 const MAX_LEVELS: usize = 6;
 const MAX_TIME: Duration = Duration::from_millis(400);
@@ -201,12 +201,14 @@ fn stamp(turn: &Turn, path: PathBuf, below: Option<PathBuf>, file: &Metadata) ->
         (None, Some(_), None) => How::Written,
         (None, None, _) => How::Placed,
     };
+    let is_right_before = at < turn.since && at.saturating_add(CLOCK_STEP_MS) >= turn.since;
     Some(Stamped {
         path,
         below,
         how,
         at,
         in_turn: at.saturating_add(CLOCK_STEP_MS) >= turn.since,
+        is_doubtful: turn.follows_others && is_right_before,
     })
 }
 

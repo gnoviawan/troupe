@@ -53,6 +53,7 @@ impl Place {
             tools: &[],
             folders: &[],
             is_alone: true,
+            follows_others: false,
         }
     }
 
@@ -134,6 +135,23 @@ fn only_what_was_written_since_the_turn_began_counts() {
     // A disk that knows only every second one.
     place.write("a.pdf", -1_500);
     assert_eq!(place.under(""), "a.pdf");
+}
+
+/// It may be of a group that keeps to itself, and from here it could go to a
+/// phone.
+#[test]
+fn a_file_from_right_before_the_turn_counts_only_by_name_when_others_worked() {
+    let place = Place::new();
+    place.write("Books/year.pdf, Books/tax.pdf", -1_500);
+    place.write("Books/menu.pdf", 1_000);
+    let mut turn = place.turn("They are in Books");
+    assert_eq!(rows(&turn), "Books/menu.pdf, Books/tax.pdf, Books/year.pdf");
+    turn.follows_others = true;
+    assert_eq!(rows(&turn), "Books/menu.pdf");
+    turn.answer = "Done.";
+    assert_eq!(rows(&turn), "Books/menu.pdf");
+    turn.answer = "It is `Books/year.pdf`";
+    assert_eq!(rows(&turn), "Books/year.pdf");
 }
 
 #[test]

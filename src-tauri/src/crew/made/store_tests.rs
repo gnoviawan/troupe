@@ -105,6 +105,27 @@ fn the_file_never_grows_without_an_end() {
 }
 
 #[test]
+fn a_row_that_falls_out_still_says_for_whom_its_files_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    rows(&store, "bima", 1, "Books");
+    let home = home_of(store.homes(), &store.state(), &("bima".to_string(), 1));
+    let year = home.join("Books/year.txt");
+    assert!(!store.made.keeps(&year));
+    // Of a group that nobody knows any more, which counts as one that kept to
+    // itself.
+    store.made.commit(None, |held| {
+        held.records[0].group = Some("books".to_string());
+        Vec::new()
+    });
+    assert!(store.made.keeps(&year));
+    rows(&store, "bima", MAX_OF_MEMBER, "June");
+    assert!(sent(&store).files.iter().all(|row| row.name == "June"));
+    assert!(store.made.keeps(&year));
+    assert!(!store.made.keeps(&home.join("June/menu.txt")));
+}
+
+#[test]
 fn a_damaged_file_is_copied_aside_and_the_rows_start_anew() {
     for damaged in ["{\"version\":1,\"rec", "[]", "{\"version\":0}", ""] {
         let dir = tempfile::tempdir().unwrap();

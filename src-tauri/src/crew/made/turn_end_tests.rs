@@ -104,6 +104,7 @@ impl Shop {
             answer: answer.to_string(),
             tools: Vec::new(),
             is_alone: true,
+            follows_others: false,
         }
     }
 
@@ -513,6 +514,7 @@ fn the_rows_of_a_member_who_was_let_go_stay_also_when_it_is_hired_again() {
         answer: "`Invoice.pdf`".into(),
         tools: Vec::new(),
         is_alone: true,
+        follows_others: false,
     });
     assert_eq!(shop.only("3").path.as_deref(), before.to_str());
     fs::remove_file(&before).unwrap();
