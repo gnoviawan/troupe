@@ -4,15 +4,19 @@
 use client::ws::Output;
 use model::acp::Event;
 use model::acp::types::SessionStatus;
+use model::acp::window::{HISTORY_TAIL_MESSAGES, MAX_LIVE_WINDOW_MESSAGES};
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
 
 use crate::State;
+use crate::chat_follows_tests::hear;
+use crate::chat_restore_tests::{read_of, reads, row as message};
 use crate::composer::Host;
 use crate::composer_accounts_tests::{calls, settle};
 use crate::crew::{self, new_chat, others_set_up, with_new_chat};
 use crate::crew_groups_tests::{disabled, says, tells, update};
+use crate::history_relink_tests::owner_call;
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 
@@ -379,6 +383,63 @@ fn a_chat_from_before_the_ones_in_the_talk_can_still_be_read() {
     let mut rt = runtime_with(s, SIZES[1]);
     tap_settled(&mut rt, "crew-apart-earlier");
     assert!(matches!(&rt.state.crew.crew_page, model::crew::CrewPage::Chat { session_id } if session_id == "crew-mia-0"));
+}
+
+/// Mia's talk on ChatGPT, of which only the last page is here, with nothing of the chat before.
+fn last_page() -> State {
+    let mut s = State::default();
+    crew::member_went_over_scene(&mut s);
+    s.session.host = Some(crate::host::Host::quiet());
+    let held = &mut s.session.chat;
+    held.loaded.remove(TO);
+    held.acp.sessions.remove(TO);
+    held.acp.messages.remove(TO);
+    held.acp.agent_switches.remove(TO);
+    s.open_for_host_turn(TO);
+    let call = read_of(&s, TO).expect("its last page is read");
+    let last = HISTORY_TAIL_MESSAGES as u64 + 1;
+    let messages: Vec<Value> = (2..=last).map(|n| message(&format!("m{n}"), if n % 2 == 0 { "agent" } else { "user" }, n)).collect();
+    let metadata = json!({"id": TO, "crew": true, "agentId": "other", "cwd": "/work", "lastSeq": last, "logEpoch": "e1", "turnActive": false});
+    hear(&mut s, Output::Reply { call, result: Ok(Some(json!({"metadata": metadata, "messages": messages}))) });
+    let call = owner_call(&s).expect("who runs it");
+    hear(&mut s, Output::Reply { call, result: Ok(Some(json!([]))) });
+    s.session.chat.loaded.insert(TO.to_owned());
+    assert!(s.session.chat.acp.history_cut(TO) && !s.session.chat.acp.history_opening(TO));
+    s
+}
+
+/// The person goes back, and `messages` are all there is up to where the talk begins here.
+fn read_back(rt: &mut Runtime<State>, messages: &[Value]) {
+    update(rt, |s| s.acp_step(Event::LoadOlderMessages(TO.into(), 50)));
+    let (call, _) = reads(&rt.state, WsRequestType::GetSessionPayloadBefore).pop().expect("the page before");
+    let page = json!({"metadata": {"id": TO, "agentId": "other", "lastSeq": HISTORY_TAIL_MESSAGES + 1}, "messages": messages, "exhausted": true});
+    update(rt, |s| hear(s, Output::Reply { call, result: Ok(Some(page)) }));
+}
+
+/// What was said before can stand on a page that is not here yet.
+#[test]
+fn the_earlier_chat_is_offered_once_the_talk_is_read_up_to_its_beginning() {
+    for size in SIZES {
+        let mut rt = runtime_with(last_page(), size);
+        assert!(!present(&rt, "crew-apart-earlier"), "{size:?}: the last page says nothing about the first");
+        let first = message("m1", "user", 1);
+        read_back(&mut rt, &[first.clone(), message("m2", "agent", 2)]);
+        read_back(&mut rt, &[first]);
+        assert!(rt.state.session.chat.acp.history_complete(TO));
+        assert!(present(&rt, "crew-apart-earlier"), "{size:?}: nothing of it is in the whole talk");
+    }
+}
+
+#[test]
+fn a_talk_that_let_go_of_its_beginning_does_not_offer_what_stood_there() {
+    let mut s = last_page();
+    let before = message(&format!("switch-splice:{FROM}:u1"), "user", 1);
+    let own = (0..MAX_LIVE_WINDOW_MESSAGES as u64 + 40).map(|n| message(&format!("own-{n}"), "agent", n + 2));
+    let long: Vec<Value> = std::iter::once(before).chain(own).collect();
+    s.session.chat.acp.messages.insert(TO.into(), serde_json::from_value(json!(long)).expect("messages"));
+    s.acp_step(Event::ClearSessionBackfill(TO.into()));
+    assert_eq!(s.session.chat.acp.messages[TO].len(), MAX_LIVE_WINDOW_MESSAGES);
+    assert!(!present(&runtime_with(s, SIZES[0]), "crew-apart-earlier"));
 }
 
 #[test]

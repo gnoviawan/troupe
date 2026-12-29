@@ -43,8 +43,9 @@ impl State {
         };
         let same = |seat: &Seat<'_>| seat.place == of && seat.member.is_some_and(|m| m.id == member.id);
         let before: Vec<Seat<'_>> = self.crew.seats().filter(same).take_while(|seat| seat.chat != chat).filter(|seat| seat.ended).collect();
-        // Until the talk is read nobody knows, and a row that goes again would move it.
-        if of == Place::Earlier && (!self.session.chat.loaded.contains(chat) || self.session.chat.acp.history_opening(chat)) {
+        // Until the talk is read up to its beginning nobody knows, and a row that goes again would move it.
+        let read = self.session.chat.loaded.contains(chat) && !self.session.chat.acp.history_opening(chat);
+        if of == Place::Earlier && (!read || self.session.chat.acp.history_cut(chat)) {
             return None;
         }
         let here = before.iter().position(|seat| self.has_in_front(chat, seat.chat)).unwrap_or(before.len());
