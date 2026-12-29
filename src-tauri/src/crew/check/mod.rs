@@ -83,6 +83,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use super::requests::Files;
+
 mod again;
 mod alike;
 mod amounts;
@@ -98,6 +100,11 @@ pub(super) use again::{Again, OPENS as CHECK_OPENS};
 pub(super) use known::Known;
 pub(super) use look::Looks;
 pub use saved_talks::read_saved_talks;
+
+/// Whether a call of `tool_name` sends or posts something, or lets somebody in.
+pub(super) fn goes_to_somebody(tool_name: &str, arguments: &Value) -> bool {
+    parts::of(Some(tool_name), arguments).is_some()
+}
 
 /// Where something can go.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -418,6 +425,8 @@ pub struct Found {
     again: Again,
     /// Said instead of the button when it did look at all of it.
     looked_again: Option<String>,
+    /// The files it names, whose copies go with the answer too.
+    pub(super) files: Files,
 }
 
 /// What a yes to a request makes known.
@@ -455,7 +464,7 @@ impl Found {
     /// or a messenger.
     #[must_use]
     pub fn needs_screen(&self) -> bool {
-        !self.findings.is_empty()
+        !self.findings.is_empty() || self.files.needs_screen()
     }
 
     pub(super) fn taught(&self) -> Arc<Taught> {
@@ -470,10 +479,13 @@ impl Found {
     /// Adds to what clients get of a request. A field that says nothing is left
     /// out.
     pub(super) fn add_to(&self, view: &mut Map<String, Value>) {
-        if self.needs_screen() {
+        if !self.findings.is_empty() {
             view.insert("findings".into(), json!(self.findings));
+        }
+        if self.needs_screen() {
             view.insert("needsScreen".into(), Value::Bool(true));
         }
+        self.files.add_to(view);
         if self.more > 0 {
             view.insert("moreFindings".into(), json!(self.more));
         }

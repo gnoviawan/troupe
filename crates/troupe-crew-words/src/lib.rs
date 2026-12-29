@@ -2,6 +2,7 @@
 //! all of that is shown. The app's card and the host both take them from here, so there is one judge
 //! of [`request_words::Missing`].
 
+pub mod files;
 pub mod finding_words;
 pub mod names;
 pub mod request_words;

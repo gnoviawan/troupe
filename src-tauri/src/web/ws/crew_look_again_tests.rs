@@ -127,7 +127,7 @@ async fn a_no_from_elsewhere_in_that_moment_is_the_no_of_the_check_and_a_yes_is_
         let host = host(id);
         let first = host
             .rendezvous
-            .try_respond_as(ClientId::new(), id, Some(option), None)
+            .try_respond(ClientId::new(), id, Some(option))
             .await;
         assert!(first.is_ok());
         let noted = async {

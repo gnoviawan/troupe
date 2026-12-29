@@ -897,6 +897,7 @@ impl EventSink for RoomsSink {
             engine.is_some_and(|engine| engine.is_member_chat(chat))
         });
         if let Some(engine) = self.engine() {
+            crate::crew::requests::look_after(engine.crew(), chat, event);
             let known = &engine.crew().known;
             if known.hears(chat, event, || engine.is_member_chat(chat)) {
                 hear_beside(engine);
