@@ -2341,7 +2341,8 @@ fn window_spec() -> AppSpec<State> {
 }
 
 pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
-    // Chromium's text on Linux: the autohinted outline on whole-pixel pens.
+    // Chromium's weight and gamma over the outline as it was drawn. The light autohint sets the dot of
+    // "i" and "j" right on the stem at 100 % scale, so "Brain" reads "BraIn".
     rune::App::new(spec)
         // A panic while building a frame or running a handler shows the crash screen, not a
         // closed window (React's `ErrorBoundary`).
@@ -2349,7 +2350,7 @@ pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
         .on_panic(crash_screen::caught)
         // Only a picture taken with `--settle` asks.
         .settle_ready(std::time::Duration::from_secs(5), |s: &State| s.crew_faces.settled())
-        .font_smoothing(FontSmoothing::HintedGpu)
+        .font_smoothing(FontSmoothing::WindfoilChromium)
         .on_ime(editor_host::on_ime)
         .on_focus(notify::on_focus)
         // A hidden window hears it at once; sonner pauses its toast timers the same way.
