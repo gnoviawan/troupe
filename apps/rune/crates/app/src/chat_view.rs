@@ -400,6 +400,8 @@ pub(crate) struct UserTurn {
     display: Vec<serde_json::Value>,
     /// The skills it names, with the path of each.
     skills: Vec<(String, String)>,
+    /// The host's id of the turn.
+    pub(crate) turn: Option<String>,
 }
 
 impl State {
@@ -463,13 +465,15 @@ impl State {
     pub(crate) fn last_user_turn(&self, session_id: &str) -> Option<UserTurn> {
         let display = self.last_user_blocks(session_id)?;
         // A restored prompt keeps the paths its original wire framed its skills with.
-        let skills = self.last_turn(session_id).map(model::acp::queries::wire_skills).unwrap_or_default();
-        Some(UserTurn { display, skills })
+        let last = self.last_turn(session_id);
+        let skills = last.map(model::acp::queries::wire_skills).unwrap_or_default();
+        let turn = last.and_then(|message| model::crew_posts::turn_id(&message.id));
+        Some(UserTurn { display, skills, turn })
     }
 
     /// `turn` goes out in this chat. Whether it is on its way, or waits for what it mentions.
     pub(crate) fn send_turn_again(&mut self, turn: UserTurn, session_id: &str) -> bool {
-        let UserTurn { display, skills: kept } = turn;
+        let UserTurn { display, skills: kept, .. } = turn;
         if !self.notes_ready_for(session_id, &ui::composer::send::display_token_text(&display)) {
             return false;
         }

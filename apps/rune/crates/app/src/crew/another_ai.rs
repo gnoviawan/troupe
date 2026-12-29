@@ -19,6 +19,7 @@ use model::acp::types::{Role, SessionStatus};
 use model::crew::{CrewMemberView, MemberChat};
 use model::crew_places::Place;
 use model::crew_requests::APPROVE_NOT_ALLOWED;
+use model::crew_works::goes_on_from;
 use model::workspace::{Event as WorkspaceEvent, Tab};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -412,7 +413,12 @@ impl State {
         // Another device can have been first.
         let said = self.session.chat.acp.messages.get(to).and_then(|messages| last_own_user_prompt(messages));
         let said = said.is_some_and(|message| !self.not_typed(to, &message.id));
-        let Some(turn) = again.filter(|_| !said) else { return self.acp_step(Event::LetQueueGo(to.to_owned())) };
+        // The computer goes on with a job by itself, and a job has all that its first message asked for.
+        let by_job = |turn: &UserTurn| {
+            let works = self.crew_ui.works.list.all();
+            turn.turn.as_ref().is_some_and(|began| works.iter().any(|work| goes_on_from(work, began)))
+        };
+        let Some(turn) = again.filter(|turn| !said && !by_job(turn)) else { return self.acp_step(Event::LetQueueGo(to.to_owned())) };
         if !self.send_unanswered(turn, to) {
             let title = format!("{} did not get your last message again", self.crew_name(&member));
             self.toast_error(&title, "It is still in the chat. Send it once more.");

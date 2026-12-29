@@ -188,6 +188,30 @@ fn what_waits_goes_to_the_new_chat_behind_the_message_that_failed() {
     assert_eq!(sent(&rt), both);
 }
 
+/// The computer begins the next round of a job with the new AI. The first message of the job would
+/// have the same done twice.
+#[test]
+fn the_first_message_of_a_job_is_not_sent_beside_its_next_round() {
+    for (turn, goes_out) in [("first", false), ("another", true)] {
+        let mut rt = drawn(SIZES[0]);
+        let job = json!({
+            "id": "w1", "rev": 2, "memberId": "mia", "chatId": FROM, "turnId": "first", "goal": "Bu Sinta's order",
+            "parts": [{"text": "Find it", "done": false}], "state": "halted", "why": "ai_limit", "rounds": 0, "roundsMax": 10,
+            "roundTurns": [], "workedMs": 0, "answers": ["go_on", "stop"], "createdAt": 1,
+        });
+        update(&mut rt, |s| {
+            let said = s.session.chat.acp.messages.get_mut(FROM).expect("a talk");
+            said.last_mut().expect("the message").id = format!("turn:{turn}");
+            s.crew_works_watched(&json!({"works": [job]}), false);
+        });
+        pick(&mut rt, SIZES[0]);
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, went(true));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(!sent(&rt).is_empty(), goes_out, "{turn}");
+    }
+}
+
 #[test]
 fn what_waits_goes_on_in_the_old_chat_when_nothing_changed() {
     let mut rt = drawn(SIZES[0]);
