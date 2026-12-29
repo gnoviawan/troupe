@@ -21,6 +21,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
@@ -350,6 +351,21 @@ class ReplyMediaLoaderTest {
         val now = loader.followVideo(run.address, works = false).toList()
         assertEquals("the copy shows until the computer has answered", listOf(5_000L, null), now.map { it?.durationMs })
         assertEquals(2_000L, now.last()?.sizeBytes)
+        assertEquals("and does not come back", listOf(null), loader.followVideo(run.address, works = false).toList().map { it?.durationMs })
+
+        loader.played(run, ms = 7_000)
+        assertEquals(listOf(7_000L), loader.followVideo(run.address, works = false).toList().map { it?.durationMs })
+    }
+
+    @Test
+    fun `a video that cannot be looked at for a moment is looked at again`() = runTest {
+        val run = ComputerFile("host-a", "/work/alpha/run.mp4")
+        host.files[run.path] = ByteArray(1_000)
+        loader.played(run, ms = 5_000)
+        host.files[run.path] = ByteArray(2_000)
+        host.lockedNext += true
+        val infos = loader.followVideo(run.address, works = false).toList()
+        assertEquals(listOf(5_000L to null, null to 2_000L), infos.map { it?.durationMs to it?.sizeBytes })
     }
 
     @Test
@@ -368,6 +384,9 @@ class ReplyMediaLoaderTest {
             link.value = Reach.Here
         }.toList()
         assertEquals(listOf(5_000L to null, null to 2_000L), infos.map { it?.durationMs to it?.sizeBytes })
+
+        link.value = Reach.Away
+        assertEquals("the phone knows better by now", MediaFailure.Away, phone.followVideo(run.address, works = false).first()?.failure)
     }
 
     @Test

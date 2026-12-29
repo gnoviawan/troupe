@@ -180,6 +180,21 @@ class ComputerFilesTest {
     }
 
     @Test
+    fun `a copy is not given out any more once the computer has a file of another length`() {
+        val files = files()
+        host.files[sales.path] = ByteArray(1_000)
+        files.read(sales)
+        runBlocking { files.look(sales) }
+        assertEquals(1_000L, files.kept(sales)?.length())
+
+        host.files[sales.path] = ByteArray(2_000)
+        runBlocking { files.look(sales) }
+        assertEquals(null, files.kept(sales))
+        assertEquals("not even right after it was compared", 2_000, bytes(files.read(sales)).size)
+        assertEquals(2_000L, files.kept(sales)?.length())
+    }
+
+    @Test
     fun `the oldest files make room and no name of the computer stays on the phone`() {
         val files = files(keptBytes = 2_500)
         val all = List(4) { sales.copy(path = "/work/alpha/secret-$it.png") }

@@ -690,13 +690,14 @@ class LauncherViewModel(
             val key = asks.soon(ws.hostId, entry.configId) {
                 // What the phone keeps may still be on its way.
                 ws.loadCatalog(entry.configId)
+                // Its last chat has nothing to add for an agent without models, and the computer would have to read it.
+                if (ws.agentCatalogs.value[entry.configId]?.let { it.controls.modelChoices.isEmpty() && it.isFresh(null) } == true) return@soon null
                 val chat = newestChat(ws.chats.value, entry)
                 val ran = lastUsed.value?.takeIf { it.host === ws && it.chatId == chat }?.controls ?: chat?.let { ws.storedControls(it) }
                 val catalog = ws.agentCatalogs.value[entry.configId]
                 val model = controlsOf(ws.hostId, ran, catalog, entry, local.value, modelUses.uses.value).currentModelId
-                val heard = catalog?.settingsOf(model)
                 // Something else can be picked and asked by now, and this question would end that one.
-                if (!stillPicked() || heard != null && clock() - heard.at < STALE_MS) null else AskKey(ws.hostId, entry.configId, model)
+                if (!stillPicked() || catalog?.isFresh(model) == true) null else AskKey(ws.hostId, entry.configId, model)
             } ?: return@launch
             val answer = asks.ask(key) { isCurrent ->
                 var seen = turn
@@ -714,6 +715,8 @@ class LauncherViewModel(
             if (key.modelId == null && (answer as? AskResult.Offered)?.controls?.currentModelId != null) askIfUnknown()
         }
     }
+
+    private fun AgentCatalog.isFresh(model: String?): Boolean = settingsOf(model)?.let { clock() - it.at < STALE_MS } == true
 
     private fun dataOf(ws: HostWorkspace) =
         LauncherData(ws.hostId, ws.projects.value, ws.agentEntries.value, ws.chats.value, ws.agentsLoaded.value && ws.chatsLoaded.value)
@@ -735,7 +738,7 @@ class LauncherViewModel(
         val modeId = picker.mode?.value?.takeIf { it.isNotEmpty() }
         val controls = controlsNow(ws, entry, l)
         val picks = l.picksOn(entry.configId)
-        // Nobody knows what the model can be set to.
+        // Nobody knows what the model can be set to, or the agent lists none.
         val unknown = controls.settingsUnknown || controls.currentModelId == null
         val lastUse = modelId?.let { modelUses.uses.value.last(ws.hostId, entry.configId, it) }
         val settings = if (modelId != null && unknown) {
@@ -747,7 +750,7 @@ class LauncherViewModel(
         val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controls, ws.hostId, clock())
             .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
         // A level that an older app saved cannot be sent while nobody knows the option it is of. It waits for the next chat.
-        val waiting = picks.effort?.takeIf { unknown && lastUse.withOldLevel(picks) == null }
+        val waiting = picks.effort?.takeIf { unknown && controls.thoughtLevelOption == null && lastUse.withOldLevel(picks) == null }
         // From here on the message is the start's, until the computer has a chat for it.
         drafts?.keep(start.sentKey, restore)
         // The choices leave with the chat: the next one needs its own yes to Bypass and its own worktree.

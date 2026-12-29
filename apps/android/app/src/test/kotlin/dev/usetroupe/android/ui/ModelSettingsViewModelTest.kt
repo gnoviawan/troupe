@@ -404,6 +404,15 @@ class ModelSettingsViewModelTest {
     }
 
     @Test
+    fun theLevelOfAnOlderAppGoesOutOnceForAnAgentWithoutModels() = runTest(main.dispatcher) {
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(SessionControls(configOptions = byModel.getValue("swe")), now))
+        lastPicks.save(ws.hostId, "p-web", LaunchPicks(agent, effort = "high"))
+        send(launcher())
+        assertEquals(null to effort("effort" to "high"), ws.newChatPicks.single())
+        assertEquals(LaunchPicks(agent), lastPicks.last(ws.hostId, "p-web"))
+    }
+
+    @Test
     fun aStartThatEndsLateSetsNoLevelOnTheModelPickedMeanwhile() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = on("swe", settings = false)
         ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now))
@@ -618,6 +627,14 @@ class ModelSettingsViewModelTest {
         assertEquals("The setting was not changed. Claude Code did not switch to the setting shown.", "${notice.title} ${notice.message}")
         assertEquals("Low", uses.uses.value.single().effort)
         assertEquals("the next chat of this project", "Low", launcher().state.value.picker.effortLabel)
+    }
+
+    @Test
+    fun anAgentWithoutModelsThatJustAnsweredIsNotLoadedAgain() = runTest(main.dispatcher) {
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(SessionControls(), now))
+        ws.beforeStoredControls = { CompletableDeferred<Unit>().await() }
+        assertEquals(ModelListState.UntilStart, on(launcher(), ModelPickerEvent.Open).models)
+        assertTrue(ws.asked.isEmpty())
     }
 
     // In a chat.

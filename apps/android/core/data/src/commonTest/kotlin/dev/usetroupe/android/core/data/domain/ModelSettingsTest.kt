@@ -688,6 +688,8 @@ class ModelSettingsTest : PlatformTest() {
         val catalogs = AgentCatalogs(link, deviceId = { "phone-1" })
         val first = link.hold(WsRequestType.StoreWrite)
         backgroundScope.launch { catalogs.learn("fake", "deep", effort("low")) }
+        backgroundScope.launch { catalogs.learn("other", "deep", effort("low")) }
+        assertEquals(2, link.stored().size, "one agent does not wait for another")
         val second = link.hold(WsRequestType.StoreWrite)
         backgroundScope.launch { catalogs.learn("fake", "deep", effort("high")) }
         first.complete(Unit)

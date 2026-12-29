@@ -270,13 +270,17 @@ class ReplyMediaLoader(
         val file = ComputerFile.of(url) ?: return asked
         return flow {
             // Not in [videos]: it can be written again, and its first frame is cheap to read from the phone.
-            val copy = withContext(Dispatchers.IO) { files.kept(file)?.let { it.length() to retrieve(url, it) } }
+            val copy = withContext(Dispatchers.IO) { files.kept(file) }
             if (copy != null) {
-                emit(copy.second)
-                reach(file.hostId).first { it == Reach.Here }
-                val now = files.look(file)
-                // Two videos of one length to the byte are the same one. A copy stands also when its file is gone.
-                if (now !is ComputerFiles.Look.There || now.size == copy.first) return@flow
+                emit(withContext(Dispatchers.IO) { retrieve(url, copy) })
+                val retries = Retries(works)
+                while (true) {
+                    reach(file.hostId).first { it == Reach.Here }
+                    val missing = files.look(file) as? ComputerFiles.Look.Missing ?: break
+                    delay(retries.pause(missing.why) ?: break)
+                }
+                // It stands also when its file is gone.
+                if (withContext(Dispatchers.IO) { files.kept(file) } != null) return@flow
             }
             emitAll(asked)
         }
