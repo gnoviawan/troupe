@@ -107,6 +107,7 @@ mod code_chat;
 pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
+mod computers;
 pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
@@ -256,12 +257,14 @@ pub(crate) mod pause;
 mod paused_strip;
 mod pausing;
 mod places;
+mod plan_usage;
 mod question;
 mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_light_scene, rail_scene,
+    code_rail_folded_scene, code_rail_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
+    rail_light_scene, rail_scene, switch_computers_scene,
 };
 mod refusals;
 mod remembered;
@@ -401,8 +404,9 @@ mod today_offers;
 mod today_routines;
 mod today_rows;
 mod today_scenes;
+mod today_skipped;
 pub use today_scenes::{
-    today_busy_light_scene, today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
+    today_busy_light_scene, today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_light_scene, today_paused_scene, today_quiet_scene,
     today_routines_failed_scene, today_routines_loading_scene, today_waiting_day_scene,
 };
 mod transcript;
@@ -708,6 +712,12 @@ impl State {
                 }
             }
             Err(e) => log::warn!("[crew] reading the workspace place failed: {}", e.code),
+        }
+        // The person came here from another computer, and stays in the workspace they were in.
+        if let Some(mode) = self.crew_address.arrive.take()
+            && self.crew.mode != mode
+        {
+            self.switch_workspace(mode);
         }
     }
 

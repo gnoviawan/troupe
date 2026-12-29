@@ -177,6 +177,8 @@ crew-check-older-host
 crew-check-rtl
 crew-check-several 1440x900 390x844 320x640
 crew-check-today
+crew-computer-off
+crew-computer-off-light
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -422,6 +424,7 @@ crew-stopped-failed
 crew-stopped-model-gone
 crew-stopped-signed-out
 crew-switch
+crew-switch-computers
 crew-today-ask 1440x900
 crew-today-ask-files 1440x900
 crew-today-busy 1440x900 390x844 1024x768
@@ -434,6 +437,7 @@ crew-today-ideas 320x844
 crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
+crew-today-paused-light
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines
