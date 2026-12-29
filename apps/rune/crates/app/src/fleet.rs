@@ -559,7 +559,7 @@ impl State {
 
     /// The part of `poll` a computer that is not shown still needs: its links,
     /// their reconnects and the timers that retry or expire host calls.
-    fn background_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+    pub(crate) fn background_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         self.now = now;
         let mut changed = self.pump(now);
         // The turn ends this pump deferred, as `poll`'s `chat_tick` runs them.
@@ -571,7 +571,9 @@ impl State {
         let (gave_up, next_arm) = self.expire_pending_arms(now);
         let (lifecycle, next_lifecycle) = self.lifecycle_tick(now);
         changed |= connection | retried | waited | gave_up | lifecycle;
-        let next = [next_connection, next_retry, next_wait, next_arm, next_lifecycle]
+        let next_prefs = self.sidebar_prefs_tick(now);
+        let next_prefs_save = self.prefs_save_tick(now);
+        let next = [next_connection, next_retry, next_wait, next_arm, next_lifecycle, next_prefs, next_prefs_save]
             .into_iter()
             .flatten()
             .reduce(f64::min);

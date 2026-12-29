@@ -92,6 +92,22 @@ pub struct ClientFields {
 }
 
 impl ClientFields {
+    /// Takes from `saved` what this has no value for.
+    pub fn fill(&mut self, saved: &Self) {
+        fn take<T: Clone>(to: &mut Option<T>, from: &Option<T>) {
+            if to.is_none() {
+                to.clone_from(from);
+            }
+        }
+        take(&mut self.git_branch, &saved.git_branch);
+        take(&mut self.default_shell, &saved.default_shell);
+        take(&mut self.env_vars, &saved.env_vars);
+        take(&mut self.worktrees, &saved.worktrees);
+        take(&mut self.symlink_dirs, &saved.symlink_dirs);
+        take(&mut self.is_git_repo, &saved.is_git_repo);
+        take(&mut self.icon, &saved.icon);
+    }
+
     #[must_use]
     pub fn of(project: &Project) -> Self {
         project.client.clone()

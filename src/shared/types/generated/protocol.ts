@@ -1016,8 +1016,8 @@ export const CrewWorkStateValues = [
  * something) and `hand_offs` (the members reached their hand-off limit).
  *
  * Ended: `done`, `stopped` (by a person), `declined` (a person said no, or
- * nobody answered for a week), `left` (the member was let go), `replaced` (by
- * a newer job in the chat) and `chat_gone`.
+ * nobody answered for a week), `left` (the member was let go, or taken out of
+ * the group), `replaced` (by a newer job in the chat) and `chat_gone`.
  *
  * A `waiting` job has `ai_limit` when it waits for the AI's limit to pass, and
  * none when the member waits for something.

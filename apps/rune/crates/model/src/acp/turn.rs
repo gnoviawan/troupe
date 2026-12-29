@@ -221,6 +221,12 @@ pub(crate) fn finalize_streaming(messages: Option<&mut Vec<ChatMessage>>) {
     }
 }
 
+/// Whether the host began this turn to go on with the one before it, as its AI had reached a limit or
+/// a sub-agent of it reported.
+fn goes_on(turn_id: &str) -> bool {
+    ["claude-limit-", "codex-limit-", "antigravity-limit-", "subagent-wake-"].iter().any(|start| turn_id.starts_with(start))
+}
+
 impl State {
     /// `claimPromptTurnEnd`: true the first time a turn id ends.
     pub(crate) fn claim_turn_end(&mut self, turn_id: &str) -> bool {
@@ -233,6 +239,21 @@ impl State {
             ended.pop_front();
         }
         true
+    }
+
+    /// The host's id of the last turn of a chat that this client heard the end of. One with which the
+    /// host goes on with an answer counts to the turn that the answer began in.
+    #[must_use]
+    pub fn ended_turn(&self, session_id: &str) -> Option<&str> {
+        self.book.last_ended_turns.get(session_id).map(String::as_str)
+    }
+
+    /// The host's id of the turn that runs in a chat, whoever began it. See [`State::ended_turn`].
+    #[must_use]
+    pub fn running_turn(&self, session_id: &str) -> Option<&str> {
+        let own = self.book.active_wire_turns.get(session_id);
+        let turn = own.or_else(|| self.book.reconcile.others.get(session_id)).map(String::as_str);
+        if turn.is_some_and(goes_on) { self.ended_turn(session_id) } else { turn }
     }
 
     /// `lastErrorAfterStop`: a failed turn keeps the specific error an
@@ -291,6 +312,9 @@ impl State {
             if !self.claim_turn_end(turn_id) {
                 self.flush_next_queued_prompt(session_id, env, fx);
                 return;
+            }
+            if !goes_on(turn_id) {
+                self.book.last_ended_turns.insert(session_id.to_owned(), turn_id.to_owned());
             }
         }
         if self.settle_collector(session_id, Ok(event.stop_reason.clone())) {

@@ -26,12 +26,16 @@ impl State {
 
     pub(super) fn skill_deleted(&mut self, of: &Which, name: String, result: Result<CrewSkillChange, WsError>) {
         let (member, Some(skill)) = of else { return };
-        // It may have happened, and the next list says so.
+        let work = &mut self.crew_ui.skill_work;
+        // It may have happened, and the next list says so. Once another computer is open, its list
+        // is about other teammates.
         if result.as_ref().is_err_and(|error| error.code == CLOSED) {
-            self.crew_ui.skill_work.doubted.insert(of.clone(), name);
+            if work.leaving.contains(of) {
+                work.doubted.insert(of.clone(), name);
+            }
             return;
         }
-        self.crew_ui.skill_work.leaving.remove(of);
+        work.leaving.remove(of);
         match result {
             Ok(change) => {
                 let list = &mut self.crew_ui.skills.list;
@@ -55,7 +59,8 @@ impl State {
             self.crew_ui.skill_work.leaving.remove(&of);
             let (member, Some(skill)) = &of else { continue };
             let list = &self.crew_ui.skills.list;
-            if list.skill(member, skill).is_some() {
+            // A teammate whose skills cannot be read has none in the list, and still has them all.
+            if list.skill(member, skill).is_some() || list.unreadable(member) {
                 self.toast_error(&format!("Could not delete \u{201c}{name}\u{201d}"), NO_ANSWER);
             } else {
                 let way_back = list.deletion(member, skill).filter(|change| change.can_undo).map(|change| change.id.clone());

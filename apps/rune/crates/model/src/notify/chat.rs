@@ -251,13 +251,6 @@ impl ChatNotifier {
     }
 }
 
-/// Which end of a turn is the last one this device heard of in a chat, counted from 1. 0 before any.
-#[must_use]
-pub fn turn_end_seq(acp: &acp::State, session_id: &str) -> u64 {
-    let seq = acp.turn_end_notices.get(session_id).and_then(|notice| notice.get("seq")).and_then(Value::as_f64);
-    seq.map_or(0, |seq| seq.max(0.0) as u64)
-}
-
 /// `readSnapshot`'s ACP half: every session, its queue, its turn-end notice and its
 /// background commands, and the waiting permissions and questions.
 pub fn snapshot(
@@ -283,7 +276,7 @@ pub fn snapshot(
                 ephemeral: acp.is_ephemeral_session(session_id),
                 busy: session.turn_busy(),
                 queue_length: acp.prompt_queues.get(session_id).map_or(0, Vec::len),
-                turn_end_seq: turn_end_seq(acp, session_id),
+                turn_end_seq: notice.and_then(|n| n.get("seq")).and_then(Value::as_f64).map_or(0, |seq| seq.max(0.0) as u64),
                 stop_reason: notice.and_then(|n| n.get("stopReason")).and_then(Value::as_str).map(str::to_owned),
                 background_running,
             };

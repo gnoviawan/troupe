@@ -67,6 +67,10 @@ fn teach(rt: &mut Runtime<State>) {
     write(rt, "crew-skill-step-0", "Take the list from the sheet Orders");
 }
 
+fn notices(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.toasts.visible().iter().map(|toast| toast.title.clone()).collect()
+}
+
 pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
     found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
@@ -380,30 +384,42 @@ fn a_skill_that_could_not_be_deleted_is_back_in_the_list() {
 /// The link broke before the computer could answer, so it can have happened.
 #[test]
 fn after_a_lost_link_the_list_says_whether_a_skill_is_deleted() {
-    let lost = |skills: &[Value], changes: Value| {
+    let lost = |told: &Value| {
         let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
         update(&mut rt, State::delete_skill);
         reply(&mut rt, "crew_skill_delete", Err((CLOSED, "")));
         assert!(rt.state.toasts.visible().is_empty() && !present(&rt, "crew-skill-invoices"), "nobody knows yet");
-        let mut told = frame(skills, &[]);
-        told["changes"] = changes;
-        update(&mut rt, |s| s.crew_skills_watched(&told));
+        update(&mut rt, |s| s.crew_skills_watched(told));
         rt
     };
-    let title = |rt: &Runtime<State>| rt.state.toasts.visible().iter().map(|toast| toast.title.clone()).collect::<Vec<_>>();
 
-    let rt = lost(&[invoices(&json!({}))], json!([]));
-    assert_eq!(title(&rt), ["Could not delete “Monthly invoices”"]);
+    let rt = lost(&frame(&[invoices(&json!({}))], &[]));
+    assert_eq!(notices(&rt), ["Could not delete “Monthly invoices”"]);
     assert!(present(&rt, "crew-skill-invoices"));
 
+    let mut told = frame(&[], &[]);
+    told["members"][0]["readOnly"] = json!(true);
+    assert_eq!(notices(&lost(&told)), ["Could not delete “Monthly invoices”"], "a list that cannot be read says nothing about it");
+
     let from = json!({"by": "user", "at": 1});
-    let gone = json!([{"id": "gone-1", "rev": 1, "memberId": "bima", "skillId": "invoices", "name": "Monthly invoices", "kind": "deleted",
-                       "added": [], "removed": [], "from": from, "undone": false, "canUndo": true}]);
-    let mut rt = lost(&[], gone);
-    assert_eq!(title(&rt), ["“Monthly invoices” is deleted"]);
+    let mut told = frame(&[], &[]);
+    told["changes"] = json!([{"id": "gone-1", "rev": 1, "memberId": "bima", "skillId": "invoices", "name": "Monthly invoices", "kind": "deleted",
+                              "added": [], "removed": [], "from": from, "undone": false, "canUndo": true}]);
+    let mut rt = lost(&told);
+    assert_eq!(notices(&rt), ["“Monthly invoices” is deleted"]);
     let toast = rt.state.toasts.visible().last().map(|toast| toast.id).expect("the notice");
     update(&mut rt, |s| s.run_skill_undo(toast));
     assert_eq!(calls(&rt.state, "crew_skill_undo")[0].1, json!({"changeId": "gone-1", "undone": true}));
+}
+
+#[test]
+fn a_lost_delete_is_not_told_on_the_next_computer() {
+    let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
+    update(&mut rt, State::delete_skill);
+    update(&mut rt, State::leave_crew);
+    reply(&mut rt, "crew_skill_delete", Err((CLOSED, "")));
+    update(&mut rt, |s| s.crew_skills_watched(&frame(&[], &[])));
+    assert!(!notices(&rt).iter().any(|title| title.contains("Monthly invoices")), "{:?}", notices(&rt));
 }
 
 #[test]

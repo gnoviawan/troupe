@@ -94,6 +94,7 @@ async fn a_job_ends_with_its_member_its_group_and_a_week_without_an_answer() {
     let in_group = offer(group_chat_of("ana"));
     assert_eq!(in_group.group_id.as_deref(), Some(GROUP));
     let (own, old) = (offer(chat_of("ana")), offer(chat_of("ben")));
+    let taken_out = offer(group_chat_of("ben"));
     let long_ago = |works: &mut Vec<Work>| -> rusqlite::Result<Option<usize>> {
         works[0].said = Some("Shall I?".to_string());
         Ok(None)
@@ -101,11 +102,18 @@ async fn a_job_ends_with_its_member_its_group_and_a_week_without_an_answer() {
     let changed = store.change_works(Works::Chat(&old.chat_id), 0, long_ago);
     assert_eq!(changed.unwrap().1.len(), 1);
 
+    let why = |work: &Work| store.work(&work.id).unwrap().unwrap().why;
+    host.crew
+        .upsert_group(group(&["ana"], Some("ana")))
+        .unwrap();
+    tokio::time::sleep(ROUND * 2).await;
+    assert_eq!(why(&taken_out), Some(CrewWorkWhy::Left));
+    assert_eq!(why(&in_group), None);
+
     host.crew.delete_group(GROUP).unwrap();
     host.crew.let_go("ana").unwrap();
     tokio::time::sleep(ROUND * 2).await;
     assert_eq!(store.work(&in_group.id).unwrap(), None);
-    let why = |work: &Work| store.work(&work.id).unwrap().unwrap().why;
     assert_eq!(why(&own), Some(CrewWorkWhy::Left));
     assert_eq!(why(&old), Some(CrewWorkWhy::Declined));
 }

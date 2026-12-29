@@ -125,6 +125,29 @@ pub fn hears_answers(work: &CrewWork) -> bool {
     work.state == Is::Waiting || (work.state == Is::Halted && work.why == Some(Why::Asks))
 }
 
+/// Whether `turn` is one of the job's own: a round, or the answer it began with. An offer has none,
+/// as what came before it is an answer like any other.
+#[must_use]
+pub fn is_its_turn(work: &CrewWork, turn: &str) -> bool {
+    work.state != Is::Offered && (work.turn_id == turn || work.round_turns.iter().any(|round| round == turn))
+}
+
+/// Whether the job stands as it did: the answer in between did nothing to it.
+#[must_use]
+pub fn stays(was: &CrewWork, is: &CrewWork) -> bool {
+    (was.state, was.why, was.next_at, &was.said) == (is.state, is.why, is.next_at, &is.said)
+}
+
+/// Whether the job stands as it does because of an answer to the person, which came while it waited
+/// for one or between two rounds. Nothing says so of one that goes on or that they stopped, nor while
+/// the answer still runs and took the question back.
+#[must_use]
+pub fn took_answer(was: &CrewWork, is: &CrewWork) -> bool {
+    let is_between = was.state == Is::Working && matches!(was.phase, None | Some(Phase::YourMessage));
+    let took_back = was.state == is.state && is.why == Some(Why::Asks) && is.said.is_none();
+    (is_between || hears_answers(was)) && is.state != Is::Working && is.why != Some(Why::Stopped) && !took_back
+}
+
 /// What the person hears of a job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum News {
@@ -134,7 +157,8 @@ pub enum News {
 }
 
 /// What is new for the person since the job stood as `was`. Nothing while it goes on, nothing when
-/// they ended it themselves or it went with its chat, and nothing of one that never began.
+/// they ended it themselves, and nothing of one that never began. One that lost its chat is not done,
+/// and they have to begin it again.
 #[must_use]
 pub fn news(was: &CrewWork, is: &CrewWork) -> Option<News> {
     if is.rev <= was.rev || !is_begun(was) {
@@ -142,8 +166,11 @@ pub fn news(was: &CrewWork, is: &CrewWork) -> Option<News> {
     }
     match is.state {
         Is::Ended if is.why == Some(Why::Done) => Some(News::Done),
-        // Of one that stood still already only another question is new.
-        Is::Halted if was.state != Is::Halted || (was.why, &was.said) != (is.why, &is.said) => Some(News::Asks),
+        Is::Ended if is.why == Some(Why::ChatGone) => Some(News::Asks),
+        // Of one that stood still already only another question is new, and none that was taken back.
+        Is::Halted if was.state != Is::Halted || was.why != is.why || (is.said.is_some() && was.said != is.said) => {
+            Some(News::Asks)
+        }
         _ => None,
     }
 }
