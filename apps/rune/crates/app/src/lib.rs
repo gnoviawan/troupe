@@ -419,6 +419,9 @@ mod poll_idle_tests;
 mod pointer_cursor_tests;
 mod privacy;
 mod privacy_notice;
+mod prefs_save;
+#[cfg(test)]
+mod prefs_save_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -891,6 +894,7 @@ impl Default for State {
                 worktrees: worktrees::WorktreesUi::default(),
                 busy: project_busy::BusyUi::default(),
                 secrets: project_secrets::Gate::default(),
+                prefs_save: prefs_save::PrefsSave::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
@@ -1204,6 +1208,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_worktrees = state.worktree_reconcile_tick(now);
     let next_prefs = state.sidebar_prefs_tick(now);
     let next_import = state.sidebar_import_tick(now);
+    let next_prefs_save = state.prefs_save_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1381,6 +1386,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_worktrees,
         next_prefs,
         next_import,
+        next_prefs_save,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),

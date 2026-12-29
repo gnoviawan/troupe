@@ -561,6 +561,43 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     assert!(s.session.composer.launch_holds.is_empty());
 }
 
+#[test]
+fn a_message_sent_while_a_launch_applies_its_model_waits_behind_the_first_prompt() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
+    s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    s.selector_act(&host, SelectorAct::PickModel { config_id: None, model_id: "opus".into(), values: None }, &mut rune::Tx::default());
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    crate::launch_claim_tests::no_saved_picks(&mut s, "agent-1");
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
+    let models = json!({ "currentModelId": "sonnet", "availableModels": [
+        { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
+    ]});
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "models": models }))));
+    s.flush_chat();
+    let (call, _) = store_calls_of(&s, WsRequestType::SetModel).last().cloned().expect("set_model sent");
+
+    s.session.chat.loaded.insert("chat-9".into());
+    let chat = Host::Chat("chat-9".into());
+    s.draft_mut(&chat).edit.insert("also test it");
+    s.composer_send(&chat);
+    s.flush_chat();
+    assert!(store_calls_of(&s, WsRequestType::SendPrompt).is_empty(), "it waits for the first prompt");
+    assert_eq!(s.session.chat.acp.prompt_queues["chat-9"].len(), 1, "in the queue, where the user sees it");
+
+    s.apply(client::ws::Output::Reply { call, result: Ok(Some(json!({}))) });
+    s.flush_chat();
+    let sent = store_calls_of(&s, WsRequestType::SendPrompt);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1["content"][0]["text"], "go");
+    assert_eq!(s.session.chat.acp.prompt_queues["chat-9"].len(), 1, "it goes after that turn");
+}
+
 /// A launch from alpha's launcher with the agent's saved record: the new session lists sonnet
 /// (current) and opus. Returns the state and the `set_model` calls.
 fn launch_with_saved(saved: Value, pick: Option<SelectorAct>, options: Value) -> (crate::State, Vec<(u64, Value)>) {
@@ -2065,4 +2102,19 @@ fn a_model_pick_moves_the_fill_and_nothing_else() {
         assert_eq!(element(&rt, &row("sonnet")).fill.a, 0.0);
         assert!(!rt.elements().iter().any(|e| e.exiting), "nothing is left fading");
     }
+}
+
+#[test]
+fn the_apps_poll_starts_the_agent_of_a_launcher_on_screen() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
+    s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
+    s.open_new_chat(None, None, "test");
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    crate::tests::polled(&mut rt);
+    assert_eq!(store_calls_of(&rt.state, WsRequestType::SpawnAgent).len(), 1);
 }
