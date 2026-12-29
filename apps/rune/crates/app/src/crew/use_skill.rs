@@ -19,10 +19,13 @@ fn row(member: &str, skill: &CrewSkill, whose: Option<&str>) -> SkillRow {
 }
 
 /// Puts the words after what is there, on a line of their own. Those that are there already stay as
-/// they are.
+/// they are. In a group they are only there when they stand after the name of who is asked, because
+/// a copy of a skill has the same name.
 fn put(edit: &mut TextEdit, asks: Option<(&str, &str)>, words: &str) {
-    let named = |(id, _): (&str, &str)| edit.pills().any(|(_, pill)| pill == id);
-    let is_there = edit.text.contains(words) && asks.is_none_or(named);
+    let is_there = match asks {
+        Some((id, _)) => edit.pills().any(|(range, pill)| pill == id && edit.text[range.end..].trim_start().starts_with(words)),
+        None => edit.text.contains(words),
+    };
     edit.undo_group(|edit| {
         let end = edit.text.len();
         edit.set_selection(end, end);

@@ -107,6 +107,27 @@ fn a_group_asks_the_one_whose_skill_it_is() {
 }
 
 #[test]
+fn a_group_can_ask_two_for_a_skill_with_the_same_name() {
+    let mut rt = drawn(crew::group_chat_scene, DESKTOP);
+    let shop = Host::Group("shop-team".into());
+    update(&mut rt, |s| {
+        let list = &mut s.crew_ui.skills.list;
+        let copy = list.skill("bima", "invoices").cloned().expect("Bima's");
+        list.put_skill("mia", copy);
+        for _ in 0..2 {
+            for skill in ["skill:mia/replies", "skill:bima/invoices", "skill:mia/invoices"] {
+                s.composer_skill(&shop, skill, &mut Tx::default());
+            }
+        }
+    });
+    let (words, mentions) = message(&rt);
+    let asked = [("Mia", "Answer a complaint"), ("Bima", "Monthly invoices"), ("Mia", "Monthly invoices")];
+    let asked = asked.map(|(name, skill)| format!("@{name} use your skill \"{skill}\"."));
+    assert_eq!(words.trim_end(), asked.join(" "), "each once");
+    assert!(mentions.contains(&"mia".to_owned()) && mentions.contains(&"bima".to_owned()));
+}
+
+#[test]
 fn a_phone_shows_whose_each_skill_of_a_group_is() {
     let mut rt = drawn(crew::group_chat_scene, PHONE);
     update(&mut rt, |s| s.open_add_sheet(&Host::Group("shop-team".into())));
