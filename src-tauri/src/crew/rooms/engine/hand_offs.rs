@@ -485,7 +485,7 @@ impl RoomsEngine {
         log_turn("queued", turn);
         self.send_changes(std::slice::from_ref(turn));
         if let Some(work) = &turn.work_id {
-            send_works(&self.relay, &self.store, &[work.clone()], Vec::new());
+            send_works(&self.relay, &self.store, std::slice::from_ref(work), Vec::new());
         }
     }
 
