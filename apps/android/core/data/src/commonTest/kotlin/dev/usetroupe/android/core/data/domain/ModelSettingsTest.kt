@@ -357,6 +357,66 @@ class ModelSettingsTest : PlatformTest() {
         assertEquals(listOf("model sonnet-5-5", "thought_level low", "say go on"), host.told)
     }
 
+    /** Opus on high, then Sonnet, which the phone knows to be on medium. The agent keeps high when only its model changes. */
+    private fun PicksHost.knowsSonnet() {
+        showed(Running())
+        picker.offer(chat, "sonnet-5-5", options(Running("sonnet-5-5", "medium")).filter { it.id == "thought_level" })
+    }
+
+    @Test
+    fun `a message runs on the level that is shown with a model picked at rest`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        assertEquals(Running("sonnet-5-5", "medium"), host.shown)
+
+        host.type("go on")
+        runCurrent()
+
+        assertEquals(listOf("model sonnet-5-5", "thought_level medium", "say go on"), host.told)
+        assertEquals(Running("sonnet-5-5", "medium"), host.now)
+        assertEquals(host.now, host.shown)
+    }
+
+    @Test
+    fun `the level shown at rest stands when the agent comes back on the picked model`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        host.recorded(Running("sonnet-5-5", "low"))
+        host.startsOn = Running("sonnet-5-5", "low")
+
+        host.type("go on")
+        runCurrent()
+
+        assertEquals(listOf("thought_level medium", "say go on"), host.told)
+        assertEquals(host.now, host.shown)
+    }
+
+    @Test
+    fun `a running agent is put on the level that is shown with its new model`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        host.runs()
+        host.agents.refresh()
+
+        assertEquals(ControlResult.Ok, host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5")))
+
+        assertEquals(listOf("model sonnet-5-5", "thought_level medium"), host.told)
+        assertEquals(Running("sonnet-5-5", "medium"), host.shown)
+    }
+
+    @Test
+    fun `the level of a model the agent refuses is not set on the one it stays on`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        host.runs()
+        host.agents.refresh()
+        host.link.refuse(WsRequestType.SetModel, "acp_error", "Not on this plan.")
+
+        assertIs<ControlResult.Failed>(host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5")))
+
+        assertTrue(host.told.none { it.startsWith("thought_level") })
+        assertEquals(Running(), host.now)
+        assertEquals(Running(), host.shown)
+    }
+
     @Test
     fun `a late answer for one model leaves the settings of the next one picked`() = runTest(UnconfinedTestDispatcher()) {
         val host = PicksHost(backgroundScope)
