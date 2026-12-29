@@ -142,7 +142,7 @@ impl Host {
             let delta = registry.crawl(plan, now);
             let stored = match &self.loaded {
                 Some(loaded) => {
-                    commit(dir, loaded, &snapshot, plan, delta, at(now)).map(|(catalog, _)| {
+                    commit(dir, loaded, &snapshot, plan, delta, at(now)).map(|catalog| {
                         self.cursor = Some(catalog.source.clone());
                         self.loaded = Some(catalog);
                     })

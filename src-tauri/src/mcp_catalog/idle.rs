@@ -30,6 +30,10 @@ pub(super) const IDLE_WINDOW: Duration = Duration::from_secs(30 * 60);
 const CACHE_HEAD_BYTES: u64 = 256;
 const CACHE_ROWS_KEY: &[u8] = b",\"servers\":";
 
+/// The mean JSON size of a registry row: 90.6 MB for 110,254 rows on
+/// 2026-12-29. Heap trims need only the order of magnitude.
+const JSON_BYTES_PER_ROW: usize = 800;
+
 pub(super) struct IdleState {
     last_used: Mutex<Instant>,
     /// Source and size of the catalog that was unloaded last.
@@ -56,12 +60,12 @@ impl IdleState {
         self.unloaded.lock().clone()
     }
 
-    /// Schedules a heap trim for the memory behind `bytes` of registry JSON.
-    pub(super) fn note_json(&self, bytes: usize) {
+    /// Schedules a heap trim after `rows` rows were parsed or dropped.
+    pub(super) fn note_rows(&self, rows: usize) {
         // The trimmer's own counter is shared by every test in the process.
         #[cfg(test)]
-        self.noted.lock().push(bytes);
-        crate::heap_trim::note_read(bytes);
+        self.noted.lock().push(rows);
+        crate::heap_trim::note_read(rows.saturating_mul(JSON_BYTES_PER_ROW));
     }
 
     fn idle_for(&self) -> Duration {
@@ -128,16 +132,20 @@ impl IdleWatch {
             );
             return Outcome::Kept;
         }
+        // Under the write lock: a request touches the state before it reads the
+        // slot, so it is either seen here or finds the slot empty and reloads.
+        let mut slot = self.catalog.write();
         let idle = self.state.idle_for();
         if idle < IDLE_WINDOW {
             return Outcome::Used;
         }
-        let (items, json_bytes) = (catalog.items.len(), catalog.json_bytes);
+        let items = catalog.items.len();
         // Before the slot empties, so a status read finds one or the other.
         *self.state.unloaded.lock() = Some((catalog.source.clone(), items));
-        let unloaded = self.catalog.write().take();
+        let unloaded = slot.take();
+        drop(slot);
         drop((catalog, unloaded));
-        self.state.note_json(json_bytes);
+        self.state.note_rows(items);
         log::info!(
             "[mcp-catalog] catalog unloaded items={items} idle_secs={}",
             idle.as_secs()

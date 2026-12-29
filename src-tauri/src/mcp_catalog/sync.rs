@@ -364,14 +364,6 @@ impl RegistryCache {
         }
     }
 
-    fn json_bytes(&self) -> usize {
-        self.servers
-            .values()
-            .flatten()
-            .map(|row| row.get().len())
-            .sum()
-    }
-
     fn changes(&self) -> impl Iterator<Item = (String, Option<CatalogItem>)> + '_ {
         self.servers
             .iter()
@@ -467,16 +459,14 @@ fn source_after_sync(
 
 pub(crate) fn merge(base: &LoadedCatalog, cache: &RegistryCache) -> LoadedCatalog {
     let source = published_source(&base.source, cache);
-    let mut catalog = if cache.full {
+    if cache.full {
         LoadedCatalog::from_items(
             cache.changes().filter_map(|(_, item)| item).collect(),
             source,
         )
     } else {
         base.with_changes(cache.changes(), source)
-    };
-    catalog.json_bytes += cache.json_bytes();
-    catalog
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -622,7 +612,6 @@ fn update_cache(
     Ok(cache)
 }
 
-/// The catalog after the sync, and the bytes of registry JSON its cache holds.
 pub(crate) fn commit(
     dir: &Path,
     current: &LoadedCatalog,
@@ -630,7 +619,7 @@ pub(crate) fn commit(
     plan: SyncPlan,
     delta: Delta,
     started_at: DateTime<Utc>,
-) -> io::Result<(LoadedCatalog, usize)> {
+) -> io::Result<LoadedCatalog> {
     let changes: Vec<_> = if plan.is_full() {
         Vec::new()
     } else {
@@ -642,13 +631,12 @@ pub(crate) fn commit(
     };
     let cache = update_cache(dir, &current.source, snapshot, plan, delta, started_at)?;
     if plan.is_full() {
-        return Ok((merge(&LoadedCatalog::default(), &cache), cache.json_bytes()));
+        return Ok(merge(&LoadedCatalog::default(), &cache));
     }
-    let catalog = current.with_changes(
+    Ok(current.with_changes(
         changes,
         source_after_sync(&current.source, plan, started_at),
-    );
-    Ok((catalog, cache.json_bytes()))
+    ))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -826,7 +814,7 @@ impl McpCatalogService {
             // fold_cache refuses an incomplete overlay on a failed snapshot.
             let catalog = super::fold_cache((*base).clone(), Some(cache));
             let catalog = super::publish(&catalog_slot, &cursor, catalog);
-            idle.note_json(catalog.json_bytes);
+            idle.note_rows(catalog.items.len());
             Some(())
         })
         .await
@@ -873,18 +861,18 @@ impl McpCatalogService {
             // Drop the read guard before `publish` takes the write lock.
             let current = catalog_slot.read().as_ref().map(Arc::clone);
             if let Some(current) = current {
-                let (catalog, json_bytes) =
-                    commit(&dir, &current, &snapshot, plan, delta, started_at)?;
+                let catalog = commit(&dir, &current, &snapshot, plan, delta, started_at)?;
                 let count = catalog.items.len();
                 super::publish(&catalog_slot, &cursor_slot, catalog);
-                idle.note_json(json_bytes);
+                idle.note_rows(count);
                 Ok(Some(count))
             } else {
-                let json_bytes =
+                let rows =
                     update_cache(&dir, &source_for_cache, &snapshot, plan, delta, started_at)?
-                        .json_bytes();
+                        .servers
+                        .len();
                 *cursor_slot.lock() = Some(source_after_sync(&source_for_cache, plan, started_at));
-                idle.note_json(json_bytes);
+                idle.note_rows(rows);
                 Ok(None)
             }
         })

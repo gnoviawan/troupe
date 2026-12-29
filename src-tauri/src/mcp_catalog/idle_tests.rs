@@ -335,34 +335,31 @@ fn without_a_state_dir_only_the_snapshot_itself_survives_a_reload() {
 #[tokio::test(start_paused = true)]
 async fn each_load_sync_and_unload_schedules_a_heap_trim() {
     let noted = |service: &McpCatalogService| std::mem::take(&mut *service.idle.noted.lock());
-    let row_bytes = |name| row(name, "1.0.0", "a lab server").get().len();
-    let alpha = row_bytes("io.lab/alpha");
-    let both = alpha + row_bytes("io.lab/beta");
     let lab = Lab::new();
 
     lab.sync(delta(&[("io.lab/alpha", Some("1.0.0"))])).await;
-    assert_eq!(noted(&lab.service), [alpha], "a sync while unloaded");
+    assert_eq!(noted(&lab.service), [1], "a sync while unloaded");
     lab.page().await;
-    assert_eq!(noted(&lab.service), [alpha], "a load");
+    assert_eq!(noted(&lab.service), [1], "a load");
     lab.sync(delta(&[("io.lab/beta", Some("1.0.0"))])).await;
-    assert_eq!(noted(&lab.service), [both], "a sync while loaded");
+    assert_eq!(noted(&lab.service), [2], "a sync while loaded");
     sleep(IDLE_WINDOW + SECOND).await;
     assert!(!lab.service.is_loaded());
-    assert_eq!(noted(&lab.service), [alpha], "an unload");
+    assert_eq!(noted(&lab.service), [2], "an unload");
 
     let early = McpCatalogService::deferred(RunnerAvailability::default(), Arc::new(load_for_use));
     early.status().await;
     noted(&early);
     early.apply_cached_catalog(lab.dir.path()).await;
-    assert_eq!(noted(&early), [both], "a cache merged into a loaded one");
+    assert_eq!(noted(&early), [2], "a cache merged into a loaded one");
 }
 
 /// Every test in the process shares the trimmer's counter, so this notes far
 /// more than all the others together.
 #[test]
-fn noted_json_reaches_the_heap_trimmer() {
-    const HUGE: usize = 1 << 40;
+fn noted_rows_reach_the_heap_trimmer() {
+    const HUGE: usize = 1 << 32;
     let before = crate::heap_trim::noted_bytes();
-    IdleState::new().note_json(HUGE);
+    IdleState::new().note_rows(HUGE);
     assert!(crate::heap_trim::noted_bytes() - before >= HUGE as u64);
 }

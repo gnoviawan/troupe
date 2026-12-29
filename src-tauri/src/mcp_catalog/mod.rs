@@ -143,8 +143,8 @@ fn load_from(
     // A full cache replaces every snapshot row, so leave those unparsed.
     let base = if cache.as_ref().is_some_and(|cache| cache.full) {
         LoadedCatalog {
+            items: Vec::new(),
             source: snapshot,
-            ..LoadedCatalog::default()
         }
     } else {
         load_snapshot()
@@ -160,11 +160,11 @@ pub(crate) fn fold_cache(base: LoadedCatalog, cache: Option<sync::RegistryCache>
     if failed && cache.as_ref().is_none_or(|cache| !cache.full) {
         log::warn!("[mcp-catalog] snapshot load failed, waiting for a full crawl");
         return LoadedCatalog {
+            items: Vec::new(),
             source: McpCatalogSource {
                 updated_at: None,
                 sample: true,
             },
-            ..LoadedCatalog::default()
         };
     }
     match cache {
@@ -400,7 +400,7 @@ impl McpCatalogService {
             // so a cache is not skipped when attach races the first load.
             let dir = watch.state_dir.lock().clone();
             let loaded = publish(&watch.catalog, &cursor, loader(dir));
-            watch.state.note_json(loaded.json_bytes);
+            watch.state.note_rows(loaded.items.len());
             watch.state.touch();
             // Here, not after the await: a cancelled request still loads.
             runtime.spawn(watch.clone().run());
