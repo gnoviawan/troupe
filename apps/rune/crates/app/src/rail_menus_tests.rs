@@ -921,3 +921,23 @@ fn a_project_with_the_id_quick_chats_keeps_its_own_show_more_on_this_device() {
     assert!(s.chats_shown_all("quick-chats"), "the project's list shows all");
     assert!(!s.rail.shown_all.contains("quick-chats"), "Quick chats' own Show more is untouched");
 }
+
+/// `ColorPickerPopover` with a finger: 44 point targets that don't overlap, inside the phone.
+#[test]
+fn the_colours_can_be_hit_with_a_finger() {
+    for touch in [false, true] {
+        let mut rt = desktop();
+        secondary(&mut rt, "project-item-p-b");
+        tap(&mut rt, "project-menu-item2");
+        // Last, because a press of the test's mouse ends touch mode.
+        rt.set_touch_controls(touch);
+        for n in 0..10 {
+            rt.frame(1.0 + f64::from(n) * 0.05);
+        }
+        let mut swatches: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("swatch-"))).map(|e| e.rect).collect();
+        swatches.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let side = if touch { 44.0 } else { 24.0 };
+        assert!(swatches.iter().all(|r| r[2] == side && r[3] == side), "touch {touch}: {swatches:?}");
+        assert!(swatches.windows(2).all(|p| p[1][0] >= p[0][0] + p[0][2] - 0.5 || p[1][1] >= p[0][1] + p[0][3] - 0.5), "touch {touch}: {swatches:?}");
+    }
+}
