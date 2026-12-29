@@ -38,7 +38,7 @@ pub use apps_scenes::{
 };
 #[cfg(test)]
 pub(crate) use apps_scenes::checks_gmail;
-mod apps_view;
+pub(crate) mod apps_view;
 pub(crate) mod app_source;
 mod app_source_calls;
 mod app_source_view;

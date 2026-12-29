@@ -888,8 +888,7 @@ fn an_app_has_its_logo_and_says_on() {
     crew::apps_step_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
     assert!(shows(&rt, "On") && !shows(&rt, "Connected"));
-    let letters = rt.elements().into_iter().filter(|e| e.text.as_deref() == Some("G")).count();
-    assert_eq!(letters, 1, "Google Sheets has a letter, and Gmail its own picture");
+    assert!(shows(&rt, "S") && !shows(&rt, "G"), "Google Sheets has a letter, and Gmail its own picture");
 }
 
 fn claude_only(status: &str) -> Value {

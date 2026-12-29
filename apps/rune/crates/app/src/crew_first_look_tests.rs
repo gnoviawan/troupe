@@ -63,3 +63,17 @@ fn a_sign_in_of_the_apps_step_says_where_it_goes_on_and_can_be_cancelled() {
         assert!(who[0] + who[2] <= row[0] + row[2], "the buttons stay in the row: {who:?} in {row:?}");
     }
 }
+
+/// Bright tiles as people know them, each with a letter they can read.
+#[test]
+fn the_letter_on_every_known_apps_colour_can_be_read() {
+    let t = theme::tokens("termul", true);
+    let colors = |name: &str| crew::apps_view::tile_colors(t, model::crew_apps::tint(name));
+    for (name, own) in model::crew_apps::KNOWN_TINTS {
+        let (fill, ink) = colors(name);
+        assert_eq!(fill.hex(), format!("{own}ff"), "{name}");
+        assert!(ui::paint::contrast(fill, ink) >= 3.0, "{name}");
+    }
+    assert_eq!(colors("Google Sheets").1, rune::Color::WHITE);
+    assert_eq!(colors("Airtable").1, rune::Color::BLACK, "white can't be read on yellow");
+}
