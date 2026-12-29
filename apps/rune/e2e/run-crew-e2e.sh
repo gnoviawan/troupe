@@ -9,7 +9,8 @@
 # makes files. A failure in any fails the script. The caller normally runs this
 # under xvfb-run. Usage:
 #   apps/rune/e2e/run-crew-e2e.sh <troupe-server-bin> <troupe-rune-bin> <out-dir>
-# E2E_JOURNEY=crew, first-run, until-done, check, phone or made drives only that one.
+# E2E_JOURNEY=crew, first-run, until-done, check, phone or made drives only that one,
+# and E2E_JOURNEY=until-done,check those two.
 set -uo pipefail
 
 SERVER_BIN=${1:?troupe-server binary path required}
@@ -18,13 +19,15 @@ OUT=$(realpath -m "${3:?artifact output directory required}")
 REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PORT=${E2E_PORT:-8288}
 JOURNEY=${E2E_JOURNEY:-all}
-case "$JOURNEY" in
-  all | crew | first-run | until-done | check | phone | made) ;;
-  *)
-    echo "unknown E2E_JOURNEY: $JOURNEY" >&2
-    exit 2
-    ;;
-esac
+for name in ${JOURNEY//,/ }; do
+  case "$name" in
+    all | crew | first-run | until-done | check | phone | made) ;;
+    *)
+      echo "unknown E2E_JOURNEY: $name" >&2
+      exit 2
+      ;;
+  esac
+done
 TOKEN=rune-crew-e2e-token
 
 mkdir -p "$OUT"
@@ -257,9 +260,6 @@ start_portal() {
   return 1
 }
 
-# A teammate that makes files. What leaves the app is caught here: a post by the
-# app Posts, a copy by a stand-in for the window that asks where to keep it, and an
-# address by a stand-in for xdg-open. The drive opens that in the real browsers.
 # names_to <port>: every question for a name below made.internal goes there, so that it can be counted.
 # Only on GitHub's runner, whose own settings this changes.
 names_to() {
@@ -270,6 +270,9 @@ names_to() {
     sudo systemctl restart systemd-resolved || echo "names below made.internal are not counted"
 }
 
+# A teammate that makes files. What leaves the app is caught here: a post by the
+# app Posts, a copy by a stand-in for the window that asks where to keep it, and an
+# address by a stand-in for xdg-open. The drive opens that in the real browsers.
 drive_made() {
   local dir="$OUT/made" port=$((PORT + 5)) counter_port=$((PORT + 105)) bus_address=
   rm -rf "$OUT/made" "$OUT/made-summary.md"
@@ -301,7 +304,7 @@ drive_made() {
 failed=0
 journey() {
   local name=$1 drive=$2
-  if [[ "$JOURNEY" != all && "$JOURNEY" != "$name" ]]; then return 0; fi
+  if [[ "$JOURNEY" != all && ",$JOURNEY," != *",$name,"* ]]; then return 0; fi
   "$drive"
   local drove=$?
   stop_all

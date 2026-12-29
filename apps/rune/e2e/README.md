@@ -54,11 +54,11 @@ What leaves the app is caught by stand-ins, and each part looks at what really a
 
 The journey has nine parts: an invoice (open, keep, changed, changed while it is open, another name, gone), pictures with a folder and a table, groups, a post with a picture that is swapped before the yes and after it, a post in Codex's shape, a folder of the person, the page, the rows after an app restart, and thirty answers.
 
-`tests/e2e/made-answers.json` has those: made up in the manner of real AIs, in four languages, each with the files that such a turn leaves and the rows a person would look for. `made-answers.md` has what the host found beside it. The part doesn't fail when they differ, because some differ today.
+`tests/e2e/made-answers.json` has those: made up in the manner of real AIs, in four languages, each with the files that such a turn leaves and the rows a person would look for. `made-answers.md` has what the host found beside it. The part doesn't fail when they differ, because four differ today: a script that the answer names waits behind "1 more file", and a note that nobody asked for has a row.
 
 ## Artifacts
 
-The workflow always uploads `rune-crew-e2e-artifacts`:
+The workflow drives the six journeys in four jobs side by side, `crew,first-run`, `until-done,check`, `phone` and `made`. Each job always uploads its own artifact, `rune-crew-e2e-<journeys>`:
 
 - numbered PNG screenshots for every verified state;
 - `summary.md` with the pass/fail status of each named step;
@@ -88,7 +88,7 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1500x1200x2
   /tmp/rune-crew-e2e
 ```
 
-`workflow_dispatch` runs the same workflow without opening a PR and accepts a `reason` input so the run records why it was started. Its `journey` input drives one journey alone: `gh workflow run rune-crew-e2e.yml --ref <branch> -f journey=until-done`. On a checkout `E2E_JOURNEY=until-done` before the runner does the same.
+`workflow_dispatch` runs the same workflow without opening a PR and accepts a `reason` input so the run records why it was started. Its `journey` input drives one journey alone: `gh workflow run rune-crew-e2e.yml --ref <branch> -f journey=until-done`. On a checkout `E2E_JOURNEY=until-done` before the runner does the same, and `E2E_JOURNEY=until-done,check` drives those two.
 
 ## How to add a flow
 

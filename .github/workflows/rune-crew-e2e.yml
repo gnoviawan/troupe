@@ -15,7 +15,7 @@ on:
       - 'tests/e2e/fake-check-turns.ts'
       - 'tests/e2e/fake-phone-turns.ts'
       - 'tests/e2e/fake-made-*.ts'
-      - 'tests/e2e/hostile-page.txt'
+      - 'tests/e2e/hostile-*.txt'
       - 'tests/e2e/made-answers.json'
       - 'tests/e2e/seeded-server-args.ts'
   workflow_dispatch:
@@ -186,10 +186,15 @@ jobs:
           retention-days: 7
 
   live-e2e:
-    name: Drive Crew live
+    name: Drive Crew live (${{ matrix.journeys }})
     needs: [server, app]
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # One after the other the six take 85 minutes, so all of them go in four jobs side by side.
+        journeys: ${{ fromJSON((inputs.journey || 'all') == 'all' && '["crew,first-run","until-done,check","phone","made"]' || format('["{0}"]', inputs.journey)) }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -231,7 +236,7 @@ jobs:
       - name: Drive the Crew journey
         env:
           MANUAL_REASON: ${{ inputs.reason }}
-          E2E_JOURNEY: ${{ inputs.journey || 'all' }}
+          E2E_JOURNEY: ${{ matrix.journeys }}
         run: |
           chmod +x server-bin/troupe-server rune-bin/troupe-rune apps/rune/e2e/run-crew-e2e.sh
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
@@ -255,7 +260,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
-          name: rune-crew-e2e-artifacts
+          name: rune-crew-e2e-${{ matrix.journeys }}
           # Not app-data/: it holds the run's throwaway device key.
           path: |
             ${{ runner.temp }}/rune-crew-e2e-artifacts/*.png
