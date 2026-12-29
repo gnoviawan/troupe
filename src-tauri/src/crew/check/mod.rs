@@ -48,7 +48,10 @@
 //!   struct Known            one for the crew, a field of `CrewStore`
 //!   fn Known::heard(&self, chat: &str, address: &Address) -> Heard
 //!   fn Known::almost(&self, chat: &str, address: &Address) -> Option<Almost>
-//!       `Sites::almost`, with `may_name` as the place of `chat` has it.
+//!       `Sites::almost`, with `may_name` as the place of `chat` has it. Also
+//!       of one that is known, until something went there.
+//!   fn Known::catch_up(&self)
+//!       Reads what tools gave until now. A request is looked into after that.
 //!   fn Known::talk(&self, chat: &str) -> Talk
 //!   fn Known::asks_for(&self, chat: &str, to: &[Address])
 //!       A request of the running answer goes to these, so they are no longer

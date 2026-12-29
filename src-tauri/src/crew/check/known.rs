@@ -4,9 +4,9 @@
 //!
 //! An address is learned at these doors:
 //!
-//! - the user writes: [`Known::begins`] and [`Known::adds`] for the running
-//!   answer of a chat, [`Known::wrote`] for a role, a routine or a line of a
-//!   skill, [`Known::wrote_before`] for a saved talk;
+//! - the user writes: [`Known::begins`], [`Known::adds`] and [`Known::edits`]
+//!   for the running answer of a chat, [`Known::wrote`] for a role, a routine or
+//!   a line of a skill, [`Known::wrote_before`] for a saved talk;
 //! - a request is let through: [`Known::went`];
 //! - a tool answers: [`Known::hears`], see [`super::heard`].
 //!

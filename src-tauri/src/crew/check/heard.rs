@@ -3,8 +3,8 @@
 //!
 //! Heard is a call that worked, and only then, because an answer grows while a
 //! call runs. What the member put into the call is noted too: when that comes
-//! back from an app, it does not come from outside. Not heard are the tools of the host itself and those that think,
-//! which give back what an AI wrote.
+//! back from an app, it does not come from outside. Not heard are the tools of
+//! the host itself and those that think, which give back what an AI wrote.
 //!
 //! A place for people is a field such as "from" or "email", and a line such as
 //! "From:" at the top of a mail, before its first empty line. Only an app has
