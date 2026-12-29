@@ -57,6 +57,9 @@ pub struct Message {
     pub mentions: Vec<String>,
     #[serde(default)]
     pub files: Vec<GroupFile>,
+    /// The messenger on the person's phone it was written in (`crew_via`).
+    #[serde(default, deserialize_with = "soft")]
+    pub via: Option<String>,
     /// Nothing was written. The host has words of its own there, for clients that show no files.
     #[serde(default)]
     only_files: bool,

@@ -266,6 +266,8 @@ mod crew_member_initiative_tests;
 #[cfg(test)]
 mod crew_knows_tests;
 #[cfg(test)]
+mod crew_via_tests;
+#[cfg(test)]
 mod crew_remembered_tests;
 #[cfg(test)]
 mod crew_learned_tests;
@@ -1738,6 +1740,15 @@ fn window_spec() -> AppSpec<State> {
             ("crew-phone-steps", crew::phone_steps_scene),
             ("crew-phone-turned-off", crew::phone_turned_off_scene),
             ("crew-today-phone-broken", crew::today_phone_broken_scene),
+            ("crew-today-phone-broken-light", crew::today_phone_broken_light_scene),
+            ("crew-chat-via", crew::chat_via_scene),
+            ("crew-chat-via-light", crew::chat_via_light_scene),
+            ("crew-group-via", crew::group_via_scene),
+            ("crew-group-via-light", crew::group_via_light_scene),
+            ("code-crew-chat-via", crew::code_chat_via_scene),
+            ("code-crew-chat-via-light", crew::code_chat_via_light_scene),
+            ("crew-approval-answered-there", crew::approval_answered_there_scene),
+            ("crew-approval-answered-there-light", crew::approval_answered_there_light_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
