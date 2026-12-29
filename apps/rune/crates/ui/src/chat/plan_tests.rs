@@ -47,10 +47,10 @@ fn a_new_plan_opens_on_the_phone_and_shuts_its_details() {
     let mut r = Reader::default();
     r.note_plan("s", Some(&plan(&[("A", "pending")])));
     assert!(r.plan_collapsed("s", false, true), "the phone starts folded");
-    r.toggle_plan_entry("s", 0);
+    r.toggle_plan_entry("s", "content:A");
     r.note_plan("s", Some(&plan(&[("B", "pending")])));
     assert!(!r.plan_collapsed("s", false, true), "setCollapsed(settled) on a new plan");
-    assert!(!r.is_plan_entry_open("s", 0), "the old entry's detail does not carry over");
+    assert!(!r.is_plan_entry_open("s", "content:A"), "the old entry's detail does not carry over");
 }
 
 #[test]

@@ -382,7 +382,7 @@ fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> O
     let entries = s.session.chat.acp.plans.get(session_id).filter(|e| !e.is_empty())?;
     let reader = &s.session.chat.reader;
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
-    let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
+    let opened = |id: &str| reader.is_plan_entry_open(session_id, id);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))
 }
 

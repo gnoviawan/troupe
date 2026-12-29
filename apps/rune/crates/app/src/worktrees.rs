@@ -630,8 +630,12 @@ impl State {
         };
         let stored = p.client.worktrees.clone().unwrap_or_default();
         let merged = wt::merge_worktrees(&stored, &listed, root, &model::snapshots::iso(epoch_ms()));
-        if merged != stored {
-            self.update_client(project, ClientFields { worktrees: Some(merged), ..ClientFields::default() });
+        // Only a repository has a listing: `git init` can have come after the last look, and one
+        // without a commit has no branch that would say so.
+        let is_git_repo = (p.client.is_git_repo != Some(true)).then_some(true);
+        let worktrees = (merged != stored).then_some(merged);
+        if is_git_repo.is_some() || worktrees.is_some() {
+            self.update_client(project, ClientFields { is_git_repo, worktrees, ..ClientFields::default() });
         }
         self.settle_pending_pick(project);
         self.reconciler_symlinks(project, root);

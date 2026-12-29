@@ -108,6 +108,19 @@ pub(crate) fn identity(entry: &PlanEntry) -> String {
     }
 }
 
+/// What names each entry while the list changes around it: its identity, and for a twin its
+/// count among them.
+pub(crate) fn entry_ids(entries: &[PlanEntry]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut name = |entry: &PlanEntry| {
+        let id = identity(entry);
+        let twin = seen.iter().filter(|k| **k == id).count();
+        seen.push(id.clone());
+        if twin == 0 { id } else { format!("{id}#{twin}") }
+    };
+    entries.iter().map(&mut name).collect()
+}
+
 impl Reader {
     /// `PlanPanel`'s effect on a list change: the session now shows `entries`. A list that
     /// shares no entry with the last one shown is a new plan: it opens unless already finished,
@@ -194,7 +207,7 @@ fn entry_label(t: &Tokens, e: &PlanEntry, key: &str, still: bool) -> Vec<El> {
 
 /// The panel for `session`'s `entries`, folded when `collapsed`; `opened` says which entries
 /// show their detail.
-pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry], collapsed: bool, opened: &dyn Fn(usize) -> bool, phone: bool, lenses: Lenses<S>) -> El {
+pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry], collapsed: bool, opened: &dyn Fn(&str) -> bool, phone: bool, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let still = crate::base::shimmer_text::reduced_motion();
     let total = entries.len();
@@ -256,17 +269,13 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
         .transition(Transition::none())
         .child(bar);
     if !collapsed {
-        let mut seen: Vec<String> = Vec::new();
-        let rows = entries.iter().enumerate().map(|(n, e)| {
-            let id = identity(e);
-            let twin = seen.iter().filter(|k| **k == id).count();
-            seen.push(id.clone());
-            let key = if twin == 0 { format!("plan-item-{session}-{id}") } else { format!("plan-item-{session}-{id}#{twin}") };
+        let rows = entries.iter().zip(entry_ids(entries)).enumerate().map(|(n, (e, id))| {
+            let key = format!("plan-item-{session}-{id}");
             let mut r = row().w_full().min_h(28.0).gap(6.0).px(6.0).py(2.0).items_center().radius(6.0).children(entry_label(t, e, &key, still));
             let (enter, delay) = entry_enter(n, still);
             let item = col().key(key.clone()).w_full().transition(enter).enter_delay(delay);
             let Some(more) = detail(e) else { return item.child(r) };
-            let open = opened(n);
+            let open = opened(&id);
             let session = session.to_owned();
             r = r
                 .key(format!("plan-entry-{n}"))
@@ -276,7 +285,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .child(chevron(t, open, 14.0, c.muted_foreground).key(format!("{key}-chevron")))
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     glide(tx, t, !open, still);
-                    (lenses.reader_mut)(s).toggle_plan_entry(&session, n);
+                    (lenses.reader_mut)(s).toggle_plan_entry(&session, &id);
                 });
             let mut item = item.child(r);
             if open {
