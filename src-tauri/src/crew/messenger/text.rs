@@ -1,16 +1,17 @@
 //! What a teammate said, as it goes to the phone: with who said it over it,
 //! without anything that must not leave the computer, and with the files that
-//! it links behind it.
+//! the turn made or that it links behind it.
 //!
 //! Whether it fits into one message is found out when it is sent
 //! ([`outbox`](super::outbox)): only then the messenger can say no.
 
 use std::path::PathBuf;
 
-use super::files_out;
+use super::files_out::Turns;
+use super::files_later::FilesLater;
 use super::routing::To;
 use super::store::{About, Parcel, ReadUpTo, Say};
-use super::{words, MessageRef, Out, Words};
+use super::{installed, now, words, MessageRef, Out, Words};
 use crate::crew::model::CrewState;
 use crate::crew::secrets::contains_secret;
 
@@ -37,10 +38,14 @@ pub(super) struct Answer<'a> {
     pub read: Option<ReadUpTo>,
     /// The real path of the teammate's home, if it can be read.
     pub home: Option<PathBuf>,
+    /// Where it was said, for the files that were made there.
+    pub said_in: Turns<'a>,
 }
 
 impl Answer<'_> {
-    /// Everything to send for it, in order.
+    /// Everything to send for it, in order. While the host still looks at what
+    /// the turn made it goes without files, and they come later
+    /// ([`FilesLater`]).
     pub(super) fn says(self, crew: &CrewState) -> Vec<Say> {
         let id = format!("answer:{}", self.id);
         let about = |read| About {
@@ -57,57 +62,67 @@ impl Answer<'_> {
             }),
             about: about(None),
         };
-        let Some(text) = self.text else {
-            return vec![plain(&id, &words::said_nothing(self.who))];
-        };
         // As it was said: what is taken out below could hide a part of one.
-        if contains_secret(text) {
+        if self.text.is_some_and(contains_secret) {
             return vec![plain(&id, &words::has_secret(self.who))];
         }
-        let (mut text, links) = without_files(text);
-        let mut files: Vec<PathBuf> = Vec::new();
-        let mut stay = 0;
-        for link in &links {
-            let home = self.home.as_deref();
-            match home.map(|home| files_out::find(home, link, crew)) {
-                Some(files_out::Found::HasIt(path)) if files.contains(&path) => {}
-                Some(files_out::Found::HasIt(path)) if files.len() < files_out::MOST => {
-                    files.push(path);
-                }
-                Some(files_out::Found::HasIt(_) | files_out::Found::StaysHere) => stay += 1,
-                Some(files_out::Found::Nothing) | None => {}
+        let (text, links) = match self.text {
+            Some(text) => {
+                let (text, links) = without_files(text);
+                (Some(text), links)
             }
-        }
-        if stay > 0 {
-            text = format!("{}\n\n{}", text.trim_end(), words::files_stay(stay));
-        }
+            None => (None, Vec::new()),
+        };
         let who = match self.group {
             Some(group) => words::in_group(self.who, group),
             None => self.who.to_string(),
         };
-        let mut says = vec![Say {
-            id,
-            parcel: Parcel::Message(Out {
-                who: Some(who.into()),
-                words: Words::Markdown(text.into()),
-                buttons: Vec::new(),
-                answers: self.answers.clone(),
-                silent: false,
-            }),
-            about: about(self.read.clone()),
-        }];
-        for (at, path) in files.into_iter().enumerate() {
-            says.push(Say {
-                id: format!("sent-file:{}:{at}", self.id),
-                parcel: Parcel::File {
-                    name: files_out::name_of(&path),
-                    path,
-                    answers: None,
-                    // The answer rang already.
-                    silent: true,
+        let files = self.said_in.files();
+        let sorted = files
+            .as_ref()
+            .map(|files| files.sort(self.home.as_deref(), &links, crew));
+        if sorted.is_none() {
+            if let Some(messenger) = installed() {
+                messenger.queue.files_later.add(FilesLater {
+                    answer: self.id.to_string(),
+                    answers: self.answers.clone(),
+                    about: about(None),
+                    links,
+                    home: self.home.clone(),
+                    chat: self.said_in.chat.to_string(),
+                    turns: self.said_in.turns.to_vec(),
+                    since: now(),
+                });
+            }
+        }
+        let sorted = sorted.unwrap_or_default();
+        let with_stay = |text: &str| match sorted.stay {
+            0 => text.to_string(),
+            stay => format!("{}\n\n{}", text.trim_end(), words::files_stay(stay)),
+        };
+        let first = match text {
+            Some(text) => Say {
+                id,
+                parcel: Parcel::Message(Out {
+                    who: Some(who.into()),
+                    words: Words::Markdown(with_stay(&text).into()),
+                    buttons: Vec::new(),
+                    answers: self.answers.clone(),
+                    silent: false,
+                }),
+                about: about(self.read.clone()),
+            },
+            None => match files.and_then(|files| files.under.sentence(&who)) {
+                Some(made) => Say {
+                    about: about(self.read.clone()),
+                    ..plain(&id, &with_stay(&made))
                 },
-                about: about(None),
-            });
+                None => plain(&id, &words::said_nothing(self.who)),
+            },
+        };
+        let mut says = vec![first];
+        for (at, file) in sorted.go.into_iter().enumerate() {
+            says.push(file.say(self.id, at, None, about(None)));
         }
         says
     }
