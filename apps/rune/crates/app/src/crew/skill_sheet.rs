@@ -579,11 +579,15 @@ impl Page<'_> {
                 }
             }));
         }
-        menu.item(super::skill_give::item(self.s, self.sheet)).item(MenuItem::new("Delete").destructive().on_select(|s: &mut State| {
+        let mut delete = MenuItem::new("Delete").destructive();
+        if self.sheet.filled() {
+            delete = delete.disabled(true).description("Save your changes first");
+        }
+        let delete = delete.on_select(|s: &mut State| {
             s.close(MENU);
             s.delete_skill();
-        }))
-        .overlay(self.t, layer, "crew-skill-more");
+        });
+        menu.item(super::skill_give::item(self.s, self.sheet)).item(delete).overlay(self.t, layer, "crew-skill-more");
     }
 }
 

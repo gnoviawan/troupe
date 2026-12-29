@@ -204,3 +204,17 @@ fn words_typed_in_a_new_skill_that_closed_can_be_saved_as_one() {
     let rt = closed(false);
     assert!(says(&rt, "This suggestion isn't open any more.") && !present(&rt, "crew-skill-save"));
 }
+
+#[test]
+fn a_skill_with_words_that_are_not_saved_is_not_deleted_with_one_press() {
+    let off = |typed: bool| {
+        let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
+        if typed {
+            write(&mut rt, "crew-skill-name", " 2027");
+        }
+        tap_settled(&mut rt, "crew-skill-more");
+        let delete = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Delete") && !e.exiting);
+        delete.expect("the row of the menu").disabled
+    };
+    assert!(off(true) && !off(false));
+}
