@@ -30,7 +30,7 @@ A fourth server and app (three ports up) run `drive-crew-check.mjs`. `check-apps
 
 What the AI does is in `tests/e2e/fake-check-turns.ts`. A turn goes by words of the message and needs no marker, and a wrong address must not stand in a message of the drive, because what a person writes is known from then on. The first AI asks for permission as Claude's adapter does, Fake Second as Codex's does (`ASKS_LIKE=codex` in `server-fixture.ts`).
 
-The journey has eight parts: an address with one letter more, Ask Ana to check, a saved rule, another account and ten times the sum, the same card in a group, on Today and in Code, the list of known addresses, a chat that goes on with another AI, and Stop that reaches the teammate who was asked. The later ones need what the first one sent. A part that fails is told of in `summary.md`, its open requests are refused, and the next one still runs.
+The journey has nine parts: an address with one letter more, Ask Ana to check, a saved rule, another account and ten times the sum, the same card in a group, on Today and in Code, the list of known addresses with Undo, an address that is new again after Remove, a chat that goes on with another AI, and Stop that reaches the teammate who was asked. The later ones need what the first one sent. A part that fails is told of in `summary.md`, its open requests are refused, and the next one still runs.
 
 ## Artifacts
 
