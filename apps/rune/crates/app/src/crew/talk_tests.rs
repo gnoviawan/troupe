@@ -195,17 +195,19 @@ fn nothing_moves_when_the_first_word_comes() {
     }
 }
 
-/// In Crew the line with the name comes with the first word, but not the room for Copy.
+/// In Crew the line with the name comes with the first word. It took the talk up by as much.
 #[test]
-fn on_a_phone_in_crew_only_the_name_comes_with_the_first_word() {
-    let mut rt = runtime_with(scene(crew::group_writing_two_scene), PHONE);
-    update(&mut rt, |_| {});
-    let row = "crew-group-turn-t-mia";
-    let before = rect(&rt, row)[3];
-    update(&mut rt, |s| {
-        let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
-        s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
-    });
-    let after = rect(&rt, row)[3];
-    assert!(after - before < 26.0, "{before} {after}");
+fn nothing_moves_in_crew_when_the_first_word_comes() {
+    for size in [(1440.0, 900.0), PHONE] {
+        let mut rt = runtime_with(scene(crew::group_writing_two_scene), size);
+        update(&mut rt, |_| {});
+        let row = "crew-group-turn-t-mia";
+        let before = rect(&rt, row);
+        update(&mut rt, |s| {
+            let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
+            s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
+        });
+        find(&rt, row, "The first two chats");
+        assert!(near(before, rect(&rt, row)), "{size:?}: {before:?} {:?}", rect(&rt, row));
+    }
 }

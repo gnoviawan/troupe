@@ -63,9 +63,9 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     // Copy between the words and what stands under them would part the two. A long press has it too.
     let is_last = words_last && p.last.as_ref() == Some(&turn.id);
     if nothing && !p.look().code {
-        let waits = waiting(p, turn);
-        // The room for Copy, with the gap over it.
-        return if is_last { waits.pb(10.0 + talk::COPY_PHONE) } else { waits };
+        // The room for the first word, and on a phone for Copy with the gap over it.
+        let waits = col().w_full().min_h(p.look().first_word()).child(waiting(p, turn));
+        return col().w_full().pb(if is_last { talk::BETWEEN + talk::COPY_PHONE } else { 0.0 }).child(waits);
     }
     match turn.state {
         // In Code the face and the name stand over it, where they stay when the first word comes.
