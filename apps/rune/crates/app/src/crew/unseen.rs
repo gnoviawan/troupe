@@ -2,8 +2,9 @@
 //! teammates that know of it ask first, so this window says that it was seen only when a person is
 //! here and had all of it in front of them: they pressed something, used a key or sent something
 //! after the words came, or opened the talk with that press, and then the beginning and the end of
-//! each message were in view, at once or one after the other. An open window alone says nothing,
-//! though it marks the talk as read (`rail_read`, `group_read`).
+//! each message were in view, at once or one after the other. In a talk too low for an end the
+//! beginning is enough. An open window alone says nothing, though it marks the talk as read
+//! (`rail_read`, `group_read`).
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -38,7 +39,7 @@ const REFUSED: [&str; 4] = [APPROVE_NOT_ALLOWED, "forbidden", "REMOTE_POLICY_VIE
 /// the edge of the talk.
 const LINE: f32 = 66.0;
 /// And so much its end. Under its last line stand where it came from and what can be done with it.
-/// A talk that is lower than this shows too little to read in.
+/// A talk that is lower than this has no room for it, so there the beginnings count.
 const END: f32 = 114.0;
 /// How far a line can stand out of the talk and still be in view.
 const SLACK: f32 = 2.0;
@@ -156,14 +157,35 @@ impl Places {
         let Some((&[_, top, _, height], ([_, y, _, high], words))) = self.talks.get(talk).zip(row) else { return [false; PARTS] };
         let [from, to] = self.sight.get();
         let (top, bottom) = (top.max(from), (top + height).min(to));
-        let height = bottom - top;
-        if height < END {
+        // What covers a part of a talk does not make it a low one.
+        let (whole, height) = (height, bottom - top);
+        let is_low = whole < END;
+        if height < if is_low { (whole - SLACK).max(LINE) } else { END } {
             return [false; PARTS];
         }
         let words = words.map_or(y, |[_, words, ..]| words);
-        let end = high.min(END).min(height - TOP);
-        [(y, high.min(LINE)), (words, (y + high - words).min(LINE)), (y + high - end, end)]
-            .map(|(at, high)| at >= top - SLACK && at + high <= bottom + SLACK)
+        let rest = y + high - words;
+        let parts = if is_low {
+            let begins = (words, rest.min((LINE + y - words).max(LINE - TOP)));
+            [(y, high.min(LINE)), begins, begins]
+        } else {
+            let end = high.min(END).min(height - TOP);
+            [(y, high.min(LINE)), (words, rest.min(LINE)), (y + high - end, end)]
+        };
+        parts.map(|(at, high)| at >= top - SLACK && at + high <= bottom + SLACK)
+    }
+
+    /// How far under the top of its talk a message is to stand, so that what nobody saw of it is in
+    /// view. In a low talk that is its beginning, and after that its words, which can stand under a
+    /// picture.
+    fn goes_at(&self, talk: &str, id: &str, saw_row: bool) -> f32 {
+        let Some(&[_, _, _, height]) = self.talks.get(talk) else { return TOP };
+        let under = |part: f32| TOP.min(height - part).max(0.0);
+        let at = self.messages.get(&(talk.to_owned(), id.to_owned()));
+        match at.and_then(|at| at.row.zip(at.words)) {
+            Some(([_, row, ..], [_, words, ..])) if saw_row && height < END => under(LINE - TOP) - (words - row),
+            _ => under(LINE),
+        }
     }
 }
 
@@ -252,6 +274,12 @@ impl Looks {
     fn first(&self, talk: &Talk) -> Option<&str> {
         let mut messages = self.talks.get(talk)?.messages.iter();
         messages.find(|(_, read)| !read.is_done()).map(|(id, _)| id.as_str())
+    }
+
+    /// Whether the beginning of that message was seen.
+    fn saw_row(&self, talk: &Talk, id: &str) -> bool {
+        let messages = self.talks.get(talk).map(|unseen| &unseen.messages);
+        messages.into_iter().flatten().any(|(other, read)| other == id && read.parts[0] == Sight::Seen)
     }
 
     fn has(&self, id: &str) -> bool {
@@ -467,7 +495,9 @@ impl State {
                     // Code names the row after the message.
                     Talk::Member(_) => id,
                 };
-                tx.scroll_key_to(row, TOP);
+                let looks = &self.crew_ui.rooms.looks;
+                let at = looks.places.goes_at(&name, &first, looks.saw_row(&goes.talk, &first));
+                tx.scroll_key_to(row, at);
             } else {
                 self.crew_ui.rooms.looks.goes = Some(Goes { is_here: true, ..goes });
             }

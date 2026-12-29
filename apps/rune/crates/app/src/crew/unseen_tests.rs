@@ -503,6 +503,32 @@ fn a_teammates_chat_is_looked_at_in_code_as_well() {
     assert_eq!(told(&rt), [raka]);
 }
 
+/// Beside an open keyboard or in a flat window a talk can be too low for a whole message. "Read it"
+/// did nothing there, and the teammate went on asking.
+#[test]
+fn read_it_shows_the_beginning_in_a_talk_that_is_too_low_for_more() {
+    let talk = |rt: &Runtime<State>| rt.state.crew_ui.rooms.looks.places.talks[&crew_rooms::scope(GROUP)];
+    for wide in [DESKTOP.0, PHONES[0].0] {
+        let around = 700.0 - talk(&group_with(1, 20, 10, (wide, 700.0)))[3];
+        for high in [LINE + 4.0, END - 10.0] {
+            let size = (wide, around + high);
+            let mut rt = group_with(1, 20, 10, size);
+            let [_, top, _, height] = talk(&rt);
+            assert!((LINE..END).contains(&height), "{size:?}: the talk is {height} high");
+            hears(&mut rt, &[with(in_group(7), &["m-10"])]);
+            update_in_place(&mut rt, |s| {
+                s.crew_ui.rooms.looks.person_is_here();
+                s.read_unseen(&serde_json::from_value(json!({"groupId": GROUP})).expect("a talk"));
+            });
+            stands_open(&mut rt, 1.0);
+            let row = rect(&rt, "crew-group-message-m-10");
+            assert!(row[1] >= top - 0.5 && row[1] + LINE <= top + height + 0.5, "{size:?}: {row:?} in {top} and {height}");
+            stands_open(&mut rt, 2.0);
+            assert_eq!(told(&rt), [in_group(7)], "{size:?}");
+        }
+    }
+}
+
 /// A row has room and buttons around its words. With those alone in view nobody read a line.
 #[test]
 fn the_beginning_and_the_end_have_a_line_of_the_words() {
@@ -582,9 +608,16 @@ fn the_beginning_the_words_and_the_end_are_in_view_or_not() {
     assert_eq!(sees(600.0, [-1400.0, 2000.0], Some([-1224.0, 1824.0])), [false, false, true]);
     // One line under a photo, which is still under the lower edge.
     assert_eq!(sees(600.0, [470.0, 240.0], Some([646.0, 40.0])), [true, false, false]);
-    // A low talk has room for a line at the end of a long text, and a lower one has not.
+    // A low talk has room for a line at the end of a long text. In a lower one the beginning counts,
+    // under a photo that of the words, and in one that is too low for a line nothing does.
     assert_eq!(sees(120.0, [-1880.0, 2100.0], None), [false, false, true]);
-    assert_eq!(sees(END - 1.0, [120.0, 40.0], None), [false; 3]);
+    let low = END - 1.0;
+    assert_eq!(sees(low, [120.0, 40.0], None), [true; 3]);
+    assert_eq!(sees(low, [110.0, 2000.0], Some([118.0, 1992.0])), [true; 3]);
+    assert_eq!(sees(low, [-1880.0, 2100.0], None), [false; 3], "its end alone is no beginning");
+    assert_eq!(sees(low, [110.0, 2000.0], Some([286.0, 1824.0])), [true, false, false], "only the photo");
+    assert_eq!(sees(low, [-60.0, 2000.0], Some([116.0, 1824.0])), [false, true, true], "only the words");
+    assert_eq!(sees(LINE - 1.0, [100.0, 40.0], None), [false; 3]);
     // Under the keyboard of a phone, over what the page can have been moved by, and between them.
     let sees = |row: [f32; 2]| sees_in([336.0, 508.0], 600.0, row, None);
     assert_eq!(sees([500.0, 60.0]), [false; 3]);
