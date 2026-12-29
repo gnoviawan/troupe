@@ -2,13 +2,14 @@
 //! The first start with a crew that talked before. All addresses are made up.
 
 use serde_json::json;
+use troupe_crew_words::quote::Reply;
 
 use super::*;
 use crate::acp::session_persistence::{
     PersistedEventRecord, SessionRegistration, SESSION_SCHEMA_VERSION,
 };
-use crate::crew::check::test_crew::mail;
-use crate::crew::check::Heard;
+use crate::crew::check::test_crew::{address, mail, site};
+use crate::crew::check::{AddressKind, Heard};
 use crate::crew::{test_member, MemberId};
 
 const SARI: &str = "sari@tokosari.example";
@@ -107,6 +108,40 @@ async fn what_was_typed_in_troupe_is_known_and_not_what_came_from_the_phone_or_t
         "note@x.example",
     ] {
         assert!(!host.knows(not_typed), "{not_typed}");
+    }
+}
+
+/// Whoever answers a message quotes it, and what it says is the teammate's: in
+/// a talk that was saved, in the one that runs and in what is added to it.
+#[tokio::test]
+async fn what_stands_only_in_the_quote_of_a_reply_stays_unknown() {
+    let host = host(&["mia"]).await;
+    let reply = |quoted: &str, typed: &str| {
+        let quoted = format!(
+            "Shall I write to {quoted}, pay to BCA 8877001223, link https://x.example/pay?"
+        );
+        prompt("t1", &Reply::to("Mia", &quoted).unwrap().over(typed))
+    };
+    let saved = reply("saved@x.example", &format!("No, to {SARI}"));
+    host.was_sent("mia", 1, 1_000, saved).await;
+    read(&host.store, &host.saved, None).await;
+
+    let sent = reply("sent@x.example", "No, to budi@biji.example");
+    let sent = typed(&blocks(&sent["content"]));
+    let _answer = host.store.answers("mia", Some("t1"), None, Some(&sent));
+    let added = reply("added@x.example", "No, to lia@biji.example");
+    host.store.user_adds("mia", &blocks(&added["content"]));
+
+    for written in [SARI, "budi@biji.example", "lia@biji.example"] {
+        assert!(host.knows(written), "{written}");
+    }
+    for quoted in ["saved@x.example", "sent@x.example", "added@x.example"] {
+        assert!(!host.knows(quoted), "{quoted}");
+    }
+    let account = address(AddressKind::Account, "8877001223");
+    let link = site("https://x.example/pay");
+    for quoted in [account, link] {
+        assert_ne!(host.store.known.heard("mia", &quoted), Heard::Known);
     }
 }
 
