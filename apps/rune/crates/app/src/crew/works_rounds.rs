@@ -170,9 +170,11 @@ pub(crate) fn chat_folds(s: &State, session: &str) -> Option<Folds<State>> {
 /// them. Work that still goes on or waits for the person stays, and so does all of a job whose answer
 /// with the card is not read yet.
 pub(super) fn leave_out(s: &State, room: &Room, reading: &mut Reading<'_>) {
+    // By the turn and not by the chat: with another AI the teammate has a new chat in the group, and
+    // the job goes on there.
     let began = |work: &CrewWork, turn: &Turn| {
-        let ids = (turn.chat_id.as_deref(), turn.chat_turn_id.as_deref());
-        turn.group_id == work.group_id && ids == (Some(work.chat_id.as_str()), Some(work.turn_id.as_str()))
+        let is_there = turn.chat_id.as_deref().is_some_and(|chat| works::is_in(work, chat));
+        is_there && turn.group_id == work.group_id && turn.chat_turn_id.as_deref() == Some(work.turn_id.as_str())
     };
     let works = s.crew_ui.works.list.all().iter().filter(|work| !works::earlier(work).is_empty());
     let folded = folded(s, works.filter(|work| room.turns().any(|turn| began(work, turn))));
