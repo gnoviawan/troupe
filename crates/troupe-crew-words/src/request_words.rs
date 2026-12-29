@@ -124,6 +124,13 @@ const MORE: [&str; 20] = [
     "keys", "list", "or", "query", "read", "remove", "request", "schedule", "signal", "webhook",
 ];
 
+/// Whether a tool of this name sends or posts what it is given, so that the card says of its files
+/// that they go along.
+#[must_use]
+pub fn sends_or_posts(tool: &str) -> bool {
+    matches!(verb_of(tool), Verb::Send | Verb::Post)
+}
+
 fn verb_of(tool: &str) -> Verb {
     let parts = parts(tool);
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
