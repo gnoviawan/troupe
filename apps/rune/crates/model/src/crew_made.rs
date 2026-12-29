@@ -2,6 +2,7 @@
 //! stand under which answer, what each says, and what can be done with it.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
@@ -31,12 +32,19 @@ const PICTURE_LIGHT: u64 = 2 * 1024 * 1024;
 pub const SAVE: &str = "Save a copy";
 pub const TRY_AGAIN: &str = "Try again";
 
+/// Where a row stands among the others: the smallest is first.
+type Place = (u32, Reverse<u64>, usize);
+
 /// The rows the host still has, and the turns it looked at.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Made {
     files: Vec<CrewMadeFile>,
     looked: Vec<CrewMadeLooked>,
     known: bool,
+    /// The rows that came after the first frame, by the frame that brought them.
+    late: BTreeMap<String, u32>,
+    /// How many frames came.
+    frames: u32,
 }
 
 /// What a frame brought besides its rows.
@@ -61,6 +69,7 @@ impl Made {
     pub fn replace(&mut self, frame: &Value) -> Option<Vec<CrewMadeFile>> {
         let files = read::<CrewMadeFile>(frame, "files")?;
         let others = self.others(&files);
+        self.came(&files);
         self.known = true;
         self.files.retain(|had| files.iter().all(|file| file.id != had.id));
         let newer = files.iter().map(|file| file.from.at).min();
@@ -75,6 +84,7 @@ impl Made {
     pub fn add(&mut self, frame: &Value) -> Told {
         let files = read::<CrewMadeFile>(frame, "files").unwrap_or_default();
         let mut others = self.others(&files);
+        self.came(&files);
         for file in files {
             match self.files.iter_mut().find(|had| had.id == file.id) {
                 Some(had) if had.rev >= file.rev => {}
@@ -83,8 +93,27 @@ impl Made {
             }
         }
         let removed = read::<String>(frame, "removed").unwrap_or_default();
+        self.late.retain(|id, _| !removed.contains(id));
         others.extend(self.files.extract_if(.., |file| removed.contains(&file.id)));
         Told { others, chats: self.look(frame) }
+    }
+
+    /// Notes which of `files` are new here, before they are taken in.
+    fn came(&mut self, files: &[CrewMadeFile]) {
+        self.frames = self.frames.saturating_add(1);
+        for file in files.iter().filter(|_| self.known) {
+            if self.get(&file.id).is_none() {
+                self.late.insert(file.id.clone(), self.frames);
+            }
+        }
+    }
+
+    /// The file at `path` as the teammate who made it last left it, when this device can keep a copy of
+    /// it. For one that was opened by its path, which the computer may have no way to hand out.
+    #[must_use]
+    pub fn copy_of(&self, path: &str) -> Option<&CrewMadeFile> {
+        let last = self.files.iter().filter(|file| file.path.as_deref() == Some(path)).max_by_key(|file| file.from.at)?;
+        brings(last).then_some(last)
     }
 
     /// The rows that are gone or have other bytes in `files`, as they were.
@@ -134,6 +163,9 @@ impl Made {
     /// what went on after it without a place of its own (`placed`, as for the notes), and of the turns
     /// `folded` into it. Each file is there once, as the newest of them has it. `group` is the group
     /// on whose page this is: a file that groups keep to themselves is shown there and nowhere else.
+    ///
+    /// The newest of the first frame come first. One that came later stands behind all that were there,
+    /// so that no row moves away from under a finger, and it keeps that place.
     #[must_use]
     pub fn under(&self, at: (&str, &str), placed: impl Fn(&str) -> bool, folded: &[(String, String)], group: Option<&str>) -> Vec<Row> {
         let here = |file: &&CrewMadeFile| {
@@ -141,18 +173,28 @@ impl Made {
             stands_under(&file.from, at.0, at.1, &placed) || theirs()
         };
         let shown = |file: &&CrewMadeFile| file.only_in.is_empty() || group.is_some_and(|group| file.only_in.iter().any(|id| id == group));
-        let mut rows: Vec<Row> = Vec::new();
-        for file in self.files.iter().filter(here).filter(shown) {
-            let same = |row: &&mut Row| file.path.is_some() && row.file.path == file.path;
-            match rows.iter_mut().find(same) {
-                // What was new to the first of them is new to all of them.
-                Some(row) if row.file.from.at <= file.from.at => *row = Row { edited: row.edited && file.edited, file: file.clone() },
-                Some(row) => row.edited &= file.edited,
-                None => rows.push(Row { edited: file.edited, file: file.clone() }),
+        // Each with its place: the frame it came with, then the newest first, then the host's order, which
+        // holds for all that were made at one time.
+        let mut rows: Vec<(Place, Row)> = Vec::new();
+        for (n, file) in self.files.iter().enumerate().filter(|(_, file)| here(file) && shown(file)) {
+            let place = (self.late.get(&file.id).copied().unwrap_or(0), Reverse(file.from.at), n);
+            let same = |(_, row): &&mut (Place, Row)| file.path.is_some() && row.file.path == file.path;
+            let Some((stands, row)) = rows.iter_mut().find(same) else {
+                rows.push((place, Row { edited: file.edited, file: file.clone() }));
+                continue;
+            };
+            // It keeps the place it had when a later answer makes it again.
+            if (place.0, place.1) <= (stands.0, stands.1) {
+                *stands = place;
+            }
+            // What was new to the first of them is new to all of them.
+            row.edited &= file.edited;
+            if row.file.from.at <= file.from.at {
+                row.file = file.clone();
             }
         }
-        rows.sort_by_key(|row| (row.file.kind == Kind::List, Reverse(row.file.from.at)));
-        rows
+        rows.sort_by_key(|(place, row)| (row.file.kind == Kind::List, *place));
+        rows.into_iter().map(|(_, row)| row).collect()
     }
 }
 
@@ -235,6 +277,16 @@ pub struct Who<'a> {
     pub changer: Option<&'a str>,
 }
 
+/// What a row has for its words, beside its button and its "⋯".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// On a big screen.
+    Wide,
+    Phone,
+    /// A phone so small that a whole sentence has no room.
+    Narrow,
+}
+
 /// The first line of a row: the name, or how many a list has.
 #[must_use]
 pub fn title(file: &CrewMadeFile) -> String {
@@ -278,11 +330,10 @@ fn ending(name: &str) -> Option<String> {
     (!stem.is_empty() && !ending.is_empty()).then(|| ending.to_uppercase())
 }
 
-/// What stands under the name. None for a list, whose first line says it all. `narrow` is a phone so
-/// small that a whole sentence has no room beside a button.
+/// What stands under the name. None for a list, whose first line says it all.
 #[must_use]
-pub fn words(row: &Row, who: Who<'_>, narrow: bool) -> Option<String> {
-    let file = &row.file;
+pub fn words(row: &Row, who: Who<'_>, room: Room) -> Option<String> {
+    let (file, narrow) = (&row.file, room == Room::Narrow);
     match file.state {
         Is::Gone if file.elsewhere => return Some("It is not there any more.".to_owned()),
         Is::Gone if who.past => return Some(format!("It is not in {}'s old folder any more.", who.maker)),
@@ -310,7 +361,10 @@ pub fn words(row: &Row, who: Who<'_>, narrow: bool) -> Option<String> {
     if file.kind == Kind::List {
         return None;
     }
-    let from = match (who.past, who.other) {
+    let changed = row.edited && file.was_name.is_none() && file.kind != Kind::Folder;
+    // Who changed it and whose it is are one person, whom a phone names once, so that it is one line.
+    let by = room != Room::Wide && changed && who.other && !who.past;
+    let from = match (who.past, who.other && !by) {
         (true, _) => Some(format!("from {}'s old folder", who.maker)),
         (false, true) => Some(format!("from {}", who.maker)),
         (false, false) => None,
@@ -321,7 +375,7 @@ pub fn words(row: &Row, who: Who<'_>, narrow: bool) -> Option<String> {
         (None, Kind::Folder, Some(count)) => format!("{count} files"),
         (None, kind, _) => kind_word(kind).to_owned(),
     };
-    let edited = (row.edited && file.was_name.is_none() && file.kind != Kind::Folder).then(|| "changed".to_owned());
+    let edited = changed.then(|| if by { format!("changed by {}", who.maker) } else { "changed".to_owned() });
     let parts: Vec<String> = [Some(what), edited, heavy(file.size), from].into_iter().flatten().collect();
     Some(parts.join(" \u{b7} "))
 }
@@ -394,15 +448,23 @@ pub enum More {
     Show,
 }
 
+fn is_out_of_reach(file: &CrewMadeFile) -> bool {
+    matches!(file.state, Is::Gone | Is::Away)
+}
+
+/// Whether this device can have a copy.
+fn brings(file: &CrewMadeFile) -> bool {
+    !is_out_of_reach(file) && file.size <= BRINGS && !matches!(file.kind, Kind::Folder | Kind::List | Kind::Program)
+}
+
 /// `asks` when its maker can still be asked. Nothing for a file that is not there.
 #[must_use]
 pub fn more(file: &CrewMadeFile, here: bool, asks: bool) -> Vec<More> {
-    if matches!(file.state, Is::Gone | Is::Away) || file.kind == Kind::List {
+    if is_out_of_reach(file) || file.kind == Kind::List {
         return Vec::new();
     }
     let press = press(file, here);
-    let brings = file.size <= BRINGS && !matches!(file.kind, Kind::Folder | Kind::Program);
-    let copy = (brings && press != Some(Press::Copy)).then_some(More::Copy);
+    let copy = (brings(file) && press != Some(Press::Copy)).then_some(More::Copy);
     let show = (here && file.path.is_some() && press != Some(Press::Show)).then_some(More::Show);
     [copy, asks.then_some(More::Ask), show].into_iter().flatten().collect()
 }

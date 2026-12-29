@@ -242,6 +242,33 @@ fn what_nothing_here_shows_can_be_kept_where_the_computer_gives_its_bytes() {
     update(&mut rt, |s| s.open_file_link_in(Some("crew-mia"), None, "Price list.xlsx"));
     answers(&mut rt, Ask::Look, Ok(info(9_000, 1_000.0)));
     assert!(says(&rt, "It is in Mia's folder on your computer.") && !present(&rt, "crew-viewer-save"));
+    // One that she made is handed over as that.
+    update(&mut rt, |s| crew::viewer_scenes::made_by_mia(s, "Price list.xlsx"));
+    tap(&mut rt, "crew-viewer-save");
+    assert_eq!(fetched(&rt, "crew-made:made-price-list/-/a1"), 1);
+    assert_eq!(fetched(&rt, &path("Price list.xlsx")), 0);
+}
+
+#[test]
+fn what_cannot_be_shown_has_what_its_row_has_as_buttons() {
+    crate::explorer_host_tests::install_openers();
+    let made = model::crew_sources::Source::Made { id: "made-1".to_owned(), mark: "a1".to_owned(), item: None };
+    let ways = ["crew-viewer-save", "crew-viewer-own-app", "crew-viewer-folder"];
+    let drawn = |s: State, why: Trouble, size: (f32, f32)| {
+        let mut rt = runtime_with(s, size);
+        update(&mut rt, |s| {
+            let file = Handed { path: Some(path("Invoice.pdf")), ..Handed::of(&made, "Invoice.pdf") };
+            s.stand_viewer(file, Stage::Not(why), Since::Same);
+        });
+        rest(&mut rt);
+        ways.map(|key| present(&rt, key))
+    };
+    let mut here = about();
+    here.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+    here.host_switcher.is_local_supervised = true;
+    assert_eq!(drawn(here, Trouble::Password, DESKTOP), [true, true, true], "on the computer itself");
+    assert_eq!(drawn(about(), Trouble::Password, PHONE), [true, false, false], "away from it");
+    assert_eq!(drawn(about(), Trouble::TooBig, PHONE), [false, false, false], "a copy would have to come here");
 }
 
 #[test]

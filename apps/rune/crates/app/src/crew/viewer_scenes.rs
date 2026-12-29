@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use model::crew_table::Table;
 use model::crew_viewer::Trouble;
+use serde_json::json;
 use ui::viewers::PdfDoc;
 
 use super::about_scenes::{HOME, memory_scene};
@@ -123,9 +124,21 @@ pub fn coming_scene(s: &mut State) {
     shows(s, LONG, Stage::Coming);
 }
 
-/// `--scene crew-viewer-cannot`: a table that needs an app of its own, away from the computer.
+/// `--scene crew-viewer-cannot`: a table that needs an app of its own, away from the computer. Mia made
+/// it, so the computer can hand out a copy.
 pub fn cannot_scene(s: &mut State) {
     shows(s, "Price list.xlsx", Stage::Not(Trouble::Kind));
+    made_by_mia(s, "Price list.xlsx");
+}
+
+/// The computer tells that Mia made `name` in her chat.
+pub(super) fn made_by_mia(s: &mut State, name: &str) {
+    let from = json!({"by": "member", "at": 1_000, "chatId": "crew-mia", "turnId": "u1"});
+    let file = json!({
+        "id": "made-price-list", "rev": 1, "memberId": "mia", "name": name, "path": format!("{HOME}/{name}"), "kind": "table", "fits": true,
+        "edited": false, "from": from, "size": 9_000, "elsewhere": false, "state": "here", "mark": "a1",
+    });
+    s.crew_made_watched(&json!({"files": [file], "looked": []}), false);
 }
 
 /// `--scene crew-viewer-too-big`: more than comes over the line.

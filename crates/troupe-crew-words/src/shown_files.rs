@@ -90,11 +90,17 @@ impl RequestFile {
         }
     }
 
-    /// Where it is, as the card writes it: a long one without its middle.
+    /// Where it is, without the "https://".
+    #[must_use]
+    pub fn whole_place(&self) -> Option<&str> {
+        let at = self.at.as_deref().map(str::trim).filter(|at| !at.is_empty())?;
+        Some(["https://", "file://"].iter().find_map(|scheme| at.strip_prefix(scheme)).unwrap_or(at))
+    }
+
+    /// The same in a sentence: a long one without its middle.
     #[must_use]
     pub fn place(&self) -> Option<String> {
-        let at = self.at.as_deref().map(str::trim).filter(|at| !at.is_empty())?;
-        let at = ["https://", "file://"].iter().find_map(|scheme| at.strip_prefix(scheme)).unwrap_or(at);
+        let at = self.whole_place()?;
         let letters = at.chars().count();
         if letters <= PLACE {
             return Some(at.to_owned());
@@ -129,6 +135,12 @@ impl RequestFile {
     #[must_use]
     pub fn not_read(&self) -> String {
         format!("This {} could not be read. Look at it before you say yes.", self.noun())
+    }
+
+    /// For one that takes longer than a moment to come.
+    #[must_use]
+    pub fn still_coming(&self) -> String {
+        format!("This {} is still on its way.", self.noun())
     }
 
     /// For the new one, in place of the one that was changed. A yes that was given for the old one did

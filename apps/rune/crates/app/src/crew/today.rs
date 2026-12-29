@@ -273,7 +273,8 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
                 .role("heading"),
         )
         .child(
-            text(day.join(" · "))
+            // The mark stays at the end of a line and never begins the next one.
+            text(day.join("\u{a0}· "))
                 .key("crew-today-date")
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
                 .color(t.colors.muted_foreground)

@@ -15,7 +15,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::about::routines::routine_row;
 use super::local_time;
-use super::page::Page;
+use super::page::{self, Page};
 use super::routine_app::Fix;
 use super::routine_ask::{AskNote, ask, first_words};
 use super::routine_parts::{FADE, choices, held, runs_failed, time, when_words};
@@ -69,18 +69,19 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
             }
         }
     }
-    frame(t, "crew-schedule", "Schedule", views, body, phone, 20.0)
+    frame(s, "crew-schedule", "Schedule", views, body, phone, 20.0)
 }
 
 /// A page of one column under its title bar. `side` is the bar's control on the right; a phone
 /// has no title bar, so it leads the column there.
-pub(super) fn frame(t: &'static Tokens, key: &'static str, title: &str, side: Option<El>, body: Vec<El>, phone: bool, gap: f32) -> Page {
-    let mut content = col().w_full().gap(gap);
+pub(super) fn frame(s: &State, key: &'static str, title: &str, side: Option<El>, body: Vec<El>, phone: bool, gap: f32) -> Page {
+    let t = s.tokens();
+    let mut content = col().w_full().gap(gap).px(page::side(s, phone, PAD));
     let mut out = Page::new(key);
     if phone {
-        content = content.px(16.0).pt(16.0).children(side.map(|side| row().w_full().child(side)));
+        content = content.pt(16.0).children(side.map(|side| row().w_full().child(side)));
     } else {
-        content = content.max_w(COLUMN + 2.0 * PAD).px(PAD).pt(28.0);
+        content = content.max_w(COLUMN + 2.0 * PAD).pt(28.0);
         out = out.bar(super::today::top_bar(t, title).pr(8.0).children(side));
     }
     out.child(

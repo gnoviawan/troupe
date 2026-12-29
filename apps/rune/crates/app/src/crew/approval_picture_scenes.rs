@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use model::crew_sources::Source;
-use model::workspace::{CrewTab, Direction, Event, Tab};
 use serde_json::{Value, json};
 use ui::viewers::PdfDoc;
 
+use super::approval_picture::Coming;
 use super::approval_scenes::{request, today_waiting_scene, waiting};
-use super::group_file_scenes::here;
+use super::group_file_scenes::{here, reading};
 use super::group_picture_scenes::SHELF;
 use crate::State;
 
@@ -54,9 +54,20 @@ pub fn light_scene(s: &mut State) {
     s.dark = false;
 }
 
-/// `--scene crew-approval-picture-coming`: the same card before the picture is here.
+/// `--scene crew-approval-picture-coming`: the same card in the first moment, before the picture is here.
 pub fn coming_scene(s: &mut State) {
+    comes(s, Coming { since: Some(f64::MAX), long: false });
+}
+
+/// `--scene crew-approval-picture-slow`: the picture takes longer than a moment.
+pub fn slow_scene(s: &mut State) {
+    comes(s, Coming { since: Some(0.0), long: true });
+}
+
+fn comes(s: &mut State, coming: Coming) {
     asks(s, &json!([file("weekend", "ready")]));
+    reading(s, &Source::Asked { request: "perm-mia".to_owned(), file: "weekend".to_owned() }.key());
+    s.crew_ui.approval.pictures.coming.get_mut().insert("weekend".to_owned(), coming);
 }
 
 /// `--scene crew-approval-picture-many`: four pictures, of which the first was seen.
@@ -164,8 +175,5 @@ pub fn group_scene(s: &mut State) {
 pub fn panel_scene(s: &mut State) {
     super::code_tab_scenes::in_code(s, picture_scene);
     s.show_home_chat_in_code("crew-mia");
-    let pane = s.session.workspace.tree().active_pane_id.clone();
-    let page = CrewTab::Activity;
-    let beside = Tab::CrewPage { id: page.tab_id().to_owned(), page };
-    s.session.workspace.step(Event::SplitPane(pane, Direction::Horizontal, beside, None, None));
+    super::code_tab_scenes::activity_beside(s);
 }

@@ -7,6 +7,7 @@ code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
 code-crew-about-skills
 code-crew-activity
+code-crew-activity-narrow 1024x768
 code-crew-activity-told
 code-crew-apart
 code-crew-apart-open
@@ -138,15 +139,16 @@ crew-approval-own-answers
 crew-approval-panel 1024x768
 crew-approval-payment
 crew-approval-picture 1440x900 390x844 320x640
-crew-approval-picture-after
+crew-approval-picture-after 1440x900 390x844 320x640
 crew-approval-picture-changed
 crew-approval-picture-checks
 crew-approval-picture-coming
 crew-approval-picture-group
 crew-approval-picture-light
 crew-approval-picture-many
-crew-approval-picture-online
+crew-approval-picture-online 1440x900 390x844 320x640
 crew-approval-picture-pdf
+crew-approval-picture-slow
 crew-approval-picture-today
 crew-approval-picture-unreadable
 crew-approval-sent

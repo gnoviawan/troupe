@@ -341,6 +341,7 @@ impl State {
         let mut changed = self.crew_cards_look(now, tx);
         changed |= self.crew_words_tick(now, tx);
         changed |= self.crew_request_pages_tick(now, tx);
+        changed |= self.crew_pictures_wait_tick(now, tx);
         if self.crew_ui.approval.results.is_empty() {
             return changed;
         }

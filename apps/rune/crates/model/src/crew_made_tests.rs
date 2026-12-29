@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems};
 
-use super::{Made, More, Press, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, press, press_words, shown_as, source, title, words};
+use super::{Made, More, Press, Room, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, press, press_words, shown_as, source, title, words};
 use crate::crew_viewer::Shown;
 
 const FIXTURE: &str = include_str!("../../../../../crates/troupe-protocol/fixtures/crew-made.json");
@@ -41,7 +41,7 @@ fn row(fields: Value) -> Row {
 }
 
 fn says(fields: Value, who: Who<'_>) -> String {
-    words(&row(fields), who, false).expect("words")
+    words(&row(fields), who, Room::Wide).expect("words")
 }
 
 fn ids(rows: &[Row]) -> Vec<&str> {
@@ -71,6 +71,36 @@ fn an_answer_has_the_files_of_its_own_turn_and_the_rest_comes_last() {
 }
 
 #[test]
+fn a_file_keeps_its_place_whatever_comes_later() {
+    let of = |id: &str, turn: &str, at: i64, rev: i64| {
+        json!({
+            "id": id, "rev": rev, "memberId": "bima", "from": {"by": "member", "at": at, "chatId": "chat", "turnId": turn}, "name": format!("{}.pdf", &id[..1]),
+            "kind": "pdf", "fits": true, "edited": false, "size": 1, "path": format!("/home/{}.pdf", &id[..1]), "elsewhere": false, "state": "here", "mark": id,
+        })
+    };
+    let mut made = Made::default();
+    // The turn before made `a` too, so its newest row is the last of the three.
+    let frame = json!({"files": [of("a1", "t1", 1, 1), of("c", "t2", 2, 2), of("b", "t2", 2, 3), of("a2", "t2", 2, 4)], "looked": []});
+    assert!(made.replace(&frame).is_some());
+    let folded = [("chat".to_owned(), "t1".to_owned())];
+    let order = |made: &Made| made.under(("chat", "t2"), |_| true, &folded, None).into_iter().map(|row| row.file.id).collect::<Vec<_>>();
+    assert_eq!(order(&made), ["c", "b", "a2"]);
+    made.add(&json!({"files": [of("c", "t2", 2, 9)]}));
+    assert_eq!(order(&made), ["c", "b", "a2"]);
+
+    // What comes while the talk is open stands behind, also on a new link, and moves nothing.
+    made.add(&json!({"files": [of("d", "t2", 3, 10), of("b2", "t2", 3, 11)]}));
+    assert_eq!(order(&made), ["c", "b2", "a2", "d"], "the new `b` has the place of the old one");
+    let again = json!({"files": [of("a1", "t1", 1, 1), of("c", "t2", 2, 9), of("b", "t2", 2, 3), of("a2", "t2", 2, 4), of("d", "t2", 3, 10), of("b2", "t2", 3, 11), of("e", "t2", 4, 12)], "looked": []});
+    assert!(made.replace(&again).is_some());
+    assert_eq!(order(&made), ["c", "b2", "a2", "d", "e"]);
+    // Opened anew the newest is first.
+    let mut anew = Made::default();
+    assert!(anew.replace(&again).is_some());
+    assert_eq!(order(&anew)[0], "e");
+}
+
+#[test]
 fn the_host_says_which_turns_it_looked_at_also_when_there_is_nothing() {
     let made = after(&["delta.nothing_made"]);
     assert!(made.has_looked("chat-bima", "turn-2"));
@@ -91,7 +121,7 @@ fn a_row_fares_as_the_newest_frame_has_it() {
     let made = after(&["delta.changed_by_the_member", "delta.changed_by_nobody_knows_whom", "delta.moved", "delta.gone", "delta.away"]);
     let says = |id: &str, changer| {
         let file = made.get(id).expect("a row").clone();
-        words(&Row { edited: file.edited, file }, Who { changer, ..BIMA }, false).expect("words")
+        words(&Row { edited: file.edited, file }, Who { changer, ..BIMA }, Room::Wide).expect("words")
     };
     assert_eq!(says("made-1", None), "Changed since then.");
     assert_eq!(says("made-2", None), "It is not in Bima's folder any more.");
@@ -172,7 +202,7 @@ fn each_kind_has_its_word() {
     }
     assert_eq!(says(json!({"kind": "folder", "count": 11}), BIMA), "11 files");
     assert_eq!(says(json!({"kind": "folder", "count": 1}), BIMA), "1 file");
-    assert_eq!(words(&row(json!({"kind": "list", "count": 8})), BIMA, false), None);
+    assert_eq!(words(&row(json!({"kind": "list", "count": 8})), BIMA, Room::Wide), None);
 }
 
 #[test]
@@ -201,6 +231,10 @@ fn each_state_says_what_is_so() {
     for (fields, who, expected) in table {
         assert_eq!(says(fields, who), expected);
     }
+    // A phone has one line for who changed it and whose it is.
+    let changed = row(json!({"edited": true}));
+    assert_eq!(words(&changed, of_another, Room::Wide).as_deref(), Some("PDF \u{b7} changed \u{b7} from Bima"));
+    assert_eq!(words(&changed, of_another, Room::Phone).as_deref(), Some("PDF \u{b7} changed by Bima"));
 }
 
 #[test]
@@ -251,6 +285,20 @@ fn the_menu_has_nothing_that_does_not_work() {
 }
 
 #[test]
+fn a_copy_of_a_file_is_the_one_that_was_made_last() {
+    let of = |id: &str, at: u64, state: &str| json!({"id": id, "path": "/home/bima/Prices.xlsx", "name": "Prices.xlsx", "state": state, "from": {"by": "member", "at": at, "chatId": "chat", "turnId": "t"}});
+    let copy = |files: &[Value]| {
+        let files: Vec<CrewMadeFile> = files.iter().map(|fields| file(fields.clone())).collect();
+        let mut made = Made::default();
+        made.replace(&json!({"files": files, "looked": []}));
+        made.copy_of("/home/bima/Prices.xlsx").map(|file| file.id.clone())
+    };
+    assert_eq!(copy(&[of("old", 1, "here"), of("new", 2, "changed")]).as_deref(), Some("new"));
+    assert_eq!(copy(&[of("old", 1, "here"), of("new", 2, "gone")]), None);
+    assert_eq!(copy(&[]), None);
+}
+
+#[test]
 fn only_a_light_file_that_is_what_it_is_called_shows_itself() {
     assert!(has_picture(&file(json!({})), true));
     assert!(!has_picture(&file(json!({"size": 3 * 1024 * 1024})), true));
@@ -285,7 +333,7 @@ fn a_file_of_a_folder_has_a_row_like_any_other() {
     let made = after(&[]);
     let folder = made.get("made-3").expect("the folder");
     let rows: Vec<CrewMadeFile> = items.items.iter().map(|item| of_item(folder, item)).collect();
-    let says = |file: &CrewMadeFile| words(&Row { edited: false, file: file.clone() }, BIMA, false);
+    let says = |file: &CrewMadeFile| words(&Row { edited: false, file: file.clone() }, BIMA, Room::Wide);
     let said: Vec<_> = rows.iter().filter_map(says).collect();
     assert_eq!(said, ["PDF", "Changed since then.", "It is not in Bima's folder any more."]);
     assert_eq!(source(&rows[0], Some(0)).key(), "crew-made:made-3/0/2b7de1409c5fa836");

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew_requests::{ApprovalRequest, FileKind, FileState, RequestFile};
 use model::crew_sources::Source;
-use model::crew_viewer::Shown;
+use model::crew_viewer::{LAST_WORD, Shown};
 use rune::{Align, Cursor, El, Image, Span, SurfaceFit, TextStyle, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -20,6 +20,7 @@ use ui::type_::{TEXT_SM_MEDIUM, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::approval_finding::over_buttons;
+use super::talk::file_name;
 use super::viewer::Handed;
 use crate::State;
 use crate::composer::Host;
@@ -43,6 +44,19 @@ const LINES_GAP: f32 = 12.0;
 const BAR: f32 = 28.0;
 const TOUCH_BAR: f32 = 44.0;
 
+/// How long the frame waits for a file before it says so.
+pub(super) const MOMENT: f64 = 1.0;
+
+/// How long a file has been coming.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Coming {
+    /// Its first look. None until there was one, and a scene that holds the first moment has one
+    /// that lies ahead.
+    pub since: Option<f64>,
+    /// Longer than [`MOMENT`].
+    pub long: bool,
+}
+
 #[derive(Default)]
 pub struct PicturesUi {
     /// The file in the frame, by its request. Without one here it is the first.
@@ -54,6 +68,8 @@ pub struct PicturesUi {
     /// How wide the contents of a card are, by the list it stands in.
     widths: BTreeMap<String, f32>,
     pub(super) pages: pages::Pages,
+    /// The files that a frame waits for.
+    pub(super) coming: RefCell<BTreeMap<String, Coming>>,
 }
 
 impl PicturesUi {
@@ -64,6 +80,7 @@ impl PicturesUi {
         self.drawn.get_mut().retain(|id, _| waits(id));
         let files: BTreeSet<&String> = requests.iter().flat_map(|r| &r.files).map(|file| &file.id).collect();
         self.seen.get_mut().retain(|id| files.contains(id));
+        self.coming.get_mut().retain(|id, _| files.contains(id));
         self.pages.keep(|key| matches!(Source::of_key(key), Some(Source::Asked { file, .. }) if files.contains(&file)));
     }
 }
@@ -232,14 +249,36 @@ impl<'a> Frame<'a> {
         text(says).key(self.key("-new")).role("alert").font(font).color(self.t.colors.warning).wrap()
     }
 
+    /// Notes whether the frame waits for its file. True when that takes long.
+    fn waits(&self, is_coming: bool) -> bool {
+        let mut coming = self.s.crew_ui.approval.pictures.coming.borrow_mut();
+        if is_coming {
+            return coming.entry(self.file.id.clone()).or_default().long;
+        }
+        coming.remove(&self.file.id);
+        false
+    }
+
     /// The picture, whole and as large as its place. None is blown up.
     fn inside(&self) -> El {
         let c = &self.t.colors;
         let area = col().key(self.key("-open")).w_full().grow(1.0).min_h(0.0).center();
         let name = &self.file.name;
+        let stand = stand(self.s, self.r, self.file);
+        let is_long = self.waits(matches!(stand, Stand::Coming));
         let coming = |area: El| {
             let glyph = if self.file.kind == FileKind::Pdf { &i::FILE_TEXT } else { &i::IMAGE_ICON };
-            area.role("image").label(name.clone()).child(icon(glyph, 16.0).color(c.muted_foreground).a11y_hidden())
+            // The icon has the middle, with and without words under it.
+            let half = || col().w_full().h(0.0).grow(1.0).items_center();
+            let words = (is_long && self.place != Place::Small).then(|| {
+                let words = text(self.file.still_coming()).key(self.key("-says")).role("status").font(self.words_font());
+                words.color(c.muted_foreground).wrap().align(Align::Center).px(10.0).pt(8.0)
+            });
+            area.role("group")
+                .label(name.clone())
+                .child(half())
+                .child(icon(glyph, 16.0).color(c.muted_foreground).shrink_by(0.0).a11y_hidden())
+                .child(half().children(words))
         };
         let id = self.r.request_id.clone();
         let file = self.file.id.clone();
@@ -247,7 +286,7 @@ impl<'a> Frame<'a> {
             // Also when it is here: the store lets go of what nobody asks for.
             self.s.crew_request_file_wanted(self.r, self.file);
         }
-        match stand(self.s, self.r, self.file) {
+        match stand {
             Stand::Coming => coming(area),
             Stand::Here(image) => {
                 self.s.crew_ui.approval.pictures.seen.borrow_mut().insert(self.file.id.clone());
@@ -271,24 +310,38 @@ impl<'a> Frame<'a> {
         let c = &self.t.colors;
         let wide = self.place == Place::Over;
         let font = self.words_font();
-        let words = text(says.to_owned()).key(self.key("-says")).role("status").font(font).color(c.foreground).wrap_anywhere();
-        let words = if self.place == Place::Small { words } else { words.align(Align::Center).px(if wide { 24.0 } else { 10.0 }) };
+        let line = |says: &str| {
+            let words = text(says.to_owned()).role("status").font(font).color(c.foreground).wrap_anywhere();
+            if self.place == Place::Small { words } else { words.align(Align::Center) }
+        };
+        // Where it is has a line of its own, so that no address breaks inside a word.
+        let place = self.file.place().and_then(|place| says.split_once(&place)).zip(self.file.whole_place());
+        let words = match place {
+            None => line(says).key(self.key("-says")),
+            Some(((before, after), place)) => {
+                let is_link = matches!(press, Press::Address(_));
+                let link = is_link.then(|| Span::new(0, place.len()).color(c.foreground).underline(c.muted_foreground));
+                let place = file_name(place, LAST_WORD, font, c.foreground).key(self.key("-place")).max_w_full().spans(link.into_iter().collect::<Vec<_>>());
+                let after = after.trim_start_matches(['.', ' ']);
+                let lines = col().w_full().min_w(0.0).gap(4.0).child(line(before.trim_end()).key(self.key("-says"))).child(place);
+                let lines = lines.children((!after.is_empty()).then(|| line(after)));
+                if self.place == Place::Small { lines.items_start() } else { lines.items_center() }
+            }
+        };
+        let words = if self.place == Place::Small { words } else { words.px(if wide { 24.0 } else { 10.0 }) };
         let id = self.r.request_id.clone();
         let file = self.file.id.clone();
         let area = area.radius(CORNER).focus_ring(2.0, -2.0, c.focus_ring);
         match press {
             Press::Nothing => area.child(words),
-            Press::Address(address) => {
-                let place = self.file.place().unwrap_or_default();
-                let link = says.find(&place).map(|at| Span::new(at, at + place.len()).color(c.foreground).underline(c.muted_foreground));
-                area.child(words.spans(link.into_iter().collect::<Vec<_>>()))
-                    .role("link")
-                    .label(says.to_owned())
-                    .help(address.clone())
-                    .focusable(true)
-                    .hover(c.row_hover)
-                    .on_press(move |s: &mut State| s.request_link_open(&address))
-            }
+            Press::Address(address) => area
+                .child(words)
+                .role("link")
+                .label(says.to_owned())
+                .help(address.clone())
+                .focusable(true)
+                .hover(c.row_hover)
+                .on_press(move |s: &mut State| s.request_link_open(&address)),
             Press::Again => {
                 let again = text("Try again").font(TextStyle { weight: 500.0, ..font }).color(c.foreground).single_line();
                 area.child(col().gap(6.0).center().child(words).child(again))
@@ -409,6 +462,20 @@ pub(super) fn has_frame(r: &ApprovalRequest) -> bool {
 }
 
 impl State {
+    /// Notes since when each frame waits. True when one begins to say so.
+    pub(super) fn crew_pictures_wait_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let mut told = false;
+        for file in self.crew_ui.approval.pictures.coming.get_mut().values_mut().filter(|file| !file.long) {
+            let since = *file.since.get_or_insert(now);
+            file.long = now >= since + MOMENT;
+            told |= file.long;
+            if !file.long && since <= now {
+                tx.wake_at(since + MOMENT);
+            }
+        }
+        told
+    }
+
     /// The ids of the files that the card of `id` had as it was drawn, for the host to compare with
     /// those it has. None for a request without files, as an older host has them all.
     pub(crate) fn crew_files_answered(&self, id: &str) -> Option<Vec<String>> {

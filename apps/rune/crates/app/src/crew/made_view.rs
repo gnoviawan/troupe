@@ -1,15 +1,16 @@
 //! One file that a teammate made, as a row: its picture or the icon of its kind, its name, what it is
 //! or what became of it, a button and a "⋯". It is 64 high in every state, so nothing under it moves.
 
-use model::crew_made::{self as made, Press, Row, Who};
-use rune::{El, Image, col, el, icon, row, text};
+use model::crew_made::{self as made, Press, Room, Row, Who};
+use model::crew_viewer::LAST_WORD;
+use rune::{El, Image, col, el, icon, text};
 use theme::icons as i;
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeKind as Kind, CrewMadeState as Is};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::crew::about::folder_actions_offered;
 use super::open::Held;
-use crate::crew::talk::Look;
+use crate::crew::talk::{Look, file_name};
 use crate::crew::works_group::Spot;
 use crate::State;
 
@@ -51,19 +52,22 @@ impl<'a> Under<'a> {
         }
     }
 
-    fn words(&self, row: &Row, narrow: bool) -> Option<String> {
+    fn words(&self, row: &Row, room: Room) -> Option<String> {
         let (s, file) = (self.s, &row.file);
         let maker = s.maker_name(file);
         let past = s.crew.loaded && !s.crew.members.iter().any(|member| member.id == file.member_id);
         let other = self.member.is_some_and(|member| member != file.member_id);
         let changer = file.changed_by.as_deref().and_then(|id| s.crew.members.iter().find(|member| member.id == id));
-        made::words(row, Who { maker: &maker, other, past, changer: changer.map(|member| member.name.as_str()) }, narrow)
+        made::words(row, Who { maker: &maker, other, past, changer: changer.map(|member| member.name.as_str()) }, room)
     }
 }
 
-/// Whether the window is one of the narrowest phones.
-fn is_narrow(look: Look) -> bool {
-    look.phone && rune::memo::layout_size("overlay-root").is_some_and(|[w, _]| w < NARROW)
+fn room(look: Look) -> Room {
+    match rune::memo::layout_size("overlay-root") {
+        _ if !look.phone => Room::Wide,
+        Some([w, _]) if w < NARROW => Room::Narrow,
+        _ => Room::Phone,
+    }
 }
 
 /// `item` is its number in the folder or the list whose files are shown.
@@ -71,34 +75,57 @@ pub(super) fn card(under: &Under, row: &Row, item: Option<u32>) -> El {
     let (look, file) = (under.look, &row.file);
     let c = &look.t.colors;
     let key = row_key(file, item);
-    let narrow = is_narrow(look);
     let lost = matches!(file.state, Is::Gone | Is::Away);
     let title = made::title(file);
     let held = Held { file: file.clone(), item, group: under.group.map(str::to_owned) };
-    let said = under.words(row, narrow).map(|words| text(words).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().max_lines(2));
+    let room = room(look);
+    // The narrowest phone has 117 px for the name, which is twelve letters and the "…".
+    let last_word = if room == Room::Narrow { 12 } else { LAST_WORD };
+    // Where the line breaks, the dot between two facts stays with the first.
+    let said = under.words(row, room).map(|words| words.replace(" \u{b7}", "\u{a0}\u{b7}"));
+    let said = said.map(|words| text(words).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().max_lines(2));
     let words = col()
         .key("words")
         .grow(1.0)
         .min_w(0.0)
-        .child(name(look, &title, if lost { c.muted_foreground } else { c.foreground }))
+        .child(file_name(&title, last_word, look.body(500.0), if lost { c.muted_foreground } else { c.foreground }))
         .children(said);
-    let press = made::press(file, folder_actions_offered(under.s)).map(|press| button(under, &key, &held, press, narrow));
+    let press = made::press(file, folder_actions_offered(under.s));
+    let busy = under.s.crew_ui.made.handing.is_busy(&held);
+    let open = press.map(|press| button(under, &key, &held, press, busy, room));
     let more = (!made::more(file, folder_actions_offered(under.s), under.s.can_ask_about(&held)).is_empty()).then(|| more(look, &key, &title, &held));
-    let ends: Vec<El> = [press, more].into_iter().flatten().collect();
-    let picture = picture(under, &key, file, item);
-    rune::row()
-        .key(key)
+    let ends: Vec<El> = [open, more].into_iter().flatten().collect();
+    // As wide as the row is without its buttons. A screen reader and the keyboard have the button.
+    let front = rune::row()
+        .key(format!("{key}-front"))
+        .role("presentation")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .pl(7.0)
+        .gap(10.0)
+        .items_center()
+        .child(picture(under, &key, file, item))
+        .child(words);
+    let out = rune::row().key(key);
+    let (out, front) = match press.filter(|_| !busy) {
+        Some(press) => {
+            let out = if look.phone { out } else { out.hover(c.foreground.alpha(0.03)) };
+            (out, front.on_background_press(move |s: &mut State| s.press_made(&held, press)))
+        }
+        None => (out, front),
+    };
+    out
         .role("listitem")
         .w_full()
         .h(HIGH)
-        .px(7.0)
+        .pr(7.0)
         .gap(10.0)
         .items_center()
         .radius(10.0)
         .fill(c.card)
         .border(1.0, c.border)
-        .child(picture)
-        .child(words)
+        .child(front)
         .children((!ends.is_empty()).then(|| rune::row().key("ends").gap(2.0).items_center().shrink_by(0.0).children(ends)))
 }
 
@@ -108,24 +135,6 @@ pub(super) fn row_key(file: &CrewMadeFile, item: Option<u32>) -> String {
         Some(item) => format!("crew-made-row-{}-{item}", file.id),
         None => format!("crew-made-row-{}", file.id),
     }
-}
-
-/// The name in one line, cut in the middle.
-fn name(look: Look, whole: &str, ink: rune::Color) -> El {
-    let part = |words: &str| text(words.to_owned()).font(look.body(500.0)).color(ink).single_line();
-    let (head, tail) = model::crew_viewer::parts(whole);
-    if head.is_empty() {
-        return part(tail).truncate().min_w(0.0);
-    }
-    row()
-        .key("name")
-        .role("text")
-        .label(whole.to_owned())
-        .help(whole.to_owned())
-        .w_full()
-        .min_w(0.0)
-        .child(part(head).truncate().min_w(0.0).shrink().a11y_hidden())
-        .child(part(tail).shrink_by(0.0).a11y_hidden())
 }
 
 /// The place of the picture: the icon of the kind, until the file itself is there.
@@ -167,22 +176,24 @@ fn covers(size: [u32; 2], page: bool) -> [f32; 4] {
     [((SIDE - w) / 2.0).round(), top.round(), w, h]
 }
 
-fn button(under: &Under, key: &str, held: &Held, press: Press, narrow: bool) -> El {
+fn button(under: &Under, key: &str, held: &Held, press: Press, busy: bool, room: Room) -> El {
     let look = under.look;
     let words = made::press_words(press, &held.file);
     let glyph = match press {
         Press::Again if look.phone => Some(&i::REFRESH_CW),
-        Press::Copy if narrow => Some(&i::DOWNLOAD),
+        Press::Copy if look.phone => Some(&i::DOWNLOAD),
+        // A word would leave the name three letters there.
+        Press::Open if room == Room::Narrow => Some(&i::EYE),
+        Press::OwnApp if room == Room::Narrow => Some(&i::EXTERNAL_LINK),
+        Press::Show | Press::List if room == Room::Narrow => Some(&i::FOLDER_OPEN),
         _ => None,
     };
-    let busy = under.s.crew_ui.made.handing.is_busy(held);
     let button = match glyph {
         Some(glyph) => Button::icon_only(glyph, words, ButtonSize::IconLg).loading(busy),
         None => {
             // Beside it stands what became of the file, and a phone has no room for both.
             let short = match press {
                 Press::Open | Press::OwnApp if look.phone => "Open",
-                Press::Copy if look.phone => made::SAVE,
                 _ => words,
             };
             Button::new(short).size(if look.phone { ButtonSize::Touch } else { ButtonSize::Xs }).disabled(busy)

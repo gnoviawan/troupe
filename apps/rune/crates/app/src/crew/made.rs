@@ -193,5 +193,8 @@ pub(super) fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_
     let shown = if open { rows.len() } else { first };
     let cards = rows[..shown].iter().map(|row| view::card(&from, row, None));
     let more = (rest > 0).then(|| view::rest(look, &key, rest, open));
-    Some(col().key(key).role("list").label("Files").w_full().max_w(view::WIDEST).gap(6.0).children(cards.collect::<Vec<_>>()).children(more))
+    let list = col().key(key).role("list").label("Files").max_w(view::WIDEST).gap(6.0).children(cards.collect::<Vec<_>>()).children(more);
+    // A phone gives them the room under the face too, as they have it in a teammate's own chat.
+    let beside = look.phone && group.is_some();
+    Some(if beside { list.ml(-(super::group_turn::FACE + 12.0)) } else { list.w_full() })
 }

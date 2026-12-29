@@ -1,7 +1,7 @@
 //! Scenes of the files under an answer, for the snapshot runner: each state of a row, and each place
 //! where an answer has them.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use model::acp::types::ChatMessage;
 use model::crew::WorkspaceMode;
@@ -20,11 +20,14 @@ const FOLDER: &str = "/home/owner/.troupe/crew/bima";
 pub(crate) const INVOICE: &str = "made-invoice";
 const LABEL: &[u8] = include_bytes!("scene-label.png");
 
+/// When what a scene has was made, once for all of it: files of one turn have one time.
+static MADE_AT: LazyLock<i64> = LazyLock::new(|| crate::ids::now_ms() as i64 - 2 * MINUTE);
+
 /// The invoice Bima made in the first turn of his own chat, but for `fields`.
 pub(crate) fn file(fields: &Value) -> Value {
     let mut out = json!({
         "id": INVOICE, "rev": 1, "memberId": "bima", "name": "Invoice 0412.pdf", "kind": "pdf", "fits": true, "edited": false,
-        "from": {"by": "member", "at": crate::ids::now_ms() as i64 - 2 * MINUTE, "chatId": CHAT, "turnId": "u1"},
+        "from": {"by": "member", "at": *MADE_AT, "chatId": CHAT, "turnId": "u1"},
         "size": 48_213, "elsewhere": false, "state": "here", "mark": "5f1c2a90b7d34e68",
     });
     out.as_object_mut().expect("a file").extend(fields.as_object().expect("fields").clone());

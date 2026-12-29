@@ -60,7 +60,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
         .key("crew-group-settings")
         .w_full()
         .max_w(if phone { 900.0 } else { COLUMN + 2.0 * PAD })
-        .px(if phone { 16.0 } else { PAD })
+        .px(super::page::side(s, phone, PAD))
         .py(if phone { 24.0 } else { 32.0 })
         .gap(24.0)
         .children(note)

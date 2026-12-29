@@ -165,7 +165,8 @@ pub(super) const PAD: f32 = 56.0;
 /// The room the page's column has in a `pane` wide main pane. Before the first layout it is the
 /// whole column.
 pub(super) fn column_width(pane: f32) -> f32 {
-    if pane > 0.0 { (pane - 2.0 * PAD).clamp(0.0, COLUMN) } else { COLUMN }
+    let side = if super::page::is_narrow(pane) { super::page::NARROW_SIDE } else { PAD };
+    if pane > 0.0 { (pane - 2.0 * side).clamp(0.0, COLUMN) } else { COLUMN }
 }
 
 /// The pane from which the column stands in its middle. Narrower, it starts [`PAD`] from the rail.
@@ -206,7 +207,7 @@ pub(super) fn page(
         .key("crew-about")
         .w_full()
         .max_w(if phone { 900.0 } else { COLUMN + 2.0 * PAD })
-        .px(if phone { 16.0 } else { PAD })
+        .px(super::page::side(s, phone, PAD))
         .py(GAP)
         .gap(GAP)
         .child(

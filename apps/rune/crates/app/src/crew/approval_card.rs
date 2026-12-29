@@ -601,6 +601,8 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     };
     let asked = words(s, r).asked(&name);
     let asked = if place == Place::Today { format!("{name}: {asked}") } else { asked };
+    let gap = if place == Place::Today { 8.0 } else { 10.0 };
+    let mark = icon(if went { &i::CIRCLE_CHECK } else { &i::X }, 14.0).color(if failed { c.destructive } else { c.muted_foreground });
     let mut out = row()
         .key(format!("crew-approval-result-{id}"))
         .role(if failed || changed.is_some() { "alert" } else { "status" })
@@ -608,9 +610,8 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
         .w_full()
         .min_h(if place == Place::Today { 32.0 } else { 40.0 })
         .py(6.0)
-        .gap(if place == Place::Today { 8.0 } else { 10.0 })
-        .items_center()
-        .child(icon(if went { &i::CIRCLE_CHECK } else { &i::X }, 14.0).color(if failed { c.destructive } else { c.muted_foreground }));
+        .gap(gap)
+        .items_center();
     if place != Place::Today {
         out = out.px(14.0).radius(10.0).fill(c.card).border(1.0, c.border);
     }
@@ -624,7 +625,7 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
             .on_press(move |s: &mut State| s.crew_result_dismiss(&gone))
     };
     if failed {
-        let dismiss = dismiss();
+        let (out, dismiss) = (out.child(mark), dismiss());
         let line = text(line).font(font(500.0)).color(c.destructive).wrap();
         return match super::approval_check::again(s, t, r, phone) {
             // Beside two buttons a phone leaves the words no room.
@@ -639,9 +640,16 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     let asked = text(asked).font(font(400.0)).color(c.muted_foreground).single_line().truncate();
     if let Some(says) = changed {
         let says = text(says.clone()).font(font(400.0)).color(c.warning).wrap().key(format!("crew-approval-changed-after-{id}"));
-        let line = if phone { line.wrap() } else { line.single_line().truncate() };
-        return out.child(col().grow(1.0).min_w(0.0).gap(2.0).child(line).child(asked.w_full()).child(says)).child(dismiss());
+        let lines = col().grow(1.0).min_w(0.0).gap(2.0);
+        if phone {
+            // Beside "Dismiss" it would be a narrow column.
+            let lines = lines.child(line.wrap()).child(asked.w_full());
+            let head = row().w_full().gap(gap).items_center().child(mark).child(lines).child(dismiss().shrink_by(0.0));
+            return out.child(col().grow(1.0).min_w(0.0).gap(2.0).child(head).child(says.w_full()));
+        }
+        return out.child(mark).child(lines.child(line.single_line().truncate()).child(asked.w_full()).child(says)).child(dismiss());
     }
+    let out = out.child(mark);
     if phone {
         return out.child(col().grow(1.0).min_w(0.0).child(line.wrap()).child(asked.w_full()));
     }

@@ -7,6 +7,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
+use super::MOMENT;
 use super::super::approval_picture_scenes::{self as scenes, came, file, post};
 use super::super::group_picture_scenes::SHELF;
 use crate::crew_approval_guard_tests::{look, wait};
@@ -125,6 +126,31 @@ fn nothing_on_the_card_moves_when_the_picture_lands() {
             }
         });
         assert!(present(&rt, SHOWN), "it is there at {size:?}");
+    }
+}
+
+#[test]
+fn a_picture_that_takes_long_says_so_after_a_moment_and_moves_nothing() {
+    const COMING: &str = "This picture is still on its way.";
+    for size in [DESKTOP, PHONE] {
+        // What a card shows whose picture nobody answered yet.
+        let mut rt = drawn(scenes::coming_scene, size);
+        look(&mut rt);
+        assert!(!says(&rt, COMING) && !says(&rt, "could not be read"), "quiet in the first moment at {size:?}");
+
+        let mut rt = drawn(many_coming, size);
+        look(&mut rt);
+        assert!(!says(&rt, COMING));
+        let before = places(&rt, "perm-mia");
+        rt.frame(MOMENT + 0.1);
+        look(&mut rt);
+        assert!(says(&rt, COMING), "at {size:?}");
+        assert_eq!(places(&rt, "perm-mia"), before);
+        change(&mut rt, |s| {
+            hear(s, &json!([file("weekend", "ready")]));
+            came(s, "perm-mia", "weekend", SHELF);
+        });
+        assert!(!says(&rt, COMING) && present(&rt, SHOWN));
     }
 }
 
@@ -276,7 +302,7 @@ fn a_file_that_only_came_to_be_read_holds_no_button_back() {
 fn what_the_card_cannot_show_it_says_and_the_yes_too() {
     let cases: [(fn(&mut State), &str); 2] = [
         (scenes::unreadable_scene, "This picture could not be read. Look at it before you say yes."),
-        (scenes::online_scene, "This picture is on the internet: kopiarunika.example/weekend.png. Look at it before you say yes."),
+        (scenes::online_scene, "This picture is on the internet:"),
     ];
     for size in [DESKTOP, PHONE] {
         for (scene, words) in cases {
@@ -299,6 +325,21 @@ fn the_address_of_a_picture_on_the_internet_is_opened_only_after_a_question() {
 }
 
 #[test]
+fn an_address_has_a_line_of_its_own_and_keeps_its_name() {
+    for size in [DESKTOP, PHONE, (320.0, 640.0)] {
+        let rt = drawn(scenes::online_scene, size);
+        let [before, address] = ["says", "place"].map(|part| rect(&rt, &format!("crew-approval-picture-{part}-perm-mia")));
+        let frame = rect(&rt, FRAME);
+        assert!(address[3] < 25.0 && address[1] >= before[1] + before[3], "one line under the sentence at {size:?}");
+        assert!(address[0] >= frame[0] && address[0] + address[2] <= frame[0] + frame[2], "in the frame at {size:?}");
+        assert!(says(&rt, "Look at it before you say yes.") && says(&rt, "weekend.png"));
+        let all = rt.elements();
+        let link = all.iter().find(|e| e.key.as_deref() == Some(PRESS)).expect("the frame");
+        assert_eq!(link.label.as_deref(), Some("This picture is on the internet: kopiarunika.example/weekend.png. Look at it before you say yes."));
+    }
+}
+
+#[test]
 fn a_picture_this_device_cannot_read_is_no_picture() {
     let mut rt = drawn(scenes::coming_scene, DESKTOP);
     let key = Source::Asked { request: "perm-mia".into(), file: "weekend".into() }.key();
@@ -309,6 +350,21 @@ fn a_picture_this_device_cannot_read_is_no_picture() {
     let store = rt.state.session.chat.images.clone().expect("a store");
     assert_eq!(store.take_wanted().files, [key], "Try again asks for it");
     assert_eq!(yes(&rt, "perm-mia"), "Post");
+}
+
+#[test]
+fn what_goes_along_has_its_name_on_one_line() {
+    for (scene, size, words) in [
+        (scenes::many_scene as fn(&mut State), DESKTOP, "Goes along (4)"),
+        (scenes::many_scene, PHONE, "Goes along (4)"),
+        (scenes::picture_scene, DESKTOP, "Goes along"),
+    ] {
+        let rt = drawn(scene, size);
+        let all = rt.elements();
+        let name = all.iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting).expect("the name of the line");
+        let room = rune::text::measure(words, &[], ui::type_::sans(14.0, 400.0, 22.0), None).0;
+        assert!(name.rect[3] < 30.0 && name.rect[2] >= room, "{words} at {size:?}: {:?}", name.rect);
+    }
 }
 
 #[test]
@@ -365,6 +421,11 @@ fn a_picture_changed_after_the_yes_is_told_until_it_is_put_away() {
         let mut rt = drawn(scenes::after_scene, size);
         assert!(present(&rt, CHANGED));
         assert!(says(&rt, "The picture was changed after you said yes. Check the post."));
+        if size == PHONE {
+            let [row, words, dismiss] = ["crew-approval-result-perm-mia", CHANGED, "crew-approval-dismiss-perm-mia"].map(|key| rect(&rt, key));
+            assert!(words[1] >= dismiss[1] + dismiss[3], "under the row, not beside \"Dismiss\"");
+            assert!(words[2] >= row[2] - 31.0, "over the whole width: {words:?} in {row:?}");
+        }
         change(&mut rt, |s| s.open_crew_page(model::crew::CrewPage::Today));
         for _ in 0..4 {
             wait(&mut rt);

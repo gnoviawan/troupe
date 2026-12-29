@@ -16,6 +16,8 @@ mod marks;
 
 /// The space at the sides of what goes out, on its ground.
 const TILE_SIDE: f32 = 12.0;
+/// The most of a line that "To" and "Goes along (4)" take. A longer one is cut.
+const LABELS: f32 = 112.0;
 
 /// How much a folded card shows before "Show more".
 struct Fold {
@@ -118,29 +120,33 @@ pub(super) fn view(
                 .any(|(_, value)| value.chars().count() > fold.fact);
         let shown = if open { words.facts.len() } else { fold.facts };
         let size = if phone { 15.0 } else { 14.0 };
-        let facts = words.facts.iter().take(shown).map(|(label, value)| {
+        let font = sans(size, 400.0, 22.0);
+        // Of all of them, so that "Show all" moves none.
+        let widths = words.facts.iter().map(|(label, _)| rune::text::measure(label, &[], font, None).0.ceil());
+        let labels = widths.fold(0.0, f32::max).min(LABELS);
+        let facts = words.facts.iter().take(shown).enumerate().map(|(at, (label, value))| {
             let value = match value.char_indices().nth(fold.fact) {
                 Some((at, _)) if !open => format!("{}…", &value[..at]),
                 _ => value.clone(),
             };
-            let label = text(label.clone())
-                .font(sans(size, 400.0, 22.0))
-                .color(c.muted_foreground)
-                .wrap();
+            let name = text(label.clone())
+                .key(format!("crew-approval-fact-{id}-{at}"))
+                .font(font)
+                .color(c.muted_foreground);
             let value = text(value)
-                .font(sans(size, 400.0, 22.0))
+                .font(font)
                 .color(c.foreground)
                 .wrap_anywhere()
                 .min_w(0.0);
             // An address next to its label breaks inside a word on a phone.
             if phone {
-                return col().w_full().child(label).child(value.w_full());
+                return col().w_full().child(name.wrap()).child(value.w_full());
             }
             row()
                 .w_full()
                 .gap(12.0)
                 .items_start()
-                .child(label.w(84.0))
+                .child(name.single_line().help(label.clone()).w(labels).shrink_by(0.0))
                 .child(value.grow(1.0))
         });
         parts.push(
