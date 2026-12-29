@@ -96,6 +96,25 @@ fn told(s: &mut State, skills: &[Value], offers: &[Value]) {
     s.crew_skills_watched(&frame(skills, offers));
 }
 
+/// Mia's skills, for the picture of the whole tab.
+pub(super) fn of_mia(s: &mut State, skills: &[Value]) {
+    let mut list = frame(skills, &[]);
+    list["members"][0]["memberId"] = json!("mia");
+    s.crew_skills_watched(&list);
+}
+
+/// Three that Mia follows, one of them a copy of Bima's and one switched off.
+pub(super) fn three_of_mia(s: &mut State) {
+    of_mia(
+        s,
+        &[
+            skill("complaints", "Answer a complaint", "A customer is unhappy with an order", &json!({})),
+            skill("packing", "Packing list for wholesale orders", "A cafe orders more than ten bags", &json!({"givenBy": "bima", "uses": 1})),
+            skill("late", "Late payers", "An invoice is a week late", &json!({"on": false})),
+        ],
+    );
+}
+
 /// `--scene crew-about-skills`: one of each: used, from Mia, for one group, forgotten, changed on the
 /// computer, with a change that waits, and a new one that Bima suggests.
 pub fn list_scene(s: &mut State) {
@@ -108,9 +127,9 @@ pub fn list_scene(s: &mut State) {
             invoices(&json!({})),
             skill("packing", "Packing list for wholesale orders", "A cafe orders more than ten bags", &json!({"givenBy": "mia", "from": person, "uses": 1})),
             skill("numbers", "Numbers for the board", "The board meets", &json!({"onlyIn": "board-team", "from": group, "uses": 2})),
-            skill("prices", "New price list", "The price of green beans changes", &json!({"from": {"by": "user", "at": ago(140)}, "uses": 0, "lastUsedAt": null})),
+            skill("prices", "New price list", "The price of green beans changes", &json!({"from": {"by": "user", "at": ago(140)}, "uses": 3, "lastUsedAt": ago(120)})),
             skill("stock", "Weekly stock count", "It is Friday afternoon", &json!({"fileChanged": true})),
-            skill("late", "Late payers", "An invoice is a week late", &json!({"on": false})),
+            skill("late", "Late payers", "An invoice is a week late", &json!({"on": false, "uses": 0, "lastUsedAt": null})),
             skill("tax", "Tax folder", "The quarter ends", &json!({})),
         ],
         &[offer("offer-1", &json!({"skillId": "tax"})), new_offer()],
@@ -188,6 +207,12 @@ fn heard(s: &mut State, detail: Value) {
     s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").heard(detail);
 }
 
+/// The words of "Monthly invoices" come to its open sheet.
+#[cfg(test)]
+pub(crate) fn heard_invoices(s: &mut State) {
+    heard(s, detail(&invoices(&json!({})), &words("Put the total on top.")));
+}
+
 /// `--scene crew-skill-sheet`: a skill with a line of the person's.
 pub fn sheet_scene(s: &mut State) {
     list_scene(s);
@@ -241,6 +266,29 @@ pub fn sheet_versions_scene(s: &mut State) {
 pub fn sheet_offer_scene(s: &mut State) {
     list_scene(s);
     s.open_skill_offer("bima", "offer-2");
+}
+
+/// `--scene crew-skill-sheet-change-private`: words of a group that keeps to itself, for a skill that
+/// counts everywhere, and they change a line of the person's.
+pub fn sheet_change_private_scene(s: &mut State) {
+    bima(s);
+    let group = json!({"by": "member", "at": ago(1), "chatId": "board-bima", "turnId": "crew-t2", "place": {"kind": "group", "id": "board-team"}});
+    told(s, &[invoices(&json!({}))], &[offer("offer-1", &json!({"from": group}))]);
+    s.open_skill_offer("bima", "offer-1");
+}
+
+/// `--scene crew-skill-sheet-offer-full`: a skill that Bima thought of, while Bima follows as many as
+/// is possible.
+pub fn sheet_offer_full_scene(s: &mut State) {
+    bima(s);
+    let on: Vec<Value> = (1..=20).map(|n| skill(&format!("shelf-{n}"), &format!("Count shelf {n}"), "It is Friday afternoon", &json!({}))).collect();
+    let words = json!({
+        "name": "Thank a new cafe", "when": "A cafe orders for the first time",
+        "steps": [line("Write a short mail in their own language.", "member")], "lookOut": [],
+    });
+    let own = json!({"skillId": null, "text": words, "added": [], "removed": [], "because": null, "why": "tooManyOn"});
+    told(s, &on, &[offer("offer-3", &own)]);
+    s.open_skill_offer("bima", "offer-3");
 }
 
 /// `--scene crew-skill-sheet-change`: a change of a line that is the person's.

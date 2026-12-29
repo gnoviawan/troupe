@@ -11,6 +11,7 @@ use crate::crew::{skill_change as change, skill_followed as followed, skill_invo
 use crate::crew_groups_tests::{live, says, tells, update};
 use crate::crew_routines_tests::{answer, calls};
 use crate::sync::CLOSED;
+use crate::crew_skill_sheet_tests::sheet_open;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
@@ -23,7 +24,6 @@ const LINE: &str = "crew-learned-one-s1";
 const ARROW: &str = "crew-learned-one-s1-open";
 const UNDO: &str = "crew-learned-undo-s1";
 const OPEN: &str = "crew-learned-open-s1";
-const SHEET: &str = "crew-skill-sheet-dialog";
 const ASK: &str = "crew_skill_undo";
 const FOLLOWED: &str = "Followed a skill · Monthly invoices";
 
@@ -114,7 +114,7 @@ fn a_skill_that_is_another_one_since_opens_instead() {
     assert!(says(&rt, "“Monthly invoices” was changed since.") && !says(&rt, LEARNED) && !present(&rt, UNDO));
     assert!(!says(&rt, "Could not undo it"), "the line says it");
     tap_settled(&mut rt, OPEN);
-    assert!(present(&rt, SHEET));
+    assert!(sheet_open(&rt));
 }
 
 #[test]
@@ -165,15 +165,15 @@ fn the_skill_opens_over_the_talk_and_goes_with_it() {
     ] {
         let mut rt = drawn(scene, size);
         tap_settled(&mut rt, OPEN);
-        assert!(present(&rt, SHEET) && tells(&rt, "Loading the skill"), "at {size:?}");
+        assert!(sheet_open(&rt) && tells(&rt, "Loading the skill"), "at {size:?}");
         assert_eq!(calls(&rt.state, "crew_skill_get")[0].1, json!({"memberId": "bima", "skillId": "invoices"}));
         update(&mut rt, |s| assert!(s.close_crew_sheet(), "Back closes it"));
-        assert!(!present(&rt, SHEET) && present(&rt, LINE));
+        assert!(!sheet_open(&rt) && present(&rt, LINE));
     }
     let mut rt = drawn(crew::chat_learned_open_scene, DESKTOP);
     tap_settled(&mut rt, OPEN);
     update(&mut rt, |s| s.open_crew_page(CrewPage::Today));
-    assert!(!present(&rt, SHEET), "it is not over another page");
+    assert!(!sheet_open(&rt), "it is not over another page");
 }
 
 #[test]
