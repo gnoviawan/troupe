@@ -60,6 +60,8 @@ pub struct Ui {
     pub(crate) pause_for: super::pause::PauseFor,
     /// Settings → Approvals.
     pub approval_settings: super::approval_settings::Ui,
+    /// The addresses Troupe knows, in Settings → Approvals.
+    pub(crate) known: super::known_addresses::KnownUi,
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
@@ -116,6 +118,8 @@ pub(crate) enum Call {
     Open(String, u64),
     Collapse(bool),
     Settings(super::approval_settings::SettingsCall),
+    /// The addresses Troupe knows, with the call id.
+    Known(super::known_addresses::KnownCall, u64),
     Save {
         id: String,
         editor: bool,
@@ -518,6 +522,10 @@ impl State {
             }
             Call::Settings(settings) => {
                 self.crew_settings_reply(settings.clone(), result);
+                return;
+            }
+            Call::Known(asked, call) => {
+                self.known_addresses_reply(*asked, *call, result);
                 return;
             }
             Call::Hire(id) => {

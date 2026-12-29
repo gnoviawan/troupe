@@ -92,6 +92,12 @@ pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+pub(crate) mod known_addresses;
+mod known_addresses_view;
+mod known_addresses_scenes;
+pub use known_addresses_scenes::{
+    empty_scene as settings_addresses_empty_scene, light_scene as settings_addresses_light_scene, scene as settings_addresses_scene,
+};
 mod approval_talk;
 pub(crate) use approval_talk::{Ask, PROMPT};
 mod box_scenes;

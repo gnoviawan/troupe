@@ -80,7 +80,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
             "Always asks",
             None,
             always_asks_words(s),
-            always_card(s, t, phone),
+            col().w_full().gap(12.0).child(always_card(s, t, phone)).children(super::known_addresses_view::row_card(s, t, phone)),
         ))
         .child(section(
             t,

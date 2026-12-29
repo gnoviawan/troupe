@@ -389,6 +389,9 @@ crew-schedule-all
 crew-schedule-empty
 crew-schedule-failed
 crew-schedule-light
+crew-settings-addresses
+crew-settings-addresses-empty
+crew-settings-addresses-light
 crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-free
