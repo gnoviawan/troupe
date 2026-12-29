@@ -95,7 +95,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
         .min_w(0.0)
         .border_sides([0.0, 0.0, 0.0, if phone { 0.0 } else { 1.0 }], c.border)
         // The desktop shell keeps its top row over the page, with no tabs.
-        .children((!phone).then(|| ui::shell::top_row(Vec::new(), ui::shell::controls_inset(caption).into_iter().collect())))
+        .children((!phone).then(|| ui::shell::top_row(t, Vec::new(), ui::shell::controls_inset(caption).into_iter().collect())))
         .child(header)
         .child(
             col()

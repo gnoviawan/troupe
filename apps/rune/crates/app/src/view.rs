@@ -577,7 +577,7 @@ fn main_area(
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
     if s.new_chat.quick.is_some() {
         return main
-            .child(shell::top_row(start, shell::controls_inset(caption).into_iter().collect()))
+            .child(shell::top_row(t, start, shell::controls_inset(caption).into_iter().collect()))
             .child(quick_main(s, t, false));
     }
     let shown = s.active_project().filter(|p| s.session.workspace.project() == Some(p.id.as_str()));
@@ -652,6 +652,7 @@ fn main_area(
         .h_full()
         .min_w(0.0)
         .child(shell::top_row(
+            t,
             start,
             std::iter::once(new_tab_button(t).on_press(|s: &mut State| s.open_new_chat(None, None, "menu")))
                 .chain(shell::controls_inset(caption))
