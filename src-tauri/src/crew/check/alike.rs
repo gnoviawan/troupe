@@ -538,6 +538,34 @@ fn fold_letter(letter: char) -> char {
     like.map_or(letter, |(like, _)| *like)
 }
 
+/// Whether "Troupe" stands in `text`, also with other letters that look like its
+/// own or with signs between them. A letter that is not of a plain keyboard, and
+/// a digit, may be any of them: "Troupé" and "Tr0upe".
+pub(in crate::crew) fn sounds_like_troupe(text: &str) -> bool {
+    const TROUPE: [char; 6] = ['t', 'r', 'o', 'u', 'p', 'e'];
+    if text.contains(is_drawn_letter) {
+        return true;
+    }
+    let letters = text.chars().filter(|c| c.is_alphanumeric());
+    let letters: Vec<char> = letters.flat_map(char::to_lowercase).collect();
+    letters.windows(TROUPE.len()).any(|some| {
+        let mut pairs = some.iter().zip(TROUPE);
+        let same = pairs
+            .clone()
+            .filter(|(is, needs)| fold_letter(**is) == *needs);
+        // "Pietro 250" has three of them.
+        same.count() > 3
+            && pairs.all(|(is, needs)| fold_letter(*is) == needs || !is.is_ascii_alphabetic())
+    })
+}
+
+/// A sign that is a whole letter in another dress: wide, in a circle, or one of
+/// those for formulas.
+fn is_drawn_letter(c: char) -> bool {
+    matches!(c, '\u{ff21}'..='\u{ff5a}' | '\u{24b6}'..='\u{24e9}'
+        | '\u{1d400}'..='\u{1d7ff}' | '\u{1f130}'..='\u{1f189}')
+}
+
 /// Whether a part of a host has letters that are there to look like others.
 fn is_disguised(part: &str) -> bool {
     let is_latin = |c: &char| {

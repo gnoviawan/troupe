@@ -25,9 +25,12 @@ use super::routing::To;
 use super::store::{self, Ask, Link, LinkState, MessengerStore, Told, CODE_LENGTH};
 use super::{words, Courier, Kind, Out, Words};
 use crate::acp::orchestrator::SubagentApprovals;
+use crate::crew::approvals::lets_commands_through;
 use crate::crew::place::Place;
 use crate::crew::requests::{ApprovalRequest, RequestState};
-use crate::crew::rooms::{asks_first, chat_turn_of, installed_work_for, RoomsEngine, WorkFor};
+use crate::crew::rooms::{
+    asks_first, began_on_phone, chat_turn_of, installed_work_for, RoomsEngine, WorkFor,
+};
 use crate::crew::{CrewMember, CrewState, CrewStore};
 
 mod file_change;
@@ -231,8 +234,14 @@ impl Asks<'_> {
 
     /// Whether the work that `wait` came up in asks before it acts. Then an
     /// answer from a phone decides nothing alone. Of a teammate who acts without
-    /// asking, the host has to know what the work is.
+    /// asking, the host has to know what the work is. A rule that lets commands
+    /// through counts in all work but that from a phone: there, too, an answer
+    /// would say what is run.
     fn asks_before_it_acts(&self, wait: &Wait) -> bool {
+        let is_from_there = wait.turn_id.as_deref().is_some_and(began_on_phone);
+        if !is_from_there && lets_commands_through(&self.crew.rules, &wait.member.id) {
+            return false;
+        }
         wait.member.approvals != SubagentApprovals::AllowAll
             || wait.turn_id.as_deref().is_some_and(asks_first)
             || self.rooms.crew_store().asks_for_its_place(&wait.chat)

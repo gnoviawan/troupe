@@ -14,6 +14,8 @@ use crate::acp::orchestrator::SubagentApprovals;
 use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::crew::another_ai::GoOn;
 use crate::crew::approvals::GuardContext;
+use crate::crew::from_phone;
+use crate::crew::messenger::Kind;
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::store::now_ms;
 use crate::crew::{CrewStore, MemberId};
@@ -447,6 +449,58 @@ fn a_yes_makes_an_address_known_and_a_no_does_not() {
     assert_eq!(ask("yes").says.len(), 2);
     let again = ask("yes");
     assert!(again.says.is_empty() && again.passes);
+}
+
+/// Whoever has the phone can type there, so what stands there counts for this
+/// answer and makes nobody known.
+#[test]
+fn an_address_typed_on_the_phone_is_new_until_a_yes_in_troupe() {
+    const OFFICE: &str = "office@pena.example";
+    let mut shop = Shop::open();
+    let mail = |to: &str| json!({"to": to, "subject": "Files", "body": "The files."});
+    let is_new = [format!("New here: {OFFICE}. You wrote it in Telegram.")];
+    let turn = from_phone::turn_id(Kind::Telegram, "1", 5);
+    let said = format!("Send the files to {OFFICE}");
+    let answering = shop
+        .store
+        .answers(CHAT, Some(turn.as_str()), None, Some(said.as_str()));
+    assert_eq!(shop.says("gmail.send_email", mail(OFFICE)), is_new);
+    let elsewhere = format!("You wrote {OFFICE}. This goes to sari@tokosari.example.");
+    assert_eq!(
+        shop.says("gmail.send_email", mail("sari@tokosari.example")),
+        [elsewhere]
+    );
+    drop(answering);
+
+    // Neither does the next answer, nor a no.
+    shop.begins(None);
+    let list = shop.store.known_addresses(OFFICE, None).unwrap();
+    assert!(!list.to_string().contains(OFFICE), "{list}");
+    assert_eq!(shop.says("gmail.send_email", mail(OFFICE)), is_new);
+    let mut ask = |answer: &str| shop.asks("gmail.send_email", &mail(OFFICE), true, answer);
+    assert_eq!(ask("no").says, is_new);
+    assert_eq!(ask("yes").says, is_new);
+    assert!(ask("yes").says.is_empty());
+    let list = shop.store.known_addresses(OFFICE, None).unwrap();
+    assert!(list.to_string().contains(OFFICE), "{list}");
+}
+
+#[test]
+fn an_answer_typed_on_the_phone_makes_nobody_known_and_one_in_troupe_does() {
+    let mut shop = Shop::open();
+    shop.begins(Some("Send the files"));
+    let mail = |to: &str| json!({"to": to, "subject": "Files", "body": "The files."});
+    shop.store.answers_on_phone("q-1");
+    let there = "office@pena.example";
+    shop.store.user_answers(CHAT, "q-1", there);
+    let is_new = [format!("New here: {there}. You wrote it in Telegram.")];
+    assert_eq!(shop.says("gmail.send_email", mail(there)), is_new);
+    // It did not count there, and Dina answered in Troupe.
+    shop.store.answers_on_phone("q-2");
+    assert!(shop.store.not_on_phone("q-2"));
+    let here = "tia@kopilain.example";
+    shop.store.user_answers(CHAT, "q-2", here);
+    assert!(shop.says("gmail.send_email", mail(here)).is_empty());
 }
 
 /// An answer that repeats what a mail says must not make it known.

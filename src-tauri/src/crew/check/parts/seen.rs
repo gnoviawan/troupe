@@ -100,7 +100,7 @@ fn who(value: &Value, field: Field, depth: usize) -> bool {
     }
 }
 
-fn is_somebody(text: &str, field: Field) -> bool {
+pub(super) fn is_somebody(text: &str, field: Field) -> bool {
     let (by_id, by_name) = match field {
         Field::To { by_id, by_name, .. } => (by_id, by_name),
         Field::InsideTo => (false, false),
