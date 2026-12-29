@@ -6,6 +6,7 @@ mod agents;
 mod crew;
 mod frames;
 mod knows;
+mod made;
 mod messenger;
 mod names;
 mod payloads;
@@ -19,6 +20,7 @@ pub use agents::*;
 pub use crew::*;
 pub use frames::*;
 pub use knows::*;
+pub use made::*;
 pub use messenger::*;
 pub use names::*;
 pub use payloads::*;
@@ -28,6 +30,8 @@ pub use ssh::*;
 pub use watch::*;
 pub use works::*;
 
+#[cfg(test)]
+mod made_tests;
 mod push;
 pub use push::*;
 #[cfg(test)]

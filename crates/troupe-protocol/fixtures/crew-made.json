@@ -1,0 +1,562 @@
+{
+  "watch": {
+    "state": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "files": [
+          {
+            "id": "made-1",
+            "rev": 1,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-bima",
+              "turnId": "turn-1",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Invoice 0412.pdf",
+            "kind": "pdf",
+            "fits": true,
+            "edited": false,
+            "size": 48213,
+            "path": "/home/dina/.troupe/crew/bima/Invoice 0412.pdf",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "5f1c2a90b7d34e68"
+          },
+          {
+            "id": "made-2",
+            "rev": 2,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-bima",
+              "turnId": "turn-1",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Prices.xlsx",
+            "kind": "table",
+            "fits": true,
+            "edited": true,
+            "size": 9120,
+            "path": "/home/dina/.troupe/crew/bima/Prices.xlsx",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "a07be4415c9d2f13"
+          },
+          {
+            "id": "made-3",
+            "rev": 3,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766109603000,
+              "chatId": "chat-bima",
+              "turnId": "turn-2",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Invoices",
+            "kind": "folder",
+            "fits": true,
+            "edited": false,
+            "size": 530212,
+            "count": 11,
+            "path": "/home/dina/.troupe/crew/bima/Invoices",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "0c44d1e97b52aa38"
+          },
+          {
+            "id": "made-4",
+            "rev": 4,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766113203000,
+              "chatId": "chat-bima-shop",
+              "turnId": "wake-3",
+              "goesOnWith": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            },
+            "onlyIn": ["shop"],
+            "name": "Flyer.png",
+            "kind": "picture",
+            "fits": true,
+            "edited": false,
+            "size": 812331,
+            "path": "/home/dina/.troupe/crew/bima/Flyer.png",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "e2039fb1c8a7d560"
+          },
+          {
+            "id": "made-5",
+            "rev": 5,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766109603000,
+              "chatId": "chat-bima",
+              "turnId": "turn-2",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Report.docx",
+            "kind": "document",
+            "fits": true,
+            "edited": false,
+            "size": 30720,
+            "path": "/home/dina/Desktop/Report.docx",
+            "elsewhere": true,
+            "state": "here",
+            "mark": "4bd2170e6fa5c983"
+          },
+          {
+            "id": "made-6",
+            "rev": 6,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766109603000,
+              "chatId": "chat-bima",
+              "turnId": "turn-2",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Contract.pdf",
+            "kind": "program",
+            "fits": false,
+            "edited": false,
+            "size": 73802,
+            "path": "/home/dina/.troupe/crew/bima/Contract.pdf",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "19c0ae57d3b8f624"
+          },
+          {
+            "id": "made-7",
+            "rev": 7,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766109603000,
+              "chatId": "chat-bima",
+              "turnId": "turn-2",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "",
+            "kind": "list",
+            "fits": true,
+            "edited": false,
+            "size": 20480,
+            "count": 8,
+            "elsewhere": false,
+            "state": "here",
+            "mark": "77b1f0c2d95e3a46"
+          }
+        ],
+        "looked": [
+          {
+            "chatId": "chat-bima",
+            "turnId": "turn-2"
+          },
+          {
+            "chatId": "chat-bima-shop",
+            "turnId": "wake-3"
+          }
+        ]
+      }
+    },
+    "delta.nothing_made": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "files": [],
+        "looked": [
+          {
+            "chatId": "chat-bima",
+            "turnId": "turn-4"
+          }
+        ]
+      }
+    },
+    "delta.made": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 3
+      },
+      "delta": {
+        "files": [
+          {
+            "id": "made-8",
+            "rev": 8,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766116803000,
+              "chatId": "chat-bima",
+              "turnId": "turn-5",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Letter.docx",
+            "kind": "document",
+            "fits": true,
+            "edited": false,
+            "size": 18211,
+            "path": "/home/dina/.troupe/crew/bima/Letter.docx",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "c5d8b3126e90f7a4"
+          }
+        ],
+        "looked": [
+          {
+            "chatId": "chat-bima",
+            "turnId": "turn-5"
+          }
+        ]
+      }
+    },
+    "delta.changed_by_the_member": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 4
+      },
+      "delta": {
+        "files": [
+          {
+            "id": "made-1",
+            "rev": 10,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-bima",
+              "turnId": "turn-1",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Invoice 0412.pdf",
+            "kind": "pdf",
+            "fits": true,
+            "edited": false,
+            "size": 48213,
+            "path": "/home/dina/.troupe/crew/bima/Invoice 0412.pdf",
+            "elsewhere": false,
+            "state": "changed",
+            "changedBy": "bima",
+            "mark": "b86a4f03e1d92c75"
+          },
+          {
+            "id": "made-9",
+            "rev": 9,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766120403000,
+              "chatId": "chat-bima",
+              "turnId": "turn-6",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Invoice 0412.pdf",
+            "kind": "pdf",
+            "fits": true,
+            "edited": true,
+            "size": 48990,
+            "path": "/home/dina/.troupe/crew/bima/Invoice 0412.pdf",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "b86a4f03e1d92c75"
+          }
+        ],
+        "looked": [
+          {
+            "chatId": "chat-bima",
+            "turnId": "turn-6"
+          }
+        ]
+      }
+    },
+    "delta.changed_by_nobody_knows_whom": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 5
+      },
+      "delta": {
+        "files": [
+          {
+            "id": "made-1",
+            "rev": 11,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-bima",
+              "turnId": "turn-1",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Invoice 0412.pdf",
+            "kind": "pdf",
+            "fits": true,
+            "edited": false,
+            "size": 48213,
+            "path": "/home/dina/.troupe/crew/bima/Invoice 0412.pdf",
+            "elsewhere": false,
+            "state": "changed",
+            "mark": "d3017ec95ab8642f"
+          }
+        ],
+        "looked": []
+      }
+    },
+    "delta.moved": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 6
+      },
+      "delta": {
+        "files": [
+          {
+            "id": "made-2",
+            "rev": 12,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-bima",
+              "turnId": "turn-1",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Prices 2026.xlsx",
+            "wasName": "Prices.xlsx",
+            "kind": "table",
+            "fits": true,
+            "edited": true,
+            "size": 9120,
+            "path": "/home/dina/.troupe/crew/bima/Prices 2026.xlsx",
+            "elsewhere": false,
+            "state": "here",
+            "mark": "a07be4415c9d2f13"
+          }
+        ],
+        "looked": [
+          {
+            "chatId": "chat-bima",
+            "turnId": "turn-7"
+          }
+        ]
+      }
+    },
+    "delta.gone": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 7
+      },
+      "delta": {
+        "files": [
+          {
+            "id": "made-2",
+            "rev": 13,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-bima",
+              "turnId": "turn-1",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Prices 2026.xlsx",
+            "wasName": "Prices.xlsx",
+            "kind": "table",
+            "fits": true,
+            "edited": true,
+            "size": 9120,
+            "path": "/home/dina/.troupe/crew/bima/Prices 2026.xlsx",
+            "elsewhere": false,
+            "state": "gone",
+            "mark": "a07be4415c9d2f13"
+          }
+        ],
+        "looked": []
+      }
+    },
+    "delta.away": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 8
+      },
+      "delta": {
+        "files": [
+          {
+            "id": "made-5",
+            "rev": 14,
+            "memberId": "bima",
+            "from": {
+              "by": "member",
+              "at": 1766109603000,
+              "chatId": "chat-bima",
+              "turnId": "turn-2",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "name": "Report.docx",
+            "kind": "document",
+            "fits": true,
+            "edited": false,
+            "size": 30720,
+            "path": "/home/dina/Desktop/Report.docx",
+            "elsewhere": true,
+            "state": "away",
+            "mark": "4bd2170e6fa5c983"
+          }
+        ],
+        "looked": []
+      }
+    },
+    "delta.group_deleted": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "made",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 9
+      },
+      "delta": {
+        "files": [],
+        "looked": [],
+        "removed": ["made-4"]
+      }
+    }
+  },
+  "http": {
+    "items": {
+      "status": 200,
+      "body": {
+        "count": 11,
+        "items": [
+          {
+            "item": 0,
+            "name": "0401.pdf",
+            "path": "/home/dina/.troupe/crew/bima/Invoices/0401.pdf",
+            "kind": "pdf",
+            "fits": true,
+            "size": 48213,
+            "state": "here",
+            "mark": "2b7de1409c5fa836"
+          },
+          {
+            "item": 1,
+            "name": "0402.pdf",
+            "path": "/home/dina/.troupe/crew/bima/Invoices/0402.pdf",
+            "kind": "pdf",
+            "fits": true,
+            "size": 50110,
+            "state": "changed",
+            "mark": "98f3c60ad7e1b254"
+          },
+          {
+            "item": 2,
+            "name": "0403.pdf",
+            "path": "/home/dina/.troupe/crew/bima/Invoices/0403.pdf",
+            "kind": "pdf",
+            "fits": true,
+            "size": 48213,
+            "state": "gone",
+            "mark": "6ea915d0bc4732f8"
+          }
+        ]
+      }
+    },
+    "refused.changed": {
+      "status": 409,
+      "body": {
+        "success": false,
+        "error": "this is another file by now",
+        "code": "CREW_FILE_CHANGED"
+      }
+    },
+    "refused.unknown_or_gone": {
+      "status": 404,
+      "body": {
+        "success": false,
+        "error": "file not found",
+        "code": "NOT_FOUND"
+      }
+    },
+    "refused.away": {
+      "status": 503,
+      "body": {
+        "success": false,
+        "error": "the file cannot be reached now",
+        "code": "CREW_FILE_AWAY"
+      }
+    },
+    "refused.too_large": {
+      "status": 413,
+      "body": {
+        "success": false,
+        "error": "file too large (42949672960 bytes, max 104857600)",
+        "code": "FILE_TOO_LARGE",
+        "size": 42949672960,
+        "limit": 104857600
+      }
+    }
+  }
+}

@@ -611,6 +611,221 @@
       ],
       "type": "object"
     },
+    "CrewMade": {
+      "description": "The `made` scope of the `crew` watch. As a state: the newest rows, the\noldest of them first, and the turns that were looked at last. As a delta:\nonly what is new or changed. The rows of a turn come with its `looked` in one\ndelta, unless the look took too long.",
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/CrewMadeFile"
+          },
+          "type": "array"
+        },
+        "looked": {
+          "items": {
+            "$ref": "#/$defs/CrewMadeLooked"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "description": "The ids of rows that went with their group. Only in a delta.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["files", "looked"],
+      "type": "object"
+    },
+    "CrewMadeFile": {
+      "description": "One row under an answer: an entry of `files` in the `made` scope of the\n`crew` watch.",
+      "properties": {
+        "changedBy": {
+          "description": "The member whose later answer changed it, with `changed`. Absent when\nnobody knows who did.",
+          "type": "string"
+        },
+        "count": {
+          "description": "How many files a `folder` or a `list` stands for.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "edited": {
+          "description": "It was there before the turn, which changed it. When the host cannot\ntell, this is `false` and the client says neither.",
+          "type": "boolean"
+        },
+        "elsewhere": {
+          "description": "It is not in the member's own folder.",
+          "type": "boolean"
+        },
+        "fits": {
+          "description": "`false` when it is called something that it is not.",
+          "type": "boolean"
+        },
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom",
+          "description": "The chat and the turn whose answer it stands under, and when that was."
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CrewMadeKind"
+        },
+        "mark": {
+          "description": "Stands for the very bytes that are there now, as the host last saw them.\n`GET /fs/made-file` hands out nothing else. After a `changed` it is that\nof the new file.",
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What it is called now. Empty for a `list`.",
+          "type": "string"
+        },
+        "onlyIn": {
+          "description": "The group it was made for, while that keeps to itself: the row is shown\nonly there. Absent for one that may be shown everywhere.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Where it is on the computer, to show it in the file manager there. No\nrequest takes a path back. Absent for a `list`.",
+          "type": "string"
+        },
+        "rev": {
+          "description": "Higher for each later change of any row. Of two with one `id` the higher\none counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "In bytes, of a `folder` and a `list` all its files.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CrewMadeState"
+        },
+        "wasName": {
+          "description": "What it was called in the answer, when it has another name now.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "rev",
+        "memberId",
+        "from",
+        "name",
+        "kind",
+        "fits",
+        "edited",
+        "size",
+        "elsewhere",
+        "state",
+        "mark"
+      ],
+      "type": "object"
+    },
+    "CrewMadeItem": {
+      "description": "One file of a `folder` or a `list`.",
+      "properties": {
+        "fits": {
+          "type": "boolean"
+        },
+        "item": {
+          "description": "What `GET /fs/made-file` takes as `item`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/CrewMadeKind"
+        },
+        "mark": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is on the computer, as in [`CrewMadeFile`].",
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CrewMadeState"
+        }
+      },
+      "required": ["item", "name", "path", "kind", "fits", "size", "state", "mark"],
+      "type": "object"
+    },
+    "CrewMadeItems": {
+      "description": "What `GET /fs/made-file` answers for a `folder` or a `list` without `item`:\nits files as they are at this moment, the first 100.",
+      "properties": {
+        "count": {
+          "description": "All of them, also those that are not in `items`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/CrewMadeItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["count", "items"],
+      "type": "object"
+    },
+    "CrewMadeKind": {
+      "description": "What a file is, by its bytes and not only by its name. `folder` is one row\nfor many files in one folder, `list` one for those that got no row of their\nown (\"8 more\"). `drawing` is SVG, which a client never draws, and `program`\nis never opened. A client shows a word it does not know as `other`.",
+      "enum": [
+        "pdf",
+        "picture",
+        "drawing",
+        "table",
+        "document",
+        "slides",
+        "text",
+        "page",
+        "video",
+        "sound",
+        "packed",
+        "program",
+        "folder",
+        "list",
+        "other"
+      ],
+      "type": "string"
+    },
+    "CrewMadeLooked": {
+      "description": "The host looked at what a turn made. It comes once for each turn of a\nmember, also when nothing was made or the look failed.",
+      "properties": {
+        "chatId": {
+          "type": "string"
+        },
+        "turnId": {
+          "description": "Absent for a turn without an id.",
+          "type": "string"
+        }
+      },
+      "required": ["chatId"],
+      "type": "object"
+    },
+    "CrewMadeState": {
+      "description": "How the file fares since the answer. `here`: it is what the answer made.\n`changed`: something else is there by now. `gone`: it is no longer there.\n`away`: the computer cannot reach it now, such as on a disk that was taken\nout; it may come back.",
+      "enum": ["here", "changed", "gone", "away"],
+      "type": "string"
+    },
     "CrewMemberChat": {
       "description": "One chat of a member on the crew: an entry of a member's `chats` in the\nCrew view. Only this list names a chat that is not the personal one; no\nchat list does. Older hosts send no `chats`.",
       "properties": {

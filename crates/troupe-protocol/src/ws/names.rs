@@ -615,6 +615,7 @@ wire_enum! {
         // ([`super::CrewSkills`]) every member's skills. Scope `works` carries
         // the jobs that go on until they are done
         // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]),
+        // scope `made` the files under the answers ([`super::CrewMade`]),
         // and scope `messenger` the connection with a messenger
         // ([`super::CrewMessengerWatchState`]).
         Crew = "crew",
