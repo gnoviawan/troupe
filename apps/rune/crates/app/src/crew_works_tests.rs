@@ -247,6 +247,7 @@ fn a_job_at_work_has_its_stop_beside_the_line_under_the_title() {
         assert!(stop[1] >= card[1] && stop[0] >= line[0] + line[2], "at the right of the words at {size:?}");
         assert!(stop[0] + stop[2] <= card[0] + card[2]);
         assert!(size == DESKTOP || stop[3] >= 44.0);
+        assert!(rect(&rt, "part-0")[1] - stop[1] - stop[3] >= 4.0, "clear of the line over the rows at {size:?}");
         hears(&mut rt, &[at_work(&json!({"rev": 8, "phase": "needs_you"}))]);
         assert_eq!(rect(&rt, STOP)[0], stop[0], "it waits in the same place whatever the line says");
         tap(&mut rt, STOP);

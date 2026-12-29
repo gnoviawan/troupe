@@ -12,7 +12,7 @@ use model::acp::types::{ChatMessage, Role};
 use model::crew_posts;
 use model::crew_rooms::{Cause, Item, Reading, Room, Turn};
 use model::crew_works as works;
-use rune::{El, el, icon, text};
+use rune::{El, col, el, icon, text};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::CrewWork;
@@ -45,7 +45,8 @@ impl Card<'_> {
         let open = self.s.session.chat.reader.is_tool_open(&key);
         let line = text(words.clone()).font(self.look.body(400.0)).color(c.muted_foreground);
         let line = self.row(icon(&i::HISTORY, MARK).color(c.muted_foreground), line, self.arrow(open));
-        Some(self.opens(line, key, open).label(words))
+        // The line over it is on a part of its own: this one has round corners.
+        Some(col().key("earlier").w_full().child(self.opens(line, key, open).label(words)))
     }
 }
 
