@@ -27,7 +27,7 @@ impl Asks<'_> {
         }
         let mut waiting = tickets.pending_requests(&wait.chat).into_iter();
         let payload = waiting.find(|one| one["requestId"] == wait.id.as_str())?;
-        let call = call_of(payload, card);
+        let call = call_of(payload);
         let card_words = card.words(&wait.member.name, Some(&call));
         if holds_secret(card, &card_words, &call) {
             return Some(self.only_says(wait, Some(self.who(wait)), words::HOLDS_SECRET));
@@ -140,15 +140,13 @@ impl Asks<'_> {
     }
 }
 
-/// The call that the request is for, as the agent sent it.
-fn call_of(mut payload: Value, card: &Card) -> Map<String, Value> {
+/// The call that the request is for, as the agent sent it. Without its title:
+/// the one that the host keeps has no secret in it.
+fn call_of(mut payload: Value) -> Map<String, Value> {
     let Value::Object(mut call) = payload["toolCall"].take() else {
         return Map::new();
     };
-    // The host took a secret out of the title that it keeps.
-    if card.title.contains("[redacted]") {
-        call.remove("title");
-    }
+    call.remove("title");
     call
 }
 
@@ -159,7 +157,7 @@ fn says(wait: &Wait, card: &Card, card_words: &CardWords, cut: &Cut, cuts: &mut 
     let title = title.unwrap_or(&card_words.title).trim();
     let mut head = vec![cut.cut(title, cuts)];
     let uses = card_words.uses.as_deref();
-    head.extend(uses.map(|uses| cut.cut(&format!("With {uses}"), cuts)));
+    head.extend(uses.map(|uses| cut.cut(uses, cuts)));
 
     let mut parts = vec![head.join("\n")];
     let (findings, more) = card.checks(true);

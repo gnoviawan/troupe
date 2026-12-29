@@ -242,3 +242,7 @@ fn told((id, asks, out, is_over): Columns) -> Result<Told> {
         is_over,
     })
 }
+
+#[cfg(test)]
+#[path = "asks_tests.rs"]
+mod tests;

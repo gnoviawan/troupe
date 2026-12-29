@@ -14,6 +14,9 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// The smallest thing that is a picture.
 const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
+#[path = "asks_on_phone_tests.rs"]
+mod asks_on_phone_tests;
+
 /// Mia and Leo in the group Launch, and Dina with her phone.
 struct Shop {
     host: Host,
@@ -500,8 +503,17 @@ async fn a_message_waits_behind_her_question_and_dina_is_told_once() {
     let chat = chat_of("mia");
     shop.host.raise_question_in(&chat, "q-1");
     shop.hears("Mia, did the roaster answer?").await;
-    let waits = ["Mia waits for your answer to something else. This comes after it."];
-    assert_eq!(shop.dina.hears().await, waits);
+    // The question did not arrive on her phone, so this cannot answer it.
+    let waits = "Mia waits for your answer above. This comes after it.";
+    let told = [
+        "Which plan?\n\nBasic: Cheap\n\nOr just write your answer.",
+        waits,
+    ];
+    let mut says = shop.dina.hears().await;
+    while says.len() < told.len() {
+        says.extend(shop.dina.hears().await);
+    }
+    assert_eq!(says, told);
     a_moment().await;
     assert!(shop.dina.says().is_empty() && shop.mia.lock().is_empty());
     let gone = json!({ "agentId": "helper", "sessionId": chat, "questionId": "q-1" });

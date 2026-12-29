@@ -20,7 +20,7 @@ use troupe_protocol::ws::{CrewMessengerCode, CrewMessengerState};
 use super::link::{Host, Messenger};
 use super::store::{MessengerStore, Parcel};
 use super::test_server::{StandIn, KEY};
-use super::{Does, Kind, Out, Words};
+use super::{now, Does, Kind, MessageRef, Out, Words};
 use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::host_policy::RemotePolicy;
@@ -30,7 +30,7 @@ use crate::web::WsRelaySink;
 pub(crate) const TROUPE: &str = "https://troupe.example/c/shop";
 
 /// The apps of this computer, each with its name as its id.
-fn apps() -> Vec<McpServerEntry> {
+pub(crate) fn apps() -> Vec<McpServerEntry> {
     let app = |name: &str| json!({ "id": name, "name": name, "command": "app" });
     let apps = ["gmail", "instagram", "bank", "notes", "terminal", "hr"].map(app);
     parse_registry(&json!({ "_version": 1, "data": apps }))
@@ -189,6 +189,74 @@ impl TestHost {
     /// Waits until all that came in was saved, and the messenger was told so.
     pub(crate) async fn has_read(&self, telegram: &StandIn) {
         until(|| telegram.unconfirmed() == 0).await;
+    }
+}
+
+/// The number of the first message of the crew on Dina's phone.
+const FIRST_SHOWN: usize = 9000;
+
+/// The talk on Dina's phone, as far as the crew wrote it.
+#[derive(Default)]
+pub(crate) struct Phone(Mutex<Vec<Out>>);
+
+impl Phone {
+    /// Brings all of it there that waits on `host`.
+    fn gets_all(&self, host: &TestHost) {
+        let store = host.store();
+        let mut shown = self.0.lock();
+        while let Some(next) = store.next_out().unwrap() {
+            let message = match next.parcel {
+                Parcel::Message(out) => {
+                    shown.push(out);
+                    MessageRef((FIRST_SHOWN + shown.len() - 1).to_string())
+                }
+                Parcel::Change(message, out) => {
+                    let number: usize = message.0.parse().unwrap();
+                    shown[number - FIRST_SHOWN] = out;
+                    message
+                }
+                Parcel::File { .. } => panic!("nobody sends a file here"),
+            };
+            store.sent(&next.id, Some(&message), now()).unwrap();
+        }
+    }
+
+    /// Each message with who says it, the words and what stands on the buttons.
+    fn reads(&self) -> Vec<String> {
+        let read = |out: &Out| {
+            let (Words::Exact(words) | Words::Markdown(words)) = &out.words;
+            let who = out.who.iter().map(|who| format!("{}\n", &**who));
+            let who: String = who.collect();
+            let buttons = buttons(out).into_iter();
+            let buttons = buttons.map(|(name, _)| format!("\n[{name}]"));
+            format!("{who}{}{}", &**words, buttons.collect::<String>())
+        };
+        self.0.lock().iter().map(read).collect()
+    }
+
+    /// Waits until the talk is so, and answers it.
+    pub(crate) async fn shows(
+        &self,
+        host: &TestHost,
+        is_so: impl Fn(&[String]) -> bool,
+    ) -> Vec<String> {
+        for _ in 0..500 {
+            self.gets_all(host);
+            let talk = self.reads();
+            if is_so(&talk) {
+                return talk;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the talk is {:#?}", self.reads());
+    }
+
+    /// The code of the button `name` on the message `at`, and the number of that.
+    pub(crate) fn button(&self, at: usize, name: &str) -> (String, i64) {
+        let all = buttons(&self.0.lock()[at]);
+        let found = all.into_iter().find(|(words, _)| words == name);
+        let (_, code) = found.unwrap_or_else(|| panic!("there is no {name}"));
+        (code, i64::try_from(FIRST_SHOWN + at).unwrap())
     }
 }
 

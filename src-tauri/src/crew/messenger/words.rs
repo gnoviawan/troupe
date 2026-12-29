@@ -204,7 +204,7 @@ pub(super) fn crew(mates: &[Mate], groups: &[String]) -> String {
 }
 
 /// The end of a message whose question is over, and the notice on a late press.
-pub(super) const NOT_WAITING: &str = "No longer waiting.";
+pub(super) const NOT_WAITING: &str = "No longer waiting";
 /// Under a request that takes only a no here, and the notice on a yes that does
 /// not count here any more.
 pub(super) const OPEN_TROUPE: &str = "To say yes, open Troupe.";
