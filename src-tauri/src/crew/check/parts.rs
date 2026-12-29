@@ -13,7 +13,7 @@ use crate::crew::approvals::{
 };
 use crate::crew::tool_name::{
     deletes, holds, on_public_network, posts_as, posts_publicly, sends_message, split, word_parts,
-    POST_MAKERS, READ_WORDS,
+    CONTROL_SERVERS, POST_MAKERS, READ_WORDS, SEND_WORDS,
 };
 
 mod forms;
@@ -125,6 +125,8 @@ const MESSAGES: [&str; 4] = ["body", "message", "pesan", "subject"];
 
 /// Names of calls that let somebody in.
 const SHARES: [&str; 5] = ["collaborator", "grant", "invite", "permission", "share"];
+/// Words for sending, next to [`SEND_WORDS`].
+const PASSES_ON: [&str; 4] = ["forward", "kirim", "notify", "teruskan"];
 /// Names of calls that go to nobody, next to those that read or delete.
 const GOES_NOWHERE: [&str; 4] = ["check", "revoke", "suggest", "unshare"];
 /// What only holds things. A call that adds to one sends nothing.
@@ -434,6 +436,11 @@ impl Reader {
     fn goes_to_somebody(&self, tool_name: &str) -> bool {
         let tool = split(tool_name).1;
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let mut sending = std::iter::once(tool).chain(names.iter().copied());
+        // Nothing else that is said takes that back: the AI says it.
+        if !self.parts.to.is_empty() && !is_control(tool_name) && sending.any(sends_by_name) {
+            return true;
+        }
         let says = if names.is_empty() {
             vec![tool]
         } else {
@@ -519,6 +526,31 @@ fn goes_nowhere(name: &str) -> bool {
     let does_more = has(&["and", "or", "then"]);
     let reads = has(&READ_WORDS) && !has(&POST_MAKERS) && !shares(name);
     !does_more && (reads || deletes(name) || has(&GOES_NOWHERE))
+}
+
+/// Whether a call of this name sends, whatever its other words say:
+/// "send_file", "send_check" and "reply_to_query". "get_reply" and
+/// "cancel_send" don't. [`sends_message`] is for calls whose words may be
+/// changed, and says no when it is unsure.
+fn sends_by_name(name: &str) -> bool {
+    let parts = word_parts(name);
+    let mut words = parts.iter().map(String::as_str);
+    let Some(at) = words.position(|word| SEND_WORDS.contains(&word) || PASSES_ON.contains(&word))
+    else {
+        return false;
+    };
+    let before = &parts[..at];
+    let has = |words: &[&str]| before.iter().any(|part| words.contains(&part.as_str()));
+    let does_other =
+        has(&READ_WORDS) || has(&GOES_NOWHERE) || has(&["undo"]) || deletes(&before.join("_"));
+    !does_other || has(&["and", "or", "then"])
+}
+
+/// Whether the app types into a page or runs commands: "send_keys".
+fn is_control(tool_name: &str) -> bool {
+    let app = word_parts(split(tool_name).0);
+    app.iter()
+        .any(|word| CONTROL_SERVERS.contains(&word.as_str()))
 }
 
 fn shares(name: &str) -> bool {
