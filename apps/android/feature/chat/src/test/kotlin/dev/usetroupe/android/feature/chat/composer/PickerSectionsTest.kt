@@ -12,21 +12,21 @@ class PickerSectionsTest {
 
     @Test
     fun settingsShowEffortThenFastInTheAgentsOwnIds() {
-        val rows = settingRows(picker.options)
+        val rows = settingRows(picker.settings)
         val effort = rows[0] as SettingRow.Segmented
         assertEquals("thought_level", effort.optionId)
         assertEquals(listOf("Low", "Medium", "High", "Max"), effort.segments.map { it.label })
         assertEquals("high", effort.value)
 
-        assertEquals(SettingRow.Toggle("fast", "Fast replies", checked = false), rows[1])
+        assertEquals(SettingRow.Toggle("fast", "Fast mode", checked = false), rows[1])
         assertEquals("the mode has its own sheet", 2, rows.size)
     }
 
     @Test
     fun settingsTheAgentDoesNotOfferAreHidden() {
-        assertTrue(settingRows(emptyList()).isEmpty())
-        val onlyFast = settingRows(listOf(AgentOption.Toggle("fast", "Fast replies", true)))
-        assertEquals(listOf<SettingRow>(SettingRow.Toggle("fast", "Fast replies", true)), onlyFast)
+        assertTrue(settingRows(ModelSettings.None).isEmpty())
+        val onlyFast = settingRows(ModelSettings.of(null, listOf(AgentOption.Toggle("fast", "Fast mode", true))))
+        assertEquals(listOf<SettingRow>(SettingRow.Toggle("fast", "Fast mode", true)), onlyFast)
     }
 
     @Test
@@ -37,23 +37,23 @@ class PickerSectionsTest {
             value = "200k",
             choices = listOf("50k", "100k", "200k", "500k", "1m").map { OptionChoice(it, it.uppercase()) },
         )
-        assertEquals(listOf<SettingRow>(SettingRow.Choices("context", "Context window", "200K")), settingRows(listOf(context)))
+        assertEquals(listOf<SettingRow>(SettingRow.Choices("context", "Context window", "200K")), settingRows(ModelSettings.Offered(context)))
     }
 
     @Test
     fun bypassAsksBeforeItIsApplied() {
-        val mode = picker.options[1] as AgentOption.Choice
+        val mode = picker.mode!!
         assertEquals(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"), optionPick(mode, "bypassPermissions", picker.agentId))
         assertEquals(ModelPickerEvent.SetOption("mode", "plan"), optionPick(mode, "plan", picker.agentId))
         assertNull("the current value changes nothing", optionPick(mode, "default", picker.agentId))
 
         var p = picker.reduce(ModelPickerEvent.OpenMode).reduce(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"))
         assertEquals(listOf(ModelSheetRoute.Mode, ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions")), p.path)
-        assertEquals("default", (p.options[1] as AgentOption.Choice).value)
+        assertEquals("default", p.modeId)
         assertEquals("cancel goes back without a change", listOf<ModelSheetRoute>(ModelSheetRoute.Mode), p.reduce(ModelPickerEvent.Back).path)
 
         p = p.reduce(ModelPickerEvent.SetOption("mode", "bypassPermissions"))
-        assertEquals("bypassPermissions", (p.options[1] as AgentOption.Choice).value)
+        assertEquals("bypassPermissions", p.modeId)
         assertFalse("a picked mode closes its sheet", p.sheetOpen)
     }
 
@@ -144,7 +144,7 @@ class PickerSectionsTest {
         assertEquals("Goes fast", modeDetail("acp-registry:claude-acp", "acceptEdits", "Goes fast"))
         val picker = picker.copy(
             agentId = "acp-registry:somebody",
-            options = listOf(AgentOption.Choice("mode", "Mode", "turbo", listOf(OptionChoice("turbo", "Turbo")), isMode = true)),
+            mode = AgentOption.Choice("mode", "Mode", "turbo", listOf(OptionChoice("turbo", "Turbo")), isMode = true),
         )
         assertEquals("Sonnet 4.5. High. Claude Code", pillDescription(picker))
         assertEquals("May not ask first", modeWarning(picker.agentId, "turbo"))

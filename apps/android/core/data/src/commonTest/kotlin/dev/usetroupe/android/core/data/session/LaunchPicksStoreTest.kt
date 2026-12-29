@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -20,7 +21,7 @@ class LaunchPicksStoreTest {
     @Test
     fun eachProjectOfEachComputerKeepsItsLastPicks() = runTest {
         val disk = MemoryStore()
-        val web = LaunchPicks("claude", modelId = "opus", effort = "high", modeId = "plan")
+        val web = LaunchPicks("claude", modelId = "opus", modeId = "plan", settings = mapOf("opus" to mapOf("effort" to JsonPrimitive("low"))))
         val quick = LaunchPicks("codex")
         DataStoreLaunchPicksStore.load(disk).apply {
             save("host-1", "p-web", LaunchPicks("gemini"))

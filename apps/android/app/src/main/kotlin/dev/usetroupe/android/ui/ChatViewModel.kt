@@ -20,6 +20,7 @@ import dev.usetroupe.android.core.data.connectors.answeredElsewhere
 import dev.usetroupe.android.core.data.connectors.problem
 import dev.usetroupe.android.core.data.connectors.words
 import dev.usetroupe.android.core.data.domain.AccountsState
+import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -35,6 +36,7 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.RefusedSetting
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -52,6 +54,11 @@ import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
+import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
+import dev.usetroupe.android.core.data.session.ModelUse
+import dev.usetroupe.android.core.data.session.ModelUsesStore
+import dev.usetroupe.android.core.data.session.last
+import dev.usetroupe.android.core.data.session.settingsWith
 import dev.usetroupe.android.core.data.workspace.GitCommitContext
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.design.AgentLogoSpec
@@ -362,6 +369,9 @@ private fun runningTurn(prompt: PromptState, model: TranscriptModel?): TurnId? =
     prompt.turnId.takeIf { prompt.running }
         ?: (model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.steered } as? TranscriptItem.UserMessage)?.turnId
 
+/** What is known of the models of the agents besides what a chat runs on. */
+private data class ModelFacts(val catalogs: Pair<HostWorkspace, Map<String, AgentCatalog>>?, val uses: List<ModelUse>, val asks: Map<AskKey, Ask>)
+
 /** What comes back into a chat's composer when a message does not go out. */
 private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null, val behind: Boolean = false)
 
@@ -408,6 +418,8 @@ class ChatViewModel(
     /** The shown computer's name, for the row of its files and chats. */
     computerName: Flow<String?> = flowOf(null),
     private val connectors: ConnectorsViewModel? = null,
+    /** What the models were last set to, here and in new chats. */
+    private val modelUses: ModelUsesStore = InMemoryModelUsesStore(),
     /** The app's own, which forgets the computers that go; without one the chats have theirs. */
     media: ReplyMediaLoader? = null,
     /** The card of a question. A computer's question has one step today; a test asks several. */
@@ -573,7 +585,19 @@ class ChatViewModel(
 
     private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { AssistLook(it.draft, it.assist) }, computerName, connectors)
 
-    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.menus, ::composerOf)
+    private val asks = Asks()
+    private val pickers = Pickers(compute)
+
+    private val modelFacts: Flow<ModelFacts> = combine(
+        sessions.workspace.flatMapLatest<HostWorkspace?, Pair<HostWorkspace, Map<String, AgentCatalog>>?> { ws ->
+            if (ws == null) flowOf(null) else ws.agentCatalogs.map { ws to it }
+        },
+        modelUses.uses,
+        asks.now,
+        ::ModelFacts,
+    )
+
+    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.menus, modelFacts, ::composerOf)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
 
     /**
@@ -798,6 +822,10 @@ class ChatViewModel(
             sessions.workspace.flatMapLatest { it?.switchOutcomes ?: emptyFlow() }.collect(::onSwitchOutcome)
         }
         viewModelScope.launch {
+            sessions.workspace.flatMapLatest { ws -> if (ws == null) emptyFlow() else ws.refusedSettings.map { ws to it } }
+                .collect { (ws, setting) -> onRefusedSetting(ws, setting) }
+        }
+        viewModelScope.launch {
             starts.collect { all -> all.values.forEach { start -> start.startedAs?.let { takeOver(start, it) } } }
         }
         // The host's echo takes the message's place, so that has to be on screen first. A turn that
@@ -860,6 +888,7 @@ class ChatViewModel(
     private fun takeOver(start: ChatStart, chatId: SessionId) {
         val first = takenOver.add(start.id)
         if (first) pendings.update { it + (chatId.value to start.send.sentAt(clock())) }
+        if (first) start.refused?.let { giveBack(chatId.value, Returned(notChanged(it.pick), it.message)) }
         if (this.chatId.value == start.id) return follow(chatId)
         if (first && drafts != null) viewModelScope.launch { drafts.move(listOf(start.draftKey), DraftKey.Chat(start.hostId, chatId.value)) }
     }
@@ -1138,7 +1167,16 @@ class ChatViewModel(
             assistSource.onEvent(event.event)
             (event.event as? AssistEvent.Connectors)?.let { onConnectors(it.event) }
         }
-        val current = composer.value
+        val shown = composer.value
+        // Another picker takes a moment to make, and a second tap can come in it: what this composer holds is ahead of [composer] then.
+        val current = local.value.let { l ->
+            shown.copy(
+                draft = l.draft,
+                sheet = l.sheet,
+                picker = shown.picker.copy(sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery),
+                assist = shown.assist.copy(local = l.assist),
+            )
+        }
         if (event == ComposerEvent.DismissError && (current.notice as? ComposerNotice.TurnError)?.title == TURN_NOT_STOPPED) {
             return local.update { it.copy(notStopped = it.notStopped - chatId.value.orEmpty()) }
         }
@@ -1227,7 +1265,7 @@ class ChatViewModel(
             ComposerEvent.ResumeChat -> resume(ws, id)
             ComposerEvent.GoOn -> viewModelScope.launch { goOn(ws, id) }
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat())
-            is ComposerEvent.Picker -> onPicker(ws, id, event.event)
+            is ComposerEvent.Picker -> onPicker(ws, id, event.event, opens = next.picker.sheetOpen && !current.picker.sheetOpen)
             else -> Unit
         }
     }
@@ -1448,10 +1486,19 @@ class ChatViewModel(
         if (chatId.value == id.value) local.update { it.copy(limitAnswer = answer) }
     }
 
-    private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent) {
+    /** [opens] is true for the tap that opened the sheet, on whichever of its pages. */
+    private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent, opens: Boolean) {
         if (event is ModelPickerEvent.PickAgent) return onPickAgent(event.agentId)
-        if (event == ModelPickerEvent.Open) {
-            AccountProvider.forConfig(chatOf(ws, id)?.agentConfigId)?.let { viewModelScope.launch { ws.loadAccounts(it) } }
+        val config = configOf(ws, id)
+        if (opens) {
+            AccountProvider.forConfig(config)?.let { viewModelScope.launch { ws.loadAccounts(it) } }
+            viewModelScope.launch {
+                if (config != null) ws.loadCatalog(config)
+                askSettings(ws, id)
+            }
+        }
+        if (event == ModelPickerEvent.AskSettings) {
+            viewModelScope.launch { askSettings(ws, id) }
             return
         }
         if (event == ModelPickerEvent.OpenAgents || event == ModelPickerEvent.OpenAccounts) {
@@ -1460,20 +1507,57 @@ class ChatViewModel(
         }
         val pick = when (event) {
             is ModelPickerEvent.SelectModel -> ControlPick.Model(event.modelId)
+            is ModelPickerEvent.PickRecent -> {
+                if (event.pick.agentId != config) return
+                // One that was to take over does not any more: this is of the chat's own agent.
+                ws.cancelSwitch(id)
+                ControlPick.Model(event.pick.modelId)
+            }
             is ModelPickerEvent.SetOption ->
                 if (event.optionId == ChatMapping.MODE_OPTION_ID) {
                     ControlPick.Mode(event.value)
                 } else {
                     ControlPick.Option(event.optionId, JsonPrimitive(event.value))
                 }
-            is ModelPickerEvent.ToggleOption -> ControlPick.Option(event.optionId, JsonPrimitive(event.checked))
+            is ModelPickerEvent.ToggleOption -> ControlPick.Option(event.optionId, ws.controls(id).value.switched(event.optionId, event.checked) ?: return)
             else -> return
+        }
+        val uses = modelUses.uses.value
+        val along = when (event) {
+            is ModelPickerEvent.SelectModel -> uses.last(ws.hostId, config.orEmpty(), event.modelId)?.settings
+            is ModelPickerEvent.PickRecent -> uses.settingsWith(ws.hostId, event.pick.agentId, event.pick.modelId, event.pick.effort?.name)
+            else -> null
         }
         local.update { if (it.localErrorTitle in NOT_CHANGED) it.copy(localError = null) else it }
         viewModelScope.launch {
-            val result = ws.pick(id, pick)
-            if (result is ControlResult.Failed) giveBack(id.value, Returned(notChanged(pick), result.message ?: TRY_AGAIN))
+            val result = ws.pick(id, pick, along.orEmpty().map { (option, value) -> ControlPick.Option(option, value) })
+            if (result is ControlResult.Failed) return@launch giveBack(id.value, Returned(notChanged(pick), result.message ?: TRY_AGAIN))
+            if (pick is ControlPick.Model) askSettings(ws, id)
+            if (pick !is ControlPick.Mode && result == ControlResult.Ok) remember(ws, id)
         }
+    }
+
+    private fun configOf(ws: HostWorkspace, id: SessionId): String? =
+        chatOf(ws, id)?.agentConfigId?.let { key -> ws.agentEntries.value.firstOrNull { it.configId == key || it.id == key }?.configId ?: key }
+
+    /** The next chat on this model starts with what this one shows. */
+    private suspend fun remember(ws: HostWorkspace, id: SessionId) {
+        val config = configOf(ws, id) ?: return
+        ws.controls(id).value.use(ws.hostId, config, ws.agentCatalogs.value[config])?.let { modelUses.used(it) }
+    }
+
+    private suspend fun onRefusedSetting(ws: HostWorkspace, setting: RefusedSetting) {
+        giveBack(setting.chatId.value, Returned(notChanged(setting.refused.pick), setting.refused.message))
+        // Else the level it was refused comes along with the model again. One without an answer is still the one the reader likes.
+        if (setting.refused.byAgent) remember(ws, setting.chatId)
+    }
+
+    /** A chat whose agent does not run shows what the model it was put on can be set to once some agent said it. */
+    private suspend fun askSettings(ws: HostWorkspace, id: SessionId) {
+        val controls = ws.controls(id).value
+        val chat = chatOf(ws, id)?.takeIf { controls.settingsUnknown } ?: return
+        val key = AskKey(ws.hostId, chat.agentConfigId.orEmpty(), controls.currentModelId ?: return)
+        asks.ask(key) { ws.askSettings(chat, key.modelId.orEmpty()) }
     }
 
     /**
@@ -1877,7 +1961,7 @@ class ChatViewModel(
         return notice is ComposerNotice.Limit || (i.model?.runState == RunState.Failed && i.model?.lastError != null)
     }
 
-    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, menus: AssistMenus): ComposerUiState {
+    private suspend fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, menus: AssistMenus, facts: ModelFacts): ComposerUiState {
         val link = view.link
         val chat = i.chat
         val entry = agentEntry(i)
@@ -1898,8 +1982,20 @@ class ChatViewModel(
         val armed = i.switch.armedTarget
         // Until the host has the new chat there is no session to change.
         val starting = i.start?.id == i.id && i.id != null
-        val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly && !starting, emptyChat = emptyChat)
-            .copy(sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery)
+        val asked = facts.asks[AskKey(i.workspace?.hostId, chat?.agentConfigId.orEmpty(), i.controls.currentModelId)]
+        val source = PickerSource(
+            agentKey, agentName, i.controls, i.entries,
+            catalog = facts.catalogs?.takeIf { it.first === i.workspace }?.second?.get(agentKey),
+            hostId = i.workspace?.hostId,
+            uses = facts.uses,
+            recentOf = if (i.controls.modelChoices.isEmpty()) emptySet() else setOf(agentKey),
+            // The agent of the chat says it when it is put on a model; without one a session in the project's folder does.
+            canAsk = !viewOnly && (i.id?.let { i.workspace?.agentFor(SessionId(it)) } != null || i.workspace?.projects?.value?.projects?.any { it.id == chat?.projectId && it.path != null } == true),
+        )
+        val picker = pickers.of(source)
+            // An agent that has the chat is on its way to the model, and then says it itself.
+            .askingSettings(asked ?: Ask.Asking().takeIf { i.id != null && i.workspace?.agentFor(SessionId(i.id)) != null })
+            .copy(enabled = !viewOnly && !starting, emptyChat = emptyChat, sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery)
             .let { p ->
                 if (armed == null) {
                     p

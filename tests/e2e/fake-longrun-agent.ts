@@ -27,6 +27,10 @@
  *   long, then is an error when `fail` is set. No file: answer at once.
  *   `"steer": true` makes the agent say it takes messages into a running turn
  *   (`_session/steering`); a steered message is answered with `[STEERED] <text>`.
+ *   `"models": "composer"` gives sessions in any folder the composer fixture
+ *   below, and `"models": "own-settings"` a model list where each model has
+ *   settings of its own: none, an effort, or another effort with two switches.
+ *   It is read as each session opens.
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -229,13 +233,14 @@ const wireLog = (line: string): void => {
 }
 
 const START_PLAN_FILE = process.env.START_PLAN_FILE ?? ''
-function startPlan(): { delayMs: number; fail: boolean; steer: boolean } {
+function startPlan(): { delayMs: number; fail: boolean; steer: boolean; models?: string } {
   try {
     const plan = JSON.parse(readFileSync(START_PLAN_FILE, 'utf8'))
     return {
       delayMs: Number(plan.delayMs) || 0,
       fail: plan.fail === true,
-      steer: plan.steer === true
+      steer: plan.steer === true,
+      models: typeof plan.models === 'string' ? plan.models : undefined
     }
   } catch {
     return { delayMs: 0, fail: false, steer: false }
@@ -599,6 +604,69 @@ const COMPOSER_CWD_MARKER = 'composer-row-e2e'
 
 type ComposerOptionValues = Record<string, string>
 const composerValuesBySession = new Map<string, ComposerOptionValues>()
+/** The sessions whose models each have settings of their own (START_PLAN_FILE). */
+const ownSettingsSessions = new Set<string>()
+
+/** Not the composer fixture's: a client remembers what each model was set to. */
+const OWN_SETTINGS_MODELS = [
+  { value: 'auto', name: 'Auto' },
+  { value: 'swift-2', name: 'Swift 2' },
+  { value: 'deep-3', name: 'Deep 3' }
+]
+
+function selectOption(
+  id: string,
+  name: string,
+  category: string | undefined,
+  value: string | undefined,
+  initial: string,
+  names: string[]
+): JsonValue {
+  const options = names.map((each) => ({ value: each.toLowerCase(), name: each }))
+  return {
+    id,
+    name,
+    ...(category ? { category } : {}),
+    type: 'select',
+    currentValue: options.some((each) => each.value === value) ? value! : initial,
+    options
+  }
+}
+
+/** Only the model's own settings, as agents list them: another model, another list. */
+function ownSettingsOptions(values: ComposerOptionValues): JsonValue[] {
+  const model = values.model ?? 'auto'
+  const list: JsonValue[] = [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: model,
+      options: OWN_SETTINGS_MODELS
+    }
+  ]
+  const effort = (initial: string, names: string[]): JsonValue =>
+    selectOption('thought_level', 'Thinking', 'thought_level', values.thought_level, initial, names)
+  if (model === 'swift-2') list.push(effort('medium', ['Low', 'Medium', 'High']))
+  if (model === 'deep-3') {
+    list.push(
+      effort('high', ['High', 'Max']),
+      selectOption('speed', 'Speed', 'model_config', values.speed, 'standard', [
+        'Standard',
+        'Fast'
+      ]),
+      selectOption('ultracode', 'Ultracode', undefined, values.ultracode, 'off', ['Off', 'On'])
+    )
+  }
+  return list
+}
+
+function sessionConfigOptions(sessionId: string, values: ComposerOptionValues): JsonValue[] {
+  return ownSettingsSessions.has(sessionId)
+    ? ownSettingsOptions(values)
+    : composerConfigOptions(values)
+}
 
 function composerConfigOptions(values: ComposerOptionValues): JsonValue[] {
   return [
@@ -628,8 +696,15 @@ function composerConfigOptions(values: ComposerOptionValues): JsonValue[] {
   ]
 }
 
-/** The composer fixture's answer to a session that opens, new or again: on the agent's defaults. */
-function composerSession(sessionId: string): JsonValue {
+/**
+ * The answer to a session that opens, new or again, on the agent's defaults: with models and modes in
+ * a composer folder or when the start plan gives them, else null.
+ */
+function composerSession(sessionId: string, cwd: string): JsonValue | null {
+  const { models } = startPlan()
+  if (!models && !cwd.includes(COMPOSER_CWD_MARKER)) return null
+  if (models === 'own-settings') ownSettingsSessions.add(sessionId)
+  composerValuesBySession.set(sessionId, {})
   return {
     sessionId,
     modes: {
@@ -640,7 +715,7 @@ function composerSession(sessionId: string): JsonValue {
       ]
     },
     models: [],
-    configOptions: composerConfigOptions({})
+    configOptions: sessionConfigOptions(sessionId, {})
   }
 }
 
@@ -950,7 +1025,10 @@ function pushControls(sessionId: string): void {
   composerValuesBySession.set(sessionId, values)
   notify('session/update', {
     sessionId,
-    update: { sessionUpdate: 'config_option_update', configOptions: composerConfigOptions(values) }
+    update: {
+      sessionUpdate: 'config_option_update',
+      configOptions: sessionConfigOptions(sessionId, values)
+    }
   })
 }
 
@@ -1788,12 +1866,10 @@ function handle(msg: JsonRpcMessage): void {
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       rememberCwd(sid, p)
       rememberConnectors(sid, p)
-      if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
-        composerValuesBySession.set(sid, {})
-        respond(id, composerSession(sid))
-        break
-      }
-      respond(id, { sessionId: sid, modes: [], models: [] })
+      respond(
+        id,
+        composerSession(sid, String(p.cwd ?? '')) ?? { sessionId: sid, modes: [], models: [] }
+      )
       break
     }
     case 'setSessionConfigOption':
@@ -1805,7 +1881,7 @@ function handle(msg: JsonRpcMessage): void {
         break
       }
       values[String(p.configId)] = String(p.value)
-      respond(id, { configOptions: composerConfigOptions(values) })
+      respond(id, { configOptions: sessionConfigOptions(sid, values) })
       break
     }
     case 'loadSession':
@@ -1819,12 +1895,10 @@ function handle(msg: JsonRpcMessage): void {
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       rememberCwd(sid, p)
       rememberConnectors(sid, p)
-      if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
-        composerValuesBySession.set(sid, {})
-        respond(id, composerSession(sid))
-        break
-      }
-      respond(id, { sessionId: sid, modes: [], models: [] })
+      respond(
+        id,
+        composerSession(sid, String(p.cwd ?? '')) ?? { sessionId: sid, modes: [], models: [] }
+      )
       break
     }
     case 'prompt':

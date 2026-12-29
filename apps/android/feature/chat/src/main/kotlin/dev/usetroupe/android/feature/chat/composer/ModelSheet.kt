@@ -197,12 +197,14 @@ private fun Models(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit
             if (shown.isEmpty()) RowNote("No model has that name.")
             shown.forEach { model ->
                 SheetRow(
-                    title = model.name,
+                    title = model.drawn,
                     subtitle = model.description,
                     selected = model.id == list.currentModelId,
                     enabled = picker.enabled,
                     onClick = { onEvent(ModelPickerEvent.SelectModel(model.id)) },
-                    modifier = Modifier.testTag("picker-model-${model.id}"),
+                    modifier = Modifier.testTag("picker-model-${model.id}").then(
+                        if (model.drawn == model.name) Modifier else Modifier.semantics { contentDescription = listOfNotNull(model.name, model.description).joinToString(". ") },
+                    ),
                 )
             }
             if (short) SheetRow(title = "All ${list.models.size} models", chevron = true, onClick = { all = true }, modifier = Modifier.testTag("picker-all-models"))
@@ -211,16 +213,21 @@ private fun Models(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit
 }
 
 @Composable
-private fun LoadingModels(title: String) {
-    val colors = TroupeTheme.colors
+private fun Loading(title: String) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TroupeSpinner(size = 14.dp)
-        Text(title, style = TroupeTheme.typography.listSecond, color = colors.mutedForeground)
+        Text(title, style = TroupeTheme.typography.listSecond, color = TroupeTheme.colors.mutedForeground)
     }
+}
+
+@Composable
+private fun LoadingModels(title: String) {
+    val colors = TroupeTheme.colors
+    Loading(title)
     repeat(3) { row ->
         Column(
             Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 24.dp),
@@ -253,10 +260,25 @@ private fun ModelsFailed(list: ModelListState.Failed, enabled: Boolean, onEvent:
     }
 }
 
-/** The options of the agent besides the model and the mode. */
+/** What the picked model can be set to. */
 @Composable
 private fun Settings(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit) {
-    settingRows(picker.options).forEach { row ->
+    val settings = picker.settings
+    // A list that loads, or did not come, says it for both.
+    if (picker.models is ModelListState.Loaded) {
+        if (settings == ModelSettings.Asking) Loading("Loading settings\u2026")
+        if (settings is ModelSettings.Unknown && settings.canRetry) {
+            SheetRow(
+                title = "The settings did not load",
+                subtitle = settings.detail,
+                value = "Try again",
+                enabled = picker.enabled,
+                onClick = { onEvent(ModelPickerEvent.AskSettings) },
+                modifier = Modifier.testTag("picker-settings-retry"),
+            )
+        }
+    }
+    settingRows(settings).forEach { row ->
         when (row) {
             is SettingRow.Segmented -> {
                 SectionLabel(row.label, top = 14.dp)

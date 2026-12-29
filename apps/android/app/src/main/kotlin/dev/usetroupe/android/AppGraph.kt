@@ -9,7 +9,9 @@ import dev.usetroupe.android.core.data.session.DictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
 import dev.usetroupe.android.core.data.session.LaunchPicksStore
+import dev.usetroupe.android.core.data.session.ModelUsesStore
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
@@ -62,6 +64,9 @@ interface AppGraph {
 
     /** The agent, model, effort and mode last picked in each project. */
     val launchPicks: LaunchPicksStore get() = InMemoryLaunchPicksStore()
+
+    /** The models chats last ran with, and what they were set to. */
+    val modelUses: ModelUsesStore get() = InMemoryModelUsesStore()
 
     /** The name this phone gives a computer when it pairs (connect-relay §1.3), at most 80 characters. */
     val deviceName: String get() = (Build.MODEL ?: "Android").take(80)
