@@ -39,13 +39,10 @@ pub(super) fn head(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: boo
                 .help_when_truncated(job)
         }));
     let who = row().key("crew-about-head").w_full().gap(14.0).items_center().child(face).child(words);
-    let edit = edit(s, t, m, phone);
-    if phone {
-        let who = who.children(leads_to_chat(s).then(|| open_chat(t, m, true)));
-        // Beside a face and a name there is no room for the button's words.
-        return col().w_full().gap(14.0).items_stretch().child(who).child(row().w_full().child(edit));
-    }
-    who.child(row().gap(8.0).items_center().shrink_by(0.0).child(open_chat(t, m, false)).child(edit))
+    // Beside a face and a name a phone has no room for words. The last picture ends where the column does.
+    let ways = row().key("ways").gap(if phone { 0.0 } else { 8.0 }).mr(if phone { -14.0 } else { 0.0 }).items_center().shrink_by(0.0);
+    let chat = (!phone || leads_to_chat(s)).then(|| open_chat(t, m, phone));
+    who.child(ways.children(chat).child(edit(s, t, m, phone)))
 }
 
 /// A phone's way back is one press away, so the chat has a button only where that leads elsewhere.
@@ -72,12 +69,14 @@ fn edit(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let locked = s.crew.read_only || s.crew_ui.mutation_pending;
     let label = "Edit name and face";
     let narrow = !phone && column_width(s.crew_ui.pane_width.get()) < WORDS_FROM;
-    let button = if narrow {
-        Button::icon_only(&i::EDIT, label, ButtonSize::IconXs).side(28.0)
+    let button = if phone {
+        Button::icon_only(&i::EDIT, label, ButtonSize::IconLg).variant(ButtonVariant::Ghost)
+    } else if narrow {
+        Button::icon_only(&i::EDIT, label, ButtonSize::IconXs).side(28.0).variant(ButtonVariant::Outline)
     } else {
-        Button::new(label).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs }).icon(&i::EDIT)
+        Button::new(label).size(ButtonSize::Xs).icon(&i::EDIT).variant(ButtonVariant::Outline)
     };
-    let edit = button.variant(ButtonVariant::Outline).disabled(locked).build(t).key("crew-member-edit").shrink_by(0.0);
+    let edit = button.disabled(locked).build(t).key("crew-member-edit").shrink_by(0.0);
     let edit = if narrow { edit.help(label) } else { edit };
     let id = m.id.clone();
     pressed(edit, locked, move |s| s.edit_crew_member(Some(&id)))

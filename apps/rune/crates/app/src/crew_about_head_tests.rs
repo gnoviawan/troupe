@@ -76,6 +76,20 @@ fn a_phone_whose_way_back_is_the_chat_has_no_second_way_there() {
 }
 
 #[test]
+fn a_phone_has_a_pencil_beside_the_name_and_the_tabs_right_under_it() {
+    for scene in [crew::about_scene as Scene, crew::code_about_from_home_scene] {
+        let mut rt = show(scene, PHONE);
+        let (head, edit, tabs) = (rect(&rt, "crew-about-head"), rect(&rt, "crew-member-edit"), rect(&rt, "crew-about-tabs-line"));
+        assert_eq!((edit[2], edit[3]), (44.0, 44.0));
+        assert!(edit[1] >= head[1] - 0.5 && edit[1] + edit[3] <= head[1] + head[3] + 0.5, "{edit:?} in {head:?}");
+        assert!(edit[0] + edit[2] <= PHONE.0, "{edit:?} is on the screen");
+        assert!(head[3] <= 50.0 && (tabs[1] - head[1] - head[3] - 18.0).abs() < 1.0, "{tabs:?} under {head:?}");
+        tap(&mut rt, "crew-member-edit");
+        assert!(rt.state.crew_ui.editor.is_some(), "it opens the name and the face");
+    }
+}
+
+#[test]
 fn the_head_keeps_room_for_the_name_in_a_narrow_window() {
     for width in [800.0, 1024.0, 1440.0] {
         let rt = show(crew::about_scene, (width, 900.0));
