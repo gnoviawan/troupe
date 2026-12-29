@@ -803,7 +803,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:session_created` | session | Session log event (reliable). |
 | `acp:session_closed` | session | Session log event (reliable). `reason` is `killed`, `reaped`, `crashed` or `closed`. |
 | `acp:session_info_update` | session | Session log event (reliable). Carries the agent-supplied title and metadata. |
-| `acp:user_prompt` | session | Session log event (reliable). Host-authored record of an accepted prompt, `{agentId, sessionId, turnId, content, origin?, knows?}`. `origin` says what the host sent a crew member's turn for, see [What a turn is for](#what-a-turn-is-for). `knows` says what the turn told the member of its work in other chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats). |
+| `acp:user_prompt` | session | Session log event (reliable). Host-authored record of an accepted prompt, `{agentId, sessionId, turnId, content, origin?, via?, knows?}`. `origin` says what the host sent a crew member's turn for, see [What a turn is for](#what-a-turn-is-for). `via` says that the person wrote it in a messenger, see [What reaches the crew](#what-reaches-the-crew). `knows` says what the turn told the member of its work in other chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats). |
 | `acp:user_steer` | session | Session log event (reliable). Host-authored record of input the agent took into its running turn (`steer_prompt`), `{agentId, sessionId, turnId, steerId, content}`. Opens no turn. |
 | `acp:message_chunk` | session | Session log event (lossy). One streamed message or thought chunk. |
 | `acp:tool_call` | session | Session log event (reliable). A tool call the agent started. |
@@ -1049,7 +1049,7 @@ The `send_prompt` handler persists the prompt so a transport failure can never e
 1. verifies authoritative session ownership (`AcpManager::owns_session`) — rejects a cross-agent session id before any durable write;
 2. claims the turn by `turnId` (above);
 3. resolves the ephemeral flag (`AcpManager::is_ephemeral_session`) — backend-ephemeral utility sessions never get a `user_prompt` record (no durable history or sidebar row);
-4. starts the prompt on the driver with a one-shot accept hook: the driver thread runs it the moment it ACCEPTS the prompt, before the turn task exists, and the hook sequences + fans out the durable `user_prompt` (`WsRelaySink::record_user_prompt`; payload `{agentId, sessionId, turnId, content, origin?, knows?}`) — so it can never be delivered after a chunk of its own turn, and a prompt the driver rejects (`ACP_TURN_IN_PROGRESS`) leaves no `user_prompt`;
+4. starts the prompt on the driver with a one-shot accept hook: the driver thread runs it the moment it ACCEPTS the prompt, before the turn task exists, and the hook sequences + fans out the durable `user_prompt` (`WsRelaySink::record_user_prompt`; payload `{agentId, sessionId, turnId, content, origin?, via?, knows?}`) — so it can never be delivered after a chunk of its own turn, and a prompt the driver rejects (`ACP_TURN_IN_PROGRESS`) leaves no `user_prompt`;
 5. awaits the durable flush (`WsRelaySink::flush_prompt_record`) after acceptance; a flush failure is logged with session context only (never prompt content) and does not unwind the accepted turn.
 
 A reopened chat materializes the user bubble (from the durable `user_prompt` record) and derives the title, even for agents (e.g. OpenCode) that do not reliably send a live `session_info_update` title.
@@ -1087,6 +1087,7 @@ The agent of a member's chat keeps what it was told, so the host tells it only w
 | `<troupe-memory>` | `MEMORY.md`, how to save a note and what is worth one, which is less for a member that learns skills | The notes that were added and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
 | `<troupe-skills>` | The name of each skill that counts in this chat and when it is used, and how to follow and to save one. The part about saving only for a member that learns, and nothing at all when it has no skill and does not learn | Whole, when it changed |
 | `<troupe-place name="<group>">` | In a group's chat: the brief, the members, how to answer, the folder for its files | Whole, when it changed |
+| `<troupe-from-phone app="Telegram">` | In each turn the person wrote in a messenger: that they read the answer on their phone, that lines with `> ` are not their words, and that commands, money, posts and deleting wait for a screen of Troupe. When the message came late, also when it was written | Its name alone, and when it was written |
 
 A group's message still has its own `<troupe-group>` block before it, with what was said meanwhile.
 
@@ -2046,9 +2047,10 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 }
 ```
 
-`files` is left out when the message has none. `onlyFiles: true` says that the person wrote
-nothing: `text` is then words like `1 picture` for a client that does not know files, and one
-that does shows only the files.
+`via` is the messenger the person wrote the message in, such as `telegram`, and is left out for
+one written in Troupe. `files` is left out when the message has none. `onlyFiles: true` says
+that the person wrote nothing: `text` is then words like `1 picture` for a client that does not
+know files, and one that does shows only the files.
 
 ```json
 {
@@ -2744,6 +2746,25 @@ A person can write with the crew from Telegram on the phone. The host reads ther
 Under the policy `off` the host does not read there (`turned_off`). Under `view-only` nothing that is written there reaches the crew.
 
 The key is in no answer, error or log line, and no error or log line holds a name or what somebody wrote. Somebody else who writes to the contact gets no answer and is not kept or counted.
+
+#### What reaches the crew
+
+Each message goes to one teammate's own chat or to one group. Nothing asks an AI for whom it is. The first of these that is true counts:
+
+1. It answers a message there: whoever that was from or for, in the same place.
+2. It begins with the name of a teammate or a group.
+3. There is only one teammate.
+4. It goes on with the one the person wrote to last, less than 12 hours ago, when nobody else was shown there since.
+5. Otherwise the person is asked "For whom is this?" with the names as buttons.
+
+A group that keeps to itself takes nothing from there.
+
+- **It is an ordinary turn of the chat**, with the text as the person wrote it. Its `user_prompt` and the user message of `get_session_payload` have `via: "telegram"`, and so has the entry of a message to a group.
+- **It asks first**, whatever the teammate or the group is set to, in the work it hands on and in a job that begins or changes with it too. A saved rule counts, but none for a command. A teammate whose AI cannot ask first takes no work from there.
+- **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted stands in the text with `> ` before each line.
+- **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
+- **One at a time.** What comes while the teammate works is one turn after that, a paragraph for each message. What waited for a day is given up, and the person is told.
+- **Files** up to 10 MB lie in `phone/` of the teammate's home folder.
 
 ### Devices that may not approve
 
