@@ -414,3 +414,36 @@ async fn a_queued_permission_keeps_its_token_until_it_can_be_answered() {
     let (status, body) = post(&rig, &second, "approve").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+#[tokio::test]
+async fn a_yes_from_a_notification_is_refused_when_something_looks_wrong() {
+    use crate::crew::requests::ApprovalRequest;
+    let store = crate::crew::installed_for_test();
+    let rig = rig("phone-look");
+    let _agent = rig
+        .state
+        .acp
+        .install_approval_test_agent(AgentId("agent-1".to_string()), "chat-1");
+    register(&rig, "perm-look");
+    let request: ApprovalRequest = serde_json::from_value(json!({
+        "requestId": "perm-look", "agentId": "agent-1", "sessionId": "chat-1", "createdAt": 1,
+        "toolCallId": "tool-1", "title": "Send email", "options": [], "preview": "",
+        "state": "pending",
+    }))
+    .unwrap();
+    let found = crate::crew::check::one_finding();
+    store
+        .requests
+        .insert(ApprovalRequest { found, ..request })
+        .unwrap();
+    // The token may approve, as one that an older host made.
+    let token = mint(&rig, "perm-look", "phone-look");
+    let (status, body) = post(&rig, &token, "approve").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "PUSH_ANSWER_INVALID_ACTION");
+    assert!(!body.to_string().contains("roaster"));
+    assert!(rig.rendezvous.session_for_request("perm-look").is_some());
+
+    let (status, body) = post(&rig, &token, "reject").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

@@ -593,3 +593,32 @@ fn a_request_says_which_entry_of_the_group_shows_it() {
     assert_eq!(entry("late")["turnId"], "crew-1", "for an older client");
     assert_eq!(entry("in-its-turn").get("entryId"), None);
 }
+
+#[test]
+fn something_that_looks_wrong_asks_in_every_way_of_asking_less() {
+    use SubagentApprovals::{AllowAll, Ask};
+    let mut wrong = plain();
+    wrong.looks_wrong = true;
+    let mut wrong_alone = wrong.clone();
+    wrong_alone.began_alone = true;
+    // (the member, a saved rule, the work)
+    let ways = [
+        (AllowAll, false, &wrong),
+        (Ask, true, &wrong),
+        (AllowAll, true, &wrong),
+        (Ask, true, &wrong_alone),
+    ];
+    for (approvals, rule, context) in ways {
+        let (_dir, store) = store(approvals);
+        if rule {
+            store.rule_from_request(&request(), None, None).unwrap();
+        }
+        let mut entry = request();
+        let option = store
+            .approve_request(&mut entry, context, &registry(), false)
+            .unwrap();
+        assert_eq!(option, None);
+        assert_eq!(entry.always_asks.as_deref(), Some("check_first"));
+        assert!(store.state().rules.iter().all(|rule| rule.enabled));
+    }
+}

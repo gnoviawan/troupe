@@ -119,6 +119,10 @@ pub(super) struct ToolPolicies {
     // ACP session-scoped identities; root policy ownership must not namespace calls.
     crew_calls: HashMap<String, HashMap<String, SeenCall>>,
     crew_order: VecDeque<(String, String)>,
+    /// The arguments of the newest calls in full, the newest last, for a
+    /// request that comes without them. In memory only, at most
+    /// [`MOST_ARGUMENTS`].
+    crew_arguments: VecDeque<CallArguments>,
     /// Orchestrated child sessions whose sub-agent profile allows every
     /// tool, keyed by the child's own session id, with the kind each of
     /// their tool calls reported.
@@ -136,6 +140,29 @@ struct SeenCall {
     name: Option<String>,
     title: Option<String>,
     guard: crate::crew::approvals::GuardContext,
+}
+
+struct CallArguments {
+    session: String,
+    call: String,
+    arguments: serde_json::Value,
+}
+
+/// Calls whose arguments are kept.
+const MOST_ARGUMENTS: usize = 16;
+/// Text in the arguments of a call that is kept. Longer ones are files.
+const MOST_ARGUMENT_TEXT: usize = 256 * 1024;
+
+/// How much text `value` holds.
+fn text_in(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::String(text) => text.len(),
+        serde_json::Value::Array(values) => values.iter().map(text_in).sum(),
+        serde_json::Value::Object(map) => {
+            map.iter().map(|(key, value)| key.len() + text_in(value)).sum()
+        }
+        _ => 1,
+    }
 }
 
 impl ToolPolicies {
@@ -242,6 +269,23 @@ impl ToolPolicies {
             let earlier = std::mem::replace(&mut seen.guard, crate::crew::approvals::GuardContext::from_raw(raw));
             seen.guard.keep(&earlier);
         }
+        if let Some(raw) = raw { self.keep_arguments(session, id, raw); }
+    }
+
+    /// An update has the arguments whole, not what is new in them.
+    fn keep_arguments(&mut self, session: &str, id: &str, raw: &serde_json::Value) {
+        self.crew_arguments.retain(|kept| kept.session != session || kept.call != id);
+        if text_in(raw) > MOST_ARGUMENT_TEXT { return; }
+        if self.crew_arguments.len() >= MOST_ARGUMENTS { self.crew_arguments.pop_front(); }
+        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments: raw.clone() });
+    }
+
+    /// What `call` is asked with: its own arguments, or those of the last
+    /// update when the request has none.
+    pub(super) fn crew_arguments(&self, session: &str, call: &ToolCallUpdate) -> Option<serde_json::Value> {
+        let id = call.tool_call_id.0.as_ref();
+        let kept = || self.crew_arguments.iter().find(|kept| kept.session == session && kept.call == id);
+        call.fields.raw_input.clone().or_else(|| kept().map(|kept| kept.arguments.clone()))
     }
 
     /// The files an update of a call that [`Self::note_crew_call`] knows names.
@@ -274,6 +318,7 @@ impl ToolPolicies {
     pub(super) fn forget_crew(&mut self, session: &str) {
         self.crew_calls.remove(session);
         self.crew_order.retain(|(owner, _)| owner != session);
+        self.crew_arguments.retain(|kept| kept.session != session);
     }
 
     pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {

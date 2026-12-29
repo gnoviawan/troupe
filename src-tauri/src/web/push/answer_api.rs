@@ -190,7 +190,10 @@ pub(crate) async fn answer(
         );
     }
     let approve = request.action == "approve";
-    if approve && claims.allow_option_id.is_none() {
+    // Asked again here, because a token may be older than this rule.
+    let needs_screen = crate::crew::installed()
+        .is_some_and(|store| store.requests.needs_screen(&claims.request_id));
+    if approve && (needs_screen || claims.allow_option_id.is_none()) {
         return failure(
             StatusCode::BAD_REQUEST,
             "PUSH_ANSWER_INVALID_ACTION",

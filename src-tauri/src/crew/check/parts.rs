@@ -8,7 +8,9 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 
 use super::{amounts, Address, AddressKind, Amount, Link, Parts};
-use crate::crew::approvals::{action_key, mentions_payment, recipient_key, ARGUMENT_KEYS};
+use crate::crew::approvals::{
+    action_key, is_api, is_api_path, mentions_payment, recipient_key, ARGUMENT_KEYS,
+};
 use crate::crew::tool_name::{
     deletes, holds, on_public_network, posts_as, posts_publicly, sends_message, split, word_parts,
     POST_MAKERS, READ_WORDS,
@@ -116,16 +118,13 @@ const RECORDS: [&str; 10] = [
     "spreadsheet",
     "table",
 ];
-/// Where a tool for a whole app has the name of what it does: "/v1/refunds".
-const API_PATHS: [&str; 4] = ["endpoint", "path", "route", "url"];
 
 /// What `tool_name` would send with `arguments`, and to whom. `None` for a call
 /// that goes to nobody.
 pub(super) fn of(tool_name: Option<&str>, arguments: &Value) -> Option<Parts> {
     let tool_name = tool_name.unwrap_or_default();
-    let tool = word_parts(split(tool_name).1);
     let mut reader = Reader {
-        is_api: tool.iter().any(|word| word == "api"),
+        is_api: is_api(tool_name),
         ..Reader::default()
     };
     reader.read_entry("arguments", arguments, Field::Words, 0);
@@ -235,7 +234,7 @@ impl Reader {
             if let Some(value) = unpacked {
                 return self.read(&value, outer, depth + 1);
             }
-            if self.is_api && API_PATHS.contains(&name.as_str()) {
+            if self.is_api && is_api_path(key) {
                 return self.paths.push(text.clone());
             }
             self.has_message |= MESSAGES.contains(&name.as_str()) && !text.trim().is_empty();

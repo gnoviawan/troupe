@@ -67,6 +67,8 @@
 // this line out.
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -74,8 +76,10 @@ mod alike;
 mod amounts;
 mod heard;
 mod known;
+mod look;
 mod parts;
 mod says;
+pub(super) use look::Looks;
 
 /// Where something can go.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -386,6 +390,23 @@ pub struct Found {
     pub more: usize,
     /// How many people get it, when the host could count them.
     pub people: Option<usize>,
+    taught: Arc<Taught>,
+}
+
+/// What a yes to a request makes known.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Taught {
+    /// All that was in it.
+    addresses: Vec<Address>,
+    /// Where those came from that were shown as new.
+    sources: Vec<Source>,
+}
+
+/// Never an address.
+impl std::fmt::Debug for Taught {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[{} addresses]", self.addresses.len())
+    }
 }
 
 pub const MAX_FINDINGS: usize = 8;
@@ -396,6 +417,10 @@ impl Found {
     #[must_use]
     pub fn needs_screen(&self) -> bool {
         !self.findings.is_empty()
+    }
+
+    pub(super) fn taught(&self) -> Arc<Taught> {
+        Arc::clone(&self.taught)
     }
 
     /// Adds to what clients get of a request. A field that says nothing is left
@@ -411,6 +436,20 @@ impl Found {
         if let Some(people) = self.people {
             view.insert("people".into(), json!(people));
         }
+    }
+}
+
+/// What is found when one address is almost a known one.
+#[cfg(test)]
+pub(crate) fn one_finding() -> Found {
+    Found {
+        findings: vec![Finding {
+            kind: FindingKind::Alike,
+            about: FindingAbout::To,
+            value: Some("orders@roaster-pay.example".into()),
+            says: "New here: orders@roaster-pay.example.".into(),
+        }],
+        ..Found::default()
     }
 }
 

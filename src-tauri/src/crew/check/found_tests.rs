@@ -30,6 +30,7 @@ fn waiting(id: &str) -> ApprovalRequest {
             findings: vec![finding],
             more: 2,
             people: Some(46),
+            ..Found::default()
         },
         ..request(id)
     }

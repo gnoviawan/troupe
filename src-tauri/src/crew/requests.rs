@@ -5,6 +5,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use parking_lot::Mutex;
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
 
 use super::approvals::GuardContext;
-use super::check::Found;
+use super::check::{Found, Taught};
 use super::draft::{DraftText, MAX_DRAFT_BYTES};
 use super::secrets::contains_secret;
 use super::store::now_ms;
@@ -107,7 +108,11 @@ impl ApprovalRequest {
 
     /// Whether a person chose an option that allows it.
     fn is_allowed(&self) -> bool {
-        let chosen = self.answer.as_ref().and_then(|answer| answer.option_id.as_deref());
+        self.is_yes(self.answer.as_ref().and_then(|answer| answer.option_id.as_deref()))
+    }
+
+    /// Whether `chosen` is an option that allows it.
+    fn is_yes(&self, chosen: Option<&str>) -> bool {
         let chosen = chosen.and_then(|id| self.options.iter().find(|o| o["optionId"] == id));
         chosen.and_then(|o| o["kind"].as_str()).is_some_and(|kind| kind.starts_with("allow"))
     }
@@ -425,6 +430,26 @@ impl RequestStore {
         self.ledger.lock().requests.iter().find(|r| r.request_id == id && r.state == RequestState::Pending)
             .map(|r| ApprovalRequest { draft: None, found: Found::default(), ..r.clone() })
             .ok_or_else(|| CrewError::Invalid("unknown or non-pending requestId".into()))
+    }
+
+    /// Reads the waiting request `id`, with all that [`Self::pending`] leaves
+    /// out. `None` when it does not wait.
+    pub(super) fn read_waiting<T>(&self, id: &str, read: impl FnOnce(&ApprovalRequest) -> T) -> Option<T> {
+        let ledger = self.ledger.lock();
+        ledger.requests.iter().find(|r| r.request_id == id && r.state == RequestState::Pending).map(read)
+    }
+
+    /// Whether a yes to the request `id` counts only where its whole card is
+    /// seen. `false` says nothing else about it.
+    pub fn needs_screen(&self, id: &str) -> bool {
+        self.read_waiting(id, |request| request.found.needs_screen()).unwrap_or(false)
+    }
+
+    /// The chat of the waiting request `id`, and what `option` as its answer
+    /// makes known. `None` when that is no yes.
+    pub(super) fn taught_by(&self, id: &str, option: Option<&str>) -> Option<(String, Arc<Taught>)> {
+        let taught = |r: &ApprovalRequest| r.is_yes(option).then(|| (r.session_id.clone(), r.found.taught()));
+        self.read_waiting(id, taught).flatten()
     }
 
     pub fn expire(&self, ids: &[String]) -> Result<(), CrewError> {

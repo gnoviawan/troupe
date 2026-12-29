@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use super::approvals::asks_less;
 use super::asking::{Asking, AsksView};
+use super::check::Looks;
 use super::failed_opens::FailedOpens;
 use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
@@ -85,6 +86,7 @@ pub struct CrewStore {
     pub(super) turns_at_once: usize,
     pub(super) failed_opens: FailedOpens,
     pub(super) told: Told,
+    pub(super) looks: Looks,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
     /// What the members know how to do.
@@ -190,6 +192,7 @@ impl CrewStore {
             turns_at_once: turns_at_once(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
+            looks: Looks::default(),
             remembered,
             skills,
             last_hire: Mutex::new(

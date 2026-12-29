@@ -138,8 +138,11 @@ pub fn build_with_answer(
             Kind::PermissionNeeded => event
                 .permission
                 .as_ref()
-                .and_then(|permission| permission.tool_title.clone())
-                .map(|tool| format!("Approval needed: {tool}"))
+                .and_then(|permission| {
+                    let tool = permission.tool_title.as_ref();
+                    let needed = tool.map(|tool| format!("Approval needed: {tool}"));
+                    permission.look_first.clone().or(needed)
+                })
                 .unwrap_or_else(|| "Approval needed".to_string()),
             Kind::QuestionWaiting => "Question waiting".to_string(),
             Kind::DevicePaired => "New device paired".to_string(),
@@ -261,8 +264,8 @@ pub fn encode(host_id: &str, event: &Event, hide_content: bool) -> Result<Vec<u8
 /// the offered choices: `mint(true)` may approve or reject, `mint(false)` may
 /// only reject. Approve is offered only when the notification shows, in full,
 /// the tool it would approve; hidden content, a request without a tool title,
-/// a title [`sanitize_title`] cut short and a body cut to fit the cap get
-/// Reject alone.
+/// a title [`sanitize_title`] cut short, a body cut to fit the cap and a
+/// request that needs a screen get Reject alone.
 pub fn encode_with_answer(
     host_id: &str,
     event: &Event,
@@ -282,7 +285,7 @@ pub fn encode_with_answer(
         .tool_title
         .as_deref()
         .is_some_and(|title| !title.ends_with('…'));
-    if !hide_content && whole_title {
+    if !hide_content && whole_title && permission.look_first.is_none() {
         if let Some(token) = mint(true) {
             let payload = build_with_answer(host_id, event, hide_content, Some(token), true);
             let bytes = serde_json::to_vec(&payload).map_err(|_| "PUSH_PAYLOAD_ENCODE")?;

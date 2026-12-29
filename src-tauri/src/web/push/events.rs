@@ -39,6 +39,9 @@ pub struct PermissionDetails {
     pub tool_title: Option<String>,
     pub allow_once: Option<String>,
     pub reject_once: Option<String>,
+    /// What to say instead of the tool when the request needs a screen: then a
+    /// notification can only reject it.
+    pub look_first: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +181,7 @@ fn agent_event_lazy(
                 .and_then(super::payload::sanitize_title),
             allow_once: option_id("allow_once"),
             reject_once: option_id("reject_once"),
+            look_first: crate::crew::installed().and_then(|store| store.look_first(&id)),
         }
     });
     Some(Event {
