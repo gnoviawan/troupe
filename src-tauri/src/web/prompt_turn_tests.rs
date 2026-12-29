@@ -692,6 +692,8 @@ async fn a_failed_turn_history_restore_refuses_the_prompt_instead_of_re_running_
         .root()
         .join(env.persistence.metadata(SESSION).unwrap().storage_key)
         .join("messages.jsonl");
+    // What is still on its way there would make the file anew.
+    env.persistence.flush_session(SESSION).await.unwrap();
     let saved = std::fs::read(&messages).unwrap();
 
     let restarted = Arc::new(WsRelaySink::with_persistence(64, env.persistence.clone()));

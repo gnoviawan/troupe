@@ -30,8 +30,9 @@ impl Host {
     /// The member calls the first `done` of three parts done, in the turn that
     /// `chat` runs.
     fn reports(&self, chat: &str, by: TurnBy, done: usize, next: Wish) {
-        let turn = self.engine.sink.running(chat).unwrap().root.unwrap();
-        let mut told = told(chat, &turn, by);
+        let running = self.engine.sink.running(chat).unwrap();
+        let mut told = told(chat, &running.root.unwrap(), by);
+        told.began_at = running.began_at;
         for (at, part) in told.parts.iter_mut().enumerate() {
             part.done = at < done;
             part.found = part.done.then_some(CrewWorkFound::Seen);
@@ -448,6 +449,7 @@ async fn a_job_stopped_at_the_hand_off_limit_can_go_on() {
 #[tokio::test]
 async fn a_round_waits_as_long_as_the_person_needs() {
     let host = host(&["ana"], Some("ana"));
+    let _installed = test_install::install(Arc::clone(&host.engine));
     host.answers_questions();
     let (turns, mut ends) = holds(3);
     host.agent("ana", turns);

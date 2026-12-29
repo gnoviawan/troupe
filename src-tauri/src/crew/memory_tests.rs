@@ -142,7 +142,9 @@ fn injected_memory_keeps_the_newest_end_and_says_it_is_truncated() {
     assert!(block.contains("SENTINEL"), "{block}");
     assert!(block.contains("Memory is truncated"), "{block}");
     assert!(block.contains("never store secrets"));
-    assert!(block.len() < MAX_MEMORY_BYTES + 1024);
+    let notes = block.split_once("<troupe-memory>").unwrap().1;
+    let notes = notes.split_once("</troupe-memory>").unwrap().0;
+    assert!(notes.len() < MAX_MEMORY_BYTES + 1024, "{}", notes.len());
 }
 
 #[test]

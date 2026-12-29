@@ -15,12 +15,14 @@ fn host_at_rest(name: &str) -> Host {
     host
 }
 
-/// The member `name` offers a job in `turn` of its own chat.
+/// The member `name` offers a job in `turn` of its own chat, which began after
+/// everything that was pressed before.
 fn offer(name: &str, turn: &str) -> Value {
     let rooms = crate::crew::rooms::installed().unwrap();
     let by = TurnBy::Person { words: None };
-    let heard = rooms.tell_work(told(&format!("{name}-chat"), turn, by));
-    json!(heard.unwrap().work.card())
+    let mut told = told(&format!("{name}-chat"), turn, by);
+    told.began_at = crate::web::store::unix_ms() + 1;
+    json!(rooms.tell_work(told).unwrap().work.card())
 }
 
 fn press(work: &Value, answer: &str) -> Value {

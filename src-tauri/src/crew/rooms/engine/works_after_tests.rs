@@ -142,8 +142,9 @@ impl Room {
     /// Ana calls the first `done` of `of` parts done, in the turn that `chat`
     /// runs.
     fn tells(&self, chat: &str, by: TurnBy, (done, of): (usize, usize), next: Wish) {
-        let turn = self.host.engine.sink.running(chat).unwrap().root.unwrap();
-        let mut told = told(chat, &turn, by);
+        let running = self.host.engine.sink.running(chat).unwrap();
+        let mut told = told(chat, &running.root.unwrap(), by);
+        told.began_at = running.began_at;
         let parts = (0..of).map(|at| {
             let text = format!("Supplier {at}");
             if at < done {
