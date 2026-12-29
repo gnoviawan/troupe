@@ -45,7 +45,7 @@ impl Card<'_> {
 /// The rounds that the cards of `chat` fold away now, by the chat's own ids of their turns.
 fn folded<'a>(s: &'a State, chat: &str) -> BTreeSet<&'a str> {
     let closed = |id: &str| !s.session.chat.reader.is_tool_open(&key(id));
-    let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat && closed(&work.id));
+    let works = s.crew_ui.works.list.all().iter().filter(|work| works::is_in(work, chat) && closed(&work.id));
     works.flat_map(works::earlier).map(String::as_str).collect()
 }
 
@@ -70,7 +70,7 @@ pub(super) struct Rounds {
 
 impl Rounds {
     pub fn of(s: &State, chat: &str, shown: &[&ChatMessage]) -> Self {
-        let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat);
+        let works = s.crew_ui.works.list.all().iter().filter(|work| works::is_in(work, chat));
         let all: BTreeSet<&str> = works.flat_map(|work| &work.round_turns).map(String::as_str).collect();
         let mut out = Self::default();
         if all.is_empty() {
