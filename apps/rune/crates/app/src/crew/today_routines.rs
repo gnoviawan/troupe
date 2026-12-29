@@ -136,10 +136,10 @@ fn later(s: &State, t: &'static Tokens, now: i64, phone: bool) -> Vec<(i64, El)>
     let row = |job: super::works_today::Job<'_>| {
         let Stand::Later(at) = job.stand else { return None };
         let id = job.work.id.clone();
-        let under: Vec<String> = local_time::slot_day(at, now).into_iter().chain([count(job.work)]).collect();
+        let under: Vec<String> = local_time::slot_day(at, now).into_iter().chain(count(job.work)).collect();
         let said = Line {
             words: job.work.goal.trim().to_owned(),
-            under: Some(under.join(" · ")),
+            under: (!under.is_empty()).then(|| under.join(" · ")),
             at: local_time::clock(at),
         };
         let row = line(s, t, format!("crew-today-later-{id}"), job.member, said, phone);
@@ -232,7 +232,7 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
             "" => "A routine".to_owned(),
             name => name.to_owned(),
         };
-        let far = offer.map(|work| format!("{} so far", count(work)));
+        let far = offer.map(|work| count(work).map_or_else(|| "Not done yet".to_owned(), |count| format!("{count} so far")));
         Some(Done { at: run.at(), id: &run.run_id, member, words, group: None, times: 1, job: offer.map(|work| work.id.as_str()), far })
     });
     // What a routine's run handed off is part of that run's own line.
@@ -246,7 +246,7 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     });
     let ended = jobs.iter().filter(|job| job.stand == Stand::Done).filter_map(|job| {
         let at = job.work.ended_at.map(ms).filter(|at| *at >= midnight)?;
-        let (words, far) = (job.work.goal.trim().to_owned(), Some(result(job.work)));
+        let (words, far) = (job.work.goal.trim().to_owned(), result(job.work));
         let id = job.work.id.as_str();
         Some(Done { at, id, member: job.member, words, group: job.group.map(|group| group.id.as_str()), times: 1, job: Some(id), far })
     });

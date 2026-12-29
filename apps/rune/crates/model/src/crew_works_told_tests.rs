@@ -61,9 +61,10 @@ fn a_job_that_stands_still_says_what_it_wants_and_why() {
 #[test]
 fn a_job_says_how_far_it_is_and_what_nobody_checked() {
     assert_eq!(how_far(&work(&json!({}))), "“Five suppliers”, 2 of 5");
-    assert_eq!(result(&work(&json!({"total": 2}))), "2 of 2 · 1 not checked");
-    let checked = json!([{"text": "Gayo", "done": true, "found": "seen"}]);
-    assert_eq!(result(&work(&json!({"parts": checked, "total": 1}))), "1 of 1");
+    assert_eq!(result(&work(&json!({"total": 2}))).as_deref(), Some("2 of 2 · 1 not checked"));
+    let one = |found: &str| work(&json!({"parts": [{"text": "Gayo", "done": true, "found": found}], "total": 1}));
+    assert_eq!(how_far(&one("seen")), "“Five suppliers”");
+    assert_eq!((result(&one("seen")), result(&one("unchecked")).as_deref()), (None, Some("Not checked")));
 }
 
 #[test]
