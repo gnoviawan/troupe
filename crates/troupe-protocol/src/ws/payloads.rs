@@ -332,6 +332,10 @@ pub struct UserSteerEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steer_id: Option<String>,
     pub content: Vec<Value>,
+    /// The messenger a person wrote it in, `telegram`: what they typed there
+    /// into a question of the running turn. Absent for what came from Troupe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// `steer_prompt` request payload: `text` or `content`, like `send_prompt`.

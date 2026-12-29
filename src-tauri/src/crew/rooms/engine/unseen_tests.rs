@@ -21,7 +21,8 @@ impl OnPhone {
     }
 
     fn unseen(&self) -> Vec<UnseenTalk> {
-        self.room.host.engine.store().unseen().unwrap()
+        let store = self.room.host.engine.store();
+        store.unseen(|_, _| true).unwrap()
     }
 
     fn own_talk(&self) -> Talk {
@@ -54,15 +55,17 @@ async fn a_routine_that_worked_without_asking_asks_after_an_unseen_message_until
 
     phone.looks();
     assert_eq!(phone.unseen(), []);
-    assert!(
-        must_ask("own-1"),
-        "what began before that goes on as it was"
-    );
+    assert!(!must_ask("own-1"), "also what began before that");
     assert_eq!(phone.room.mode_of("routine-3", HOST).await.as_deref(), OWN);
     assert!(!must_ask("routine-3"));
 
+    // The next message is one that nobody has seen.
+    phone.writes("Anggraini, and Sari").await;
+    let mode = phone.room.mode_of("routine-4", HOST).await;
+    assert_eq!(mode.as_deref(), ASKING);
+
     // A sub-agent inside the member's agent that may work for both asks.
-    let (asks, does) = (Some("own-1"), Some("routine-3"));
+    let (asks, does) = (Some("routine-4"), Some("routine-3"));
     assert_eq!(More::of(asks, does), More::Same);
     assert_eq!(More::of(does, asks), More::Replaces);
     let work = |turn: Option<&str>| WorkTurn::new(turn.map(str::to_string));
@@ -71,11 +74,36 @@ async fn a_routine_that_worked_without_asking_asks_after_an_unseen_message_until
         works.add(&work(second));
         assert_eq!(works.first().asking().as_deref(), asks);
     }
+}
 
-    // The next message is one that nobody has seen.
-    phone.writes("Anggraini, and Sari").await;
-    let mode = phone.room.mode_of("routine-4", HOST).await;
-    assert_eq!(mode.as_deref(), ASKING);
+/// Dina has read what stands there while a routine with many commands runs.
+#[tokio::test]
+async fn a_look_in_the_middle_of_a_routine_ends_its_asking_and_not_that_of_work_from_the_phone() {
+    let mut phone = OnPhone::open("unseen-fay", "Fayola", 3).await;
+    phone.writes("Fayola, one").await;
+    let chat = phone.room.own_chat();
+    let routine = phone.room.begins(&chat, "routine-1", HOST);
+    let host = &phone.room.host;
+    let sink = &host.engine.sink;
+    let runs = || sink.running_turn(&chat).as_deref() == Some("routine-1");
+    host.wait("the routine", runs).await;
+    for command in 1..=2 {
+        assert!(must_ask("routine-1"), "command {command}");
+    }
+    phone.looks();
+    for command in 3..=5 {
+        assert!(!must_ask("routine-1"), "command {command}");
+    }
+    release(&mut phone.room.ends);
+    assert!(routine.await.unwrap());
+
+    phone.begins(json!({ "text": "Fayola, two" })).await;
+    let there = phone.room.host.engine.sink.works_for(&chat).unwrap();
+    phone.looks();
+    assert_eq!(phone.unseen(), []);
+    assert_eq!(unseen_in(&there), None);
+    assert!(must_ask(&there), "it began there, and asks to its end");
+    phone.ends().await;
 }
 
 #[tokio::test]
@@ -86,6 +114,7 @@ async fn only_a_look_at_the_newest_words_counts_as_one() {
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].talk, phone.own_talk());
     phone.writes("Baskoro, two").await;
+    assert_eq!(phone.unseen()[0].messages.len(), 2, "both are to be read");
     let engine = Arc::clone(&phone.room.host.engine);
     assert!(
         !engine.talk_seen(&first[0]).unwrap(),
@@ -139,11 +168,31 @@ async fn whoever_works_in_a_group_knows_what_was_written_there() {
     assert_eq!(phone.room.mode_of("routine-2", HOST).await.as_deref(), OWN);
 
     // A message there that nobody worked on is told with the next turn.
-    engine.store().wrote_for_test(&talk);
+    engine.store().wrote_for_test(&talk, "m-1");
     let mode = phone.room.mode_of("routine-3", HOST).await;
     assert_eq!(mode.as_deref(), OWN, "it does not know of it yet");
     let (mode, _) = phone.room.mode_of_a_group_turn().await;
     assert_eq!(mode.as_deref(), ASKING);
+}
+
+/// It was told nothing of the message as it began.
+#[tokio::test]
+async fn whoever_looks_back_into_a_group_asks_from_then_on() {
+    let mut phone = OnPhone::open("unseen-back", "Rahmawati", 5).await;
+    phone.room.set_group(SubagentApprovals::AllowAll);
+    let engine = Arc::clone(&phone.room.host.engine);
+    let turn = phone.room.posts();
+    phone.room.host.runs(&turn).await;
+    let talk = Talk::Group(phone.room.group());
+    engine.store().wrote_for_test(&talk, "m-1");
+    let id = chat_turn_id(&turn.id);
+    assert_eq!(unseen_in(&id), None);
+    let chat = phone.room.group_chat();
+    let found = engine.look_back(&chat, LookBack::default()).await;
+    assert!(found.is_ok(), "{found:?}");
+    assert_eq!(unseen_in(&id), Some(Some(talk)));
+    release(&mut phone.room.ends);
+    phone.room.host.ended(&turn.id).await;
 }
 
 #[tokio::test]

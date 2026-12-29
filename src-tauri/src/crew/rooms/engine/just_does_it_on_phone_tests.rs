@@ -6,7 +6,6 @@ use troupe_protocol::ws::CrewWorkState;
 
 use super::*;
 use crate::crew::rooms::works::Wish;
-use crate::web::sink::EventSink;
 
 const ONLY_IN_TROUPE: &str = "Basic\nPro\n\nTo answer, open Troupe.\n[Open Troupe]";
 const TWO: [&str; 2] = ["Basic", "Pro"];
@@ -52,12 +51,6 @@ impl Asking {
         let host = &self.shop.host;
         host.chat_event(events::EVENT_QUESTION_CANCELLED, gone);
         told[count].clone()
-    }
-
-    /// Mia's own chat runs `turn` from here on.
-    fn runs(&self, turn: &str, origin: TurnOrigin) {
-        let sink = &self.shop.host.engine.sink;
-        sink.note_prompt_accepted(&chat_of("mia"), Some(turn), origin);
     }
 }
 

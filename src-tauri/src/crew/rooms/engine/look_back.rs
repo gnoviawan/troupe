@@ -265,6 +265,7 @@ impl RoomsEngine {
             return Err(RoomError::Unavailable.into());
         }
         let looker = self.looker(chat)?;
+        self.reads_the_group(chat)?;
         let id = ask
             .turn
             .as_deref()

@@ -190,6 +190,8 @@ pub struct Hooks<S> {
     /// What of the chat stands somewhere else as well, one line for each run. A member's chat sets
     /// it.
     pub folds: Option<crate::chat::folds::Folds<S>>,
+    /// Where the chat and some of its messages are in the window. A member's chat sets it.
+    pub watched: Option<crate::chat::watched::Watched<S>>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
     /// Cards drawn from `openui` fences. Chat transcripts set it while the setting is on.
@@ -281,6 +283,7 @@ impl<S> Clone for Hooks<S> {
             taught: self.taught.clone(),
             worker: self.worker.clone(),
             folds: self.folds.clone(),
+            watched: self.watched.clone(),
             diagrams: self.diagrams.clone(),
             cards: self.cards.clone(),
             mcp_icon: self.mcp_icon.clone(),
@@ -316,6 +319,7 @@ impl<S> Default for Hooks<S> {
             taught: None,
             worker: None,
             folds: None,
+            watched: None,
             diagrams: None,
             cards: None,
             mcp_icon: Rc::new(|_| None),
