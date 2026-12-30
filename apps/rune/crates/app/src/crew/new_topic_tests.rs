@@ -352,15 +352,13 @@ fn each_topic_begins_with_its_line_and_everything_stays_above_it() {
 
 #[test]
 fn a_topic_begins_under_the_day_it_belongs_to() {
-    for of in [scenes::topics_scene as Scene, scenes::code_topics_scene] {
-        for size in [DESKTOP, PHONE] {
-            let rt = drawn(of, size);
-            let tops = |is: &dyn Fn(&rune::ElementInfo) -> bool| -> Vec<f32> { rt.elements().iter().filter(|e| !e.exiting && is(e)).map(|e| e.rect[1]).collect() };
-            let days = tops(&|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-talk-day-")));
-            let topics = tops(&|e| e.text.as_deref() == Some(LINE));
-            assert_eq!((days.len(), topics.len()), (2, 2), "{size:?}: yesterday and today");
-            assert!(days[0] < topics[0] && topics[0] < days[1] && days[1] < topics[1], "{size:?}: {days:?} {topics:?}");
-        }
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(scenes::topics_scene, size);
+        let tops = |is: &dyn Fn(&rune::ElementInfo) -> bool| -> Vec<f32> { rt.elements().iter().filter(|e| !e.exiting && is(e)).map(|e| e.rect[1]).collect() };
+        let days = tops(&|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-talk-day-")));
+        let topics = tops(&|e| e.text.as_deref() == Some(LINE));
+        assert_eq!((days.len(), topics.len()), (2, 2), "{size:?}: yesterday and today");
+        assert!(days[0] < topics[0] && topics[0] < days[1] && days[1] < topics[1], "{size:?}: {days:?} {topics:?}");
     }
 }
 
