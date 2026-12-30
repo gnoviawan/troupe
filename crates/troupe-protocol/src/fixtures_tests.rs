@@ -138,7 +138,7 @@ fn every_ws_request_round_trips() {
                 drop(round_trip::<CrewMessengerConnectPayload>(&label, body));
             }
             WsRequestType::CrewMessengerSet => {
-                drop(round_trip::<CrewMessengerSetPayload>(&label, body));
+                let _ = round_trip::<CrewMessengerSetPayload>(&label, body);
             }
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
