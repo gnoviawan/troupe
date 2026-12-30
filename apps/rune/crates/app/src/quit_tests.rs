@@ -556,3 +556,22 @@ fn the_computer_on_screen_stays_while_the_app_quits() {
     });
     assert_eq!(rt.state.host_switcher.switched_hosts, ["other"], "else it would");
 }
+
+/// A switch asked for just before the app ends isn't made: it would replace the link that the last
+/// saves go over.
+#[test]
+fn a_waiting_switch_of_computer_is_not_made_while_the_app_quits() {
+    for (leaving, made) in [(true, false), (false, true)] {
+        let mut rt = window();
+        rt.update_if(|s, _| {
+            s.troupe_connect.show_next = Some("other".into());
+            if leaving {
+                s.quit = Quit::Leaving { until: s.now + 1.0 };
+            }
+            let now = s.now;
+            assert_eq!(s.tick_parked(now).0, made);
+            assert_eq!(s.troupe_connect.show_next.is_none(), made);
+            true
+        });
+    }
+}
