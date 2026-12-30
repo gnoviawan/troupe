@@ -33,6 +33,7 @@ fn draw(words: &str, phone: bool, one_row: bool, failed: bool) -> Runtime<App> {
                 faces: Vec::new(),
                 words: "Goes to Mia".into(),
                 failed: s.failed,
+                one_line: false,
             },
         };
         col().child(
