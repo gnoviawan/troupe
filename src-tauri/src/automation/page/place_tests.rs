@@ -439,3 +439,82 @@ fn a_number_in_front_of_a_price_is_none() {
         assert_eq!(found_there, found, "{lines}");
     }
 }
+
+/// Ten pages that were made up when the code was done.
+#[test]
+fn pages_that_the_code_was_not_written_for() {
+    let furniture =
+        "Meja Jati / Rp 2.100.000 / Kursi Jati / Rp 1.150.000 / Lemari Jati / Rp 3.000.000";
+    let pages = [
+        (
+            "Beranda / Laptop / Laptop Nusa 14 / 4,7 (58 ulasan) / Rp 1.150.000 / Stok 8 / Keranjang",
+            None,
+            "Beranda / Laptop / Laptop Nusa 14 / 4,8 (61 ulasan) / -26% / Rp 850.000 / Stok 3 / Keranjang",
+            Price(LOW),
+        ),
+        (
+            "Sepatu Lari Angin / Harga resmi Rp 1.150.000 / Ukuran 42",
+            None,
+            "Sepatu Lari Angin / Harga resmi Rp 1.150.000 / Harga pelajar Rp 850.000 / Ukuran 42",
+            BOTH,
+        ),
+        (
+            "Konser Senja / Kelas A Rp 1.150.000 / Kelas B Rp 950.000",
+            Some("Kelas A"),
+            "Konser Senja / Kelas A habis / Kelas B Rp 850.000",
+            NoPrice,
+        ),
+        (
+            "Camping stove / IDR 1,150,000 / Ships in 2 days",
+            None,
+            "Camping stove / Black Friday / IDR 850,000 / Ships in 2 days",
+            Unclear(&["IDR 850,000"]),
+        ),
+        (
+            "Sewa kamar / Rp 1.150.000 per malam / Termasuk sarapan",
+            None,
+            "Sewa kamar / Rp 850.000 per malam / Tanpa sarapan",
+            Unclear(&[LOW]),
+        ),
+        (
+            "Jam Dinding / Rp 1.150.000 / Dikirim 2 Januari 2027",
+            None,
+            "Jam Dinding / Rp 850.000 / Dikirim 9 Januari 2027",
+            Price(LOW),
+        ),
+        (
+            furniture,
+            Some("Kursi Jati"),
+            "Meja Jati / Rp 700.000 / Kursi Jati / Rp 1.150.000 / Lemari Jati / Rp 800.000",
+            Price(OLD),
+        ),
+        (
+            furniture,
+            Some("Kursi Jati"),
+            "Meja Jati / Rp 2.100.000 / Lemari Jati / Rp 800.000",
+            NoPrice,
+        ),
+        (
+            "Paket Data 30 GB / Rp 1.150.000",
+            None,
+            "Paket Data 10 GB / Rp 850.000",
+            NoPrice,
+        ),
+        (
+            "Tas Kulit / Rp 1.150.000 / Warna cokelat",
+            None,
+            "Tas Kulit / Rp 1.150.000 / Warna cokelat / Tambah dompet Rp 75.000",
+            Unclear(&[OLD, "Rp 75.000"]),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (was, beside, now, found) in &pages {
+        let limit = limit(*beside);
+        let (_, place) = looked(was, &limit, None);
+        let (is, _) = looked(now, &limit, place.as_ref());
+        if is != *found {
+            wrong.push((now, is));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

@@ -350,7 +350,7 @@ Why a page cannot be watched comes as one word, on the form, on a failed run and
 | `page_unreadable` | "This is too large, or not a page" | another page |
 | `page_moved` | "The page moved" | **Edit** |
 | `page_no_price` | "There is no price on the page" (on a run "any more", often sold out) | watch for changes |
-| `page_price_unclear` | "There are several prices. Pick one"; on a routine when another amount may be the price now, as in a sale that crosses the old one out by its style alone; asked once for the same amounts | the list of prices, `page.prices` on a routine |
+| `page_price_unclear` | "There are several prices. Pick one"; on a routine when another amount may be the price now, as in a sale that crosses the old one out by its style alone; asked once for each amount, and at most once a day | the list of prices, `page.prices` on a routine |
 | `page_other_currency` | "The price is in another currency" | **Edit** |
 | `page_already_under` | "It is under your limit already" | a lower limit |
 | `page_no_answer` | "The page didn't answer" | nothing, Troupe looks again |

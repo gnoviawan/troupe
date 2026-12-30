@@ -1862,20 +1862,24 @@ is no run.
 | `problem?` | why the page cannot be read, from when that is told until a look works |
 | `over?`, `overAt?` | it turned itself off: `reached` or `gave_up` |
 
-**Which price it is.** Every amount has a name: the words in front of it and behind it, and
-the nearest lines above. Dates, counts ("12 ulasan", "Dilihat 230 kali"), "Hemat 26%" and
-words that any price may have ("harga", "promo") are no part of it. An amount is the
-watched price only when its own words and the lines above it both are those that were
-picked. When only some of them are, or when a new and lower amount stands in the same line
-or says that it is on sale, it is in doubt. What a shop crosses out (`del`, `s`, or
-`line-through` in the element's own `style` or `class`), what is saved, a rate and what the
-shipping costs are no price. With an amount in doubt the host picks none: the second look
-in a row records a failed run with `stopReason` `page_price_unclear`, and `page.prices` has
-the amounts. The same amounts record that once. While the price stays as it was, new words
-around it change nothing. Offer the amounts with **Edit**. Any save
-or `set_enabled: true` of the routine then looks again and begins anew, also with the
-same `when`. Of two amounts with the same words the lower one is the price from then on.
-A client that does not know `prices` shows the reason alone.
+**Which price it is.** An amount is the watched price for sure only when all around it is
+as it was when a person picked it: the words of its line, the lines above it up to another
+amount, and the line below. Counts, dates and plain words of a sale do not matter ("12
+ulasan", "Hemat 26%", "Harga promo"). An amount that did not change stays the price,
+whatever is said around it now. Every other lower amount in the product's own part of the
+page is in doubt, and so is every amount there when the price itself is gone. That part goes
+from the product's name to the next product that was there at the pick. What a shop crosses
+out (`del`, `s`, or `line-through` in the element's own `style` or `class`) is not read.
+
+A doubt still there at the second look in a row records a failed run with `stopReason`
+`page_price_unclear`, once for each amount and at most once in 24 hours for a routine.
+`page.prices` has the price and the amounts in doubt, and `beside` of each has the words as
+they stand on the page. Offer them with **Edit** while `page.problem` says so. The price
+itself is watched on meanwhile. Any save or `set_enabled: true` of the routine then looks
+again and begins anew, also with the same `when`; with the same `url`, `under` and
+`currency`, nothing that was asked or stood there is asked about again. Of two amounts with
+the same words the lower one is the price from then on. A client that does not know `prices`
+shows the reason alone.
 
 **Why a page cannot be watched.** The words below are the issue code of a refused
 save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
