@@ -1881,10 +1881,14 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 - **First looks:** two looks about a minute apart. What differs between them changes
   all the time and is left out. No run.
 - **A change** is looked at again after a minute, and only what stayed starts a run.
-  A new order of the same lines and a new date or time in a line are no change. A
-  place on the page that changed at three of the last five looks is left out from
-  then on. A change of nothing but dates is therefore not told, also not one of an
-  exam's date.
+  A new order of the same lines and a new time of day are no change. A place on the
+  page that changed at three of the last five looks is left out from then on.
+- **A new date** in a line whose words stay is a change, such as that of an exam. It is
+  none when it is the day of the look, the day before or the day after (UTC); when
+  the date that stood there was such a day at the looks of the last seven days with
+  one, as it then moves along with the days; and when it cannot be read for sure:
+  "03/04/2026", a weekday, "yesterday". A date without a year is the nearest one.
+  Read in English and Indonesian.
 - **A price** is told once, when it is under the limit in two looks a minute apart. The
   routine then turns itself off with `over: "reached"`, in the write that records the
   run. `set_enabled` with `true` watches it again.

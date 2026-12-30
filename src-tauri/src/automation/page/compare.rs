@@ -1,14 +1,14 @@
 //! What changed on a page: which lines went and which came, and where. A line
-//! in which only a date or a time differs is the same line, and one that only
-//! moved did not change.
+//! that only moved did not change, and one in which only a date or a time
+//! differs changed when [`Days::is_news`] says so.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use super::dates::{without, Dated, Days};
 
 /// Two pages with more lines in between than this are not lined up; all of it
 /// is then one change.
@@ -31,19 +31,21 @@ pub(super) struct Change {
 }
 
 impl Change {
-    /// The same lines went and came.
-    pub(super) fn says(&self, other: &Self) -> bool {
+    /// Whether `later`, found by another look, is still this one.
+    pub(super) fn says(&self, later: &Self, days: &Days) -> bool {
         let same = |one: &[String], two: &[String]| {
-            one.iter()
-                .map(|line| same_line(line))
-                .eq(two.iter().map(|line| same_line(line)))
+            one.len() == two.len()
+                && one.iter().zip(two).all(|(one, two)| {
+                    let (one, two) = (days.read(one), days.read(two));
+                    one.text == two.text && !days.is_news(&one, &two)
+                })
         };
-        same(&self.was, &other.was) && same(&self.now, &other.now)
+        same(&self.was, &later.was) && same(&self.now, &later.now)
     }
 
     /// What stands there now, to tell one change of a place from the next.
-    pub(super) fn now_digest(&self) -> Digested {
-        let lines: Vec<String> = self.now.iter().map(|line| same_line(line)).collect();
+    pub(super) fn now_digest(&self, days: &Days) -> Digested {
+        let lines: Vec<String> = self.now.iter().map(|line| days.read(line).key()).collect();
         digest(&lines.join("\n"))
     }
 }
@@ -85,7 +87,7 @@ pub(super) fn steady(lines: &[String], restless: &[Restless]) -> (Vec<String>, u
     if restless.is_empty() {
         return (lines.to_vec(), 0);
     }
-    let keys: Vec<Digested> = lines.iter().map(|line| digest(&same_line(line))).collect();
+    let keys: Vec<Digested> = lines.iter().map(|line| digest(&without(line))).collect();
     let mut kept = Vec::with_capacity(lines.len());
     let mut above = String::new();
     let mut at = 0;
@@ -111,11 +113,76 @@ pub(super) fn steady(lines: &[String], restless: &[Restless]) -> (Vec<String>, u
     (kept, left_out)
 }
 
+/// The lines of two texts by what makes them the same line.
+struct Matched {
+    /// Of each line of the older text.
+    old: Vec<String>,
+    /// Of each line of the newer one: as in `old` for a line that is there too.
+    new: Vec<String>,
+    /// Lines of the older text whose date is another one in the newer text, and
+    /// where. It is no news.
+    dated: Vec<(usize, usize)>,
+}
+
+fn matched(was: &[String], now: &[String], days: &Days) -> Matched {
+    let read = |lines: &[String]| -> (Vec<Dated>, Vec<String>) {
+        let lines: Vec<Dated> = lines.iter().map(|line| days.read(line)).collect();
+        let keys = lines.iter().map(Dated::key).collect();
+        (lines, keys)
+    };
+    let ((was, old), (now, mut new)) = (read(was), read(now));
+    let mut on_new: HashMap<&str, usize> = HashMap::new();
+    for key in &new {
+        *on_new.entry(key).or_default() += 1;
+    }
+    // Of a line that is there several times, as many are the same as both have.
+    let take = |count: Option<&mut usize>| {
+        count.filter(|count| **count > 0).is_some_and(|count| {
+            *count -= 1;
+            true
+        })
+    };
+    let mut on_both: HashMap<&str, usize> = HashMap::new();
+    let mut other_date: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (at, key) in old.iter().enumerate() {
+        if take(on_new.get_mut(key.as_str())) {
+            *on_both.entry(key).or_default() += 1;
+        } else {
+            other_date.entry(&was[at].text).or_default().push_back(at);
+        }
+    }
+    let mut dated = Vec::new();
+    for (at, key) in new.iter().enumerate() {
+        if take(on_both.get_mut(key.as_str())) {
+            continue;
+        }
+        let known = other_date.get_mut(now[at].text.as_str());
+        if let Some(known) = known.and_then(VecDeque::pop_front) {
+            if !days.is_news(&was[known], &now[at]) {
+                dated.push((known, at));
+            }
+        }
+    }
+    for (known, at) in &dated {
+        new[*at].clone_from(&old[*known]);
+    }
+    Matched { old, new, dated }
+}
+
+/// `was` with the dates of `now` where they are no news. Known at once, as they
+/// would be news some days later.
+pub(super) fn with_dates(was: &[String], now: &[String], days: &Days) -> Vec<String> {
+    let mut text = was.to_vec();
+    for (known, at) in matched(was, now, days).dated {
+        text[known].clone_from(&now[at]);
+    }
+    text
+}
+
 /// What `now` has that `was` had not, and the other way round. A line that is on
 /// both as often only moved.
-pub(super) fn changes(was: &[String], now: &[String]) -> Vec<Change> {
-    let old: Vec<String> = was.iter().map(|line| same_line(line)).collect();
-    let new: Vec<String> = now.iter().map(|line| same_line(line)).collect();
+pub(super) fn changes(was: &[String], now: &[String], days: &Days) -> Vec<Change> {
+    let Matched { old, new, .. } = matched(was, now, days);
     // How often each line is on the new page more than on the old one.
     let mut more: HashMap<&str, i64> = HashMap::new();
     for line in &new {
@@ -124,7 +191,9 @@ pub(super) fn changes(was: &[String], now: &[String]) -> Vec<Change> {
     for line in &old {
         *more.entry(line).or_default() -= 1;
     }
-    let key = |line: Option<&String>| line.map(|line| digest(line)).unwrap_or_default();
+    let place = |line: Option<&String>| -> Digested {
+        line.map(|line| digest(&without(line))).unwrap_or_default()
+    };
     let mut found = Vec::new();
     for (went, came) in gaps(&old, &new) {
         let mut left = |lines: &[String], keys: &[String], sign: i64| -> Vec<String> {
@@ -147,9 +216,9 @@ pub(super) fn changes(was: &[String], now: &[String]) -> Vec<Change> {
         }
         let above = went.start.checked_sub(1);
         found.push(Change {
-            above: key(above.and_then(|at| old.get(at))),
+            above: place(above.and_then(|at| was.get(at))),
             after: above.and_then(|at| was.get(at)).cloned(),
-            below: key(old.get(went.end)),
+            below: place(was.get(went.end)),
             was: gone,
             now: added,
             went,
@@ -245,38 +314,6 @@ fn digest(text: &str) -> Digested {
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-const MONTHS: &str = "jan(?:uary|uari)?|feb(?:ruary|ruari)?|mar(?:ch|et)?|apr(?:il)?|ma[yi]|\
-    jun[ei]?|jul[yi]?|aug(?:ust)?|agu(?:stus|s)?|sep(?:tember|t)?|o[ck]t(?:ober)?|nov(?:ember)?|\
-    de[cs](?:ember)?";
-const DAYS: &str = "mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|\
-    sat(?:urday)?|sun(?:day)?|senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad";
-const UNITS: &str = "seconds?|minutes?|mins?|hours?|days?|weeks?|months?|years?|\
-    detik|menit|jam|hari|minggu|bulan|tahun";
-
-/// A date, a time of day or "3 minutes ago", in English and Indonesian.
-static WHEN: LazyLock<Regex> = LazyLock::new(|| {
-    let clock = r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm|wib|wita|wit|utc|gmt))?";
-    // "14.05" may be a price, so it needs a word that says it is a time.
-    let dotted = r"(?:pukul|jam)\s+\d{1,2}(?:[.:]\d{2})?(?:\s*(?:wib|wita|wit))?|\d{1,2}\.\d{2}\s*(?:wib|wita|wit)";
-    let hour = r"\d{1,2}\s*(?:am|pm)";
-    let iso = r"\d{4}-\d{2}-\d{2}(?:t[\d:.]+(?:z|[+-]\d{2}:?\d{2})?)?";
-    let numbers = r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\.\d{1,2}\.\d{4}";
-    let named = format!(
-        r"\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{MONTHS})\b\.?(?:\s+\d{{4}})?|(?:{MONTHS})\b\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s+\d{{4}})?"
-    );
-    let ago = format!(r"(?:\d+|an?|se)\s*(?:{UNITS})\s+(?:ago|(?:yang\s+)?lalu)");
-    let words = "just now|baru saja|today|yesterday|hari ini|kemarin";
-    let all = format!(
-        r"(?i)\b(?:{iso}|{clock}|{dotted}|{hour}|{numbers}|{named}|{ago}|{words}|{DAYS})\b"
-    );
-    Regex::new(&all).expect("a fixed pattern")
-});
-
-/// `line` with one sign for every date and time, in lower case.
-fn same_line(line: &str) -> String {
-    WHEN.replace_all(line, "\u{1}").to_lowercase()
 }
 
 #[cfg(test)]

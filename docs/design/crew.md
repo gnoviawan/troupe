@@ -324,6 +324,18 @@ An event routine starts when something new shows up in an app. Its row and its p
 
 A page routine starts when a page on the web changed or a price on it fell under a limit (`when.kind: "page"`, a third way beside a time and an app). Troupe looks at the page and not the teammate's AI, which starts only when there is something to tell. The computer says in `crew_routines` whether it can (`watchesPages`); on one that cannot, this way is not offered. Before anything is fetched a person presses: **Try it** (`crew_page_try`) shows the first lines Troupe reads there and the prices to pick from, and turning it on looks once more. A suggestion of a teammate looks at nothing. The next look is `page.nextLookAt` and never `nextRunAt`, so it is not on Schedule or under Coming up as a run: "Looks again at 14:00". Looking now is `crew_page_look`. A price that was reached turns the routine off ("Rp 890.000 now. Done watching.", with **Watch again**), and a page that could not be read for a week does too.
 
+A date that moves is told, and a page that only says it is from today is not:
+
+| In a line whose words stay | Example, looked at on 30 December | |
+| --- | --- | --- |
+| another date | "Exam: 12 March" is "Exam: 14 March" | told |
+| the day of the look, the day before or the day after, as a site may be in another time zone | "Updated 30 December", "Diperbarui 31 Desember" | quiet |
+| a date that was such a day at one of the last looks, so it moves along with the days | "Updated 23 December" is "Updated 27 December", after days without a look | quiet |
+| a date that nobody can read for sure | "03/04/2026", "Thursday", "kemarin" | quiet |
+| only a time of day | "Opens at 09:00" | quiet |
+
+A date without a year is the nearest one: on 30 December "1 January" is in two days. Dates are read in English and Indonesian. An exam that is moved on its own day, or on the day before or after, stays quiet, because its line looks like one that moves along.
+
 Why a page cannot be watched comes as one word, on the form, on a failed run and in `page.problem`:
 
 | Word | For example | What helps |

@@ -213,6 +213,58 @@ fn the_fifth_change_of_a_day_waits_and_comes_with_the_next() {
     assert!(!it.state.view(&it.watch, None).waits);
 }
 
+/// A look is on 15 January 2027 at first, one day later with each `day`.
+#[test]
+fn an_exam_that_moves_is_told_and_the_day_of_an_update_never() {
+    let page = |day: u32, updated: u32| {
+        exam(&[
+            &format!("Aljabar: {day} Maret"),
+            &format!("Diperbarui {updated} Januari 2027"),
+        ])
+    };
+    let mut it = Watched::settled(&page(12, 15));
+    for day in 1..=5 {
+        it.now = T0 + i64::from(day) * DAY_MS;
+        assert_eq!(it.look(&page(12, 15 + day)), QUIET);
+    }
+    // Off for two weeks: the page is from a day when nobody looked.
+    it.now = T0 + 19 * DAY_MS;
+    assert_eq!(it.look(&page(12, 28)), QUIET);
+    let event = it.told(&page(14, 28));
+    assert_eq!(event.count, 1);
+    assert_eq!(event.items[0]["was"], json!(["Aljabar: 12 Maret"]));
+    assert_eq!(event.items[0]["now"], json!(["Aljabar: 14 Maret"]));
+    assert_eq!(it.look(&page(14, 28)), QUIET);
+}
+
+#[test]
+fn an_update_is_not_told_later_when_something_else_was_told_that_day() {
+    let page = |rooms: [&str; 2], updated: &str| {
+        exam(&[rooms[0], "Kimia: 3", rooms[1], "Biologi: 7", updated])
+    };
+    let old = "Updated 3 January 2027";
+    let new = "Updated 16 January 2027";
+    let mut it = Watched::settled(&page(["Aljabar: 201", "Fisika: 105"], old));
+    it.now = T0 + DAY_MS;
+    it.look(&page(["Aljabar: 204", "Fisika: 105"], new));
+    // Only one of the two was there a minute ago, so the other waits.
+    let (verdict, _) = it.judge(Ok(read(&page(["Aljabar: 204", "Fisika: 9"], new))));
+    assert!(matches!(verdict, Verdict::Tell(event) if event.count == 1));
+    it.now = T0 + 5 * DAY_MS;
+    let event = it.told(&page(["Aljabar: 204", "Fisika: 9"], new));
+    assert_eq!(event.count, 1);
+    assert_eq!(event.items[0]["now"], json!(["Fisika: 9"]));
+}
+
+#[test]
+fn an_exam_that_moves_while_the_computer_was_off_is_told_on_its_old_day() {
+    let page = |day: u32| exam(&[&format!("Algebra: {day} January 2027")]);
+    let mut it = Watched::settled(&page(20));
+    it.now = T0 + 5 * DAY_MS;
+    let event = it.told(&page(27));
+    assert_eq!(event.items[0]["now"], json!(["Algebra: 27 January 2027"]));
+}
+
 #[test]
 fn a_price_is_told_once_and_ends_the_routine() {
     let mut it = Watched::under(900_000);
