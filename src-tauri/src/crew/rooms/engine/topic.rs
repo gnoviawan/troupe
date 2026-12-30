@@ -49,7 +49,7 @@ impl RoomsEngine {
     pub(super) fn topic_text(&self, turn: &Turn, chat: &str) -> rusqlite::Result<String> {
         let last = self.store.last_before_topic(turn, chat)?;
         Ok(last.map_or_else(String::new, |last| {
-            let last: Vec<_> = last.iter().map(|(by, said)| (by, said.as_str())).collect();
+            let last: Vec<_> = last.iter().map(|(by, said)| (by.clone(), said.as_str())).collect();
             format!("{}\n", topic_block(&last))
         }))
     }
