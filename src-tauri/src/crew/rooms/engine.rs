@@ -162,6 +162,8 @@ pub struct RoomsEngine {
     ended: Mutex<HashSet<String>>,
     /// The chats that ended, until what works for them was stopped.
     to_stop: Mutex<HashSet<String>>,
+    /// The chats from before a topic in which a person's Stop ended a command too.
+    commands_ended: Mutex<HashSet<String>>,
     /// The groups that are gone but could not be cleared. Locked before
     /// `active`.
     uncleared: Mutex<HashSet<String>>,
@@ -193,6 +195,7 @@ impl RoomsEngine {
             // Nothing works for these: the host just started.
             ended: Mutex::new(ended_chats(&crew.state())),
             to_stop: Mutex::default(),
+            commands_ended: Mutex::default(),
             acp,
             relay,
             crew,

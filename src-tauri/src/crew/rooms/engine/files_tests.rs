@@ -66,7 +66,7 @@ pub(super) fn send(
     let (mut messages, mut turns) = (Vec::new(), Vec::new());
     for entry in entries.unwrap() {
         match entry {
-            Entry::Message(message) => messages.push(message),
+            Entry::Message(message) => messages.push(*message),
             Entry::Turn(turn) => turns.push(*turn),
         }
     }

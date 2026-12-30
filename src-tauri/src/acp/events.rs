@@ -884,7 +884,8 @@ pub struct AcpErrorDetail {
     pub connection_closed: bool,
     /// Typed marker for a turn of a crew member that the host stopped, because
     /// the same step gave the same answer so many times (`crew::circles`).
-    pub in_circles: Option<u32>,
+    /// One byte, because a wider one puts the type over that size.
+    pub in_circles: Option<u8>,
 }
 
 impl From<&agent_client_protocol::Error> for AcpErrorDetail {
@@ -932,7 +933,7 @@ impl AcpErrorDetail {
     #[must_use]
     pub(crate) fn went_in_circles(times: u32) -> Self {
         Self {
-            in_circles: Some(times),
+            in_circles: Some(u8::try_from(times).unwrap_or(u8::MAX)),
             ..Self::from(crate::acp::provider_errors::in_circles_message(times))
         }
     }
@@ -1038,7 +1039,7 @@ impl AcpErrorDetail {
             code: self.code,
             data: self.data.as_ref().map(client_error_data),
             provider_code,
-            times: self.in_circles,
+            times: self.in_circles.map(u32::from),
         }
     }
 

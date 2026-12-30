@@ -373,7 +373,7 @@ impl State {
         let Some(at) = self.crew_ui.other_ai.back.iter().position(|back| back.toast == toast) else { return };
         if self.crew.read_only {
             let why = self.crew.read_only_reason.clone();
-            self.toast_error("Not changed back", why.as_deref().unwrap_or("You can look at this crew here, but not change it."));
+            self.toast_error("Not changed back", why.as_deref().unwrap_or(super::member_view::READ_ONLY));
             return;
         }
         if self.crew_ui.mutation_pending {

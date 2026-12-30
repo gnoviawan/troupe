@@ -266,16 +266,25 @@ fn is_at_work(now: &AgentActivity) -> bool {
 
 /// Whether something works for `chat` beside its turn: a helper, or a command
 /// that was left running.
-pub(in crate::crew) async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
-    let Some(agent) = live_owner(acp, &SessionId(chat.to_string())).await else {
-        return false;
-    };
+async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
+    let now = activity_for(acp, chat).await;
+    now.is_some_and(|now| works_beside(&now))
+}
+
+/// Whether a command that was left running goes on for `chat`.
+pub(in crate::crew) async fn has_command_left(acp: &AcpManager, chat: &str) -> bool {
+    let now = activity_for(acp, chat).await;
+    now.is_some_and(|now| now.running_background_commands + now.running_terminals > 0)
+}
+
+/// What the agent of `chat` does, when it does that for no other chat.
+async fn activity_for(acp: &AcpManager, chat: &str) -> Option<AgentActivity> {
+    let agent = live_owner(acp, &SessionId(chat.to_string())).await?;
     // Nobody can say then which of its chats that is for.
     if acp.holds_another_chat(&agent, chat).await {
-        return false;
+        return None;
     }
-    let now = acp.agent_activity(&agent).await;
-    now.is_ok_and(|now| works_beside(&now))
+    acp.agent_activity(&agent).await.ok()
 }
 
 /// Whether an agent has a helper or a command that goes on beside its turns.

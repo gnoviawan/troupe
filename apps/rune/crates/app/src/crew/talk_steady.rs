@@ -1,7 +1,8 @@
 //! The rows of a talk in Crew stay where they are when what stood at its end goes: a card that was
 //! answered, or the row that waits for a first word that never comes. The talk keeps the height it had,
 //! so there is empty room under its last row until the next words have filled it, until the person's
-//! next message, or until they scrolled it out of view or made the window another size.
+//! next message, or until they scrolled it out of view or made the window another size. What came of a
+//! press is always in view: after a card that was too tall for that the talk comes down to it.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -14,6 +15,10 @@ use crate::State;
 
 /// Less than this is no move.
 const SLACK: f32 = 0.5;
+/// How much of the view the talk has over the empty room, and has it at its end: what came of the
+/// press, the row of who goes on, and some lines from before. A phone takes more lines for the same.
+const TALK: f32 = 240.0;
+const TALK_PHONE: f32 = 360.0;
 
 /// The talks on screen by the key of their scroller.
 #[derive(Default)]
@@ -59,6 +64,7 @@ struct Keeps {
     height: f32,
     width: f32,
     window: f32,
+    view: f32,
     /// The commit in which it went. Its first build still reads the height from before.
     commit: u64,
 }
@@ -70,6 +76,9 @@ struct Now<'a> {
     /// The size of all rows as they were laid out last, with the empty room.
     size: [f32; 2],
     window: f32,
+    /// How high the part of the page is that scrolls the talk, and how much of it the talk has.
+    view: f32,
+    talk: f32,
     commit: u64,
     /// How much higher than a card what goes can be: the line with a name.
     beside: f32,
@@ -88,8 +97,10 @@ impl Rows {
         let [width, height] = now.size;
         let rows = height - self.room;
         let same = self.at == now.at;
-        if same && self.lost(&now.stands) {
-            self.keeps = Some(Keeps { height, width, window: now.window, commit: now.commit });
+        let of_scene = self.keeps.is_some_and(|keeps| keeps.height.is_infinite());
+        if of_scene || same && self.lost(&now.stands) {
+            let height = if of_scene { height + self.card } else { height };
+            self.keeps = Some(Keeps { height, width, window: now.window, view: now.view, commit: now.commit });
         }
         if self.stands.is_empty() && self.keeps.is_none() {
             self.card = 0.0;
@@ -102,6 +113,11 @@ impl Rows {
                 && (keeps.commit == now.commit || rows + SLACK < keeps.height)
         };
         self.keeps = self.keeps.filter(is_there);
+        // Later the room only gets smaller, by what fills it or by a view that does.
+        if let Some(keeps) = self.keeps.as_mut().filter(|keeps| keeps.commit == now.commit || now.view < keeps.view) {
+            keeps.height = keeps.height.min(rows + (now.view - now.talk).max(0.0));
+            keeps.view = now.view;
+        }
         let most = self.card.max(BETWEEN + COPY_PHONE) + now.beside;
         self.room = self.keeps.map_or(0.0, |keeps| (keeps.height - rows).clamp(0.0, most));
         if self.room > 0.0 && self.hidden >= self.room {
@@ -117,6 +133,12 @@ impl Steady {
         let Some(rows) = self.0.get_mut().get_mut(talk) else { return false };
         rows.hidden = (at.max[1] - at.offset[1]).max(0.0);
         rows.room > 0.0 && rows.hidden >= rows.room
+    }
+
+    /// For a scene: a card so high was answered just now at the end of `talk`.
+    pub(in crate::crew) fn answered(&mut self, talk: &str, card: f32) {
+        let keeps = Keeps { height: f32::INFINITY, width: 0.0, window: 0.0, view: 0.0, commit: 0 };
+        self.0.get_mut().insert(talk.to_owned(), Rows { card, keeps: Some(keeps), ..Rows::default() });
     }
 
     /// A card of a talk is so high.
@@ -160,7 +182,16 @@ pub(in crate::crew) fn keep(s: &State, look: Look, talk: &str, key: &str, rows: 
         (known.stands, known.at) = (stands, at.to_owned());
         return rows;
     };
-    let now = Now { stands, at, size, window: s.rail.window_height.get(), commit: rune::commit_generation(), beside: look.first_word() };
+    let now = Now {
+        stands,
+        at,
+        size,
+        window: s.rail.window_height.get(),
+        view: rune::memo::layout_size(&ui::chat::scroll_key(talk)).map_or(f32::INFINITY, |[_, height]| height),
+        talk: if look.phone { TALK_PHONE } else { TALK },
+        commit: rune::commit_generation(),
+        beside: look.first_word(),
+    };
     let room = known.build(now);
     // Words that fill the room land at once: they push nothing up, and what they take of it goes in
     // the same frame.

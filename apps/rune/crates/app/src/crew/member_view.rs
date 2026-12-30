@@ -17,6 +17,9 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
     row().w_full().px(if phone { 16.0 } else { 24.0 }).pt(16.0).child(card)
 }
 
+/// Why nothing changes here, when the computer gives no reason of its own.
+pub(super) const READ_ONLY: &str = "You can look at this crew here, but not change it.";
+
 /// The banner without the room around it, for a page that draws it in its own column.
 pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let now = crate::ids::now_ms() as u64;
@@ -28,7 +31,7 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
             .crew
             .read_only_reason
             .as_deref()
-            .unwrap_or("You can look at this crew here, but not change it.");
+            .unwrap_or(READ_ONLY);
         return Some(
             text(message.to_owned())
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
