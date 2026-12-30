@@ -336,12 +336,6 @@ impl Draft {
         self.waits.is_some() && self.event.picker.saves
     }
 
-    /// A page that a teammate suggested, or whose price is to be picked again, before the person has
-    /// seen what is there.
-    pub fn is_page_unseen(&self) -> bool {
-        self.is_page() && (self.proposed || self.page.mends) && !self.page.unread() && !self.page.seen()
-    }
-
     /// Troupe looks at the page now, and that goes on while the form is away.
     pub fn looks_at_page(&self) -> bool {
         self.is_page() && self.page.asking()

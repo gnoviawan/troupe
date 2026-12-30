@@ -98,8 +98,12 @@ impl State {
         if let Some(id) = draft.routine.clone().filter(|_| !tries_proposal && draft.untouched()) {
             // The host begins anew when the person says yes to the price that is there now.
             let (revision, turns_on) = (draft.revision, draft.turns_on || draft.is_page() && draft.page.mends);
-            if then == Then::Close && turns_on && draft.is_page_unseen() {
-                return self.look_at_page(Some(then));
+            if then == Then::Close && turns_on && draft.is_page() && !draft.page.unread() {
+                match draft.page.ready(true) {
+                    Err((Field::Page(PagePart::Look), _)) => return self.look_at_page(Some(then)),
+                    Err((field, why)) => return draft.refuse(field, why),
+                    Ok(()) => {}
+                }
             }
             match then {
                 Then::Close if turns_on => {

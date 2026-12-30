@@ -463,10 +463,10 @@ fn of_two_prices_with_the_same_words_the_form_shows_the_lower_one_and_save_begin
     draw(&mut rt);
     assert!(says(&rt, "Troupe can watch the lowest one."));
     tap_settled(&mut rt, "crew-routine-failing-a-fix");
-    let both = &[(1_150_000, "Rp 1.150.000", None), (850_000, "Rp 850.000", None)];
+    let both = &[(1_150_000, "Rp 1.150.000", None), (950_000, "Rp 950.000", None)];
     answer(&mut rt.state, "crew_page_try", Ok(found(both)));
     draw(&mut rt);
-    assert!(says(&rt, "Now Rp 850.000") && says(&rt, "Rp 1.150.000 stands beside it. Troupe watches the lowest price."));
+    assert!(says(&rt, "Now Rp 950.000") && says(&rt, "Rp 1.150.000 stands beside it. Troupe watches the lowest price."));
     rt.state.submit_routine(Then::Close);
     // The trigger is the same, and still the host has to hear that somebody chose.
     let approve = calls(&rt.state, "crew_routine_approve").pop().expect("a yes").1;
@@ -475,11 +475,16 @@ fn of_two_prices_with_the_same_words_the_form_shows_the_lower_one_and_save_begin
 }
 
 #[test]
-fn two_prices_are_not_accepted_unseen() {
+fn two_prices_are_not_accepted_unseen_or_under_the_limit() {
     let mut s = pages(&[on_sale(None, None)]);
     s.edit_routine("a");
     s.submit_routine(Then::Close);
     assert_eq!(looks(&s), 1);
+    // The lower one is under the limit of Rp 900.000, so a yes would end the watch at once.
+    let both = &[(1_150_000, "Rp 1.150.000", None), (850_000, "Rp 850.000", None)];
+    answer(&mut s, "crew_page_try", Ok(found(both)));
+    s.submit_routine(Then::Close);
+    assert_eq!(dialog(&s).error.as_ref().map(|error| error.1.as_str()), Some("It is under your limit already. Enter a lower one."));
     assert!(calls(&s, "crew_routine_approve").is_empty());
 }
 
