@@ -388,6 +388,11 @@ impl State {
     /// Switch the client to `host_id` (Rune's equivalent of React's `switchHost`).
     /// Never kills host PTYs: dropping/reloading client sockets detaches cleanly.
     pub fn switch_host(&mut self, host_id: &str) {
+        // The last saves are on their way over this computer's link.
+        if matches!(self.quit, crate::quit::Quit::Leaving { .. }) {
+            log::info!("[host-switcher] the app is quitting; no switch");
+            return;
+        }
         if host_id.is_empty() {
             return;
         }

@@ -165,8 +165,12 @@ impl State {
     pub(crate) fn flush_composer_drafts(&mut self) {
         let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
-            let Some(text) = self.draft_text(&host) else { continue };
             let now = self.now;
+            // A read that failed goes again without its pause: the text is written after it.
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host).filter(|saved| saved.unread) {
+                saved.retry_at = now;
+            }
+            let Some(text) = self.draft_text(&host) else { continue };
             if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host)
                 && saved.key.is_some()
                 // The text of a message that is edited is never saved.

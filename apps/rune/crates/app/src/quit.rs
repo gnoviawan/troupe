@@ -186,7 +186,7 @@ impl State {
                 (true, None)
             }
             Quit::Saving { .. } => {
-                if self.rename_holds_a_save() || self.session.editors.docs.docs.values().any(|doc| doc.saving.is_some()) {
+                if self.rename_holds_a_save() || self.session.editors.docs.docs.values().any(model::editor::Doc::save_ahead) {
                     return (false, None);
                 }
                 match self.unsaved_files().len() {
