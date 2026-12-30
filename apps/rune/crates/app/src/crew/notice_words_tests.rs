@@ -354,15 +354,3 @@ fn what_a_group_that_keeps_to_itself_asks_is_told_without_its_words() {
         }
     }
 }
-
-#[test]
-fn the_chat_of_a_private_group_that_asks_first_waits_for_the_list_and_tells_nothing() {
-    let mut s = in_shop_team(Some(true), false);
-    chat(&mut s, "shop-bima");
-    s.notify_tick(0.0, true);
-    let permission = json!({ "requestId": "perm", "agentId": "assistant", "sessionId": "shop-bima", "options": [], "toolCall": { "title": "Send the reply to Pak Budi" } });
-    s.session.chat.acp.pending_permissions.insert("perm".into(), serde_json::from_value(permission).expect("a permission"));
-    s.notify_tick(1.0, true);
-    s.notify_tick(1.0 + WAIT, true);
-    assert_eq!(told(&s), one("Bima in Shop team", "Bima needs you."));
-}

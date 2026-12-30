@@ -11,7 +11,7 @@ fn asked() -> Rows {
 }
 
 fn now(commit: u64, height: f32, stands: &[Stand]) -> Now<'static> {
-    Now { stands: stands.to_vec(), at: "m1", size: [680.0, height], window: 900.0, commit, beside: BESIDE }
+    Now { stands: stands.to_vec(), at: "m1", size: [680.0, height], window: 900.0, view: 900.0, talk: TALK, commit, beside: BESIDE }
 }
 
 /// The builds of one commit in which the rows come to be `high`: the first reads what was there before.
@@ -39,6 +39,23 @@ fn the_room_of_a_card_goes_as_words_fill_it() {
 fn it_is_never_more_than_the_card_and_its_name() {
     let mut rows = asked();
     assert_eq!(commit(&mut rows, 2, 200.0, &[]), 300.0 + BESIDE);
+}
+
+/// 1000 px of rows with a card of 700 px, in a view of 468.
+#[test]
+fn after_a_card_taller_than_the_view_the_talk_comes_down_to_what_came_of_it() {
+    let small = |commit: u64, view: f32, height: f32, stands: &[Stand]| Now { view, talk: TALK_PHONE, ..now(commit, height, stands) };
+    let mut rows = Rows::default();
+    rows.build(small(1, 468.0, 1700.0, &[Stand::card("q")]));
+    rows.card = 700.0;
+    assert_eq!(rows.build(small(2, 468.0, 1700.0, &[])), 0.0);
+    assert_eq!(rows.build(small(2, 468.0, 1060.0, &[])), 108.0);
+    assert_eq!(rows.build(small(2, 468.0, 1168.0, &[])), 108.0);
+    // Words fill it, what goes again gives its room back, and a view that gets smaller takes of it.
+    assert_eq!(rows.build(small(3, 468.0, 1198.0, &[])), 78.0);
+    assert_eq!(rows.build(small(4, 468.0, 1128.0, &[])), 118.0);
+    assert_eq!(rows.build(small(5, 400.0, 1168.0, &[])), 40.0);
+    assert_eq!(rows.build(small(6, 300.0, 1090.0, &[])), 0.0);
 }
 
 #[test]

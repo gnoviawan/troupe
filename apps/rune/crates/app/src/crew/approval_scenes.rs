@@ -99,6 +99,21 @@ pub fn sent_scene(s: &mut State) {
     s.crew_approval_act("perm-mia", model::crew_requests::Act::Allow);
 }
 
+/// `--scene crew-approval-went`: the host has the yes, and Mia goes on. The card was higher than a
+/// phone's view, and what came of it is in view.
+pub fn went_scene(s: &mut State) {
+    super::working_scene(s);
+    let session = s.session.chat.acp.sessions.remove("crew-mia");
+    chat_scene(s);
+    s.session.chat.acp.sessions.extend(session.map(|session| ("crew-mia".to_owned(), session)));
+    s.session.chat.acp.pending_permissions.clear();
+    let mut entry = request("perm-mia", "mia", "crew-mia", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some(DRAFT), None);
+    entry["state"] = json!("answered");
+    entry["answer"] = json!({"optionId": "allow", "at": crate::ids::now_ms() as u64, "edited": false});
+    s.crew_requests_watched(&json!({"requests": [entry]}));
+    s.crew_ui.talk.steady.answered("crew-mia", 700.0);
+}
+
 /// `--scene crew-approval-shape`: the same request from an AI that does not say what is in it.
 pub fn shape_scene(s: &mut State) {
     reply(s, "Send the reply to Pak Budi", None, None, None);
