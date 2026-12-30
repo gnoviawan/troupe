@@ -390,7 +390,8 @@ fn a_job_that_was_stopped_from_its_card_refuses_nothing_any_more() {
     let is_red = |rt: &Runtime<State>| rt.elements().iter().any(|e| e.key.as_deref() == Some("crew-topic-says") && !e.exiting && e.role == "alert");
     let mut rt = drawn(scenes::chat_scene, DESKTOP);
     update(&mut rt, |s| s.crew_works_watched(&json!({"works": [job(1, "working", Value::Null)]}), false));
-    send(&mut rt);
+    // The button waits, and Enter asks.
+    update(&mut rt, |s| s.composer_send(&raka()));
     assert!(is_red(&rt) && says(&rt, BUSY));
     update(&mut rt, |s| s.crew_works_watched(&json!({"works": [job(2, "ended", json!("stopped"))]}), false));
     assert!(!is_red(&rt) && says(&rt, BEGINS));
