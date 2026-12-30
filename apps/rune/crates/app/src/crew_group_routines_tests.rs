@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::crew::routines::RunsOf;
 use crate::crew_rooms_tests::{rect, room_delta, says, scene, turn, update};
-use crate::crew_routines_tests::calls;
+use crate::crew_routines_tests::{calls, routine};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
@@ -167,7 +167,8 @@ fn plan_ran(s: &mut State, of: RunsOf) {
         "runId": "g1", "routineId": "plan", "groupId": "shop-team", "routineName": "Plan for the week", "status": "succeeded",
         "scheduledFor": now, "startedAt": now, "finishedAt": now, "chatId": "crew-raka", "summary": "Three posts",
     });
-    s.crew_routines_watched(&json!({"routines": [], "groupRoutines": []}));
+    // It was deleted since, and the crew has another one.
+    s.crew_routines_watched(&json!({"routines": [routine("other")], "groupRoutines": []}));
     s.crew_ui.routines.fill(of, &json!({"runs": [run]}));
 }
 
@@ -214,7 +215,7 @@ fn today_has_a_groups_routine_in_both_lists() {
 fn today_says_why_nothing_comes_up() {
     let mut s = live(crew::today_group_routine_scene);
     let plan = scene(crew::schedule_group_scene).crew_ui.routines.list.get("plan").expect("the plan").upcoming.clone();
-    let mut only = crate::crew_routines_tests::routine("plan");
+    let mut only = routine("plan");
     only.as_object_mut().expect("a routine").remove("memberId");
     only["groupId"] = json!("shop-team");
     only["upcoming"] = json!(plan);
