@@ -284,6 +284,34 @@ async fn a_run_that_went_in_circles_says_that() {
     );
 }
 
+/// Also long after the queue stopped waiting for it, and only then.
+#[tokio::test]
+async fn a_long_run_that_went_in_circles_says_that_once() {
+    let (turns, ends) = holds(1);
+    let room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.outlives(&turn).await;
+    let chat = group_chat_of("ana");
+    room.host.looks_again(&chat, "ana", WORKED_STEPS - 1);
+    room.has_told(0).await;
+    room.host.looks_again(&chat, "ana", 1);
+    room.has_told(1).await;
+    assert_eq!(room.pushes.heard.lock()[0].id, "routine-run-1");
+    let stopped = [
+        "Plan for the week: Member ana stopped. The same step gave the same answer 10 times.",
+        "Member ana couldn't answer.",
+    ];
+    assert_eq!(room.pushes.says(&room.host, 0), stopped);
+    let last = room.last_run();
+    assert_eq!(
+        (&last["how"], &last["reason"], &last["times"]),
+        (&json!("failed"), &json!("went_in_circles"), &json!(10))
+    );
+    let after = room.after(&turn);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].reason.as_deref(), Some("went_in_circles"));
+}
+
 #[tokio::test]
 async fn a_private_group_and_a_run_that_was_stopped_send_nothing() {
     let (turns, ends) = holds(2);
