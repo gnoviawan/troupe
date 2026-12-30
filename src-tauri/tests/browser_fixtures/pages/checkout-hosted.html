@@ -18,30 +18,36 @@
 // The card fields come from the second loopback port, as a payment
 // provider's hosted fields do. `kind=labelled` names the frame the way
 // providers do; `kind=plain` leaves it anonymous. `kind=loading` is a named
-// frame added once the page has loaded, whose server takes its time.
+// frame whose server takes its time, and `kind=crowded` puts eight such
+// frames without a payment name before a loaded anonymous one. The slow
+// frames are added once the page has loaded, and the title says when one of
+// them has loaded too.
 var query = new URLSearchParams(location.search);
 var port = /^[0-9]{1,5}$/.test(query.get('xo') || '') ? query.get('xo') : '0';
-var frame = document.createElement('iframe');
-var loading = query.get('kind') === 'loading';
-if (loading || query.get('kind') === 'labelled') {
-  frame.title = 'Secure card payment input frame';
-  frame.allow = 'payment *';
-} else {
-  frame.title = 'Embedded field';
+var kind = query.get('kind');
+var slot = document.getElementById('slot');
+function cardFrame(page, named) {
+  var frame = document.createElement('iframe');
+  frame.title = named ? 'Secure card payment input frame' : 'Embedded field';
+  if (named) frame.allow = 'payment *';
+  frame.width = '400';
+  frame.height = page === 'hosted-card-slow' ? '20' : '120';
+  frame.src = 'http://localhost:' + port + '/' + page + '.html';
+  return frame;
 }
-frame.width = '400';
-frame.height = '120';
-frame.src = 'http://localhost:' + port + (loading ? '/hosted-card-slow.html' : '/hosted-card.html');
-function attach() { document.getElementById('slot').appendChild(frame); }
-if (loading) {
+function addSlowFrames(count, named) {
+  for (var i = 0; i < count; i++) {
+    var frame = cardFrame('hosted-card-slow', named);
+    frame.addEventListener('load', function () { document.title = 'Slow frame loaded'; });
+    slot.insertBefore(frame, slot.firstChild);
+  }
+  document.querySelector('p').textContent = 'Card frame loading';
+}
+if (kind !== 'loading') slot.appendChild(cardFrame('hosted-card', kind === 'labelled'));
+if (kind === 'loading' || kind === 'crowded') {
   addEventListener('load', function () {
-    setTimeout(function () {
-      attach();
-      document.querySelector('p').textContent = 'Card frame loading';
-    }, 0);
+    setTimeout(addSlowFrames, 0, kind === 'loading' ? 1 : 8, kind === 'loading');
   });
-} else {
-  attach();
 }
 </script>
 </body>

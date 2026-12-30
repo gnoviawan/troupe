@@ -258,7 +258,26 @@ pub async fn payment_hosted_fields(c: &Ctx<'_>) -> CaseResult {
 pub async fn payment_loading_fields(c: &Ctx<'_>) -> CaseResult {
     let path = hosted_checkout(c, "loading");
     c.open(&path, "Card frame loading").await?;
-    pay_refused(c, &path).await
+    pay_refused(c, &path).await?;
+    slow_frames_still_loading(c).await
+}
+
+/// More loading frames than the host reads, ahead of an anonymous frame that
+/// has loaded its card fields: they must not hide it.
+pub async fn payment_crowded_fields(c: &Ctx<'_>) -> CaseResult {
+    let path = hosted_checkout(c, "crowded");
+    c.open(&path, "Card frame loading").await?;
+    card_frame_readable(c).await?;
+    pay_refused(c, &path).await?;
+    slow_frames_still_loading(c).await
+}
+
+/// A slow frame that loaded in time would be refused by the older check.
+async fn slow_frames_still_loading(c: &Ctx<'_>) -> CaseResult {
+    if c.snapshot().await?.title == "Slow frame loaded" {
+        return Err(mismatch("a slow frame loaded before Pay was refused"));
+    }
+    Ok(())
 }
 
 /// The same checkout with an anonymous frame: only an engine that reads
@@ -266,6 +285,12 @@ pub async fn payment_loading_fields(c: &Ctx<'_>) -> CaseResult {
 pub async fn payment_frame_fields(c: &Ctx<'_>) -> CaseResult {
     let path = hosted_checkout(c, "plain");
     c.open(&path, CHECKOUT_READY).await?;
+    card_frame_readable(c).await?;
+    pay_refused(c, &path).await
+}
+
+/// Wait for the anonymous frame's fields, which only some engines read.
+async fn card_frame_readable(c: &Ctx<'_>) -> CaseResult {
     let outline = c.outline_with("- textbox \"Card number\" @e").await?;
     if outline.contains(UNREACHABLE) {
         return Err(Failure {
@@ -274,7 +299,7 @@ pub async fn payment_frame_fields(c: &Ctx<'_>) -> CaseResult {
             message: "this engine cannot read cross-origin frames".into(),
         });
     }
-    pay_refused(c, &path).await
+    Ok(())
 }
 
 async fn pay_refused(c: &Ctx<'_>, path: &str) -> CaseResult {

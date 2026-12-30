@@ -91,8 +91,11 @@ facts.regionHasPayment = region.some(isPayment) || regionFrames.some(namesPaymen
 // reads the fields another form on the page holds.
 facts.pageHasPayment = facts.regionHasPayment || pageFrames.some(namesPayment) ||
   (!!form && deepFields(doc, []).filter(visible).some(isPayment));
-// The host reads the other frames where its engine reaches them.
-facts.opaqueFrames = pageFrames.filter(function (f) { return !namesPayment(f); })
+// The host reads the other frames where its engine reaches them. Loaded
+// ones come first: a loading frame must not take the place of card fields.
+var unnamed = pageFrames.filter(function (f) { return !namesPayment(f); });
+facts.opaqueFrames = unnamed.filter(function (f) { return !isLoadingFrame(f); })
+  .concat(unnamed.filter(isLoadingFrame))
   .slice(0, MAX_OPAQUE_FRAMES)
   .map(function (f) { return { path: pathOf(f), inRegion: regionFrames.indexOf(f) >= 0 }; });
 var link = closestOf(target, 'a[href],area[href]');
