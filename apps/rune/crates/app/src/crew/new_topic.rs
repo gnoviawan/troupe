@@ -50,7 +50,7 @@ impl State {
         match host {
             Host::Chat(chat) => {
                 let own = self.crew.is_own_talk(chat);
-                own && self.crew.takes.new_topic && !self.session.chat.acp.is_older_chat(chat) && self.was_said_in(chat)
+                own && self.crew.takes.new_topic && !self.session.chat.acp.is_older_chat(chat) && self.was_said_in_topic(chat)
             }
             Host::Group(id) => {
                 let is_open = self.group_named(id).is_some_and(|group| !group.archived);
@@ -60,9 +60,18 @@ impl State {
         }
     }
 
-    /// Whether anything was said in this chat itself, and not only in those that it goes on from.
-    fn was_said_in(&self, chat: &str) -> bool {
-        self.session.chat.acp.messages.get(chat).into_iter().flatten().any(|message| splice_origin(&message.id).is_none())
+    /// Whether anything was said in the topic of now: in this chat, or in the one it goes on from with
+    /// another AI.
+    fn was_said_in_topic(&self, chat: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        let own = acp.messages.get(chat).into_iter().flatten().any(|message| splice_origin(&message.id).is_none());
+        own || acp.agent_switches.get(chat).is_some_and(|records| !records.is_empty()) && !self.began_topic(chat)
+    }
+
+    /// Whether this chat took over from the one before it because a new topic began.
+    pub(super) fn began_topic(&self, chat: &str) -> bool {
+        let records = self.session.chat.acp.agent_switches.get(chat);
+        records.and_then(|records| records.last()).is_some_and(|record| self.begins_topic(record))
     }
 
     /// Whether the next message of `host`'s box begins a new topic.

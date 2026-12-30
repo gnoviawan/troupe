@@ -77,7 +77,9 @@ struct Over {
     to: String,
     agent: String,
     again: Option<UserTurn>,
-    /// The words in the box begin a new topic in it.
+    /// A new topic began with it, as far as this window did it. The crew knows of the others.
+    topic: bool,
+    /// The words in the box begin that topic.
     sends: bool,
 }
 
@@ -356,7 +358,7 @@ impl State {
             }
             // An answer that was lost can come true a while later. By then the words may be others.
             let sends = !lost || self.topic_begins_with(from).as_ref() == Some(&words);
-            return self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: None, sends });
+            return self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: None, topic: true, sends });
         }
         if ours && brain["agentId"].as_str() != Some(agent.as_str()) {
             let name = self.crew_name(&member);
@@ -365,7 +367,7 @@ impl State {
             self.toasts.action(toast, "Undo");
             self.crew_ui.other_ai.back.push(Back { toast, member: member.clone(), agent: agent.clone(), brain });
         }
-        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| ours), sends: false });
+        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| ours), topic: false, sends: false });
     }
 
     /// A toast's button was pressed; it does something here when the toast is one of these.
@@ -444,7 +446,7 @@ impl State {
             }
         }
         for (member, agent, from, to) in left {
-            self.take_over(Over { member, from, to, agent, again: None, sends: false });
+            self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false });
         }
         // A link that dropped ended the read.
         let unread = self.crew_ui.other_ai.over.iter().map(|over| over.to.clone());
@@ -515,7 +517,7 @@ impl State {
     }
 
     fn put_in_place(&mut self, over: Over) {
-        let Over { member, from, to, again, sends, .. } = over;
+        let Over { member, from, to, again, topic, sends, .. } = over;
         let (from, to) = (from.as_str(), to.as_str());
         log::info!("[crew] the chat {to} takes the place of {from}");
         if let MemberChat::Open { chat_id, .. } = &mut self.crew.member_chat
@@ -531,7 +533,8 @@ impl State {
         }
         self.move_session_temps(from, to);
         self.session.composer.replaced.insert(from.to_owned(), to.to_owned());
-        self.move_draft(from, to);
+        let topic = topic || self.crew.seat(from).is_some_and(|seat| seat.new_topic) || self.began_topic(to);
+        self.move_draft(from, to, topic);
         self.session.chat.acp.move_prompt_queue(from, to);
         self.acp_step(Event::LetQueueGo(from.to_owned()));
         if sends {
@@ -559,13 +562,13 @@ impl State {
         open && self.send_turn_again(turn, to)
     }
 
-    /// What is typed and attached in `from`, now in `to`, under what is there. That a new topic begins
-    /// with it does not go along: nothing was said in `to` yet.
-    fn move_draft(&mut self, from: &str, to: &str) {
+    /// What is typed and attached in `from`, now in `to`, under what is there. That a new topic is to
+    /// begin with it goes along too, unless one began with the change (`topic`).
+    fn move_draft(&mut self, from: &str, to: &str, topic: bool) {
         let Some(old) = self.session.composer.drafts.get_mut(&Host::Chat(from.to_owned())) else { return };
-        old.new_topic = false;
+        let begins_next = std::mem::take(&mut old.new_topic) && !topic;
         let (edit, attachments, reply) = (std::mem::take(&mut old.edit), std::mem::take(&mut old.attachments), old.reply.take());
-        if edit.text.is_empty() && attachments.is_empty() && reply.is_none() {
+        if edit.text.is_empty() && attachments.is_empty() && reply.is_none() && !begins_next {
             return;
         }
         let host = Host::Chat(to.to_owned());
@@ -577,6 +580,7 @@ impl State {
         }
         draft.attachments.extend(attachments);
         draft.reply = draft.reply.take().or(reply);
+        draft.new_topic |= begins_next;
         self.composer_changed(&host);
     }
 }

@@ -127,15 +127,20 @@ fn chat_comes(rt: &mut Runtime<State>) {
     });
 }
 
-/// The crew says that Raka's chat is another one now, and what for.
+/// The crew says that Raka's chat is another one now, because a new topic began.
 fn watch(rt: &mut Runtime<State>) {
+    watch_after(rt, true);
+}
+
+/// The same, after a new topic or after a change of AI.
+fn watch_after(rt: &mut Runtime<State>, new_topic: bool) {
     let mut crew = json!({"members": rt.state.crew.members, "takesNewTopic": true});
     let raka = crew["members"].as_array_mut().expect("members").iter_mut().find(|m| m["id"] == "raka").expect("Raka");
     let place = json!({"kind": "personal"});
     raka["chatId"] = json!(TO);
     raka["chats"] = json!([
         {"chatId": TO, "place": place, "ended": false},
-        {"chatId": FROM, "place": place, "ended": true, "newTopic": true},
+        {"chatId": FROM, "place": place, "ended": true, "newTopic": new_topic},
     ]);
     update(rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta: crew }));
     settle(rt);
@@ -332,6 +337,36 @@ fn a_lost_answer_is_read_from_the_crew_and_sends_only_what_was_sent() {
         assert!(!rt.state.topic_next(&host), "it began already");
         watch(&mut rt);
         assert_eq!(sent(&rt).len(), usize::from(goes_out));
+    }
+}
+
+/// Raka goes on with another AI while a new topic is half written: by a press here, or elsewhere.
+#[test]
+fn the_strip_and_its_words_outlive_a_change_of_the_ai() {
+    for (of, here) in [(scenes::chat_scene as Scene, false), (scenes::chat_scene, true), (scenes::code_chat_scene, false)] {
+        let mut rt = drawn(of, DESKTOP);
+        chat_comes(&mut rt);
+        if here {
+            update(&mut rt, |s| {
+                s.crew.takes.another_ai = true;
+                s.go_on_with(FROM, "acp-registry:codex-acp", false);
+            });
+            answer(&mut rt, went(TO, true));
+        }
+        watch_after(&mut rt, false);
+        let host = Host::Chat(TO.into());
+        assert_eq!(typed(&rt.state, &host), NEXT, "here: {here}");
+        assert!(rt.state.topic_next(&host) && present(&rt, STRIP), "here: {here}");
+        assert!(sent(&rt).is_empty() && !rt.state.topic_next(&raka()));
+
+        update(&mut rt, |s| s.composer_send(&host));
+        settle(&mut rt);
+        let go_on = calls(&rt.state, OPEN).pop().expect("a request").1["goOn"].clone();
+        assert_eq!((&go_on["insteadOf"], &go_on["newTopic"]), (&json!(TO), &json!(true)));
+        assert!(sent(&rt).is_empty(), "the words do not go into the old topic");
+        // Nothing was said there yet, so the computer takes that chat for the topic.
+        answer(&mut rt, went(TO, true));
+        assert_eq!(sent(&rt), [(TO.to_owned(), NEXT.to_owned())]);
     }
 }
 
