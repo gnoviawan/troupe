@@ -482,6 +482,10 @@ impl State {
     pub(crate) fn crew_routines_watched(&mut self, value: &Value) {
         match self.crew_ui.routines.list.replace(value) {
             Ok(proposals) => {
+                let left_out = self.crew_ui.routines.list.left_out;
+                if left_out > 0 {
+                    log::warn!("[crew.routines] {left_out} routines cannot be read and are left out");
+                }
                 self.drop_landed_routines();
                 self.keep_deleted_routines();
                 self.routines_changed(proposals);

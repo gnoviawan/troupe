@@ -521,20 +521,22 @@ pub struct Routines {
     pub status: Status,
     all: Vec<CrewRoutine>,
     for_groups: bool,
+    /// How many of the newest list this client could not read.
+    pub left_out: usize,
 }
 
 impl Routines {
     /// Replace the list with the host's. Answers whose it is and the routine for each proposal that
-    /// was not waiting before; nothing in the first list is news.
+    /// was not waiting before; nothing in the first list is news. A routine this client cannot read
+    /// is left out rather than hiding the rest.
     pub fn replace(&mut self, value: &Value) -> Result<Vec<(Whose, String)>, serde_json::Error> {
-        let mut next: Vec<CrewRoutine> =
-            serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
+        let of_members: Vec<Value> = serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
         // An older host has none for groups and does not say so.
-        let of_groups = value.get("groupRoutines").cloned();
+        let of_groups = value.get("groupRoutines").and_then(Value::as_array);
         let for_groups = of_groups.is_some();
-        if let Some(of_groups) = of_groups {
-            next.extend(serde_json::from_value::<Vec<CrewRoutine>>(of_groups)?);
-        }
+        let sent = of_members.iter().chain(of_groups.into_iter().flatten());
+        let next: Vec<CrewRoutine> = sent.clone().filter_map(|routine| CrewRoutine::deserialize(routine).ok()).collect();
+        self.left_out = sent.count() - next.len();
         let mut proposals = Vec::new();
         if self.status == Status::Ready {
             for routine in next.iter().filter(|r| r.proposed) {

@@ -117,6 +117,22 @@ fn a_failed_run_of_a_group_speaks_of_the_teammate() {
 }
 
 #[test]
+fn a_routine_that_cannot_be_read_costs_only_itself() {
+    let mut whose = routine("whose", "mia");
+    whose.as_object_mut().expect("a routine").remove("memberId");
+    let mut odd = of_group("odd", "shop");
+    odd["revision"] = json!("four");
+    let mut routines = list(&[whose, routine("a", "mia")]);
+    let news = routines.replace(&json!({
+        "routines": [json!("no routine"), routine("a", "mia")], "groupRoutines": [odd, of_group("plan", "shop")],
+    }));
+    assert!(news.expect("a frame").is_empty());
+    let ids: Vec<_> = routines.all().iter().map(|routine| routine.id.as_str()).collect();
+    assert_eq!((ids.as_slice(), routines.left_out), (["a", "plan"].as_slice(), 2));
+    assert!(routines.for_groups() && routines.status == Status::Ready);
+}
+
+#[test]
 fn an_unreadable_frame_keeps_the_list() {
     let mut routines = list(&[routine("a", "mia")]);
     assert!(routines.replace(&json!({"members": []})).is_err());
