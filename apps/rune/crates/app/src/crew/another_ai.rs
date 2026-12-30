@@ -93,6 +93,8 @@ struct Refused {
     why: String,
     /// The message that began the last turn, and whether that turn still ran.
     at: (Option<String>, bool),
+    /// They worked then, which can also be a job or a helper. When that is over nothing is refused.
+    at_work: bool,
 }
 
 /// The way back to what somebody thought with.
@@ -168,7 +170,8 @@ impl State {
 
     fn went_nowhere(&self, chat: &str, is_topic: bool) -> Option<&str> {
         let refused = self.crew_ui.other_ai.refused.as_ref().filter(|refused| refused.chat == chat && refused.is_topic == is_topic)?;
-        (refused.at == self.talk_stands_at(chat)).then_some(refused.why.as_str())
+        let still = refused.at == self.talk_stands_at(chat) && (!refused.at_work || self.works_in(chat));
+        still.then_some(refused.why.as_str())
     }
 
     /// See [`Refused::at`].
@@ -343,8 +346,8 @@ impl State {
     }
 
     pub(super) fn stays_here(&mut self, chat: &str, why: String, is_topic: bool) {
-        let at = self.talk_stands_at(chat);
-        self.crew_ui.other_ai.refused = Some(Refused { chat: chat.to_owned(), is_topic, why, at });
+        let (at, at_work) = (self.talk_stands_at(chat), self.works_in(chat));
+        self.crew_ui.other_ai.refused = Some(Refused { chat: chat.to_owned(), is_topic, why, at, at_work });
     }
 
     /// The computer has the teammate in another chat now, after a press here. `changed`: the press

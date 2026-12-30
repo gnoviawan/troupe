@@ -369,6 +369,25 @@ fn while_the_teammate_works_nothing_goes_out_and_the_strip_says_what_helps() {
     }
 }
 
+#[test]
+fn a_job_that_was_stopped_from_its_card_refuses_nothing_any_more() {
+    let job = |rev: i64, state: &str, why: Value| {
+        json!({
+            "id": "w1", "rev": rev, "memberId": "raka", "chatId": FROM, "turnId": "u2", "goal": "Five photos", "parts": [{"text": "The first", "done": false}],
+            "state": state, "why": why, "rounds": 1, "roundsMax": 10, "roundTurns": [], "workedMs": 0, "answers": ["stop"], "createdAt": 1,
+        })
+    };
+    let is_red = |rt: &Runtime<State>| rt.elements().iter().any(|e| e.key.as_deref() == Some("crew-topic-says") && !e.exiting && e.role == "alert");
+    let mut rt = drawn(scenes::chat_scene, DESKTOP);
+    update(&mut rt, |s| s.crew_works_watched(&json!({"works": [job(1, "working", Value::Null)]}), false));
+    send(&mut rt);
+    assert!(is_red(&rt) && says(&rt, BUSY));
+    update(&mut rt, |s| s.crew_works_watched(&json!({"works": [job(2, "ended", json!("stopped"))]}), false));
+    assert!(!is_red(&rt) && says(&rt, BEGINS));
+    send(&mut rt);
+    assert_eq!(calls(&rt.state, OPEN).len(), 1);
+}
+
 /// Both lines keep to one row, so the box stays as high when Raka's turn begins or ends.
 #[test]
 fn on_a_phone_the_box_is_as_high_while_the_teammate_works() {
@@ -633,6 +652,28 @@ fn the_row_of_a_topic_that_waits_stands_still_until_its_turn_begins() {
             }
             send(&mut rt, 33, "running", Some(2));
             assert!(!says(&rt, WAITS), "{size:?}: it began");
+        }
+    }
+}
+
+/// While the computer looks whether the turn can begin it says for a moment only that Raka is next.
+#[test]
+fn a_look_of_the_computer_moves_nothing_in_the_row_that_waits() {
+    for of in [scenes::group_waits_scene as Scene, scenes::code_group_waits_scene] {
+        for size in [PHONE, SMALL] {
+            let mut rt = drawn(of, size);
+            let places = |rt: &Runtime<State>| ["crew-group-turn-t-photo", "crew-topic-m2", "crew-group-turn-t-rain", "crew-group-skip-t-rain"].map(|key| rect(rt, key));
+            let before = places(&rt);
+            for (rev, waits, words) in [(30, false, "Raka is next."), (31, true, "Waiting, Raka is still on something here.")] {
+                let place = waits.then(|| json!({"place": {"kind": "group", "id": GROUP}}));
+                let turn = json!({
+                    "kind": "turn", "id": "t-rain", "seq": 4, "rev": rev, "groupId": GROUP, "requestId": "m2", "memberId": "raka", "memberName": "Raka",
+                    "cause": "message", "state": "queued", "waiting": waits.then_some("busy"), "waitsFor": place, "createdAt": 1,
+                });
+                update(&mut rt, |s| s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [turn]}), true));
+                assert!(says(&rt, words), "{size:?}: {words}");
+                assert_eq!(places(&rt), before, "{size:?}: {words}");
+            }
         }
     }
 }
