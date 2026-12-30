@@ -311,12 +311,11 @@ pub fn panel_unclear_scene(s: &mut State) {
     out["page"].as_object_mut().expect("a page").remove("price");
     out["page"]["problem"] = json!("page_price_unclear");
     out["page"]["prices"] = json!([price(1_150_000, "Rp 1.150.000", Some("Economy, 1 seat with a bag of 20 kg")), price(850_000, "Rp 850.000", Some("Jakarta to Bali on 22 January, all flights of the day (from)"))]);
-    let mut stopped = run("ticket-failed", ("ticket", "Ticket to Bali"), "mia", "failed", today(MINUTE), Value::Null);
-    stopped["trigger"] = json!("event");
-    stopped["stopReason"] = json!("page_price_unclear");
-    stopped.as_object_mut().expect("a run").remove("chatId");
-    out["lastRun"] = json!({"runId": "ticket-failed", "status": "failed", "finishedAt": today(MINUTE)});
-    panel(s, out, vec![stopped]);
+    // Mia asked in the chat, so the run is done.
+    let mut asked = run("ticket-asked", ("ticket", "Ticket to Bali"), "mia", "succeeded", today(MINUTE), json!("The price may be Rp 850.000 now"));
+    asked["trigger"] = json!("event");
+    out["lastRun"] = json!({"runId": "ticket-asked", "status": "succeeded", "finishedAt": today(MINUTE)});
+    panel(s, out, vec![asked]);
 }
 
 /// The form after its **Pick again**: the same words stand beside both, so there is one to watch.

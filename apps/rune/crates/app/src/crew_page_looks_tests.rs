@@ -1,13 +1,14 @@
 //! What comes of a look at a page when it takes long: the form was closed or its link went, the person
 //! moved on, another device saved meanwhile, or the page has another currency.
 
+use model::crew::CrewPage;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 
 use crate::State;
 use crate::crew::routines::{RunsOf, Then, page_scenes};
 use crate::crew_page_routines_tests::{
-    DESKTOP, HOUR, ONE, PHONE, SMALL_PHONE, TICKET, draft, draw, filled, found, looked, looks, now, over, pages, refuse, saves, says,
+    DESKTOP, HOUR, ONE, PHONE, SMALL_PHONE, TICKET, draft, draw, filled, found, looked, looks, now, on_sale, over, pages, refuse, saves, says,
     show, stopped, toasted, type_address, watching, words,
 };
 use crate::crew_routines_tests::{answer, calls, dialog, proposal};
@@ -268,4 +269,49 @@ fn a_failure_long_ago_does_not_hide_the_price_in_code() {
     let mut rt = runtime_with(s, DESKTOP);
     draw(&mut rt);
     assert!(says(&rt, "Rp 1.150.000 now"), "{:?}", words(&rt));
+}
+
+/// The teammate asks in the chat which price it is, so its run is done and nothing says that it failed.
+#[test]
+fn a_question_about_the_price_is_told_as_no_failure() {
+    // Where it stands, whose crew that is, and what is said there.
+    let places: [(&str, &str, fn(&mut State), &[&str]); 6] = [
+        ("tab", "mia", page_scenes::rows_scene, &["There are two prices now. Pick the one to watch.", "Pick again"]),
+        ("week", "leo", page_scenes::schedule_scene, &["Check the price", "Pick again"]),
+        ("all", "leo", page_scenes::schedule_all_scene, &["There are two prices now. Pick the one to watch.", "Pick again"]),
+        ("code", "leo", page_scenes::code_scene, &["Check the price"]),
+        ("today", "leo", |s| in_the_crew(s, CrewPage::Today), &["Morning sweep"]),
+        ("activity", "leo", |s| in_the_crew(s, CrewPage::Activity), &["The price may be Rp 850.000 now"]),
+    ];
+    for (name, member, place, says_there) in places {
+        for size in [(1440.0, 1600.0), (390.0, 1600.0)] {
+            let mut s = State::default();
+            place(&mut s);
+            s.session.status = client::link::Status::Live;
+            let mut asks = on_sale(Some("Before"), Some("Today only"));
+            asks["memberId"] = json!(member);
+            asks["lastRun"] = json!({"runId": "asked", "status": "succeeded", "finishedAt": now()});
+            show(&mut s, &[asks]);
+            let run = json!({"runId": "asked", "routineId": "a", "memberId": member, "routineName": "Morning sweep", "trigger": "event",
+                "scheduledFor": now(), "startedAt": now(), "finishedAt": now(), "status": "succeeded",
+                "summary": "The price may be Rp 850.000 now", "chatId": "c"});
+            for of in [RunsOf::Week, RunsOf::Today, RunsOf::Member(member.into()), RunsOf::Routine("a".into())] {
+                s.crew_ui.routines.fill(of, &json!({ "runs": [run] }));
+            }
+            let mut rt = runtime_with(s, size);
+            draw(&mut rt);
+            for said in says_there {
+                assert!(says(&rt, said), "{name} at {size:?}: {:?}", words(&rt));
+            }
+            // Activity has a filter of that name.
+            let failed = words(&rt).into_iter().filter(|said| name != "activity" || said != "Failed");
+            let failed: Vec<String> = failed.filter(|said| said.to_lowercase().contains("failed") || said.contains("didn't finish")).collect();
+            assert!(failed.is_empty(), "{name} at {size:?}: {failed:?}");
+        }
+    }
+}
+
+fn in_the_crew(s: &mut State, page: CrewPage) {
+    page_scenes::schedule_scene(s);
+    s.crew.enter(page);
 }

@@ -445,7 +445,7 @@ fn a_price_that_went_from_its_place_is_picked_again() {
 }
 
 /// One whose price got a second amount beside it, both with the same words or each with its own.
-fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
+pub(crate) fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
     let mut out = stopped("page_price_unclear");
     out["page"]["prices"] = found(&[(1_150_000, "Rp 1.150.000", old), (850_000, "Rp 850.000", new)])["prices"].clone();
     out
@@ -470,8 +470,8 @@ fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
     draw(&mut rt);
     let panel = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-routine-panel"));
     let panel: Vec<String> = panel.filter_map(|e| e.text).map(|words| words.replace('\u{a0}', " ")).collect();
-    assert!(panel.iter().any(|words| words == "Failed") && panel.iter().any(|words| words == named), "{panel:?}");
-    assert!(!panel.iter().any(|words| words.contains("not clear")), "the run does not say it again");
+    assert!(panel.iter().any(|words| words == "Done") && panel.iter().any(|words| words == named), "{panel:?}");
+    assert!(!panel.iter().any(|words| words.contains("Failed") || words.contains("not clear")), "{panel:?}");
 }
 
 #[test]
