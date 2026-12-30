@@ -107,6 +107,7 @@ pub(super) use around::Around;
 pub(super) use known::Known;
 pub(super) use look::Looks;
 pub(super) use parts::{has_more_than_words, has_plain_labels, ids_in, shows_who, Ids};
+pub(super) use saved_talks::is_of_person;
 pub use saved_talks::read_saved_talks;
 
 /// Whether a call of `tool_name` sends or posts something, or lets somebody in.

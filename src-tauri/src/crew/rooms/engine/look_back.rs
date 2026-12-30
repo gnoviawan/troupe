@@ -27,6 +27,8 @@ use crate::crew::{CrewMember, CrewState};
 
 /// The most one list is made from. More would not fit in it.
 const MAX_PIECES: usize = 32;
+/// Earlier chats with the user that one look reads: each can be long.
+const MAX_EARLIER: usize = 20;
 /// Words one look goes by.
 const MAX_WORDS: usize = 12;
 
@@ -247,11 +249,32 @@ impl<'a> Found<'a> {
     }
 }
 
+/// One of the member's chats outside a group.
+#[derive(Clone)]
+struct ItsChat {
+    id: String,
+    place: Place,
+    /// Which of its earlier chats with the user it is, 1 for the first. `None`
+    /// for one that goes on.
+    earlier: Option<u64>,
+}
+
+impl ItsChat {
+    fn piece_id(&self, seq: u64) -> Option<PieceId> {
+        match self.earlier {
+            Some(chat) => Some(PieceId::Earlier(chat, seq)),
+            None => PieceId::talk(&self.place, seq),
+        }
+    }
+}
+
 /// The saved talks of the member's chats outside a group.
 #[derive(Default)]
 struct Saved {
-    talks: Vec<(String, Place, Talk)>,
+    talks: Vec<(ItsChat, Talk)>,
     is_partial: bool,
+    /// Chats from before this time were not read (epoch ms).
+    since: Option<i64>,
 }
 
 impl RoomsEngine {
@@ -276,11 +299,12 @@ impl RoomsEngine {
             .transpose()?;
         let is_here = ask.place.as_deref().map(str::trim) == Some("here");
         let asks_for_talks = match id {
-            Some(id) => matches!(id, PieceId::Talk(..)),
+            Some(id) => !matches!(id, PieceId::Entry(_)),
             None => !is_here || looker.place.group().is_none(),
         };
         let saved = if asks_for_talks {
-            self.saved_talks(&looker).await
+            let (chats, since) = self.chats_to_read(&looker, id, ask.before);
+            self.saved_talks(chats, since).await
         } else {
             Saved::default()
         };
@@ -313,19 +337,67 @@ impl RoomsEngine {
         })
     }
 
-    async fn saved_talks(&self, looker: &Looker) -> Saved {
-        let mut saved = Saved::default();
+    /// The chats outside a group that the piece `id` or a list may come from,
+    /// and since when a list has all there is, when older ones are left for the
+    /// next look. With the user it had one for each topic, and one for each AI.
+    fn chats_to_read(
+        &self,
+        looker: &Looker,
+        id: Option<PieceId>,
+        before: Option<i64>,
+    ) -> (Vec<ItsChat>, Option<i64>) {
+        let open = looker.crew.chats_of(&looker.member).into_iter();
+        let open = open.filter(|chat| !chat.ended && chat.place.group().is_none());
+        let mut chats: Vec<ItsChat> = open
+            .map(|chat| ItsChat {
+                id: chat.chat_id,
+                place: chat.place,
+                earlier: None,
+            })
+            .collect();
+        let now = looker.member.chat_id.as_deref();
+        let rows = now.map(|chat| self.crew.rows_before(chat));
+        let rows = rows.unwrap_or_default();
+        let ended = |at: usize| {
+            let ended = rows.get(at).and_then(|row| row.ended_at);
+            ended.map(|ended| i64::try_from(ended).unwrap_or(i64::MAX))
+        };
+        let number = |at: usize| u64::try_from(rows.len() - at).unwrap_or(u64::MAX);
+        let earlier = |at: usize| ItsChat {
+            id: rows[at].chat_id.clone(),
+            place: Place::Personal,
+            earlier: Some(number(at)),
+        };
+        match id {
+            Some(PieceId::Earlier(wanted, _)) => {
+                let it = (0..rows.len()).find(|at| number(*at) == wanted);
+                (it.map(earlier).into_iter().collect(), None)
+            }
+            Some(_) => (chats, None),
+            None => {
+                // A chat began when the one before it ended.
+                let is_newer = |at: &usize| ended(at + 1) >= Some(before.unwrap_or(i64::MAX));
+                let from = (0..rows.len()).take_while(is_newer).count();
+                let to = rows.len().min(from + MAX_EARLIER);
+                chats.extend((from..to).map(earlier));
+                (chats, ended(to).map(|ended| ended.saturating_add(1)))
+            }
+        }
+    }
+
+    async fn saved_talks(&self, chats: Vec<ItsChat>, since: Option<i64>) -> Saved {
+        let mut saved = Saved {
+            since,
+            ..Saved::default()
+        };
         let Some(persistence) = self.acp.persistence() else {
             return saved;
         };
-        let chats = looker.crew.chats_of(&looker.member).into_iter();
-        for chat in chats.filter(|chat| !chat.ended && chat.place.group().is_none()) {
-            match talks(&persistence, &chat.chat_id).await {
-                Ok(talks) => saved.talks.extend(
-                    talks
-                        .into_iter()
-                        .map(|talk| (chat.chat_id.clone(), chat.place.clone(), talk)),
-                ),
+        for chat in chats {
+            match talks(&persistence, &chat.id).await {
+                Ok(talks) => saved
+                    .talks
+                    .extend(talks.into_iter().map(|talk| (chat.clone(), talk))),
                 Err(ReadChatError::NotFound) => {}
                 Err(ReadChatError::Failed(error)) => {
                     log::warn!("[crew-rooms] a chat could not be looked through: {error}");
@@ -336,13 +408,8 @@ impl RoomsEngine {
         saved
     }
 
-    fn piece_of(
-        &self,
-        looker: &Looker,
-        chat: &str,
-        place: Place,
-        talk: Talk,
-    ) -> Result<Piece, NotTold> {
+    fn piece_of(&self, looker: &Looker, its: &ItsChat, talk: Talk) -> Result<Piece, NotTold> {
+        let chat = its.id.as_str();
         let at = said_at(&talk);
         let turn = talk.turn.as_deref();
         let is_running = turn.is_some() && self.sink.running_turn(chat).as_deref() == turn;
@@ -368,9 +435,9 @@ impl RoomsEngine {
             WorkFor::NoGroup | WorkFor::Phone(None) => AskedBy::User(talk.asked),
         };
         Ok(Piece {
-            id: PieceId::talk(&place, talk.seq).ok_or(NotTold::NotHere)?,
+            id: its.piece_id(talk.seq).ok_or(NotTold::NotHere)?,
             at,
-            place,
+            place: its.place.clone(),
             by: By::Itself,
             state: if is_running {
                 TurnState::Running
@@ -406,15 +473,18 @@ impl RoomsEngine {
             .store
             .look_back(look, before, may_tell, |piece| entries.add(piece))?;
         let mut said = Found::new(&wanted, &words);
+        if wanted.has(&Place::Personal) {
+            reached = reached.max(saved.since);
+        }
         let mut talks = saved.talks;
-        talks.sort_by_key(|(_, _, talk)| std::cmp::Reverse(talk.at));
-        for (chat, place, talk) in talks {
+        talks.sort_by_key(|(_, talk)| std::cmp::Reverse(talk.at));
+        for (chat, talk) in talks {
             let at = said_at(&talk);
             if at >= before {
                 continue;
             }
-            let is_wanted = wanted.has(&place);
-            match self.piece_of(looker, &chat, place, talk) {
+            let is_wanted = wanted.has(&chat.place);
+            match self.piece_of(looker, &chat, talk) {
                 Ok(piece) => {
                     if said.add(piece).is_break() {
                         reached = reached.max(Some(at));
@@ -461,10 +531,12 @@ impl RoomsEngine {
                 let may_tell = |group: Option<&str>| looker.may_tell(group);
                 self.store.piece(looker.look(), seq, may_tell)?
             }
-            PieceId::Talk(..) => saved.talks.into_iter().find_map(|(chat, place, talk)| {
-                let is_it = PieceId::talk(&place, talk.seq) == Some(id);
-                is_it.then(|| self.piece_of(looker, &chat, place, talk).ok())?
-            }),
+            PieceId::Talk(..) | PieceId::Earlier(..) => {
+                saved.talks.into_iter().find_map(|(chat, talk)| {
+                    let is_it = chat.piece_id(talk.seq) == Some(id);
+                    is_it.then(|| self.piece_of(looker, &chat, talk).ok())?
+                })
+            }
         };
         let piece = piece.ok_or(LookBackError::NoPiece)?;
         if piece.words().any(contains_secret) {

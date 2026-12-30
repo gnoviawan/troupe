@@ -28,9 +28,9 @@ pub fn topic_block(last: &[(By, &str)]) -> String {
     };
     format!(
         "<{BLOCK}>\nThe user began a new topic, and this chat is for it. What was said before it \
-         is over: do not bring it up and do not go on with it, unless the user asks for it. Your \
-         role, notes, skills and files are as they were. Commands you had left running were \
-         stopped.\n{quotes}The user does not see this block.\n</{BLOCK}>"
+         is over: do not bring it up and do not go on with it, unless the user asks for it. Then \
+         look up what was said with crew_look_back. Your role, notes, skills and files are as \
+         they were. Commands you had left running were stopped.\n{quotes}The user does not see this block.\n</{BLOCK}>"
     )
 }
 

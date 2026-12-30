@@ -17,7 +17,8 @@ pub use troupe_protocol::ws::CrewPlace as Place;
 
 use super::model::{CrewError, CrewMember, CrewState, MemberId, RetainedChat, MAX_RETAINED_CHATS};
 use super::private::{PrivateWork, Retired};
-use super::store::{now_ms, CrewStore, CrewView};
+use super::store::{now_ms, CrewStore};
+use super::view::CrewView;
 
 /// One chat of a member that is not the personal one it has now. A member has at most one
 /// open chat per place.

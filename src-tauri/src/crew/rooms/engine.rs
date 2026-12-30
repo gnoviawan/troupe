@@ -49,6 +49,7 @@ mod late;
 pub(crate) use late::shown_in;
 mod look_back;
 pub use look_back::{LookBack, LookBackError};
+mod long_talk;
 mod moves;
 mod opening;
 mod outside;
@@ -238,6 +239,7 @@ impl RoomsEngine {
     pub(crate) fn start_queue(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
         if self.crew.writable().is_ok() && self.runtime.set(runtime.clone()).is_ok() {
             self.open();
+            self.read_sizes_soon();
             runtime.spawn(rounds::keep_starting(
                 Arc::downgrade(self),
                 Arc::clone(&self.due),

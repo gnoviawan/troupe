@@ -29,8 +29,9 @@ use super::place::{Place, PlaceChat};
 use super::rooms::store::By;
 use super::rooms::text::topic_block;
 use super::secrets::contains_secret;
-use super::store::{now_ms, CrewStore, CrewView};
+use super::store::{now_ms, CrewStore};
 use super::turns::escape_troupe_tags;
+use super::view::CrewView;
 use crate::acp::chat_turn::live_owner;
 use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::claude_limit::ClaudeLimitHandle;
@@ -375,7 +376,8 @@ impl CrewStore {
             .is_some_and(|old| old.new_topic)
     }
 
-    fn rows_before(&self, chat: &str) -> Vec<PlaceChat> {
+    /// The rows of [`Self::chats_before`].
+    pub(super) fn rows_before(&self, chat: &str) -> Vec<PlaceChat> {
         let state = self.state.lock();
         let is_its = |member: &&CrewMember| member.chat_id.as_deref() == Some(chat);
         let Some(member) = state.members.iter().find(is_its) else {
