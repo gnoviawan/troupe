@@ -363,9 +363,16 @@ async fn the_words_of_the_press_are_not_the_persons() {
     let ana = ana();
     let milk = ana.is_given("I drink no milk");
     let _turn = ana.begins("own", "2").await;
-    let said = Some(troupe_crew_words::sent_by_app::TIDY_UP);
-    let _answer = ana.store.answers("own", Some("2"), None, said);
+    // As a message comes in: `prompt_turn` hands over what of it was typed.
+    let says = |text: &str| {
+        let message = [ContentBlock::Text(TextContent::new(text))];
+        let said = crate::crew::skills::typed(&message);
+        ana.store.answers("own", Some("2"), None, Some(&said))
+    };
+    let _pressed = says(troupe_crew_words::sent_by_app::TIDY_UP);
     assert_eq!(code(ana.drops("own", &milk)), "users_note");
+    let _typed = says("Forget the milk");
+    assert_eq!(ana.drops("own", &milk), Ok(NoteDone::Dropped));
 }
 
 /// The account reached its limit, and the chat went on with another one.
