@@ -121,18 +121,34 @@ pub(crate) async fn open_place_chat(
     open_chat(acp, store, member_id, place, resolve, None).await
 }
 
-/// [`open_place_chat`] when the chat the member has there, `lost`, opens no
-/// more. That one takes no new turn once the new one is there, and stays to be
-/// read; when none opens, it stays as it is.
+/// Why the chat that a member has for a place takes no more turns.
+#[derive(Clone, Copy)]
+pub(super) enum Over<'a> {
+    /// It opens no more.
+    Lost(&'a SessionId),
+    /// The user began a new topic after it.
+    NewTopic(&'a SessionId),
+}
+
+impl<'a> Over<'a> {
+    fn chat(self) -> &'a str {
+        let (Self::Lost(chat) | Self::NewTopic(chat)) = self;
+        &chat.0
+    }
+}
+
+/// [`open_place_chat`] when the chat the member has there is `over`. That one
+/// takes no new turn once the new one is there, and stays to be read; when none
+/// opens, it stays as it is.
 pub(super) async fn replace_place_chat(
     acp: &AcpManager,
     store: &CrewStore,
     member_id: &str,
     place: &Place,
     resolve: AgentResolver<'_>,
-    lost: &SessionId,
+    over: Over<'_>,
 ) -> Result<String, OpenMemberChatError> {
-    open_chat(acp, store, member_id, place, resolve, Some(lost)).await
+    open_chat(acp, store, member_id, place, resolve, Some(over)).await
 }
 
 async fn open_chat(
@@ -141,7 +157,7 @@ async fn open_chat(
     member_id: &str,
     place: &Place,
     resolve: AgentResolver<'_>,
-    lost: Option<&SessionId>,
+    over: Option<Over<'_>>,
 ) -> Result<String, OpenMemberChatError> {
     let unknown = || CrewError::UnknownMember(member_id.to_string());
     let id = MemberId::parse(member_id).map_err(|_| unknown())?;
@@ -163,15 +179,17 @@ async fn open_chat(
                 .and_then(|config| config.config_id.as_deref());
             runs_on(acp, chat, wanted).await
         };
-        let is_lost = lost.is_some_and(|lost| lost.0 == chat);
-        if is_used && !is_lost && (place.is_personal() || runs_on_its_agent.await) {
+        let over = over.filter(|over| over.chat() == chat);
+        if is_used && over.is_none() && (place.is_personal() || runs_on_its_agent.await) {
             save_member_apps(acp, &member, chat).await;
             return Ok(chat.to_string());
         }
-        if is_used {
-            replaced = Replaced::Keep;
-        }
-        log::info!("[crew] a chat of {id} is gone, lost or on another agent; opening a new one");
+        replaced = match over {
+            _ if !is_used => Replaced::Delete,
+            Some(Over::NewTopic(_)) => Replaced::NewTopic,
+            Some(Over::Lost(_)) | None => Replaced::Keep,
+        };
+        log::info!("[crew] a chat of {id} is over, gone or on another agent; opening a new one");
     }
     // A chat for another place runs on the account of the personal one.
     let personal = member.chat_id.as_deref();

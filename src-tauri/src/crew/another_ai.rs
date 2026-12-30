@@ -215,8 +215,7 @@ async fn hold_on(acp: &AcpManager, chat: &str, picked: &GoOn<'_>) -> Hold {
     let Ok(now) = acp.agent_activity(&agent).await else {
         return Hold::Nothing;
     };
-    let waits = now.pending_permissions + now.pending_questions + now.pending_elicitations;
-    if waits > 0 || (picked.new_topic && is_at_work(&now)) {
+    if waits_for_answer(&now) || (picked.new_topic && is_at_work(&now)) {
         return Hold::AtWork;
     }
     match now.active_turns + now.unprompted_sessions {
@@ -224,6 +223,22 @@ async fn hold_on(acp: &AcpManager, chat: &str, picked: &GoOn<'_>) -> Hold {
         _ if is_at_limit(acp, &agent) => Hold::ByLimit(agent),
         _ => Hold::AtWork,
     }
+}
+
+/// Whether something still works in `chat` or waits there for an answer.
+pub(in crate::crew) async fn is_busy(acp: &AcpManager, chat: &str) -> bool {
+    if acp.is_host_moving(chat) {
+        return true;
+    }
+    let Some(agent) = live_owner(acp, &SessionId(chat.to_string())).await else {
+        return false;
+    };
+    let now = acp.agent_activity(&agent).await;
+    now.is_ok_and(|now| waits_for_answer(&now) || is_at_work(&now))
+}
+
+fn waits_for_answer(now: &AgentActivity) -> bool {
+    now.pending_permissions + now.pending_questions + now.pending_elicitations > 0
 }
 
 /// Whether a new topic would lose something of what the agent does. A turn that

@@ -7,7 +7,7 @@
 //! |---|------|------|------------------------|
 //! | 1 | Take: the chat for this place is free, and so is a place of the member and of the host ([`super::places`]) | `running`, `start_rev`: up to there it hears what was posted | Queues the turn again: no agent got anything of it |
 //! | 2 | Hold a place for the agent of that chat ([`crate::crew::open_agents`]) | `started_at` | Fails the turn (`host_stopped`). It is never sent twice; the user tries again |
-//! | 3 | Open the chat for the place, a new one when there is none or its session is gone | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
+//! | 3 | Open the chat for the place, a new one when there is none, its session is gone or a new topic began ([`super::topic`]) | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
 //! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | - | As 2 |
 //! | 5 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 2, and Try again says in the same chat that it is a second try |
 //! | 6 | The member works. It hands off, asks, and waits for answers | Hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
@@ -156,6 +156,7 @@ impl RoomsEngine {
             );
             Outcome::Wait(Waiting::Busy.into())
         })?;
+        let before_topic = self.chat_before_topic(turn, &member, &place).await?;
         let refused = |error| self.not_started(turn, &place, error);
         let _agent = post::hold_place(&self.acp, &self.crew, &member, &place)
             .await
@@ -169,6 +170,7 @@ impl RoomsEngine {
             &place,
             self.resolve.as_ref(),
             turn.origin(),
+            before_topic.as_ref(),
         )
         .await
         .map_err(refused)?;

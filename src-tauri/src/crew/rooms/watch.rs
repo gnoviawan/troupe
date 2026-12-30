@@ -134,8 +134,8 @@ fn routine_ended(store: &RoomStore, group: &CrewGroup) -> Option<Value> {
 }
 
 /// The newest entries of a `group:<id>` scope, and that this host takes a
-/// message back and takes files. The scope's state has the words of the running turns too
-/// ([`RoomsEngine::group_state`](super::RoomsEngine::group_state)).
+/// message back, takes files and takes a new topic. The scope's state has the words of
+/// the running turns too ([`RoomsEngine::group_state`](super::RoomsEngine::group_state)).
 #[must_use]
 pub fn group_value(store: &RoomStore, group: &str) -> Value {
     let page = store
@@ -152,6 +152,7 @@ pub fn group_value(store: &RoomStore, group: &str) -> Value {
         "entries": page.entries,
         "hasMore": page.has_more,
         "canTakeBack": true,
+        "takesNewTopic": true,
         "takesFiles": true,
     })
 }

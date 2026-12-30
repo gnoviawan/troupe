@@ -64,6 +64,8 @@ impl PlaceChat {
 pub(super) enum Replaced {
     /// It has work in it: it stays, and takes no new turn.
     Keep,
+    /// The same, and the user began a new topic after it.
+    NewTopic,
     /// Nothing was ever said in it.
     Delete,
 }
@@ -320,6 +322,7 @@ impl CrewStore {
             if old.is_open() && old.place == *place && old.is_of(id.as_str(), hire) {
                 old.end(now);
                 old.gone = replaced == Replaced::Delete;
+                old.new_topic = replaced == Replaced::NewTopic;
             }
         }
         next.place_chats.push(PlaceChat {

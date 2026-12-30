@@ -5,6 +5,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use super::topic::topic_of;
 use super::{read_posted, read_turn_row, Posted, Result, RoomStore};
 use crate::crew::rooms::model::{Cause, Turn};
 
@@ -38,7 +39,7 @@ pub enum Read {
 
 /// The `start_rev` of the last turn before `turn` that `chat` took in the
 /// group: what was posted until then is in that chat.
-fn seen(db: &Connection, turn: &Turn, chat: &str) -> Result<i64> {
+pub(super) fn seen(db: &Connection, turn: &Turn, chat: &str) -> Result<i64> {
     db.query_row(
         "SELECT COALESCE(MAX(start_rev), 0) FROM entry
          WHERE group_id = ?1 AND member_id = ?2 AND hire = ?3 AND id <> ?4
@@ -86,7 +87,8 @@ impl RoomStore {
     /// `chat`, since that chat last had a turn there, with the newest `limit` of
     /// it. Left out are the message it answers or goes on with, those its member
     /// still has to answer, the member's own replies in this chat, and the
-    /// replies the turn reports anyway.
+    /// replies the turn reports anyway. After a new topic a chat hears only what
+    /// was posted since.
     pub fn recent(&self, turn: &Turn, chat: &str, limit: usize) -> Result<Missed> {
         const MISSED: &str = "FROM entry
              WHERE group_id = ?1 AND posted_rev > ?2 AND posted_rev < ?3 AND id <> ?4
@@ -103,7 +105,8 @@ impl RoomStore {
                           )
                           SELECT id FROM told)))";
         let db = self.db.lock();
-        let seen = seen(&db, turn, chat)?;
+        let topic = topic_of(&db, turn)?;
+        let seen = seen(&db, turn, chat)?.max(topic.map_or(0, |topic| topic.posted_rev - 1));
         // Only a turn on a message has it in its own text, and one that goes on
         // with that in a chat without it.
         let has_message = match turn.cause {

@@ -43,6 +43,7 @@ mod runs;
 pub use read_mark::ReadMark;
 pub use runs::{command_of_run, STILL_WORKING};
 mod take_back;
+mod topic;
 pub use take_back::TakeBack;
 mod unseen;
 pub use unseen::{Seen, Told, Written};
@@ -283,6 +284,10 @@ CREATE INDEX idx_entry_routine ON entry(group_id, finished_at) WHERE routine_jso
     r#"
 ALTER TABLE entry ADD COLUMN times INTEGER;
 "#,
+    // Set on the message that begins a new topic ([`topic`]).
+    r#"
+ALTER TABLE entry ADD COLUMN new_topic INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -355,6 +360,8 @@ pub struct Sent<'a> {
     pub via: Option<Via<'a>>,
     /// The routine that posts it, if none of a person.
     pub routine: Option<&'a ByRoutine>,
+    /// It begins a new topic, if something was said before it.
+    pub new_topic: bool,
 }
 
 pub struct RoomStore {
@@ -404,6 +411,7 @@ impl RoomStore {
             command,
             via: None,
             routine: None,
+            new_topic: false,
         };
         self.post_message(sent, targets, now)
     }
@@ -423,6 +431,7 @@ impl RoomStore {
             command,
             via,
             routine,
+            new_topic,
             ..
         } = sent;
         let db = self.db.lock();
@@ -436,8 +445,9 @@ impl RoomStore {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
-                 posted_rev, via, written_at, routine_json)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9, ?10)",
+                 posted_rev, via, written_at, routine_json, new_topic)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9, ?10,
+                 ?11 AND EXISTS (SELECT 1 FROM entry WHERE group_id = ?3))",
             params![
                 id,
                 next_rev(&tx)?,
@@ -448,7 +458,8 @@ impl RoomStore {
                 command,
                 via.map(|via| via.messenger),
                 via.map(|via| via.written_at),
-                json(routine)
+                json(routine),
+                new_topic
             ],
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
@@ -934,6 +945,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             only_files: row.get("only_files")?,
             via: row.get("via")?,
             routine: parse_mark(row, "routine_json"),
+            new_topic: row.get("new_topic")?,
         }));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
