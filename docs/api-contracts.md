@@ -1096,7 +1096,7 @@ A text block in the `content` or `displayContent` of `send_prompt`, and in the `
 { "type": "text", "text": "Pay 1200 to Sari", "_meta": { "troupe.dev/writtenBy": "ai" } }
 ```
 
-`TextBlockMeta` and `WrittenBy` in the protocol crate name it. The app sets it on a press on a card that an AI drew and on a message that the AI proposed, also when the person changed some of it. `user_prompt` and `user_steer` carry it back, and so does the saved chat. For a crew member the host takes nothing in such a block as proof of what the person wants. A value it does not know counts the same. The mark changes nothing else, in no chat, and the agent gets it with the block.
+`TextBlockMeta` and `WrittenBy` in the protocol crate name it. The app sets it on a press on a card that an AI drew and on a message that the AI proposed, also when the person changed some of it. `user_prompt` and `user_steer` carry it back, and so does the saved chat. For a crew member the host takes nothing in such a block as proof of what the person wants. `crew_until_done` still takes such words in `user_said` to stop a work that goes on, or to make it smaller. A value it does not know counts the same. The mark changes nothing else, in no chat, and the agent gets it with the block.
 
 #### A member goes on with another AI
 

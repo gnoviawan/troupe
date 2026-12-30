@@ -96,9 +96,15 @@ fn what_an_ai_wrote_and_the_user_sent_is_not_typed() {
     ] {
         assert_eq!(typed(&[marked]), "");
     }
-    let both = typed(&[text("Do this first"), pressed]);
+    let sent = [text("Do this first"), pressed];
+    let both = typed(&sent);
     assert!(
         both.contains("Do this first") && !both.contains("sari"),
+        "{both}"
+    );
+    let both = super::pressed(&sent);
+    assert!(
+        both.contains("sari") && !both.contains("Do this first"),
         "{both}"
     );
     for own in [

@@ -634,7 +634,8 @@ fn the_words_of_a_button_that_an_ai_drew_are_not_told_as_the_users() {
     );
     let before = talk("Write it", false);
     let said = [before.clone(), pressed];
-    assert_eq!(last_words(&said), [(By::Itself, "Sent.")]);
+    let button = [(By::Button, "Send it to Sari"), (By::Itself, "Sent.")];
+    assert_eq!(last_words(&said), button);
     let both = [(By::User, "Write it"), (By::Itself, "Sent.")];
     assert_eq!(last_words(&[before]), both);
 }

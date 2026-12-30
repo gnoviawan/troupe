@@ -91,6 +91,8 @@ pub enum By {
     /// The member who looks.
     Itself,
     User,
+    /// The user pressed a button that the member drew.
+    Button,
     Routine,
     Teammate(String),
 }

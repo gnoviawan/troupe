@@ -34,7 +34,7 @@ pub(in crate::crew) use opened::{is_hosts_own, names_of, repeats};
 pub(in crate::crew) use proofs::{also_named, file_in, in_home};
 pub(super) use proofs::{Judged, Look};
 pub(super) use told::find;
-pub use told::{Heard, Seat, Told, TurnBy, WorkRefused};
+pub use told::{Heard, Seat, TakesAway, Told, TurnBy, WorkRefused};
 
 use super::store::RoomStore;
 use crate::crew::post::is_paused;

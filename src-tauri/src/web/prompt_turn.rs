@@ -586,6 +586,9 @@ async fn start_claimed_prompt(
                 let cut_off = earlier.as_deref().filter(|_| after_limit);
                 let turn = turn_id.as_deref();
                 let answering = crew.answers(&session_id.0, turn, cut_off, said.as_deref());
+                if said.is_some() {
+                    crew.user_presses(&session_id.0, &record_content);
+                }
                 let making = crew.makes(&admitted, turn, earlier.as_deref());
                 let remembering = crew.remembers(admitted.clone(), turn_id.clone(), earlier);
                 let remembering = remembering.await;

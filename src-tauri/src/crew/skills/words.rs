@@ -30,6 +30,17 @@ const SKILLS: &str = "# Agent Skills\n\n";
 /// who else wrote it has none: the user pressed a button in a card of an AI.
 #[must_use]
 pub fn typed(content: &[ContentBlock]) -> String {
+    words_of(content, false)
+}
+
+/// What they say in words that somebody else wrote and the user sent, such as
+/// those of a button in a card of an AI.
+#[must_use]
+pub fn pressed(content: &[ContentBlock]) -> String {
+    words_of(content, true)
+}
+
+fn words_of(content: &[ContentBlock], by_another: bool) -> String {
     let picked: Vec<&str> = content
         .iter()
         .filter_map(|block| match block {
@@ -38,8 +49,10 @@ pub fn typed(content: &[ContentBlock]) -> String {
         })
         .collect();
     let texts = content.iter().filter_map(|block| match block {
-        ContentBlock::Text(text) if is_written_by_another(text) => Some(String::new()),
-        ContentBlock::Text(text) => Some(own_words(&without_names(&text.text, &picked))),
+        ContentBlock::Text(text) if is_written_by_another(text) == by_another => {
+            Some(own_words(&without_names(&text.text, &picked)))
+        }
+        ContentBlock::Text(_) => Some(String::new()),
         _ => None,
     });
     texts.collect::<Vec<_>>().join(&format!("\n{CUT}\n"))
