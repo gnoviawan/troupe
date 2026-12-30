@@ -9,7 +9,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 
-use super::{AGAIN, END, GONE, LINE, LOOKED, Place, Places, TOP, Talk};
+use super::{AGAIN, END, GONE, LINE, LOOKED, Place, Places, SLACK, TOP, Talk};
 use crate::crew_rooms_tests::{at_end, rect, rest, says, scene, update, update_in_place};
 use crate::crew_routines_tests::{answer, calls};
 use crate::tests::{present, runtime_with, tap_settled};
@@ -529,6 +529,73 @@ fn read_it_shows_the_beginning_in_a_talk_that_is_too_low_for_more() {
     }
 }
 
+/// A message of three lines counted as seen there while its third was under the edge.
+#[test]
+fn a_message_that_fits_in_a_low_talk_is_seen_when_its_last_line_was() {
+    let name = crew_rooms::scope(GROUP);
+    let at = |rt: &Runtime<State>| rt.state.crew_ui.rooms.looks.places.messages[&(name.clone(), "m-10".to_owned())].row.expect("the row");
+    let talk = |rt: &Runtime<State>| rt.state.crew_ui.rooms.looks.places.talks[&name];
+    for wide in [DESKTOP.0, PHONES[0].0] {
+        let opens = |high: f32| {
+            let mut s = State::default();
+            let mut state = group_page(&mut s, 1, 20, 0);
+            state["entries"][9]["text"] = json!("The order is ready.\nIt goes out today.\nSend no money.");
+            s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: format!("group:{GROUP}"), state });
+            s.session.sync.sent.clear();
+            s.session.status = Status::Live;
+            let mut rt = runtime_with(s, (wide, high));
+            rt.settle_all();
+            hears(&mut rt, &[with(in_group(7), &["m-10"])]);
+            reads_at(&mut rt, "m-10", TOP);
+            rt
+        };
+        let first = opens(700.0);
+        let whole = at(&first)[3] + 2.0;
+        assert!((LINE..END).contains(&whole), "{wide}: a talk of {whole} is a low one with room for the message");
+        let mut rt = opens(700.0 - talk(&first)[3] + whole);
+        assert!((talk(&rt)[3] - whole).abs() < 1.0, "{wide}: the talk is {} high and not {whole}", talk(&rt)[3]);
+        update_in_place(&mut rt, |s| s.crew_ui.rooms.looks.person_is_here());
+        stands_open(&mut rt, 1.0);
+        assert_eq!(told(&rt), [] as [Value; 0], "{wide}: its last line is under the edge");
+        update_in_place(&mut rt, |s| s.read_unseen(&serde_json::from_value(json!({"groupId": GROUP})).expect("a talk")));
+        stands_open(&mut rt, 2.0);
+        let ([_, top, _, height], [_, y, _, high]) = (talk(&rt), at(&rt));
+        assert!(y >= top - SLACK && y + high <= top + height + SLACK, "{wide}: {y} and {high} in {top} and {height}");
+        stands_open(&mut rt, 3.0);
+        assert_eq!(told(&rt), [in_group(7)], "{wide}");
+    }
+}
+
+/// "Read it" brings every message into view in a low talk, also one whose words are under a picture:
+/// first the row, or its beginning, and then the words.
+#[test]
+fn read_it_leads_somewhere_in_every_low_talk() {
+    let place = |y: f32, high: f32| [0.0, y, 390.0, high];
+    let key = || ("talk".to_owned(), "m".to_owned());
+    for whole in [LINE, 78.0, 90.0, END - 1.0] {
+        for over in [0.0, 8.0, 24.0, 180.0] {
+            for more in [30.0, 62.0, whole - over, whole - over + 1.0, whole, whole + 1.0, 400.0] {
+                let high = over + more.max(20.0);
+                let mut places = Places { sight: [0.0, 844.0].into(), ..Places::default() };
+                places.talks.insert("talk".into(), place(100.0, whole));
+                assert_eq!(places.goes_at("talk", "m", false), 0.0, "it is not drawn");
+                let stands = |places: &mut Places, at: f32| {
+                    let y = 100.0 + at;
+                    places.messages.insert(key(), Place { row: Some(place(y, high)), words: Some(place(y + over, high - over)) });
+                    places.in_view("talk", "m")
+                };
+                stands(&mut places, 500.0);
+                let at = places.goes_at("talk", "m", false);
+                let seen = stands(&mut places, at);
+                assert!(seen[0], "the row of {high} in {whole}, its words {over} under it");
+                let at = places.goes_at("talk", "m", true);
+                let seen = stands(&mut places, at);
+                assert!(seen[1] && seen[2], "the words {over} under the row of {high} in {whole}");
+            }
+        }
+    }
+}
+
 /// A row has room and buttons around its words. With those alone in view nobody read a line.
 #[test]
 fn the_beginning_and_the_end_have_a_line_of_the_words() {
@@ -618,6 +685,15 @@ fn the_beginning_the_words_and_the_end_are_in_view_or_not() {
     assert_eq!(sees(low, [110.0, 2000.0], Some([286.0, 1824.0])), [true, false, false], "only the photo");
     assert_eq!(sees(low, [-60.0, 2000.0], Some([116.0, 1824.0])), [false, true, true], "only the words");
     assert_eq!(sees(LINE - 1.0, [100.0, 40.0], None), [false; 3]);
+    // What fits there is to be in view whole: three lines, a message as high as the talk, and the
+    // words under a photo. Of one that is a little higher the beginning is enough.
+    assert_eq!(sees(90.0, [124.0, 86.0], None), [false; 3], "the third line is under the edge");
+    assert_eq!(sees(90.0, [104.0, 86.0], None), [true; 3]);
+    assert_eq!(sees(90.0, [105.0, 90.0], None), [false; 3]);
+    assert_eq!(sees(90.0, [100.0, 90.0], None), [true; 3]);
+    assert_eq!(sees(90.0, [124.0, 91.0], None), [true; 3]);
+    assert_eq!(sees(90.0, [-50.0, 250.0], Some([130.0, 70.0])), [false; 3], "the last line under the photo is cut");
+    assert_eq!(sees(90.0, [-60.0, 250.0], Some([120.0, 70.0])), [false, true, true]);
     // Under the keyboard of a phone, over what the page can have been moved by, and between them.
     let sees = |row: [f32; 2]| sees_in([336.0, 508.0], 600.0, row, None);
     assert_eq!(sees([500.0, 60.0]), [false; 3]);

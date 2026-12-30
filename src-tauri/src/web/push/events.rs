@@ -40,7 +40,8 @@ impl Kind {
 pub struct PermissionDetails {
     pub tool_title: Option<String>,
     /// Nothing was changed in the title to put it into one line: a command that
-    /// has a line of its own in it reads as one command then.
+    /// has a line of its own in it reads as one command then. Where the call has
+    /// its command with it, the title is that command.
     pub is_as_written: bool,
     pub allow_once: Option<String>,
     pub reject_once: Option<String>,
@@ -235,8 +236,18 @@ fn agent_event_lazy(
             .pointer("/toolCall/title")
             .and_then(serde_json::Value::as_str);
         let tool_title = written.and_then(super::payload::sanitize_title);
+        // A title that only is as long as the command may say something else.
+        let is_the_command = || match payload.pointer("/toolCall/rawInput/command") {
+            Some(command) => {
+                let title = written.map(|title| title.trim().trim_matches('`').trim());
+                title.is_some() && title == command.as_str().map(str::trim)
+            }
+            None => true,
+        };
         PermissionDetails {
-            is_as_written: tool_title.as_deref() == written.map(str::trim),
+            is_as_written: written.is_some()
+                && tool_title.as_deref() == written.map(str::trim)
+                && is_the_command(),
             tool_title,
             allow_once: option_id("allow_once"),
             reject_once: option_id("reject_once"),

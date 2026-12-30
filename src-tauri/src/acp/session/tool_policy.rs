@@ -44,6 +44,7 @@ use agent_client_protocol::schema::v1::{
 };
 
 use super::app_call;
+use crate::crew::approvals::has_nothing;
 use crate::path_validation::is_on_this_computer;
 
 /// Claude's tool that starts a sub-agent.
@@ -184,10 +185,6 @@ fn text_in(value: &serde_json::Value) -> usize {
         }
         _ => 1,
     }
-}
-
-fn has_nothing(arguments: &serde_json::Value) -> bool {
-    arguments.is_null() || arguments.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
 /// `raw` with so much text as is kept. `None` when it cannot be cut to that.

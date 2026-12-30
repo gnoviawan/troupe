@@ -367,7 +367,20 @@ async fn the_rounds_in_a_group_are_one_push_with_its_name_and_one_unread_mark() 
     group.keeps_to_itself = true;
     room.host.crew.upsert_group(group).unwrap();
     let kept = room.pushes.says(&room.host, 0);
-    assert_eq!(kept, [hidden.clone(), hidden], "it stays in the group");
+    assert_eq!(
+        kept,
+        [hidden.clone(), hidden.clone()],
+        "it stays in the group"
+    );
+
+    let mut group = room.host.crew.state().group(GROUP).unwrap().clone();
+    group.keeps_to_itself = false;
+    room.host.crew.upsert_group(group).unwrap();
+    assert_eq!(room.pushes.says(&room.host, 0), [shown, hidden]);
+    room.host.crew.delete_group(GROUP).unwrap();
+    let gone = room.pushes.says(&room.host, 0);
+    let done = "Member ana is done.";
+    assert_eq!(gone, [done, done], "the job went with its group");
 }
 
 /// Each halt is told once. An answer is, too, unless a round follows it.

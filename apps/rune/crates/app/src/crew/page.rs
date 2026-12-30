@@ -31,7 +31,12 @@ const SMALL_PHONE: f32 = 360.0;
 
 /// Whether a phone is one of the narrowest. Before the first layout it is not.
 pub(super) fn is_small_phone() -> bool {
-    rune::memo::layout_size("overlay-root").is_some_and(|[w, _]| w < SMALL_PHONE)
+    window_width().is_some_and(|width| width < SMALL_PHONE)
+}
+
+/// How wide the window is, once a frame of it was laid out.
+pub(super) fn window_width() -> Option<f32> {
+    rune::memo::layout_size("overlay-root").map(|[width, _]| width)
 }
 
 /// The space at the sides of a page that has `wide` in a pane with room for it.

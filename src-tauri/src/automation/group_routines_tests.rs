@@ -44,7 +44,7 @@ fn host(reply: Option<Result<RoutineTurn, RoutinePostError>>) -> Host {
 
 fn answered() -> Option<Result<RoutineTurn, RoutinePostError>> {
     Some(Ok(RoutineTurn {
-        chat_id: "ana-shop".to_string(),
+        chat_id: "chat-ana".to_string(),
         summary: Some("The plan is ready.".to_string()),
     }))
 }
@@ -138,7 +138,7 @@ async fn a_run_goes_to_the_group_and_says_whose_it_is() {
     let run: Value = serde_json::to_value(&runs.unwrap()[0]).unwrap();
     assert_eq!(
         (&run["groupId"], &run["chatId"]),
-        (&json!("shop"), &json!("ana-shop"))
+        (&json!("shop"), &json!("chat-ana"))
     );
     assert_eq!(
         (run.get("memberId"), &run["summary"]),
