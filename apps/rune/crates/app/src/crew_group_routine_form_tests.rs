@@ -236,6 +236,46 @@ fn what_was_written_for_a_deleted_group_waits_for_the_next_one() {
     assert_eq!(dialog(&s).whose.group(), Some("month-end"));
 }
 
+/// From each list to the panel, on to the form, and the change is saved.
+#[test]
+fn a_groups_routine_is_changed_from_schedule_today_and_code() {
+    for (draw, row) in [
+        (crew::schedule_group_scene as fn(&mut State), "crew-schedule-daily-beans"),
+        (crew::today_group_routine_scene, "crew-today-slot-plan"),
+        (crew::code_automations_groups_scene, "code-routine-plan"),
+    ] {
+        // High enough that no list has its row under the fold.
+        for size in [(1440.0, 1600.0), (390.0, 1600.0)] {
+            let mut rt = runtime_with(live(draw), size);
+            tap_settled(&mut rt, row);
+            assert!(text(&rt, "crew-routine-panel-when").starts_with("Shop team · "), "{row} {size:?}");
+            tap_settled(&mut rt, "crew-routine-panel-edit");
+            tap_settled(&mut rt, "crew-routine-answers-pick");
+            tap_settled(&mut rt, "crew-routine-answers-item1");
+            tap_settled(&mut rt, "crew-routine-save");
+            let id = row.rsplit('-').next().expect("the routine");
+            let sent = &calls(&rt.state, "crew_routine_save")[0].1;
+            assert_eq!((&sent["routineId"], &sent["groupId"]), (&json!(id), &json!("shop-team")), "{row} {size:?}");
+            assert!(sent["answers"].is_string(), "{sent}");
+        }
+    }
+}
+
+/// "Edit" on a row that says "Nobody answers".
+#[test]
+fn who_answers_is_picked_where_a_row_says_that_nobody_does() {
+    for size in SIZES {
+        let mut rt = runtime_with(live(crew::schedule_group_scene), size);
+        tap_settled(&mut rt, "crew-schedule-pick-close");
+        assert_eq!(answers(&rt), "Who answers: Pick someone");
+        tap_settled(&mut rt, "crew-routine-answers-pick");
+        tap_settled(&mut rt, "crew-routine-answers-item0");
+        tap_settled(&mut rt, "crew-routine-save");
+        let sent = &calls(&rt.state, "crew_routine_save")[0].1;
+        assert_eq!((&sent["routineId"], &sent["answers"]), (&json!("close"), &json!("bima")), "{size:?}");
+    }
+}
+
 #[test]
 fn the_panel_says_which_group_and_who_answers() {
     for size in SIZES {
