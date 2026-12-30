@@ -559,6 +559,7 @@ fn from_text(lines: &[String], patience: &Patience) -> (Vec<String>, Vec<Spot>) 
     tell_apart(&mut found, &over);
     (words, found)
 }
+
 /// The text below the line `at`, up to the next one with an amount.
 fn below(lines: &[Line], amounts: &[Vec<Amount>], at: usize) -> Digested {
     let from = at + 1;
@@ -606,7 +607,7 @@ fn price(amount: CrewAmount, currency: String, beside: Option<&str>) -> CrewPage
 
 /// `text` for a person, on one short line.
 fn as_beside(text: &str) -> Option<String> {
-    let words = text.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '(' | ')'));
+    let words = text.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '(' | ')' | '%'));
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     let words: String = words.chars().take(MAX_BESIDE_CHARS).collect();
     has_letters(&words).then_some(words)
