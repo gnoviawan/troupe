@@ -706,6 +706,7 @@ fn on_a_phone_a_sent_sentence_moves_nothing_under_the_box() {
                     true
                 });
                 rt.settle_all();
+                rt.frame(0.1);
             };
             update(&mut rt, &|s| {
                 s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");

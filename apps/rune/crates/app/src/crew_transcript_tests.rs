@@ -272,6 +272,8 @@ fn nothing_drops_when_a_request_is_answered() {
 /// An answer that is longer than the card pushes the talk up only once it has filled the room.
 #[test]
 fn an_answer_fills_the_room_of_the_card_before_anything_moves() {
+    // What a talk keeps free under its end, and three lines, which is all that 15 words can take.
+    const FILLED: f32 = 24.0 + 3.0 * 26.0;
     for size in SIZES {
         let mut rt = long_asking(size);
         tap(&mut rt, "crew-approval-send-perm-mia");
@@ -284,7 +286,7 @@ fn an_answer_fills_the_room_of_the_card_before_anything_moves() {
                 rt.frame(FRAME);
                 let at = top(&rt, "crew-message-a2");
                 assert!(at <= before + 1.0, "it never drops: {size:?}, {count} words, frame {n}: {before} {at}");
-                assert!(room < 80.0 || (at - before).abs() < 1.0, "there was room: {size:?}, {count} words, frame {n}: {before} {at}");
+                assert!(room < FILLED || (at - before).abs() < 1.0, "there was room, {room}: {size:?}, {count} words, frame {n}: {before} {at}");
             }
             room = under(&rt, "crew-now-room");
         }

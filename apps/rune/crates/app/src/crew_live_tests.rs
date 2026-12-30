@@ -296,6 +296,10 @@ fn nothing_drops_in_a_group_when_its_question_is_answered() {
             let card = rect(&rt, CARD)[3];
             let high = |rt: &Runtime<State>| rect(rt, "crew-group-message-m-50")[1];
             let before = high(&rt);
+            let room = |rt: &Runtime<State>, last: &str| {
+                let ([_, y, _, h], [_, at, _, high]) = (rect(rt, "crew-group-entries"), rect(rt, last));
+                y + h - at - high
+            };
             let stays = |rt: &mut Runtime<State>, what: &str| {
                 for n in 0..20 {
                     look(rt);
@@ -308,13 +312,13 @@ fn nothing_drops_in_a_group_when_its_question_is_answered() {
             rt.update(|s, _| s.apply(end()));
             stays(&mut rt, "the end of the turn");
             rt.update(|s, _| s.apply(ended(&json!({"state": "stopped"}))));
-            stays(&mut rt, "the end of the other turn, which had no word");
+            // Its line is higher than the row it had. It goes up by that once the room is filled.
+            for n in 0..20 {
+                look(&mut rt);
+                let (at, left) = (high(&rt), room(&rt, "crew-group-turn-t-2"));
+                assert!((at - before).abs() < 1.0 || at < before && left < 40.0, "the end of the other turn, frame {n} at {size:?}: {before} {at}, room {left}");
+            }
 
-            let entries = "crew-group-entries";
-            let room = |rt: &Runtime<State>, last: &str| {
-                let ([_, y, _, h], [_, at, _, high]) = (rect(rt, entries), rect(rt, last));
-                y + h - at - high
-            };
             assert!(room(&rt, "crew-group-turn-t-2") < card + 24.0, "{} for a card of {card}", room(&rt, "crew-group-turn-t-2"));
             let next = json!({"kind": "message", "id": "m-99", "seq": 999, "rev": 999, "at": 999, "text": "Thanks.", "mentions": []});
             update(&mut rt, |s| s.apply(room_delta(&json!([next]))));

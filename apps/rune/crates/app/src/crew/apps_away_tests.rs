@@ -37,6 +37,8 @@ fn a_new_app_is_not_blamed_for_a_computer_that_is_away() {
     for size in SIZES {
         let mut s = State::default();
         apps_away_scene(&mut s);
+        // The page has checked all of its apps, and does not begin again when an answer comes.
+        s.mcp_ui.probed = Some("gmail|whatsapp|sheets|instagram|calendar|stripe".into());
         let mut rt = runtime_with(s, size);
         assert!(says(&rt, AWAY) && !says(&rt, NO_ANSWER), "{size:?}");
 
