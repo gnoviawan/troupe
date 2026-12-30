@@ -27,7 +27,7 @@ pub(crate) const NOTE_SECS: f64 = 10.0;
 /// The section's key.
 pub(crate) const IDEAS: &str = "crew-ideas";
 pub(crate) const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
-const CANNOT_ANSWER: &str = "This device can't answer ideas";
+const CANNOT_ANSWER: &str = "This device can't answer ideas.";
 
 /// A person's answer that starts nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

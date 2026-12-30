@@ -43,6 +43,8 @@ fn leo_asks(s: &mut State, id: &str) {
     s.session.chat.acp.pending_permissions.insert(id.into(), serde_json::from_value(permission).expect("a permission"));
 }
 
+const ASKS: &str = "Leo wants to send the reply to Pak Budi from Toko Rasa";
+
 fn bodies(s: &State) -> Vec<&str> {
     s.notify.sent.iter().map(|n| n.body.as_str()).collect()
 }
@@ -55,7 +57,7 @@ fn a_new_request_pings_once_with_its_member() {
     let more = one_more(&s);
     s.apply(requests_frame(more.clone()));
     s.apply(requests_frame(more));
-    assert_eq!(bodies(&s), ["Leo — needs approval"]);
+    assert_eq!(bodies(&s), [ASKS]);
     assert_eq!(s.notify.sent[0].target, Some(Target::Chat("crew-leo".into())));
 }
 
@@ -72,7 +74,9 @@ fn a_chat_that_loads_later_does_not_ping_again() {
         leo_asks(&mut s, id);
         s.notify_tick(at, true);
     }
-    assert_eq!(bodies(&s), ["Leo — needs approval"; 2], "one for each request");
+    assert_eq!(bodies(&s), [ASKS], "the list can still bring what the second is about");
+    s.notify_tick(5.0, true);
+    assert_eq!(bodies(&s), [ASKS, "Leo needs you."], "one for each request, and the list does not have the second");
 }
 
 #[test]
@@ -96,7 +100,7 @@ fn nobody_is_told_what_they_look_at_or_turned_off() {
     s.open_crew_page(CrewPage::Today);
     s.edit_crew_member(None);
     s.apply(requests_frame(more.clone()));
-    assert_eq!(bodies(&s), ["Leo — needs approval"], "the hire page covers Today");
+    assert_eq!(bodies(&s), [ASKS], "the hire page covers Today");
 
     let mut s = waiting();
     s.apply(requests_frame(ledger(&s)));
@@ -111,7 +115,7 @@ fn nobody_is_told_what_they_look_at_or_turned_off() {
     s.open_crew_home();
     s.crew.loaded = false;
     s.apply(requests_frame(more.clone()));
-    assert_eq!(bodies(&s), ["Leo — needs approval"], "that page still says it is loading");
+    assert_eq!(bodies(&s), [ASKS], "that page still says it is loading");
 
     let mut s = waiting();
     s.apply(requests_frame(ledger(&s)));
@@ -189,7 +193,7 @@ fn an_about_page_does_not_count_as_the_chat_it_covers() {
     s.open_crew_about("leo");
     let more = one_more(&s);
     s.apply(requests_frame(more));
-    assert_eq!(bodies(&s), ["Leo — needs approval"]);
+    assert_eq!(bodies(&s), [ASKS]);
 }
 
 #[test]

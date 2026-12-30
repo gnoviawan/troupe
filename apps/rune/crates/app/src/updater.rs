@@ -191,7 +191,7 @@ impl State {
     }
 
     /// Try again: the failed step again.
-    pub fn updater_retry(&mut self, step: Step, tx: &mut Tx) {
+    pub fn updater_retry(&mut self, step: Step) {
         match step {
             Step::Check => {
                 self.updater.phase = Phase::Idle;
@@ -203,8 +203,9 @@ impl State {
                     self.updater_download();
                 }
                 Some(version) => {
+                    // It closes the terminals that run, so it asks as the first install does.
                     self.updater.phase = Phase::Ready { version };
-                    self.updater_install(tx);
+                    self.updater_install_ask();
                 }
                 None => {
                     self.updater.phase = Phase::Idle;

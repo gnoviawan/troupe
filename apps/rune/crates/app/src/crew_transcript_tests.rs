@@ -153,6 +153,41 @@ fn the_first_words_take_the_place_of_the_row_that_said_she_thinks() {
     }
 }
 
+/// The first word came with a name and a row under it, and all that was said before went up by as much.
+#[test]
+fn nothing_moves_when_the_first_word_comes() {
+    for size in SIZES {
+        for steps in [false, true] {
+            let mut s = State::default();
+            crew::working_scene(&mut s);
+            says_next(&mut s, json!({"id": "u9", "role": "user", "blocks": [{"type": "text", "text": "And the parcel?"}], "streaming": false, "timestamp": 50.0}));
+            if steps {
+                step(&mut s, "look", 51.0);
+            }
+            let mut rt = runtime_with(s, size);
+            rt.settle_all();
+            rt.frame(FRAME);
+            let high = |rt: &Runtime<State>| {
+                let rows = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-chat-rows-crew-mia"));
+                rows.expect("the rows of the talk").rect[3]
+            };
+            let before = high(&rt);
+            // The first piece of an answer can be blank.
+            for said in ["\n", "It left"] {
+                rt.update(|s, _| {
+                    s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat").retain(|m| m.id != "a9");
+                    says_next(s, json!({"id": "a9", "role": "agent", "blocks": [{"type": "text", "text": said}], "streaming": true, "timestamp": 52.0}));
+                });
+                for n in 0..20 {
+                    rt.frame(FRAME);
+                    assert!((high(&rt) - before).abs() < 1.0, "{size:?}, steps {steps}, {said:?}, frame {n}: {before} {}", high(&rt));
+                }
+            }
+            assert!(present(&rt, "crew-message-a9") && present(&rt, "crew-working-crew-mia"));
+        }
+    }
+}
+
 fn answered_scene(s: &mut State) {
     crew::approval_chat_scene(s);
     s.session.chat.acp.pending_permissions.remove("perm-mia");

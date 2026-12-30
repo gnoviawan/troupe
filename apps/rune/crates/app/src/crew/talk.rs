@@ -18,6 +18,11 @@ use model::crew_intro::Idea;
 use crate::State;
 use crate::composer::chat_gutter;
 
+/// The room between two things that somebody did or said at once.
+pub(super) const BETWEEN: f32 = 10.0;
+/// The room between a name and the words under it on a phone.
+const UNDER_NAME: f32 = 2.0;
+
 /// The widest a talk goes in Crew, with a teammate or in a group, Simple or Detailed.
 pub(super) const COLUMN: f32 = 680.0;
 
@@ -123,6 +128,22 @@ impl Look {
         if self.code && out > 0.0 { col().key(format!("docked-{key}")).mx(-out).child(card) } else { card }
     }
 
+    /// The height of the line with the name.
+    fn name_high(self) -> f32 {
+        match self.phone {
+            _ if self.code => sizes::FACE,
+            true => 24.0,
+            false => 28.0,
+        }
+    }
+
+    /// How high an answer in Crew is with one line of words: what a turn takes before the first of them
+    /// is there, so that nothing moves when it comes.
+    pub fn first_word(self) -> f32 {
+        let under_name = if self.phone { UNDER_NAME } else { 0.0 };
+        self.name_high() + under_name + self.prose().line_height
+    }
+
     /// The face of who speaks in a group. In Code it stands in the line with the name.
     pub fn face(self) -> f32 {
         if self.code { sizes::FACE } else { 28.0 }
@@ -162,15 +183,15 @@ fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
             .children(line.after.map(|after| quiet(after).grow(1.0)))
     });
     let is_full = follows.is_some();
-    let (high, gap, name, time) = match look.phone {
-        _ if look.code => (sizes::FACE, sizes::BESIDE_FACE, sizes::speaker(look.phone, 500.0), sizes::speaker(look.phone, 400.0)),
-        true => (24.0, 6.0, look.small(500.0), look.time()),
-        false => (28.0, 6.0, look.small(500.0), look.time()),
+    let (gap, name, time) = if look.code {
+        (sizes::BESIDE_FACE, sizes::speaker(look.phone, 500.0), sizes::speaker(look.phone, 400.0))
+    } else {
+        (6.0, look.small(500.0), look.time())
     };
     row()
         .key("header")
         .w_full()
-        .min_h(high)
+        .min_h(look.name_high())
         .gap(gap)
         .items_center()
         .children(face)
@@ -200,7 +221,7 @@ pub(super) fn said(look: Look, face: El, line: NameLine, parts: Vec<El>) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(name_line(look, None, line))
-                .child(col().key("body").w_full().pt(if look.phone { 2.0 } else { 0.0 }).gap(10.0).children(parts)),
+                .child(col().key("body").w_full().pt(if look.phone { UNDER_NAME } else { 0.0 }).gap(BETWEEN).children(parts)),
         )
 }
 

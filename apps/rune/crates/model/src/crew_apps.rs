@@ -338,9 +338,7 @@ pub fn probe_words(probe: &Probe, app: &str, who: &str) -> String {
         Probe::Connected(0) => "It works.".to_owned(),
         Probe::Connected(count) => format!("It works. {who} can do {} with it.", things(*count)),
         Probe::SignInRequired => format!("One more step: sign in to {app}."),
-        Probe::Disconnected(_) => {
-            format!("{app} does not answer yet. Try again in a minute, from its card.")
-        }
+        Probe::Disconnected(_) => format!("{app} does not answer yet."),
     }
 }
 

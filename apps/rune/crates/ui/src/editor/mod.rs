@@ -124,6 +124,8 @@ pub struct Pane {
     pub page: usize,
     /// The caret's chunk to scroll into view after the next frame.
     pub reveal: bool,
+    /// A line that [`Editors::reveal_line`] went to and [`Editors::show_revealed`] has to show.
+    pub jumped: bool,
     /// A Markdown file: it has the toolbar's Preview / Source switch.
     pub markdown: bool,
     /// An SVG file: the same Preview / Source switch, preview by default.
@@ -167,6 +169,7 @@ impl Pane {
             columns: 0,
             page: 20,
             reveal: false,
+            jumped: false,
             markdown: is_markdown(path),
             svg: is_svg(path),
             preview: is_markdown(path) || is_svg(path),
@@ -471,8 +474,18 @@ impl Editors {
         }
         self.lines.remove(path);
         if let Some(pane) = self.panes.get_mut(path) {
-            pane.reveal = true;
+            pane.jumped = true;
         }
+    }
+
+    /// Scrolls to the line [`Self::reveal_line`] went to, once `path` is on screen.
+    pub fn show_revealed(&mut self, path: &str, tx: &mut rune::Tx) -> bool {
+        let jumped = self.panes.get_mut(path).is_some_and(|pane| std::mem::take(&mut pane.jumped));
+        if jumped {
+            log::info!("[editor] scroll to the revealed line");
+            view::show_caret(self, path, true, tx);
+        }
+        jumped
     }
 
     /// Opens `path` (an editor tab mounted), with the draft the record kept for it.

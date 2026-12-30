@@ -29,6 +29,13 @@ impl RoomsEngine {
         })
     }
 
+    /// The job whose news has the id `notice` ([`Work::notice_id`]).
+    pub(crate) fn job_told(&self, notice: &str) -> Option<Work> {
+        let (id, rev) = notice.rsplit_once(':')?;
+        rev.parse::<u64>().ok()?;
+        self.job(id)
+    }
+
     /// How far whoever reads all that `chat` says up to now has read it, or the
     /// `group` it works for. A turn may be told of a moment before its end is
     /// recorded, so that counts as well.

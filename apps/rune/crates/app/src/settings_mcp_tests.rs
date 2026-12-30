@@ -257,6 +257,9 @@ fn connect_opens_the_paste_dialog_and_a_fresh_token_finishes_it() {
     edit(&mut rt, move |s| s.mcp_fetched(effect, Ok(reply)));
     assert!(rt.state.overlays.is_open(PASTE));
     assert!(present(&rt, "complete"));
+    crate::tests::polled(&mut rt);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.take_url_requests(), ["https://auth.example/x"], "the page opens by itself, once");
     edit(&mut rt, |s| {
         s.now += 1.5;
         let now = s.now;

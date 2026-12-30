@@ -290,3 +290,16 @@ fn the_progress_toast_draws_its_title_and_percent() {
     let shows = |w: &str| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).any(|t| t == w);
     assert!(shows("64% complete") && !shows("3% complete"), "the same toast reads the new percent");
 }
+
+/// Installing closes the terminals that run.
+#[test]
+fn try_again_after_a_failed_install_asks_first() {
+    let mut s = state();
+    s.updater.phase = Phase::Failed { step: Step::Install, message: "locked".into() };
+    s.updater.found = Some("0.7.1".into());
+    s.updater_retry(Step::Install);
+    assert!(s.overlays.is_open(INSTALL_CONFIRM));
+    assert!(matches!(s.updater.phase, Phase::Ready { .. }) && !s.updater.toasts.install_confirmed);
+    s.updater_install_declined();
+    assert!(!s.overlays.is_open(INSTALL_CONFIRM) && !s.updater.toasts.install_confirmed, "Not now installs nothing");
+}

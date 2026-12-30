@@ -1436,6 +1436,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
     state.settings_rescroll_tick(tx);
+    changed |= state.revealed_line_tick(tx);
     let focused = tx.focused().map(str::to_owned);
     // The text field menu holds the keyboard while it is open: an inline rename or create
     // or a frontmatter draft it opened over is not blurred, as with the workspace rename below.
@@ -1503,6 +1504,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
+    state.mcp_open_sign_in(tx);
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
@@ -1898,6 +1900,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-once-failed", crew::once_failed_scene),
             ("crew-routine-app", crew::event_pick_scene),
             ("crew-routine-app-none", crew::event_none_scene),
+            ("crew-routine-app-older", crew::event_older_scene),
             ("crew-routine-app-sign-in", crew::event_sign_in_scene),
             ("crew-routine-app-details", crew::event_details_scene),
             ("crew-routine-app-found", crew::event_found_scene),
@@ -2084,6 +2087,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-about", crew::group_about_scene),
             ("crew-group-about-phone", crew::group_about_phone_scene),
             ("crew-group-about-asks", crew::group_about_asks_scene),
+            ("crew-group-about-asks-older", crew::group_about_asks_older_scene),
             ("crew-group-empty-rail", crew::group_empty_rail_scene),
             ("crew-group-archive-undo", crew::group_archive_undo_scene),
             ("crew-group-archived", crew::group_archived_scene),
@@ -2145,6 +2149,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-apart-left", crew::apart_left_scene),
             ("crew-apart-ideas", crew::apart_ideas_scene),
             ("code-crew-apart", crew::apart_code_scene),
+            ("code-crew-apart-asks", crew::apart_asks_code_scene),
             ("code-crew-apart-open", crew::apart_open_code_scene),
             ("crew-work", crew::work_scene),
             ("crew-work-waiting", crew::work_waiting_scene),

@@ -116,6 +116,17 @@ fn a_code_and_what_stands_beside_a_secret_never_get_into_the_file() {
     assert_eq!(rows[0]["value"]["text"]["key"], SARI);
 }
 
+/// "Sandi" is a password in Indonesian, and the name of many customers.
+#[test]
+fn the_number_of_a_customer_called_sandi_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    known.begins(MIA, false, Some("Bu Sandi: 0878-5555-1212"));
+    assert_eq!(known.heard(MIA, &phone(PHONE)), Heard::Known);
+    known.begins(RAKA, false, Some(&format!("Kata sandi: {ACCOUNT}")));
+    assert_eq!(known.heard(RAKA, &account(ACCOUNT)), Heard::CannotTell);
+}
+
 #[cfg(unix)]
 #[test]
 fn only_its_owner_may_read_the_file() {

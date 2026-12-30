@@ -10,6 +10,7 @@ use super::transcript::{split_read_only_guard, strip_handoff_preamble};
 use super::types::{ChatMessage, PlanEntry, Role};
 use super::wire_display::{SkillPaths, wire_blocks_to_display_with_skills};
 use super::{Effect, Env, State, js};
+use crate::notify::chat::is_failure;
 
 /// `ENDED_PROMPT_TURN_LIMIT`.
 const ENDED_PROMPT_TURNS: usize = 256;
@@ -23,6 +24,20 @@ pub struct PromptCompleteEvent {
     pub stop_reason: String,
     #[serde(default)]
     pub turn_id: Option<String>,
+    /// What went wrong, when something did.
+    #[serde(default)]
+    pub error: Option<Value>,
+}
+
+/// What is known of the turns of a chat that failed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Failed {
+    /// How many left no turn-end notice: their error came first and closed them.
+    unnoted: u64,
+    /// Whether the last turn failed.
+    is_last: bool,
+    /// Whether that was because of the limit of its AI.
+    pub at_limit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -321,6 +336,7 @@ impl State {
         if self.settle_collector(session_id, Ok(event.stop_reason.clone())) {
             return;
         }
+        self.note_failure(&event);
         let live_plan = self.plans.get(session_id);
         let settled = live_plan.and_then(|plan| settle_running_plan(plan));
         if let (Some(live), Some(settled)) = (live_plan, settled) {
@@ -388,6 +404,45 @@ impl State {
             stop_reason: Some(event.stop_reason),
             turn_id,
         }));
+    }
+
+    /// An error ends the open turns of `session_id`, or of every chat of the agent. The end of each
+    /// follows, and finds its chat closed already.
+    pub(super) fn note_failing(&mut self, agent_id: &str, session_id: Option<&str>) {
+        let sessions = self.sessions.values();
+        let named = sessions.filter(|session| match session_id {
+            Some(id) => session.id == id,
+            None => session.agent_id == agent_id,
+        });
+        let busy = named.filter(|session| session.turn_busy());
+        self.book.failing.extend(busy.map(|session| session.id.clone()));
+    }
+
+    fn note_failure(&mut self, event: &PromptCompleteEvent) {
+        let id = event.session_id.as_str();
+        let is_closed = self.book.failing.remove(id)
+            && self.sessions.get(id).is_some_and(|session| !session.turn_busy());
+        if !is_failure(Some(&event.stop_reason)) {
+            if let Some(failed) = self.book.failed.get_mut(id) {
+                failed.is_last = false;
+            }
+            return;
+        }
+        let code = event.error.as_ref().and_then(|error| error["providerCode"].as_str());
+        let failed = self.book.failed.entry(id.to_owned()).or_default();
+        failed.unnoted += u64::from(is_closed);
+        failed.is_last = true;
+        failed.at_limit = matches!(code, Some("provider_quota_exceeded" | "provider_session_limit"));
+    }
+
+    /// How the last turn of the chat failed. None when it ended well, or nobody here saw its end.
+    pub fn last_failure(&self, session_id: &str) -> Option<&Failed> {
+        self.book.failed.get(session_id).filter(|failed| failed.is_last)
+    }
+
+    /// How many turns of the chat ended without a turn-end notice.
+    pub fn unnoted_ends(&self, session_id: &str) -> u64 {
+        self.book.failed.get(session_id).map_or(0, |failed| failed.unnoted)
     }
 
     /// The deferred close `scheduleTurnEnd` runs: only the turn it was

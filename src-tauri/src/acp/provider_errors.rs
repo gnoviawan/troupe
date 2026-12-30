@@ -51,6 +51,14 @@ impl ProviderErrorKind {
         }
     }
 
+    /// Whether the wire code `code` says that a limit was reached.
+    #[must_use]
+    pub fn is_limit(code: &str) -> bool {
+        [Self::QuotaExceeded, Self::SessionLimit]
+            .iter()
+            .any(|limit| code == limit.code())
+    }
+
     /// The manager-boundary prefix for this kind.
     #[must_use]
     pub const fn prefix(self) -> &'static str {

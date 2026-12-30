@@ -92,6 +92,9 @@ async fn a_limit_nobody_knows_the_end_of_asks_and_the_job_goes_on_with_its_chat(
         .await;
     assert_eq!(room.pushes.kinds(), [Kind::QuestionWaiting]);
     assert_eq!(room.ana.lock().len(), 2, "it does not try again by itself");
+    let [shown, hidden] = room.pushes.says(&room.host, 0);
+    assert!(shown.contains("The AI's limit is reached."), "{shown}");
+    assert_eq!(hidden, "Member ana needs you.");
 
     let chat = chat_of("ana");
     room.host.goes_on_in(&chat, "ana", "claude-limit-1").await;

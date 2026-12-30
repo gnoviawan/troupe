@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::acp::events::{
     EVENT_PERMISSION_REQUEST, EVENT_PROMPT_COMPLETE, EVENT_QUESTION_REQUEST,
 };
+use crate::acp::provider_errors::ProviderErrorKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -37,11 +38,26 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionDetails {
     pub tool_title: Option<String>,
+    /// Nothing was changed in the title to put it into one line: a command that
+    /// has a line of its own in it reads as one command then. Where the call has
+    /// its command with it, the title is that command.
+    pub is_as_written: bool,
     pub allow_once: Option<String>,
     pub reject_once: Option<String>,
     /// What to say instead of the tool when the request needs a screen: then a
     /// notification can only reject it.
     pub look_first: Option<String>,
+}
+
+/// How the turn ended that [`Kind::TurnFinished`] tells of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum End {
+    #[default]
+    Well,
+    /// With an error, or it was cut off.
+    Failed,
+    /// Its AI reached a limit.
+    AtLimit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +71,7 @@ pub struct Event {
     pub created: u64,
     pub excluded_device: Option<String>,
     pub permission: Option<PermissionDetails>,
+    pub end: End,
 }
 
 pub trait Listener: Send + Sync {
@@ -164,11 +181,21 @@ fn agent_event_lazy(
     state_dir: Option<PathBuf>,
     chat_title: impl FnOnce() -> Option<String>,
 ) -> Option<Event> {
+    let mut end = End::Well;
     let (kind, key) = match name {
         EVENT_PROMPT_COMPLETE => {
             let stop_reason = payload.get("stopReason").and_then(|value| value.as_str())?;
             if stop_reason == "cancelled" {
                 return None;
+            }
+            if matches!(stop_reason, "error" | "timeout" | "crashed" | "interrupted") {
+                let code = payload.pointer("/error/providerCode");
+                let code = code.and_then(serde_json::Value::as_str);
+                end = if code.is_some_and(ProviderErrorKind::is_limit) {
+                    End::AtLimit
+                } else {
+                    End::Failed
+                };
             }
             (Kind::TurnFinished, "turnId")
         }
@@ -200,11 +227,23 @@ fn agent_event_lazy(
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned)
         };
+        let written = payload
+            .pointer("/toolCall/title")
+            .and_then(serde_json::Value::as_str);
+        let tool_title = written.and_then(super::payload::sanitize_title);
+        // A title that only is as long as the command may say something else.
+        let is_the_command = || match payload.pointer("/toolCall/rawInput/command") {
+            Some(command) => {
+                let title = written.map(|title| title.trim().trim_matches('`').trim());
+                title.is_some() && title == command.as_str().map(str::trim)
+            }
+            None => true,
+        };
         PermissionDetails {
-            tool_title: payload
-                .pointer("/toolCall/title")
-                .and_then(serde_json::Value::as_str)
-                .and_then(super::payload::sanitize_title),
+            is_as_written: written.is_some()
+                && tool_title.as_deref() == written.map(str::trim)
+                && is_the_command(),
+            tool_title,
             allow_once: option_id("allow_once"),
             reject_once: option_id("reject_once"),
             look_first: crate::crew::installed().and_then(|store| store.look_first(&id)),
@@ -220,6 +259,7 @@ fn agent_event_lazy(
         created: now(),
         excluded_device: None,
         permission,
+        end,
     })
 }
 

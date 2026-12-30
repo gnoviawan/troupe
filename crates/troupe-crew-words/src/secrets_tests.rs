@@ -39,6 +39,30 @@ fn credentials_are_found_in_other_wordings() {
 }
 
 #[test]
+fn credentials_with_an_indonesian_name_are_found() {
+    for text in [
+        "Kata sandi WiFi: kopi2024", "Kata sandi WiFi: kopisusu", "kata sandi: kopisusu", "Sandi: kopisusu", "sandi: kopi susu",
+        "Kata sandinya adalah kopisusu", "Kata sandinya kopi2024", "Sandi WiFi: kopisusu", "Sandi baru kamu: kopisusu",
+        "Kata sandi untuk toko: kopisusu", "Password untuk WiFi: kopisusu", "| Kata sandi | kopisusu |", "katasandi=kopisusu",
+        "Kode sandi: kopisusu", "Kunci API: abc-def", "Kunci rahasia adalah abcdef", "kunci=kopi2024", "Kredensial: ana/kopisusu",
+        "Kode verifikasi 482913", "Kode masuk: 4829", "Kode keamanannya 482913", "Kode OTP kamu 482913",
+    ] {
+        assert!(contains_secret(text), "{text}");
+    }
+}
+
+#[test]
+fn a_value_on_the_next_line_is_found() {
+    for text in [
+        "Password WiFi\n\nkopi2024", "Password WiFi\nkopisusu", "## Kata sandi\n\n**kopisusu**", "Kata sandi WiFi toko\n\nkopi2024",
+        "Here is the password\n\n`hunter2`", "API key\nabc123def", "Kode verifikasi\n\n482913", "Your PIN\n4821", "- Password\n- hunter2",
+        "Sandi\nkopi2024",
+    ] {
+        assert!(contains_secret(text), "{text}");
+    }
+}
+
+#[test]
 fn ordinary_messages_pass() {
     for text in [
         "You are on the Basic plan until May.", "Each token holder gets one.", "See https://shop.example.com/item?id=42",
@@ -51,6 +75,12 @@ fn ordinary_messages_pass() {
         "https://medium.example.com/@ana/hello", "Open http://localhost:8080/a or mail ana@example.com",
         "https://www.youtube.example.com/watch?v=dQw4w9WgXcQ&t=42", "Meet Mon/Wed/Fri, 09:30-10:15, +62 812-3456-7890",
         "Order #48213 ships 2026-12-24. Total: $1,204.50", "",
+        "Kata kunci: kopi gayo", "Kata kunci: kopi2024", "Kata kunci\nkopi2024", "Kata sandi wajib diisi.", "Kata sandi adalah hal yang penting.",
+        "Sandi: 081234567890", "Bu Sandi: 0812-3456-7890", "Sandi: +62 812 3456 7890", "Sandi: 450.000",
+        "Sandi: sudah bayar 3 karton", "Sandi sudah kirim INV0412", "Pesanan Sandi\nBudi", "Kode pos: 40115", "Kode promo: KOPI2024",
+        "Resep rahasia: dua sendok gula aren", "Kunci toko ada di laci.", "Kunci: datang lebih awal", "Lupa kata sandi?\nKlik tautan ini.",
+        "I reset your password\nThanks", "Ganti kata sandi\nBesok", "## Change your password\n\nHello!",
+        "- Name\n- Password\n- Address", "We never ask for your password.\nThanks", "I changed the password\n\nThe shop opens at ten.",
     ] {
         assert!(!contains_secret(text), "{text}");
     }

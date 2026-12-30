@@ -22,6 +22,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 /// The face beside what a teammate said.
 pub(super) const FACE: f32 = 32.0;
+/// The height of the row that says what a teammate does, under their own words.
+const WORKING: f32 = 20.0;
 /// Where the words of an answer begin: beside its face.
 const WORDS: f32 = FACE + 12.0;
 
@@ -87,6 +89,8 @@ pub fn view(
     let mut over = (0, 0);
     // Whether the last row drawn is the member's own, so that a card under it needs no face.
     let mut theirs = false;
+    // Whether that row has steps and no words yet.
+    let mut only_steps = false;
     // What was said in a group is in the group: here one line opens it. Detailed shows all of it.
     let runs = if all { BTreeMap::new() } else { group_runs::runs(handed.posts, &shown) };
     let rounds = if all { Rounds::default() } else { Rounds::of(s, session, &shown) };
@@ -233,7 +237,9 @@ pub fn view(
             let ends = item.is_none() && next_tool == tools.len() && !question && after.iter().all(Option::is_none);
             under = (phone && can_copy && !busy && ends).then(|| talk::copy(s, look, own));
         }
-        let prose = col().w_full().child(prose).children(media);
+        // The first piece of an answer can be blank. It has the height of the line that comes.
+        let line = if message.streaming { look.prose().line_height } else { 0.0 };
+        let prose = col().w_full().min_h(line).child(prose).children(media);
         let words = talk::held(look, prose.key(key), own, true);
         let parts = tool_steps(s, look, member, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
         // The steps are here before the words: the row keeps its name when they come.
@@ -264,7 +270,7 @@ pub fn view(
         later = steps.split_off(since);
         if let Some(first) = steps.first() {
             content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &steps));
-            theirs = true;
+            (theirs, only_steps) = (true, true);
         }
     }
     content = content.children(handed_off).children(goes_on);
@@ -278,12 +284,22 @@ pub fn view(
     content = content.children(item.map(|i| asked(s, look, member, session, i, theirs)));
     if let Some(first) = later.first() {
         content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &later));
-        theirs = true;
+        (theirs, only_steps) = (true, true);
     }
     content = content.children(noted).children(went_on.last(look, &member.name));
     // Nothing is being worked on while the card or a question waits for the user.
     if busy && !waiting && !question {
-        content = content.child(working(s, look, member, session, now_in, theirs, ends));
+        // The first word takes the room under the row, so that nothing over it moves. What is said in a
+        // group is not said here.
+        let words = look.prose().line_height;
+        let room = match now_in {
+            Some(_) => 0.0,
+            None if !theirs => look.first_word() + look.gap() + WORKING,
+            None if only_steps => WORKING + talk::BETWEEN + words,
+            None => 0.0,
+        };
+        let row = working(s, look, member, session, now_in, theirs, ends);
+        content = content.child(col().key("crew-now-room").w_full().min_h(room).child(row));
     }
     if !messages.is_empty() && !busy && !waiting && !question {
         content = content.children(super::app_notice::rows(s, look, member, session));
@@ -317,8 +333,10 @@ pub fn view(
     // is noted before the answer too, so the first of a second try counts as well.
     let asked = shown.iter().rfind(|m| m.role == Role::User).map_or("", |m| m.id.as_str());
     let answers = ui::workspace::swapped("crew-chat-answers", format!("{session} {asked} {theirs}")) && theirs;
+    // So does the first word after steps, which takes the room that was kept for it.
+    let words = ui::workspace::swapped("crew-chat-first-word", format!("{session} {asked} {only_steps}")) && theirs && !only_steps;
     let made = ui::workspace::swapped("crew-chat-made", format!("{session} {}", s.made_shape()));
-    let content = if swapped || answers || made || s.chat_card_waits(session) { content.instant_changes() } else { content };
+    let content = if swapped || answers || words || made || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))

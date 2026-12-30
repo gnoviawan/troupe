@@ -232,6 +232,27 @@ fn a_refused_member_save_keeps_the_app_and_says_so() {
     assert_eq!(sent[1].1["member"]["mcpServers"], json!([id]));
 }
 
+/// "Try again in a minute, from its card" sent the person to another place for what a press does.
+#[test]
+fn a_new_app_that_does_not_answer_is_asked_again_where_it_says_so() {
+    let mut rt = at_consent(page(Some("mia")));
+    let id = installed(&mut rt);
+    let answered = |rt: &mut Runtime<State>, reply: Value| {
+        let server = rt.state.session.chat.acp.mcp_servers[0].clone();
+        let deletions = rt.state.session.chat.acp.mcp_deletions(&id);
+        let effect = Effect::ProbeMcpServer { config: Default::default(), server, deletions };
+        edit(rt, move |s| s.mcp_fetched(effect, Ok(reply)));
+        rt.settle_all();
+    };
+    answered(&mut rt, json!({ "status": "disconnected", "tools": [], "error": "ECONNREFUSED" }));
+    assert!(shows(&rt, "Notes does not answer yet.") && shows(&rt, "Try again"));
+    tap_settled(&mut rt, "probe-again");
+    assert!(matches!(rt.state.mcp_ui.install.flow, Flow::Probing { .. }), "{:?}", rt.state.mcp_ui.install.flow);
+    assert!(shows(&rt, "Checking Notes") && !present(&rt, "probe-again"));
+    answered(&mut rt, json!({ "status": "connected", "tools": [{ "name": "read" }] }));
+    assert!(shows(&rt, "Notes is connected") && shows(&rt, "It works. Mia can do 1 thing with it."));
+}
+
 /// What the host answers a member save with: `apps` are Mia's, and Leo has none.
 fn mia_has(apps: Value) -> Value {
     json!({"members": [{"id": "mia", "name": "Mia", "title": "Customer chat", "mcpServers": apps}, {"id": "leo", "name": "Leo", "title": "Inbox"}]})

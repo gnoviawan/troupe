@@ -12,7 +12,7 @@ use ui::overlay::dialog::{Dialog, DialogKind};
 use ui::overlay::{Menu, MenuItem};
 use ui::{Button, ButtonSize, ButtonVariant};
 use model::link_previews::{self, Peek};
-use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM};
+use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM, Waits};
 use ui::type_::{MONO_XS, TEXT_SM};
 
 use crate::State;
@@ -273,7 +273,13 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         taught: crate::crew::skill_press::in_code(s, session),
         // Of somebody an older host kept no name of there is nobody to name.
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
-        worker_waits: session.is_some_and(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0),
+        worker_waits: match session.filter(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0) {
+            None => Waits::No,
+            // A request has the line that says so under its card (`apart_dock`), and the sheet of a
+            // question or a form, which takes the place of that line, names who asks.
+            Some(id) if s.only_reads(id) => Waits::Beside,
+            Some(_) => Waits::InRow,
+        },
         folds: None,
         watched: session.and_then(|id| s.crew_home_member(id)).and(session).map(crate::crew::unseen::in_code),
         scope,
@@ -445,6 +451,9 @@ impl State {
     /// dismissal reset.
     pub(crate) fn seed_composer(&mut self, session_id: &str, typed: &str, tx: &mut rune::Tx) {
         let host = crate::composer::Host::Chat(session_id.to_owned());
+        if self.composer_locked(&host) {
+            return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
+        }
         self.composer_draft_seeded(&host);
         let draft = self.draft_mut(&host);
         draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(typed));

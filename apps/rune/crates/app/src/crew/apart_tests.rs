@@ -203,6 +203,27 @@ fn the_dock_says_who_waits_and_not_that_they_work() {
     }
 }
 
+/// The last row of the talk said it too, a hand above the card and the foot.
+#[test]
+fn a_chat_apart_in_code_says_once_who_needs_the_person() {
+    for size in [DESKTOP, PHONE, SMALL] {
+        let mut rt = runtime_with(scene(crew::apart_asks_code_scene), size);
+        assert!(present(&rt, CARD), "{size:?}");
+        let said = |rt: &Runtime<State>, words: &str| {
+            rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).count()
+        };
+        assert_eq!((said(&rt, "Bima needs you"), said(&rt, "What Bima did")), (1, 1), "{size:?}");
+        let foot: Vec<String> = words_in(&rt, "crew-apart-foot").into_iter().map(|(words, _)| words).collect();
+        assert_eq!(foot, ["Bima needs you", "Stop"], "{size:?}");
+
+        update(&mut rt, |s| {
+            s.crew_ui.approvals.apply(&json!({"requests": []})).expect("the request is gone");
+        });
+        // The words of who works shine, which draws them twice in one place.
+        assert!(said(&rt, "Bima needs you") == 0 && says(&rt, "Bima is working"), "{size:?}");
+    }
+}
+
 /// The question stands in the talk, and what the person can do here stays under it.
 #[test]
 fn the_way_back_is_in_the_bar_on_one_line_also_under_a_question() {
@@ -258,8 +279,8 @@ fn what_that_work_needs_is_at_the_teammate_on_today_and_in_a_notice() {
     s.apply(requests_frame(again.clone()));
     again[0]["requestId"] = json!("perm-new");
     s.apply(requests_frame(again));
-    let bodies: Vec<&str> = s.notify.sent.iter().map(|n| n.body.as_str()).collect();
-    assert_eq!(bodies, ["Bima for teammates — needs approval"]);
+    let told: Vec<_> = s.notify.sent.iter().map(|n| (n.title.as_str(), n.body.as_str())).collect();
+    assert_eq!(told, [("Bima for teammates", "Bima wants to send the receipt to Toko Rasa")]);
     s.notification_clicked(&Target::Chat(ASKED.into()).encode());
     assert_eq!(s.crew.crew_page, chat(ASKED));
 

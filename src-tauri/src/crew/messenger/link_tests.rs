@@ -323,6 +323,7 @@ async fn before_somebody_connects_there_is_no_file_and_nothing_to_ask() {
         created: events::now(),
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     };
     assert!(!rings_for(&ended) && !is_used());
     assert_eq!(host.state(), NOTHING);

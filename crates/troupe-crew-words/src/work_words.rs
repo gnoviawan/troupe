@@ -116,6 +116,17 @@ pub fn line(work: &CrewWork, about: &About<'_>) -> String {
     }
 }
 
+/// What stands between the teammate's name and the title of a job that wants an answer.
+#[must_use]
+pub fn wants(work: &CrewWork) -> &'static str {
+    match work.why {
+        Some(Why::Asks) => "has a question about",
+        Some(Why::Stuck) => "is stuck on",
+        Some(Why::Cannot) => "can't finish",
+        _ => "needs your answer on",
+    }
+}
+
 /// `line` with each number tied to its unit, so that it breaks between no two of them.
 fn unbroken(line: &str) -> String {
     let number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+pub use troupe_crew_words::work_words::wants;
 use troupe_protocol::ws::{CrewWork, CrewWorkPhase as Phase, CrewWorkState as Is, CrewWorkWhy as Why};
 
 use crate::crew_rooms::Turn;
@@ -56,17 +57,6 @@ pub fn ms(at: u64) -> i64 {
 pub fn how_far(work: &CrewWork) -> String {
     let goal = work.goal.trim();
     count(work).map_or_else(|| format!("“{goal}”"), |count| format!("“{goal}”, {count}"))
-}
-
-/// What stands between the teammate's name and the title of a job that wants an answer.
-#[must_use]
-pub fn wants(work: &CrewWork) -> &'static str {
-    match work.why {
-        Some(Why::Asks) => "has a question about",
-        Some(Why::Stuck) => "is stuck on",
-        Some(Why::Cannot) => "can't finish",
-        _ => "needs your answer on",
-    }
 }
 
 /// Why it wants an answer: the teammate's question, else the words of the card.

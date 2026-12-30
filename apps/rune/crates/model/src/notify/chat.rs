@@ -28,6 +28,11 @@ pub fn is_notifiable_stop_reason(reason: Option<&str>) -> bool {
     reason.is_some_and(|reason| NOTIFIABLE_STOP_REASONS.contains(&reason))
 }
 
+/// Whether a turn ended with an error. Such an end pings only where [`Session::tells_failure`] says so.
+pub fn is_failure(reason: Option<&str>) -> bool {
+    matches!(reason, Some("error" | "timeout" | "crashed"))
+}
+
 /// `AgentChatNotifySession`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
@@ -39,12 +44,21 @@ pub struct Session {
     pub stop_reason: Option<String>,
     /// A command the agent left running in the background has not ended.
     pub background_running: bool,
+    /// A failed turn pings too: this is the chat of a teammate, whom somebody waits for. The React
+    /// client has no such chats.
+    pub tells_failure: bool,
 }
 
 impl Session {
     /// `sessionCanNotify`: a saved chat with a project.
     fn can_notify(&self) -> bool {
         !self.ephemeral && !self.project_id.is_empty()
+    }
+
+    /// Whether the last turn ended in a way that pings.
+    fn end_pings(&self) -> bool {
+        let reason = self.stop_reason.as_deref();
+        is_notifiable_stop_reason(reason) || self.tells_failure && is_failure(reason)
     }
 
     fn idle(&self) -> bool {
@@ -105,7 +119,7 @@ pub fn decide(prev: Option<&Snapshot>, next: &Snapshot) -> Vec<Event> {
                 || !session.can_notify()
                 || session.busy
                 || session.queue_length > 0
-                || !is_notifiable_stop_reason(session.stop_reason.as_deref())
+                || !session.end_pings()
                 || next.viewing_session_id.as_deref() == Some(session_id.as_str())
             {
                 continue;
@@ -279,6 +293,7 @@ pub fn snapshot(
                 turn_end_seq: notice.and_then(|n| n.get("seq")).and_then(Value::as_f64).map_or(0, |seq| seq.max(0.0) as u64),
                 stop_reason: notice.and_then(|n| n.get("stopReason")).and_then(Value::as_str).map(str::to_owned),
                 background_running,
+                tells_failure: false,
             };
             (session_id.clone(), entry)
         })

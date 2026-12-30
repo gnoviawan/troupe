@@ -2,6 +2,7 @@
 
 use rune::TextEdit;
 use serde_json::{Value, json};
+use troupe_protocol::ws::WsError;
 
 use super::about_state::AboutTab;
 use super::app_source::{Picker, Place};
@@ -76,6 +77,12 @@ pub fn pick_scene(s: &mut State) {
 /// None of a member's apps has a tool that only reads.
 pub fn none_scene(s: &mut State) {
     open(s, json!({"apps": [{"serverId": "xendit", "name": "Xendit", "status": "ready", "tools": [], "notCheckable": 6}]}));
+}
+
+/// The computer has an older Troupe, which lists no apps to look into.
+pub fn older_scene(s: &mut State) {
+    open(s, json!({"apps": []}));
+    picker(s).checks_read(Err(WsError { code: "unsupported".into(), message: String::new(), details: None }));
 }
 
 pub fn sign_in_scene(s: &mut State) {
