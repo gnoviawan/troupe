@@ -36,6 +36,7 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 
 /// Whether the talk in `group` is long since its newest topic: by the member whose
 /// AI has the most in use, and by the messages of people when no AI there says it.
+/// Until the logs were read nobody knows whether one does.
 fn is_long(
     crew: &CrewStore,
     state: &CrewState,
@@ -45,7 +46,7 @@ fn is_long(
     let place = Place::Group {
         id: group.id.clone(),
     };
-    let mut is_told = false;
+    let mut is_told = !crew.long_talks().were_read();
     for member in group.members.iter().filter_map(|id| state.member(id)) {
         let Some(chat) = state.chat_in(member, &place) else {
             continue;
