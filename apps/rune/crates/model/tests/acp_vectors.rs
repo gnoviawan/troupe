@@ -163,6 +163,12 @@ fn replay(vector: &Value) -> Result<usize, String> {
                 effects.extend(acp::step(&mut state, Event::SessionPayloadRead(tail, Ok(None)), &mut env));
                 continue;
             }
+            // Its transport cannot list the host's agents.
+            if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ListHostAgents { .. })) {
+                let list = effects.remove(index);
+                effects.extend(acp::step(&mut state, Event::AgentCommandDone(list, json!([])), &mut env));
+                continue;
+            }
             // Its `loadAgentConfigs` answers an empty list.
             if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ReadAgentConfigs { .. })) {
                 let Effect::ReadAgentConfigs { open } = effects.remove(index) else { unreachable!() };

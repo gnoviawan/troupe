@@ -198,6 +198,123 @@ fn asked(s: &State, wanted: WsRequestType) -> usize {
     s.session.sync.sent.iter().filter(|command| matches!(command, Command::Call { kind, .. } if *kind == wanted)).count()
 }
 
+/// The host's answer to an open that asks which agent has the chat.
+fn host_agents(s: &mut State, agents: Value) {
+    let call = last_call(s, WsRequestType::ListAgents);
+    hear(s, Output::Reply { call, result: Ok(Some(agents)) });
+}
+
+/// `agent-3` has the chat, and left one command running in it.
+fn owner() -> Value {
+    json!([{ "id": "agent-3", "configId": "claude", "ownsSession": [CHAT], "workingSessions": [],
+        "capabilities": { "sessionCapabilities": { "resume": {} } },
+        "backgroundCommands": { "revision": 3, "sessions": { CHAT: [{ "toolCallId": "dev-server", "status": "running" }] } } }])
+}
+
+#[test]
+fn an_idle_chat_opens_on_the_agent_that_has_it_and_keeps_its_commands() {
+    let (mut s, call) = reopening();
+    hear(&mut s, ended_turn(call, Some("claude")));
+    host_agents(&mut s, owner());
+    let resume = last_call(&s, WsRequestType::ResumeSession);
+    hear(&mut s, prompt(4, "t-2", "second ask"));
+    hear(&mut s, Output::Reply { call: resume, result: Ok(Some(json!({}))) });
+    hear(&mut s, words(5, "one"));
+
+    let session = &s.session.chat.acp.sessions[CHAT];
+    assert_eq!((session.agent_id.as_str(), session.status), ("agent-3", SessionStatus::Active));
+    assert_eq!(session.background_commands.as_ref().expect("its commands")["commands"][0]["toolCallId"], "dev-server");
+    assert_eq!(asked(&s, WsRequestType::SpawnAgent), 0, "a second agent would take the chat, and the host would stop the command");
+    assert!(working(&s) && text_of(&s).ends_with("second ask\none"), "a turn that starts meanwhile shows: {}", text_of(&s));
+}
+
+#[test]
+fn a_reload_after_a_refresh_does_not_stop_a_chat_that_this_page_has_not_loaded() {
+    for (chats, stops) in [(json!([CHAT, "in-another-tab"]), false), (json!([CHAT]), true)] {
+        let (mut s, call) = reopening();
+        hear(&mut s, ended_turn(call, Some("claude")));
+        let mut agents = owner();
+        agents[0]["ownsSession"] = chats;
+        agents[0]["backgroundCommands"]["sessions"] = json!({});
+        host_agents(&mut s, agents);
+        let resume = last_call(&s, WsRequestType::ResumeSession);
+        hear(&mut s, Output::Reply { call: resume, result: Ok(Some(json!({}))) });
+        s.acp_step(Event::ReloadChat(CHAT.to_owned()));
+        assert_eq!(asked(&s, WsRequestType::KillAgent), usize::from(stops), "the other chat's turn runs on agent-3");
+        assert_eq!(asked(&s, WsRequestType::CloseSession), usize::from(!stops));
+    }
+}
+
+#[test]
+fn a_report_that_came_while_the_host_was_asked_wins_over_an_older_list() {
+    let (mut s, call) = reopening();
+    hear(&mut s, ended_turn(call, Some("claude")));
+    let report = json!({ "_onBackgroundCommands": { "agentId": "agent-3", "sessionId": CHAT, "revision": 4, "commands": [] } });
+    s.acp_step(serde_json::from_value(report).expect("an event"));
+    let stopped = json!({ "_onAgentWorking": { "agentId": "agent-3", "sessionId": CHAT, "working": false } });
+    s.acp_step(serde_json::from_value(stopped).expect("an event"));
+    let mut agents = owner();
+    agents[0]["workingSessions"] = json!([CHAT]);
+    host_agents(&mut s, agents);
+    assert_eq!(s.session.chat.acp.sessions[CHAT].agent_working, Some(false), "queued prompts would wait for good");
+    let commands = s.session.chat.acp.sessions[CHAT].background_commands.clone().expect("its commands");
+    assert_eq!((commands["revision"].as_f64(), &commands["commands"]), (Some(4.0), &json!([])));
+}
+
+#[test]
+fn a_running_turn_shows_on_the_agent_that_has_the_chat() {
+    let (mut s, call) = reopening();
+    s.session.chat.acp.agent_status.remove("agent-1");
+    let mut tail = mid_turn(call);
+    if let Output::Reply { result: Ok(Some(tail)), .. } = &mut tail {
+        tail["metadata"]["agentConfigId"] = json!("claude");
+        tail["metadata"]["cwd"] = json!("/work");
+    }
+    hear(&mut s, tail);
+    hear(&mut s, words(6, "two"));
+    host_agents(&mut s, owner());
+    assert_eq!(s.session.chat.acp.sessions[CHAT].agent_id, "agent-3");
+    assert!(working(&s) && text_of(&s).ends_with("second ask\none two"), "{}", text_of(&s));
+    assert_eq!(asked(&s, WsRequestType::SpawnAgent) + asked(&s, WsRequestType::ResumeSession), 0);
+    hear(&mut s, done(7, "t-2"));
+    assert!(!working(&s));
+}
+
+#[test]
+fn a_host_that_cannot_list_its_agents_still_opens_the_chat() {
+    let (mut s, call) = reopening();
+    let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
+    s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+    hear(&mut s, ended_turn(call, Some("claude")));
+    let call = last_call(&s, WsRequestType::ListAgents);
+    let error = WsError { code: "unsupported".into(), message: "no such list".into(), details: None };
+    hear(&mut s, Output::Reply { call, result: Err(error) });
+    assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1);
+}
+
+#[test]
+fn a_chat_does_not_go_back_to_an_agent_that_failed_here() {
+    let (mut s, call) = reopening();
+    let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
+    s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+    s.session.chat.acp.agent_status.insert("agent-3".into(), json!("error"));
+    hear(&mut s, ended_turn(call, Some("claude")));
+    host_agents(&mut s, owner());
+    assert_eq!((asked(&s, WsRequestType::SpawnAgent), asked(&s, WsRequestType::ResumeSession)), (1, 0));
+}
+
+#[test]
+fn a_link_replaced_while_the_host_is_asked_for_the_owner_asks_again() {
+    let (mut s, call) = reopening();
+    hear(&mut s, ended_turn(call, Some("claude")));
+    let old = last_call(&s, WsRequestType::ListAgents);
+    s.connect(Host::quiet());
+    s.flush_chat();
+    assert_ne!(last_call(&s, WsRequestType::ListAgents), old);
+    host_agents(&mut s, owner());
+    assert_eq!(asked(&s, WsRequestType::ResumeSession), 1);
+}
+
 /// Leaves for another computer, comes back and opens the chat again.
 fn there_and_back(s: &mut State) -> u64 {
     s.reset_for_host_switch();
@@ -218,10 +335,12 @@ fn a_change_of_computer_ends_an_open_that_waits_for_its_agent() {
     let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
     s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
     hear(&mut s, ended_turn(call, Some("claude")));
+    host_agents(&mut s, json!([]));
     assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1);
     assert!(s.session.chat.acp.history_opening(CHAT));
     let call = there_and_back(&mut s);
     hear(&mut s, ended_turn(call, Some("claude")));
+    host_agents(&mut s, json!([]));
     assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1, "a new start, not the one nobody answers");
 }
 
@@ -324,6 +443,7 @@ fn last_call(s: &State, wanted: WsRequestType) -> u64 {
 fn a_chat_whose_agent_is_not_in_the_list_reads_the_list_again_before_it_opens() {
     let (mut s, call) = reopening();
     hear(&mut s, ended_turn(call, Some("claude")));
+    host_agents(&mut s, json!([]));
     assert_eq!(asked(&s, WsRequestType::SpawnAgent), 0);
     let call = last_call(&s, WsRequestType::StoreRead);
     let list = json!({ "exists": true, "revision": 2, "value": [{ "id": "claude", "name": "Claude", "command": "claude" }] });
@@ -334,6 +454,7 @@ fn a_chat_whose_agent_is_not_in_the_list_reads_the_list_again_before_it_opens() 
     for result in [Ok(Some(json!({ "exists": false }))), Err(WsError { code: "closed".into(), message: "gone".into(), details: None })] {
         let (mut s, call) = reopening();
         hear(&mut s, ended_turn(call, Some("claude")));
+        host_agents(&mut s, json!([]));
         let reads = asked(&s, WsRequestType::StoreRead);
         let call = last_call(&s, WsRequestType::StoreRead);
         hear(&mut s, Output::Reply { call, result });
@@ -409,6 +530,7 @@ fn a_turn_that_begins_while_the_open_is_refused_shows() {
 fn a_link_replaced_while_the_list_of_agents_is_read_asks_again() {
     let (mut s, call) = reopening();
     hear(&mut s, ended_turn(call, Some("claude")));
+    host_agents(&mut s, json!([]));
     let old = last_call(&s, WsRequestType::StoreRead);
     s.connect(Host::quiet());
     s.flush_chat();

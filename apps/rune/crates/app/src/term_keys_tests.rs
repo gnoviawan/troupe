@@ -192,7 +192,8 @@ fn a_toast_on_the_phone_leaves_the_key_bar_free() {
     for n in 0..20 {
         rt.frame(0.1 + f64::from(n) * 0.05);
     }
-    let toast = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Could not save")).expect("the toast").rect;
+    let card = format!("toast{}", rt.state.toasts.visible()[0].id);
+    let toast = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(&card)).expect("the toast's card").rect;
     assert!(toast[1] + toast[3] <= bar[1], "{toast:?} over {bar:?}");
     assert!(toast[1] > 400.0, "and not far above it: {toast:?}");
 }
