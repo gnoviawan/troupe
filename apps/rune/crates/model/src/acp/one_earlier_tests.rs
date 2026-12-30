@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::Ids;
 use crate::acp::splice::{Band, splice_switch_transcript};
+use crate::acp::types::SessionStatus;
 use crate::acp::{Effect, Env, Event, OpenHistoryOptions, OpenHistoryRequest, State, step};
 
 struct Counter(u64);
@@ -185,4 +186,25 @@ fn a_topic_longer_than_a_page_brings_its_tool_calls_page_by_page() {
     assert_eq!(calls(&state, "t10"), ["call9", "call10"], "the call stands above the answer");
     run(&mut state, Event::LoadOlderMessages("t10".into(), 1), None);
     assert_eq!(in_order(&state, "t10"), all_in_order(8));
+}
+
+#[test]
+fn the_topics_that_were_read_stay_while_the_chat_goes_on_with_its_agent() {
+    let (mut state, _) = open(true);
+    scroll_up(&mut state, "t10");
+    let mut ids = Counter(0);
+    let mut env = Env { now: 1_000.0, ids: &mut ids, server_history: false };
+    let agents = json!([{ "id": "mia", "ownsSession": ["t10"], "capabilities": { "sessionCapabilities": { "resume": {} } } }]);
+    let fx = step(&mut state, Event::AgentCommandDone(Effect::ListHostAgents { open: 1 }, agents), &mut env);
+    let resume = fx.into_iter().find(|e| matches!(e, Effect::ResumeSession { .. })).expect("an idle chat is resumed");
+    scroll_up(&mut state, "t10");
+    step(&mut state, Event::AgentCommandDone(resume, json!({})), &mut env);
+    assert_eq!(state.sessions["t10"].status, SessionStatus::Active);
+    assert_eq!(shown(&state, "t10"), topics(7));
+
+    let new_agent = OpenHistoryOptions { force_new_agent: true, ..Default::default() };
+    let read = run(&mut state, Event::OpenHistorySession(OpenHistoryRequest("t10".into(), Some(new_agent), 2)), None);
+    assert_eq!(read, ["t10", "t9"], "a new agent for the chat is no reason to read every topic");
+    scroll_up(&mut state, "t10");
+    assert_eq!(shown(&state, "t10"), topics(8));
 }
