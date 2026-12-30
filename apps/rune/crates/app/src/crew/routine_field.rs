@@ -36,7 +36,7 @@ pub(crate) enum Field {
 impl Field {
     /// The field one of the host's reasons is about, and what to say there. The code decides; None
     /// for one that only its words place. `event` is the app's side, when that is what is saved.
-    pub(super) fn of_reason(issue: &Issue, event: Option<&Event>) -> Option<(Field, String)> {
+    pub(in crate::crew) fn of_reason(issue: &Issue, event: Option<&Event>) -> Option<(Field, String)> {
         match issue.code.as_str() {
             "event_cadence_out_of_range" => {
                 let what = if event.is_some() { "An app can be checked every 5" } else { "A page can be looked at every 15" };
@@ -66,7 +66,7 @@ impl Field {
     }
 
     /// The part of the form a problem with a page is about, and the sentence for there.
-    pub(super) fn of_page(problem: CrewPageProblem) -> (Field, String) {
+    pub(in crate::crew) fn of_page(problem: CrewPageProblem) -> (Field, String) {
         let words = pages::problem_words(problem);
         match problem {
             CrewPageProblem::AlreadyUnder => (Field::Page(PagePart::Tell), format!("{words}. Enter a lower one.")),

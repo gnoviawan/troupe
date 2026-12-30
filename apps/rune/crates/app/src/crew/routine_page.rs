@@ -363,7 +363,8 @@ impl State {
         }
         if let Some(at) = aside {
             let how = self.goes_on(&self.crew_ui.routines.parked[at]);
-            return self.toasts.push(self.now, ToastKind::Info, "Troupe looked at the page", Some(how.as_str()));
+            self.toasts.push(self.now, ToastKind::Info, "Troupe looked at the page", Some(how.as_str()));
+            return;
         }
         let Some((draft, then)) = self.crew_ui.routines.dialog.as_mut().zip(wanted) else { return };
         if draft.page.tried().is_none() {

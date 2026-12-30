@@ -7,6 +7,7 @@ use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::{CrewPagePrice, CrewPageTried};
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h};
+use ui::overlay::FieldMenu;
 use ui::type_::sans;
 use ui::{Button, ButtonVariant, Segmented, Spinner};
 

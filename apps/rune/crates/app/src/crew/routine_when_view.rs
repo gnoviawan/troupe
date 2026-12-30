@@ -5,7 +5,7 @@ use rune::{El, TextEdit, col, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h, pressed_toggle};
-use ui::overlay::{DateTimeField, Minute};
+use ui::overlay::{DateTimeField, FieldMenu, Minute};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Segmented};
 

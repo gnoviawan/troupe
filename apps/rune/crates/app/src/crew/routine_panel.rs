@@ -42,15 +42,22 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     } else {
         ui::shell::COLLAPSED_RAIL
     };
-    Sheet::new("crew-routine-panel", "Routine")
+    let sheet = Sheet::new("crew-routine-panel", "Routine")
         .pane(phone.map_or(WIDTH, |window| window.0))
         .touch(touch)
         // The design dims the page's content, not the rail or the title bar.
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
-        .child(about(s, t, routine, owner, touch))
-        // A page is looked at again when the computer wakes, so there is nothing to choose.
-        .children(watch::panel(s, t, routine, touch))
-        .children((!routine.is_page()).then(|| asleep(s, t, routine, touch, menus)))
+        .child(about(s, t, routine, owner, touch));
+    let sheet = if routine.is_page() {
+        // It is looked at again when the computer wakes, so there is nothing to choose.
+        match watch::panel(s, t, routine, touch) {
+            Some(page) => sheet.child(page),
+            None => sheet,
+        }
+    } else {
+        sheet.child(asleep(s, t, routine, touch, menus))
+    };
+    sheet
         .child(recent_runs(s, t, routine, owner, touch))
         .footer(
             removes(t, "Delete routine…", s.routines_locked(), touch)
