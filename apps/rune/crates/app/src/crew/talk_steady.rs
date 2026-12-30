@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use model::acp::types::{ChatMessage, Role};
 use rune::{El, ScrollPos};
 
-use super::talk::{BETWEEN, COPY_PHONE, Look};
+use super::{BETWEEN, COPY_PHONE, Look};
 use crate::State;
 
 /// Less than this is no move.
