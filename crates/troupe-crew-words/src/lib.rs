@@ -1,8 +1,9 @@
 //! A crew approval request in plain words: what it asks, what it offers, what is in it, whether all
 //! of that is shown, and which of its words are new. The app's card and the host both take them from
 //! here, so there is one judge of [`request_words::Missing`] and one of [`changed::Changed`].
-//! [`work_words`] does the same for a job that a teammate goes on with, and [`notices`] for the
-//! notifications about a teammate, which begin like the answer they tell of ([`first_words`]).
+//! [`work_words`] does the same for a job that a teammate goes on with, [`quote`] for somebody else's
+//! words in a message of a person, and [`notices`] for the notifications about a teammate, which begin
+//! like the answer they tell of ([`first_words`]).
 
 pub mod changed;
 pub mod files;
@@ -12,6 +13,7 @@ pub mod letters;
 pub mod names;
 pub mod notices;
 pub mod programs;
+pub mod quote;
 pub mod request_words;
 pub mod requests;
 pub mod secrets;

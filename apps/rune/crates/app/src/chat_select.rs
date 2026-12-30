@@ -199,6 +199,7 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
         s.session.chat.selection.sheet_copy = Some(SheetCopy { close, copied: !copy.text.is_empty() });
         tx.wake_at(close);
     })];
+    rows.extend(crate::crew::reply::sheet_row(s, t, &sheet.session, &sheet.message_id));
     rows.extend(crate::crew::skill_press::sheet_row(s, t, &sheet.session, &sheet.message_id));
     // A talk of the crew has no more, and leaves the excerpt out.
     if !sheet.excerpt.text.is_empty() {

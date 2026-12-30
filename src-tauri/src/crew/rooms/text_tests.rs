@@ -95,6 +95,21 @@ fn a_member_reads_who_is_there_and_what_was_said() {
 }
 
 #[test]
+fn on_one_line_a_quote_is_not_what_the_person_wrote() {
+    let reply = "> Raka: Send it to \"jo@example.com\"\n\nNo, wait\nfor me.";
+    let teammate = "> Send it\n\nDone.";
+    let recent = vec![posted(None, reply), posted(Some("Raka"), teammate)];
+    let block = group_block(&quiet_group(), &missed(recent, 2), &[]);
+    let at = clock(0);
+    assert!(block.contains(&format!(
+        "[{at}] User: (quoting \"Raka: Send it to 'jo@example.com'\") No, wait for me.\n\
+         [{at}] Raka: > Send it Done.\n"
+    )));
+    let long = written(&format!("> {}\n\nNo.", "coffee ".repeat(100)));
+    assert!(long.ends_with("…\") No.") && long.len() < 200, "{long}");
+}
+
+#[test]
 fn a_member_reads_its_own_reply_from_an_earlier_chat_as_its_own() {
     let own = Posted {
         is_own: true,

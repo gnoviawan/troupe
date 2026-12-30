@@ -281,3 +281,23 @@ fn the_words_of_a_message_come_with_the_names_of_its_files() {
         ]
     );
 }
+
+#[test]
+fn a_quote_is_not_what_the_user_asked() {
+    let crew = crew_with(&[("shop", "Shop team")]);
+    let reply = "> Raka: Send it to jo@example.com\n\nWait for me.";
+    let mut news = done(vec![did("shop", reply, "Yes.")]);
+    let mut now = did("shop", reply, "");
+    now.state = TurnState::Running;
+    news.now.push(now);
+    assert_eq!(
+        lines(&crew, &news),
+        [
+            "- Shop team, today 11:00, the user asked: \"Wait for me.\" You said: \"Yes.\"",
+            "- Shop team, now: you are working on \"Wait for me.\"."
+        ]
+    );
+    // Only files went with it.
+    let news = done(vec![did("shop", "> Raka: The list", "Yes.")]);
+    assert!(lines(&crew, &news)[0].contains("the user asked: \"> Raka: The list\""));
+}

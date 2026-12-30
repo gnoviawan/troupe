@@ -47,10 +47,12 @@ pub fn entries(messages: &[ChatMessage], member_chat: bool) -> Vec<String> {
             .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
             .map(|b| b.get("text").and_then(Value::as_str).unwrap_or_default())
             .collect();
-        if crate::js_trim(&text).is_empty() || out.last() == Some(&text) {
+        // What a message to a teammate answers is not a part of the words.
+        let text = if member_chat { crate::crew_via::split(&text).1 } else { text.as_str() };
+        if crate::js_trim(text).is_empty() || out.last().is_some_and(|last| last == text) {
             continue;
         }
-        out.push(text);
+        out.push(text.to_owned());
     }
     out
 }

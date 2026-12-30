@@ -9,6 +9,7 @@
 use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
+use troupe_crew_words::quote::Reply;
 
 use super::*;
 use crate::acp::events;
@@ -382,6 +383,30 @@ async fn a_message_goes_to_who_it_mentions_or_else_to_the_lead() {
     assert_eq!(times(&ana, "Group · Launch\n\nAnd who leads?"), 1);
     assert_eq!(times(&ana, "User: Who is free?"), 1, "what it missed");
     assert_eq!(times(&ben, "And who leads?"), 0);
+}
+
+/// Who gets a message is what the app says, not who is named in its text.
+#[tokio::test]
+async fn a_name_in_the_quote_of_a_reply_wakes_nobody() {
+    let host = host(&["ana", "ben", "cleo"], Some("ana"));
+    let ana = host.agent("ana", vec![]);
+    let ben = host.agent("ben", vec![]);
+    let cleo = host.agent("cleo", vec![]);
+    let reply = Reply::to("Ben", "@cleo has the list, and ana knows it").unwrap();
+
+    let turns = host.send(&reply.over("Thank you"), &["ben"]);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].member_id, "ben");
+    host.ended(&turns[0].id).await;
+    assert_eq!(times(&ben, "> Ben: @cleo has the list"), 1);
+    assert!(ana.lock().is_empty() && cleo.lock().is_empty());
+
+    // Its author has left, so it goes as any message does.
+    let turns = host.send(&reply.over("Who does it now?"), &[]);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].member_id, "ana");
+    host.ended(&turns[0].id).await;
+    assert!(cleo.lock().is_empty());
 }
 
 #[tokio::test]

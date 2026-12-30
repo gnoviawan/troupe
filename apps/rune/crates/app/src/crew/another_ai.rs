@@ -482,8 +482,8 @@ impl State {
     /// What is typed and attached in `from`, now in `to`, under what is there.
     fn move_draft(&mut self, from: &str, to: &str) {
         let Some(old) = self.session.composer.drafts.get_mut(&Host::Chat(from.to_owned())) else { return };
-        let (edit, attachments) = (std::mem::take(&mut old.edit), std::mem::take(&mut old.attachments));
-        if edit.text.is_empty() && attachments.is_empty() {
+        let (edit, attachments, reply) = (std::mem::take(&mut old.edit), std::mem::take(&mut old.attachments), old.reply.take());
+        if edit.text.is_empty() && attachments.is_empty() && reply.is_none() {
             return;
         }
         let host = Host::Chat(to.to_owned());
@@ -494,6 +494,7 @@ impl State {
             add_below(&mut draft.edit, &field::doc_of(&edit).display_text());
         }
         draft.attachments.extend(attachments);
+        draft.reply = draft.reply.take().or(reply);
         self.composer_changed(&host);
     }
 }

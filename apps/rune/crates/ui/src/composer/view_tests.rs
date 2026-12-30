@@ -157,6 +157,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         queue_steer_joins_turn: s.steer,
         resuming: s.resuming,
         history: s.history.then_some((2, 5)),
+        reply: None,
         suggestion: None,
         prompt: s.prompt.then(|| rune::el().key("notice").w_full().h(40.0)).into_iter().collect(),
         mode: Some(ModeView {

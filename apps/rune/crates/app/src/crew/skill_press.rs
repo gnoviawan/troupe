@@ -11,11 +11,11 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::WsError;
-use ui::markdown::Taught;
 use ui::{IconActionButton, IconActionSize};
 
 use super::remembered::steered;
-use super::rooms::{RoomCall, send_payload, words};
+use super::group_outbox::send_payload;
+use super::rooms::{RoomCall, words};
 use super::routine_commands::fingerprint;
 use super::talk::{self, Look, Said};
 use crate::State;
@@ -126,15 +126,11 @@ pub(super) fn beside(s: &State, look: Look, said: Said<'_>, copy: El) -> El {
 }
 
 /// The same under the last answer in Code's transcript, on a desktop.
-pub(crate) fn in_code(s: &State, session: Option<&str>) -> Option<Taught<State>> {
-    let session = session?.to_owned();
-    s.crew_home_member(&session)?;
-    Some(std::rc::Rc::new(move |s: &State, t: &'static Tokens, id: &str| {
-        s.taught_by(&session, id)?;
-        let (session, id) = (session.clone(), id.to_owned());
-        let button = IconActionButton::new(&i::SPARKLES, PRESS).size(IconActionSize::Sm).build(t).key(format!("crew-teach-{id}"));
-        Some(button.on_press(move |s: &mut State| s.teach(&session, &id)))
-    }))
+pub(super) fn in_code(s: &State, t: &'static Tokens, session: &str, id: &str) -> Option<El> {
+    s.taught_by(session, id)?;
+    let (session, id) = (session.to_owned(), id.to_owned());
+    let button = IconActionButton::new(&i::SPARKLES, PRESS).size(IconActionSize::Sm).build(t).key(format!("crew-teach-{id}"));
+    Some(button.on_press(move |s: &mut State| s.teach(&session, &id)))
 }
 
 /// The row under Copy in the sheet a long press opens on a phone.

@@ -1,13 +1,13 @@
 //! One transcript row: the user's message, a turn's activity disclosure, or a visible reply.
 
-use model::acp::types::{ChatMessage, Role};
+use model::acp::types::ChatMessage;
 use rune::{El, col, el, row, text};
-use theme::Tokens;
 use theme::icons as i;
 
 use std::rc::Rc;
 
 use super::attachments::Stands;
+use super::crew_post::{hired, host_post, is_hired_marker};
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, sizes, tool_call, turn};
 use crate::markdown::{self, Waits, classify};
@@ -45,8 +45,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let steered = is_steered(m);
             let via = model::crew_via::of(m);
             let watched = super::watched::is_watched(ctx, s, &m.id);
-            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, watched, Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via))
+            let quote = super::via::replied(ctx, s, m);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, watched, quote.as_ref().map(|quote| quote.1.clone()), Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via, quote.map(|quote| quote.0)))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
@@ -56,13 +57,13 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let tail = ends && !(last && ctx.hooks.end_open);
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
-            let taught = ctx.hooks.taught.as_ref().filter(|_| tail && last && !ctx.phone).and_then(|draw| draw(s, ctx.t, &m.id));
-            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, (taught.is_some(), Shown::of(ctx, s, &m.id)));
+            let beside = ctx.hooks.beside.as_ref().filter(|_| tail).map_or([None, None], |draw| draw(s, ctx.t, &m.id, last, ctx.phone));
+            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, (beside.each_ref().map(Option::is_some), ctx.hooks.worker.clone(), Shown::of(ctx, s, &m.id)));
             let draw = |left: Option<El>| {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
                 let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-                reply(ctx, s, m, &words, &copy, [left, taught], streaming, tail, last, retry)
+                reply(ctx, s, m, &words, &copy, left, beside, streaming, tail, last, retry)
             };
             // What the answer left behind stands close under its words, over its actions. It has
             // presses and states of its own, which the kept row knows nothing of.
@@ -97,6 +98,8 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     if flashed != r.key {
         return out;
     }
+    // A message that a quote leads to is nobody's note: it has no colour and no line at its side.
+    let Some(color) = color else { return out.radius(6.0).fill(ctx.t.colors.foreground.alpha(FLASH)) };
     let ink = super::user_chips::note_hue(ctx.t, color);
     out.radius(6.0).fill(ink.alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], ink)
 }
@@ -147,30 +150,6 @@ fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
         },
         _ => None,
     }
-}
-
-/// The message a crew hire puts on record in place of the prompt it sends.
-fn is_hired_marker(m: &ChatMessage) -> bool {
-    m.role == Role::User && !model::crew_via::is_elsewhere(m) && model::crew_intro::hired_marker(&message_text(m)).is_some()
-}
-
-/// What the host wrote in a crew member's chat, with Copy as the only action.
-fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El> {
-    // A limit notice is in ordinary chats too, and only a member's shows it as a post.
-    let members = ctx.hooks.speaker.is_some();
-    if !members && !model::crew_posts::by_host(&m.id) {
-        return None;
-    }
-    let words = message_text(m);
-    let post = model::crew_posts::read(&m.id, &words).or_else(|| model::crew_posts::notice(&m.id, &words))?;
-    let view = super::crew_post::view(ctx.t, &m.id, &post, ctx.phone);
-    let copy = actions(ctx, &m.id, words.trim().to_owned(), Second::None, last, None);
-    Some(col().w_full().hover_group().child(view).child(copy))
-}
-
-/// The hire as a work row, drawn as the Crew transcript draws it.
-fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
-    col().w_full().pb(12.0).child(super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}")))
 }
 
 /// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).
@@ -226,8 +205,11 @@ pub fn duration(ms: f64) -> String {
     }
 }
 
+/// How much of the ink of words a message has under it for a moment, that somebody went to.
+pub const FLASH: f32 = 0.07;
+
 /// What a message row's second action does.
-enum Second {
+pub(super) enum Second {
     /// The user's message: Edit loads this text into the composer.
     Edit(String),
     /// A reply's tail: Retry sends the last user turn again.
@@ -235,15 +217,16 @@ enum Second {
     None,
 }
 
-/// `MessageActions`: Copy, then Edit (the user's) or Retry (a reply) when the chat offers it,
+/// `MessageActions`: Copy and what stands `beside` it, then Edit (the user's) or Retry (a reply) when the chat offers it,
 /// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
 /// pinned (the last message); the phone, which has no hover, always shows it with 44 px
 /// targets (`touchSlots`).
-fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
+pub(super) fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, beside: Option<El>, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
     let mut buttons = vec![markdown::copy_button(t, size, &format!("copy:message:{}:{id}", ctx.session), text, &ctx.hooks, false)];
+    buttons.extend(beside);
     let (lenses, session) = (ctx.lenses, ctx.session.clone());
     match second {
         Second::Edit(typed) => buttons.push(
@@ -331,17 +314,18 @@ pub(crate) fn is_steered(m: &model::acp::types::ChatMessage) -> bool {
 }
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
-/// `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: bool, via: Option<&'static str>) -> El {
+/// `max-w-[85%]`, with its actions. `quote` is what it answers, over the words that were typed.
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: bool, via: Option<&'static str>, quote: Option<El>) -> El {
     let id = m.id.as_str();
-    let words = &message_text(m);
+    let whole = &message_text(m);
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
-    let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
+    let edit = if whole.is_empty() { Second::None } else { Second::Edit(whole.to_owned()) };
+    let words = if quote.is_some() { model::crew_via::split(whole).1 } else { whole.as_str() };
     let copy = crate::composer::wire::copy_text(words);
     let drawn = super::user_chips::inline(ctx.t, words, &ctx.hooks);
     // A chip can say less than its words. What came from a phone is there to be read whole.
     let is_elsewhere = model::crew_via::is_elsewhere(m);
-    let cuts = is_elsewhere && drawn.text != *words;
+    let cuts = is_elsewhere && drawn.text != words;
     let super::user_chips::Inline { text: shown, spans, links, chips } = if cuts { super::user_chips::plain(words) } else { drawn };
     // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
     let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
@@ -351,10 +335,11 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
         reply: false,
         text: copy.clone(),
         excerpt,
-        edit: (!words.is_empty()).then(|| words.to_owned()),
+        edit: (!whole.is_empty()).then(|| whole.to_owned()),
         retry: false,
     });
-    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true);
+    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).selectable(true);
+    let bubble = if quote.is_some() { bubble.variant(BubbleVariant::Ghost) } else { bubble.variant(BubbleVariant::Muted).align(BubbleAlign::End) };
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
         if tx.button() != rune::PointerButton::Middle {
@@ -369,11 +354,14 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
         );
     }
     content = content.children(media(ctx, id, &m.blocks, Stands::Own));
-    if !words.is_empty() {
-        let said = is_elsewhere.then(|| super::via::quote(ctx.t, words)).flatten().unwrap_or(bubble);
+    if !whole.is_empty() {
+        let said = match quote {
+            Some(quote) => super::via::answers(ctx.t, quote, (!words.is_empty()).then_some(bubble)),
+            None => is_elsewhere.then(|| super::via::quote(ctx.t, words)).flatten().unwrap_or(bubble),
+        };
         content = content.child(super::watched::words(ctx, s, id, said));
     }
-    let bar = actions(ctx, id, copy, edit, last, sheet.clone());
+    let bar = actions(ctx, id, copy, None, edit, last, sheet.clone());
     let content = content.child(match via {
         Some(via) => super::via::beside(ctx.t, ctx.phone, bar, via),
         None => bar,
@@ -386,9 +374,9 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
 }
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
-/// at rest only on the last row. `left` is what the answer left behind, `taught` a press beside Copy.
+/// at rest only on the last row. `left` is what the answer left behind, `beside` the press beside Copy and the one at the end.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, [left, taught]: [Option<El>; 2], streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, left: Option<El>, beside: [Option<El>; 2], streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(sizes::OVER_ACTIONS).child(prose);
@@ -410,7 +398,8 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()).children(taught));
+        let [beside, end] = beside;
+        content = content.child(actions(ctx, id, copy.to_owned(), beside, second, pinned, sheet.clone()).children(end));
     }
     let mut out = col().w_full().py(sizes::ROW).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {

@@ -5,6 +5,7 @@
 //! hand-offs are for the agent only.
 
 use chrono::TimeZone;
+use troupe_crew_words::quote::{parts, Part};
 
 mod elsewhere;
 pub use elsewhere::elsewhere_block;
@@ -80,6 +81,8 @@ pub const NOT_IN_THIS_CHAT: &str =
 pub const MAX_RECENT: usize = 20;
 const MAX_RECENT_BYTES: usize = 8 * 1024;
 const MAX_RECENT_EACH: usize = 1024;
+/// What a message quotes, where both stand on one line, in characters.
+const MAX_QUOTE_BESIDE: usize = 120;
 /// One answer, and all answers of one turn.
 const MAX_ANSWER: usize = 8 * 1024;
 const MAX_ANSWERS: usize = 32 * 1024;
@@ -513,7 +516,10 @@ fn recent_lines(recent: &[Posted]) -> Vec<String> {
             Some(_) if posted.is_own => YOU.to_string(),
             Some(by) => one_line(&by.name),
         };
-        let flat = flat(&posted.text);
+        let flat = match &posted.member {
+            None => written(&posted.text),
+            Some(_) => flat(&posted.text),
+        };
         let short = cut(&flat, MAX_RECENT_EACH);
         let more = if short.len() < flat.len() { "…" } else { "" };
         let line = format!(
@@ -541,6 +547,36 @@ fn clock(at: i64) -> String {
 
 fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The message of a person on one line. The sign of a quote is one only where a
+/// line begins, so here it is said in words what they did not write themselves.
+fn written(text: &str) -> String {
+    let told = parts(text).into_iter().map(|part| match part {
+        Part::Typed(words) => flat(&words),
+        Part::Quoted(words) => {
+            let flat = flat(&words).replace('"', "'");
+            let short: String = flat.chars().take(MAX_QUOTE_BESIDE).collect();
+            let more = if short.len() < flat.len() { "…" } else { "" };
+            format!("(quoting \"{short}{more}\")")
+        }
+    });
+    told.collect::<Vec<_>>().join(" ")
+}
+
+/// What a person typed in the message `text`, without what they quote. All of it
+/// when there is nothing else in it.
+fn without_quotes(text: &str) -> String {
+    let typed = parts(text).into_iter().filter_map(|part| match part {
+        Part::Typed(words) => Some(words),
+        Part::Quoted(_) => None,
+    });
+    let typed = typed.collect::<Vec<_>>().join("\n\n");
+    if typed.trim().is_empty() {
+        text.to_string()
+    } else {
+        typed
+    }
 }
 
 /// A name or title as it may stand in a line or the block.

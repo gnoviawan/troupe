@@ -209,6 +209,9 @@ pub fn view(
             }
             continue;
         }
+        // What a phone's message quotes is drawn by `written`.
+        let (reply, typed) = if theirs || is_elsewhere { (None, words.as_str()) } else { model::crew_via::split(&words) };
+        let words = typed.to_owned();
         let prose = if is_elsewhere {
             super::written::elsewhere(s, look, &words, &crew)
         } else {
@@ -227,8 +230,16 @@ pub fn view(
         let own = Said { session, id: &message.id, words: &words };
         let can_copy = !message.streaming && !words.trim().is_empty();
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
+        let copy = copy.map(|copy| if theirs { super::reply::beside(s, look, own, &member.name, copy) } else { copy });
         if message.role == Role::User {
-            let body = (media.is_none() || !words.trim().is_empty()).then(|| super::unseen::words(s, col().w_full().child(prose), session, &message.id));
+            let is_shown = |to: &str| shown[..n].iter().position(|m| m.id == to).is_some_and(|at| !rounds.hides(at) && !group_runs::hides(&runs, at));
+            let quote = reply.map(|reply| super::reply::quote(s, t, look.prose(), (session, &message.id), &reply, is_shown, phone).0);
+            let prose = col().w_full().child(prose);
+            let body = match quote {
+                Some(quote) => Some(super::reply::over(quote, &words, prose)),
+                None => (media.is_none() || !words.trim().is_empty()).then_some(prose),
+            };
+            let body = body.map(|body| super::unseen::words(s, body, session, &message.id));
             let written = talk::written(look, via, media, copy, body);
             let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
             content = content.child(written).children(knows);
@@ -240,11 +251,11 @@ pub fn view(
         if n + 1 == shown.len() {
             let after = under_last.insert([handed.next(None), handed.rest(), told.last()]);
             let ends = item.is_none() && next_tool == tools.len() && !question && after.iter().all(Option::is_none);
-            under = (phone && can_copy && !busy && ends).then(|| talk::copy(s, look, own));
+            under = (phone && can_copy && !busy && ends).then(|| super::reply::beside(s, look, own, &member.name, talk::copy(s, look, own)));
         }
         // The first piece of an answer can be blank. It has the height of the line that comes.
         let line = if message.streaming { look.prose().line_height } else { 0.0 };
-        let prose = col().w_full().min_h(line).child(prose).children(media);
+        let prose = super::reply::marked(s, look, &message.id, col().w_full().min_h(line).child(prose).children(media));
         let words = talk::held(look, prose.key(key), own, true);
         let parts = tool_steps(s, look, member, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
         // The steps are here before the words: the row keeps its name when they come.

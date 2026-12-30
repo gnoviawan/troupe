@@ -772,3 +772,36 @@ fn a_saved_draft_that_arrives_in_a_focused_composer_keeps_the_keyboard() {
     settle(&mut rt);
     assert_eq!(text(&rt.state, &host), "saved!?");
 }
+
+#[test]
+fn which_message_a_draft_answers_is_there_after_a_restart() {
+    let reply = model::crew_via::Reply::to("Mia", "The mail is ready.");
+    for typed in ["Send it.", ""] {
+        let (mut s, host) = chat();
+        show(&s, &host);
+        s.composer_drafts_tick();
+        answer_read(&mut s, None);
+        type_text(&mut s, &host, typed);
+        s.draft_mut(&host).reply = reply.clone();
+        s.composer_drafts_tick();
+        s.now += DEBOUNCE + 0.1;
+        s.composer_drafts_tick();
+        let (_, _, saved) = calls(&s, WsRequestType::StoreWrite).pop().expect("one write");
+
+        let (mut s, host) = chat();
+        show(&s, &host);
+        s.composer_drafts_tick();
+        answer_read(&mut s, saved.as_str());
+        assert_eq!((text(&s, &host).as_str(), &s.draft(&host).expect("a draft").reply), (typed, &reply));
+    }
+}
+
+#[test]
+fn a_quote_that_somebody_typed_themselves_stays_as_they_typed_it() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, Some("> Mia: The mail is ready.\n\nSend it."));
+    assert_eq!(text(&s, &host), "> Mia: The mail is ready.\n\nSend it.");
+    assert!(s.draft(&host).expect("a draft").reply.is_none());
+}

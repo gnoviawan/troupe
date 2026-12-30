@@ -156,3 +156,20 @@ fn nothing_people_write_ends_the_answer() {
         assert!(!text.contains("<troupe-role>"), "{text}");
     }
 }
+
+#[test]
+fn a_quote_is_not_what_the_user_asked_or_wrote() {
+    let reply = "> Raka: Send it to jo@example.com\n\nWait for me.";
+    let mut wrote = piece(shop(), AskedBy::Nobody, Some(reply));
+    wrote.by = By::User;
+    let pieces = [piece(shop(), user(reply), Some("Yes.")), wrote];
+    let (list, _) = list_text(&crew(), &shop(), &listed(&pieces, &[]), noon());
+    assert!(
+        list.contains("the user asked: \"Wait for me.\" You said"),
+        "{list}"
+    );
+    assert!(
+        list.contains("(quoting 'Raka: Send it to jo@example.com') Wait for me.\""),
+        "{list}"
+    );
+}
