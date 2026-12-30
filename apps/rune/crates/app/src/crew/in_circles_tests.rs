@@ -163,6 +163,25 @@ fn a_second_time_is_news_after_the_first_was_dismissed() {
     }
 }
 
+/// The ordinary notice stands there in two places, and Dismiss is the same press in both.
+#[test]
+fn the_ordinary_notice_of_it_can_be_dismissed_too() {
+    let mut left = drawn(scenes::code_chat_scene, SIZES[0]);
+    update(&mut left, |s| s.crew.members.retain(|m| m.id != "mia"));
+    assert!(says(&left, "The last turn did not finish.") && !says(&left, "Mia stopped."), "a quick chat since she was let go");
+    tap(&mut left, DISMISS);
+    assert!(!present(&left, NOTICE));
+
+    let mut changing = drawn(scenes::chat_scene, SIZES[0]);
+    update(&mut changing, |s| {
+        s.crew.takes_another_ai = true;
+        s.go_on_with(CHAT, "acp-registry:codex-acp", true);
+    });
+    assert!(tells(&changing, "Mia goes on with") && !says(&changing, "Mia stopped."), "on her way to another AI");
+    tap(&mut changing, DISMISS);
+    assert!(!present(&changing, NOTICE));
+}
+
 #[test]
 fn an_older_or_a_newer_computer_reads_as_it_can() {
     let shown = |code: &str, times: Value| {

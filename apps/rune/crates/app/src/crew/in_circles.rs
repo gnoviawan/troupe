@@ -40,6 +40,13 @@ impl State {
         }
     }
 
+    /// The chat shows the error it has no more. Another one is news.
+    pub(crate) fn dismiss_error(&mut self, chat: &str) {
+        let Some(raw) = self.session.chat.acp.sessions.get(chat).and_then(|session| session.last_error.clone().flatten()) else { return };
+        let mark = self.error_mark(chat, raw);
+        self.session.chat.reader.dismissed_error.insert(chat.to_owned(), mark);
+    }
+
     /// Whether this device can ask them to go on, and nobody did yet.
     fn can_go_another_way(&self, chat: &str) -> bool {
         let acp = &self.session.chat.acp;
@@ -63,8 +70,8 @@ impl State {
 }
 
 /// The notice of it, in the place and the size of every failed turn's. The words say all there is, so
-/// it has no Details. `mark` is what a press on Dismiss remembers.
-pub(crate) fn notice(s: &State, t: &'static Tokens, chat: &str, (circles, member): (Circles, &CrewMemberView), mark: String, phone: bool) -> Option<El> {
+/// it has no Details.
+pub(crate) fn notice(s: &State, t: &'static Tokens, chat: &str, (circles, member): (Circles, &CrewMemberView), phone: bool) -> Option<El> {
     if s.chat_reopening(chat) || s.job_tells_of_circles(chat) {
         return None;
     }
@@ -84,9 +91,7 @@ pub(crate) fn notice(s: &State, t: &'static Tokens, chat: &str, (circles, member
     let actions = Actions {
         details: Box::new(|_: &mut State| {}),
         retry: Box::new(move |s: &mut State| s.go_another_way(&asked)),
-        dismiss: Box::new(move |s: &mut State| {
-            s.session.chat.reader.dismissed_error.insert(dismissed.clone(), mark.clone());
-        }),
+        dismiss: Box::new(move |s: &mut State| s.dismiss_error(&dismissed)),
         fix: None,
     };
     Some(error_notice(t, spec, actions))

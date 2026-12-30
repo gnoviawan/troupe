@@ -515,9 +515,7 @@ impl State {
             self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
             return false;
         }
-        if let Some(error) = self.session.chat.acp.sessions.get(session_id).and_then(|s| s.last_error.clone().flatten()) {
-            self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
-        }
+        self.dismiss_error(session_id);
         log::info!("[chat] send the last turn again in {session_id}");
         // What was held back in this chat waits for this turn.
         let leads_queue = self.session.chat.acp.book.awaiting_launch.contains(session_id);
