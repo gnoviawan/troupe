@@ -50,7 +50,7 @@ impl State {
     /// Whether this device can ask them to go on, and nobody did yet.
     fn can_go_another_way(&self, chat: &str) -> bool {
         let acp = &self.session.chat.acp;
-        let waits = acp.prompt_queues.get(chat).is_some_and(|queue| !queue.is_empty());
+        let waits = acp.queued_to_go(chat) > 0;
         let busy = acp.sessions.get(chat).is_none_or(model::acp::types::Session::turn_busy);
         self.last_circles(chat).is_some() && !waits && !busy && !self.only_reads(chat) && !self.works_locked()
     }

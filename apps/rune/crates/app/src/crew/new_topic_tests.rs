@@ -263,13 +263,94 @@ fn send_begins_the_topic_and_the_words_go_out_once_in_its_chat() {
     }
 }
 
+/// Raka's chat crashed with a message waiting in it.
+fn crashed_with(rt: &mut Runtime<State>, words: &str) {
+    update(rt, |s| {
+        let acp = &mut s.session.chat.acp;
+        acp.sessions.get_mut(FROM).expect("a chat").status = model::acp::types::SessionStatus::Error;
+        acp.prompt_queues.insert(FROM.into(), vec![json!({"id": "q1", "blocks": [{"type": "text", "text": words}]})]);
+    });
+    settle(rt);
+}
+
+fn turn_ends(rt: &mut Runtime<State>, chat: &str) {
+    let over = json!({"_onPromptComplete": [{"agentId": "other", "sessionId": chat, "stopReason": "end_turn"}, null]});
+    update(rt, |s| s.acp_step(serde_json::from_value(over).expect("an event")));
+    settle(rt);
+}
+
+#[test]
+fn what_waited_for_the_old_topic_goes_out_only_when_the_person_says_so() {
+    const OLD: &str = "And use the photo with Rina for Sunday.";
+    let one = |words: &str| (TO.to_owned(), words.to_owned());
+    for (of, waits) in [(scenes::chat_scene as Scene, "waiting"), (scenes::code_chat_scene, "queued")] {
+        let mut rt = drawn(of, DESKTOP);
+        crashed_with(&mut rt, OLD);
+        send(&mut rt);
+        chat_comes(&mut rt);
+        answer(&mut rt, went(TO, true));
+        watch(&mut rt);
+        assert_eq!(sent(&rt), [one(NEXT)], "the first message of the topic");
+        assert!(says(&rt, "1 from the topic before") && says(&rt, OLD), "the person sees it");
+        turn_ends(&mut rt, TO);
+        assert_eq!(sent(&rt), [one(NEXT)], "it still waits after the answer");
+
+        // What is sent now does not wait behind it, and says so while the teammate works.
+        update(&mut rt, |s| s.acp_step(model::acp::Event::SendPrompt(TO.into(), "How much are they?".into())));
+        update(&mut rt, |s| s.acp_step(model::acp::Event::SendPrompt(TO.into(), "Per bag.".into())));
+        settle(&mut rt);
+        assert!(says(&rt, &format!("2 {waits}, 1 from before")));
+        turn_ends(&mut rt, TO);
+        turn_ends(&mut rt, TO);
+        let own = [NEXT, "How much are they?", "Per bag."].map(one);
+        assert_eq!(sent(&rt), own);
+
+        tap(&mut rt, &format!("composer-chat-{TO}-queue-steer-0"));
+        settle(&mut rt);
+        assert_eq!(sent(&rt).last(), Some(&one(OLD)));
+        assert!(!says(&rt, "from the topic before"));
+    }
+}
+
+/// Then this window only sees what became of it.
+#[test]
+fn what_waited_stays_too_when_the_topic_began_on_another_device() {
+    let mut rt = drawn(scenes::add_scene, DESKTOP);
+    crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+    chat_comes(&mut rt);
+    watch(&mut rt);
+    assert!(sent(&rt).is_empty() && says(&rt, "1 from the topic before"));
+
+    // The new chat can take messages before this window has read it.
+    let mut rt = drawn(scenes::add_scene, DESKTOP);
+    crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+    watch(&mut rt);
+    update(&mut rt, |s| _ = s.session.chat.acp.sessions.insert(TO.into(), serde_json::from_value(live(TO)).expect("a session")));
+    turn_ends(&mut rt, TO);
+    assert!(sent(&rt).is_empty());
+
+    // With another AI the talk goes on, and so does what waited for it.
+    let mut rt = drawn(scenes::add_scene, DESKTOP);
+    crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+    chat_comes(&mut rt);
+    watch_after(&mut rt, false);
+    assert_eq!(sent(&rt).len(), 1);
+}
+
 #[test]
 fn a_chat_in_which_nothing_was_said_takes_the_words_itself() {
-    let mut rt = drawn(scenes::chat_scene, DESKTOP);
-    send(&mut rt);
-    answer(&mut rt, went(FROM, false));
-    assert_eq!(sent(&rt), [(FROM.to_owned(), NEXT.to_owned())]);
-    assert!(!present(&rt, STRIP) && !tells(&rt, "older Troupe"));
+    for waits in [false, true] {
+        let mut rt = drawn(scenes::chat_scene, DESKTOP);
+        if waits {
+            crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+            update(&mut rt, |s| _ = s.session.chat.acp.sessions.insert(FROM.into(), serde_json::from_value(live(FROM)).expect("a session")));
+        }
+        send(&mut rt);
+        answer(&mut rt, went(FROM, false));
+        assert_eq!(sent(&rt), [(FROM.to_owned(), NEXT.to_owned())]);
+        assert!(!present(&rt, STRIP) && !tells(&rt, "older Troupe"));
+        assert_eq!(says(&rt, "1 from the topic before"), waits);
+    }
 }
 
 #[test]

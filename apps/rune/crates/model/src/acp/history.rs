@@ -585,7 +585,7 @@ impl State {
         let own = if open.owner_refused { open.live_agent.clone() } else { persisted };
         let agent_id = open.owner.unwrap_or(own);
         // A message that waits for the chat needs an agent after all.
-        let only_attaches = open.options.attach_only && self.prompt_queues.get(&open.session_id).is_none_or(Vec::is_empty);
+        let only_attaches = open.options.attach_only && self.queued_to_go(&open.session_id) == 0;
         // Another device added the agent, or the list is still on its way.
         if !owner_connected
             && !only_attaches

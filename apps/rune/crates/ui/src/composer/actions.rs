@@ -53,7 +53,7 @@ pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
         // The strip under a teammate's box says what waits.
         (_, true) | (false, _) if spec.talk.is_some() => return None,
         (false, true) if spec.resuming => "Resuming…",
-        (false, false) if spec.resuming && !spec.queue.is_empty() => "Sends when the chat is ready",
+        (false, false) if spec.resuming && spec.queue.iter().any(|row| !row.left) => "Sends when the chat is ready",
         (true, true) => "Sends after this turn",
         (true, false) if spec.place != Place::Phone && !spec.card_waits && !spec.selector.as_ref().is_some_and(|s| s.open) => "esc to stop",
         _ => return None,

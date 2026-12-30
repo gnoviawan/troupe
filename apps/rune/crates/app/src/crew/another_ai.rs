@@ -11,7 +11,8 @@
 //! changed it sends the message again. After a lost answer nobody knows whose press that was, so this
 //! window counts it as its own unless the message is in the new chat already.
 //!
-//! A new topic goes the same way, on the AI they have (`new_topic`).
+//! A new topic goes the same way, on the AI they have (`new_topic`). What waited then was meant for the
+//! topic before: it stays over the box, and only the person sends it.
 
 use std::collections::BTreeMap;
 
@@ -281,6 +282,7 @@ impl State {
                     // Nothing was said in this chat yet, so it is a new topic already.
                     Some(_) if self.begins_topic_from(from) => {
                         self.crew_ui.other_ai.going.remove(from);
+                        self.session.chat.acp.leave_queue_to_person(from);
                         self.acp_step(Event::LetQueueGo(from.to_owned()));
                         self.send_first_of_topic(from);
                     }
@@ -532,9 +534,10 @@ impl State {
         }
         // The new chat has no row in the chat list yet that names its AI.
         self.session.composer.namespaces.insert(over.to.clone(), format!("config:{}", over.agent));
-        // What waited goes out as soon as the new chat is open, or behind the message that goes first.
+        // What waited goes out behind the message that goes first, or not by itself: that a new topic
+        // began can be known only when the chat is read.
         self.session.chat.acp.move_prompt_queue(&over.from, &over.to);
-        if over.again.is_some() {
+        if over.again.is_some() || self.session.chat.acp.queued_to_go(&over.to) > 0 {
             self.acp_step(Event::HoldForLaunch(over.to.clone()));
         }
         self.read_new_chat(&over.to);
@@ -589,6 +592,9 @@ impl State {
         }
         self.move_draft(from, to, topic);
         self.session.chat.acp.move_prompt_queue(from, to);
+        if topic {
+            self.session.chat.acp.leave_queue_to_person(to);
+        }
         self.acp_step(Event::LetQueueGo(from.to_owned()));
         if sends {
             self.acp_step(Event::LetQueueGo(to.to_owned()));

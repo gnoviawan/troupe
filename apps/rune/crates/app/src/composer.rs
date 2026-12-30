@@ -1259,6 +1259,7 @@ impl State {
                     id,
                     summary,
                     editable,
+                    left: model::acp::prompt::waits_for_person(item),
                 })
             })
             .collect()
