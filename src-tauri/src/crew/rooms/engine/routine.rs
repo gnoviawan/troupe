@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use super::{is_paused, now, target, RoomsEngine, Sent, ROUND};
+use super::{is_paused, now, target, RoomsEngine, Scope, Sent, ROUND};
 use crate::crew::rooms::model::{self, ByRoutine, Entry, RoomError, Turn, TurnState};
 use crate::crew::rooms::store::{command_of_run, Late, STILL_WORKING};
 use crate::crew::routine_chat::{run_of, turn_of_run};
@@ -157,11 +157,8 @@ impl RoomsEngine {
     }
 
     fn stop_routine(&self, id: &str) {
-        if let Err(error) = self.stop_turn(id) {
-            log::warn!(
-                "[crew-rooms] turn {id} of a routine was not stopped: {}",
-                error.code()
-            );
+        if let Err(error) = self.stop(Scope::Turn(id)) {
+            log::warn!("[crew-rooms] turn {id} of a routine was not stopped: {error}");
         }
     }
 

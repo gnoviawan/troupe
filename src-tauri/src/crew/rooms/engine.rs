@@ -434,6 +434,7 @@ impl RoomsEngine {
         }
         log_turn("queued", &queued);
         self.send_changes(std::slice::from_ref(&queued));
+        self.lets_topics_begin(std::slice::from_ref(&queued));
         self.wake();
         Ok(queued)
     }
@@ -444,7 +445,7 @@ impl RoomsEngine {
         if self.store.turn(id)?.is_none() {
             return Err(RoomError::TurnNotFound);
         }
-        Ok(self.stop(Scope::Turn(id))?)
+        Ok(self.stop_by_person(Scope::Turn(id))?)
     }
 
     /// Stops everything a message or turn began.
@@ -452,7 +453,7 @@ impl RoomsEngine {
         if !self.store.has_request(id)? {
             return Err(RoomError::TurnNotFound);
         }
-        Ok(self.stop(Scope::Request(id))?)
+        Ok(self.stop_by_person(Scope::Request(id))?)
     }
 
     /// Ends the open turns of `scope` that `end` has an end for, and stops

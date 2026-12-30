@@ -14,12 +14,26 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::{hired, End, RoomsEngine, Scope};
+use crate::acp::AcpManager;
 use crate::crew::gone::delete_gone_chats;
 use crate::crew::rooms::model::RoomError;
 use crate::crew::rooms::works::send_works;
 use crate::crew::seats::ended_chats;
 use crate::crew::{CrewError, CrewState};
 use crate::logging::redact_session_id;
+
+/// Ends what works for `chat`, its helpers and what they ask too. It can still be
+/// read, and be opened again when it is not over.
+pub(super) async fn stop_all_in(acp: &AcpManager, chat: &str) {
+    if let Some(engine) = crate::acp::orchestrator::installed() {
+        engine.chat_closed(chat).await;
+    }
+    acp.end_chat(chat).await;
+    log::info!(
+        "[crew-rooms] stopped what worked for chat {}",
+        redact_session_id(chat)
+    );
+}
 
 impl RoomsEngine {
     /// Does again what a crew change could not. Answers whether nothing of it
@@ -76,25 +90,20 @@ impl RoomsEngine {
             to_stop.is_empty()
         };
         for chat in over {
-            // The group shows late work as stopped and not as failed.
-            if let Some(entry) = self.sink.late(&chat).and_then(|late| late.entry) {
-                if let Err(error) = self.stop(Scope::Turn(&entry)) {
-                    log::warn!("[crew-rooms] late work of an ended chat is left: {error}");
-                }
-            }
+            self.stop_late(&chat);
             let acp = Arc::clone(&self.acp);
-            runtime.spawn(async move {
-                if let Some(engine) = crate::acp::orchestrator::installed() {
-                    engine.chat_closed(&chat).await;
-                }
-                acp.end_chat(&chat).await;
-                log::info!(
-                    "[crew-rooms] stopped what worked for ended chat {}",
-                    redact_session_id(&chat)
-                );
-            });
+            runtime.spawn(async move { stop_all_in(&acp, &chat).await });
         }
         none_left
+    }
+
+    /// The group shows late work of `chat` as stopped then, and not as failed.
+    pub(super) fn stop_late(&self, chat: &str) {
+        if let Some(entry) = self.sink.late(chat).and_then(|late| late.entry) {
+            if let Err(error) = self.stop(Scope::Turn(&entry)) {
+                log::warn!("[crew-rooms] late work of a chat is left: {error}");
+            }
+        }
     }
 
     /// Deletes the chats of groups that are gone in the background: stopping

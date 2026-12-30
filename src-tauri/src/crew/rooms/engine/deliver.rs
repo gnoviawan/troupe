@@ -156,7 +156,7 @@ impl RoomsEngine {
             );
             Outcome::Wait(Waiting::Busy.into())
         })?;
-        let before_topic = self.chat_before_topic(turn, &member, &place).await?;
+        let before_topic = self.leaves_for_topic(turn, &place).await?;
         let refused = |error| self.not_started(turn, &place, error);
         let _agent = post::hold_place(&self.acp, &self.crew, &member, &place)
             .await
