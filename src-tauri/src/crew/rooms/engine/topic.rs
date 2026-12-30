@@ -9,7 +9,7 @@ use crate::acp::config::SessionId;
 use crate::crew::another_ai::is_busy;
 use crate::crew::place::Place;
 use crate::crew::rooms::model::{Turn, Wait, Waiting};
-use crate::crew::rooms::text::topic_block;
+use crate::crew::rooms::text::{topic_block, Topic};
 use crate::crew::MemberId;
 
 impl RoomsEngine {
@@ -53,7 +53,7 @@ impl RoomsEngine {
                 .iter()
                 .map(|(by, said)| (by.clone(), said.as_str()))
                 .collect();
-            format!("{}\n", topic_block(&last))
+            format!("{}\n", topic_block(Topic::Begins, &last))
         }))
     }
 }

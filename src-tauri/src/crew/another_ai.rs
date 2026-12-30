@@ -27,7 +27,7 @@ use super::chat::{
 use super::model::{CrewError, CrewMember, CrewState, MemberBrain, MemberId};
 use super::place::{Place, PlaceChat};
 use super::rooms::store::By;
-use super::rooms::text::topic_block;
+use super::rooms::text::{topic_block, Topic};
 use super::secrets::contains_secret;
 use super::store::{now_ms, CrewStore};
 use super::turns::escape_troupe_tags;
@@ -37,6 +37,7 @@ use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::claude_limit::ClaudeLimitHandle;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{talks, Talk};
+use crate::acp::session_persistence::SessionPersistence;
 use crate::acp::{AcpManager, AgentActivity};
 use crate::logging::redact_session_id;
 
@@ -409,7 +410,14 @@ impl CrewStore {
             }
             let said = said.unwrap_or_default();
             if old.new_topic {
-                topic = Some(topic_block(&last_words(&said)));
+                // Another AI may have been picked in the topic.
+                let is_told = !told.is_empty() || has_words(&history, chat).await;
+                let topic_is = if is_told {
+                    Topic::GoesOn
+                } else {
+                    Topic::Begins
+                };
+                topic = Some(topic_block(topic_is, &last_words(&said)));
                 break;
             }
             for line in said.iter().rev().flat_map(lines) {
@@ -424,6 +432,13 @@ impl CrewStore {
         let blocks: Vec<String> = topic.into_iter().chain(told).collect();
         (!blocks.is_empty()).then(|| blocks.join("\n"))
     }
+}
+
+/// Whether an AI took a message in `chat` before the one that is on its way.
+/// Without the log nobody knows, and the words for later are never untrue.
+async fn has_words(history: &Arc<SessionPersistence>, chat: &str) -> bool {
+    let said = talks(history, chat).await;
+    said.map_or(true, |said| !said.is_empty())
 }
 
 /// What the user wrote last in a chat, and the answer.

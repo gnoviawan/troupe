@@ -349,7 +349,8 @@ fn a_new_topic_keeps_the_ai_and_the_mark_outlives_the_host() {
 }
 
 /// Of the old talk the AI hears the last words, as often as it is told
-/// everything again: after a restart, and every 19 turns.
+/// everything again: after a stop, a restart, and every 19 turns. That the topic
+/// begins it hears only before anything was written there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_topic_begins_once_and_the_ai_hears_little_of_the_old_one() {
     let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
@@ -402,6 +403,7 @@ async fn a_new_topic_begins_once_and_the_ai_hears_little_of_the_old_one() {
         let told = store.said_before(&host.acp, &new).await.unwrap();
         let last = "\nThe user wrote: \"mode\"\nYou said: \"mode=";
         assert!(told.contains(last), "{told}");
+        assert!(told.contains("The user began a new topic"), "{told}");
         assert!(!told.contains("effort"), "{told}");
         assert!(told.len() < 1024, "{} bytes", told.len());
     }
@@ -414,8 +416,33 @@ async fn a_new_topic_begins_once_and_the_ai_hears_little_of_the_old_one() {
     assert_eq!(before(&next).as_deref(), Some(old.as_str()));
     assert!(store.began_topic(&next));
 
-    // With another AI the topic goes on, and still without the one before it.
+    let goes_on = |told: &str| {
+        assert!(told.contains("The user wrote: \"mode\""), "{told}");
+        for untrue in ["began a new topic", "is over", "were stopped"] {
+            assert!(!told.contains(untrue), "{untrue}: {told}");
+        }
+    };
     says(next.clone(), "pid").await;
+    for after_a_stop in [false, true] {
+        if after_a_stop {
+            let session = SessionId(next.clone());
+            let agent = live_owner(&host.acp, &session).await.unwrap();
+            host.prompt_and_leave(&agent, &session, "hang");
+            let hangs = |records: &[(String, serde_json::Value)]| {
+                let of_person = |(type_, _): &&(String, _)| type_ == "user_prompt";
+                records.iter().filter(of_person).count() == 2
+            };
+            host.log_until(&session, hangs).await;
+            let stopped = host.acp.cancel_prompt(&agent, session.clone()).await;
+            stopped.unwrap();
+            host.acp.wait_turn_idle(&agent, session).await.unwrap();
+        }
+        for store in [&*store, &CrewStore::open(dir.path())] {
+            goes_on(&store.said_before(&host.acp, &next).await.unwrap());
+        }
+    }
+
+    // With another AI the topic goes on, and still without the one before it.
     let by = picked(OTHER, &next);
     let went = go_on_with(&host.acp, &store, "ana", &by, resolve.clone()).await;
     let told = store
@@ -423,7 +450,8 @@ async fn a_new_topic_begins_once_and_the_ai_hears_little_of_the_old_one() {
         .await
         .unwrap();
     assert!(told.contains("The user: pid"), "{told}");
-    assert!(told.contains("The user wrote: \"mode\""), "{told}");
+    let (of_topic, _) = told.split_once("</troupe-new-topic>").unwrap();
+    goes_on(of_topic);
     assert!(!told.contains("The user: mode"), "{told}");
 
     store.let_go("ana").unwrap();
