@@ -266,6 +266,11 @@ pub fn away_scene(s: &mut State) {
     s.mcp_ui.unasked.insert("stripe".into());
 }
 
+pub fn away_light_scene(s: &mut State) {
+    away_scene(s);
+    s.dark = false;
+}
+
 /// The same with two on "Without asking": Bima, who is on, and Leo, who is not.
 pub fn who_free_scene(s: &mut State) {
     who_scene(s);
