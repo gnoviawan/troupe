@@ -1,0 +1,384 @@
+use client::ws::Output;
+use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
+use ui::composer::skills::TOPIC;
+
+use super::*;
+use crate::composer_accounts_tests::{calls, settle};
+use crate::crew::new_topic_scenes as scenes;
+use crate::crew_groups_tests::{says, tells};
+use crate::crew_rooms_tests::{rect, room_delta, update};
+use crate::crew_routines_tests;
+use crate::sync::CLOSED;
+use crate::tests::{present, runtime_with, tap, tap_settled};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const SMALL: (f32, f32) = (320.0, 640.0);
+const GROUP: &str = "shop-team";
+const FROM: &str = "crew-raka";
+const TO: &str = "crew-raka-2";
+const BOX: &str = "composer-chat-crew-raka";
+const STRIP: &str = "crew-topic-strip";
+const LEAVE: &str = "crew-topic-leave";
+const REPLY: &str = "crew-reply-strip";
+const NEXT: &str = "What do we say about the new Toraja beans?";
+const BUSY: &str = "Raka is still at work here. Press Stop or wait.";
+const OPEN: WsRequestType = WsRequestType::CrewMemberOpenChat;
+const SEND: &str = "crew_group_send";
+
+type Scene = fn(&mut State);
+
+/// A new topic that is not sent yet, in both places of a talk and in both workspaces.
+const NEXT_ONES: [Scene; 4] = [scenes::chat_scene, scenes::code_chat_scene, scenes::group_scene, scenes::code_group_scene];
+
+fn live(id: &str) -> Value {
+    json!({"id": id, "agentId": "other", "status": "active", "title": null, "activeTurn": false, "openTurnId": null})
+}
+
+fn scene(scene: Scene) -> State {
+    let mut s = crate::crew_rooms_tests::scene(scene);
+    s.session.host = Some(crate::host::Host::quiet());
+    let sessions = &mut s.session.chat.acp.sessions;
+    if !sessions.contains_key(FROM) {
+        sessions.insert(FROM.into(), serde_json::from_value(live(FROM)).expect("a session"));
+    }
+    if s.crew_ui.rooms.group(GROUP).is_some() {
+        // The store was asked for a saved draft and has none.
+        let saved = &mut s.crew_ui.rooms.group_mut(GROUP).saved;
+        (saved.key, saved.stored) = (Some("crew/group-draft/shop-team".into()), Some(String::new()));
+    }
+    s
+}
+
+fn drawn(of: Scene, size: (f32, f32)) -> Runtime<State> {
+    let mut rt = runtime_with(scene(of), size);
+    rt.settle_all();
+    rt.frame(0.1);
+    rt
+}
+
+fn raka() -> Host {
+    Host::Chat(FROM.into())
+}
+
+fn shop() -> Host {
+    Host::Group(GROUP.into())
+}
+
+fn host_of(rt: &Runtime<State>) -> Host {
+    if rt.state.crew_ui.rooms.group(GROUP).is_some_and(|room| !room.room.is_empty()) { shop() } else { raka() }
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.settle_all();
+    rt.frame(0.1);
+}
+
+fn typed(s: &State, host: &Host) -> String {
+    match host {
+        Host::Group(id) => s.crew_ui.rooms.group(id).expect("the room").draft.text.clone(),
+        _ => s.draft(host).map(|draft| draft.edit.text.clone()).unwrap_or_default(),
+    }
+}
+
+fn type_in(rt: &mut Runtime<State>, words: &str) {
+    update(rt, |s| s.draft_mut(&raka()).edit = TextEdit::new(words));
+}
+
+/// How often the line stands in the talk.
+fn lines(rt: &Runtime<State>) -> usize {
+    rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("New topic")).count()
+}
+
+/// What went out as a message, with the chat it went to.
+fn sent(rt: &Runtime<State>) -> Vec<(String, String)> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let sends = calls(&rt.state, WsRequestType::SendPrompt);
+    sends.iter().map(|(_, sent)| (text(&sent["sessionId"]), text(&sent["content"][0]["text"]))).collect()
+}
+
+fn answer(rt: &mut Runtime<State>, result: Result<Value, &str>) {
+    let call = calls(&rt.state, OPEN).last().expect("a request on the wire").0;
+    let result = result.map(Some).map_err(|code| WsError { code: code.into(), message: "raw words".into(), details: None });
+    update(rt, |s| s.apply(Output::Reply { call, result }));
+    settle(rt);
+}
+
+fn went(to: &str, changed: bool) -> Result<Value, &'static str> {
+    Ok(json!({"memberId": "raka", "chatId": to, "changed": changed}))
+}
+
+/// The chat of the new topic is read here, with what was said before it.
+fn chat_comes(rt: &mut Runtime<State>) {
+    update(rt, |s| {
+        let acp = &mut s.session.chat.acp;
+        let mut before = acp.messages.get(FROM).cloned().unwrap_or_default();
+        for message in &mut before {
+            message.id = format!("switch-splice:{FROM}:{}", message.id);
+        }
+        acp.messages.insert(TO.into(), before);
+        let line = json!({"id": format!("switch-splice:{FROM}:switch:seq-9"), "seq": 90, "newSessionId": TO, "fromConfigId": "assistant", "toConfigId": "assistant"});
+        acp.agent_switches.insert(TO.into(), vec![line]);
+        acp.sessions.insert(TO.into(), serde_json::from_value(live(TO)).expect("a session"));
+        s.session.chat.loaded.insert(TO.into());
+    });
+}
+
+/// The crew says that Raka's chat is another one now, and what for.
+fn watch(rt: &mut Runtime<State>) {
+    let mut crew = json!({"members": rt.state.crew.members, "takesNewTopic": true});
+    let raka = crew["members"].as_array_mut().expect("members").iter_mut().find(|m| m["id"] == "raka").expect("Raka");
+    let place = json!({"kind": "personal"});
+    raka["chatId"] = json!(TO);
+    raka["chats"] = json!([
+        {"chatId": TO, "place": place, "ended": false},
+        {"chatId": FROM, "place": place, "ended": true, "newTopic": true},
+    ]);
+    update(rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta: crew }));
+    settle(rt);
+}
+
+fn send(rt: &mut Runtime<State>) {
+    tap(rt, &format!("{BOX}-send"));
+    settle(rt);
+}
+
+#[test]
+fn the_plus_has_it_where_something_was_said_and_the_computer_knows_topics() {
+    for (of, host) in [(scenes::add_scene as Scene, raka()), (scenes::code_add_scene, raka()), (scenes::group_add_scene, shop())] {
+        let mut s = scene(of);
+        assert!(s.box_skills(&host).topic, "{host:?}");
+        match &host {
+            Host::Group(id) => s.crew_ui.rooms.group_mut(id).room.takes_new_topic = false,
+            _ => s.crew.takes.new_topic = false,
+        }
+        assert!(!s.box_skills(&host).topic, "{host:?}: an older computer would lose what is meant");
+    }
+    let mut s = scene(scenes::add_scene);
+    s.session.chat.acp.messages.insert(FROM.into(), Vec::new());
+    assert!(!s.box_skills(&raka()).topic, "a talk that is empty is one already");
+    let mut rt = drawn(scenes::add_scene, DESKTOP);
+    chat_comes(&mut rt);
+    watch(&mut rt);
+    assert!(!rt.state.box_skills(&Host::Chat(TO.into())).topic, "and so is one that just began");
+}
+
+#[test]
+fn the_row_in_the_plus_puts_a_strip_over_the_words_and_sends_nothing() {
+    for size in [DESKTOP, PHONE] {
+        for of in [scenes::add_scene as Scene, scenes::code_add_scene, scenes::group_add_scene] {
+            let mut rt = drawn(of, size);
+            let host = host_of(&rt);
+            assert!(says(&rt, "New topic") && !present(&rt, STRIP), "{size:?}");
+            if size == PHONE {
+                tap_settled(&mut rt, "add-topic");
+            } else {
+                rt.update(|s, tx| assert!(s.composer_skill(&host, TOPIC, tx)));
+                rt.settle_all();
+            }
+            assert!(present(&rt, STRIP) && says(&rt, BEGINS), "{size:?} {host:?}");
+            let with = if host == shop() { "New topic in Shop team" } else { "New topic with Raka" };
+            assert!(says(&rt, with), "{size:?}");
+            assert!(calls(&rt.state, OPEN).is_empty() && sent(&rt).is_empty());
+            assert!(!rt.state.box_skills(&host).topic, "it is not offered twice");
+        }
+    }
+}
+
+#[test]
+fn the_cross_takes_it_back_and_the_words_stay() {
+    for of in NEXT_ONES {
+        for size in [DESKTOP, PHONE, SMALL] {
+            let mut rt = drawn(of, size);
+            let host = host_of(&rt);
+            let words = typed(&rt.state, &host);
+            let ([x, y, w, h], close, says) = (rect(&rt, STRIP), rect(&rt, LEAVE), rect(&rt, "crew-topic-says"));
+            assert!(x >= 0.0 && x + w <= size.0 && says[0] + says[2] <= x + w, "{size:?}: {x} {w} {says:?}");
+            assert!(y + h <= rect(&rt, &rt.state.field_of(&host))[1] + 0.5, "{size:?}: over the words");
+            if size != DESKTOP {
+                assert!(close[2] >= 44.0 && close[3] >= 44.0, "{size:?}: {close:?}");
+            }
+            tap(&mut rt, LEAVE);
+            rt.settle_all();
+            assert!(!present(&rt, STRIP) && !rt.state.topic_next(&host), "{size:?}");
+            assert_eq!(typed(&rt.state, &host), words);
+            assert!(!words.is_empty() && calls(&rt.state, OPEN).is_empty());
+        }
+    }
+}
+
+#[test]
+fn escape_in_an_empty_box_takes_the_reply_away_first_and_then_the_topic() {
+    for of in [scenes::reply_scene as Scene, scenes::code_reply_scene] {
+        let mut rt = drawn(of, DESKTOP);
+        let field = format!("{BOX}-field");
+        tap(&mut rt, &field);
+        press(&mut rt, Key::Escape);
+        assert!(present(&rt, STRIP) && present(&rt, REPLY), "something is written");
+        type_in(&mut rt, "");
+        tap(&mut rt, &field);
+        press(&mut rt, Key::Escape);
+        assert!(present(&rt, STRIP) && !present(&rt, REPLY));
+        tap(&mut rt, &field);
+        press(&mut rt, Key::Escape);
+        assert!(!present(&rt, STRIP));
+    }
+}
+
+#[test]
+fn send_begins_the_topic_and_the_words_go_out_once_in_its_chat() {
+    for (of, in_code) in [(scenes::chat_scene as Scene, false), (scenes::code_chat_scene, true)] {
+        // On another device somebody was faster, or this one asked twice.
+        for changed in [true, false] {
+            let mut rt = drawn(of, DESKTOP);
+            send(&mut rt);
+            let asked = calls(&rt.state, OPEN);
+            let go_on = json!({"agentId": "assistant", "insteadOf": FROM, "newTopic": true});
+            assert_eq!(asked.last().expect("a request").1, json!({"memberId": "raka", "goOn": go_on}));
+            assert!(sent(&rt).is_empty() && typed(&rt.state, &raka()) == NEXT, "the words wait in the box");
+            assert!(says(&rt, COMING));
+            let count = asked.len();
+            send(&mut rt);
+            assert_eq!(calls(&rt.state, OPEN).len(), count, "a second press asks nothing more");
+
+            chat_comes(&mut rt);
+            answer(&mut rt, went(TO, changed));
+            watch(&mut rt);
+            assert_eq!(sent(&rt), [(TO.to_owned(), NEXT.to_owned())]);
+            assert_eq!(typed(&rt.state, &Host::Chat(TO.into())), "");
+            assert!(!present(&rt, STRIP), "the next message begins nothing");
+            assert_eq!(lines(&rt), 1, "in Code: {in_code}");
+            assert!(tells(&rt, "Which photo goes with the Saturday post?"), "nothing is lost");
+            assert!(!tells(&rt, "goes on with") && !tells(&rt, "thinks with"), "no AI changed");
+        }
+    }
+}
+
+#[test]
+fn a_chat_in_which_nothing_was_said_takes_the_words_itself() {
+    let mut rt = drawn(scenes::chat_scene, DESKTOP);
+    send(&mut rt);
+    answer(&mut rt, went(FROM, false));
+    assert_eq!(sent(&rt), [(FROM.to_owned(), NEXT.to_owned())]);
+    assert!(!present(&rt, STRIP) && !tells(&rt, "older Troupe"));
+}
+
+#[test]
+fn while_the_teammate_works_nothing_goes_out_and_the_strip_says_what_helps() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(scenes::waits_scene, size);
+        assert!(says(&rt, BUSY), "{size:?}: before anything is pressed");
+        update(&mut rt, |s| s.composer_send(&raka()));
+        settle(&mut rt);
+        assert!(rt.state.new_topic_refused(FROM) == Some(BUSY) && says(&rt, BUSY), "{size:?}: in red");
+        assert!(calls(&rt.state, OPEN).is_empty() && sent(&rt).is_empty());
+        assert_eq!(typed(&rt.state, &raka()), NEXT);
+    }
+}
+
+#[test]
+fn a_topic_that_did_not_begin_says_why_and_the_same_press_tries_again() {
+    for (code, why) in [("CREW_MEMBER_BUSY", BUSY), ("CREW_CHAT_FAILED", "did not start. Try again.")] {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = drawn(scenes::chat_scene, size);
+            send(&mut rt);
+            answer(&mut rt, Err(code));
+            assert!(tells(&rt, why) && !tells(&rt, "raw words"), "{code}");
+            assert!(present(&rt, STRIP) && typed(&rt.state, &raka()) == NEXT && sent(&rt).is_empty());
+            let count = calls(&rt.state, OPEN).len();
+            send(&mut rt);
+            assert_eq!(calls(&rt.state, OPEN).len(), count + 1, "{code}");
+        }
+    }
+}
+
+#[test]
+fn a_lost_answer_is_read_from_the_crew_and_sends_only_what_was_sent() {
+    for (then, goes_out) in [(NEXT, true), ("Something else by now", false)] {
+        let mut rt = drawn(scenes::chat_scene, DESKTOP);
+        send(&mut rt);
+        answer(&mut rt, Err(CLOSED));
+        assert!(tells(&rt, "Your computer did not answer."));
+        type_in(&mut rt, then);
+        chat_comes(&mut rt);
+        watch(&mut rt);
+        let host = Host::Chat(TO.into());
+        if goes_out {
+            assert_eq!(sent(&rt), [(TO.to_owned(), NEXT.to_owned())]);
+        } else {
+            assert!(sent(&rt).is_empty());
+            assert_eq!(typed(&rt.state, &host), then, "the words are in the box of the new topic");
+        }
+        assert!(!rt.state.topic_next(&host), "it began already");
+        watch(&mut rt);
+        assert_eq!(sent(&rt).len(), usize::from(goes_out));
+    }
+}
+
+#[test]
+fn what_still_ran_is_said_to_be_stopped_and_only_then() {
+    for ran in [true, false] {
+        let mut rt = drawn(scenes::chat_scene, DESKTOP);
+        send(&mut rt);
+        chat_comes(&mut rt);
+        answer(&mut rt, Ok(json!({"memberId": "raka", "chatId": TO, "changed": true, "stopped": ran})));
+        assert_eq!(tells(&rt, "What Raka still had running in the background was stopped."), ran);
+    }
+}
+
+#[test]
+fn each_topic_begins_with_its_line_and_everything_stays_above_it() {
+    for size in [DESKTOP, PHONE] {
+        for (of, count) in [
+            (scenes::topics_scene as Scene, 2),
+            (scenes::code_topics_scene, 2),
+            (scenes::group_topics_scene, 1),
+            (scenes::code_group_topics_scene, 1),
+        ] {
+            let rt = drawn(of, size);
+            assert_eq!(lines(&rt), count, "{size:?}");
+            assert!(!tells(&rt, "goes on with"), "{size:?}: no AI changed");
+        }
+        let rt = drawn(scenes::group_topics_scene, size);
+        let line = rect(&rt, "crew-topic-m2");
+        let [_, y, _, h] = rect(&rt, "crew-group-turn-t-post");
+        assert!(y + h <= line[1] + 0.5, "{size:?}: under what was said before");
+    }
+}
+
+#[test]
+fn a_group_gets_the_mark_with_the_message_and_only_with_that_one() {
+    for of in [scenes::group_scene as Scene, scenes::code_group_scene] {
+        let mut rt = drawn(of, DESKTOP);
+        let words = typed(&rt.state, &shop());
+        update(&mut rt, |s| assert!(s.send_group_message(GROUP)));
+        let first = crew_routines_tests::calls(&rt.state, SEND)[0].1.clone();
+        assert_eq!((&first["text"], &first["newTopic"]), (&json!(words), &json!(true)));
+        update(&mut rt, |s| crew_routines_tests::answer(s, SEND, Err(("internal", "raw words"))));
+        assert!(present(&rt, STRIP) && typed(&rt.state, &shop()) == words, "nothing is lost");
+
+        update(&mut rt, |s| assert!(s.send_group_message(GROUP)));
+        let message = json!({"kind": "message", "id": "m2", "seq": 9, "rev": 9, "at": 1, "text": words, "mentions": [], "newTopic": true});
+        update(&mut rt, |s| crew_routines_tests::answer(s, SEND, Ok(json!({"entries": [message]}))));
+        assert!(!present(&rt, STRIP) && lines(&rt) == 1);
+        update(&mut rt, |s| {
+            s.crew_ui.rooms.group_mut(GROUP).draft.insert("And in October?");
+            assert!(s.send_group_message(GROUP));
+        });
+        let last = crew_routines_tests::calls(&rt.state, SEND).pop().expect("a message").1;
+        assert_eq!((&last["text"], last.get("newTopic")), (&json!("And in October?"), None));
+    }
+}
+
+#[test]
+fn the_line_leaves_the_group_with_its_message() {
+    let mut rt = drawn(scenes::group_topics_scene, DESKTOP);
+    assert_eq!(lines(&rt), 1);
+    let Output::WatchDelta { watch, scope, mut delta } = room_delta(&json!([])) else { unreachable!() };
+    delta["removed"] = json!(["m2", "t-rain"]);
+    update(&mut rt, |s| s.apply(Output::WatchDelta { watch, scope, delta }));
+    assert_eq!(lines(&rt), 0);
+}

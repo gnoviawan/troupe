@@ -204,7 +204,7 @@ pub(crate) fn new_chat(s: &mut State, to: &str, agent: &str) {
         message.id = format!("switch-splice:crew-mia:{}", message.id);
     }
     acp.messages.insert(to.into(), before);
-    let switch = json!({"id": format!("switch-splice:{to}"), "seq": 1, "fromConfigId": "acp-registry:claude-acp", "toConfigId": agent, "newSessionId": to, "summaryText": ""});
+    let switch = json!({"id": "switch-splice:crew-mia:switch:seq-1", "seq": 1, "fromConfigId": "acp-registry:claude-acp", "toConfigId": agent, "newSessionId": to, "summaryText": ""});
     acp.agent_switches.insert(to.into(), vec![switch]);
     let session = json!({"id": to, "agentId": "other", "status": "active", "title": null, "activeTurn": false, "openTurnId": null});
     acp.sessions.insert(to.into(), serde_json::from_value(session).expect("scene session"));

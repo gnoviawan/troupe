@@ -774,15 +774,16 @@ fn a_saved_draft_that_arrives_in_a_focused_composer_keeps_the_keyboard() {
 }
 
 #[test]
-fn which_message_a_draft_answers_is_there_after_a_restart() {
+fn which_message_a_draft_answers_and_whether_it_begins_a_topic_is_there_after_a_restart() {
     let reply = model::crew_via::Reply::to("Mia", "The mail is ready.");
-    for typed in ["Send it.", ""] {
+    for (typed, new_topic) in [("Send it.", false), ("Send it.", true), ("", true)] {
         let (mut s, host) = chat();
         show(&s, &host);
         s.composer_drafts_tick();
         answer_read(&mut s, None);
         type_text(&mut s, &host, typed);
-        s.draft_mut(&host).reply = reply.clone();
+        let draft = s.draft_mut(&host);
+        (draft.reply, draft.new_topic) = (reply.clone(), new_topic);
         s.composer_drafts_tick();
         s.now += DEBOUNCE + 0.1;
         s.composer_drafts_tick();
@@ -792,7 +793,8 @@ fn which_message_a_draft_answers_is_there_after_a_restart() {
         show(&s, &host);
         s.composer_drafts_tick();
         answer_read(&mut s, saved.as_str());
-        assert_eq!((text(&s, &host).as_str(), &s.draft(&host).expect("a draft").reply), (typed, &reply));
+        let draft = s.draft(&host).expect("a draft");
+        assert_eq!((text(&s, &host).as_str(), &draft.reply, draft.new_topic), (typed, &reply, new_topic));
     }
 }
 
