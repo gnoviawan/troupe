@@ -525,6 +525,7 @@ impl State {
             session.last_error_code = Some(None);
             session.last_error_data = None;
         }
+        self.leave_circles(&session_id);
         if mark_turn_active && let Some(session) = self.sessions.get_mut(&session_id) {
             session.active_turn = true;
             if turn_message_id.is_some() {

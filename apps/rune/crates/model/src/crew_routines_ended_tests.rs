@@ -63,3 +63,17 @@ fn an_older_computer_and_a_newer_word_say_nothing() {
     let newer = after(Some(&none), &[ended("shop", "r1", 5, "postponed")]);
     assert_eq!(new(&none, &newer), [("shop".to_owned(), "r1".to_owned(), How::Other)]);
 }
+
+#[test]
+fn a_failed_run_names_why_where_the_computer_does() {
+    let told = |fields: Value| {
+        let mut row = ended("shop", "r1", 5, "failed");
+        row["routineEnded"].as_object_mut().expect("a run").extend(fields.as_object().expect("fields").clone());
+        let before = after(None, &[json!({"groupId": "shop"})]);
+        let now = after(Some(&before), &[row]);
+        now.since(&before).map(|(_, run)| (run.reason.clone(), run.times)).collect::<Vec<_>>()
+    };
+    assert_eq!(told(json!({"reason": "went_in_circles", "times": 5})), [(Some("went_in_circles".to_owned()), Some(5))]);
+    assert_eq!(told(json!({})), [(None, None)], "an older computer");
+    assert_eq!(told(json!({"reason": 7, "times": "five"})), [(None, None)], "a newer one's run is still told");
+}

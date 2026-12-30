@@ -162,7 +162,7 @@ pub(super) fn short_line(s: &State, owner: Owner, routine: &CrewRoutine) -> Stri
 pub(super) fn last_failure<'a>(s: &State, whose: impl Into<Owner<'a>>, routine: &CrewRoutine) -> Option<String> {
     let owner: Owner = whose.into();
     let last = routine.last_run.as_ref().filter(|run| run.status == RunStatus::Failed)?;
-    [RunsOf::Routine(routine.id.clone()), owner.runs()]
+    [RunsOf::Routine(routine.id.clone()), owner.runs(), RunsOf::Week]
         .iter()
         .filter_map(|of| s.crew_ui.routines.runs(of))
         .flat_map(|runs| &runs.rows)

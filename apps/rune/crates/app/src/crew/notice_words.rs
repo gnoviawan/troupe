@@ -103,7 +103,11 @@ impl State {
     fn turn_says(&self, chat: &str, member: &CrewMemberView) -> Says {
         let name = member.name.as_str();
         if let Some(failed) = self.session.chat.acp.last_failure(chat) {
-            return if failed.at_limit { words::at_limit(name) } else { words::failed(name) };
+            return match failed.in_circles {
+                Some(circles) => circles.notice(name),
+                None if failed.at_limit => words::at_limit(name),
+                None => words::failed(name),
+            };
         }
         let Some(answer) = self.newest_words(chat) else { return words::unknown(name) };
         self.answer_says(name, &answer, self.session.chat.acp.ended_turn(chat).map(|turn| (chat, turn)))

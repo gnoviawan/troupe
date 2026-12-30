@@ -24,6 +24,7 @@ code-crew-approval-marks
 code-crew-approval-own-answers
 code-crew-box-skills
 code-crew-chat-apps 1440x900 1024x768
+code-crew-chat-circles
 code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-learned
@@ -115,6 +116,7 @@ crew-about-skills-older
 crew-about-skills-unreadable
 crew-about-skills-view-only
 crew-activity
+crew-activity-circles
 crew-activity-failed
 crew-activity-group 1440x900 390x1700
 crew-activity-handoffs
@@ -128,6 +130,7 @@ crew-activity-told 1440x900 390x844 320x640
 crew-activity-unread
 crew-apart
 crew-apart-asks
+crew-apart-circles
 crew-apart-earlier
 crew-apart-ideas
 crew-apart-left
@@ -203,6 +206,9 @@ crew-box-skills-add
 crew-box-skills-light
 crew-box-skills-long 1440x900 390x844 320x640
 crew-box-skills-written
+crew-chat-circles
+crew-chat-circles-light
+crew-chat-circles-reads
 crew-chat-failed
 crew-chat-followed
 crew-chat-group-gone
@@ -301,6 +307,7 @@ crew-group-box-ask
 crew-group-box-skills
 crew-group-box-skills-many
 crew-group-changed
+crew-group-circles
 crew-group-command
 crew-group-delete-routines
 crew-group-delete-working
@@ -486,6 +493,7 @@ crew-routine-app-none
 crew-routine-app-older
 crew-routine-app-sign-in
 crew-routine-changed
+crew-routine-circles
 crew-routine-custom
 crew-routine-delete
 crew-routine-group-answers
@@ -519,6 +527,8 @@ crew-routines-runs
 crew-routines-unsupported
 crew-schedule
 crew-schedule-all
+crew-schedule-circles 1440x900 390x1700
+crew-schedule-circles-all 1440x1300 390x1900 320x2400
 crew-schedule-empty
 crew-schedule-failed 1440x900 390x844 320x1200
 crew-schedule-group 1440x900 390x1700
@@ -528,6 +538,7 @@ crew-schedule-group-asked 1440x900 390x844 320x640
 crew-schedule-group-asked-light
 crew-schedule-group-light
 crew-schedule-light
+crew-schedule-long-all 390x1900 320x2400
 crew-settings-addresses
 crew-settings-addresses-empty
 crew-settings-addresses-light
@@ -610,6 +621,7 @@ crew-until-away
 crew-until-between
 crew-until-by-words
 crew-until-cannot
+crew-until-circles
 crew-until-done
 crew-until-done-unchecked
 crew-until-failed

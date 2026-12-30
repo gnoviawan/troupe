@@ -21,7 +21,7 @@ pub(super) fn daily_row(s: &State, t: &'static Tokens, daily: &Daily, now: i64, 
     // told of a few set times, "0 8,12,16 * * *", for which there are no words.
     let cadence = when.cadence().filter(|_| daily.often);
     let at = if cadence.is_some() { "All day".to_owned() } else { next.map_or_else(|| when.brief(), local_time::clock) };
-    let (words, mark) = stands(s, t, daily, now);
+    let (words, mark) = stands(s, t, daily, owner, now);
     let mut by = who(owner, routine, false, phone);
     if !phone && let Some(cadence) = &cadence {
         by = format!("{by}, {}", cadence.to_lowercase());
@@ -39,7 +39,7 @@ pub(super) fn daily_row(s: &State, t: &'static Tokens, daily: &Daily, now: i64, 
 }
 
 /// How today went, or when it runs next.
-fn stands(s: &State, t: &Tokens, daily: &Daily, now: i64) -> (String, Option<El>) {
+fn stands(s: &State, t: &Tokens, daily: &Daily, owner: Owner, now: i64) -> (String, Option<El>) {
     let c = &t.colors;
     let still = || whose::still(s, daily.routine, daily.next.unwrap_or(now)).map_or("Paused", |why| why.short());
     let running = daily.last.filter(|run| run.status == RunStatus::Running);
@@ -54,10 +54,10 @@ fn stands(s: &State, t: &Tokens, daily: &Daily, now: i64) -> (String, Option<El>
         };
     }
     if let Some(run) = daily.last {
-        let (words, mark) = run_words(t, run);
+        let (words, mark) = run_words(t, run, whose::who_ran(s, owner.name(), run));
         let words = match run.status {
             RunStatus::Succeeded | RunStatus::Failed | RunStatus::Skipped | RunStatus::Unknown => format!("{words} today"),
-            RunStatus::Running | RunStatus::Cancelled => words.to_owned(),
+            RunStatus::Running | RunStatus::Cancelled => words,
         };
         return (words, mark);
     }

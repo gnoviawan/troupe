@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::crew::skills::{Learned, Wish};
+use troupe_crew_words::sent_by_app::ANOTHER_WAY;
 use troupe_protocol::ws::CrewSkillFields;
 
 const WISH: &str = "From now on put the total on top";
@@ -47,6 +48,19 @@ async fn only_what_the_user_typed_is_proof_and_only_while_the_answer_runs() {
     let words = said().expect("the member answers");
     assert!(!words.proves("put the total on top"));
     complete_prompt_turn(&env.acp, by_host).await.unwrap();
+}
+
+/// "Go on" of the app is a person's turn, also when it waited in the queue
+/// first: it is sent the same then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_app_sends_for_a_press_begins_a_turn_without_words() {
+    let env = member_chat("learned-ira", "chat-learned-ira", "Sells shoes.").await;
+    let crew = crate::crew::installed_for_test();
+    let request = typed_request(&env, ANOTHER_WAY, ANOTHER_WAY);
+    let turn = running(accept_typed_turn(&env.acp, &env.relay, request).await);
+    let words = crew.said_in(&env.chat.0);
+    assert_eq!(words, Some(crate::crew::skills::Said::default()));
+    complete_prompt_turn(&env.acp, turn).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
