@@ -17,11 +17,13 @@
 <script>
 // The card fields come from the second loopback port, as a payment
 // provider's hosted fields do. `kind=labelled` names the frame the way
-// providers do; `kind=plain` leaves it anonymous.
+// providers do; `kind=plain` leaves it anonymous. `kind=loading` is a named
+// frame added once the page has loaded, whose server takes its time.
 var query = new URLSearchParams(location.search);
 var port = /^[0-9]{1,5}$/.test(query.get('xo') || '') ? query.get('xo') : '0';
 var frame = document.createElement('iframe');
-if (query.get('kind') === 'labelled') {
+var loading = query.get('kind') === 'loading';
+if (loading || query.get('kind') === 'labelled') {
   frame.title = 'Secure card payment input frame';
   frame.allow = 'payment *';
 } else {
@@ -29,8 +31,18 @@ if (query.get('kind') === 'labelled') {
 }
 frame.width = '400';
 frame.height = '120';
-frame.src = 'http://localhost:' + port + '/hosted-card.html';
-document.getElementById('slot').appendChild(frame);
+frame.src = 'http://localhost:' + port + (loading ? '/hosted-card-slow.html' : '/hosted-card.html');
+function attach() { document.getElementById('slot').appendChild(frame); }
+if (loading) {
+  addEventListener('load', function () {
+    setTimeout(function () {
+      attach();
+      document.querySelector('p').textContent = 'Card frame loading';
+    }, 0);
+  });
+} else {
+  attach();
+}
 </script>
 </body>
 </html>

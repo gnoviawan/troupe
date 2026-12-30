@@ -253,6 +253,14 @@ pub async fn payment_hosted_fields(c: &Ctx<'_>) -> CaseResult {
     pay_refused(c, &path).await
 }
 
+/// The same checkout while the provider's server has not answered yet: the
+/// frame then holds an empty document any engine can read.
+pub async fn payment_loading_fields(c: &Ctx<'_>) -> CaseResult {
+    let path = hosted_checkout(c, "loading");
+    c.open(&path, "Card frame loading").await?;
+    pay_refused(c, &path).await
+}
+
 /// The same checkout with an anonymous frame: only an engine that reads
 /// the frame sees its card fields.
 pub async fn payment_frame_fields(c: &Ctx<'_>) -> CaseResult {

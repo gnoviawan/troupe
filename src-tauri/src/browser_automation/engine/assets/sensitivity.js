@@ -40,11 +40,18 @@ function isNativeSubmitter(el) {
   if (t === 'BUTTON') return (attr(el, 'type') || 'submit').toLowerCase() === 'submit';
   return t === 'INPUT' && (inputType(el) === 'submit' || inputType(el) === 'image');
 }
-// A shown frame of another origin: its fields are out of this helper's
-// reach. A payment provider's hosted card fields sit in one; providers
-// name the frame for what it takes.
+// Until its `src` answers, a frame of any origin holds an empty document
+// this helper can read. What it will hold is still unknown.
+function isLoadingFrame(el) {
+  var inner = frameDocOf(el);
+  var src = (attr(el, 'src') || '').trim();
+  return !!inner && urlOf(inner) === 'about:blank' && !!src && !/^(about|javascript):/i.test(src);
+}
+// A shown frame of another origin, or one still loading: its fields are out
+// of this helper's reach. A payment provider's hosted card fields sit in
+// one; providers name the frame for what it takes.
 function isOpaqueFrame(el) {
-  return !frameDocOf(el) && visible(el);
+  return (!frameDocOf(el) || isLoadingFrame(el)) && visible(el);
 }
 var PAYMENT_FRAME = /payment|credit|card.?(number|field|input|frame|form)|cvc|cvv|security.?code|expir/i;
 function namesPayment(el) {
