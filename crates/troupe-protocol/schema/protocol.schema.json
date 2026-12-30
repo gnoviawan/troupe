@@ -4100,7 +4100,7 @@
       "properties": {
         "troupe.dev/writtenBy": {
           "$ref": "#/$defs/WrittenBy",
-          "description": "Only on words that the person sent and did not write: they pressed a\nbutton in a card that an AI drew. A value that the host does not know\nsays as well that they are not the person's."
+          "description": "Only on words that the person sent and did not write: they pressed a\nbutton in a card that an AI drew, or took the message that it proposed.\nIt stays when they changed some of it. A value that the host does not\nknow says as well that they are not the person's."
         }
       },
       "type": "object"

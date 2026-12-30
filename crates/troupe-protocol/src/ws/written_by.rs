@@ -18,8 +18,9 @@ wire_enum! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TextBlockMeta {
     /// Only on words that the person sent and did not write: they pressed a
-    /// button in a card that an AI drew. A value that the host does not know
-    /// says as well that they are not the person's.
+    /// button in a card that an AI drew, or took the message that it proposed.
+    /// It stays when they changed some of it. A value that the host does not
+    /// know says as well that they are not the person's.
     #[serde(
         rename = "troupe.dev/writtenBy",
         default,

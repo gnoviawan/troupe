@@ -29,6 +29,9 @@ pub(crate) const READ_RETRY: f64 = 2.0;
 /// sends it: at the end the quote still begins its line, and every host reads it as one.
 const ANSWERS: char = '\u{f8f0}';
 
+/// How a saved draft ends in which something is left that an AI wrote (`composer_from_ai`).
+const OF_AI: char = '\u{f8f1}';
+
 /// The project id React files quick chats and the quick launcher under.
 const UNASSIGNED: &str = model::chats::UNASSIGNED_PROJECT;
 
@@ -181,11 +184,15 @@ impl State {
     }
 
     /// The draft's text as React's composer value holds it: typed text, each pill as its token. With
-    /// [`ANSWERS`] what it answers is in it too.
-    fn draft_text(&self, host: &Host) -> Option<String> {
+    /// [`ANSWERS`] what it answers is in it too, and [`OF_AI`] says that not all of it was typed.
+    pub(crate) fn draft_text(&self, host: &Host) -> Option<String> {
         self.draft(host).map(|d| {
             let typed = field::doc_of(&d.edit).display_text();
-            d.reply.as_ref().map_or_else(|| typed.clone(), |reply| format!("{}{ANSWERS}", reply.over(&typed)))
+            let mut text = d.reply.as_ref().map_or_else(|| typed.clone(), |reply| format!("{}{ANSWERS}", reply.over(&typed)));
+            if d.is_of_ai() {
+                text.push(OF_AI);
+            }
+            text
         })
     }
 
@@ -431,9 +438,11 @@ impl State {
             return false;
         }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
+        let (is_of_ai, value) = value.strip_suffix(OF_AI).map_or((false, value), |value| (true, value));
         let (reply, value) = value.strip_suffix(ANSWERS).map_or((None, value), model::crew_via::split);
         let draft = self.draft_mut(host);
         draft.reply = draft.reply.take().or(reply);
+        draft.from_ai.extend(is_of_ai.then(|| value.to_owned()));
         field::set_doc(&mut draft.edit, &ui::composer::parse_display(value));
         self.composer_changed(host);
         // A skill pill's path comes from the project's skills list, which is otherwise only

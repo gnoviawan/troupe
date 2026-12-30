@@ -493,8 +493,10 @@ impl State {
         if edit.text.is_empty() && attachments.is_empty() && reply.is_none() {
             return;
         }
+        let from_ai = std::mem::take(&mut old.from_ai);
         let host = Host::Chat(to.to_owned());
         let draft = self.draft_mut(&host);
+        draft.from_ai.extend(from_ai);
         if draft.edit.text.is_empty() {
             draft.edit = edit;
         } else {

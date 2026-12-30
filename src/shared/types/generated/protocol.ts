@@ -2349,8 +2349,9 @@ export type TerminalsWatchState = {
 export type TextBlockMeta = {
   /**
    * Only on words that the person sent and did not write: they pressed a
-   * button in a card that an AI drew. A value that the host does not know
-   * says as well that they are not the person's.
+   * button in a card that an AI drew, or took the message that it proposed.
+   * It stays when they changed some of it. A value that the host does not
+   * know says as well that they are not the person's.
    */
   'troupe.dev/writtenBy'?: WrittenBy
 }
