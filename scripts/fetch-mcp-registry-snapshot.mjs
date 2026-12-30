@@ -14,6 +14,9 @@ const PAGE_LIMIT = 100
 const MAX_PAGES = 5000
 const MAX_PAGE_BYTES = 8 * 1024 * 1024
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+// The host shows an empty catalog for a larger one: MAX_SNAPSHOT_JSON_BYTES in
+// src-tauri/src/mcp_catalog/snapshot.rs.
+export const MAX_SNAPSHOT_JSON_BYTES = 256 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 30_000
 const RETRIES = 4
 
@@ -42,15 +45,21 @@ function parseArgs(argv) {
   return opts
 }
 
+function assertJsonSize(json, maxBytes = MAX_SNAPSHOT_JSON_BYTES) {
+  if (json.length > maxBytes) throw new Error(`snapshot JSON exceeds ${maxBytes} bytes`)
+}
+
 /** Fails unless `dir` holds a snapshot whose bytes match its recorded sha256. */
-export function verifySnapshot(dir, minServers = MIN_RELEASE_SERVERS) {
+export function verifySnapshot(dir, minServers = MIN_RELEASE_SERVERS, maxJsonBytes) {
   const gz = readFileSync(resolve(dir, SNAPSHOT_FILE))
   const meta = JSON.parse(readFileSync(resolve(dir, META_FILE), 'utf8'))
   const sha256 = createHash('sha256').update(gz).digest('hex')
   if (sha256 !== meta.sha256)
     throw new Error(`snapshot sha256 ${sha256} does not match ${meta.sha256}`)
   if (meta.sample) throw new Error('snapshot is the --only sample, not a release snapshot')
-  const snapshot = JSON.parse(gunzipSync(gz).toString('utf8'))
+  const json = gunzipSync(gz)
+  assertJsonSize(json, maxJsonBytes)
+  const snapshot = JSON.parse(json.toString('utf8'))
   if (snapshot.formatVersion !== 1) throw new Error(`snapshot format ${snapshot.formatVersion}`)
   if (snapshot.servers.length !== meta.servers || snapshot.servers.length < minServers) {
     throw new Error(
@@ -197,7 +206,9 @@ async function main() {
     )
     if (missing.length > 0) throw new Error(`names not in the registry: ${missing.join(', ')}`)
   }
-  const gz = gzipSync(Buffer.from(JSON.stringify(snapshot), 'utf8'), { level: 9 })
+  const json = Buffer.from(JSON.stringify(snapshot), 'utf8')
+  assertJsonSize(json)
+  const gz = gzipSync(json, { level: 9 })
   if (gz.length > MAX_SNAPSHOT_BYTES)
     throw new Error(`snapshot exceeds ${MAX_SNAPSHOT_BYTES} bytes`)
   if (gz.length > MAX_SNAPSHOT_BYTES * 0.75) {
