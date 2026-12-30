@@ -375,7 +375,8 @@ impl CrewStore {
             .is_some_and(|old| old.new_topic)
     }
 
-    fn rows_before(&self, chat: &str) -> Vec<PlaceChat> {
+    /// The rows of [`Self::chats_before`].
+    pub(super) fn rows_before(&self, chat: &str) -> Vec<PlaceChat> {
         let state = self.state.lock();
         let is_its = |member: &&CrewMember| member.chat_id.as_deref() == Some(chat);
         let Some(member) = state.members.iter().find(is_its) else {
