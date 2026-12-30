@@ -17,7 +17,8 @@ use super::store::CrewStore;
 pub(super) struct Picked(Mutex<HashMap<Hire, String>>);
 
 impl CrewStore {
-    /// A person asks `member` for a routine, for `group` or for the member itself.
+    /// The turn begins in which a person asks `member` for a routine, for `group` or
+    /// for the member itself.
     pub(super) fn asks_routine_for(&self, member: &MemberId, group: Option<&str>) {
         let Some(hire) = self.hire_of(member) else {
             return;

@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::acp::config::AgentId;
+use crate::acp::manager::FakeTurn;
 use crate::automation::model::{AutomationId, RunId};
 use crate::web::StreamItem;
 
@@ -137,6 +138,58 @@ async fn a_sentence_for_a_group_names_it_and_the_next_one_does_not() {
         .unwrap();
     ask(None).await.unwrap();
     assert_eq!(suggests(), None);
+}
+
+/// Each suggestion is for the group that its own request named.
+#[tokio::test]
+async fn a_request_that_waits_or_fails_leaves_the_one_before_it_its_group() {
+    let host = host("routine-overlap");
+    let id = host.member.as_str();
+    let chat = "routine-overlap-chat";
+    let (shop, board) = (
+        group("overlap-shop", "Shop", &[id]),
+        group("overlap-board", "Board", &[id]),
+    );
+    for group in [&shop, &board] {
+        host.store.upsert_group(group.clone()).unwrap();
+    }
+    let (release, ends) = tokio::sync::oneshot::channel();
+    let (entered, runs) = tokio::sync::oneshot::channel();
+    let held = FakeTurn::Hold {
+        release: ends,
+        entered,
+    };
+    let agent = AgentId("routine-overlap-agent".to_string());
+    let (acp, relay) = (&host.chats.acp, &host.chats.relay);
+    acp.install_scripted_agent_with_chats(agent, vec![chat.to_string()], vec![held]);
+    let suggests = || host.store.may_suggest_for(chat).map(|group| group.id);
+    let ask = |group, max_wait| {
+        let asked = Asked {
+            sentence: "Every Monday the plan",
+            group,
+        };
+        let (store, member) = (&host.store, &host.member);
+        ask(acp, relay, store, member, &|_| None, asked, max_wait)
+    };
+    ask(Some(&shop), Duration::ZERO).await.unwrap();
+    runs.await.unwrap();
+    assert_eq!(suggests().as_deref(), Some("overlap-shop"));
+    for group in [Some(&board), None] {
+        let refused = ask(group, Duration::ZERO).await.unwrap_err();
+        assert!(matches!(refused, StartError::Busy), "{refused:?}");
+        assert_eq!(suggests().as_deref(), Some("overlap-shop"));
+    }
+
+    let next = ask(Some(&board), ASK_BUSY_WAIT);
+    tokio::pin!(next);
+    tokio::select! {
+        _ = &mut next => panic!("the chat is still on the first request"),
+        () = tokio::time::sleep(Duration::from_millis(50)) => {}
+    }
+    assert_eq!(suggests().as_deref(), Some("overlap-shop"));
+    release.send(()).unwrap();
+    next.await.unwrap();
+    assert_eq!(suggests().as_deref(), Some("overlap-board"));
 }
 
 #[test]
