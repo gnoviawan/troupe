@@ -448,7 +448,7 @@ impl State {
                         let now = crate::ids::now_ms().max(0.0) as u64;
                         self.fold_switched(self.session.chats.of_project(&p).collect())
                             .iter()
-                            .filter(|c| !c.shows(skip))
+                            .filter(|c| !c.shows(skip) && !model::acp::launch_failed::is_launch_placeholder(&c.session_id))
                             .map(|c| ChatRef {
                                 title: c.label().to_owned(),
                                 session_id: c.session_id.clone(),
