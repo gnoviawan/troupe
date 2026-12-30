@@ -128,6 +128,8 @@ pub(crate) struct GroupRoom {
     pub(super) kept: Option<Kept>,
     /// Words of a message that is back, while the field has others in it.
     pub(super) back: Option<String>,
+    /// A new topic was to begin with it.
+    pub(super) back_topic: bool,
     /// Its files. They are on this device only, and not saved.
     pub(super) back_files: Vec<Attachment>,
     /// Why the last message was not taken.
@@ -167,6 +169,7 @@ impl Default for GroupRoom {
             taking: None,
             kept: None,
             back: None,
+            back_topic: false,
             back_files: Vec::new(),
             error: None,
             note: None,

@@ -504,10 +504,12 @@ fn a_message_that_was_to_begin_a_topic_still_does_after_a_restart() {
     assert!(!restarted(&kept()).crew_ui.rooms.group(GROUP).expect("the room").new_topic, "and no other one");
 }
 
-/// The message that began a topic is back in the box, and so is what it began.
+/// The message that began a topic is back in the box, or offered over other words, and it still begins
+/// one: at once, after a restart, and not when it is left out.
 #[test]
 fn a_message_that_is_taken_back_takes_its_topic_along() {
-    for (typed, begins) in [("", true), ("Ask Raka", false)] {
+    let next = |s: &State| s.crew_ui.rooms.group(GROUP).expect("the room").new_topic;
+    for typed in ["", "Ask Raka"] {
         let mut s = asking();
         s.group_drafts_tick();
         reply(&mut s, WsRequestType::StoreRead, Ok(None));
@@ -519,7 +521,16 @@ fn a_message_that_is_taken_back_takes_its_topic_along() {
         s.press_last_message(GROUP, &LastMessage::TakeBack);
         s.take_back_answered(GROUP, "m9", Ok(Some(json!({"takenBack": true}))));
         assert_eq!(topic(&s), None, "the line went with it");
-        let room = s.crew_ui.rooms.group(GROUP).expect("the room");
-        assert_eq!(room.new_topic, begins, "words that are only offered begin nothing");
+        assert_eq!(next(&s), typed.is_empty(), "words that are only offered begin nothing yet");
+        if typed.is_empty() {
+            continue;
+        }
+        reply(&mut s, WsRequestType::StoreWrite, Ok(None));
+        pause(&mut s);
+        let value = sent(&s, WsRequestType::StoreWrite).pop().expect("a write").1["value"].clone();
+        for mut s in [s, restarted(&value)] {
+            s.add_words_back(GROUP);
+            assert!(next(&s) && draft(&s).starts_with(typed) && draft(&s).contains("order 20 kg"));
+        }
     }
 }
