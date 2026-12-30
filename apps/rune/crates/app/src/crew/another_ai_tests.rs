@@ -474,6 +474,12 @@ fn an_undo_while_something_is_saved_leaves_its_button() {
         answer(&mut rt, went(true));
         let undo = rt.state.crew_ui.other_ai.back[0].toast;
         update(&mut rt, |s| {
+            s.crew.read_only = true;
+            s.run_brain_undo(undo);
+        });
+        assert!(says(&rt, "Not changed back") && says(&rt, super::super::member_view::READ_ONLY), "{size:?}");
+        update(&mut rt, |s| {
+            s.crew.read_only = false;
             s.crew_ui.mutation_pending = true;
             s.run_brain_undo(undo);
         });
