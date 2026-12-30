@@ -398,7 +398,10 @@ fn unstored_folder(chosen: &str) {
     to(&mut rt.state, "p-b", "/w/beta");
     to(&mut rt.state, "p-a", "/w/alpha");
     let reads = folder_calls(&rt.state, StoreRead);
-    answer_folder(&mut rt.state, reads.last().expect("a read").0, "/w/alpha/src");
+    // One read each time, and both are answered.
+    for read in &reads[reads.len() - 2..] {
+        answer_folder(&mut rt.state, read.0, "/w/alpha/src");
+    }
     assert_eq!(rt.state.session.explorer.phone_folder().as_deref(), Some(chosen));
     crate::tests::polled(&mut rt);
     assert_eq!(written(&rt.state).last().map(String::as_str), Some(chosen), "and it is stored now");
