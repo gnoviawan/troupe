@@ -492,7 +492,7 @@ fn a_phones_foot_cuts_nothing_of_who_sets_it_up() {
         for width in [320.0, 340.0, 359.0, 360.0, 375.0, 390.0, 430.0] {
             let mut s = State::default();
             crew::schedule_scene(&mut s);
-            let id = s.schedule_ask_member().expect("somebody sets it up").id.clone();
+            let id = s.schedule_ask().expect("somebody sets it up").by.id.clone();
             s.crew.members.iter_mut().find(|m| m.id == id).expect("the teammate").name = name.to_owned();
             let rt = runtime_with(s, (width, 844.0));
             let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
