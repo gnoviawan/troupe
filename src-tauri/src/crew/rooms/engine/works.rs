@@ -24,6 +24,7 @@ use crate::acp::config::SessionId;
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
 use crate::crew::rooms::sink::{EndedWork, How};
+use crate::crew::rooms::store::STILL_WORKING;
 use crate::crew::rooms::works::{LastLook, Step, Telling, TurnEnd, Work, WorkError};
 use crate::crew::rooms::{installed, text, watch};
 use crate::crew::store::now_ms;

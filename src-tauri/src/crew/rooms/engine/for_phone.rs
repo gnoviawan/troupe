@@ -20,6 +20,7 @@ use crate::crew::made::TurnsOf;
 use crate::crew::messenger::{self, store::ReadUpTo};
 use crate::crew::rooms::model::{Entry, RoomError};
 use crate::crew::rooms::sink::{Later, SaidLater};
+use crate::crew::rooms::store::STILL_WORKING;
 
 /// So long an answer waits until it is known what the turn made. The app waits
 /// as long before it says that somebody is done.
