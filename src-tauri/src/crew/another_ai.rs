@@ -152,9 +152,15 @@ async fn change_ai(
     let own = Place::Personal;
     let new = start_chat(acp, store, &crew, &changed, &own, account_of, resolve).await?;
     let is_used = is_used();
+    // Nobody wrote in an unused one, but it may have gone on from another one.
+    let before = if is_used {
+        Some(old.to_string())
+    } else {
+        store.chats_before(old).into_iter().next()
+    };
     // Before the save: a window that hears of the new chat reads it at once.
-    if is_used {
-        goes_on_from(acp, &new.chat, old).await;
+    if let Some(before) = before {
+        goes_on_from(acp, &new.chat, &before).await;
     }
     // Something may have begun there while the new AI started.
     let hold = hold_on(acp, old, picked).await;

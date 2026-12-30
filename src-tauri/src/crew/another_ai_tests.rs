@@ -460,6 +460,37 @@ async fn a_new_topic_begins_once_and_the_ai_hears_little_of_the_old_one() {
     kill_all(&host).await;
 }
 
+/// Whoever reads the talk goes from chat to chat by the one before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_old_talk_stays_when_an_unused_chat_goes_on_with_another_ai() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CrewStore::open(dir.path()));
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let resolve = two_ais(&host);
+    let old = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let old = old.await.unwrap();
+    let chat = SessionId(old.clone());
+    let agent = live_owner(&host.acp, &chat).await.unwrap();
+    host.prompt(&agent, &chat, "mode").await;
+    host.persistence.flush_session(&old).await.unwrap();
+
+    let by = topic(&old);
+    let unused = go_on_with(&host.acp, &store, "ana", &by, resolve.clone()).await;
+    let unused = unused.unwrap().chat;
+    let by = picked(OTHER, &unused);
+    let new = go_on_with(&host.acp, &store, "ana", &by, resolve.clone()).await;
+    let new = new.unwrap().chat;
+    assert_ne!(new, unused);
+    let saved = host.persistence.metadata(&new).unwrap();
+    assert_eq!(saved.continued_from, Some(old));
+    let told = store.said_before(&host.acp, &new).await.unwrap();
+    assert!(told.contains("The user began a new topic"), "{told}");
+    kill_all(&host).await;
+}
+
 /// A command that was left running is stopped and said, as with another AI. A
 /// helper or a turn is waited for, because nobody would hear what it brings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
