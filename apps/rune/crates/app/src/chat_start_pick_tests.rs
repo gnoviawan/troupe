@@ -760,3 +760,70 @@ fn a_failed_launch_leaves_what_was_opened_meanwhile_on_screen() {
         assert!((s.route.clone(), s.new_chat.quick.clone()) == before);
     }
 }
+
+/// An empty chat has nothing to hand over: no switch is written down, and the new chat opens
+/// without a separator (`docs/in-chat-agent-switch.md`).
+#[test]
+fn an_empty_chat_starts_on_the_picked_agent_without_a_switch() {
+    for (cwd, folder) in [("/w/alpha", "/w/alpha"), (FEAT, FEAT)] {
+        let mut s = empty_chat(cwd);
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+        s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+        send(&mut s);
+        assert_eq!(calls(&s, WsRequestType::SpawnAgent)[0]["config"]["configId"], "cfg-b");
+        s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+        assert_eq!(calls(&s, WsRequestType::CreateSession)[0]["cwd"], folder);
+        s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+        s.flush_chat();
+        assert!(calls(&s, WsRequestType::RecordAgentSwitch).is_empty(), "nothing to hand over");
+        assert_eq!(chat_tabs(&s), ["chat-9"], "it takes the empty chat's tab");
+        assert!(s.session.chat.acp.agent_switches.get("chat-9").is_none_or(Vec::is_empty), "no separator");
+        let sent = calls(&s, WsRequestType::SendPrompt);
+        assert_eq!((sent.len(), sent[0]["content"][0]["text"].as_str()), (1, Some("go")), "only what was written");
+    }
+}
+
+/// An agent that never ran here has no lists yet: what was picked for it goes along all the same.
+#[test]
+fn an_empty_chat_starts_with_the_picks_for_an_agent_without_lists() {
+    let sent_with = |picked: Value| {
+        let mut s = empty_chat("/w/alpha");
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+        s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+        let rest = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+        let mut switching = rest["switching"].clone();
+        switching["pendingOptions"] = picked;
+        rest.insert("switching".into(), switching);
+        assert!(!s.session.chat.acp.agent_options_cache.contains_key("cfg-b"));
+        send(&mut s);
+        s
+    };
+    let all = json!({ "modelId": "fast", "modeId": "plan", "configValues": { "effort": "high" } });
+    assert_eq!(sent_with(all.clone()).session.composer.restart_shown["chat-1"], all);
+
+    let mut s = sent_with(json!({ "modelId": "fast" }));
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    let advertised = json!({ "sessionId": "chat-9", "models": {
+        "currentModelId": "opus",
+        "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+    } });
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(advertised)));
+    s.flush_chat();
+    let model = calls_with_id(&s, WsRequestType::SetModel);
+    assert_eq!(model.last().map(|(_, p)| p["modelId"].clone()), Some(json!("fast")));
+}
+
+#[test]
+fn an_empty_chat_keeps_its_worktree_when_the_list_is_not_there() {
+    let mut s = empty_chat(FEAT);
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha").client.worktrees = None;
+    let rest = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+    rest.insert("worktreePath".into(), json!(FEAT));
+    rest.insert("worktreeBranch".into(), json!("feat"));
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    let created = &calls(&s, WsRequestType::CreateSession)[0];
+    assert_eq!((&created["cwd"], &created["worktreePath"], &created["worktreeBranch"]), (&json!(FEAT), &json!(FEAT), &json!("feat")));
+}
