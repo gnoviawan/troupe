@@ -236,19 +236,21 @@ fn the_message_has_the_quote_over_the_words_in_both_workspaces() {
 fn far_down(s: &mut State) {
     let long = "The bags are on the shelf by the window, and the labels are in the second drawer. ".repeat(4);
     if let Some(room) = s.crew_ui.rooms.group(GROUP) {
-        let text = room.room.message("m2").map(|message| message.text.clone());
+        let (text, at) = room.room.message("m2").map(|message| (message.text.clone(), message.at)).expect("the reply");
         let mut rows: Vec<Value> = (7..19)
-            .map(|n| crate::crew_rooms_tests::turn(&format!("t{n}"), n, &json!({"state": "done", "text": long, "createdAt": n, "finishedAt": n})))
+            .map(|n| crate::crew_rooms_tests::turn(&format!("t{n}"), n, &json!({"state": "done", "text": long, "createdAt": at + n * 60_000, "finishedAt": at + n * 60_000})))
             .collect();
-        rows.push(json!({"kind": "message", "id": "last", "seq": 20, "rev": 20, "groupId": GROUP, "at": 20, "text": text, "mentions": ["bima"]}));
+        rows.push(json!({"kind": "message", "id": "last", "seq": 20, "rev": 20, "groupId": GROUP, "at": at + 20 * 60_000, "text": text, "mentions": ["bima"]}));
         s.apply(room_delta(&json!(rows)));
     }
     if let Some(messages) = s.session.chat.acp.messages.get_mut(CHAT) {
         let Some(replied) = messages.iter().find(|message| message.id == "turn:u3").cloned() else { return };
         let mut again = json!(replied);
         for n in 0..12 {
-            let row = json!({"id": format!("b{n}"), "role": "agent", "blocks": [{"type": "text", "text": long}], "streaming": false, "timestamp": again["timestamp"]});
-            messages.push(serde_json::from_value(row).expect("a message"));
+            for (id, role, words) in [(format!("turn:b{n}"), "user", "And then?"), (format!("b{n}"), "agent", long.as_str())] {
+                let row = json!({"id": id, "role": role, "blocks": [{"type": "text", "text": words}], "streaming": false, "timestamp": again["timestamp"]});
+                messages.push(serde_json::from_value(row).expect("a message"));
+            }
         }
         again["id"] = json!("turn:last");
         messages.push(serde_json::from_value(again).expect("a message"));
@@ -269,8 +271,7 @@ fn a_press_on_the_quote_goes_to_the_message_and_marks_it_for_a_moment() {
             let row = rt.elements().iter().find(|e| !e.exiting && matches!(e.key.as_deref(), Some(key) if key == row || key == ui::chat::message_key(id))).map(|e| e.rect);
             row.is_some_and(|[_, y, _, h]| y + h > 60.0 && y < PHONE.1 - 120.0)
         };
-        let rows = || rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-group-turn-") || key.starts_with("crew-m") || key.starts_with("crew-quote-"))).map(|e| format!("{:?} {:?}", e.key, e.rect)).collect::<Vec<_>>();
-        assert!(!in_view(&rt) && present(&rt, quote), "{id} is far up: {:?}", rows());
+        assert!(!in_view(&rt) && present(&rt, quote), "{id} is far up");
         tap(&mut rt, quote);
         rest(&mut rt);
         assert!(in_view(&rt), "{id}");
@@ -423,8 +424,7 @@ fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
     let came_back = |rt: &Runtime<State>, part: &str| {
         let draft = rt.state.draft(&host).expect("a draft");
         assert_eq!((draft.edit.text.as_str(), draft.reply.as_ref().map(|reply| reply.words.as_str())), ("Nine is better.", Some(POST)));
-        let keys: Vec<_> = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|key| key.contains("reply") || key.contains("crew-raka"))).map(|e| (e.key.clone(), e.exiting)).collect();
-        assert!(present(rt, STRIP), "{part}: {keys:?}");
+        assert!(present(rt, STRIP), "{part}");
         assert!(has_no_sign(rt), "the sign");
     };
     let mut rt = drawn(crew::code_chat_reply_scene, DESKTOP);
@@ -433,6 +433,7 @@ fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
         true
     });
     rt.settle_all();
+    rt.frame(0.1);
     came_back(&rt, "edited");
 
     let mut rt = drawn(crew::code_chat_reply_scene, DESKTOP);
@@ -447,5 +448,6 @@ fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
         true
     });
     rt.settle_all();
+    rt.frame(0.1);
     came_back(&rt, "waited");
 }
