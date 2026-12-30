@@ -39,6 +39,10 @@ const COLUMN: f32 = 860.0;
 /// How tall a row is with a pointer.
 const ROW: f32 = 36.0;
 const PAD: f32 = 72.0;
+/// What of a phone's window is not there for who sets it up: the sides of the page and of the foot, the
+/// face, the chevron, "Use a form" and what is between them. A small phone has less between them.
+const BESIDE_WHOM: f32 = 231.0;
+const BESIDE_WHOM_SMALL: f32 = 211.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let list = &s.crew_ui.routines.list;
@@ -262,14 +266,16 @@ fn whom(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, layer: &mut Vec<
     let small_phone = phone && page::is_small_phone();
     let (owner, by) = (to.owner(), &to.by.name);
     let name = owner.name();
+    let font = sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0);
     let words = match note {
         Some(_) => name.to_owned(),
-        // Beside two faces there is no room for who sets it up on the smallest one.
-        None if small_phone && to.group.is_some() => name.to_owned(),
-        None if phone && to.group.is_some() => format!("{by}, for {name}"),
-        // Beside a longer name the sentence has no room there, and half of one says less than the name.
-        None if small_phone && name.chars().count() > 5 => name.to_owned(),
-        None if phone => format!("{by} sets it up"),
+        None if phone => {
+            let sentence = if to.group.is_some() { format!("{by}, for {name}") } else { format!("{by} sets it up") };
+            let beside = if small_phone { BESIDE_WHOM_SMALL } else { BESIDE_WHOM };
+            // Half a sentence says less than the name.
+            let fits = page::window_width().is_none_or(|width| rune::text::advance(&sentence, font) <= width - beside);
+            if fits { sentence } else { name.to_owned() }
+        }
         None => first_words(to),
     };
     let label = format!("Who gets this: {name}");
@@ -282,7 +288,7 @@ fn whom(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, layer: &mut Vec<
         .child(owner.face(s, if phone { 20.0 } else { 16.0 }, c.muted))
         .child(
             text(words)
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                .font(font)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate_fade_width(FADE)

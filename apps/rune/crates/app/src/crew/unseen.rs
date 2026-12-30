@@ -2,9 +2,9 @@
 //! teammates that know of it ask first, so this window says that it was seen only when a person is
 //! here and had all of it in front of them: they pressed something, used a key or sent something
 //! after the words came, or opened the talk with that press, and then the beginning and the end of
-//! each message were in view, at once or one after the other. In a talk too low for an end the
-//! beginning is enough. An open window alone says nothing, though it marks the talk as read
-//! (`rail_read`, `group_read`).
+//! each message were in view, at once or one after the other. A talk too low for an end shows a message
+//! that fits in it whole, and of a longer one the beginning is enough. An open window alone says
+//! nothing, though it marks the talk as read (`rail_read`, `group_read`).
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -39,7 +39,7 @@ const REFUSED: [&str; 4] = [APPROVE_NOT_ALLOWED, "forbidden", "REMOTE_POLICY_VIE
 /// the edge of the talk.
 const LINE: f32 = 66.0;
 /// And so much its end. Under its last line stand where it came from and what can be done with it.
-/// A talk that is lower than this has no room for it, so there the beginnings count.
+/// A talk that is lower than this has no room for it: there [`low_parts`] count.
 const END: f32 = 114.0;
 /// How far a line can stand out of the talk and still be in view.
 const SLACK: f32 = 2.0;
@@ -167,8 +167,8 @@ impl Places {
         let words = words.map_or(y, |[_, words, ..]| words);
         let rest = y + high - words;
         let parts = if is_low {
-            let begins = (words, rest.min((LINE + y - words).max(LINE - TOP)));
-            [(y, high.min(LINE)), begins, begins]
+            let [row, words] = low_parts(whole, high, words - y).map(|(at, high)| (y + at, high));
+            [row, words, words]
         } else {
             let end = high.min(END).min(height - TOP);
             [(y, high.min(LINE)), (words, rest.min(LINE)), (y + high - end, end)]
@@ -177,17 +177,30 @@ impl Places {
     }
 
     /// How far under the top of its talk a message is to stand, so that what nobody saw of it is in
-    /// view. In a low talk that is its beginning, and after that its words, which can stand under a
-    /// picture.
+    /// view. In a low talk that is the first of its [`low_parts`], and after that the other one.
     fn goes_at(&self, talk: &str, id: &str, saw_row: bool) -> f32 {
-        let Some(&[_, _, _, height]) = self.talks.get(talk) else { return TOP };
-        let under = |part: f32| TOP.min(height - part).max(0.0);
-        let at = self.messages.get(&(talk.to_owned(), id.to_owned()));
-        match at.and_then(|at| at.row.zip(at.words)) {
-            Some(([_, row, ..], [_, words, ..])) if saw_row && height < END => under(LINE - TOP) - (words - row),
-            _ => under(LINE),
+        let whole = self.talks.get(talk).map_or(END, |[_, _, _, height]| *height);
+        if whole >= END {
+            return TOP;
         }
+        let at = self.messages.get(&(talk.to_owned(), id.to_owned()));
+        // One that is not drawn yet can be as high as the talk.
+        let Some(([_, y, _, high], words)) = at.and_then(|at| Some((at.row?, at.words))) else { return 0.0 };
+        let [row, words] = low_parts(whole, high, words.map_or(0.0, |[_, words, ..]| words - y));
+        let (over, part) = if saw_row && high > whole { words } else { row };
+        TOP.min(whole - part).max(0.0) - over
     }
+}
+
+/// What of a message is to be in view in a talk that is only `whole` high: of its row, which is `high`,
+/// and of its words, which begin `over` under the top of the row and can stand under a picture. Each as
+/// where it begins in the row and how high it is. What fits is asked for whole, since an order can
+/// stand in the last line, and of the rest the beginning.
+fn low_parts(whole: f32, high: f32, over: f32) -> [(f32, f32); 2] {
+    let rest = high - over;
+    let row = if high <= whole { high } else { LINE };
+    let words = if rest <= whole { rest } else { (LINE - over).max(LINE - TOP) };
+    [(0.0, row), (over, words)]
 }
 
 /// The way to the first of them.

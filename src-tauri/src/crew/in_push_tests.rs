@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::crew::approvals::GuardContext;
 use crate::crew::made::{answers_for_test, looks_for_test};
 use crate::crew::requests::ApprovalRequest as Asked;
 use crate::crew::{test_member, MemberId};
@@ -237,6 +238,66 @@ fn two_commands_that_read_as_one_get_no_yes() {
     };
     assert_eq!(buttons("one", "npm test rm -rf build"), BOTH);
     assert_eq!(buttons("two", "npm test\nrm -rf build"), REJECT);
+
+    // The list of requests has it in one line, and the call says no title.
+    asks(&crew, "three", "ls reboot", runs("ls\nreboot".len()));
+    let payload = json!({
+        "requestId": "three",
+        "options": [
+            { "optionId": "yes", "kind": "allow_once" },
+            { "optionId": "no", "kind": "reject_once" },
+        ],
+    });
+    let nameless = agent_event(Some(CHAT), "acp:permission_request", &payload, None).unwrap();
+    let details = nameless.permission.as_ref().unwrap();
+    assert!(!details.is_as_written, "nobody knows how it was written");
+    let [(_, body, buttons), _] = crew.shows(&nameless);
+    assert!(body.ends_with("computer: ls reboot"), "{body}");
+    assert_eq!(buttons, REJECT);
+}
+
+/// How long it is, is all that the list of requests knows of a command.
+#[test]
+fn a_title_that_is_as_long_as_the_command_gets_no_yes_for_it() {
+    let crew = Crew::new();
+    let buttons = |id: &str, title: &str, command: Value| {
+        asks(&crew, id, title, runs("rm -rf build".len()));
+        let payload = json!({
+            "requestId": id,
+            "toolCall": { "title": title, "rawInput": { "command": command } },
+            "options": [
+                { "optionId": "yes", "kind": "allow_once" },
+                { "optionId": "no", "kind": "reject_once" },
+            ],
+        });
+        let event = agent_event(Some(CHAT), "acp:permission_request", &payload, None).unwrap();
+        crew.shows(&event)[0].2.clone()
+    };
+    let command = json!("rm -rf build");
+    assert_eq!(buttons("one", "rm -rf build", command.clone()), BOTH);
+    assert_eq!(buttons("two", "`rm -rf build`", command.clone()), BOTH);
+    assert_eq!(buttons("three", "ls -la build", command), REJECT);
+    let listed = json!(["rm", "-rf", "build"]);
+    assert_eq!(buttons("four", "rm -rf build", listed), REJECT);
+}
+
+/// Some agents ask with empty arguments after they told of the real ones.
+#[test]
+fn a_call_that_had_arguments_before_gets_no_yes_without_them() {
+    let crew = Crew::new();
+    let buttons = |id: &str, earlier: Value| {
+        let mut guard = GuardContext::from_raw(Some(&json!({})));
+        guard.keep(&GuardContext::from_raw(Some(&earlier)));
+        let fields = json!({
+            "kind": "other", "toolName": null, "mcpServer": null, "preview": guard.preview,
+        });
+        let [(_, body, buttons), _] = crew.shows(&asks(&crew, id, "gmail_send_reply", fields));
+        assert_eq!(body, "Mia asks: gmail_send_reply");
+        buttons
+    };
+    let sends = json!({ "to": "budi@biji.example", "text": "Yes" });
+    assert_eq!(buttons("one", sends), REJECT, "neither of them is there");
+    assert_eq!(buttons("two", json!({})), BOTH, "it never had any");
 }
 
 /// The app has the title as the agent wrote it, and a push has its first letters.

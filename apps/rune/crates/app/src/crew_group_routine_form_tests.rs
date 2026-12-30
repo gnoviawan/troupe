@@ -75,14 +75,14 @@ fn a_new_routine_goes_to_a_group_and_nothing_moves() {
         tap_settled(&mut rt, "crew-routine-who-pick");
         assert!(present(&rt, SHOP) && present(&rt, MONTH_END) && says(&rt, "Month-end"));
         tap_settled(&mut rt, "crew-routine-who-item0");
-        assert!(present(&rt, "crew-routine-start"));
+        assert!(present(&rt, "crew-routine-start/0"));
         let [head, what] = ["crew-routine-head", "crew-routine-what-row"].map(|key| rect(&rt, key));
         give_to(&mut rt, SHOP);
         for (key, before) in [("crew-routine-head", head), ("crew-routine-what-row", what)] {
             let now = rect(&rt, key);
             assert!(before.iter().zip(now).all(|(was, now)| (was - now).abs() < 1.0), "{size:?} {key}: {before:?} {now:?}");
         }
-        assert!(!present(&rt, "crew-routine-start"), "a group has no apps to start it");
+        assert!(!present(&rt, "crew-routine-start/0"), "a group has no apps to start it");
         assert_eq!(answers(&rt), "Who answers: Raka decides");
         tap_settled(&mut rt, "crew-routine-save");
         let sent = &calls(&rt.state, "crew_routine_save")[0].1;

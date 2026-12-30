@@ -16,7 +16,8 @@ pub(in crate::crew) fn marker(p: &Page, message: &Message) -> Option<El> {
     let post = Post { kind: Kind::Routine, name: &by.name, body: &message.text };
     let look = p.look();
     let out = post_marker(p.s, look, &post, &message.id, &clock(message.at as f64), p.detailed());
-    Some(if look.code { col().w_full().py(look.room()).child(out) } else { out })
+    // The transcript names its entries itself, so the line keeps its own name inside.
+    Some(col().w_full().py(if look.code { look.room() } else { 0.0 }).child(out))
 }
 
 /// The same in the chat of the teammate who answered, under the name of the group. `post` is the
