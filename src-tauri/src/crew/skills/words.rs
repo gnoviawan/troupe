@@ -47,7 +47,13 @@ pub fn own_words(text: &str) -> String {
     if BY_HOST.iter().any(|opening| start.starts_with(opening)) {
         return String::new();
     }
-    let text = without_labels(&without_pills(&without_skills(text)));
+    let text = without_pills(&without_skills(text));
+    // Before the labels: a sign of theirs in a quote would take the lines
+    // between it and a real one along, and with them the sign of the quote.
+    without_labels(&without_quotes(&text))
+}
+
+fn without_quotes(text: &str) -> String {
     let cut = CUT.to_string();
     let own = |line| if is_quoted(line) { cut.as_str() } else { line };
     text.lines().map(own).collect::<Vec<_>>().join("\n")
