@@ -45,6 +45,10 @@ const NEW_EACH_TIME: [&str; 6] = [
 ];
 /// Fields whose words are no answer by themselves.
 const SAYS_NOTHING: [&str; 3] = ["type", "status", "mimeType"];
+/// How a command ended. A zero says that nothing went wrong, and no more.
+const EXIT_CODE: [&str; 2] = ["exit_code", "exitCode"];
+/// How OpenCode writes that a command printed nothing.
+const PRINTED_NOTHING: &str = "(no output";
 
 type Fingerprint = [u8; 32];
 
@@ -272,9 +276,9 @@ impl Step {
         self.places = places.or(self.places);
         for key in ["terminal_output_delta", "terminal_output"] {
             let printed = tool["_meta"][key]["data"].as_str();
-            if let Some(printed) = printed.filter(|printed| !printed.is_empty()) {
+            if let Some(printed) = printed {
                 self.printed.update(printed.as_bytes());
-                self.has_printed = true;
+                self.has_printed |= !printed.trim().is_empty();
             }
         }
         end
@@ -309,6 +313,7 @@ impl<'a> Heard<'a> {
             _ => None,
         };
         let exit = &tool["_meta"]["terminal_exit"]["exit_code"];
+        let exit = if *exit == 0 { &Value::Null } else { exit };
         let notes = tool["rawOutput"]["metadata"].as_object();
         Self {
             tool,
@@ -333,7 +338,8 @@ struct Marks<'a> {
 }
 
 impl<'a> Marks<'a> {
-    /// `None` when `values` say nothing: no words and no number.
+    /// `None` when `values` say nothing: no words, and no number but the zero of
+    /// a command that ended well.
     fn of(
         values: &[&Value],
         id: &'a str,
@@ -363,7 +369,8 @@ impl<'a> Marks<'a> {
             Value::String(text) => {
                 if text != self.id {
                     self.mark("s", text);
-                    return !text.trim().is_empty();
+                    let text = text.trim();
+                    return !text.is_empty() && !text.starts_with(PRINTED_NOTHING);
                 }
             }
             Value::Array(values) => {
@@ -385,7 +392,10 @@ impl<'a> Marks<'a> {
         self.mark("{", "");
         for (name, value) in fields.iter().filter(|(name, _)| !is_new(name)) {
             self.mark("k", name);
-            says |= self.take(value) && !SAYS_NOTHING.contains(&name.as_str());
+            let name = name.as_str();
+            let says_nothing =
+                SAYS_NOTHING.contains(&name) || (EXIT_CODE.contains(&name) && *value == 0);
+            says |= self.take(value) && !says_nothing;
         }
         self.mark("}", "");
         says && !is_notes

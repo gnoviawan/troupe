@@ -384,12 +384,39 @@ fn what_a_command_prints_is_its_answer_however_it_is_cut() {
     assert!(!runs("such folder"));
 }
 
+/// "Press the key" by a command, five times: each of them says only that it went
+/// well.
 #[test]
-fn a_command_that_ends_in_another_way_gave_another_answer() {
-    let runs = json!({ "kind": "execute", "rawInput": { "command": "make" } });
-    let ends = |code: usize| json!({ "status": "completed", "rawOutput": { "exit_code": code, "output": "" } });
-    assert!(stops(|_| runs.clone(), |_| ends(0)));
-    assert!(!stops(|_| runs.clone(), |step| ends(step / 5)));
+fn a_command_that_worked_and_printed_nothing_never_counts() {
+    let runs = json!({ "kind": "execute", "rawInput": { "command": "press Tab" } });
+    let exit = |code: usize| json!({ "terminal_exit": { "terminal_id": "t", "exit_code": code } });
+    let shows = json!([{ "type": "terminal", "terminalId": "t" }]);
+    let raw = |output: Value| json!({ "status": "completed", "rawOutput": output });
+    for nothing in [
+        json!({ "status": "completed", "content": shows, "_meta": exit(0) }),
+        raw(json!({ "exit_code": 0, "output": "" })),
+        raw(json!({ "exitCode": 0, "stdout": "", "stderr": "" })),
+        raw(json!({ "output": "(no output, exit code 0)", "metadata": { "exit": 0 } })),
+        with(
+            json!({ "status": "completed", "content": text("(no output)") }),
+            json!({ "_meta": exit(0) }),
+        ),
+    ] {
+        assert!(!stops(|_| runs.clone(), |_| nothing.clone()), "{nothing}");
+    }
+    let mut turn = Turn::default();
+    turn.reads_same(4);
+    let nothing = raw(json!({ "exitCode": 0, "stdout": "", "stderr": "" }));
+    turn.step(runs.clone(), nothing);
+    turn.begins_anew("it came in between");
+
+    // What it printed is an answer, and so is any other code.
+    let printed = raw(json!({ "exitCode": 0, "stdout": "a.txt", "stderr": "" }));
+    assert!(stops(|_| runs.clone(), |_| printed.clone()));
+    let went_wrong = json!({ "status": "failed", "content": shows, "_meta": exit(1) });
+    assert!(stops(|_| runs.clone(), |_| went_wrong.clone()));
+    let ends = |code: usize| with(went_wrong.clone(), json!({ "_meta": exit(code) }));
+    assert!(!stops(|_| runs.clone(), |step| ends(1 + step / 5)));
 }
 
 /// Some AIs put something into each step that is another one every time.
