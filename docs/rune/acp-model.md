@@ -272,9 +272,9 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      malformed one is logged). A turn the persisted agent still runs is
      attached (`acp.attachLiveTurn`, with the replay floor below its
      prompt). Otherwise the host lists its agents (`listHostAgents`,
-     `acp/history_owner.rs`), and the one that has the chat keeps it: its
-     running turn is attached, an idle chat resumes there, and nothing
-     starts. A turn no agent runs is cleared. With no owner, `ensureLiveAgent`
+     `acp/history_owner.rs`), and the one that has the chat keeps it, unless
+     it failed in this client: its running turn is attached, an idle chat
+     resumes there, and nothing starts. A turn no agent runs is cleared. With no owner, `ensureLiveAgent`
      (`Caller::HistoryOpen`, silent, chat holder) gives the agent, and
      `decideResume` picks `resumeSession`, `loadSession` or nothing. Both
      go through `withAuthRetry` on the text surface. The reply's controls

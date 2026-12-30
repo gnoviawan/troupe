@@ -271,6 +271,17 @@ fn a_host_that_cannot_list_its_agents_still_opens_the_chat() {
 }
 
 #[test]
+fn a_chat_does_not_go_back_to_an_agent_that_failed_here() {
+    let (mut s, call) = reopening();
+    let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
+    s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+    s.session.chat.acp.agent_status.insert("agent-3".into(), json!("error"));
+    hear(&mut s, ended_turn(call, Some("claude")));
+    host_agents(&mut s, owner());
+    assert_eq!((asked(&s, WsRequestType::SpawnAgent), asked(&s, WsRequestType::ResumeSession)), (1, 0));
+}
+
+#[test]
 fn a_link_replaced_while_the_host_is_asked_for_the_owner_asks_again() {
     let (mut s, call) = reopening();
     hear(&mut s, ended_turn(call, Some("claude")));

@@ -33,11 +33,16 @@ impl State {
             let ids = agent.get(key).and_then(Value::as_array);
             ids.is_some_and(|ids| ids.iter().any(|id| *id == json!(session_id)))
         };
+        // One that failed here, at its sign-in or in a turn that timed out, can still run: the
+        // chat gets a new one.
+        let failed = |agent: &Value| {
+            text(agent, "id").is_some_and(|id| self.agent_status.get(&id) == Some(&json!("error")))
+        };
         let owner = agents
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|agent| lists(agent, "ownsSession"))
+            .filter(|agent| lists(agent, "ownsSession") && !failed(agent))
             .min_by_key(|agent| agent.get("configId") != config_id);
         if let Some(owner) = owner
             && let Some(agent_id) = text(owner, "id")
