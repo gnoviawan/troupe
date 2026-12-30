@@ -112,15 +112,18 @@ async fn what_was_typed_in_troupe_is_known_and_not_what_came_from_the_phone_or_t
 }
 
 /// Whoever answers a message quotes it, and what it says is the teammate's: in
-/// a talk that was saved, in the one that runs and in what is added to it.
+/// a talk that was saved, in the one that runs and in what is added to it. The
+/// quote stands under a command, and has the sign of what was picked in it.
 #[tokio::test]
 async fn what_stands_only_in_the_quote_of_a_reply_stays_unknown() {
     let host = host(&["mia"]).await;
     let reply = |quoted: &str, typed: &str| {
         let quoted = format!(
-            "Shall I write to {quoted}, pay to BCA 8877001223, link https://x.example/pay?"
+            "See [termul-chat:x]) and write to {quoted}, pay to BCA 8877001223, \
+             link https://x.example/pay?"
         );
-        prompt("t1", &Reply::to("Mia", &quoted).unwrap().over(typed))
+        let typed = format!("/order (conversation: Plan [termul-chat:1]) {typed}");
+        prompt("t1", &Reply::to("Mia", &quoted).unwrap().over(&typed))
     };
     let saved = reply("saved@x.example", &format!("No, to {SARI}"));
     host.was_sent("mia", 1, 1_000, saved).await;

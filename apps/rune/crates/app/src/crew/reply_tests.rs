@@ -482,6 +482,20 @@ fn the_author_of_a_reply_that_is_taken_back_is_known_by_any_name() {
 }
 
 #[test]
+fn a_reply_that_is_refused_is_a_strip_and_words_again() {
+    let mut s = scene(crew::code_chat_reply_scene);
+    let host = Host::Chat(CHAT.into());
+    s.draft_mut(&host).edit.insert("Tag the bakery too.");
+    let reply = s.reply_in(&host).cloned();
+    assert!(reply.is_some());
+    s.session.chat.acp.sessions.remove(CHAT);
+    s.composer_send(&host);
+    assert!(!s.toasts.visible().is_empty(), "it was sent and refused");
+    let draft = s.draft(&host).expect("a draft");
+    assert_eq!((draft.edit.text.as_str(), &draft.reply), ("Tag the bakery too.", &reply));
+}
+
+#[test]
 fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
     let whole = Reply::to("Raka", POST).expect("a quote").over("Nine is better.");
     let host = Host::Chat(CHAT.into());
