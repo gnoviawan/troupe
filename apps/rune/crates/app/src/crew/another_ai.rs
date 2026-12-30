@@ -34,7 +34,7 @@ use super::members::Call;
 use crate::State;
 use crate::chat_view::UserTurn;
 use crate::composer::Host;
-use crate::composer_drafts::{Saved, add_below};
+use crate::composer_drafts::add_below;
 use crate::new_chat::QuickView;
 use crate::sync::{CLOSED, Pending};
 
@@ -82,8 +82,6 @@ struct Over {
     topic: bool,
     /// The words in the box begin that topic.
     sends: bool,
-    /// They are from before the app was started, and can be a message in `to` already.
-    found: bool,
 }
 
 /// Why a chat stayed as it is, and how the talk stood then. It says nothing of what comes later.
@@ -112,6 +110,9 @@ pub(crate) struct OtherAi {
     /// By the chat they go on from.
     going: BTreeMap<String, Going>,
     over: Vec<Over>,
+    /// What came into the box of a new chat from the one before it, while it stands there unchanged.
+    /// Another window can have sent the same words, or this one before the app ended.
+    brought: BTreeMap<String, String>,
     refused: Option<Refused>,
     back: Vec<Back>,
     /// Whose AI is on its way back, and the AIs they had and have in their chat.
@@ -361,7 +362,7 @@ impl State {
             }
             // An answer that was lost can come true a while later. By then the words may be others.
             let sends = !lost || self.topic_begins_with(from).as_ref() == Some(&words);
-            return self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: None, topic: true, sends, found: false });
+            return self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: None, topic: true, sends });
         }
         if ours && brain["agentId"].as_str() != Some(agent.as_str()) {
             let name = self.crew_name(&member);
@@ -370,7 +371,7 @@ impl State {
             self.toasts.action(toast, "Undo");
             self.crew_ui.other_ai.back.push(Back { toast, member: member.clone(), agent: agent.clone(), brain });
         }
-        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| ours), topic: false, sends: false, found: false });
+        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| ours), topic: false, sends: false });
     }
 
     /// A toast's button was pressed; it does something here when the toast is one of these.
@@ -449,7 +450,7 @@ impl State {
             }
         }
         for (member, agent, from, to) in left {
-            self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false, found: false });
+            self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false });
         }
         // A link that dropped ended the read.
         let unread = self.crew_ui.other_ai.over.iter().map(|over| over.to.clone());
@@ -492,16 +493,35 @@ impl State {
         }
         let Some(agent) = self.crew.members.iter().find(|m| m.id == member).map(brain_agent) else { return false };
         let (member, from, to, agent) = (member.to_owned(), from.to_owned(), to.to_owned(), agent.to_owned());
-        self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false, found: true });
+        self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false });
         true
     }
 
-    /// Whether what is in the box of `from` was sent into `to` already.
-    fn is_said_in(&self, from: &str, to: &str) -> bool {
-        let Some(draft) = self.draft(&Host::Chat(from.to_owned())) else { return false };
+    /// What is in the box of `chat`, as a message says it. None with files, which nobody can compare.
+    fn words_in(&self, chat: &str) -> Option<String> {
+        let draft = self.draft(&Host::Chat(chat.to_owned())).filter(|draft| draft.attachments.is_empty() && !draft.edit.text.is_empty())?;
         let typed = field::doc_of(&draft.edit).display_text();
-        let words = draft.reply.as_ref().map_or_else(|| typed.clone(), |reply| reply.over(&typed));
-        let said = self.session.chat.acp.messages.get(to).into_iter().flatten();
+        Some(draft.reply.as_ref().map_or_else(|| typed.clone(), |reply| reply.over(&typed)))
+    }
+
+    /// Takes words that were brought into a box out of it again once they are a message there.
+    fn leave_out_what_was_said(&mut self) -> bool {
+        let mut brought = std::mem::take(&mut self.crew_ui.other_ai.brought);
+        brought.retain(|chat, words| self.words_in(chat).as_ref() == Some(words));
+        let said: Vec<String> = brought.extract_if(.., |chat, words| self.is_said_in(words, chat)).map(|(chat, _)| chat).collect();
+        self.crew_ui.other_ai.brought = brought;
+        for chat in &said {
+            log::info!("[crew] the words in the box of {chat} were sent already");
+            let host = Host::Chat(chat.clone());
+            *self.draft_mut(&host) = Default::default();
+            self.composer_changed(&host);
+        }
+        !said.is_empty()
+    }
+
+    /// Whether the person said `words` in `chat`.
+    fn is_said_in(&self, words: &str, chat: &str) -> bool {
+        let said = self.session.chat.acp.messages.get(chat).into_iter().flatten();
         let mut own = said.filter(|message| message.role == Role::User && splice_origin(&message.id).is_none());
         own.any(|message| ui::chat::message_text(message).trim() == words.trim())
     }
@@ -539,11 +559,11 @@ impl State {
         for over in here {
             self.put_in_place(over);
         }
-        changed
+        self.leave_out_what_was_said() || changed
     }
 
     fn put_in_place(&mut self, over: Over) {
-        let Over { member, from, to, again, topic, sends, found, .. } = over;
+        let Over { member, from, to, again, topic, sends, .. } = over;
         let (from, to) = (from.as_str(), to.as_str());
         log::info!("[crew] the chat {to} takes the place of {from}");
         if let MemberChat::Open { chat_id, .. } = &mut self.crew.member_chat
@@ -560,8 +580,12 @@ impl State {
         self.move_session_temps(from, to);
         self.session.composer.replaced.insert(from.to_owned(), to.to_owned());
         let topic = topic || self.crew.seat(from).is_some_and(|seat| seat.new_topic) || self.began_topic(to);
-        if found && self.is_said_in(from, to) {
-            *self.draft_mut(&Host::Chat(from.to_owned())) = Default::default();
+        if !sends && let Some(words) = self.words_in(from) {
+            if self.is_said_in(&words, to) {
+                *self.draft_mut(&Host::Chat(from.to_owned())) = Default::default();
+            } else {
+                self.crew_ui.other_ai.brought.insert(to.to_owned(), words);
+            }
         }
         self.move_draft(from, to, topic);
         self.session.chat.acp.move_prompt_queue(from, to);
@@ -601,10 +625,9 @@ impl State {
             return;
         }
         let host = Host::Chat(to.to_owned());
-        // The copy in the store goes along: the one of `to` is written first, also while no page shows it.
-        let saved = &mut self.session.composer.saved.by_host;
-        saved.entry(host.clone()).or_insert_with(|| Saved { unread: true, ..Saved::default() });
-        if let Some(old) = saved.get_mut(&Host::Chat(from.to_owned())) {
+        // The copy in the store stays until the one of `to` is written, which happens once a page shows
+        // that chat. Until then the old copy is found again (`left_words`).
+        if let Some(old) = self.session.composer.saved.by_host.get_mut(&Host::Chat(from.to_owned())) {
             old.follows = Some(host.clone());
         }
         let draft = self.draft_mut(&host);
