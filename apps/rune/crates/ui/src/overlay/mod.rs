@@ -43,6 +43,8 @@ pub mod toast;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
+mod shell_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 #[path = "reach_tests.rs"]
@@ -130,6 +132,13 @@ impl ModalSurface for El {
 /// count again. The view calls it once before it builds, and again where it needs the answer.
 pub fn take_modal_built() -> bool {
     MODAL_BUILT.with(|m| m.replace(false))
+}
+
+/// Whether the user typed in any of `edits` since the form filled them in: a new field starts at
+/// the first revision, also with a text. For [`Dialog::keep_typed`].
+pub fn typed<'a>(edits: impl IntoIterator<Item = &'a rune::TextEdit>) -> bool {
+    let fresh = rune::TextEdit::new("").content_revision();
+    edits.into_iter().any(|e| e.content_revision() != fresh)
 }
 
 /// The full-window wash under a modal (`bg-overlay/{alpha}`); presses on it reach the modal's
@@ -306,8 +315,8 @@ fn popover_shadow(t: &Tokens) -> Vec<rune::Shadow> {
     t.shadows.elevation_md.iter().filter(|s| s.blur > 0.0).copied().collect()
 }
 
-/// The popover surface at `radius`, with a 0.5 edge.
-pub(crate) fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
+/// The popover surface at `radius`, with a 0.5 edge: every menu, picker and popover.
+pub fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
     shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &popover_shadow(t))
 }
 
@@ -328,7 +337,7 @@ pub fn help_look(t: &Tokens) -> HelpLook {
 /// presses outside) and on its own buttons (✕, Cancel).
 #[derive(Clone)]
 pub(crate) struct Close {
-    modal: Rc<dyn Fn(El) -> El>,
+    modal: Rc<dyn Fn(El, bool) -> El>,
     press: Rc<dyn Fn(El) -> El>,
 }
 
@@ -336,14 +345,19 @@ impl Close {
     pub(crate) fn new<S: 'static>(f: impl Fn(&mut S) + Clone + 'static) -> Close {
         let dismiss = f.clone();
         Close {
-            modal: Rc::new(move |e: El| modal(e, true, dismiss.clone())),
+            modal: Rc::new(move |e: El, outside: bool| modal(e, outside, dismiss.clone())),
             press: Rc::new(move |e: El| e.on_press(f.clone())),
         }
     }
 
     /// `e` as the modal surface this request closes.
     pub(crate) fn surface(&self, e: El) -> El {
-        (self.modal)(e)
+        (self.modal)(e, true)
+    }
+
+    /// [`surface`](Self::surface), where a press outside closes it only when `outside`.
+    pub(crate) fn surface_outside(&self, e: El, outside: bool) -> El {
+        (self.modal)(e, outside)
     }
 
     pub(crate) fn press(&self, e: El) -> El {

@@ -409,3 +409,28 @@ fn the_git_history_button_stays_disabled_when_the_project_has_no_folder() {
     assert!(history_ids(&rt.state).is_empty(), "no folder, so no history tab");
     assert!(rt.state.overlays.is_open(crate::DRAWER), "the disabled button does not close the drawer");
 }
+
+#[test]
+fn a_tab_menus_kill_asks_first_unless_the_terminal_confirm_is_off() {
+    use crate::term_close::KILL;
+    let kills = |rt: &Runtime<State>| rt.state.session.terms.sent.iter().filter(|c| matches!(c, Command::Call { kind: WebTerminalRequestType::Kill, .. })).count();
+    let ask = |rt: &mut Runtime<State>| {
+        rt.update(|s, _| s.ask_kill_terminal("pty-1".into()));
+        rt.frame(0.1);
+        rt.frame(0.2);
+    };
+    let mut rt = drawer(&["pty-1"]);
+    rt.state.overlays.close(crate::DRAWER);
+    ask(&mut rt);
+    assert!(present(&rt, "kill-terminal-dialog"));
+    assert_eq!(kills(&rt), 0, "the menu row only asks");
+    tap(&mut rt, "cancel");
+    assert!(!rt.state.overlays.is_open(KILL));
+    assert_eq!(kills(&rt), 0);
+    ask(&mut rt);
+    tap(&mut rt, "confirm");
+    assert_eq!(kills(&rt), 1);
+    rt.state.session.workspace.confirm_terminal_close = false;
+    ask(&mut rt);
+    assert_eq!(kills(&rt), 2, "Don't ask again covers this too");
+}

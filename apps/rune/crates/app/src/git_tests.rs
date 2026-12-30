@@ -691,6 +691,8 @@ fn a_stash_row_opens_its_apply_pop_and_drop_submenu() {
     // Apply, Pop, the separator, Drop.
     crate::tests::tap(&mut rt, "git-stash-menu-1-item3");
     assert!(!rt.state.overlays.is_open(STASH_MENU), "an action closes the menu");
+    assert!(rt.state.session.git.unsent.is_empty(), "Drop asks first");
+    crate::tests::tap(&mut rt, "confirm");
     let (_, route) = rt.state.session.git.unsent.first().cloned().expect("a stash write");
     assert_eq!(route.path, "/git/stash-drop");
     assert_eq!(route.body.unwrap()["index"], 1);
@@ -902,4 +904,31 @@ fn the_apps_poll_tells_git_whether_the_window_shows() {
         crate::tests::polled(&mut rt);
         assert_eq!(rt.state.session.git.hidden, !visible);
     }
+}
+
+#[test]
+fn a_stash_drop_asks_first_and_never_takes_another_stash() {
+    let mut s = on_alpha();
+    answer_all(&mut s, |path| if path.starts_with("/git/stash-list") { json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first" }]) } else { host(path) });
+    let stash = |index: u32, message: &str| model::git::StashInfo { index, name: format!("stash@{{{index}}}"), message: message.into() };
+    let listed = s.session.git.cache.stashes("/w/alpha").first().cloned();
+    let first = listed.expect("alpha has a stash");
+    let drops = |s: &State| s.session.git.unsent.iter().filter(|(_, r)| r.path == "/git/stash-drop").count();
+    s.session.git.unsent.clear();
+
+    s.git_ask_drop_stash("/w/alpha".into(), first.clone());
+    assert!(s.overlays.is_open(DROP_STASH_CONFIRM));
+    assert_eq!(drops(&s), 0, "the menu alone drops nothing");
+    s.close(DROP_STASH_CONFIRM);
+    s.git_confirm_drop_stash();
+    assert_eq!(drops(&s), 0, "a cancelled question has nothing left to confirm");
+
+    s.git_ask_drop_stash("/w/alpha".into(), stash(first.index, "another stash took this place"));
+    s.git_confirm_drop_stash();
+    assert_eq!(drops(&s), 0, "a stash that moved is not dropped");
+
+    s.git_ask_drop_stash("/w/alpha".into(), first);
+    s.git_confirm_drop_stash();
+    assert_eq!(drops(&s), 1);
+    assert!(!s.overlays.is_open(DROP_STASH_CONFIRM));
 }

@@ -423,7 +423,7 @@ impl State {
                 self.now,
                 ui::overlay::ToastKind::Error,
                 "AI draft unavailable",
-                Some("The project working directory is not known yet — your text was kept."),
+                Some("The project working directory is not known yet. Your text was kept."),
             );
             return;
         };
@@ -459,7 +459,7 @@ impl State {
                 self.now,
                 ui::overlay::ToastKind::Error,
                 "AI draft unavailable",
-                Some("The agent could not draft a report — your text was kept."),
+                Some("The agent could not draft a report. Your text was kept."),
             );
             return;
         }
@@ -521,11 +521,11 @@ impl State {
             self.bug_shot_rejected();
             return;
         };
-        tx.copy_rich_then(ClipboardContent::default().with_image(image), |s: &mut State, result, _| {
+        tx.copy_rich_then(ClipboardContent::default().with_image(image), move |s: &mut State, result, tx: &mut Tx| {
             match result {
                 Ok(()) => {
                     log::info!("[ReportBugDialog] copied a screenshot");
-                    s.toasts.push(s.now, ToastKind::Success, "Image copied — paste it into the GitHub issue", None);
+                    s.mark_copied(&copy_shot_key(index), tx);
                 }
                 Err(rune::CopyError::Superseded) => {}
                 Err(err) => {
@@ -554,7 +554,7 @@ impl State {
             self.now,
             ui::overlay::ToastKind::Error,
             "AI draft unavailable",
-            Some("The agent could not draft a report — your text was kept."),
+            Some("The agent could not draft a report. Your text was kept."),
         );
     }
 
@@ -693,14 +693,14 @@ impl State {
         let why = bug_report::fallback_cause(cause, reason.as_deref());
         let (title, detail) = if opened {
             (
-                "Report copied — prefilled issue opened",
+                "Report copied, prefilled issue opened",
                 format!("{why} Paste the copied report into the issue in your browser."),
             )
         } else {
             (
                 "Report copied to clipboard",
                 format!(
-                    "{why} The browser could not be opened — paste the report into a new GitHub issue."
+                    "{why} The browser could not be opened. Paste the report into a new GitHub issue."
                 ),
             )
         };
@@ -743,7 +743,7 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                 .child(add),
         )
         .child(
-            text("Screenshots stay on this device — nothing is uploaded. Copy each image and paste it into the GitHub issue.")
+            text("Screenshots stay on this device. Nothing is uploaded. Copy each image and paste it into the GitHub issue.")
                 .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
@@ -765,7 +765,7 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                         .grow(1.0),
                 )
                 .child(
-                    Button::new("Copy")
+                    Button::new(s.copy_words(&copy_shot_key(i), "Copy").0)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Sm)
                         .disabled(busy)
@@ -795,6 +795,11 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
         );
     }
     block
+}
+
+/// A staged screenshot's Copy button in [`State::mark_copied`].
+fn copy_shot_key(index: usize) -> String {
+    format!("bug-shot-copy-{index}")
 }
 
 fn caption(t: &Tokens, words: &str) -> El {
@@ -909,7 +914,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let toggle = row()
         .key("bug-preview-toggle")
         .role("button")
-        .label("Preview — the exact markdown sent to GitHub")
+        .label("Preview: the exact markdown sent to GitHub")
         .w_full()
         .px(10.0)
         .py(6.0)
@@ -921,7 +926,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
         .border(1.0, c.border)
         .child(
-            text("Preview — the exact markdown sent to GitHub")
+            text("Preview: the exact markdown sent to GitHub")
                 .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
@@ -950,7 +955,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if b.preview_open {
         if b.collect == Collect::Unavailable {
             body = body.child(
-                text("Host diagnostics could not be collected — environment fields show as \"unavailable\". The report still works.")
+                text("Host diagnostics could not be collected, so environment fields show as \"unavailable\". The report still works.")
                     .font(TEXT_XS)
                     .color(c.warning)
                     .wrap()
@@ -990,7 +995,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     }
     let mut dialog = Dialog::new(KEY, "Report a bug")
         .title_icon(icon(glyph("Bug"), 16.0).key("bug-title-icon").color(c.muted_foreground).a11y_hidden())
-        .description("Describe what went wrong. The preview below is the exact markdown sent to GitHub — nothing is filed silently.")
+        .description("Describe what went wrong. The preview below is the exact markdown sent to GitHub. Nothing is filed silently.")
         .width(560.0)
         .child(body);
     if s.git_has_usable_agent() {
@@ -1037,6 +1042,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(submit)
         .open(true)
+        .keep_typed(ui::overlay::typed([&b.title, &b.description]) || !b.shots.is_empty())
         .on_close(|s: &mut State| s.close_bug_report())
         .build(t, layer);
 }

@@ -22,6 +22,8 @@ pub const DIALOG: &str = "settings-mcp-dialog";
 pub const PASTE: &str = "settings-mcp-paste";
 const AUTH_SELECT: &str = "mcp-auth";
 const TRANSPORT_SELECT: &str = "mcp-transport";
+/// The paste dialog's copy button in [`State::mark_copied`].
+const COPY_LINK: &str = "mcp-sign-in-link";
 const COMMAND_STARTERS: [&str; 3] = ["npx -y", "uvx", "docker run -i --rm"];
 
 /// A name and value row of the form.
@@ -81,6 +83,12 @@ impl ServerDialog {
             saving: false,
             json: None,
         }
+    }
+
+    /// Whether the user typed in the form or the JSON.
+    pub(crate) fn typed(&self) -> bool {
+        let rows = self.headers.iter().chain(&self.env).flat_map(|r| [&r.name, &r.value]);
+        ui::overlay::typed([&self.name, &self.url, &self.command].into_iter().chain(rows).chain(self.json.as_ref().map(|j| &j.text)))
     }
 
     /// The form as a draft; the transport follows the URL until the user picks one (`withUrl`).
@@ -559,6 +567,7 @@ pub fn server_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, la
         .footer(cancel)
         .footer(save)
         .open(true)
+        .keep_typed(d.typed())
         .on_close(|s: &mut State| s.close_mcp_dialog())
         .build(t, layer);
     layer.extend(menus);
@@ -573,6 +582,7 @@ pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let redirect = pending["redirectUri"].as_str().unwrap_or_default();
     let name = pending["serverName"].as_str().unwrap_or_default();
     let (open_url, copy_url) = (auth_url.clone(), auth_url.clone());
+    let (copy_label, copy_glyph) = s.copy_words(COPY_LINK, "Copy");
     let link = row()
         .key("link")
         .w_full()
@@ -584,9 +594,9 @@ pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 log::warn!("[settings.McpOAuthPasteDialog] the sign-in page did not open: {e}");
             }
         }))
-        .child(Button::new("Copy").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
+        .child(Button::new(copy_label).icon(copy_glyph).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(copy_url.clone());
-            s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Sign-in link copied", None);
+            s.mark_copied(COPY_LINK, tx);
         }));
     let final_error = paste.error.as_ref().is_some_and(|(_, f)| *f);
     let input = Input::new(&paste.address)

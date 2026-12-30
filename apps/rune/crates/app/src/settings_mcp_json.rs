@@ -174,6 +174,7 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
         .footer(cancel)
         .footer(save)
         .open(true)
+        .keep_typed(d.typed())
         .on_close(|s: &mut State| s.close_mcp_dialog())
         .build(t, layer);
 }

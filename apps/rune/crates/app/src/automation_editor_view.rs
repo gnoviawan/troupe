@@ -461,8 +461,8 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     };
     ConfirmDialog::new(
         DISCARD_CONFIRM,
-        "Discard unsaved changes",
-        format!("Close the editor and discard {changes}?"),
+        format!("Discard {changes}?"),
+        "Closing the editor loses them.",
     )
     .variant(ConfirmVariant::Danger)
     .confirm_label("Discard")

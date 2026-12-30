@@ -667,7 +667,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     layer.extend(inner);
     if w == Window::Project {
         let name = s.settings_project().map_or_else(|| "this project".to_owned(), |p| p.name.clone());
-        ConfirmDialog::new(LEAVE, "Unsaved changes", format!("You have unsaved changes in {name}. Leaving will discard them."))
+        ConfirmDialog::new(LEAVE, format!("Discard your changes to {name}?"), "Leaving loses them.")
             .variant(ConfirmVariant::Danger)
             .confirm_label("Leave")
             .cancel_label("Cancel")

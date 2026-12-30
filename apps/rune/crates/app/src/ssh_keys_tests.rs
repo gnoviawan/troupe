@@ -84,7 +84,7 @@ fn the_passphrase_field_shows_only_for_a_protected_key_or_a_saved_one() {
     assert!(!shows_passphrase(Some(&bad), false), "a key that cannot be used asks for nothing");
     assert!(shows_passphrase(None, true), "a saved passphrase stays editable");
     assert_eq!(secret_copy(false), ("Optional", "Saved in your system keychain. Leave empty to be asked when you connect."));
-    assert_eq!(secret_copy(true), ("Saved — type to replace", "Saved in your system keychain. Leave empty to keep it."));
+    assert_eq!(secret_copy(true), ("Saved. Type to replace", "Saved in your system keychain. Leave empty to keep it."));
 }
 
 #[test]

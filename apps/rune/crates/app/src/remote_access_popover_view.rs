@@ -8,7 +8,6 @@ use rune::{Align, El, Side, col, row, text};
 use theme::Tokens;
 use troupe_protocol::ws::DeviceAccess;
 use ui::ThinBar as _;
-use ui::paint::shadows;
 use ui::shell;
 use ui::type_::{TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, mono};
 use ui::{Button, ButtonSize, ButtonVariant, CountBadge, Spinner};
@@ -245,11 +244,8 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .label(copy("popover.title"))
         .w(384.0)
         .child(body)
-        .radius(8.0)
-        .fill(t.colors.popover)
-        .border(1.0, t.colors.border)
         .focus_return(BUTTON);
-    let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
+    let surface = ui::overlay::modal(ui::overlay::popover_surface(t, surface, 12.0), true, |s: &mut State| s.close_remote_popover());
     // Radix's `sideOffset` of 4 beside the strip button.
     let surface = surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round();
     let corner = ui::overlay::OverlayMotion::Popper { anchor: rune::Vec2::new(1.0, 1.0) };

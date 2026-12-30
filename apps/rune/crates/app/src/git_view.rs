@@ -57,7 +57,7 @@ fn surface_actions(s: &State, t: &'static Tokens, layer: &mut Vec<El>, cwd: &str
 /// The commit button's label.
 fn commit_label(s: &State, cwd: &str, branch: Option<&str>) -> String {
     if s.session.git.committing {
-        "Committing...".to_owned()
+        "Committing…".to_owned()
     } else if s.git_amend(cwd) {
         "Amend commit".to_owned()
     } else {
@@ -82,7 +82,7 @@ fn push_state(s: &State, cwd: &str) -> PushState {
     let upstream = context.is_some_and(|c| c.has_upstream);
     let ahead = context.map_or(0, |c| c.ahead);
     let label = if g.pushing {
-        "Pushing...".to_owned()
+        "Pushing…".to_owned()
     } else if !upstream {
         "Publish branch".to_owned()
     } else if ahead > 0 {
@@ -217,7 +217,7 @@ fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option
     let can_generate = s.git_can_generate_in(cwd);
     let ink = c.secondary_foreground;
     // A ghost `xs` Button; the sparkle turns primary while a message generates.
-    let generate = Button::new(if g.generating { "Generating..." } else { "Generate message" })
+    let generate = Button::new(if g.generating { "Generating…" } else { "Generate message" })
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Xs)
         .leading(icon(glyph("Sparkles"), 12.0).color(if g.generating { c.primary } else { ink }))
@@ -413,7 +413,7 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
         .on_close(move |s: &mut State| s.close(id))
         .item(menu_gated(
             s,
-            MenuItem::new("Create new branch...").icon(glyph("Plus")).disabled(generating).on_select(move |s: &mut State| {
+            MenuItem::new("Create new branch…").icon(glyph("Plus")).disabled(generating).on_select(move |s: &mut State| {
                 s.close(id);
                 s.git_open_dialog(create_cwd.clone(), CREATE_BRANCH);
             }),
@@ -474,6 +474,10 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
             let cwd = cwd.to_owned();
             menu_gated(s, MenuItem::new(label).icon(glyph(glyph_name)).disabled(writes_off).on_select(move |s: &mut State| s.git_stash(cwd.clone(), op, index)))
         };
+        let drop = {
+            let (cwd, stash) = (cwd.to_owned(), stash.clone());
+            menu_gated(s, MenuItem::new("Drop…").icon(glyph("Trash2")).disabled(writes_off).on_select(move |s: &mut State| s.git_ask_drop_stash(cwd.clone(), stash.clone())))
+        };
         let sub = format!("{id}-{index}");
         let ops = Menu::new(sub.clone())
             .width(176.0)
@@ -485,7 +489,7 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
             .item(op("Apply", "ClipboardPaste", StashOp::Apply))
             .item(op("Pop", "ArchiveRestore", StashOp::Pop))
             .separator()
-            .item(op("Drop", "Trash2", StashOp::Drop).destructive());
+            .item(drop.destructive());
         let row = MenuItem::new(format!("stash@{{{index}}}  {}", stash.message)).submenu(ops).on_select(move |s: &mut State| {
             // One stash's actions at a time, as one `DropdownMenuSub` opens at a time.
             if let Some(open) = s.overlays.above(id).first().cloned() {
@@ -503,15 +507,16 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let g = &s.session.git;
     if s.overlays.is_open(DISCARD_CONFIRM) {
         let count = g.discard.len();
-        let message = if count == 1 {
-            format!("Discard changes to \"{}\"? This cannot be undone.", g.discard[0])
+        let title = if count == 1 {
+            format!("Discard changes to \"{}\"?", g.discard[0])
         } else {
-            format!("Discard changes to {count} files? This cannot be undone.")
+            format!("Discard changes to {count} files?")
         };
-        ConfirmDialog::new(DISCARD_CONFIRM, "Discard changes", message)
+        ConfirmDialog::new(DISCARD_CONFIRM, title, "This cannot be undone.")
             .variant(ConfirmVariant::Danger)
             .confirm_label("Discard")
             .loading(g.mutating)
+            .loading_label("Discarding…")
             .open(true)
             .on_cancel(|s: &mut State| {
                 s.session.git.discard.clear();
@@ -520,15 +525,25 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             .on_confirm(|s: &mut State| s.git_confirm_discard())
             .build(t, layer);
     }
+    if let Some((_, stash)) = g.drop_stash.as_ref().filter(|_| s.overlays.is_open(DROP_STASH_CONFIRM)) {
+        ConfirmDialog::new(DROP_STASH_CONFIRM, format!("Drop \"{}\"?", stash.message), "Its changes are deleted. This cannot be undone.")
+            .variant(ConfirmVariant::Danger)
+            .confirm_label("Drop stash")
+            .open(true)
+            .on_cancel(|s: &mut State| s.close(DROP_STASH_CONFIRM))
+            .on_confirm(|s: &mut State| s.git_confirm_drop_stash())
+            .build(t, layer);
+    }
     if s.overlays.is_open(AMEND_CONFIRM) {
         ConfirmDialog::new(
             AMEND_CONFIRM,
-            "Amend pushed commit",
-            "The last commit appears to already be pushed. Amending rewrites published history and will require a force-push to update the remote. Continue?",
+            "Amend a pushed commit?",
+            "The last commit appears to already be pushed. Amending rewrites published history, and updating the remote then takes a force-push.",
         )
         .variant(ConfirmVariant::Danger)
         .confirm_label("Amend anyway")
         .loading(g.committing)
+        .loading_label("Amending…")
         .open(true)
         .on_cancel(|s: &mut State| s.close(AMEND_CONFIRM))
         .on_confirm(|s: &mut State| s.git_confirm_amend())
@@ -557,7 +572,7 @@ fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .autofocus()
         .on_edit_menu(|s: &mut State| &mut s.session.git.new_branch)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_create_branch());
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-branch-cancel").on_press(|s: &mut State| s.close(CREATE_BRANCH));
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("git-branch-cancel").on_press(|s: &mut State| s.close(CREATE_BRANCH));
     let create = Button::new("Create and switch")
         .size(ButtonSize::Sm)
         .disabled(s.session.git.new_branch.text.trim().is_empty() || s.session.git.generating)
@@ -570,6 +585,7 @@ fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(create)
         .open(true)
+        .keep_typed(ui::overlay::typed([&s.session.git.new_branch]))
         .on_close(|s: &mut State| s.close(CREATE_BRANCH))
         .build(t, layer);
 }
@@ -577,11 +593,11 @@ fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 fn switch_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let name = s.session.git.pending_branch.clone().unwrap_or_default();
     let note = |line: &str| text(line.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap().w_full();
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-switch-cancel").on_press(|s: &mut State| {
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("git-switch-cancel").on_press(|s: &mut State| {
         s.session.git.pending_branch = None;
         s.close(SWITCH_BRANCH);
     });
-    let stash = Button::new("Stash & Switch")
+    let stash = Button::new("Stash and switch")
         .size(ButtonSize::Sm)
         .build(t)
         .key("git-switch-stash")
@@ -593,7 +609,7 @@ fn switch_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             "You have uncommitted changes on your current branch. How would you like to handle them before switching to {name}?"
         )))
         .child(note("\u{2022} Bring changes: Keep your changes and carry them over to the new branch."))
-        .child(note("\u{2022} Stash & Switch: Stash your changes on this branch, switch, and try to re-apply them on the new branch."))
+        .child(note("\u{2022} Stash and switch: Stash your changes on this branch, switch, and try to re-apply them on the new branch."))
         .footer(cancel)
         .footer(bring)
         .footer(stash)
@@ -606,7 +622,7 @@ fn switch_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 }
 
 fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let message = ui::base::panel_styles::panel_field(t, &s.session.git.stash_message, "WIP on current branch...", false)
+    let message = ui::base::panel_styles::panel_field(t, &s.session.git.stash_message, "WIP on current branch…", false)
         .key("git-stash-message")
         .w_full()
         .h(32.0)
@@ -623,7 +639,7 @@ fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .child(parts::checkbox(t, s.session.git.stash_untracked, false))
         .child(text("Include untracked files").font(TEXT_XS).color(t.colors.foreground))
         .on_press(|s: &mut State| s.session.git.stash_untracked = !s.session.git.stash_untracked);
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-stash-cancel").on_press(|s: &mut State| s.close(STASH_DIALOG));
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("git-stash-cancel").on_press(|s: &mut State| s.close(STASH_DIALOG));
     // Off while a message generates, as the stash save itself is.
     let save = Button::new("Stash").size(ButtonSize::Sm).disabled(s.session.git.generating).build(t).key("git-stash-save").on_press(|s: &mut State| s.git_stash_save());
     Dialog::new(STASH_DIALOG, "Stash changes")
@@ -633,6 +649,7 @@ fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(save)
         .open(true)
+        .keep_typed(ui::overlay::typed([&s.session.git.stash_message]))
         .on_close(|s: &mut State| s.close(STASH_DIALOG))
         .build(t, layer);
 }

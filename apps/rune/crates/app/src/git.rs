@@ -31,6 +31,7 @@ pub const TAB_BRANCH_MENU: &str = "git-tab-branch-menu";
 pub const TAB_STASH_MENU: &str = "git-tab-stash-menu";
 pub const STASH_DIALOG: &str = "git-stash-dialog";
 pub const DISCARD_CONFIRM: &str = "git-discard-confirm";
+pub const DROP_STASH_CONFIRM: &str = "git-drop-stash-confirm";
 pub const AMEND_CONFIRM: &str = "git-amend-confirm";
 /// The phone commit box's "More actions" menu (Publish branch) before an upstream exists.
 pub const PUSH_MENU: &str = "git-push-menu";
@@ -145,6 +146,8 @@ pub struct GitUi {
     tab_reads: HashMap<String, f64>,
     /// The paths the discard confirm names.
     pub discard: Vec<String>,
+    /// The working copy and the stash the drop confirm names.
+    pub drop_stash: Option<(String, model::git::StashInfo)>,
     /// The branch the uncommitted-changes dialog switches to.
     pub pending_branch: Option<String>,
     pub new_branch: TextEdit,
@@ -726,6 +729,7 @@ impl State {
         }
         self.session.git.filter = TextEdit::default();
         self.session.git.discard.clear();
+        self.session.git.drop_stash = None;
         self.session.git.pending_branch = None;
         self.session.git.new_branch = TextEdit::default();
         self.session.git.stash_message = TextEdit::default();
@@ -736,7 +740,7 @@ impl State {
         self.session.git.dialog_cwd = None;
         self.session.git.amend_cwd = None;
         let menus = [BRANCH_MENU, STASH_MENU, TAB_BRANCH_MENU, TAB_STASH_MENU, PUSH_MENU];
-        for key in [AMEND_CONFIRM, DISCARD_CONFIRM, SWITCH_BRANCH, CREATE_BRANCH, STASH_DIALOG].into_iter().chain(menus) {
+        for key in [AMEND_CONFIRM, DISCARD_CONFIRM, DROP_STASH_CONFIRM, SWITCH_BRANCH, CREATE_BRANCH, STASH_DIALOG].into_iter().chain(menus) {
             self.overlays.close(key);
         }
         if self.session.git.cache.selected_file.is_some() {
@@ -1089,6 +1093,31 @@ impl State {
     }
 
     /// Apply, pop or drop stash `index`.
+    pub(crate) fn git_ask_drop_stash(&mut self, cwd: String, stash: model::git::StashInfo) {
+        if self.session.git.generating || self.write_refused("git stash drop") {
+            return;
+        }
+        self.overlays.close(STASH_MENU);
+        self.overlays.close(TAB_STASH_MENU);
+        self.session.git.drop_stash = Some((cwd, stash));
+        self.overlays.open(DROP_STASH_CONFIRM);
+    }
+
+    /// Drops the stash the confirm named. Git names a stash by its place in the list, so one that
+    /// moved while the question was open is not dropped: another would go in its place.
+    pub(crate) fn git_confirm_drop_stash(&mut self) {
+        let asked = self.session.git.drop_stash.take();
+        self.close(DROP_STASH_CONFIRM);
+        let Some((cwd, stash)) = asked else { return };
+        if !self.session.git.cache.stashes(&cwd).contains(&stash) {
+            log::warn!("[git] stash {} moved while its drop was asked; nothing dropped", stash.index);
+            self.toast_error("The stashes changed", "Nothing was dropped. Open the list and try again.");
+            return;
+        }
+        log::info!("[git] stash drop confirmed");
+        self.git_stash(cwd, StashOp::Drop, stash.index);
+    }
+
     pub(crate) fn git_stash(&mut self, cwd: String, op: StashOp, index: u32) {
         self.overlays.close(STASH_MENU);
         self.overlays.close(TAB_STASH_MENU);

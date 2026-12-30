@@ -18,10 +18,10 @@ pub(crate) enum Quit {
     No,
     /// The dialog asks about this many unsaved files.
     Asking(usize),
-    /// Save All was pressed: the files are being written.
+    /// Save all was pressed: the files are being written.
     /// `quiet` are the files whose own message it holds back.
     Saving { files: usize, quiet: Vec<String> },
-    /// Don't Save was pressed.
+    /// Don't save was pressed.
     Discarded,
     /// The last saves are out; the app ends when they are answered, or then.
     Leaving { until: f64 },
@@ -177,7 +177,7 @@ impl State {
         own(self) + self.fleet.parked.values().map(|parked| own(parked)).sum::<usize>()
     }
 
-    /// Each frame: Save All's end, then the app's.
+    /// Each frame: Save all's end, then the app's.
     pub(crate) fn quit_tick(&mut self, now: f64, tx: &mut Tx) -> (bool, Option<f64>) {
         match self.quit {
             Quit::No | Quit::Asking(_) => (false, None),
@@ -223,10 +223,10 @@ pub(crate) fn dialog(s: &State, t: &'static theme::Tokens, layer: &mut Vec<El>) 
     };
     let files = *files;
     let plural = if files == 1 { "" } else { "s" };
-    ConfirmDialog::new("quit-unsaved", "Unsaved Changes", format!("You have {files} unsaved file{plural}. Save changes before closing?"))
-        .confirm_label("Save All")
+    ConfirmDialog::new("quit-unsaved", format!("Save {files} unsaved file{plural} before closing?"), "Changes you do not save are lost.")
+        .confirm_label("Save all")
         .cancel_label("Cancel")
-        .secondary("Don't Save", |s: &mut State| s.quit = Quit::Discarded)
+        .secondary("Don't save", |s: &mut State| s.quit = Quit::Discarded)
         .open(true)
         .on_cancel(State::quit_cancel)
         .on_confirm(State::quit_save_all)

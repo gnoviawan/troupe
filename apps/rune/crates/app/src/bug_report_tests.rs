@@ -498,6 +498,7 @@ const PNG: [u8; 70] = [
 ];
 
 fn copy_shot_with(result: Result<(), rune::CopyError>) -> Vec<(String, ui::overlay::ToastKind)> {
+    let copied = result.is_ok();
     let mut s = State::default();
     s.open_bug_report();
     s.bug.shots.push(Shot { name: "shot.png".into(), png: PNG.to_vec() });
@@ -509,16 +510,14 @@ fn copy_shot_with(result: Result<(), rune::CopyError>) -> Vec<(String, ui::overl
     assert_eq!(rt.state.toasts.visible().len(), before, "no toast before the clipboard answers");
     assert!(rt.complete_copy(write.id().expect("a write with a result callback"), result));
     rt.frame(0.048);
+    assert_eq!(rt.state.copy_words("bug-shot-copy-0", "Copy").0 == "Copied", copied, "the tick follows the clipboard");
     rt.state.toasts.visible()[before..].iter().map(|t| (t.title.clone(), t.kind)).collect()
 }
 
-/// `ReportBugDialog.tsx` `copyImage`: success is toasted only once the clipboard took the image.
+/// `ReportBugDialog.tsx` `copyImage`: the tick shows only once the clipboard took the image.
 #[test]
-fn copying_a_screenshot_toasts_success_only_after_the_clipboard_accepts_it() {
-    assert_eq!(
-        copy_shot_with(Ok(())),
-        vec![("Image copied — paste it into the GitHub issue".to_owned(), ui::overlay::ToastKind::Success)]
-    );
+fn copying_a_screenshot_ticks_only_after_the_clipboard_accepts_it() {
+    assert!(copy_shot_with(Ok(())).is_empty(), "the button's tick says it");
     assert_eq!(
         copy_shot_with(Err(rune::CopyError::Failed("denied".into()))),
         vec![("Could not copy the image to the clipboard".to_owned(), ui::overlay::ToastKind::Error)]

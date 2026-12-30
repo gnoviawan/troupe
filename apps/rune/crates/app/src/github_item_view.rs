@@ -328,7 +328,6 @@ fn item_menu(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_
         .item(MenuItem::new("Copy link").icon(glyph("Copy")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
             s.close(ITEM_MENU);
             tx.copy(copy.clone());
-            s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Link copied", None);
         }));
     let choices = logic::state_actions(data.item.kind, data.item.state);
     if !choices.is_empty() {
@@ -551,7 +550,7 @@ fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr:
     let mut methods = Menu::new(MERGE_METHOD).width(176.0).placement(Placement::BottomStart).open(s.github_is_open_for(MERGE_METHOD, at)).on_close(|s: &mut State| s.close(MERGE_METHOD));
     for method in [MergeMethod::Merge, MergeMethod::Squash, MergeMethod::Rebase] {
         let at = at.clone();
-        methods = methods.item(MenuItem::new(logic::method_words(method).0).checked(method == ui_state.method).on_select(move |s: &mut State| {
+        methods = methods.item(MenuItem::new(logic::method_words(method).0).picked(method == ui_state.method).on_select(move |s: &mut State| {
             s.close(MERGE_METHOD);
             s.github_item_ui(&at).method = method;
         }));
@@ -587,6 +586,7 @@ fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr:
         ConfirmDialog::new(MERGE_CONFIRM, format!("{verb} pull request #{}?", data.item.number), format!("{verb} {} into {} on GitHub.", pr.head_ref_name, pr.base_ref_name))
             .confirm_label(verb)
             .loading(ui_state.acting)
+            .loading_label("Merging…")
             .open(true)
             .on_cancel(|s: &mut State| s.close(MERGE_CONFIRM))
             .on_confirm(move |s: &mut State| s.github_merge(&at, MergeAction::Merge { method }))
@@ -779,7 +779,6 @@ pub fn item_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
     rows.push(row_of("Copy", "Copy link").on_press(move |s: &mut State, tx: &mut Tx| {
         s.close(ITEM_MENU);
         tx.copy(copy.clone());
-        s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Link copied", None);
     }));
     let mut sheet = crate::phone::sheet(ITEM_MENU, format!("{} #{}", ui::github::kind_noun(data.item.kind), data.item.number), s)
         .child(col().w_full().items_stretch().children(rows));

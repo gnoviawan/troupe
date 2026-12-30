@@ -206,8 +206,8 @@ fn the_confirm_draws_react_words_and_installs_on_the_next_poll() {
     });
     rt.frame(0.016);
     let words = |rt: &rune::Runtime<State>, w: &str| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).any(|t| t.contains(w));
-    assert!(words(&rt, "Install update"));
-    assert!(words(&rt, "Troupe will install version 0.7.1 and restart now. Continue?"));
+    assert!(words(&rt, "Install the update?"));
+    assert!(words(&rt, "Troupe will install version 0.7.1 and restart now."));
     assert!(words(&rt, "Not now"));
     tap(&mut rt, "confirm");
     rt.frame(0.016);
