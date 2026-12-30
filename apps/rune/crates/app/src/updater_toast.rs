@@ -38,7 +38,8 @@ impl State {
 
         // The available toast: once per version, unless a reminder holds it back. A found
         // update the user asked for in Help > Check for Updates is answered either way.
-        if let Phase::Available { version } = &phase {
+        if let Phase::Available { version } | Phase::Manual { version, .. } = &phase {
+            let manual = matches!(phase, Phase::Manual { .. });
             let track = &self.updater.toasts;
             let shown = track.shown_available_for.as_deref() == Some(version.as_str());
             let on_screen = track.available.as_ref().is_some_and(|(v, id)| v == version && self.toasts.contains(*id));
@@ -46,9 +47,9 @@ impl State {
             // A check the user asked for in the menu is answered even when this version's toast
             // came and went, or a reminder holds it back.
             if (!shown && due) || (track.asked && !on_screen) {
-                let id = self.toasts.push(self.now, ToastKind::Success, copy::available_title(channel), Some(&copy::available_description(version, managed)));
+                let id = self.toasts.push(self.now, ToastKind::Success, copy::available_title(channel), Some(&copy::available_description(version, managed, manual)));
                 self.toasts.lasts(id, LINGER, self.now);
-                self.toasts.action(id, copy::available_action(managed));
+                self.toasts.action(id, copy::available_action(managed, manual));
                 self.toasts.cancel(id, copy::REMIND_LABEL);
                 let track = &mut self.updater.toasts;
                 track.available = Some((version.clone(), id));
@@ -61,7 +62,7 @@ impl State {
         // Down once it no longer matches: a channel switch cleared the update, a re-check
         // replaced it, or the download took over. A check in flight keeps it.
         if let Some((version, id)) = self.updater.toasts.available.clone() {
-            let keep = matches!(&phase, Phase::Available { version: v } if *v == version) || matches!(phase, Phase::Checking);
+            let keep = matches!(&phase, Phase::Available { version: v } | Phase::Manual { version: v, .. } if *v == version) || matches!(phase, Phase::Checking);
             if !keep {
                 self.toasts.dismiss(id);
                 self.updater.toasts.available = None;
@@ -137,6 +138,10 @@ impl State {
                 self.toasts.push(self.now, ToastKind::Info, copy::YAY_TITLE, Some(copy::YAY_COMMAND));
                 return;
             }
+            if matches!(self.updater.phase, Phase::Manual { .. }) {
+                self.updater_open_page();
+                return;
+            }
             log::info!("[updater] Download pressed on the update toast");
             self.updater.toasts.download_from_toast = true;
             self.updater_download();
@@ -186,6 +191,12 @@ impl State {
     /// The confirmed install runs. `installAndRestart` returns without an error when the
     /// package is gone, and React says the update is no longer ready.
     pub(crate) fn updater_install_tick(&mut self, tx: &mut rune::Tx) {
+        if let Some(page) = self.updater.open_page.take()
+            && let Err(e) = tx.open_url(&page)
+        {
+            log::warn!("[updater] the release page did not open: {e}");
+            self.toast_error("Could not open the download page", &e.to_string());
+        }
         if !std::mem::take(&mut self.updater.toasts.install_confirmed) {
             return;
         }
