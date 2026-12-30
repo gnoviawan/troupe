@@ -187,7 +187,7 @@ fn a_page_nobody_saw_is_shown_before_it_is_turned_on() {
     assert_eq!(sent["when"], watching(routine("a"))["when"]);
     assert_eq!(sent["enabled"], true);
     draw(&mut rt);
-    assert!(says(&rt, "Troupe looks at the page first"), "turning it on looks once more");
+    assert!(says(&rt, "Looking once more. You can close this."), "turning it on looks once more");
 }
 
 #[test]
@@ -211,7 +211,8 @@ fn of_several_prices_a_person_picks_one() {
         let mut s = filled();
         s.submit_routine(Then::Close);
         answer(&mut s, "crew_page_try", Ok(found(several)));
-        let mut rt = runtime_with(s, size);
+        // High enough that no price is under the fold.
+        let mut rt = runtime_with(s, (size.0, 1400.0));
         draw(&mut rt);
         assert!(says(&rt, "Pick the price to watch."), "{size:?}");
         rt.state.submit_routine(Then::Close);
@@ -221,6 +222,43 @@ fn of_several_prices_a_person_picks_one() {
         assert!(!says(&rt, "Pick the price to watch."));
         rt.state.submit_routine(Then::Close);
         assert_eq!(calls(&rt.state, "crew_routine_save")[0].1["when"]["beside"], "Night flight");
+    }
+}
+
+#[test]
+fn a_price_that_reads_in_two_ways_says_how_troupe_read_it() {
+    let export = |amount: i64, shown: &str, read: &str, beside: &str| {
+        json!({"amount": amount, "currency": "USD", "shown": shown, "readAs": read, "beside": beside})
+    };
+    let several = [export(3_500, "$3.500", "$3,500", "200 kg"), export(6_200, "$6.200", "$6,200", "400 kg")];
+    for (prices, said) in [(&several[..1], "Now $3.500, read as $3,500"), (&several[..], "read as $6,200 · 400 kg")] {
+        let mut s = filled();
+        s.look_at_page(None);
+        answer(&mut s, "crew_page_try", Ok(json!({"changes": true, "preview": [], "prices": prices})));
+        let mut rt = runtime_with(s, SMALL_PHONE);
+        draw(&mut rt);
+        assert!(says(&rt, said), "{said}");
+    }
+}
+
+/// On a phone the buttons stay in reach and what came of a press on them may not.
+#[test]
+fn what_came_of_a_press_scrolls_into_sight() {
+    for size in [PHONE, SMALL_PHONE] {
+        let several = &[(1_150_000, "Rp 1.150.000", Some("Morning flight")), (985_000, "Rp 985.000", Some("Night flight"))];
+        let mut rt = runtime_with(filled(), size);
+        draw(&mut rt);
+        rt.state.submit_routine(Then::Close);
+        answer(&mut rt.state, "crew_page_try", Ok(found(several)));
+        draw(&mut rt);
+        rt.update_if(|s, tx| {
+            s.page_shown_tick(tx);
+            true
+        });
+        draw(&mut rt);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect(key).rect;
+        let ([_, y, _, h], foot) = (rect("crew-routine-price-0"), rect("crew-routine-foot"));
+        assert!(y > 0.0 && y + h <= foot[1] + 0.5, "at {size:?} it is at {y}, and the buttons at {foot:?}");
     }
 }
 

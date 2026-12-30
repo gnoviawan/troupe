@@ -181,6 +181,16 @@ pub fn typed_amount(typed: &str) -> Option<CrewAmount> {
     CrewAmount::of_hundredths(hundredths).filter(|amount| amount.hundredths() > 0)
 }
 
+/// A price in the page's own words, and how Troupe read it where that can be read in two ways:
+/// "$3.500, read as $3,500". A person sees a wrong reading before the page is watched.
+#[must_use]
+pub fn price_words(price: &CrewPagePrice) -> String {
+    match &price.read_as {
+        Some(read) => format!("{}, read as {read}", price.shown),
+        None => price.shown.clone(),
+    }
+}
+
 /// Which of `prices` is the one of `beside` and `currency`. One alone is the price of its page.
 #[must_use]
 pub fn same_price<'a>(prices: &'a [CrewPagePrice], currency: &str, beside: Option<&str>) -> Option<&'a CrewPagePrice> {

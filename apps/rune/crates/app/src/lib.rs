@@ -1583,6 +1583,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_faces.arrived();
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
+    state.page_shown_tick(tx);
     state.crew_suggested_tick();
     changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);

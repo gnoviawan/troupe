@@ -56,7 +56,7 @@ pub(in crate::crew) fn over_words(routine: &CrewRoutine) -> Option<String> {
 pub(in crate::crew) fn stood(routine: &CrewRoutine) -> Option<String> {
     let page = routine.page.as_ref()?;
     if let Some(price) = &page.price {
-        return Some(format!("{} now", price.shown));
+        return Some(format!("{} now", price.read_as.as_ref().unwrap_or(&price.shown)));
     }
     // A price that the page does not show at the moment is no page that did not change.
     if !matches!(Watch::parse(&routine.when)?.tell, Tell::Changes) {
@@ -65,7 +65,8 @@ pub(in crate::crew) fn stood(routine: &CrewRoutine) -> Option<String> {
     let now = now_ms() as i64;
     match ms(page.changed_at) {
         Some(at) if local_time::days_from(at, now) == 0 => Some(format!("Changed at {}", local_time::clock(at))),
-        Some(at) => Some(format!("Not changed since {}", local_time::since(at, now))),
+        Some(at) if local_time::days_from(at, now) > -7 => Some(format!("Not changed since {}", local_time::since(at, now))),
+        Some(at) => Some(format!("Not changed since {}", local_time::day_and_year(at, now))),
         None => page.looked_at.map(|_| "Not changed yet".to_owned()),
     }
 }
@@ -120,7 +121,10 @@ pub(in crate::crew) fn panel(s: &State, t: &'static Tokens, routine: &CrewRoutin
     };
     let waits = page.waits.then(|| "Something changed again. That is told later, because it was told often enough today.".to_owned());
     let there = page.found_at.as_deref().filter(|there| *there != url).unwrap_or(url).to_owned();
-    let open = small_button(t, Button::new("Open the page").variant(ButtonVariant::Ghost), touch).key("crew-routine-page-open").on_press(
+    let look = look_button(s, t, routine, touch);
+    // Alone it is the button of this part, and starts where the words do.
+    let variant = if look.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Secondary };
+    let open = small_button(t, Button::new("Open the page").variant(variant), touch).key("crew-routine-page-open").on_press(
         move |s: &mut State, tx: &mut Tx| {
             if tx.open_url_redacted_then(&there, |_: &mut State, _, _| {}).is_err() {
                 s.toast_error("The page didn't open", "Copy its address into your browser.");
@@ -141,7 +145,7 @@ pub(in crate::crew) fn panel(s: &State, t: &'static Tokens, routine: &CrewRoutin
                 .children(next.map(|words| quiet("next", words)))
                 .children(left.map(|words| quiet("left-out", words))),
         )
-        .child(row().w_full().gap(8.0).children(look_button(s, t, routine, touch)).child(open)),
+        .child(row().w_full().gap(8.0).children(look).child(open)),
     )
 }
 

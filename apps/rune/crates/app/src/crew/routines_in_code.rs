@@ -145,11 +145,7 @@ fn routine_row(s: &State, t: &'static Tokens, owner: Owner, routine: &CrewRoutin
         .radius(8.0)
         .child(owner.face(s, 24.0, c.background))
         .child(words)
-        .child(match routine {
-            routine if routine.proposed => check(t, routine, phone),
-            routine if routine.is_over() => watch::again_button(s, t, routine, &format!("code-routine-{}", routine.id), phone),
-            routine => toggle(s, t, routine, phone),
-        });
+        .child(if routine.proposed { check(t, routine, phone) } else { toggle(s, t, routine, phone) });
     pressable(out, t)
         .key(format!("code-routine-{}", routine.id))
         .label(label)

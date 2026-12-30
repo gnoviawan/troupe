@@ -442,6 +442,7 @@ impl Draft {
     /// Say what is wrong where it is.
     pub fn refuse(&mut self, field: Field, why: String) {
         self.when_open |= matches!(field, Field::Source(_) | Field::Page(_));
+        self.page.shows |= matches!(field, Field::Page(_));
         self.naming |= field == Field::Name;
         let why = if field == Field::Who { NOBODY.to_owned() } else { why };
         self.error = Some(match field {

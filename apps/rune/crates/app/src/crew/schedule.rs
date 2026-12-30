@@ -482,7 +482,7 @@ pub(super) fn ended(line: El, parts: impl IntoIterator<Item = El>, fix: Option<E
         Edge::Wide => return line.child(end(fix.into_iter().chain(parts), false)),
         Edge::Beside => line.child(end(parts, true)),
         Edge::Under => {
-            let parts = row().w_full().pl(FACE_AND_GAP).mt(-6.0).pb(8.0).gap(8.0).items_center().children(parts);
+            let parts = row().w_full().pl(FACE_AND_GAP).mt(-6.0).pb(8.0).gap(8.0).items_center().flex_wrap().children(parts);
             col().w_full().radius(8.0).child(line).child(parts)
         }
     };

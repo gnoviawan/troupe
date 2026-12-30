@@ -187,7 +187,14 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
         return whole.child(out.child(look));
     }
     if routine.is_over() {
-        return whole.child(out.child(watch::again_button(s, t, routine, &format!("crew-routine-{id}"), phone)));
+        let again = watch::again_button(s, t, routine, &format!("crew-routine-{id}"), phone);
+        // A phone has no room for it beside the words, as for the button that puts one right.
+        return if phone {
+            let start = if full { ICON_AND_GAP } else { 0.0 };
+            whole.child(out).child(row().w_full().pl(start).pb(4.0).child(again))
+        } else {
+            whole.child(out.child(again))
+        };
     }
     let on = ui.switch_on(routine);
     let toggle = Switch::new(on)

@@ -1,7 +1,7 @@
 //! What the routine dialog asks for a page: its address, what to tell of it, and under them what
 //! Troupe found when it looked. That comes last, so nothing a person is typing in moves.
 
-use model::crew_routine_page::{digits, money, sign, typed_amount};
+use model::crew_routine_page::{digits, money, price_words, sign, typed_amount};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -85,7 +85,7 @@ fn address_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> 
     col()
         .key("crew-routine-address-row")
         .w_full()
-        .child(col().w_full().px(14.0).pb(10.0).gap(6.0).child(title).child(field.key("crew-routine-address").w_full()))
+        .child(col().w_full().px(14.0).pt(4.0).pb(if touch { 16.0 } else { 10.0 }).gap(6.0).child(title).child(field.key("crew-routine-address").w_full()))
         .children(why)
         .children(page.led.then(|| {
             let words = format!("That address leads to {}, so Troupe watches that page.", page.url.text);
@@ -109,7 +109,7 @@ fn tell_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
     let switch = if locked { switch.opacity(0.6) } else { switch };
     if touch {
         let title = text(TITLE).font(sans(15.0, 400.0, 16.0)).color(t.colors.foreground);
-        return col().key("crew-routine-tell-row").w_full().px(14.0).pb(10.0).gap(6.0).child(title).child(row().child(switch));
+        return col().key("crew-routine-tell-row").w_full().px(14.0).pb(if draft.page.price { 10.0 } else { 16.0 }).gap(6.0).child(title).child(row().child(switch));
     }
     part(t, TITLE, touch).key("crew-routine-tell-row").child(switch)
 }
@@ -132,12 +132,18 @@ fn limit_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
         })
     };
     // "900000" is easy to misread by a zero, so it is read back with its thousands.
-    let read = page.currency().zip(typed_amount(&page.under.text)).filter(|(currency, under)| digits(*under, currency) != page.under.text.trim());
+    // A small phone has no room for that.
+    let read = page.currency().zip(typed_amount(&page.under.text)).filter(|(currency, under)| {
+        digits(*under, currency) != page.under.text.trim() && !(touch && is_small_phone())
+    });
+    let before = match (read, page.currency()) {
+        (Some((currency, under)), _) => Some(quiet(money(under, currency)).key("crew-routine-limit-read")),
+        (None, sign_of) => sign_of.map(|currency| quiet(sign(currency).to_owned()).key("crew-routine-limit-sign")),
+    };
     line(t, "Under", touch)
         .key("crew-routine-limit-row")
-        .children(read.map(|(currency, under)| quiet(money(under, currency)).key("crew-routine-limit-read")))
-        .children(page.currency().map(|currency| quiet(sign(currency).to_owned()).key("crew-routine-limit-sign")))
-        .child(field.key("crew-routine-under").w(if touch { 128.0 } else { 120.0 }))
+        .children(before)
+        .child(field.key("crew-routine-under").w(if touch { 128.0 } else { 120.0 }).shrink_by(0.0))
 }
 
 /// What is there: before the first look what a press does, then how far it is, then what was found.
@@ -169,9 +175,9 @@ fn found(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool
     };
     let words = words.key("crew-routine-found").role("status").grow(1.0).shrink().min_w(0.0);
     let spinner = asking.then(|| Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
-    let head = if touch {
-        // Two lines of words, so that one line of them is no lower.
-        let words = row().w_full().min_h(40.0).gap(10.0).items_center().children(spinner).child(words);
+    // What was found is short, and the button for more of it is beside it.
+    let head = if touch && page.tried().is_none() {
+        let words = row().w_full().gap(10.0).items_center().children(spinner).child(words);
         col().w_full().px(12.0).py(10.0).gap(8.0).child(words).child(row().child(press))
     } else {
         row().w_full().min_h(52.0).px(12.0).py(8.0).gap(12.0).items_center().child(words).children(spinner).child(press)
@@ -190,7 +196,7 @@ fn there(t: &'static Tokens, draft: &Draft, tried: &CrewPageTried, locked: bool,
     if page.price {
         return match tried.prices.as_slice() {
             [] => (strong("There is no price on the page.".to_owned()), None),
-            [only] => (strong(format!("Now {}", only.shown)), None),
+            [only] => (strong(format!("Now {}", price_words(only))), None),
             several => (strong("Which price?".to_owned()), Some(prices(t, draft, several, locked, touch))),
         };
     }
@@ -208,7 +214,7 @@ fn there(t: &'static Tokens, draft: &Draft, tried: &CrewPageTried, locked: bool,
     });
     let lines: Vec<El> = lines.collect();
     let lines = (!lines.is_empty()).then(|| col().key("crew-routine-lines").w_full().px(12.0).pb(10.0).gap(4.0).children(lines));
-    (strong("Troupe can watch this page. It begins with:".to_owned()), lines)
+    (strong("The page begins with:".to_owned()), lines)
 }
 
 /// Several prices, each with the words beside it on the page, to pick one.
@@ -216,9 +222,13 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[CrewPagePrice], locked: b
     let c = &t.colors;
     let font = |weight: f32| sans(if touch { 15.0 } else { 12.0 }, weight, if touch { 20.0 } else { 16.0 });
     let picked = draft.page.picked_price();
+    // The words beside them begin under one another.
+    let amounts = if touch { 104.0 } else { 84.0 };
     let rows = prices.iter().enumerate().map(|(n, price)| {
         let on = picked.is_some_and(|picked| picked == price);
-        let beside = price.beside.clone().unwrap_or_default();
+        let read = price.read_as.as_ref().map(|read| format!("read as {read}"));
+        let beside: Vec<String> = read.into_iter().chain(price.beside.clone()).collect();
+        let beside = beside.join(" · ");
         let (glyph, ink) = if on { (&i::CIRCLE_DOT, c.foreground) } else { (&i::CIRCLE, c.muted_foreground) };
         let words = text(beside.clone()).font(font(400.0)).color(c.muted_foreground);
         let words = if touch { words.wrap().max_lines(2) } else { words.single_line().truncate_fade_width(FADE) };
@@ -235,7 +245,7 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[CrewPagePrice], locked: b
             .items_center()
             .radius(6.0)
             .child(icon(glyph, 14.0).color(ink).shrink_by(0.0).a11y_hidden())
-            .child(text(price.shown.clone()).font(font(500.0)).color(c.foreground).single_line().shrink_by(0.0))
+            .child(text(price.shown.clone()).font(font(500.0)).color(c.foreground).single_line().min_w(amounts).shrink_by(0.0))
             .child(words.grow(1.0).shrink().min_w(0.0));
         if locked {
             return row.disabled(true).opacity(0.6);

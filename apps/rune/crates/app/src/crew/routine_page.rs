@@ -56,6 +56,8 @@ pub(crate) struct PageForm {
     pub wanted: Option<Then>,
     /// The look came of a press on the main button, which is to be pressed again.
     pub check_first: bool,
+    /// What came of a press on a button is further up, maybe out of sight: the form scrolls there.
+    pub shows: bool,
     /// The trigger as the host has it, with whatever this client does not know.
     kept: Value,
     /// A person turned that on, so they know the page.
@@ -76,6 +78,7 @@ impl Default for PageForm {
             led: false,
             wanted: None,
             check_first: false,
+            shows: false,
             kept: Value::Null,
             known: false,
             touched: false,
@@ -95,7 +98,7 @@ impl PageForm {
         *self = Self { kept: when.clone(), known: !routine.proposed, ..Self::default() };
         self.url.replace_text(url);
         self.rhythm.load(when);
-        self.now = routine.page.as_ref().and_then(|page| page.price.as_ref()).map(|price| price.shown.clone());
+        self.now = routine.page.as_ref().and_then(|page| page.price.as_ref()).map(pages::price_words);
         if let Some(Watch { tell: Tell::Under(limit), .. }) = watch {
             self.price = true;
             self.under.replace_text(digits(limit.under, &limit.currency));
@@ -174,8 +177,8 @@ impl PageForm {
     }
 
     /// "Rp 1.150.000", of the last look there was, here or on the host.
-    pub fn price_now(&self) -> Option<&str> {
-        self.picked_price().map(|price| price.shown.as_str()).or(self.now.as_deref().filter(|_| self.tried().is_none()))
+    pub fn price_now(&self) -> Option<String> {
+        self.picked_price().map(pages::price_words).or_else(|| self.now.clone().filter(|_| self.tried().is_none()))
     }
 
     pub fn currency(&self) -> Option<&str> {
@@ -187,7 +190,7 @@ impl PageForm {
         let site = self.address().map_or_else(|| "a page".to_owned(), |url| pages::site(&url).to_owned());
         let limit = self.currency().filter(|_| self.price).zip(typed_amount(&self.under.text));
         match limit {
-            Some((currency, under)) => format!("Under {} at {site}", money(under, currency)),
+            Some((currency, under)) => format!("Under {}", money(under, currency)),
             None if self.price => format!("A lower price at {site}"),
             None => format!("Changes at {site}"),
         }
@@ -325,6 +328,7 @@ impl State {
         draft.tried = false;
         draft.page.check_first = false;
         draft.page.wanted = wanted;
+        draft.page.shows = wanted.is_some();
         if draft.page.asking() {
             return;
         }
@@ -367,15 +371,31 @@ impl State {
             return;
         }
         let Some((draft, then)) = self.crew_ui.routines.dialog.as_mut().zip(wanted) else { return };
+        draft.page.shows = true;
         if draft.page.tried().is_none() {
             draft.error = Some((Field::Form, ABOVE.to_owned()));
             return;
         }
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
             Err((field, why)) => draft.refuse(field, why),
-            Ok(_) if then == Then::Try => self.submit_routine(then),
+            Ok(_) if then == Then::Try => {
+                draft.page.shows = false;
+                self.submit_routine(then);
+            }
             // The person sees what is there before anything is turned on.
             Ok(_) => draft.page.check_first = true,
+        }
+    }
+
+    /// Scroll the form to what came of a press on one of its buttons, which stand under it.
+    pub(crate) fn page_shown_tick(&mut self, tx: &mut rune::Tx) {
+        let Some(draft) = &mut self.crew_ui.routines.dialog else { return };
+        if std::mem::take(&mut draft.page.shows) && draft.is_page() {
+            tx.scroll_into_view(match draft.error {
+                Some((Field::Page(PagePart::Tell), _)) => "crew-routine-tell-row",
+                Some((Field::Page(PagePart::Address), _)) if draft.page.tried().is_none() => "crew-routine-address-row",
+                _ => "crew-routine-there",
+            });
         }
     }
 
@@ -397,6 +417,7 @@ impl Draft {
     /// The host would not watch this page: say so where it stands on the form.
     pub(in crate::crew) fn page_refused(&mut self, problem: CrewPageProblem) {
         let (field, why) = Field::of_page(problem);
+        self.page.shows = true;
         if field == Field::Page(PagePart::Tell) {
             return self.refuse(field, why);
         }

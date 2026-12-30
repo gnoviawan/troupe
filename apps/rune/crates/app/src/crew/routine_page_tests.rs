@@ -66,9 +66,9 @@ fn the_only_price_is_the_one_and_of_several_a_person_picks() {
     form.pick(&night);
     assert_eq!(form.when("Asia/Jakarta").expect("a trigger")["beside"], "Night");
     form.found(TICKET.into(), tried(&several));
-    assert_eq!(form.price_now(), Some("Rp 985000"), "another look keeps what was picked");
+    assert_eq!(form.price_now(), Some("Rp 985000".to_owned()), "another look keeps what was picked");
     form.found(TICKET.into(), tried(&several[..1]));
-    assert_eq!(form.price_now(), Some("Rp 1150000"), "the picked one is gone, and only one is left");
+    assert_eq!(form.price_now(), Some("Rp 1150000".to_owned()), "the picked one is gone, and only one is left");
 }
 
 #[test]

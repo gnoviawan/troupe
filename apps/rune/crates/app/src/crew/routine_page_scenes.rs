@@ -175,8 +175,21 @@ pub fn prices_scene(s: &mut State) {
     looked(s, Ok(json!({"changes": true, "preview": [], "prices": prices})));
 }
 
+/// Prices that can be read in two ways, one of them picked.
 pub fn prices_light_scene(s: &mut State) {
-    prices_scene(s);
+    fill(s, BEANS, Some("3,000"), "Tell me which beans are cheaper now.");
+    let export = |amount: i64, shown: &str, read: &str, beside: &str| {
+        json!({"amount": amount, "currency": "USD", "shown": shown, "readAs": read, "beside": beside})
+    };
+    let prices = [
+        export(3_500, "$3.500", "$3,500", "Gayo natural, 200 kg for export"),
+        export(6_200, "$6.200", "$6,200", "Gayo natural, 400 kg for export"),
+    ];
+    looked(s, Ok(json!({"changes": true, "preview": [], "prices": prices})));
+    let form = &mut dialog(s).page;
+    let picked = form.tried().map(|tried| tried.prices[0].clone());
+    form.pick(&picked.expect("it found some"));
+    dialog(s).error = None;
     s.dark = false;
 }
 

@@ -162,14 +162,26 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     keep_draft::question(s, t, &FORM, touch, menus);
 }
 
-/// A run nobody waited for has nothing from the app or the page in it.
+/// Beside the buttons: that a try has nothing from the app or the page in it, or what a page needs
+/// before it is on. It stands there and not on the form, whose end may be out of sight.
 fn try_note(t: &Tokens, draft: &Draft, touch: bool) -> Option<El> {
-    let words = match draft.start {
+    let page = &draft.page;
+    let (key, words) = match draft.start {
         Start::Clock => return None,
-        Start::App => "Runs once, with nothing from the app.",
-        Start::Page => "Runs once, with nothing from the page.",
+        Start::App => ("crew-routine-try-note", "Runs once, with nothing from the app."),
+        Start::Page if draft.saving == Some(Then::Close) && draft.turns_on => {
+            ("crew-routine-saving", "Looking once more. You can close this.")
+        }
+        Start::Page if page.check_first && page.seen() && draft.turns_on => {
+            ("crew-routine-check-first", "Look at what Troupe found, then turn it on.")
+        }
+        Start::Page if page.check_first && page.seen() => {
+            ("crew-routine-check-first", "Look at what Troupe found, then save.")
+        }
+        Start::Page => ("crew-routine-try-note", "Runs once, with nothing from the page."),
     };
-    Some( note(t, words, touch).key("crew-routine-try-note").shrink().min_w(0.0))
+    let out = note(t, words, touch).key(key).shrink().min_w(0.0);
+    Some(if key == "crew-routine-try-note" { out } else { out.role("status") })
 }
 
 /// The name, which is the title, and under it who the routine is for or who suggests it.
@@ -324,15 +336,6 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, owner: Owner, touch: bool,
     }
     if draft.brings_back() {
         out.push(note(t, "Your earlier changes are here.", touch).key("crew-routine-resumed").role("status"));
-    }
-    if draft.is_page() && draft.saving == Some(Then::Close) {
-        let words = "Troupe looks at the page first, and that can take a minute. You can close this: Troupe tells you when it is done.";
-        out.push(note(t, words, touch).key("crew-routine-saving").role("status"));
-    }
-    if draft.page.check_first && draft.is_page() && draft.page.seen() {
-        let then = if draft.turns_on { "turn it on" } else { "save" };
-        let words = format!("Look at what Troupe found, then {then}.");
-        out.push(note(t, &words, touch).key("crew-routine-check-first").role("status"));
     }
     if draft.is_app() && (draft.saving.is_some() || draft.looking()) {
         let app = draft.event.picker.app_name().unwrap_or("the app");

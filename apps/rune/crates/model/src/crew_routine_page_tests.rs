@@ -116,12 +116,16 @@ fn a_picked_price_is_found_again_and_a_lone_one_needs_no_words() {
         amount: amount(5),
         currency: currency.to_owned(),
         shown: String::new(),
+        read_as: None,
         beside: beside.map(str::to_owned),
     };
     let several = [price("IDR", Some("Day")), price("IDR", Some("Night"))];
     assert!(same_price(&several, "IDR", Some("Night")).is_some_and(|found| found.beside.as_deref() == Some("Night")));
     assert!(same_price(&several, "IDR", None).is_none());
     assert!(same_price(&several[..1], "USD", None).is_some());
+    let export = CrewPagePrice { shown: "$3.500".into(), read_as: Some("$3,500".into()), ..price("USD", None) };
+    assert_eq!(price_words(&export), "$3.500, read as $3,500");
+    assert_eq!(price_words(&several[0]), several[0].shown);
 }
 
 #[test]
