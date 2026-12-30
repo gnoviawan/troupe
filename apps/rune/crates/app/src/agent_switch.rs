@@ -31,6 +31,44 @@ impl State {
             .map_or_else(|| config_id.to_owned(), |a| a.name.clone())
     }
 
+    /// An agent switch that a chat sent its message into is over: with a new chat the message
+    /// leaves the old one's composer, without one it is there to send again.
+    pub(crate) fn settle_switch_sends(&mut self) {
+        let mut ends = self.session.chat.acp.take_switch_ends();
+        let over: Vec<String> =
+            self.session.composer.switch_sends.keys().filter(|chat| !self.session.chat.acp.switch_in_flight(chat)).cloned().collect();
+        for session in over {
+            if let Some(to) = ends.remove(&session).flatten() {
+                self.switch_send_arrived(&session, &to);
+            } else if let Some((_, sent)) = self.session.composer.switch_sends.remove(&session) {
+                log::info!("[composer] an agent switch failed; {session} keeps its message");
+                self.unregister_sent_temps(&session, &sent);
+                if let Some(saved) = self.session.composer.saved.by_host.get_mut(&Host::Chat(session)) {
+                    saved.returned = true;
+                }
+            }
+        }
+    }
+
+    /// The message `session` sent into an agent switch is in the new chat `to`: it leaves this one.
+    fn switch_send_arrived(&mut self, session: &str, to: &str) {
+        let Some((text, sent)) = self.session.composer.switch_sends.remove(session) else { return };
+        let host = Host::Chat(session.to_owned());
+        // Nothing should have changed it; if something did, that was not sent.
+        if self.draft(&host).is_some_and(|draft| draft.edit.text == text && draft.attachments == sent) {
+            let draft = self.draft_mut(&host);
+            draft.edit.clear();
+            draft.attachments.clear();
+            draft.reply = None;
+            self.composer_changed(&host);
+        }
+        // Without a tab to move, nothing else has handed the files over.
+        self.move_session_temps(session, to);
+        if !self.session.composer.saved.mounted.contains(&host) {
+            self.composer_unmount_seeded(&host);
+        }
+    }
+
     /// The switch a chat's menu shows: every agent, the armed target, a held busy pick.
     pub(crate) fn switch_view(&self, host: &Host) -> Option<SwitchView> {
         let Host::Chat(id) = host else { return None };

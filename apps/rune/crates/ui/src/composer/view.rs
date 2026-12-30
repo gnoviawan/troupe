@@ -243,8 +243,11 @@ pub struct Spec<'a> {
     /// placeholder's place with the key that takes it: `[suggestion …] [Tab]` (`[Use]`, a
     /// button, on the phone). The placeholder is empty while it shows.
     pub suggestion: Option<String>,
-    /// What the message answers, close over the words. None for one that answers nothing.
-    pub reply: Option<El>,
+    /// What goes along with the words, close over them: that they begin a new topic, and which message
+    /// they answer.
+    pub strips: Option<El>,
+    /// The words cannot go while the turn runs, so Send stays Stop.
+    pub holds: bool,
     /// What is docked at the top of the card, under the queue: a chat's notices, or a phone
     /// launcher's worktree in the making.
     pub prompt: Vec<El>,
@@ -359,7 +362,7 @@ fn prompt<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
 /// The card: the dock, the attachments, the prompt, Add and Send.
 fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     let phone = spec.place == Place::Phone;
-    let can_send = !spec.disabled && (!super::doc::js_trim(&spec.edit.text).is_empty() || !spec.attachments.is_empty());
+    let can_send = !spec.disabled && !spec.holds && (!super::doc::js_trim(&spec.edit.text).is_empty() || !spec.attachments.is_empty());
     // Read-only with nothing to act on, unlike a stopped chat with its dock.
     let inert = spec.disabled && spec.prompt.is_empty();
     let card = col().key(format!("{}-card", spec.key)).w_full().children(dock(t, spec, hooks));
@@ -381,10 +384,10 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
         .children(send_hint(t, spec, can_send))
         .child(send_button(t, spec, can_send, hooks));
     let prompt = prompt(t, spec, hooks);
-    let replies = spec.reply.is_some();
-    let reply = spec.reply.take();
+    let has_strips = spec.strips.is_some();
+    let strips = spec.strips.take();
     let over = if spec.one_row {
-        reply.into_iter().collect()
+        strips.into_iter().collect()
     } else {
         let chips = Chips {
             key: &spec.key,
@@ -394,14 +397,14 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
             phone,
             disabled: spec.disabled,
         };
-        attachments(t, &chips, &hooks.attachment, layer).into_iter().chain(spec.history.map(|h| history_hint(t, &spec.key, h))).chain(reply).collect()
+        attachments(t, &chips, &hooks.attachment, layer).into_iter().chain(spec.history.map(|h| history_hint(t, &spec.key, h))).chain(strips).collect()
     };
     let parts = Rows {
         key: &spec.key,
         phone,
         one_row: spec.one_row,
         pad: match (phone, spec.attachments.is_empty()) {
-            _ if spec.history.is_some() || replies => [7.0, 16.0, 4.0, 16.0],
+            _ if spec.history.is_some() || has_strips => [7.0, 16.0, 4.0, 16.0],
             (true, _) => [12.0, 16.0, 2.0, 16.0],
             (false, true) => [14.0, 16.0, 4.0, 16.0],
             (false, false) => [12.0, 16.0, 4.0, 16.0],

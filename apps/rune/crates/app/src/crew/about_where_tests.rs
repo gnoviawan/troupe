@@ -75,7 +75,7 @@ fn the_sentence_follows_how_mia_asks_and_what_there_is() {
 fn an_older_computer_has_todays_part() {
     for size in [DESKTOP, PHONE] {
         let mut rt = show(scenes::folders_scene, size);
-        update(&mut rt, |s| s.crew.takes_folders = false);
+        update(&mut rt, |s| s.crew.takes.folders = false);
         assert!(says(&rt, "Mia's own folder.") && present(&rt, "crew-about-work-home"), "{size:?}");
         assert!(!present(&rt, ADD_FOLDER) && !present(&rt, MEANS) && !present(&rt, "crew-about-folder-invoices"));
     }

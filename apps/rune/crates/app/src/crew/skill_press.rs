@@ -93,7 +93,7 @@ impl State {
             }
             Some(To::Group { group, member, name }) => {
                 let said = teach_in_group(&name);
-                let payload = send_payload(&group, &said, &[member], &[]);
+                let payload = send_payload(&group, &said, &[member], &[], false);
                 // The same words under a later answer are another message, also after a lost link.
                 let print = fingerprint(SEND, &json!([id, payload]));
                 self.room_command_as(print, SEND, payload, RoomCall::Taught(group));

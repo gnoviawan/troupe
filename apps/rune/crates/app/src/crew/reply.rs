@@ -97,14 +97,28 @@ impl State {
         }
         let Some(to) = self.said_by(talk, id) else { return };
         log::info!("[crew.reply] the next message in {talk} answers one");
-        let field = if let Host::Group(group) = &host {
-            self.crew_ui.rooms.group_mut(group).reply = Some(to);
-            self.group_field(group)
-        } else {
-            self.draft_mut(&host).reply = Some(to.quote);
-            format!("{}-field", host.key())
+        match &host {
+            Host::Group(group) => self.crew_ui.rooms.group_mut(group).reply = Some(to),
+            _ => self.draft_mut(&host).reply = Some(to.quote),
+        }
+        tx.focus(self.field_of(&host), false);
+    }
+
+    /// The key of the field in a box.
+    pub(super) fn field_of(&self, host: &Host) -> String {
+        match host {
+            Host::Group(group) => self.group_field(group),
+            _ => format!("{}-field", host.key()),
+        }
+    }
+
+    /// Whether nothing is typed in a box.
+    pub(super) fn box_is_empty(&self, host: &Host) -> bool {
+        let typed = match host {
+            Host::Group(group) => self.crew_ui.rooms.group(group).map(|room| &room.draft),
+            _ => self.draft(host).map(|draft| &draft.edit),
         };
-        tx.focus(field, false);
+        typed.is_some_and(|edit| edit.text.is_empty() && edit.preedit().is_none())
     }
 
     /// What the next message of a box answers.
@@ -124,13 +138,8 @@ impl State {
     }
 
     /// Escape in an empty box: its next message answers nothing any more.
-    pub(crate) fn reply_escape(&mut self, host: &Host, key: &KeyEvent) -> bool {
-        let typed = match host {
-            Host::Group(group) => self.crew_ui.rooms.group(group).map(|room| &room.draft),
-            _ => self.draft(host).map(|draft| &draft.edit),
-        };
-        let is_empty = typed.is_some_and(|edit| edit.text.is_empty() && edit.preedit().is_none());
-        if key.key != Key::Escape || !is_empty || self.reply_in(host).is_none() {
+    pub(super) fn reply_escape(&mut self, host: &Host, key: &KeyEvent) -> bool {
+        if key.key != Key::Escape || !self.box_is_empty(host) || self.reply_in(host).is_none() {
             return false;
         }
         self.answers_nothing(host);
@@ -317,6 +326,15 @@ pub(crate) fn sheet_row(s: &State, t: &'static Tokens, session: &str, id: &str) 
     }))
 }
 
+/// The cross that takes a strip over the words in a box away.
+pub(super) fn cross(label: &str, phone: bool) -> Button {
+    Button::icon_only(&i::X, label, ButtonSize::IconSm)
+        .variant(ButtonVariant::Ghost)
+        .side(if phone { 36.0 } else { 24.0 })
+        .reach(if phone { TOUCH_TARGET } else { 32.0 })
+        .glyph(14.0)
+}
+
 /// What the next message answers, over the words in the box: whose, how it begins, and the way to answer
 /// nothing.
 pub(crate) fn strip(s: &State, t: &'static Tokens, host: &Host, phone: bool) -> Option<El> {
@@ -330,22 +348,11 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, host: &Host, phone: bool) -> 
     };
     let (name_font, font) = if phone { (TEXT_TOUCH_MEDIUM, TEXT_TOUCH) } else { (TEXT_XS_MEDIUM, TEXT_XS) };
     let leave = host.clone();
-    let field = match host {
-        Host::Group(group) => s.group_field(group),
-        _ => format!("{}-field", host.key()),
-    };
-    let close = Button::icon_only(&i::X, "Do not reply to this", ButtonSize::IconSm)
-        .variant(ButtonVariant::Ghost)
-        .side(if phone { 36.0 } else { 24.0 })
-        .reach(if phone { TOUCH_TARGET } else { 32.0 })
-        .glyph(14.0)
-        .rest_ink(c.muted_foreground)
-        .build(t)
-        .key("crew-reply-leave")
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.answers_nothing(&leave);
-            tx.focus(field.clone(), false);
-        });
+    let field = s.field_of(host);
+    let close = cross("Do not reply to this", phone).rest_ink(c.muted_foreground).build(t).key("crew-reply-leave").on_press(move |s: &mut State, tx: &mut Tx| {
+        s.answers_nothing(&leave);
+        tx.focus(field.clone(), false);
+    });
     let words = row()
         .grow(1.0)
         .min_w(0.0)

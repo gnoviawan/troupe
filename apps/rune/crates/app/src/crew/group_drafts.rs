@@ -13,6 +13,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 use super::members::Call;
 use super::reply::ToOne;
 use super::rooms::{GroupRoom, RoomCall};
+use super::take_back;
 use crate::composer_drafts::{add_below, step, track, Step, READ_RETRY};
 use crate::sync::{Pending, CLOSED};
 use crate::State;
@@ -22,10 +23,11 @@ fn store_key(group: &str) -> String {
 }
 
 /// The draft as the store holds it: its text, where the names in it are, the words that are offered
-/// over it, the message that is being taken back, and the one that it answers. Empty for no draft.
+/// over it, the message that is being taken back, the one that it answers, and whether it begins a new
+/// topic. Empty for no draft.
 fn stored(room: &GroupRoom) -> String {
     let edit = &room.draft;
-    if edit.text.is_empty() && room.reply.is_none() && room.back.is_none() && room.taking.is_none() {
+    if edit.text.is_empty() && !room.has_words() {
         return String::new();
     }
     let names: Vec<Value> = edit
@@ -37,10 +39,13 @@ fn stored(room: &GroupRoom) -> String {
         draft["back"] = json!(back);
     }
     if let Some(taking) = &room.taking {
-        draft["taking"] = json!([taking.id, taking.words, taking.files]);
+        draft["taking"] = json!([taking.id, taking.words, taking.files, taking.new_topic]);
     }
     if let Some(ToOne { member, quote }) = &room.reply {
         draft["reply"] = json!([quote.name, quote.words, member]);
+    }
+    if room.new_topic {
+        draft["newTopic"] = json!(true);
     }
     draft.to_string()
 }
@@ -64,13 +69,13 @@ fn read_stored(value: &Value) -> Option<(String, Vec<(Range<usize>, String)>)> {
     Some((text, names))
 }
 
-/// The message that was being taken back: its id, its words, and whether it had files. An older app
-/// did not save the last.
-fn read_taking(value: &Value) -> Option<(String, String, bool)> {
+/// The message that was being taken back. An older app did not save whether it had files or began a
+/// topic.
+fn read_taking(value: &Value) -> Option<take_back::Saved> {
     let taking = value.get("taking")?;
     let part = |n: usize| taking.get(n)?.as_str().map(str::to_owned);
-    let has_files = taking.get(2).and_then(Value::as_bool).unwrap_or(false);
-    Some((part(0)?, part(1)?, has_files))
+    let is = |n: usize| taking.get(n).and_then(Value::as_bool).unwrap_or(false);
+    Some(take_back::Saved { id: part(0)?, words: part(1)?, has_files: is(2), new_topic: is(3) })
 }
 
 /// Put `text` in the field with each of `names` as a pill, and the caret at its end. A focused
@@ -135,7 +140,7 @@ fn insert(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, String)]) {
 impl GroupRoom {
     /// Something is written here that did not go out.
     pub(super) fn has_words(&self) -> bool {
-        !self.draft.text.trim().is_empty() || self.reply.is_some() || self.back.is_some() || self.taking.is_some()
+        !self.draft.text.trim().is_empty() || self.reply.is_some() || self.new_topic || self.back.is_some() || self.taking.is_some()
     }
 
     /// What the store has for the field is known, so the field can be written over.
@@ -329,8 +334,8 @@ impl State {
                 room.offer(&since);
             }
         }
-        if let Some((message, words, has_files)) = read_taking(&value) {
-            self.take_back_missed(id, message, words, has_files);
+        if let Some(taking) = read_taking(&value) {
+            self.take_back_missed(id, taking);
         }
         let Some(room) = self.crew_ui.rooms.groups.get_mut(id) else {
             return;
@@ -339,6 +344,7 @@ impl State {
             return;
         }
         room.reply = room.reply.take().or_else(|| read_reply(&value));
+        room.new_topic |= value.get("newTopic").and_then(Value::as_bool) == Some(true);
         let Some((text, mut names)) = read_stored(&value) else {
             return;
         };

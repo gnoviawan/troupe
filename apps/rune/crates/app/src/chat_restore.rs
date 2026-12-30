@@ -437,7 +437,7 @@ impl State {
 
     fn open_from_history(&mut self, session_id: &str, attach_only: bool, why: Why) {
         let request = self.open_request(why);
-        let options = OpenHistoryOptions { attach_only, ..Default::default() };
+        let options = OpenHistoryOptions { attach_only, one_earlier: self.crew.is_own_talk(session_id), ..Default::default() };
         self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), Some(options), request)));
     }
 

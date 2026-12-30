@@ -84,6 +84,8 @@ pub struct Draft {
     pub(crate) reply: Option<model::crew_via::Reply>,
     /// What an AI wrote and came into this box since the last send.
     pub(crate) from_ai: Vec<String>,
+    /// It begins a new topic with that teammate (`crew::new_topic`).
+    pub(crate) new_topic: bool,
     pub attachments: Vec<Attachment>,
     /// The image chip whose hover card shows.
     pub attachment_hover: Option<usize>,
@@ -148,6 +150,7 @@ impl Default for Draft {
             edit: TextEdit::new("").rich(),
             reply: None,
             from_ai: Vec::new(),
+            new_topic: false,
             attachments: Vec::new(),
             attachment_hover: None,
             drop_active: false,
@@ -667,7 +670,7 @@ impl State {
     /// agent's suggestion, Escape dismisses it, and Escape stops a running turn.
     pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return self.reply_escape(host, key) || self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
+            return self.strips_escape(host, key) || self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -1005,6 +1008,10 @@ impl State {
             log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
             return;
         }
+        if self.topic_next(host) {
+            self.send_with_new_topic(session);
+            return;
+        }
         let token_text = self
             .draft(host)
             .map(|draft| field::doc_of(&draft.edit).display_text())
@@ -1084,44 +1091,6 @@ impl State {
                 (draft.edit, draft.attachments, draft.reply) = kept;
                 draft.from_ai = from_ai;
             }
-        }
-    }
-
-    /// An agent switch that a chat sent its message into is over: with a new chat the message
-    /// leaves the old one's composer, without one it is there to send again.
-    pub(crate) fn settle_switch_sends(&mut self) {
-        let mut ends = self.session.chat.acp.take_switch_ends();
-        let over: Vec<String> =
-            self.session.composer.switch_sends.keys().filter(|chat| !self.session.chat.acp.switch_in_flight(chat)).cloned().collect();
-        for session in over {
-            if let Some(to) = ends.remove(&session).flatten() {
-                self.switch_send_arrived(&session, &to);
-            } else if let Some((_, sent)) = self.session.composer.switch_sends.remove(&session) {
-                log::info!("[composer] an agent switch failed; {session} keeps its message");
-                self.unregister_sent_temps(&session, &sent);
-                if let Some(saved) = self.session.composer.saved.by_host.get_mut(&Host::Chat(session)) {
-                    saved.returned = true;
-                }
-            }
-        }
-    }
-
-    /// The message `session` sent into an agent switch is in the new chat `to`: it leaves this one.
-    fn switch_send_arrived(&mut self, session: &str, to: &str) {
-        let Some((text, sent)) = self.session.composer.switch_sends.remove(session) else { return };
-        let host = Host::Chat(session.to_owned());
-        // Nothing should have changed it; if something did, that was not sent.
-        if self.draft(&host).is_some_and(|draft| draft.edit.text == text && draft.attachments == sent) {
-            let draft = self.draft_mut(&host);
-            draft.edit.clear();
-            draft.attachments.clear();
-            draft.reply = None;
-            self.composer_changed(&host);
-        }
-        // Without a tab to move, nothing else has handed the files over.
-        self.move_session_temps(session, to);
-        if !self.session.composer.saved.mounted.contains(&host) {
-            self.composer_unmount_seeded(&host);
         }
     }
 

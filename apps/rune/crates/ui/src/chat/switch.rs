@@ -45,6 +45,9 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
     let t = ctx.t;
     let c = &t.colors;
     let field = |k: &str| record.get(k).and_then(Value::as_str).unwrap_or("");
+    if ctx.hooks.topics.iter().any(|id| id == field("id")) {
+        return super::crew_post::new_topic(t, key, ctx.phone);
+    }
     let configs = &(ctx.lenses.acp)(s).agent_configs;
     let from = config_name(configs, field("fromConfigId"), "previous agent");
     let to = config_name(configs, field("toConfigId"), "another agent");

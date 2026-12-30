@@ -29,8 +29,12 @@ pub(crate) const READ_RETRY: f64 = 2.0;
 /// sends it: at the end the quote still begins its line, and every host reads it as one.
 const ANSWERS: char = '\u{f8f0}';
 
-/// How a saved draft ends in which something is left that an AI wrote (`composer_from_ai`).
-const OF_AI: char = '\u{f8f1}';
+/// How the words of a saved draft end that begins a new topic. [`ANSWERS`] stands after it.
+const NEW_TOPIC: char = '\u{f8f1}';
+
+/// How a saved draft ends in which something is left that an AI wrote (`composer_from_ai`). It
+/// stands after the other two.
+const OF_AI: char = '\u{f8f2}';
 
 /// The project id React files quick chats and the quick launcher under.
 const UNASSIGNED: &str = model::chats::UNASSIGNED_PROJECT;
@@ -184,10 +188,14 @@ impl State {
     }
 
     /// The draft's text as React's composer value holds it: typed text, each pill as its token. With
-    /// [`ANSWERS`] what it answers is in it too, and [`OF_AI`] says that not all of it was typed.
+    /// [`ANSWERS`] what it answers is in it too, [`NEW_TOPIC`] says that it begins a topic, and
+    /// [`OF_AI`] that not all of it was typed.
     pub(crate) fn draft_text(&self, host: &Host) -> Option<String> {
         self.draft(host).map(|d| {
-            let typed = field::doc_of(&d.edit).display_text();
+            let mut typed = field::doc_of(&d.edit).display_text();
+            if d.new_topic {
+                typed.push(NEW_TOPIC);
+            }
             let mut text = d.reply.as_ref().map_or_else(|| typed.clone(), |reply| format!("{}{ANSWERS}", reply.over(&typed)));
             if d.is_of_ai() {
                 text.push(OF_AI);
@@ -440,9 +448,11 @@ impl State {
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
         let (is_of_ai, value) = value.strip_suffix(OF_AI).map_or((false, value), |value| (true, value));
         let (reply, value) = value.strip_suffix(ANSWERS).map_or((None, value), model::crew_via::split);
+        let (begins_topic, value) = value.strip_suffix(NEW_TOPIC).map_or((false, value), |value| (true, value));
         let draft = self.draft_mut(host);
         draft.reply = draft.reply.take().or(reply);
         draft.from_ai.extend(is_of_ai.then(|| value.to_owned()));
+        draft.new_topic |= begins_topic;
         field::set_doc(&mut draft.edit, &ui::composer::parse_display(value));
         self.composer_changed(host);
         // A skill pill's path comes from the project's skills list, which is otherwise only

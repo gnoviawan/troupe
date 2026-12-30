@@ -66,11 +66,12 @@ fn the_chat_from_before_another_ai_is_only_to_be_read() {
         ]}],
         "takesAnotherAi": true
     }));
-    assert!(crew.takes_another_ai && !placed().takes_another_ai);
+    assert!(crew.takes.another_ai && !placed().takes.another_ai);
     let place = |chat: &str| crew.seat(chat).map(|seat| (seat.place, seat.ended));
     assert_eq!(place("mia-now"), Some((Place::Personal, false)));
     assert_eq!(place("mia-before"), Some((Place::Earlier, true)));
     assert!(crew.only_to_read("mia-before") && !crew.only_to_read("mia-now"));
+    assert!(crew.is_own_talk("mia-now") && !crew.is_own_talk("mia-before"));
 }
 
 #[test]
@@ -140,4 +141,23 @@ fn a_new_view_replaces_the_places_of_the_old_one() {
         .expect("a crew");
     assert!(crew.seat("raka-shop").is_none() && crew.seat("cleo-shop").is_none());
     assert_eq!(crew.seats().count(), 1);
+}
+
+#[test]
+fn a_chat_tells_of_a_new_topic_and_of_a_long_talk() {
+    let crew = crew(json!({
+        "members": [{"id": "mia", "name": "Mia", "chatId": "mia-now", "chats": [
+            {"chatId": "mia-now", "place": {"kind": "personal"}, "ended": false, "isLong": true},
+            {"chatId": "mia-before", "place": {"kind": "personal"}, "ended": true, "newTopic": true, "isLong": true},
+            {"chatId": "mia-first", "place": {"kind": "personal"}, "ended": true}
+        ]}],
+        "takesNewTopic": true
+    }));
+    assert!(crew.takes.new_topic && !placed().takes.new_topic, "an older host offers no new topic");
+    let begins = |chat: &str| crew.seat(chat).map(|seat| seat.new_topic);
+    assert_eq!(begins("mia-before"), Some(true));
+    assert_eq!((begins("mia-now"), begins("mia-first")), (Some(false), Some(false)));
+    assert!(crew.is_long_talk("mia-now"));
+    assert!(!crew.is_long_talk("mia-before"), "only the talk of now can be too long");
+    assert!(!crew.is_long_talk("mia-first"));
 }

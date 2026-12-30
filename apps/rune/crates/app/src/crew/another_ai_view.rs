@@ -1,5 +1,5 @@
 //! The list of AIs that "Pick another AI" opens at its button, or in a sheet on a phone, and the
-//! quiet line where a teammate went on with another one.
+//! quiet line where a teammate went on with another one, or a new topic began.
 
 use model::acp::splice_origin;
 use rune::{El, col, row, text};
@@ -118,12 +118,21 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     menu.separator().item(MenuItem::new(MORE).on_select(move |s: &mut State| more(s, &to_brain))).overlay(t, layer, button);
 }
 
-/// Where a talk went on with another AI. The chats it began in are read in front of it, and each
-/// one after the first starts with the line.
+/// Where a talk went on in another chat, with another AI or with a new topic. The chats it began in are
+/// read in front of it, and each one after the first starts with the line.
 pub(super) struct WentOn {
-    /// The chats that go on from another one, with their AI, the oldest first.
-    left: std::collections::VecDeque<(String, String)>,
+    /// The chats that go on from another one, the oldest first.
+    left: std::collections::VecDeque<Went>,
     session: String,
+    /// The talk begins before the first message that is here, so that one is not known to be the first
+    /// of its chat.
+    is_cut: bool,
+}
+
+struct Went {
+    chat: String,
+    /// The AI they go on with. None where a new topic begins.
+    ai: Option<String>,
 }
 
 impl WentOn {
@@ -131,29 +140,38 @@ impl WentOn {
         let records = s.session.chat.acp.agent_switches.get(session).into_iter().flatten();
         let left = records.filter_map(|record| {
             let chat = record.get("newSessionId").and_then(Value::as_str)?;
+            if s.begins_topic(record) {
+                return Some(Went { chat: chat.to_owned(), ai: None });
+            }
             let agent = record.get("toConfigId").and_then(Value::as_str).filter(|id| !id.is_empty());
             let here = || if chat == session { s.chat_ai(session) } else { None };
             let ai = agent.map(|id| s.ai_name(id)).or_else(here);
-            Some((chat.to_owned(), ai.unwrap_or_else(|| "another AI".to_owned())))
+            Some(Went { chat: chat.to_owned(), ai: Some(ai.unwrap_or_else(|| "another AI".to_owned())) })
         });
-        Self { left: left.collect(), session: session.to_owned() }
+        Self { left: left.collect(), session: session.to_owned(), is_cut: !s.session.chat.acp.history_complete(session) }
     }
 
-    /// The line over `message`, when it is the first one of its chat.
+    /// The line over `message`, when it is the first one of its chat. The messages are asked for in
+    /// their order.
     pub(super) fn before(&mut self, look: Look, name: &str, message: &str) -> Option<El> {
         let origin = splice_origin(message);
         let chat = origin.as_ref().map_or(self.session.as_str(), |origin| origin.source_id.as_str());
-        let at = self.left.iter().position(|(to, _)| to == chat)?;
-        let (chat, ai) = self.left.drain(..=at).next_back()?;
-        Some(line(look, name, &chat, &ai))
+        let is_cut = std::mem::take(&mut self.is_cut);
+        let at = self.left.iter().position(|went| went.chat == chat)?;
+        let went = self.left.drain(..=at).next_back()?;
+        (!is_cut).then(|| line(look, name, &went))
     }
 
     /// The line under everything, when nothing was said since.
     pub(super) fn last(mut self, look: Look, name: &str) -> Option<El> {
-        self.left.pop_back().map(|(chat, ai)| line(look, name, &chat, &ai))
+        self.left.pop_back().map(|went| line(look, name, &went))
     }
 }
 
-fn line(look: Look, name: &str, chat: &str, ai: &str) -> El {
-    marker_row(look, &i::SHUFFLE, format!("{name} goes on with {ai}"), false).key(format!("crew-went-over-{chat}"))
+fn line(look: Look, name: &str, went: &Went) -> El {
+    let key = format!("crew-went-over-{}", went.chat);
+    match &went.ai {
+        Some(ai) => marker_row(look, &i::SHUFFLE, format!("{name} goes on with {ai}"), false).key(key),
+        None => super::new_topic::line(look, key),
+    }
 }
