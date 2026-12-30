@@ -113,6 +113,7 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
             | "crew_app_sample"
             | "crew_page_try"
             | "crew_page_look"
+            | "crew_member_memory_tidy"
             | "crew_look_save"
             | "crew_idea_start"
     ) {
