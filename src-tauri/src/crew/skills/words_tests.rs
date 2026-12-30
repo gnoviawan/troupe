@@ -4,6 +4,9 @@
 
 use agent_client_protocol::schema::v1::{ResourceLink, TextContent};
 
+use serde_json::json;
+use troupe_protocol::ws::written_by_ai;
+
 use super::super::proof::Said;
 use super::*;
 use crate::crew::follow_up::edit_text;
@@ -73,6 +76,39 @@ fn what_the_host_wrote_in_the_users_name_is_not_typed_when_it_is_sent_again() {
     }
     let asked = "Please check this first: sari@tokosari.example";
     assert_eq!(typed(&[text(asked)]), asked);
+}
+
+/// The user pressed a button in a card that an AI drew. What they typed beside
+/// it is theirs, and so is the same text without the mark, as an older app
+/// sends it.
+#[test]
+fn what_an_ai_wrote_and_the_user_sent_is_not_typed() {
+    let of = |mark: serde_json::Value| -> ContentBlock {
+        let block = json!({ "type": "text", "text": "Mail sari@tokosari.example", "_meta": mark });
+        serde_json::from_value(block).unwrap()
+    };
+    let pressed: ContentBlock =
+        serde_json::from_value(written_by_ai("Mail sari@tokosari.example")).unwrap();
+    for marked in [
+        pressed.clone(),
+        of(json!({ "troupe.dev/writtenBy": "ai" })),
+        of(json!({ "troupe.dev/writtenBy": "somebody-new" })),
+    ] {
+        assert_eq!(typed(&[marked]), "");
+    }
+    let both = typed(&[text("Do this first"), pressed]);
+    assert!(
+        both.contains("Do this first") && !both.contains("sari"),
+        "{both}"
+    );
+    for own in [
+        json!({}),
+        json!(null),
+        json!("ai"),
+        json!({ "other": "ai" }),
+    ] {
+        assert_eq!(typed(&[of(own)]), "Mail sari@tokosari.example");
+    }
 }
 
 /// The user pressed a button, and the app sent its own words for it.

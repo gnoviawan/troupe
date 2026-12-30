@@ -156,6 +156,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::UserPromptEvent>(g);
     add::<ws::UserSteerEvent>(g);
     add::<ws::SteerPromptPayload>(g);
+    add::<ws::TextBlockMeta>(g);
+    add::<ws::WrittenBy>(g);
     add::<ws::SteerOutcome>(g);
     add::<ws::SteerPromptReply>(g);
     add::<ws::StoreReadPayload>(g);

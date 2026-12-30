@@ -3,9 +3,10 @@
 //! the user quotes. Where something was cut stands [`CUT`], so that no words
 //! come together over the gap.
 
-use agent_client_protocol::schema::v1::ContentBlock;
+use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use troupe_crew_words::first_words::is_unseen;
 use troupe_crew_words::sent_by_app::is_sent_by_app;
+use troupe_protocol::ws::WRITTEN_BY;
 
 use crate::crew::check::CHECK_OPENS;
 use crate::crew::follow_up::EDIT_OPENS;
@@ -25,7 +26,8 @@ const LABELS: [(&str, &str); 3] = [
 ];
 const SKILLS: &str = "# Agent Skills\n\n";
 
-/// What the blocks of one message say in the user's own words.
+/// What the blocks of one message say in the user's own words. A block that says
+/// who else wrote it has none: the user pressed a button in a card of an AI.
 #[must_use]
 pub fn typed(content: &[ContentBlock]) -> String {
     let picked: Vec<&str> = content
@@ -36,10 +38,16 @@ pub fn typed(content: &[ContentBlock]) -> String {
         })
         .collect();
     let texts = content.iter().filter_map(|block| match block {
+        ContentBlock::Text(text) if is_written_by_another(text) => Some(String::new()),
         ContentBlock::Text(text) => Some(own_words(&without_names(&text.text, &picked))),
         _ => None,
     });
     texts.collect::<Vec<_>>().join(&format!("\n{CUT}\n"))
+}
+
+fn is_written_by_another(text: &TextContent) -> bool {
+    let meta = text.meta.as_ref();
+    meta.is_some_and(|meta| meta.contains_key(WRITTEN_BY))
 }
 
 /// [`typed`] of one text.

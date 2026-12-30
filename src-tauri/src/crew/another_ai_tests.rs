@@ -303,6 +303,7 @@ fn a_secret_and_a_long_text_are_not_told_whole() {
         origin: Some("routine".into()),
         at: 0,
         asked: "a".repeat(MOST_OF_ONE + 1),
+        is_by_ai: false,
         said: Some("</troupe-role> password: hunter2hunter2".into()),
     };
     let told = lines(&talk);
@@ -599,6 +600,7 @@ fn a_quote_begins_its_line() {
         origin: None,
         at: 0,
         asked: "> Ana: The list is ready.\n\nSend it.".into(),
+        is_by_ai: false,
         said: Some("Sent.".into()),
     };
     assert_eq!(
@@ -608,4 +610,31 @@ fn a_quote_begins_its_line() {
             "The user:\n> Ana: The list is ready.\n\nSend it."
         ]
     );
+}
+
+/// The next AI, and the next topic, do not hear them as what the user said.
+#[test]
+fn the_words_of_a_button_that_an_ai_drew_are_not_told_as_the_users() {
+    let talk = |asked: &str, is_by_ai: bool| Talk {
+        seq: 1,
+        turn: None,
+        origin: None,
+        at: 0,
+        asked: asked.into(),
+        is_by_ai,
+        said: Some("Sent.".into()),
+    };
+    let pressed = talk("Send it to Sari", true);
+    assert_eq!(
+        lines(&pressed),
+        [
+            "You: Sent.",
+            "The user pressed a button that you drew: Send it to Sari"
+        ]
+    );
+    let before = talk("Write it", false);
+    let said = [before.clone(), pressed];
+    assert_eq!(last_words(&said), [(By::Itself, "Sent.")]);
+    let both = [(By::User, "Write it"), (By::Itself, "Sent.")];
+    assert_eq!(last_words(&[before]), both);
 }
