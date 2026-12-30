@@ -276,11 +276,11 @@ fn a_press_on_the_quote_goes_to_the_message_and_marks_it_for_a_moment() {
             let row = rt.elements().iter().find(|e| !e.exiting && matches!(e.key.as_deref(), Some(key) if key == row || key == ui::chat::message_key(id))).map(|e| e.rect);
             row.is_some_and(|[_, y, _, h]| y + h > 60.0 && y < PHONE.1 - 120.0)
         };
-        let rows = || rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|key| key == quote || key == row || key.ends_with(id) || key == "crew-group-transcript")).map(|e| format!("{:?} {:?}", e.key, e.rect)).collect::<Vec<_>>();
-        assert!(!in_view(&rt) && present(&rt, quote), "{id} is far up: {:?}", rows());
+        let rows = |rt: &Runtime<State>| -> Vec<String> { rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|key| key == quote || key == row || key.ends_with(id) || key == "crew-group-transcript")).map(|e| format!("{:?} {:?}", e.key, e.rect)).collect() };
+        assert!(!in_view(&rt) && present(&rt, quote), "{id} is far up: {:?}", rows(&rt));
         tap(&mut rt, quote);
         rest(&mut rt);
-        assert!(in_view(&rt), "{id} is here: {:?}", rows());
+        assert!(in_view(&rt), "{id} is here: {:?}", rows(&rt));
         assert_eq!(rt.state.marked_message(), Some(id));
         let ink = rt.state.tokens().colors.foreground.alpha(ui::chat::FLASH);
         let marks = |rt: &Runtime<State>| rt.elements().iter().filter(|e| !e.exiting && e.fill == ink).count();
