@@ -206,8 +206,12 @@ impl State {
             None => id.to_owned(),
         };
         tx.scroll_center_in(ui::chat::scroll_key(talk), row);
-        self.crew_ui.talk.quotes.marked = Some((id.to_owned(), self.now + MARKED));
+        self.mark_message(id, self.now + MARKED);
         tx.wake_after(Duration::from_secs_f64(MARKED));
+    }
+
+    pub(super) fn mark_message(&mut self, id: &str, until: f64) {
+        self.crew_ui.talk.quotes.marked = Some((id.to_owned(), until));
     }
 
     /// The message that a quote led to a moment ago.
