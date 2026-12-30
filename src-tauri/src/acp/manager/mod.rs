@@ -2159,8 +2159,11 @@ impl AcpManager {
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
         self.end_opening(agent_id, &session_id, opening, &outcome);
-        // An agent may build a session that it loads anew from its history.
-        crate::crew::told::forget(&session_key);
+        // An agent may build a session that it loads anew from its history. Where the host answered,
+        // the agent loaded nothing.
+        if !matches!(&outcome, Ok(outcome) if outcome.answered_by_host) {
+            crate::crew::told::forget(&session_key);
+        }
         if let Ok(reopen) = &mut outcome {
             if let Some(restoring) = restoring {
                 restoring.opened();
