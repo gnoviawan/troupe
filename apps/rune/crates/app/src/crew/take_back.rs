@@ -37,7 +37,17 @@ pub(super) struct Taking {
     pub(super) words: String,
     /// It has files, which the host deletes with it.
     pub(super) files: bool,
+    /// A new topic began with it.
+    pub(super) new_topic: bool,
     answer: Answer,
+}
+
+/// [`Taking`] as the saved draft has it.
+pub(super) struct Saved {
+    pub(super) id: String,
+    pub(super) words: String,
+    pub(super) has_files: bool,
+    pub(super) new_topic: bool,
 }
 
 /// The host's answer about [`Taking`].
@@ -150,15 +160,14 @@ impl State {
         }
         let stops = *pressed != LastMessage::TakeBack;
         let room = self.crew_ui.rooms.group_mut(id);
-        let words = room
-            .room
-            .message(&request)
-            .map(|message| (message.text.clone(), !message.files.is_empty()));
-        let held = words.is_some() && room.saved.reading;
-        room.taking = words.map(|(words, files)| Taking {
+        let message = room.room.message(&request);
+        let held = message.is_some() && room.saved.reading;
+        room.taking = message.map(|message| Taking {
             id: request.clone(),
-            words,
-            files,
+            words: message.text.clone(),
+            files: !message.files.is_empty(),
+            // A message that stays keeps its line.
+            new_topic: message.new_topic && !stops,
             answer: if held {
                 Answer::Held { stops }
             } else {
@@ -302,12 +311,12 @@ impl State {
         for message in gone {
             log::info!("[crew.rooms] a message of group {id} was taken back");
             let files: Vec<String> = message.files.iter().map(|file| file.id.clone()).collect();
-            // The same words again are a new message, also when the first send was never answered.
-            let sent = fingerprint(
-                "crew_group_send",
-                &send_payload(id, &message.text, &message.mentions, &files),
-            );
-            self.crew_ui.rooms.commands.remove(&sent);
+            // The same words again are a new message, also when the first send was never answered. The
+            // host can have posted one that was to begin a topic without the mark.
+            for new_topic in [false, true] {
+                let sent = send_payload(id, &message.text, &message.mentions, &files, new_topic);
+                self.crew_ui.rooms.commands.remove(&fingerprint("crew_group_send", &sent));
+            }
             let room = self.crew_ui.rooms.group_mut(id);
             if room.outbox.forget(&files) {
                 room.stop_sending(words::TAKEN_ELSEWHERE.to_owned());
@@ -337,7 +346,8 @@ impl State {
     }
 
     /// The saved draft has the words of `message`, which was asked back when the app ended.
-    pub(super) fn take_back_missed(&mut self, id: &str, message: String, words: String, has_files: bool) {
+    pub(super) fn take_back_missed(&mut self, id: &str, saved: Saved) {
+        let Saved { id: message, words, has_files, new_topic } = saved;
         let room = self.crew_ui.rooms.group_mut(id);
         if let Some(taking) = &room.taking {
             // Another message was asked back since. The older words have no other place.
@@ -353,6 +363,7 @@ impl State {
             id: message,
             words,
             files: has_files,
+            new_topic,
             answer: Answer::Missed,
         });
         if room.fresh {
@@ -377,7 +388,8 @@ impl State {
         ))
     }
 
-    /// The words and files of the last message return to an empty box, with what it answers. Over
+    /// The words and files of the last message return to an empty box, with what it answers and the
+    /// new topic that it began. Over
     /// another message that is being made they are offered, and so they are while nobody knows what is
     /// saved for the field.
     fn put_group_message_back(&mut self, id: &str, taking: &Taking) {
@@ -393,6 +405,7 @@ impl State {
         }
         fill(&mut room.draft, &text, &names);
         room.reply = reply;
+        room.new_topic |= taking.new_topic;
         self.group_draft_changed(id);
         let files = self.files_of_taken(id, taking);
         self.put_group_files_back(id, files);

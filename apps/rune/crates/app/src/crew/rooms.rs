@@ -111,6 +111,8 @@ pub(crate) struct GroupRoom {
     pub draft: TextEdit,
     /// Which message it answers.
     pub(super) reply: Option<super::reply::ToOne>,
+    /// It begins a new topic (`new_topic`).
+    pub(super) new_topic: bool,
     /// The draft as this device's store has it (`group_drafts`).
     pub(super) saved: crate::composer_drafts::Saved,
     /// The person's earlier messages, while Arrow Up walks them (`group_history`).
@@ -156,6 +158,7 @@ impl Default for GroupRoom {
             older_failed: false,
             draft: TextEdit::new("").rich(),
             reply: None,
+            new_topic: false,
             saved: Default::default(),
             browse: Default::default(),
             sending: None,
@@ -751,7 +754,7 @@ impl State {
         }
         let Some(sent) = group.sending.take() else { return };
         let resent = std::mem::take(&mut group.resent);
-        let answered = group.outbox.answers();
+        let with = group.outbox.goes_with();
         let files = group.outbox.end();
         match result {
             Ok(value) => {
@@ -768,7 +771,7 @@ impl State {
                     return;
                 }
                 super::group_drafts::take_out(&mut group.draft, &sent);
-                group.reply.take_if(|to| Some(&to.quote) == answered.as_ref());
+                group.let_go(&with);
                 group.dismissed = None;
                 group.highlight = 0;
                 group.note = None;

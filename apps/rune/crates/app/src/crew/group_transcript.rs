@@ -261,7 +261,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             Item::Turn(turn) => super::reply::marked(s, look, &turn.id, drawn),
             Item::Chain { .. } => drawn,
         };
-        content = content.children(lines).child(drawn);
+        let topic = match item {
+            Item::Message(message) if message.new_topic => Some(super::new_topic::line(look, format!("crew-topic-{}", message.id))),
+            _ => None,
+        };
+        content = content.children(lines).children(topic).child(drawn);
     }
     let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_turn_shows(r)).collect();
     let waiting: Vec<_> = s.stray_chats(&group.id).collect();
