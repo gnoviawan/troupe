@@ -26,6 +26,9 @@ const HOUR: i64 = 60 * MINUTE;
 const TIMETABLE: &str = "kampus.example/jadwal";
 const KOPI: &str = "toko.example/kopi";
 
+#[path = "notice_tests.rs"]
+mod notice_tests;
+
 struct Host {
     te: TestEngine,
     service: AutomationService,

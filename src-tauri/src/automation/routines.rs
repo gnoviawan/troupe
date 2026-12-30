@@ -287,7 +287,10 @@ impl RoutineRun {
             stop_reason: run.stop_reason,
             summary: run.summary,
             chat_id: run.conversation_id,
-            event_count: run.event.map(|event| event.count),
+            event_count: run
+                .event
+                .filter(|event| event.notice.is_none())
+                .map(|event| event.count),
         })
     }
 }

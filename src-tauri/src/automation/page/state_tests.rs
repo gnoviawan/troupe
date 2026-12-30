@@ -21,6 +21,8 @@ struct Watched {
 type Led = (&'static str, Next);
 
 const QUIET: Led = ("quiet", Next::AsPlanned);
+/// A question for the person. The watch goes on.
+const ASKS: Led = ("ask", Next::AsPlanned);
 
 fn exam(rooms: &[&str]) -> String {
     let rooms: String = rooms.iter().map(|room| format!("<li>{room}")).collect();
@@ -100,6 +102,7 @@ impl Watched {
         let (verdict, next) = self.judge(looked);
         let word = match verdict {
             Verdict::Quiet => "quiet",
+            Verdict::Tell(event) if event.notice.is_some() => "ask",
             Verdict::Tell(_) => "tell",
             Verdict::Fail(_) => "fail",
         };
@@ -112,6 +115,14 @@ impl Watched {
 
     fn fails(&mut self, problem: CrewPageProblem) -> Led {
         self.led(Err(problem.into()))
+    }
+
+    /// The page leads to a question, after the look that makes sure of it.
+    #[track_caller]
+    fn asks(&mut self, html: &str) {
+        let soon = Next::At(self.now + MINUTE_MS);
+        let led = [self.look(html), self.look(html)];
+        assert_eq!(led, [("quiet", soon), ASKS], "{html}");
     }
 
     /// The change that the page now has, after the look that makes sure of it.
@@ -370,7 +381,6 @@ fn shop(name: &str, amounts: &[&str], text: &str) -> String {
 fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
     let shipping = "Gratis ongkir mulai Rp 50.000";
     let by_shop = |name: &str, amount: &str| shop(name, &[amount], shipping);
-    let gone = ("fail", Next::AsPlanned);
     use CrewPageProblem::{NoPrice, PriceUnclear};
     // The price was in the text, or in the data of the shop.
     for (before, why) in [
@@ -379,9 +389,13 @@ fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
     ] {
         let mut it = Watched::under(900_000);
         assert_eq!(it.look(&before), QUIET);
-        for led in [QUIET, gone, QUIET] {
-            assert_eq!(it.look(&price(shipping)), led);
+        if why == PriceUnclear {
+            it.asks(&price(shipping));
+        } else {
+            it.look(&price(shipping));
+            assert_eq!(it.look(&price(shipping)), ("fail", Next::AsPlanned));
         }
+        assert_eq!(it.look(&price(shipping)), QUIET);
         let view = it.state.view(&it.watch, None);
         assert_eq!(view.problem, Some(why));
         assert_eq!(view.over, None);
@@ -406,7 +420,7 @@ fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
         let is_from = field == "lowPrice";
         let page = by_shop(if is_from { name } else { now }, "60000");
         let page = page.replace("\"price\"", &format!("\"{field}\""));
-        assert_eq!([it.look(&page), it.look(&page)], [QUIET, gone], "{now}");
+        it.asks(&page);
         let view = it.state.view(&it.watch, None);
         assert_eq!(view.problem, Some(PriceUnclear));
         let beside = view.prices[0].beside.as_deref().unwrap_or_default();
@@ -431,8 +445,7 @@ fn a_price_on_sale_in_other_words_is_asked_about() {
     ] {
         let mut it = Watched::under(900_000);
         assert_eq!(it.look(&price("Rp 1.150.000")), QUIET);
-        let led = [it.look(&price(sale)), it.look(&price(sale))];
-        assert_eq!(led, [QUIET, ("fail", Next::AsPlanned)], "{sale}");
+        it.asks(&price(sale));
         let view = it.state.view(&it.watch, None);
         assert_eq!(view.problem, Some(CrewPageProblem::PriceUnclear));
         assert_eq!(view.prices[0].shown, "Rp 850.000", "{sale}");
@@ -447,7 +460,6 @@ fn a_price_on_sale_in_other_words_is_asked_about() {
 /// The person would leave such a question alone, and the next one would come too late.
 #[test]
 fn an_amount_over_the_limit_is_shown_and_never_asked_about() {
-    let asks = ("fail", Next::AsPlanned);
     let sale = |amount: &str| format!("Turun harga!</p><p>Rp {amount}");
     let beside = |amount: &str| price(&format!("Rp 1.150.000</p><p>{}", sale(amount)));
     let mut it = Watched::under(900_000);
@@ -456,16 +468,13 @@ fn an_amount_over_the_limit_is_shown_and_never_asked_about() {
         assert_eq!(it.look(&beside("1.100.000")), QUIET);
         assert!(!it.state.is_failing());
     }
-    assert_eq!(
-        [it.look(&beside("850.000")), it.look(&beside("850.000"))],
-        [QUIET, asks]
-    );
+    it.asks(&beside("850.000"));
     // Lower again, on the next day.
     for _ in 0..22 {
         assert_eq!(it.look(&beside("790.000")), QUIET);
     }
     let led = [(); 4].map(|()| it.look(&beside("790.000")));
-    assert_eq!(led.iter().filter(|led| **led == asks).count(), 1);
+    assert_eq!(led.iter().filter(|led| **led == ASKS).count(), 1);
 
     // The old price is gone. The watch goes on, also after a week.
     let mut it = Watched::under(900_000);
@@ -481,13 +490,12 @@ fn an_amount_over_the_limit_is_shown_and_never_asked_about() {
         ("Rp 1.100.000", None)
     );
     let under = price(&sale("850.000"));
-    assert_eq!([it.look(&under), it.look(&under)], [QUIET, asks]);
+    it.asks(&under);
 }
 
 /// Nobody can tell from the page alone which one is paid.
 #[test]
 fn a_second_amount_beside_the_price_is_for_a_person_to_pick() {
-    let gone = ("fail", Next::AsPlanned);
     let both = "<span class='harga-lama'>Rp 1.150.000</span> Rp 850.000 Hemat 26%";
     for (sale, may_be) in [
         (both, ["Rp 1.150.000", "Rp 850.000"]),
@@ -511,8 +519,7 @@ fn a_second_amount_beside_the_price_is_for_a_person_to_pick() {
     ] {
         let mut it = Watched::under(900_000);
         it.look(&price("Rp 1.150.000"));
-        assert_eq!(it.look(&price(sale)), QUIET, "{sale}");
-        assert_eq!(it.look(&price(sale)), gone, "{sale}");
+        it.asks(&price(sale));
         let view = it.state.view(&it.watch, None);
         assert_eq!(view.problem, Some(CrewPageProblem::PriceUnclear));
         let shown: Vec<String> = view.prices.into_iter().map(|price| price.shown).collect();
@@ -535,13 +542,12 @@ fn a_second_amount_beside_the_price_is_for_a_person_to_pick() {
     let mut it = Watched::under(900_000);
     it.look(&shop("Kopi", &["1150000"], ""));
     let two = shop("Kopi", &["1150000", "850000"], "");
-    assert_eq!([it.look(&two), it.look(&two)], [QUIET, gone]);
+    it.asks(&two);
     assert!(it.state.waits_for_pick());
 }
 
 #[test]
 fn a_person_is_asked_once_about_the_same_prices() {
-    let asks = ("fail", Next::AsPlanned);
     let mut it = Watched::under(900_000);
     let both = |low: &str| price(&format!("Rp 1.150.000</p><p>{low}"));
     let mut led = Vec::new();
@@ -555,7 +561,7 @@ fn a_person_is_asked_once_about_the_same_prices() {
         assert_eq!(view.problem, Some(CrewPageProblem::PriceUnclear));
         assert_eq!(view.prices.len(), 2);
     }
-    assert_eq!(led, [asks, QUIET, asks]);
+    assert_eq!(led, [ASKS, QUIET, ASKS]);
     // Nobody answered, and the price itself is still watched.
     it.told(&price("Rp 880.000"));
 }
@@ -573,7 +579,7 @@ fn a_list_asks_once_a_day() {
     for at in 0..72 {
         let page = list(&format!("Kopi nomor {at}"), 800 - at);
         let led = [it.led(Ok(read(&page))), it.led(Ok(read(&page)))];
-        asked += led.iter().filter(|led| led.0 == "fail").count();
+        asked += led.iter().filter(|led| **led == ASKS).count();
     }
     assert_eq!(asked, 6, "144 hours");
 
@@ -584,7 +590,7 @@ fn a_list_asks_once_a_day() {
     for day in 0..8 {
         let page = list(["Kopi Bali", "Teh Melati"][day % 2], 90);
         for _ in 0..24 {
-            if it.look(&page).0 == "fail" {
+            if it.look(&page) == ASKS {
                 asked.push(day);
             }
         }
@@ -600,8 +606,7 @@ fn a_save_does_not_forget_what_was_asked() {
     let mut it = Watched::under(900_000);
     it.picks("Kopi Gayo 1 kg");
     it.look(&price("Rp 1.150.000"));
-    it.look(&one);
-    assert_eq!(it.look(&one).0, "fail");
+    it.asks(&one);
     // Saved while the other one is there.
     it.state = it.state.clone().begun_anew();
     assert!(!it.state.waits_for_pick());
@@ -613,17 +618,14 @@ fn a_save_does_not_forget_what_was_asked() {
     }
     // For less it is another question.
     let less = page("Obral</p><p>Rp 700.000");
-    assert_eq!([it.look(&less).0, it.look(&less).0], ["quiet", "fail"]);
+    it.asks(&less);
     it.now += 48 * HOUR;
     // Another product is new.
     it.state = it.state.clone().begun_anew();
     it.picks("Teh Hijau 1 kg");
     let tea = |page: &str| page.replace("Kopi Gayo", "Teh Hijau");
     it.look(&tea(&price("Rp 1.150.000")));
-    assert_eq!(
-        [it.look(&tea(&one)).0, it.look(&tea(&one)).0],
-        ["quiet", "fail"]
-    );
+    it.asks(&tea(&one));
 }
 
 #[test]
@@ -641,14 +643,14 @@ fn another_size_is_not_the_one_that_was_picked() {
     // Only the small one is left, then one that says nothing.
     assert_eq!(it.look(&sizes("Rp 60.000", "")), QUIET);
     let one = price("Rp 60.000");
-    assert_eq!([it.look(&one).0, it.look(&one).0], ["quiet", "fail"]);
+    it.asks(&one);
     // The small one is on sale, and that is another price.
     for small in ["Rp 40.000", "Rp 60.000 Rp 40.000 Hemat 33%"] {
         assert_eq!(it.look(&sizes(small, "Rp 950.000")), QUIET, "{small}");
     }
     it.now += 24 * HOUR;
     let both = sizes("Rp 60.000", "Rp 950.000 Rp 880.000 Hemat 7%");
-    assert_eq!([it.look(&both).0, it.look(&both).0], ["quiet", "fail"]);
+    it.asks(&both);
     it.look(&sizes("Rp 60.000", "Rp 950.000"));
     it.told(&sizes("Rp 60.000", "Rp 880.000"));
 }
@@ -726,10 +728,24 @@ fn after_a_week_without_the_page_it_ends_and_a_long_sleep_is_no_week() {
     while led.1 != Next::Never {
         led = it.fails(CrewPageProblem::Refuses);
     }
-    assert_eq!(led.0, "fail");
+    assert_eq!(led.0, "ask", "the teammate says that it ended");
     assert_eq!(it.now - HOUR - began, 7 * 24 * HOUR);
     let view = it.state.view(&it.watch, None);
     assert_eq!(view.over, Some(CrewPageOver::GaveUp));
+}
+
+#[test]
+fn a_question_is_one_of_the_four_in_a_day() {
+    let mut it = Watched::under(900_000);
+    it.look(&price("Rp 1.150.000"));
+    it.state.told = vec![it.now; 4];
+    let sale = price("Promo</p><p>Rp 850.000");
+    let until = it.now + 24 * HOUR;
+    while it.now < until {
+        assert_eq!(it.look(&sale), QUIET);
+    }
+    assert_eq!(it.look(&sale), ASKS);
+    assert_eq!(it.state.told.len(), 1);
 }
 
 #[test]
