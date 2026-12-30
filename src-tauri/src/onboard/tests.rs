@@ -134,18 +134,19 @@ fn collect_wires_typed_projects_file_through_args_and_config() {
     // each typed value lands in its own field — a prompt-wiring miswire
     // (e.g. sessions_dir cloned into projects_file) fails here. No env
     // dependence: every value the loop consumes comes from the script.
-    let input = "\n\n/tmp/qa-collect-sessions\n/tmp/qa-collect-projects.json\n\n";
+    // The temp dir is absolute on every OS (`/tmp` has no drive on Windows).
+    let sessions = std::env::temp_dir().join("qa-collect-sessions");
+    let projects = std::env::temp_dir().join("qa-collect-projects.json");
+    let input = format!("\n\n{}\n{}\n\n", sessions.display(), projects.display());
     let mut stdin = std::io::BufReader::new(input.as_bytes());
     let mut stdout = Vec::new();
     let answers = OnboardAnswers::collect(&mut stdin, &mut stdout);
     assert_eq!(
-        answers.sessions_dir,
-        PathBuf::from("/tmp/qa-collect-sessions"),
+        answers.sessions_dir, sessions,
         "sessions-dir prompt must land in sessions_dir"
     );
     assert_eq!(
-        answers.projects_file,
-        PathBuf::from("/tmp/qa-collect-projects.json"),
+        answers.projects_file, projects,
         "projects-file prompt must land in projects_file"
     );
     assert_ne!(
@@ -157,10 +158,10 @@ fn collect_wires_typed_projects_file_through_args_and_config() {
         .iter()
         .position(|a| a == "--projects-file")
         .expect("args must carry --projects-file");
-    assert_eq!(args[pos + 1], "/tmp/qa-collect-projects.json");
+    assert_eq!(args[pos + 1], projects.display().to_string());
     assert_eq!(
         answers.to_server_config().projects_file,
-        Some(PathBuf::from("/tmp/qa-collect-projects.json"))
+        Some(projects)
     );
 }
 
@@ -576,8 +577,9 @@ fn write_access_info_public_bind_points_at_token_file_not_logs() {
     );
     let s = String::from_utf8(out).unwrap();
     assert!(s.contains("Web auth"), "got: {s}");
+    let token_file = Path::new("/tmp/state").join("web-auth-token");
     assert!(
-        s.contains("/tmp/state/web-auth-token"),
+        s.contains(&token_file.display().to_string()),
         "must name the owner-protected token file, got: {s}"
     );
     assert!(

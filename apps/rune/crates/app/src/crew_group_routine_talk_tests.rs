@@ -57,6 +57,19 @@ fn a_row_says_what_waits_for_the_person() {
     }
 }
 
+/// A question about a price is no failure, also from a computer that counts its run as one.
+#[test]
+fn a_row_says_that_its_routine_asks_for_the_price() {
+    let mut s = live(scenes::talk_scene);
+    let mut asks = crate::crew_page_routines_tests::stopped("page_price_unclear");
+    asks.as_object_mut().expect("a routine").remove("memberId");
+    asks["groupId"] = json!("shop-team");
+    asks["unseenFailures"] = json!(1);
+    s.crew_routines_watched(&json!({"watchesPages": true, "routines": [], "groupRoutines": [asks]}));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Check the price") && !says(&rt, "Failed last time"));
+}
+
 /// The list comes after the page, and an older computer has none for groups.
 #[test]
 fn nothing_moves_when_the_routines_come_and_an_older_computer_names_none() {

@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::runs::{insert_run_in, settle_in, Cadence};
 use super::{armed_next_run, get_live, pages, AutomationStore, StoreResult};
 use crate::automation::engine::MISSED_REASON;
-use crate::automation::events::{batch, EventTrigger, Found, RunEvent};
+use crate::automation::events::{batch, keeps_known, EventTrigger, Found, RunEvent};
 use crate::automation::model::{Automation, AutomationId, Run, RunId, RunStatus, SettledStatus};
 use crate::automation::schedule::backoff_ms;
 use crate::automation::scope::Missed;
@@ -131,6 +131,7 @@ impl AutomationStore {
                     count: u32::try_from(new.len()).unwrap_or(u32::MAX),
                     items: Vec::new(),
                     page: None,
+                    notice: None,
                 });
                 insert_run_in(&tx, &run)?;
                 PollOutcome::Missed(Box::new(run))
@@ -260,7 +261,7 @@ pub(super) fn next_slot(
     let slot = armed_next_run(next, now_ms);
     let before = current.and_then(Automation::event);
     let after = next.event();
-    if before.is_some_and(|before| after.is_none_or(|after| !after.same_source(before))) {
+    if before.is_some_and(|before| after.is_none_or(|after| !keeps_known(before, after))) {
         pages::forget(db, &next.id)?;
     }
     if after.is_none() && before.is_some() {

@@ -91,7 +91,7 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
         .w_full()
         .h_full()
         .child(top)
-        .child(super::rail::rail_bar(nav, t, collapsed))
+        .child(super::rail::rail_bar(nav))
 }
 
 fn nav_row(t: &Tokens, glyph: &str, label: &str, collapsed: bool, phone: bool, active: bool) -> El {

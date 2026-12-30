@@ -405,3 +405,31 @@ fn a_port_typed_on_purpose_wins_and_one_from_an_address_does_not_stay() {
     s.ssh_save_host(false);
     assert_eq!(port(&s), Some(json!(3300)));
 }
+
+#[test]
+fn the_rail_section_with_no_hosts_is_its_header_alone() {
+    let rt = hosts_workspace(Vec::new());
+    assert!(present(&rt, "rail-section-toggle-ssh"));
+    assert!(present(&rt, "rail-ssh-add"));
+    assert!(!present(&rt, "rail-section-ssh-list"));
+}
+
+#[test]
+fn the_rail_section_folds_its_hosts_on_a_chat_rows_measures() {
+    let mut rt = hosts_workspace(library());
+    let rect = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (ssh, quick) = (rect(&rt, "rail-section-ssh"), rect(&rt, "rail-section-quick-chats"));
+    assert_eq!((ssh[0], ssh[2], ssh[3]), (quick[0], quick[2], quick[3]), "one header, one column");
+    assert_eq!(rect(&rt, "rail-ssh-lab")[3], 30.0);
+
+    tap(&mut rt, "rail-section-toggle-ssh");
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert!(!present(&rt, "rail-ssh-lab"));
+    assert!(present(&rt, "rail-section-count-ssh"), "folded, it says how many");
+    assert!(present(&rt, "rail-ssh-add"));
+
+    tap(&mut rt, "rail-section-toggle-ssh");
+    rt.frame(3.0);
+    assert!(present(&rt, "rail-ssh-lab"));
+}

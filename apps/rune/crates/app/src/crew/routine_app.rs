@@ -4,7 +4,7 @@
 use model::crew_room_words::name_list;
 use model::crew_routine_page::{looks_again, remedy};
 use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status};
-use rune::{El, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::CrewPageProblem;
@@ -127,15 +127,15 @@ impl State {
     }
 
     /// Where others ran more often, the run a routine's row needs is not among the ones `of` lists.
-    /// Once those are read, read the routine's own.
-    pub(super) fn read_reasons(&mut self, member: Option<&str>, of: &RunsOf) -> bool {
+    /// Once those are read, read the routine's own, for the ones that are `shown` with it.
+    pub(super) fn read_reasons(&mut self, shown: impl Fn(&CrewRoutine) -> bool, of: &RunsOf) -> bool {
         let ui = &self.crew_ui.routines;
         let Some(runs) = ui.runs(of).filter(|runs| runs.current()) else { return false };
         let missing: Vec<String> = ui
             .list
             .all()
             .iter()
-            .filter(|r| (member.is_none() || r.whose.member() == member) && needs_run(r))
+            .filter(|r| shown(r) && needs_run(r))
             .filter(|r| !runs.rows.iter().any(|run| explains(r, run)))
             .map(|r| r.id.clone())
             .collect();
@@ -268,6 +268,10 @@ pub(super) fn failing_words<'a>(
 ) -> Option<El> {
     let words = failing_reason(s, whose.into().name(), routine)?;
     let c = &t.colors;
+    let font = sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 });
+    let lines = watch::reason_lines(routine).into_iter().enumerate().map(|(n, line)| {
+        text(line).key(format!("{key}-price-{n}")).font(font).color(c.foreground).wrap()
+    });
     Some(
         row()
             .key(key.to_owned())
@@ -277,15 +281,20 @@ pub(super) fn failing_words<'a>(
             .items_start()
             .child(icon(&i::ALERT_TRIANGLE, 14.0).color(c.warning).mt(if phone { 3.0 } else { 1.0 }).a11y_hidden())
             .child(
-                text(words)
-                    .key(format!("{key}-why"))
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                    .color(c.muted_foreground)
-                    .wrap()
-                    .max_lines(if phone { 5 } else { 3 })
+                col()
                     .grow(1.0)
                     .shrink()
-                    .min_w(0.0),
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        text(words)
+                            .key(format!("{key}-why"))
+                            .font(font)
+                            .color(c.muted_foreground)
+                            .wrap()
+                            .max_lines(if phone { 5 } else { 3 }),
+                    )
+                    .children(lines),
             ),
     )
 }
@@ -313,5 +322,10 @@ pub(super) fn failing_line<'a>(
     phone: bool,
 ) -> Option<El> {
     let why = failing_words(s, t, whose, routine, key, phone)?;
+    // The words of the page beside each price need the whole width of a phone.
+    if phone && !watch::reason_lines(routine).is_empty() {
+        let fix = failing_fix(s, t, routine, key, phone).map(|fix| row().w_full().child(fix));
+        return Some(col().w_full().gap(8.0).child(why).children(fix));
+    }
     Some(row().w_full().gap(6.0).items_center().child(why.grow(1.0).min_w(0.0)).children(failing_fix(s, t, routine, key, phone)))
 }

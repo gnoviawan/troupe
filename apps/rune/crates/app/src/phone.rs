@@ -558,7 +558,7 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .thin_bar(t),
+                .no_bar(),
         ))
         .child(swipe_region(crew_switch))
         .child(swipe_region(footer))

@@ -175,6 +175,12 @@ impl Doc {
         }
     }
 
+    /// A save is out, or starts once the file is read.
+    #[must_use]
+    pub fn save_ahead(&self) -> bool {
+        self.saving.is_some() || (self.queued && self.load == Load::Loading)
+    }
+
     /// The buffer differs from the disk text.
     #[must_use]
     pub fn is_dirty(&self) -> bool {

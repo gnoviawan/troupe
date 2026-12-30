@@ -494,3 +494,65 @@ fn saves_of_a_computer_in_the_background_go_on_when_what_they_waited_for_is_ther
     answer_parked(&mut rt);
     assert!(ended(&mut rt));
 }
+
+/// The stored copy couldn't be read just now. Quitting doesn't sit out the pause before the next
+/// read, which is longer than the app waits.
+#[test]
+fn a_draft_whose_stored_copy_could_not_be_read_is_saved() {
+    let mut rt = window();
+    let host = Host::Chat(CHAT.into());
+    let failed = || WsError { code: "timeout".into(), message: String::new(), details: None };
+    rt.update_if(|s, _| {
+        s.session.composer.saved.by_host.clear();
+        s.composer_drafts_tick();
+        s.draft_mut(&host).edit.insert("early");
+        s.composer_draft_edited(&host);
+        s.saved_draft_read(host.clone(), Err(failed()));
+        true
+    });
+    quit(&mut rt);
+    polled(&mut rt);
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert_eq!(saves(&rt.state, "chat-draft/").pop().map(|(_, text)| text), Some(json!("early")));
+}
+
+/// Save All while a changed file is read again: its save waits for the read, so nothing failed.
+#[test]
+fn save_all_waits_for_a_file_that_is_being_read() {
+    let mut rt = with_a_dirty_file();
+    rt.update_if(|s, _| {
+        model::editor::step(&mut s.session.editors.docs, model::editor::Event::Reload { path: FILE.into() }, 0.0);
+        true
+    });
+    quit(&mut rt);
+    tap(&mut rt, "confirm");
+    polled(&mut rt);
+    assert!(matches!(rt.state.quit, Quit::Saving { .. }), "{:?}", rt.state.quit);
+    assert!(rt.state.toasts.visible().is_empty());
+    let lost = client::http::HttpError::Refused { status: 500, code: "IO".into(), message: "busy".into() };
+    rt.update_if(|s, _| {
+        s.editor_fetched(Fetch::FileRead(FILE.into()), Err(lost));
+        true
+    });
+    polled(&mut rt);
+    written(&mut rt, Ok(Value::Null));
+    assert!(leaving(&rt), "{:?}", rt.state.quit);
+}
+
+#[test]
+fn the_computer_on_screen_stays_while_the_app_quits() {
+    let mut rt = window();
+    rt.update_if(|s, _| {
+        s.quit = Quit::Leaving { until: s.now + 1.0 };
+        s.switch_host("other");
+        true
+    });
+    assert!(rt.state.host_switcher.switched_hosts.is_empty());
+    rt.update_if(|s, _| {
+        s.quit = Quit::No;
+        s.switch_host("other");
+        true
+    });
+    assert_eq!(rt.state.host_switcher.switched_hosts, ["other"], "else it would");
+}

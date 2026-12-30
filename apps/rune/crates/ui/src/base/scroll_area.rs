@@ -37,12 +37,12 @@ pub trait ThinBar {
     fn thin_bar(self, t: &Tokens) -> El;
 
     /// [`ThinBar::thin_bar`] `inset` points further in, past what covers the viewport's end edge
-    /// and takes its presses (a resize handle).
+    /// and takes its presses.
     #[track_caller]
     fn thin_bar_inset(self, t: &Tokens, inset: f32) -> El;
 
-    /// The same tree with no bar to see or press, for a viewport that shows one only in some
-    /// states: adding and removing the box would mount the content again.
+    /// The same tree with no bar to see or press, for a viewport that scrolls without one
+    /// (the rail).
     #[track_caller]
     fn no_bar(self) -> El;
 }

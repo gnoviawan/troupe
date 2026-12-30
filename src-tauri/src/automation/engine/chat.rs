@@ -14,11 +14,12 @@ use tokio_util::sync::CancellationToken;
 use super::nodes::{render_text, NodeError, NodeScope};
 use super::Engine;
 use crate::acp::config::AgentConfig;
-use crate::automation::events::arrived_text;
+use crate::automation::events::{arrived_text, notice_text};
 use crate::automation::initiative::{Hire, KeptIdea, PlanReading, StartOutcome};
 use crate::automation::model::{
     AutomationChanged, AutomationId, Node, NodeId, NodeKind, Run, RunId, Template,
 };
+use crate::automation::page::Notice;
 use crate::automation::scope::Owner;
 use crate::crew::model::MemberId;
 
@@ -204,11 +205,6 @@ pub(super) async fn run(
     let Some(owner) = Owner::of(scope.run.project_id) else {
         return Err(NodeError::failed("chat_outside_crew"));
     };
-    let mut text = render_text(message, &scope.render_context(None))?;
-    if let Some(event) = &run.event {
-        text.push_str("\n\n");
-        text.push_str(&arrived_text(event));
-    }
     let routine_name = match engine.store.get(&run.automation_id) {
         Ok(Some(automation)) => automation.name,
         // Deleted since the run started: its cancel is on the way.
@@ -216,6 +212,19 @@ pub(super) async fn run(
         Err(error) => {
             log::error!("[Automation] run {} routine unreadable: {error}", run.id);
             return Err(NodeError::failed("routine_unreadable"));
+        }
+    };
+    let event = run.event.as_ref();
+    let notice = event.and_then(|event| event.notice.as_ref());
+    let text = match event.and_then(|event| notice_text(event, &routine_name)) {
+        Some(text) => text,
+        None => {
+            let mut text = render_text(message, &scope.render_context(None))?;
+            if let Some(event) = event {
+                text.push_str("\n\n");
+                text.push_str(&arrived_text(event));
+            }
+            text
         }
     };
     let post = RoutinePost {
@@ -239,7 +248,10 @@ pub(super) async fn run(
         }
     };
     match posted.await {
-        Ok(turn) => Ok(json!({ "chat_id": turn.chat_id, "summary": turn.summary })),
+        Ok(turn) => {
+            let summary = notice.map(Notice::summary).or(turn.summary);
+            Ok(json!({ "chat_id": turn.chat_id, "summary": summary }))
+        }
         Err(RoutinePostError::Paused) => Err(NodeError::Skipped(PAUSED)),
         Err(RoutinePostError::Busy) => Err(NodeError::Skipped(MEMBER_BUSY)),
         Err(RoutinePostError::Archived) => Err(NodeError::Skipped(ARCHIVED)),

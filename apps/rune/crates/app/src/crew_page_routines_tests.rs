@@ -14,18 +14,18 @@ use crate::crew_routines_tests::{answer, calls, dialog, proposal, routine, with}
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 
-const DESKTOP: (f32, f32) = (1440.0, 900.0);
-const PHONE: (f32, f32) = (390.0, 844.0);
-const SMALL_PHONE: (f32, f32) = (320.0, 640.0);
-const TICKET: &str = "https://ticket.example/jakarta-bali?seats=1";
-const HOUR: i64 = 3_600_000;
+pub(crate) const DESKTOP: (f32, f32) = (1440.0, 900.0);
+pub(crate) const PHONE: (f32, f32) = (390.0, 844.0);
+pub(crate) const SMALL_PHONE: (f32, f32) = (320.0, 640.0);
+pub(crate) const TICKET: &str = "https://ticket.example/jakarta-bali?seats=1";
+pub(crate) const HOUR: i64 = 3_600_000;
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     crate::ids::now_ms() as i64
 }
 
 /// A frame of a host that watches pages.
-fn show(s: &mut State, routines: &[Value]) {
+pub(crate) fn show(s: &mut State, routines: &[Value]) {
     s.apply(Output::WatchDelta {
         watch: WsWatchName::Crew,
         scope: "routines".into(),
@@ -33,14 +33,14 @@ fn show(s: &mut State, routines: &[Value]) {
     });
 }
 
-fn watching(mut stored: Value) -> Value {
+pub(crate) fn watching(mut stored: Value) -> Value {
     stored["when"] = json!({"kind": "page", "url": TICKET, "tell": "price_under", "under": 900_000, "currency": "IDR", "every_ms": HOUR});
     stored["whenLabel"] = json!("When the price at ticket.example is under Rp 900.000, looked at every hour");
     stored
 }
 
 /// One that is on, and found Rp 1.150.000 a minute ago.
-fn looked(id: &str) -> Value {
+pub(crate) fn looked(id: &str) -> Value {
     let mut out = watching(routine(id));
     out["page"] = json!({"lookedAt": now() - 60_000, "nextLookAt": now() + HOUR,
         "price": {"amount": 1_150_000, "currency": "IDR", "shown": "Rp 1.150.000"}});
@@ -48,7 +48,7 @@ fn looked(id: &str) -> Value {
 }
 
 /// One that reached its price an hour ago, or gave up over `problem`.
-fn over(id: &str, problem: Option<&str>) -> Value {
+pub(crate) fn over(id: &str, problem: Option<&str>) -> Value {
     let mut out = looked(id);
     out["enabled"] = json!(false);
     out["armed"] = json!(false);
@@ -58,25 +58,25 @@ fn over(id: &str, problem: Option<&str>) -> Value {
     out
 }
 
-fn pages(routines: &[Value]) -> State {
+pub(crate) fn pages(routines: &[Value]) -> State {
     let mut s = with(&[]);
     show(&mut s, routines);
     s.crew_routines_tick();
     s
 }
 
-fn draft(s: &mut State) -> &mut Draft {
+pub(crate) fn draft(s: &mut State) -> &mut Draft {
     s.crew_ui.routines.dialog.as_mut().expect("the dialog")
 }
 
-fn type_address(s: &mut State, url: &str) {
+pub(crate) fn type_address(s: &mut State, url: &str) {
     let draft = draft(s);
     draft.page.url = TextEdit::new(url);
     draft.page.url_changed();
 }
 
 /// A new routine of Mia's that waits for the ticket to be under Rp 900.000.
-fn filled() -> State {
+pub(crate) fn filled() -> State {
     let mut s = pages(&[]);
     s.new_routine("mia");
     draft(&mut s).set_start(Start::Page);
@@ -89,7 +89,7 @@ fn filled() -> State {
     s
 }
 
-fn found(prices: &[(i64, &str, Option<&str>)]) -> Value {
+pub(crate) fn found(prices: &[(i64, &str, Option<&str>)]) -> Value {
     let prices: Vec<Value> = prices
         .iter()
         .map(|(amount, shown, beside)| json!({"amount": amount, "currency": "IDR", "shown": shown, "beside": beside}))
@@ -97,10 +97,10 @@ fn found(prices: &[(i64, &str, Option<&str>)]) -> Value {
     json!({"changes": true, "preview": ["Jakarta to Bali"], "prices": prices})
 }
 
-const ONE: &[(i64, &str, Option<&str>)] = &[(1_150_000, "Rp 1.150.000", None)];
+pub(crate) const ONE: &[(i64, &str, Option<&str>)] = &[(1_150_000, "Rp 1.150.000", None)];
 
 /// The host's no, with the reason in its details as it sends it.
-fn refuse(s: &mut State, kind: &str, code: &str) {
+pub(crate) fn refuse(s: &mut State, kind: &str, code: &str) {
     let call = calls(s, kind).last().expect("a request on the wire").0;
     let details = json!({"issues": [{"code": code, "message": format!("{code}: words of the host")}]});
     let error = WsError {
@@ -111,31 +111,31 @@ fn refuse(s: &mut State, kind: &str, code: &str) {
     s.apply(Output::Reply { call, result: Err(error) });
 }
 
-fn looks(s: &State) -> usize {
+pub(crate) fn looks(s: &State) -> usize {
     calls(s, "crew_page_try").len()
 }
 
-fn saves(s: &State) -> usize {
+pub(crate) fn saves(s: &State) -> usize {
     calls(s, "crew_routine_save").len()
 }
 
-fn draw(rt: &mut Runtime<State>) {
+pub(crate) fn draw(rt: &mut Runtime<State>) {
     rt.settle_all();
     rt.frame(0.016);
     rt.frame(0.016);
 }
 
-fn words(rt: &Runtime<State>) -> Vec<String> {
+pub(crate) fn words(rt: &Runtime<State>) -> Vec<String> {
     let words = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text);
     // An amount does not break at the end of a line.
     words.map(|words| words.replace('\u{a0}', " ")).collect()
 }
 
-fn says(rt: &Runtime<State>, said: &str) -> bool {
+pub(crate) fn says(rt: &Runtime<State>, said: &str) -> bool {
     words(rt).iter().any(|words| words.contains(said))
 }
 
-fn toasted(s: &State) -> Option<String> {
+pub(crate) fn toasted(s: &State) -> Option<String> {
     s.toasts.visible().last().map(|toast| toast.title.clone())
 }
 
@@ -164,7 +164,7 @@ fn nothing_is_looked_at_before_a_press_and_the_form_stays_usable() {
     assert_eq!(looks(&rt.state), 0);
     tap(&mut rt, "crew-routine-look");
     assert_eq!(calls(&rt.state, "crew_page_try")[0].1, json!({"url": TICKET}));
-    assert!(says(&rt, "Looking at the page. This can take a minute"));
+    assert!(says(&rt, "This can take a minute. You can close this."));
     tap(&mut rt, "crew-routine-look");
     assert_eq!(looks(&rt.state), 1, "one look at a time");
     draft(&mut rt.state).message = TextEdit::new("Other words.");
@@ -198,6 +198,13 @@ fn a_try_goes_on_by_itself_once_the_page_was_seen() {
     s.submit_routine(Then::Try);
     answer(&mut s, "crew_page_try", Ok(found(ONE)));
     assert_eq!(calls(&s, "crew_routine_save")[0].1["enabled"], false);
+    let mut stored = watching(routine("a"));
+    (stored["enabled"], stored["armed"]) = (json!(false), json!(false));
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": stored })));
+    assert_eq!(calls(&s, "crew_routine_run_now").len(), 1);
+    let mut rt = runtime_with(s, DESKTOP);
+    draw(&mut rt);
+    assert!(says(&rt, "Now Rp 1.150.000"), "what is turned on next is still on screen");
 
     let mut s = filled();
     s.submit_routine(Then::Try);
@@ -393,7 +400,7 @@ fn a_price_that_moved_before_it_was_turned_on_is_asked_for_again() {
 }
 
 /// A routine that is on, whose page has a problem since the last look.
-fn stopped(problem: &str) -> Value {
+pub(crate) fn stopped(problem: &str) -> Value {
     let mut out = looked("a");
     out["failing"] = json!(true);
     out["page"]["problem"] = json!(problem);
@@ -438,7 +445,7 @@ fn a_price_that_went_from_its_place_is_picked_again() {
 }
 
 /// One whose price got a second amount beside it, both with the same words or each with its own.
-fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
+pub(crate) fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
     let mut out = stopped("page_price_unclear");
     out["page"]["prices"] = found(&[(1_150_000, "Rp 1.150.000", old), (850_000, "Rp 850.000", new)])["prices"].clone();
     out
@@ -446,11 +453,11 @@ fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
 
 #[test]
 fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
-    let named = "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch.";
+    let named = "There are two prices now. Pick the one to watch.";
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(pages(&[on_sale(Some("Before"), Some("Today only"))]), size);
         draw(&mut rt);
-        assert!(says(&rt, named), "{size:?}");
+        assert!(says(&rt, named) && says(&rt, "Rp 1.150.000 · Before") && says(&rt, "Rp 850.000 · Today only"), "{size:?}");
         tap_settled(&mut rt, "crew-routine-failing-a-fix");
         let both = &[(1_150_000, "Rp 1.150.000", Some("Before")), (850_000, "Rp 850.000", Some("Today only"))];
         answer(&mut rt.state, "crew_page_try", Ok(found(both)));
@@ -463,8 +470,8 @@ fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
     draw(&mut rt);
     let panel = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-routine-panel"));
     let panel: Vec<String> = panel.filter_map(|e| e.text).map(|words| words.replace('\u{a0}', " ")).collect();
-    assert!(panel.iter().any(|words| words == "Failed") && panel.iter().any(|words| words == named), "{panel:?}");
-    assert!(!panel.iter().any(|words| words.contains("not clear")), "the run does not say it again");
+    assert!(panel.iter().any(|words| words == "Done") && panel.iter().any(|words| words == named), "{panel:?}");
+    assert!(!panel.iter().any(|words| words.contains("Failed") || words.contains("not clear")), "{panel:?}");
 }
 
 #[test]

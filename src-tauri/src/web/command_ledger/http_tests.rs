@@ -237,6 +237,8 @@ fn repo(dir: &TempDir) -> PathBuf {
     git(&root, &["config", "user.email", "t@example.test"]);
     git(&root, &["config", "user.name", "Test"]);
     git(&root, &["config", "commit.gpgsign", "false"]);
+    // Git for Windows would check files out with CRLF.
+    git(&root, &["config", "core.autocrlf", "false"]);
     std::fs::write(root.join("a.txt"), "one\n").expect("seed");
     git(&root, &["add", "a.txt"]);
     git(&root, &["commit", "-q", "-m", "seed"]);

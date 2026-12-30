@@ -80,8 +80,51 @@ fn an_amount_is_read_as_people_type_it() {
         assert_eq!(typed_amount(typed).map(CrewAmount::hundredths), Some(1_250), "{typed}");
     }
     assert_eq!(typed_amount("1,200.50").map(CrewAmount::hundredths), Some(120_050));
-    for typed in ["", "0", "cheap", "1.50.000", "12.5000", "0.900", "9e5", "-", "1..5", "99999999999999999999"] {
+    for typed in ["", "0", "cheap", "1.50.000", "12.5000", "0.900", ".900", "9e5", "-", "1..5", "99999999999999999999"] {
         assert_eq!(typed_amount(typed), None, "{typed}");
+    }
+}
+
+#[test]
+fn a_short_word_behind_an_amount_counts_and_any_other_letters_are_refused() {
+    for typed in ["900rb", "900 rb", "900RB", "900 ribu", "900k", "900K", "Rp 900rb", "Rp. 900 rb,-", "900rb IDR", "0,9jt", "0.9 juta", "0.9m"] {
+        assert_eq!(typed_amount(typed), Some(amount(900_000)), "{typed}");
+    }
+    for typed in ["1,5jt", "1.5 jt", "1.5m", "1,50 juta", "1500rb", "1 500 rb"] {
+        assert_eq!(typed_amount(typed), Some(amount(1_500_000)), "{typed}");
+    }
+    assert_eq!(typed_amount("12,5k"), Some(amount(12_500)));
+    // "1,5 M" is 1.5 billion to one reader and 1.5 million to another, and so is "1.500rb".
+    let unclear = ["1,5M", "1.500rb", "1.250jt", "1,234k", "1.500.000rb"];
+    let unknown = ["900rbu", "900x", "900 or less", "about 900", "900kr", "900 ribuan", "900mil", "900jt more", "900 per kg", "-900"];
+    for typed in unclear.into_iter().chain(unknown) {
+        assert_eq!(typed_amount(typed), None, "{typed}");
+    }
+}
+
+#[test]
+fn an_amount_in_another_money_is_known_as_one() {
+    for (typed, currency) in [("900", "IDR"), ("Rp 900", "IDR"), ("idr 900", "IDR"), ("$50", "SGD"), ("S$50", "SGD"), ("50 EUR", "EUR"), ("SEK 50", "SEK")] {
+        assert!(!typed_in_another(typed, currency), "{typed} for {currency}");
+    }
+    for (typed, currency) in [("$50", "IDR"), ("Rp 900rb", "USD"), ("US$50", "SGD"), ("50 EUR", "IDR"), ("SEK 50", "USD")] {
+        assert!(typed_in_another(typed, currency), "{typed} for {currency}");
+    }
+}
+
+#[test]
+fn an_amount_is_written_out_where_it_was_typed_short() {
+    for (typed, currency, whole) in [
+        ("900rb", Some("IDR"), Some("Rp 900.000")),
+        ("1,5jt", None, Some("1.500.000")),
+        ("Rp 1,5jt", None, Some("Rp 1.500.000")),
+        ("900000", Some("IDR"), Some("Rp 900.000")),
+        ("1.5k", Some("USD"), Some("$1,500")),
+        ("900.000", Some("IDR"), None),
+        ("900", None, None),
+        ("900rbu", Some("IDR"), None),
+    ] {
+        assert_eq!(written_out(typed, currency).as_deref(), whole, "{typed}");
     }
 }
 
@@ -149,8 +192,25 @@ fn of_two_amounts_with_the_same_words_the_lower_one_is_the_choice() {
     assert_eq!(unclear_words(&[]), None);
     let apart = [sale[0].clone(), price("Rp 300.000", 300_000, "250 g")];
     assert_eq!(shown(&apart).len(), 2);
-    let words = "There are two prices now: Rp 1.150.000 and Rp 300.000. Pick the one to watch.";
-    assert_eq!(unclear_words(&apart), Some(on_one_line(words)));
+    assert_eq!(unclear_words(&apart).as_deref(), Some("There are two prices now. Pick the one to watch."));
+}
+
+#[test]
+fn a_question_has_the_words_of_the_page_beside_each_amount() {
+    let price = |shown: &str, whole: u64, beside: Option<&str>| CrewPagePrice {
+        amount: amount(whole),
+        currency: "IDR".to_owned(),
+        shown: shown.to_owned(),
+        read_as: None,
+        beside: beside.map(str::to_owned),
+    };
+    let both = [price("Rp 1.150.000", 1_150_000, Some("Kopi Gayo 1 kg")), price("Rp 850.000", 850_000, Some("Kopi Gayo (from)"))];
+    assert_eq!(unclear_lines(&both), ["Rp\u{a0}1.150.000 · Kopi Gayo 1 kg", "Rp\u{a0}850.000 · Kopi Gayo (from)"]);
+    assert_eq!(unclear_lines(&both[1..]), ["Beside it on the page: Kopi Gayo (from)"]);
+    let bare = [price("Rp 1.150.000", 1_150_000, None), price("Rp 850.000", 850_000, Some("Mulai dari"))];
+    assert_eq!(unclear_lines(&bare), ["Rp\u{a0}1.150.000", "Rp\u{a0}850.000 · Mulai dari"]);
+    let same = [both[0].clone(), price("Rp 850.000", 850_000, Some("Kopi Gayo 1 kg"))];
+    assert!(unclear_lines(&same).is_empty() && unclear_lines(&[]).is_empty());
 }
 
 #[test]

@@ -236,7 +236,9 @@ fn a_save_that_was_given_up_sends_nothing_when_the_app_answers() {
     let ways: [Leave; 3] = [
         routine_dialog::close,
         |s| draft(s).set_start(Start::Clock),
-        |s| s.crew_ui.routines.relink(),
+        |s| {
+            s.crew_ui.routines.relink();
+        },
     ];
     for leave in ways {
         let mut s = waiting();

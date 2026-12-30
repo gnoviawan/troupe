@@ -314,7 +314,7 @@ fn gaps(old: &[String], new: &[String]) -> Vec<Gap> {
     gaps
 }
 
-fn digest(text: &str) -> Digested {
+pub(super) fn digest(text: &str) -> Digested {
     let hash = Sha256::digest(text.as_bytes());
     hash.iter()
         .take(8)

@@ -315,9 +315,10 @@ impl State {
             }
             Act::Enable(id) => {
                 self.crew_ui.routines.switching.remove(&id);
-                let problem = result.as_ref().err().and_then(problem_of);
-                let opened = matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id)
-                    || problem.is_some_and(|problem| self.page_not_on(&id, problem));
+                if let Some(problem) = result.as_ref().err().and_then(problem_of) {
+                    return self.page_not_on(&id, problem);
+                }
+                let opened = matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id);
                 if !opened {
                     let conflict = matches!(&result, Err(e) if e.code == "REVISION_CONFLICT");
                     self.routine_settled("Could not change the routine", result);

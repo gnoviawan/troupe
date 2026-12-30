@@ -154,8 +154,9 @@ pub fn new_light_scene(s: &mut State) {
     s.dark = false;
 }
 
+/// A limit typed the short way, before Troupe knows the currency.
 pub fn looking_scene(s: &mut State) {
-    fill(s, TICKET, Some("900000"), TELL);
+    fill(s, TICKET, Some("900rb"), TELL);
     s.look_at_page(None);
 }
 
@@ -210,6 +211,22 @@ pub fn failed_scene(s: &mut State) {
 pub fn low_scene(s: &mut State) {
     fill(s, TICKET, Some("1.200.000"), TELL);
     looked(s, Ok(json!({"changes": true, "preview": [], "prices": [price(1_150_000, "Rp 1.150.000", None)]})));
+}
+
+/// A limit in dollars, and the page has only rupiah now.
+pub fn currency_scene(s: &mut State) {
+    tab(s);
+    let mut out = ticket(0, "");
+    out["when"]["under"] = json!(50);
+    out["when"]["currency"] = json!("USD");
+    out["failing"] = json!(true);
+    out["page"].as_object_mut().expect("a page").remove("price");
+    out["page"]["problem"] = json!("page_other_currency");
+    show(s, vec![out]);
+    s.look_from_form("ticket");
+    let Look::Asking(call) = dialog(s).page.look else { return };
+    let prices = [price(750_000, "Rp 750.000", None)];
+    s.page_tried(call, Ok(Some(json!({"changes": true, "preview": [], "prices": prices}))));
 }
 
 fn suggest(s: &mut State) {
@@ -272,6 +289,16 @@ pub fn panel_changes_scene(s: &mut State) {
     panel(s, busy, runs.collect());
 }
 
+/// After **Look now**, when the page didn't answer for the first time.
+pub fn panel_looked_scene(s: &mut State) {
+    let mut quiet = list();
+    quiet["page"]["lookedAt"] = json!(today(-6 * HOUR));
+    panel(s, quiet.clone(), vec![]);
+    s.look_at_routine("list");
+    let Some(call) = s.crew_ui.routines.looks.get("list").map(|look| look.call) else { return };
+    s.page_looked("list", call, Ok(Some(json!({ "routine": quiet }))));
+}
+
 pub fn panel_gone_scene(s: &mut State) {
     let (menu, stopped) = gone();
     panel(s, menu, vec![stopped]);
@@ -283,13 +310,12 @@ pub fn panel_unclear_scene(s: &mut State) {
     out["failing"] = json!(true);
     out["page"].as_object_mut().expect("a page").remove("price");
     out["page"]["problem"] = json!("page_price_unclear");
-    out["page"]["prices"] = json!([price(1_150_000, "Rp 1.150.000", Some("Before")), price(850_000, "Rp 850.000", Some("Today only"))]);
-    let mut stopped = run("ticket-failed", ("ticket", "Ticket to Bali"), "mia", "failed", today(MINUTE), Value::Null);
-    stopped["trigger"] = json!("event");
-    stopped["stopReason"] = json!("page_price_unclear");
-    stopped.as_object_mut().expect("a run").remove("chatId");
-    out["lastRun"] = json!({"runId": "ticket-failed", "status": "failed", "finishedAt": today(MINUTE)});
-    panel(s, out, vec![stopped]);
+    out["page"]["prices"] = json!([price(1_150_000, "Rp 1.150.000", Some("Economy, 1 seat with a bag of 20 kg")), price(850_000, "Rp 850.000", Some("Jakarta to Bali on 22 January, all flights of the day (from)"))]);
+    // Mia asked in the chat, so the run is done.
+    let mut asked = run("ticket-asked", ("ticket", "Ticket to Bali"), "mia", "succeeded", today(MINUTE), json!("The price may be Rp 850.000 now"));
+    asked["trigger"] = json!("event");
+    out["lastRun"] = json!({"runId": "ticket-asked", "status": "succeeded", "finishedAt": today(MINUTE)});
+    panel(s, out, vec![asked]);
 }
 
 /// The form after its **Pick again**: the same words stand beside both, so there is one to watch.

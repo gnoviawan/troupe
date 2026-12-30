@@ -1,27 +1,34 @@
 //! How a routine stands that watches a page: the words of its rows, its part of the panel, looking
 //! now and watching again. The host looks; nothing here does.
 
-use model::crew_routine_page::{Tell, Watch, stopped_words, unclear_words};
-use model::crew_routines::CrewRoutine;
+use model::crew_routine_event::active_hours;
+use model::crew_routine_page::{Tell, Watch, stopped_words, unclear_lines, unclear_words};
+use model::crew_routines::{CrewRoutine, RunStatus};
 use rune::{El, Tx, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::{CrewPageOver, CrewPageProblem, WsError};
+use ui::overlay::ToastKind;
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
 use crate::State;
-use crate::crew::form_rows::small_button;
+use crate::crew::form_rows::{note, small_button};
 use crate::crew::local_time;
 use crate::crew::members::Call;
 use crate::crew::routine_commands::{reply_routine, words};
-use crate::crew::routines::Act;
+use crate::crew::routine_parts::device_zone;
+use crate::crew::routines::whose;
+use crate::crew::routines::{Act, OnePageLook, RunsOf};
 use crate::crew::rule_sheet::part;
 use crate::ids::now_ms;
 use crate::sync::Pending;
 
 const COULD_NOT_LOOK: &str = "Couldn't look at the page";
+/// While a look is on its way, here and on the form.
+pub(in crate::crew) const LOOKING: &str = "This can take a minute. You can close this.";
+const LOOKED_JUST_NOW_MS: i64 = 60_000;
 
 /// "yesterday", "on 3 January".
 fn on_day(at: i64, now: i64) -> String {
@@ -91,6 +98,12 @@ pub(super) fn reason(routine: &CrewRoutine) -> String {
     }
 }
 
+/// Under [`reason`], what the page says beside each price it asks about.
+pub(super) fn reason_lines(routine: &CrewRoutine) -> Vec<String> {
+    let asks = routine.is_failing() && routine.page_problem() == Some(CrewPageProblem::PriceUnclear);
+    routine.page.as_ref().filter(|_| asks).map_or_else(Vec::new, |page| unclear_lines(&page.prices))
+}
+
 /// The same in a few words, where a row has no room for more.
 pub(in crate::crew) fn cannot(routine: &CrewRoutine) -> &'static str {
     match routine.page_problem() {
@@ -101,12 +114,62 @@ pub(in crate::crew) fn cannot(routine: &CrewRoutine) -> &'static str {
     }
 }
 
+/// When it looks from, while `at` is outside the hours in which it does. Only for hours of this device's
+/// zone, and not before the first look, which waits for no hour.
+fn waits_until(routine: &CrewRoutine, at: i64) -> Option<String> {
+    routine.page.as_ref()?.looked_at?;
+    let hours = active_hours(&routine.when).filter(|hours| hours.timezone == device_zone())?;
+    let at = local_time::clock(at);
+    let inside = if hours.from <= hours.to { hours.from <= at && at < hours.to } else { hours.from <= at || at < hours.to };
+    (!inside).then_some(hours.from)
+}
+
+/// "Looks again at 14:05.", or from the hour in which it begins again. None while nothing is looked at:
+/// the panel says who is paused.
+fn next_words(s: &State, routine: &CrewRoutine, now: i64) -> Option<String> {
+    let at = ms(routine.page.as_ref()?.next_look_at).filter(|at| routine.enabled && *at > now)?;
+    if whose::held(s, routine, at) {
+        return None;
+    }
+    Some(match waits_until(routine, at) {
+        Some(from) => format!("Looks again from {from}."),
+        None => format!("Looks again {}.", local_time::soon(at, now)),
+    })
+}
+
+/// What came of **Look now**, in a sentence. The host answers with the routine as it stands, so a look it
+/// left out, and one that read nothing, show only in the time of the last one, `before` the press.
+fn look_words(s: &State, routine: &CrewRoutine, before: Option<u64>) -> String {
+    let now = now_ms() as i64;
+    let looked_at = routine.page.as_ref().and_then(|page| page.looked_at);
+    if let Some(at) = ms(looked_at).filter(|_| looked_at != before) {
+        return format!("Troupe looked at {}.", local_time::clock(at));
+    }
+    if let Some(still) = whose::still(s, routine, now) {
+        return format!("Troupe didn't look, because {}.", still.words());
+    }
+    if let Some(from) = waits_until(routine, now) {
+        return format!("Troupe didn't look, because it only does from {from}.");
+    }
+    let runs = s.crew_ui.routines.runs(&RunsOf::Routine(routine.id.clone()));
+    if runs.is_some_and(|runs| runs.rows.iter().any(|run| run.status == RunStatus::Running)) {
+        return "Troupe didn't look, because this routine is running now.".to_owned();
+    }
+    if ms(looked_at).is_some_and(|at| (now - at).abs() < LOOKED_JUST_NOW_MS) {
+        return "Troupe looked a moment ago.".to_owned();
+    }
+    match routine.page_problem() {
+        Some(problem) => format!("{}.", stopped_words(problem)),
+        None => format!("Troupe couldn't read the page at {}. It tries again.", local_time::clock(now)),
+    }
+}
+
 /// **Watch again**: one press, and Troupe looks first.
 pub(in crate::crew) fn again_button(s: &State, t: &'static Tokens, routine: &CrewRoutine, key: &str, phone: bool) -> El {
     let busy = s.crew_ui.routines.switching(&routine.id);
-    let off = busy || s.routines_locked();
+    let off = s.routines_locked();
     let label = if busy { "Looking…" } else { "Watch again" };
-    let out = small_button(t, Button::new(label).variant(ButtonVariant::Secondary).disabled(off), phone);
+    let out = small_button(t, Button::new(label).variant(ButtonVariant::Secondary).disabled(off).settling(busy), phone);
     let out = out.key(format!("{key}-again")).label(format!("{label}: {}", routine.name)).shrink_by(0.0);
     let id = routine.id.clone();
     if off { out } else { out.on_press(move |s: &mut State| s.set_routine_enabled(&id, true)) }
@@ -129,7 +192,7 @@ pub(in crate::crew) fn panel(s: &State, t: &'static Tokens, routine: &CrewRoutin
     let stood = stood(routine).filter(|_| !routine.is_over()).map(|words| format!("{words}."));
     let stands: Vec<String> = looked.into_iter().chain(stood).collect();
     let stands = if stands.is_empty() { "Troupe didn't look yet.".to_owned() } else { stands.join(" ") };
-    let next = ms(page.next_look_at).filter(|at| routine.enabled && *at > now).map(|at| format!("Looks again {}.", local_time::soon(at, now)));
+    let next = next_words(s, routine, now);
     let left = match page.leaves_out {
         0 => None,
         1 => Some("Leaves out 1 line that changes all the time.".to_owned()),
@@ -138,6 +201,16 @@ pub(in crate::crew) fn panel(s: &State, t: &'static Tokens, routine: &CrewRoutin
     let waits = page.waits.then(|| "Something changed again. That is told later, because it was told often enough today.".to_owned());
     let there = page.found_at.as_deref().filter(|there| *there != url).unwrap_or(url).to_owned();
     let look = look_button(s, t, routine, touch);
+    let ui = &s.crew_ui.routines;
+    // From the press on, so what is under it stays where it is when the answer comes.
+    let said = if ui.looks.contains_key(&routine.id) {
+        Some(LOOKING)
+    } else {
+        ui.look_said.as_ref().filter(|(id, _)| *id == routine.id).map(|(_, words)| words.as_str())
+    };
+    let said = said.map(|words| {
+        note(t, words, touch).key("crew-routine-page-look-said").role("status").min_h(if touch { 40.0 } else { 16.0 })
+    });
     // Alone it is the button of this part, and starts where the words do.
     let variant = if look.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Secondary };
     let open = small_button(t, Button::new("Open the page").variant(variant), touch).key("crew-routine-page-open").on_press(
@@ -161,7 +234,8 @@ pub(in crate::crew) fn panel(s: &State, t: &'static Tokens, routine: &CrewRoutin
                 .children(next.map(|words| quiet("next", words)))
                 .children(left.map(|words| quiet("left-out", words))),
         )
-        .child(row().w_full().gap(8.0).children(look).child(open)),
+        .child(row().w_full().gap(8.0).children(look).child(open))
+        .children(said),
     )
 }
 
@@ -171,8 +245,8 @@ fn look_button(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool
         return None;
     }
     let busy = s.crew_ui.routines.looks.contains_key(&routine.id);
-    let off = busy || s.routines_locked();
-    let button = Button::new(if busy { "Looking…" } else { "Look now" }).variant(ButtonVariant::Secondary).disabled(off);
+    let off = s.routines_locked();
+    let button = Button::new(if busy { "Looking…" } else { "Look now" }).variant(ButtonVariant::Secondary).disabled(off).settling(busy);
     let out = small_button(t, button, touch).key("crew-routine-panel-look");
     let id = routine.id.clone();
     Some(if off { out } else { out.on_press(move |s: &mut State| s.look_at_routine(&id)) })
@@ -198,27 +272,42 @@ impl State {
         log::info!("[crew.routines] looking at the page of a routine");
         let of = id.to_owned();
         let call = self.raw_call_with("crew_page_look", json!({"routineId": id}), |call| Pending::Crew(Call::Routine(Act::PageLook(of), call)));
-        self.crew_ui.routines.looks.insert(id.to_owned(), call);
+        let ui = &mut self.crew_ui.routines;
+        let before = ui.list.get(id).and_then(|routine| routine.page.as_ref()?.looked_at);
+        ui.looks.insert(id.to_owned(), OnePageLook { call, before });
     }
 
     pub(in crate::crew) fn page_looked(&mut self, id: &str, call: u64, result: Result<Option<Value>, WsError>) {
         let ui = &mut self.crew_ui.routines;
         // An answer over a link that was replaced is nobody's any more.
-        if ui.looks.get(id) != Some(&call) {
+        if ui.looks.get(id).is_none_or(|look| look.call != call) {
             return;
         }
-        ui.looks.remove(id);
-        match result {
+        let before = ui.looks.remove(id).and_then(|look| look.before);
+        let (said, looked) = match result {
             Ok(value) => {
                 if let Some(routine) = reply_routine(value) {
                     ui.list.upsert(routine);
                     ui.follow_dialog();
                 }
+                let Some(routine) = self.crew_ui.routines.list.get(id) else { return };
+                let looked = routine.page.as_ref().is_some_and(|page| page.looked_at != before);
+                (look_words(self, routine, before), looked)
             }
             Err(e) => {
                 log::warn!("[crew.routines] a look was refused: {}", e.code);
-                self.toast_error(COULD_NOT_LOOK, &words(&e));
+                (words(&e), false)
             }
+        };
+        if self.crew_ui.routines.panel.as_deref() == Some(id) {
+            self.crew_ui.routines.look_said = Some((id.to_owned(), said));
+        } else if !looked {
+            let name = self.crew_ui.routines.list.get(id).map_or_else(|| COULD_NOT_LOOK.to_owned(), |routine| routine.name.clone());
+            self.toasts.push(self.now, ToastKind::Info, name, Some(said.as_str()));
         }
     }
 }
+
+#[cfg(test)]
+#[path = "routine_watch_tests.rs"]
+mod tests;

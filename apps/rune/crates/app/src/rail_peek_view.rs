@@ -44,7 +44,7 @@ fn square(t: &'static Tokens) -> El {
 /// then "···" when some do not fit. Resting on the list opens the chat peek.
 pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Project, chats: &[&Chat], still: bool) -> El {
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
+    let open = s.rail_open_chat();
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.chats_shown_all(&project.id);
     let hidden = hidden_count(chats.len(), pinned);
@@ -79,7 +79,7 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
 /// the list's Show more key, which the expanded list shares. No peek opens from it.
 pub(crate) fn collapsed_quick_chats(ix: &RailIndex, t: &'static Tokens, key: &'static str, chats: &[&Chat], still: bool) -> El {
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
+    let open = s.rail_open_chat();
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(key);
     let hidden = hidden_count(chats.len(), pinned);
