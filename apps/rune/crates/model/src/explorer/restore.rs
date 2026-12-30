@@ -52,5 +52,5 @@ pub fn in_spelling_of(root: &str, dir: &str, fold: bool) -> Option<String> {
         return Some(root.to_owned());
     }
     let separator = if root.contains('\\') && !root.contains('/') { "\\" } else { "/" };
-    Some(format!("{}{separator}{}", root.trim_end_matches(['/', '\\']), rest.join(separator)))
+    Some(format!("{}{separator}{}", root.trim_end_matches(|c| c == '/' || (c == '\\' && !posix)), rest.join(separator)))
 }

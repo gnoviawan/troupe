@@ -36,6 +36,8 @@ pub struct FolderMemory {
     writing: Option<String>,
     /// When a write that failed goes again.
     retry_at: f64,
+    /// The folder on show wasn't stored when its project was left: the store holds an older one.
+    unstored: bool,
     /// Folders of other projects that weren't stored before the user went on.
     left: BTreeMap<String, String>,
 }
@@ -55,12 +57,13 @@ impl State {
         if self.phone.folder.project != project {
             let before = std::mem::take(&mut self.phone.folder);
             let mut left = before.left;
-            let moved = self.session.explorer.phone_dir.take().filter(|dir| before.read && before.saved.as_ref() != Some(dir));
+            let moved = self.session.explorer.phone_dir.take().filter(|dir| before.unstored || (before.read && before.saved.as_ref() != Some(dir)));
             if let Some(dir) = moved {
                 left.insert(before.project, dir);
             }
             self.session.explorer.phone_dir = left.remove(&project);
-            self.phone.folder = FolderMemory { project: project.clone(), left, ..FolderMemory::default() };
+            let unstored = self.session.explorer.phone_dir.is_some();
+            self.phone.folder = FolderMemory { project: project.clone(), unstored, left, ..FolderMemory::default() };
         }
         if self.phone.folder.asked || self.phone.folder.read {
             return;
@@ -82,12 +85,13 @@ impl State {
             Err(e) => return log::warn!("[files] the last folder could not be read: {}", e.code),
         };
         self.phone.folder.read = true;
+        let unstored = std::mem::take(&mut self.phone.folder.unstored);
         let (Some(stored), Some(root)) = (stored, self.project_by_id(project).and_then(|p| p.path.clone())) else { return };
         let Some(folder) = in_spelling_of(&root, &stored, self.server_folds_case(Some(&root))) else {
             return log::warn!("[files] the last folder is outside the project; showing the project's");
         };
         self.phone.folder.saved = Some(folder.clone());
-        if self.session.explorer.phone_dir.as_ref().is_some_and(|dir| *dir != root) {
+        if unstored || self.session.explorer.phone_dir.as_ref().is_some_and(|dir| *dir != root) {
             return;
         }
         if self.overlays.is_open(FILES) {
