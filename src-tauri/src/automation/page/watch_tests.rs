@@ -322,6 +322,47 @@ async fn a_site_can_move_the_next_look_later_and_never_earlier() {
 }
 
 #[tokio::test]
+async fn a_page_is_looked_at_where_it_was_found() {
+    let host = host().await;
+    let short = json!({ "kind": "page", "url": "https://kampus.example/j", "tell": "changes" });
+    host.site.has(
+        "kampus.example/j",
+        Reply::to("https://www.kampus.example/jadwal"),
+    );
+    host.site.has("www.kampus.example/jadwal", exam("201"));
+    let routine = host.turn_on(&short).await;
+    let found = Some("https://www.kampus.example/jadwal");
+    let found_at = |host: &Host| host.view(&routine).page.unwrap().found_at;
+    assert_eq!(found_at(&host).as_deref(), found);
+    // The short link leads somewhere else now, and nobody chose that.
+    host.site
+        .has("kampus.example/j", Reply::to("https://iklan.example/"));
+    host.next_look(&routine).await;
+    host.next_look(&routine).await;
+    assert_eq!(
+        host.site.pages_asked()[1..],
+        [
+            "www.kampus.example/jadwal",
+            "www.kampus.example/jadwal",
+            "www.kampus.example/jadwal"
+        ]
+    );
+    assert_eq!(found_at(&host).as_deref(), found);
+
+    // The page itself goes to another site.
+    host.site.has(
+        "www.kampus.example/jadwal",
+        Reply::to("https://iklan.example/"),
+    );
+    host.next_look(&routine).await;
+    host.next_look(&routine).await;
+    let runs = host.runs(&routine);
+    assert_eq!(runs[0].stop_reason.as_deref(), Some("page_moved"));
+    let asked = host.site.asked();
+    assert!(asked.iter().all(|it| !it.address.starts_with("iklan")));
+}
+
+#[tokio::test]
 async fn nothing_is_fetched_before_a_person_turns_it_on() {
     let host = host().await;
     host.site.has(TIMETABLE, exam("201"));

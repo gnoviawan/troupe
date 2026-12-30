@@ -5,10 +5,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::automation::page::test_site::{Reply, TestSite};
+use crate::automation::routines::RoutineDraft;
+use crate::automation::scope::Missed;
 use crate::automation::store::AutomationStore;
 use crate::automation::test_support::{
     no_history, test_engine_with_pages, test_install, FakeChats,
 };
+use crate::crew::MemberId;
 use crate::web::capabilities::{ws_requirement, Requirement};
 use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound, test_policy};
@@ -163,6 +166,47 @@ async fn a_page_that_cannot_be_watched_is_not_turned_on_and_one_that_is_off_is_n
     let listed = ok(&host.env, "crew_routines", json!({ "memberId": "pg-off" })).await;
     assert_eq!(listed["routines"].as_array().unwrap().len(), 1);
     assert_eq!(listed["routines"][0]["enabled"], false);
+}
+
+/// A short link: the person turns on the page that they saw, and no other.
+#[tokio::test]
+async fn an_address_that_leads_to_another_site_is_shown_before_it_is_turned_on() {
+    let host = host("pg-short").await;
+    let short = "https://pendek.example/k7";
+    host.site.has("pendek.example/k7", Reply::to(KOPI));
+    let mut link = under("pg-short", 900_000);
+    link["when"]["url"] = json!(short);
+    let refused = send(&host.env, "crew_routine_save", link.clone()).await;
+    assert_eq!(issue(&refused), "page_moved");
+
+    // A teammate suggested it.
+    let draft = RoutineDraft {
+        name: "Kopi".into(),
+        message: "Is it a good price?".into(),
+        when: serde_json::from_value(link["when"].clone()).unwrap(),
+        missed: Missed::RunOnce,
+        answers: None,
+    };
+    let member = MemberId::parse("pg-short").unwrap();
+    let service = crate::automation::service::installed().unwrap();
+    let suggested = service.create_routine(&member, draft).unwrap();
+    let approve = json!({
+        "routineId": suggested.id, "revision": suggested.revision, "enabled": true
+    });
+    let refused = send(&host.env, "crew_routine_approve", approve).await;
+    assert_eq!(issue(&refused), "page_moved");
+    assert!(!service.routine(&suggested.id).unwrap().armed());
+    assert_eq!(host.site.pages_asked(), ["pendek.example/k7"; 2]);
+
+    let tried = ok(&host.env, "crew_page_try", json!({ "url": short })).await;
+    assert_eq!(tried["foundAt"], KOPI);
+    link["routineId"] = json!(suggested.id);
+    link["baseRevision"] = json!(suggested.revision);
+    link["when"]["url"] = tried["foundAt"].clone();
+    link["enabled"] = json!(true);
+    let saved = ok(&host.env, "crew_routine_save", link).await;
+    assert_eq!(saved["routine"]["armed"], true);
+    assert_eq!(saved["routine"]["page"]["price"]["amount"], 1_150_000);
 }
 
 #[tokio::test]

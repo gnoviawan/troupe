@@ -38,10 +38,9 @@ const SILENT_FAILURES: u32 = 3;
 pub(in crate::automation) struct PageState {
     /// Raised by each write, so that of two looks at once only one counts.
     pub(in crate::automation) serial: u64,
-    /// Where the page was found at the first look.
+    /// Where the page was found at the first look. Every later one begins there
+    /// and stays on its site.
     found_at: Option<String>,
-    /// The site that is on, and where it has to stay.
-    site: Option<String>,
     /// The last look, whatever came of it.
     pub(in crate::automation) tried_at: Option<i64>,
     looked_at: Option<i64>,
@@ -188,8 +187,8 @@ impl PageState {
         self.problem.is_some()
     }
 
-    pub(super) fn site(&self) -> Option<&str> {
-        self.site.as_deref()
+    pub(super) fn found_at(&self) -> Option<&str> {
+        self.found_at.as_deref()
     }
 
     pub(super) fn mark(&self) -> Option<&Mark> {
@@ -199,7 +198,6 @@ impl PageState {
     fn found(&mut self, reading: &Reading) {
         if self.found_at.is_none() {
             self.found_at = Some(reading.url.to_string());
-            self.site = Some(address::site_of(&reading.url));
         }
     }
 

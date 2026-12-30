@@ -122,7 +122,7 @@ pub(in crate::automation) fn reason(problem: CrewPageProblem) -> &'static str {
         CrewPageProblem::SignInNeeded => "you have to sign in for this page",
         CrewPageProblem::NeedsBrowser => "this page only builds itself in a browser",
         CrewPageProblem::Unreadable => "this is too large, or not a page",
-        CrewPageProblem::Moved => "the page moved to another site",
+        CrewPageProblem::Moved => "this address leads to another site; watch the page there",
         CrewPageProblem::NoPrice => "there is no price on the page",
         CrewPageProblem::PriceUnclear => "there are several prices on the page; pick one",
         CrewPageProblem::OtherCurrency => "the price is in another currency",

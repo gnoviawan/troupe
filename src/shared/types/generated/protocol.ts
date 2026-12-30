@@ -745,7 +745,7 @@ export type CrewPagePrice = {
  * (the site does not want programs to look at it), `page_sign_in_needed`,
  * `page_needs_browser` (it has almost no text until its own programs run),
  * `page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it
- * leads to another site than when it was turned on), `page_no_price`,
+ * leads to another site; watch the page there), `page_no_price`,
  * `page_price_unclear` (it has several prices and none was picked),
  * `page_other_currency`, `page_already_under` (only when turning it on: the price
  * is under the limit now) and `page_no_answer`.

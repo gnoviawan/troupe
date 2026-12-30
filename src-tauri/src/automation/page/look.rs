@@ -29,17 +29,20 @@ pub(in crate::automation) struct Reading {
 }
 
 impl Fetcher {
-    /// Looks at the page of `watch`, of which `state` is known.
+    /// Looks at the page of `watch`, of which `state` is known. An address that
+    /// leads to another site is refused, also at the first look: whoever turns
+    /// it on has not seen that one.
     pub(in crate::automation) async fn look(
         &self,
         watch: &PageWatch,
         state: &PageState,
         now_ms: i64,
     ) -> Result<Looked, Refusal> {
-        let url = address::read(&watch.url)?;
+        let url = address::read(state.found_at().unwrap_or(&watch.url))?;
+        let site = address::site_of(&url);
         let ask = Ask {
             url: &url,
-            within: state.site(),
+            within: Some(&site),
             mark: state.mark(),
         };
         match self.fetch(&ask, now_ms).await? {

@@ -1868,7 +1868,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 | `page_sign_in_needed` | the page is behind a sign-in |
 | `page_needs_browser` | it has almost no text until its own programs run |
 | `page_unreadable` | over 2 MB, or a picture or a PDF file and not a page |
-| `page_moved` | it leads to another site than when it was turned on |
+| `page_moved` | the address leads to another site |
 | `page_no_price` | there is no price Troupe can read |
 | `page_price_unclear` | there are several, and `beside` does not pick one |
 | `page_other_currency` | the price is in another currency than `currency` |
@@ -1878,6 +1878,12 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 - **Turning on** (save, approve or set enabled) looks at the page first and is
   refused when it cannot be watched. `enabled: false` and a member's proposal look
   at nothing: the address alone is checked.
+- **An address that leads elsewhere:** nobody turns on a page they have not seen. An
+  address that leads to another site, such as a short link in a member's proposal, is
+  refused with `page_moved`. Show `foundAt` of `crew_page_try`, and save that as
+  `url`. Within its site the first look may lead on, and `page.foundAt` says where.
+  Every later look begins at the address that was found. If that leads to another
+  site one day, it is `page_moved` again.
 - **First looks:** two looks about a minute apart. What differs between them changes
   all the time and is left out. No run.
 - **A change** is looked at again after a minute, and only what stayed starts a run.

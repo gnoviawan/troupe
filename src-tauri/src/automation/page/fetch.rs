@@ -115,8 +115,8 @@ pub struct Mark {
 
 pub(super) struct Ask<'a> {
     pub url: &'a Url,
-    /// The site it has to stay on. `None` when it is turned on: the person
-    /// then sees where it ended.
+    /// The site it has to stay on. `None` when a person only tries an address:
+    /// they then see where it ended.
     pub within: Option<&'a str>,
     pub mark: Option<&'a Mark>,
 }
