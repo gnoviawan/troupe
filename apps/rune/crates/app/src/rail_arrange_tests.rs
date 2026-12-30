@@ -584,3 +584,25 @@ fn a_peek_rows_own_buttons_open_the_menu_without_pin_and_move() {
         assert!(!menu_has(&rt, "Pin") && !menu_has(&rt, "Move up"), "by button: {by_button}");
     }
 }
+
+/// A launch that failed has a row, but the shared layout must not name it: no other client
+/// knows the chat.
+#[test]
+fn a_failed_launch_cannot_be_arranged_and_stays_out_of_the_layout() {
+    let mut rt = with_shared_layout(3);
+    let mut failed = rt.state.session.chats.get("chat-0").expect("a chat").clone();
+    failed.session_id = "launch-1".into();
+    rt.update_if(|s, _| {
+        s.session.chats.set_local(vec![failed.clone()]);
+        true
+    });
+    assert!(order(&rt).contains(&"launch-1".to_owned()), "it is listed");
+    assert!(rt.state.chat_arrange("p-a", "launch-1").is_none());
+    assert!(rt.state.chat_arrange("p-a", "chat-1").is_some());
+    let before = rt.state.session.sync.sent.len();
+    rt.state.move_chat("p-a", "chat-1", -1);
+    let written = format!("{:?}", &rt.state.session.sync.sent[before..]);
+    assert!(written.contains("chat-1") && !written.contains("launch-1"), "{written}");
+    let at = |id: &str| order(&rt).iter().position(|c| c == id);
+    assert!(at("chat-1") < at("chat-0"), "one step up passes the chat above, not the failed launch: {:?}", order(&rt));
+}

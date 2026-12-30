@@ -179,3 +179,21 @@ fn the_other_copy_and_paste_keys_never_reach_the_program() {
     press(&mut rt, Key::Command('c'), ctrl);
     assert_eq!(writes(&rt).last().map(String::as_str), Some("\u{3}"));
 }
+
+/// `--mobile-dock-height`: the stack stands above whatever is docked at the bottom.
+#[test]
+fn a_toast_on_the_phone_leaves_the_key_bar_free() {
+    let mut rt = phone();
+    let bar = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(super::BAR)).expect("the key bar").rect;
+    rt.update_if(|s, _| {
+        s.toasts.push(s.now, ui::overlay::ToastKind::Error, "Could not save", None);
+        true
+    });
+    for n in 0..20 {
+        rt.frame(0.1 + f64::from(n) * 0.05);
+    }
+    let card = format!("toast{}", rt.state.toasts.visible()[0].id);
+    let toast = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(&card)).expect("the toast's card").rect;
+    assert!(toast[1] + toast[3] <= bar[1], "{toast:?} over {bar:?}");
+    assert!(toast[1] > 400.0, "and not far above it: {toast:?}");
+}

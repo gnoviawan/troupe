@@ -467,7 +467,7 @@ impl State {
                         let now = crate::ids::now_ms().max(0.0) as u64;
                         self.fold_switched(self.session.chats.of_project(&p).collect())
                             .iter()
-                            .filter(|c| !c.shows(skip))
+                            .filter(|c| !c.shows(skip) && !model::acp::launch_failed::is_launch_placeholder(&c.session_id))
                             .map(|c| ChatRef {
                                 title: c.label().to_owned(),
                                 session_id: c.session_id.clone(),
@@ -1079,6 +1079,10 @@ impl State {
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
             self.wrote_in_chat(session);
+            // Sent again, so nothing that came back is left to keep.
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(host) {
+                saved.returned = false;
+            }
             if self.session.chat.acp.switch_in_flight(session) {
                 self.session.composer.switch_sends.insert(session.clone(), (kept.0.text.clone(), kept.1.clone()));
                 let draft = self.draft_mut(host);

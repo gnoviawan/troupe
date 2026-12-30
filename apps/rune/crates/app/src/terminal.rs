@@ -29,6 +29,8 @@ pub struct TermView {
     pub cache: RefCell<RowCache>,
     /// Lines scrolled up into the scrollback.
     pub scrolled: usize,
+    /// Where the buffer ended when `scrolled` was last right ([`TermView::hold_lines`]).
+    end: (bool, usize, usize),
     /// The part of a line the wheel moved that has not scrolled a whole line yet.
     pub wheel: f32,
     pub selection: Option<crate::term_select::Held>,
@@ -43,7 +45,21 @@ pub struct TermView {
 
 impl TermView {
     pub(crate) fn new(cells: Cells) -> TermView {
-        TermView { cells, cache: RefCell::default(), scrolled: 0, wheel: 0.0, selection: None, find: None, hover: None, content: None, screen_reader: false }
+        TermView { cells, cache: RefCell::default(), scrolled: 0, end: (false, 0, 0), wheel: 0.0, selection: None, find: None, hover: None, content: None, screen_reader: false }
+    }
+
+    /// Keeps the lines being read in place while output comes in below them: `scrolled` counts
+    /// from the bottom, which moved (xterm.js holds its viewport the same way).
+    pub(crate) fn hold_lines(&mut self) {
+        let Ok(term) = self.cells.lock() else { return };
+        let start = term.screen_start();
+        let end = (term.alt_screen(), term.cols(), term.dropped() + start);
+        let same = (end.0, end.1) == (self.end.0, self.end.1);
+        if self.scrolled > 0 && same {
+            self.scrolled += end.2.saturating_sub(self.end.2);
+        }
+        self.scrolled = self.scrolled.min(start);
+        self.end = end;
     }
 }
 
@@ -271,6 +287,9 @@ impl State {
                 TermEvent::Changed(id) => {
                     if self.session.terms.focused.as_ref() == Some(&id) {
                         self.session.terms.blink_from = now;
+                    }
+                    if let Some(view) = self.session.terms.views.get_mut(&id) {
+                        view.hold_lines();
                     }
                     self.command_editor_screen(&id);
                     self.notify_terminal_output(&id, now);
@@ -618,6 +637,7 @@ impl State {
         let Some(view) = self.session.terms.views.get_mut(id) else { return false };
         let app_cursor = view.cells.lock().map(|t| t.modes().application_cursor_keys).unwrap_or(false);
         if key.mods.shift && matches!(key.key, rune::Key::PageUp | rune::Key::PageDown) {
+            view.hold_lines();
             let (rows, history) = view.cells.lock().map(|t| (t.rows(), t.screen_start())).unwrap_or((0, 0));
             let page = rows.saturating_sub(1).max(1);
             view.scrolled = if matches!(key.key, rune::Key::PageUp) {
@@ -646,6 +666,7 @@ impl State {
             return true;
         }
         let Some(view) = self.session.terms.views.get_mut(id) else { return false };
+        view.hold_lines();
         let history = view.cells.lock().map(|t| t.screen_start()).unwrap_or(0);
         view.scrolled = (view.scrolled as f32 + lines).clamp(0.0, history as f32) as usize;
         true

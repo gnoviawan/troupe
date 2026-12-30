@@ -28,6 +28,9 @@ pub enum Then {
     Crashed { mount_seq: u64 },
 }
 
+/// What the canvas tab says for [`Canvases::editor_unreachable`].
+pub const EDITOR_UNREACHABLE: &str = "Canvas can't open in this browser, because it reaches the computer through Troupe Connect. Open the project in the Troupe desktop app, or in a browser at the computer's own web address.";
+
 /// A host failure: its code (`NETWORK_ERROR` when nothing answered) and message.
 pub type Failure = (String, String);
 
@@ -656,6 +659,12 @@ impl Canvases {
 
     pub(super) fn fail(&mut self, project_id: &str, mount_seq: u64, code: &str, message: &str) {
         self.release(project_id, Phase::Failed { code: code.into(), message: message.into(), mount_seq: Some(mount_seq) });
+    }
+
+    /// The browser cannot load the editor's page over this window's connection to the host.
+    pub fn editor_unreachable(&mut self, project_id: &str, mount_seq: u64) {
+        log::warn!("[canvas] the editor of project {project_id} mountSeq={mount_seq} cannot load over this connection");
+        self.fail(project_id, mount_seq, "EDITOR_UNREACHABLE", EDITOR_UNREACHABLE);
     }
 
     /// The host answered `CANVAS_CLOSED` for a mount this window still showed.

@@ -592,6 +592,8 @@ fn a_closed_chat_that_cannot_resume_needs_you_on_its_tab_and_in_the_rail_alike()
     session.last_error = Some(Some(model::chat_activity::CODEX_SIGNED_OUT.into()));
     assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou, "Codex signed out cannot resume by itself");
     assert!(s.chat_needs_you("chat-1", true), "the tab reads the shared chatNeedsYou");
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "unread": true })).unwrap();
+    assert_eq!(s.chat_live_state("chat-1"), model::chat_activity::LiveState::NeedsYou, "and so do its rows, over an unread turn");
     assert_eq!(
         s.needs_you_chats().get("chat-1").map(String::as_str),
         Some("p-a"),

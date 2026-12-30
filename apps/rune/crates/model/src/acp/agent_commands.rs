@@ -254,7 +254,7 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         match command {
-            Effect::ListHostAgents { open } => self.on_history_owners(open, Ok(reply), fx),
+            Effect::ListHostAgents { open } => self.on_host_agents(open, Ok(reply), fx),
             Effect::ListSessions { ref list, .. } => {
                 super::auth_retry::note_retry_succeeded(&command, fx);
                 match list {
@@ -345,9 +345,7 @@ impl State {
         let mut waiters = 0;
         let mut message = message;
         match command {
-            Effect::ListHostAgents { open } => {
-                return self.on_history_owners(open, Err(message), fx);
-            }
+            Effect::ListHostAgents { open } => return self.on_host_agents(open, Err(message), fx),
             Effect::AnswerBrowserConsent { .. } => {
                 return self.on_browser_consent_answered(command, None, fx);
             }

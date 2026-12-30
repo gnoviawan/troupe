@@ -383,3 +383,22 @@ fn the_breadcrumb_is_whole_while_there_is_room() {
     assert_eq!(from.text.as_deref(), Some(parent));
     assert!(!chat.text_cut && !from.text_cut, "{:?} {:?}", chat.rect, from.rect);
 }
+
+/// The phone's sheet.
+#[test]
+fn stop_and_back_to_chat_are_large_enough_for_a_finger() {
+    for touch in [false, true] {
+        let mut rt = crate::subagent_panel_tests::working_first_at((390.0, 844.0));
+        rt.update_if(|s, _| {
+            s.session.chat.reader.open_subagent("chat-1", FIRST, &[FIRST.to_owned()]);
+            true
+        });
+        // Last, because a press of the test's mouse ends touch mode.
+        rt.set_touch_controls(touch);
+        settle(&mut rt);
+        for key in ["subagent-stop-chat-1", "subagent-back-to-chat-chat-1"] {
+            let height = live(&rt, key).expect(key).rect[3];
+            assert_eq!(height >= 44.0, touch, "{key}: {height}");
+        }
+    }
+}
