@@ -298,3 +298,22 @@ fn a_secret_and_a_long_text_are_not_told_whole() {
     assert!(told[1].starts_with("Troupe: aaa"), "{}", told[1]);
     assert!(told[1].ends_with("a (cut here)"));
 }
+
+#[test]
+fn a_quote_begins_its_line() {
+    let talk = Talk {
+        seq: 1,
+        turn: None,
+        origin: None,
+        at: 0,
+        asked: "> Ana: The list is ready.\n\nSend it.".into(),
+        said: Some("Sent.".into()),
+    };
+    assert_eq!(
+        lines(&talk),
+        [
+            "You: Sent.",
+            "The user:\n> Ana: The list is ready.\n\nSend it."
+        ]
+    );
+}

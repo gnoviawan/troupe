@@ -80,3 +80,48 @@ pub fn chat_reply_scene(s: &mut State) {
 pub fn code_chat_reply_scene(s: &mut State) {
     chat_tab(s, chat_reply_scene);
 }
+
+/// `--scene crew-chat-reply-light`: the same in the light theme.
+pub fn chat_reply_light_scene(s: &mut State) {
+    chat_reply_scene(s);
+    s.dark = false;
+}
+
+/// `--scene code-crew-chat-reply-light`.
+pub fn code_chat_reply_light_scene(s: &mut State) {
+    code_chat_reply_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-group-replied-light`.
+pub fn group_replied_light_scene(s: &mut State) {
+    group_replied_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-group-reply-marked`: a press on the quote led to what Bima said, a moment ago.
+pub fn group_marked_scene(s: &mut State) {
+    group_replied_scene(s);
+    s.mark_message("t-stock", f64::INFINITY);
+}
+
+/// `--scene code-crew-chat-reply-marked`: the same in Raka's chat in Code.
+pub fn code_chat_marked_scene(s: &mut State) {
+    code_chat_reply_scene(s);
+    s.mark_message("a1", f64::INFINITY);
+}
+
+/// `--scene crew-chat-reply-sheet`: a long press on an answer that is not the last one, on a phone.
+pub fn chat_sheet_scene(s: &mut State) {
+    chat_reply_scene(s);
+    s.draft_mut(&Host::Chat("crew-raka".into())).reply = None;
+    s.open_message_sheet(ui::chat::MessageSheet {
+        session: "crew-raka".into(),
+        message_id: "a1".into(),
+        reply: true,
+        text: PHOTO.into(),
+        excerpt: ui::markdown::Rendered::default(),
+        edit: None,
+        retry: false,
+    });
+}
