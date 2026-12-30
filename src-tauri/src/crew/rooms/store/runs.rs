@@ -49,7 +49,8 @@ impl RoomStore {
         }))
     }
 
-    /// The run of `group` that ended last.
+    /// The run of `group` that ended last. The clock may have been set back since, so
+    /// it goes by the `rev` with which a run ended: no later change moves that.
     pub fn last_run(&self, group: &str) -> Result<Option<Turn>> {
         if self.is_hidden(group) {
             return Ok(None);
@@ -59,7 +60,7 @@ impl RoomStore {
             .prepare_cached(&format!(
                 "SELECT * FROM entry WHERE {ENDS_A_RUN} AND group_id = ?1
                  AND finished_at IS NOT NULL
-                 ORDER BY finished_at DESC, rev DESC LIMIT 1"
+                 ORDER BY COALESCE(posted_rev, rev) DESC LIMIT 1"
             ))?
             .query_row(params![group], read_turn_row)
             .optional()
@@ -96,3 +97,7 @@ impl RoomStore {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "runs_tests.rs"]
+mod tests;
