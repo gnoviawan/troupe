@@ -17,7 +17,7 @@ const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const UPSERT: &str = "crew_group_upsert";
 const DELETE: &str = "crew_group_delete";
-const OLDER: &str = "Teammates in a group may not ask you first. Your computer has an older Troupe. Update it to change that.";
+const OLDER: &str = "Teammates in a group might not ask you first. Your computer has an older Troupe. Update it to change that.";
 
 pub(crate) fn live(scene: fn(&mut State)) -> State {
     let mut s = State::default();
