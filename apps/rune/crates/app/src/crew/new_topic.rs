@@ -155,7 +155,11 @@ pub(super) fn line(look: Look, key: String) -> El {
 /// What stands over the words of `host`'s box: that they begin a new topic, or that they could, and what
 /// they answer.
 pub(crate) fn strips(s: &State, t: &'static Tokens, host: &Host, phone: bool) -> Option<El> {
-    let stacked = phone || s.composer_narrow(host) || Look::of(s, t, phone).narrow;
+    let is_narrow = match host {
+        Host::Group(_) => Look::of(s, t, phone).narrow,
+        _ => s.composer_narrow(host),
+    };
+    let stacked = phone || is_narrow;
     let answers = reply::strip(s, t, host, phone);
     let topic = strip(s, t, host, stacked, phone);
     let offer = || super::long_talk::strip(s, t, host, stacked, phone).filter(|_| answers.is_none());

@@ -101,6 +101,7 @@ pub(super) fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, p
     let c = &t.colors;
     let (start, leave, field) = (host.clone(), host.clone(), s.field_of(host));
     let words = text(WORDS).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0);
+    let words = if phone { words.pt(10.0) } else { words };
     let button = Button::new(START)
         .variant(ButtonVariant::Ghost)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
@@ -116,7 +117,8 @@ pub(super) fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, p
     let (head, under) = if stacked {
         // The button's words stand under those over it.
         let aside = if phone { -16.0 } else { -8.0 };
-        (head.child(cross), Some(row().w_full().child(button.ml(aside))))
+        // The cross stands at the first line of the words, as it does over a new topic.
+        (head.items_start().child(cross), Some(row().w_full().child(button.ml(aside))))
     } else {
         (head.child(button).child(cross), None)
     };

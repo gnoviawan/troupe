@@ -262,7 +262,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             Item::Chain { .. } => drawn,
         };
         let topic = match item {
-            Item::Message(message) if message.new_topic => Some(super::new_topic::line(look, format!("crew-topic-{}", message.id))),
+            Item::Message(message) if message.new_topic => {
+                let line = super::new_topic::line(look, format!("crew-topic-{}", message.id));
+                // Code has more room around a message than the talk gives it.
+                Some(if look.code { line.pb(12.0) } else { line })
+            }
             _ => None,
         };
         content = content.children(lines).children(topic).child(drawn);

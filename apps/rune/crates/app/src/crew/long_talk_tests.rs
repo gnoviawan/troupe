@@ -51,7 +51,10 @@ fn the_offer_only_puts_the_strip_of_a_new_topic_over_the_words() {
             assert!(present(&rt, OFFER) && says(&rt, WORDS), "{size:?}");
             let ([x, _, w, _], words, cross) = (rect(&rt, OFFER), rect(&rt, "crew-long-talk-start"), rect(&rt, "crew-long-talk-leave"));
             assert!(x >= 0.0 && x + w <= size.0 && words[0] + words[2] <= x + w && cross[0] + cross[2] <= x + w, "{size:?}");
-            if size != DESKTOP {
+            if size == DESKTOP {
+                let middle = |[_, y, _, h]: [f32; 4]| y + h / 2.0;
+                assert!((middle(words) - middle(cross)).abs() < 2.0, "one line where there is room");
+            } else {
                 assert!(words[3] >= 44.0 && cross[2] >= 44.0 && cross[3] >= 44.0, "{size:?}: {words:?} {cross:?}");
             }
             let before = rt.state.session.sync.sent.len();

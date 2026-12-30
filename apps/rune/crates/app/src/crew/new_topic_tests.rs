@@ -350,6 +350,35 @@ fn each_topic_begins_with_its_line_and_everything_stays_above_it() {
 }
 
 #[test]
+fn a_topic_begins_under_the_day_it_belongs_to() {
+    for of in [scenes::topics_scene as Scene, scenes::code_topics_scene] {
+        for size in [DESKTOP, PHONE] {
+            let rt = drawn(of, size);
+            let tops = |words: &str| -> Vec<f32> {
+                rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).map(|e| e.rect[1]).collect()
+            };
+            let (day, topics) = (tops("Today"), tops(LINE));
+            assert_eq!((day.len(), topics.len()), (1, 2), "{size:?}");
+            assert!(topics[0] < day[0] && day[0] < topics[1], "{size:?}: {day:?} {topics:?}");
+        }
+    }
+}
+
+#[test]
+fn the_strip_is_one_line_wherever_there_is_room() {
+    let middle = |rt: &Runtime<State>, key: &str| {
+        let [_, y, _, h] = rect(rt, key);
+        y + h / 2.0
+    };
+    for of in NEXT_ONES {
+        let rt = drawn(of, DESKTOP);
+        assert!((middle(&rt, "crew-topic-says") - middle(&rt, LEAVE)).abs() < 2.0);
+        let rt = drawn(of, PHONE);
+        assert!(middle(&rt, "crew-topic-says") > middle(&rt, LEAVE) + 8.0, "a line of its own on a phone");
+    }
+}
+
+#[test]
 fn a_group_gets_the_mark_with_the_message_and_only_with_that_one() {
     for of in [scenes::group_scene as Scene, scenes::code_group_scene] {
         let mut rt = drawn(of, DESKTOP);
