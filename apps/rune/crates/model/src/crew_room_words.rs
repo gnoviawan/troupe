@@ -5,6 +5,7 @@ use std::ops::Range;
 pub use troupe_crew_words::work_words::duration;
 use troupe_protocol::ws::CrewPlace;
 
+use crate::crew_circles::Circles;
 use crate::crew_rooms::{Cause, Turn, TurnState, Waiting, WaitsFor};
 
 /// The word at the end of a plan card's row. `needs` says the turn waits for the user. Once a turn is
@@ -173,6 +174,9 @@ pub struct AskedBy<'a> {
 #[must_use]
 pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
     let name = &turn.member_name;
+    if let Some(circles) = Circles::named(turn.reason.as_deref(), turn.times) {
+        return circles.stopped(name);
+    }
     match turn.reason.as_deref() {
         Some("member_gone") => format!("{name} isn't on the crew any more."),
         Some("not_in_group") => format!("{name} isn't in this group any more."),

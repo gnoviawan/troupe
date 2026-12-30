@@ -6,6 +6,7 @@ use serde_json::json;
 
 use crate::composer::Host;
 use crate::crew::code_scenes::group_tab;
+use crate::crew::room_scenes::turn;
 use crate::crew_rooms_tests::{rect, scene, update};
 use crate::tests::{runtime_with, tap};
 use crate::{State, crew};
@@ -209,5 +210,30 @@ fn nothing_moves_in_crew_when_the_first_word_comes() {
         });
         find(&rt, row, "The first two chats");
         assert!(near(before, rect(&rt, row)), "{size:?}: {before:?} {:?}", rect(&rt, row));
+    }
+}
+
+/// Under something that shows before the first word, the line of a turn at work was 20 px high and that
+/// of the first words is 24, 22 on a phone.
+#[test]
+fn nothing_moves_in_crew_when_the_first_word_comes_under_what_somebody_did() {
+    for size in [(1440.0, 900.0), PHONE] {
+        for detailed in [false, true] {
+            let mut s = scene(crew::group_writing_two_scene);
+            s.crew.detailed = detailed;
+            let mut rt = runtime_with(s, size);
+            let looked = turn(4, "t-mia", "Mia", &json!({"state": "running", "finishedAt": null, "rev": 9, "lookedIn": [{"kind": "personal"}]}));
+            let hears = |rt: &mut Runtime<State>, delta: serde_json::Value| update(rt, |s| s.crew_room_watched("group:shop-team", &delta, true));
+            hears(&mut rt, json!({"groupId": "shop-team", "entries": [looked]}));
+            let row = "crew-group-turn-t-mia";
+            find(&rt, row, "Mia looked in Mia's chat with you");
+            find(&rt, row, "Mia is ");
+            let before = rect(&rt, row);
+            let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
+            hears(&mut rt, json!({"groupId": "shop-team", "entries": [], "live": live}));
+            find(&rt, row, "The first two chats");
+            let after = rect(&rt, row);
+            assert!(near(before, after), "{size:?} {detailed}: {before:?} {after:?}");
+        }
     }
 }

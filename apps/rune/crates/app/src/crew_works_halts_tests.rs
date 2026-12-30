@@ -39,12 +39,18 @@ fn asks_for(scene: Scene, key: &str) -> Value {
 #[test]
 fn each_way_to_stand_still_has_its_words_and_its_buttons() {
     let restarted = "Troupe restarted while Bima was working. Bima may have sent something already. Look before you go on.";
-    let all: [(Scene, &str, &str, &[(&str, &str)]); 7] = [
+    let all: [(Scene, &str, &str, &[(&str, &str)]); 8] = [
         (crew::until_limit_scene, "Keep going?", "10 rounds used. 4 of 5 so far.", &[(GO, "10 more rounds"), (STOP, "Stop here")]),
         (
             crew::until_stuck_scene,
             "Bima is stuck",
             "3 rounds brought nothing new. 4 of 5 so far. The shops that are left show no prices.",
+            &[(GO, "Try 5 more rounds"), (STOP, "Stop here")],
+        ),
+        (
+            crew::failures::circle_scenes::until_scene,
+            "Bima is stuck",
+            "The same step gave the same answer again and again. 4 of 5 so far.",
             &[(GO, "Try 5 more rounds"), (STOP, "Stop here")],
         ),
         (

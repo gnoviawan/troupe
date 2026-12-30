@@ -74,6 +74,9 @@ pub struct McpUi {
     pub polls: Vec<Poll>,
     /// Why the last sign-in of a server failed, by server id. Crew shows it on the app's row.
     pub sign_in_errors: std::collections::BTreeMap<String, String>,
+    /// The servers whose last check did not get to the computer: nobody asked them, so nothing is
+    /// known of them.
+    pub unasked: std::collections::BTreeSet<String>,
     /// The sign-in pages flows just got, for the next poll to open.
     pub sign_in_pages: Vec<String>,
     pub dialog: Option<crate::settings_mcp_dialog::ServerDialog>,

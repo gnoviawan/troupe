@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use troupe_protocol::ws::CrewNoteFrom;
 
+use crate::crew_circles::WENT_IN_CIRCLES;
 use crate::crew_routine_event as event;
 use crate::crew_routine_when::When;
 
@@ -298,6 +299,12 @@ impl RoutineRun {
             && self.started_at - self.scheduled_for > LATE_MS
     }
 
+    /// The host stopped it, because its teammate did the same step again and again.
+    #[must_use]
+    pub fn went_in_circles(&self) -> bool {
+        self.status == RunStatus::Failed && self.stop_reason.as_deref() == Some(WENT_IN_CIRCLES)
+    }
+
     /// What was wrong with the app it needed, when that is why it failed.
     #[must_use]
     pub fn app_problem(&self) -> Option<AppProblem<'_>> {
@@ -476,6 +483,7 @@ pub fn reason_words<'a>(reason: &str, who: impl Into<Who<'a>>) -> String {
         "member_gone" => format!("{member} isn't on the crew any more"),
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
+        WENT_IN_CIRCLES => format!("{member} went round in circles"),
         "account_move_failed" => format!("{member} couldn't go on after an account change"),
         "cannot_ask_first" => format!("Not sent, {}'s AI can't ask you first", who.teammate("the teammate")),
         "agent_not_installed" => format!("{member}'s AI isn't installed"),

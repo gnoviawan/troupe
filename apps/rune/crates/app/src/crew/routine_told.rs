@@ -2,6 +2,7 @@
 //! words are those of the computer's push: the group's name, and "Plan for the week: " with how the
 //! answer begins. No log gets them.
 
+use model::crew_circles::Circles;
 use model::crew_notice_words::{self as words, Says};
 use model::crew_rooms::{Room, Turn};
 use model::crew_routines_ended::{Ended, How, LastRuns};
@@ -61,7 +62,7 @@ impl State {
         room.newest(&value);
         let Some(turn) = answer_of(&room, &run.run_id).and_then(|id| room.turn(id)) else {
             log::info!("[crew.routines] a run ended whose answer is not among the newest");
-            let says = words::routine(&run.name, ended_somehow(run.how));
+            let says = words::routine(&run.name, ended_somehow(run));
             return self.tell_run(group, run, Target::Group(group.to_owned()), &says);
         };
         // As the computer does: nothing of a run that no teammate began, or that went with the computer.
@@ -84,6 +85,10 @@ impl State {
         let name = turn.member_name.as_str();
         let chat = turn.chat_id.as_deref();
         if run.how == How::Failed {
+            let of_turn = || Circles::named(turn.reason.as_deref(), turn.times);
+            if let Some(circles) = Circles::named(run.reason.as_deref(), run.times).or_else(of_turn) {
+                return circles.notice(name);
+            }
             let failure = chat.and_then(|chat| self.session.chat.acp.last_failure(chat));
             return if failure.is_some_and(|failed| failed.at_limit) { words::at_limit(name) } else { words::failed(name) };
         }
@@ -92,9 +97,10 @@ impl State {
 }
 
 /// How a run ended that nobody here knows more of. A device that hides the contents hears no name.
-fn ended_somehow(how: How) -> Says {
-    if how == How::Failed {
-        Says::new("Didn't finish.", words::failed(SOMEBODY).hidden)
+fn ended_somehow(run: &Ended) -> Says {
+    if run.how == How::Failed {
+        let why = Circles::named(run.reason.as_deref(), run.times).map(|circles| format!(" {}", circles.same_step()));
+        Says::new(format!("Didn't finish.{}", why.unwrap_or_default()), words::failed(SOMEBODY).hidden)
     } else {
         Says::new("Is done.", words::unknown(SOMEBODY).hidden)
     }

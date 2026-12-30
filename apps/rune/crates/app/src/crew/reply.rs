@@ -176,7 +176,8 @@ impl State {
     }
 
     /// The message of `talk` that the person's message `id` answers with `reply`: the newest before it
-    /// that begins so. None when it is not in what is here of the talk.
+    /// that begins so, in a group first of who has the name in the quote, since others can say the same
+    /// and a name can change. None when it is not in what is here of the talk.
     fn answered_by(&self, talk: &str, id: &str, reply: &Reply) -> Option<String> {
         let room = scope_group(talk).map(|group| self.crew_ui.rooms.group(group));
         let messages = self.session.chat.acp.messages.get(talk).map_or(&[][..], Vec::as_slice);
@@ -195,7 +196,7 @@ impl State {
                 let room = &room?.room;
                 let at = room.message(id)?.seq;
                 let said = room.turns().filter(|turn| turn.seq < at && turn.said().is_some_and(&begins_so));
-                said.max_by_key(|turn| turn.seq).map(|turn| turn.id.clone())
+                said.max_by_key(|turn| (reply.is_of(&turn.member_name), turn.seq)).map(|turn| turn.id.clone())
             }
             None => {
                 let at = messages.iter().position(|message| message.id == id)?;

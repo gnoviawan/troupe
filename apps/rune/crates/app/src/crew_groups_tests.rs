@@ -17,7 +17,7 @@ const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const UPSERT: &str = "crew_group_upsert";
 const DELETE: &str = "crew_group_delete";
-const OLDER: &str = "Teammates in a group may not ask you first. Your computer has an older Troupe. Update it to change that.";
+const OLDER: &str = "Teammates in a group might not ask you first. Your computer has an older Troupe. Update it to change that.";
 
 pub(crate) fn live(scene: fn(&mut State)) -> State {
     let mut s = State::default();
@@ -179,7 +179,7 @@ fn a_refusal_shows_in_the_form() {
     s.crew_create_group();
     answer(&mut s, UPSERT, Err(("APPROVE_NOT_ALLOWED", "raw words")));
     let draft = s.crew_ui.groups.draft.as_ref().expect("the form stays");
-    assert_eq!(draft.error.as_deref(), Some("This device can't turn that on"));
+    assert_eq!(draft.error.as_deref(), Some("This device can't turn that on."));
     assert_eq!((draft.name.text.as_str(), draft.picked.len()), ("  Shop team ", 2));
     assert_ne!(page(&s), Some("shop-team"));
     s.crew_create_group();
@@ -304,7 +304,7 @@ fn a_refused_change_goes_back_and_says_why() {
     let toasts = s.toasts.visible();
     let toast = toasts.last().expect("a notice");
     assert_eq!(toast.title, "Could not change Shop team");
-    assert_eq!(toast.description.as_deref(), Some("This device can't turn that on"));
+    assert_eq!(toast.description.as_deref(), Some("This device can't turn that on."));
 }
 
 #[test]
@@ -579,7 +579,7 @@ fn a_view_only_device_reads_everything_and_changes_nothing() {
     let mut s = about();
     s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Nina") && says(&rt, "This device can't change groups"));
+    assert!(says(&rt, "Nina") && says(&rt, "This device can't change groups."));
     for key in [
         "crew-group-new",
         "crew-group-rename",

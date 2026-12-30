@@ -10,6 +10,7 @@ use super::transcript::{split_read_only_guard, strip_handoff_preamble};
 use super::types::{ChatMessage, PlanEntry, Role};
 use super::wire_display::{SkillPaths, wire_blocks_to_display_with_skills};
 use super::{Effect, Env, State, js};
+use crate::crew_circles::Circles;
 use crate::notify::chat::is_failure;
 
 /// `ENDED_PROMPT_TURN_LIMIT`.
@@ -38,6 +39,8 @@ pub struct Failed {
     is_last: bool,
     /// Whether that was because of the limit of its AI.
     pub at_limit: bool,
+    /// The host stopped it, because its teammate did the same step again and again.
+    pub in_circles: Option<Circles>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -422,6 +425,10 @@ impl State {
         let id = event.session_id.as_str();
         let is_closed = self.book.failing.remove(id)
             && self.sessions.get(id).is_some_and(|session| !session.turn_busy());
+        let in_circles = event.error.as_ref().and_then(Circles::of);
+        if in_circles.is_none() {
+            self.leave_circles(id);
+        }
         if !is_failure(Some(&event.stop_reason)) {
             if let Some(failed) = self.book.failed.get_mut(id) {
                 failed.is_last = false;
@@ -433,6 +440,18 @@ impl State {
         failed.unnoted += u64::from(is_closed);
         failed.is_last = true;
         failed.at_limit = matches!(code, Some("provider_quota_exceeded" | "provider_session_limit"));
+        failed.in_circles = in_circles;
+    }
+
+    /// The chat went on since the host stopped a turn that went in circles, here or on another device,
+    /// so that is not how it stands any more.
+    pub(super) fn leave_circles(&mut self, session_id: &str) {
+        let Some(session) = self.sessions.get_mut(session_id) else { return };
+        if session.last_error_data.as_ref().and_then(Option::as_ref).and_then(Circles::of).is_some() {
+            session.last_error = Some(None);
+            session.last_error_code = Some(None);
+            session.last_error_data = None;
+        }
     }
 
     /// How the last turn of the chat failed. None when it ended well, or nobody here saw its end.

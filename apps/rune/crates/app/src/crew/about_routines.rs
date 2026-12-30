@@ -133,12 +133,12 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
         .min_w(0.0)
         .gap(if phone { 2.0 } else { 0.0 })
         .child(if phone { name.wrap().max_lines(2) } else { name.single_line().truncate_fade_width(FADE) })
-        .child(if full && count.is_some() {
+        .child(if phone {
+            // The end of it is how the routine stands, so none of it is cut.
+            line.wrap()
+        } else if full && count.is_some() {
             // The count comes last, after words that can fill a line or two.
             line.wrap().max_lines(3)
-        } else if phone {
-            // The end of it is how the routine stands.
-            line.wrap().max_lines(2)
         } else {
             line.single_line().truncate_fade_width(FADE)
         })

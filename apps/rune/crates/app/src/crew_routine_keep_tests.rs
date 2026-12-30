@@ -449,7 +449,7 @@ fn an_answer_finds_the_sentence_it_is_about_when_another_page_is_open() {
     assert_eq!(s.crew_ui.routines.ask_note, None, "Leo's box has nothing to say about it");
     s.open_crew_page(CrewPage::Schedule);
     assert_eq!(box_says(&s), (Some("mia"), "Every Friday, send me the sales"));
-    assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy. Try again in a moment.".into())));
+    assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy.".into())));
 
     let mut s = sent();
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));

@@ -125,7 +125,6 @@ impl State {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
         let resume_failed = session.status == SessionStatus::Closed
             && model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
-        let error = session.last_error.clone().flatten();
         if resume_failed || self.can_only_reopen(session_id) {
             self.session.chat.reader.dismissed_error.remove(session_id);
             return self.resume_stopped_chat(session_id);
@@ -163,9 +162,7 @@ impl State {
             return;
         }
         self.session.chat.reader.dismissed_error.remove(session_id);
-        if let Some(error) = error {
-            self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
-        }
+        self.dismiss_error(session_id);
         self.acp_step(Event::RetryCrashedSession(session_id.to_owned(), wire));
     }
 

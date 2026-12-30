@@ -4,7 +4,7 @@
 use super::code_chat::teller;
 use super::doing::{self, Doing};
 use super::group_runs;
-use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
+use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went, steady::{self, Stand}};
 use super::talk_seen::Marks;
 use super::works_rounds::{self, Rounds};
 use crate::State;
@@ -85,6 +85,8 @@ pub fn view(
     let newest = shown.iter().rposition(|m| m.role != Role::User).filter(|_| s.crew.detailed);
     let mut item = super::approval_card::chat_item(s, t, session, phone);
     let mut asks = item.as_ref().map_or_else(String::new, |i| i.shape.clone());
+    // What goes again: a card, or the row for the first word.
+    let mut stands: Vec<Stand> = item.iter().filter(|i| i.asked.is_some()).map(|i| Stand::card(&i.id)).collect();
     // How many messages and steps stand over the card.
     let mut over = (0, 0);
     // Whether the last row drawn is the member's own, so that a card under it needs no face.
@@ -102,6 +104,7 @@ pub fn view(
     let ends = s.made_awaited_in(session);
     let busy = ends || s.session.chat.acp.sessions.get(session).is_some_and(model::acp::types::Session::turn_busy);
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
+    stands.extend(s.crew_question(session).map(|asked| Stand::card(asked.id())));
     // What stands under the last message: what it handed off, what goes on, and what was noted.
     let mut under_last = None;
     for (n, message) in shown.iter().enumerate() {
@@ -320,6 +323,7 @@ pub fn view(
             None if only_steps => WORKING + talk::BETWEEN + words,
             None => 0.0,
         };
+        stands.extend((room > 0.0).then(|| Stand::row("first-word")));
         let row = working(s, look, member, session, now_in, theirs, ends);
         content = content.child(col().key("crew-now-room").w_full().min_h(room).child(row));
     }
@@ -359,6 +363,8 @@ pub fn view(
     let words = ui::workspace::swapped("crew-chat-first-word", format!("{session} {asked} {only_steps}")) && theirs && !only_steps;
     let made = ui::workspace::swapped("crew-chat-made", format!("{session} {}", s.made_shape()));
     let content = if swapped || answers || words || made || s.chat_card_waits(session) { content.instant_changes() } else { content };
+    let typed = shown.iter().rfind(|m| steady::is_persons(m)).map(|m| m.id.as_str());
+    let content = steady::keep(s, look, session, &rows_key(session), content, stands, &steady::at(s, typed));
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))

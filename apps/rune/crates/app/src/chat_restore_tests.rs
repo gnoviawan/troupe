@@ -957,6 +957,18 @@ fn an_opened_chat_follows_its_log_under_the_history_epoch() {
 }
 
 #[test]
+fn an_opened_chat_knows_that_its_last_turn_went_in_circles() {
+    let kept = |error: Value| {
+        let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "lastSeq": 7, "turnActive": false, "lastTurnError": error });
+        let (rt, _) = follow_cursors(metadata, json!([row("m1", "user", 6), row("m2", "agent", 7)]), false);
+        rt.state.session.chat.acp.sessions["chat-1"].last_error_data.clone().flatten()
+    };
+    let circles = json!({ "providerCode": "went_in_circles", "times": 5 });
+    assert_eq!(kept(json!({ "message": "It stopped", "providerCode": "went_in_circles", "times": 5 })), Some(circles));
+    assert_eq!(kept(json!({ "message": "It stopped", "providerCode": "provider_session_limit" })), None);
+}
+
+#[test]
 fn a_chat_opened_mid_turn_follows_from_before_its_prompt() {
     let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "lastSeq": 9, "logEpoch": "epoch-1", "turnActive": true });
     let (rt, cursors) = follow_cursors(metadata, json!([row("m1", "user", 5), row("m2", "agent", 9)]), true);

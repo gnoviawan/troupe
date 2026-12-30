@@ -27,7 +27,7 @@ on:
       journey:
         description: Which journey to drive
         type: choice
-        options: [all, crew, first-run, until-done, check, phone, made]
+        options: [all, crew, first-run, until-done, check, phone, made, group]
         default: all
 
 permissions:
@@ -193,8 +193,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One after the other the six take 85 minutes, so all of them go in four jobs side by side.
-        journeys: ${{ fromJSON((inputs.journey || 'all') == 'all' && '["crew,first-run","until-done,check","phone","made"]' || format('["{0}"]', inputs.journey)) }}
+        # One after the other the seven take over 90 minutes, so all of them go in four jobs side by side.
+        journeys: ${{ fromJSON((inputs.journey || 'all') == 'all' && '["crew,first-run,group","until-done,check","phone","made"]' || format('["{0}"]', inputs.journey)) }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -270,6 +270,7 @@ jobs:
             ${{ runner.temp }}/rune-crew-e2e-artifacts/check/sent/*.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/phone/sent/*.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/made/sent/*.jsonl
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/group/asked.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/app-logs/
             ${{ runner.temp }}/rune-crew-e2e-artifacts/server/server.log
           retention-days: 14

@@ -7,11 +7,12 @@ use super::*;
 use crate::crew::approvals::GuardContext;
 use crate::crew::made::{answers_for_test, looks_for_test};
 use crate::crew::requests::ApprovalRequest as Asked;
-use crate::crew::{test_member, MemberId};
+use crate::crew::{test_member, CrewGroup, MemberId};
 use crate::web::push::events::{agent_event, PermissionDetails};
 use crate::web::push::payload::{encode_saying, Payload};
 
 const CHAT: &str = "mia-chat";
+const BOARD_CHAT: &str = "mia-board";
 
 struct Crew {
     store: Arc<CrewStore>,
@@ -32,6 +33,15 @@ impl Crew {
         let id = MemberId::parse("mia").unwrap();
         store.set_member_chat(&id, hire, Some(CHAT)).unwrap();
         Self { store, _dir: dir }
+    }
+
+    fn saves_board_team(&self, keeps_to_itself: bool) {
+        let group = json!({
+            "id": "board", "name": "Board team", "members": ["mia"],
+            "keepsToItself": keeps_to_itself,
+        });
+        let group: CrewGroup = serde_json::from_value(group).unwrap();
+        self.store.upsert_group(group).unwrap();
     }
 
     /// The bytes for a phone that shows the contents and for one that hides them.
@@ -351,6 +361,49 @@ fn a_question_that_is_answered_already_is_one_without_its_words() {
         ..ended("which", "end_turn")
     };
     assert_eq!(crew.bodies(&event), ["Has a question.", "Mia needs you."]);
+}
+
+/// What is asked in the chat of a group that keeps to itself is on no phone, and
+/// nobody says yes to what they did not read.
+#[test]
+fn a_group_that_keeps_to_itself_says_nothing_of_what_is_asked_there() {
+    let crew = Crew::new();
+    crew.saves_board_team(false);
+    crew.store.chat_in_group("mia", "board", BOARD_CHAT);
+    let there = |event: Event| Event {
+        chat: Some(BOARD_CHAT.to_string()),
+        ..event
+    };
+    let run = there(Event {
+        permission: asked_for("run", "`npm run build`").permission,
+        ..asks(&crew, "run", "npm …", runs(13))
+    });
+    let mut checked = there(asked_for("mail", "Send the reply"));
+    if let Some(details) = &mut checked.permission {
+        details.look_first = Some("Mia wants to send something. Check who gets it.".into());
+    }
+    let question = there(Event {
+        kind: Kind::QuestionWaiting,
+        ..ended("which", "end_turn")
+    });
+    let failed = there(ended("one", "error"));
+    let does = "Mia wants to run a command on your computer: npm run build";
+    let [(_, body, buttons), _] = crew.shows(&run);
+    assert_eq!(body, does);
+    assert_eq!(buttons, BOTH);
+
+    crew.saves_board_team(true);
+    for is_there in [true, false] {
+        if !is_there {
+            crew.store.delete_group("board").unwrap();
+        }
+        let [(_, _, buttons), _] = crew.shows(&run);
+        assert_eq!(buttons, REJECT);
+        for event in [&run, &checked, &question] {
+            assert_eq!(crew.bodies(event), ["Mia needs you."; 2], "{is_there}");
+        }
+        assert_eq!(crew.bodies(&failed), ["Mia couldn't answer."; 2]);
+    }
 }
 
 /// Whatever it is, a chat of nobody on the crew keeps each of its bytes.
