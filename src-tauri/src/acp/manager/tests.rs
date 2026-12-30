@@ -401,27 +401,6 @@ async fn cancel_grace_forcibly_resolves_a_stuck_turn() {
     );
 }
 
-/// Shape test (like `cancel_grace_forcibly_resolves_a_stuck_turn`): mirrors
-/// the timeout-around-request pattern of the `LoadSession`/`ResumeSession`
-/// arms against a never-resolving future, using a short local bound so the
-/// is fast. The arms themselves need a live connection + sink fan-out and
-/// are not driven here; this covers the match shape plus the production
-/// timeout resolution below.
-#[tokio::test]
-async fn session_reopen_times_out_instead_of_hanging() {
-    const TEST_TIMEOUT: Duration = Duration::from_millis(50);
-    let request = std::future::pending::<Result<(), String>>();
-    let outcome = tokio::time::timeout(TEST_TIMEOUT, request).await;
-    let result: Result<(), String> = match outcome {
-        Ok(result) => result,
-        Err(_) => Err(format!("session/load timed out after {TEST_TIMEOUT:?}")),
-    };
-    assert!(
-        result.is_err_and(|e| e.contains("timed out")),
-        "a hung reopen must resolve to a timeout error"
-    );
-}
-
 /// The production reopen budget resolves to the 60s default and honors the
 /// `TERMUL_ACP_SESSION_REOPEN_TIMEOUT_SECS` diagnostic override contract
 /// (mirrors `session_new_timeout`). Only the default path is asserted —

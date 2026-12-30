@@ -400,6 +400,7 @@ pub(super) async fn forward_or_buffer_hub_event(
     let terminal_id = event.terminal_id();
     if event.lifecycle_sequence().is_some()
         || matches!(event, TerminalEvent::SessionLifecycle { .. })
+        || is_state_event(event)
     {
         if drop_stale_authorization(authorized, attaching, terminal_id, pty) {
             return Ok(());
@@ -439,6 +440,18 @@ pub(super) async fn forward_or_buffer_hub_event(
     send_json(tx, json!({ "type": "event", "payload": payload }))
         .await
         .map_err(|_| ())
+}
+
+/// Whether `event` changes what an attach reports as the terminal's state. Sent before that
+/// report, which was read a moment earlier, it would be undone by it: it waits for the attach too.
+fn is_state_event(event: &TerminalEvent) -> bool {
+    matches!(
+        event,
+        TerminalEvent::CwdChanged { .. }
+            | TerminalEvent::GitBranchChanged { .. }
+            | TerminalEvent::GitStatusChanged { .. }
+            | TerminalEvent::ExitCodeChanged { .. }
+    )
 }
 
 impl ConnectionContext {

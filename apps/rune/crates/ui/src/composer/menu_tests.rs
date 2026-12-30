@@ -327,4 +327,5 @@ fn a_command_named_like_an_installed_skill_is_not_shown_twice() {
     let commands = ["Review", "skill:review", "skill: REVIEW ", "other", "reviewer", "skill:"].map(|name| json!({ "name": name }));
     let sections = slash_sections(&commands, &[skill("review", "Review code")], "");
     assert_eq!(labels(&sections), [vec!["/review"], vec!["/other", "/reviewer", "/skill:"]]);
+    assert!(matches!(&sections[0].items[0].row, Row::Skill(kept) if kept.name == "review"), "the skill is the one that stays");
 }
