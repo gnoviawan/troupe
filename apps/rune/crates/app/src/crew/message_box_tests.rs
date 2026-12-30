@@ -210,8 +210,8 @@ fn a_groups_line_follows_the_draft() {
     assert!(!says(&rt, "Nina picks who answers"));
 }
 
-/// What the line says when Raka is named while these of Raka's chats work.
-fn named_while_at_work(one_at_a_time: Option<bool>, chats: &[&str]) -> String {
+/// Raka is named in the group while these of Raka's chats work.
+fn at_work(one_at_a_time: Option<bool>, chats: &[&str]) -> State {
     let mut s = scene(crew::group_empty_scene);
     let mut view = json!({"members": s.crew.members, "groups": s.crew.groups});
     for member in view["members"].as_array_mut().expect("members") {
@@ -233,9 +233,52 @@ fn named_while_at_work(one_at_a_time: Option<bool>, chats: &[&str]) -> String {
     }
     s.crew_ui.rooms.group_mut(GROUP).draft.insert("@");
     s.pick_group_mention(GROUP, "raka");
-    let rt = runtime_with(s, DESKTOP);
+    s
+}
+
+fn named_while_at_work(one_at_a_time: Option<bool>, chats: &[&str]) -> String {
+    let rt = runtime_with(at_work(one_at_a_time, chats), DESKTOP);
     let line = rt.elements().into_iter().filter_map(|e| e.text).find(|text| text.starts_with("Goes to"));
     line.expect("the line under the words")
+}
+
+/// How high the box is and what its line says, which is all there to read.
+fn line_of_box(s: State, size: (f32, f32), tray: &str, line: &str) -> (f32, String) {
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(0.1);
+    let path = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(line)).expect("the line").path;
+    let words = rt.elements().into_iter().find(|e| !e.exiting && e.path.starts_with(&path) && e.role == "status").expect("its words");
+    let (said, room) = (words.text.unwrap_or_default(), words.rect[2]);
+    let needs = rune::text::advance(&said, ui::type_::TEXT_TOUCH);
+    assert!(needs <= room + 0.5, "{size:?}: {said:?} needs {needs} and has {room}");
+    (rect(&rt, tray)[3], said)
+}
+
+/// The line had two rows at 320 px while Mia worked and one after that, so the box and the whole talk
+/// over it moved when a turn ended.
+#[test]
+fn a_phones_box_is_as_high_whatever_the_teammates_do() {
+    let chats: [fn(&mut State); 4] = [crew::simple_scene, crew::working_scene, crew::approval_chat_scene, crew::stopped_scene];
+    for size in [PHONE, (320.0, 640.0)] {
+        for name in ["Mia", "Maximiliana"] {
+            let boxes: Vec<_> = chats
+                .iter()
+                .map(|of| {
+                    let mut s = scene(*of);
+                    s.crew.members.iter_mut().find(|m| m.name == "Mia").expect("Mia").name = name.to_owned();
+                    line_of_box(s, size, "composer-chat-crew-mia-tray", "crew-member-goes-to")
+                })
+                .collect();
+            assert!(boxes.iter().all(|(high, _)| (high - boxes[0].0).abs() < 0.1), "{size:?}: {boxes:?}");
+        }
+        let of = |s: State| line_of_box(s, size, "crew-group-composer", "crew-group-foot");
+        // Nothing is written in these.
+        let empty = [crew::group_empty_scene, crew::group_take_back_scene, crew::group_read_already_scene].map(|of_group| of(scene(of_group)));
+        assert!(empty.iter().all(|(high, _)| (high - empty[0].0).abs() < 0.1), "{size:?}: {empty:?}");
+        let named = [of(at_work(Some(false), &[])), of(at_work(Some(false), &["launch-raka", "asked-raka"]))];
+        assert!((named[0].0 - named[1].0).abs() < 0.1 && named[0].1 != named[1].1, "{size:?}: {named:?}");
+    }
 }
 
 #[test]

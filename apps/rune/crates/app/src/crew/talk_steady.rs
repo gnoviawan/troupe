@@ -56,6 +56,8 @@ struct Rows {
     /// How much of the talk is under what is in view.
     hidden: f32,
     keeps: Option<Keeps>,
+    /// A scene shows the talk just after an answer.
+    of_scene: bool,
 }
 
 /// What a talk keeps since something at its end went.
@@ -97,9 +99,9 @@ impl Rows {
         let [width, height] = now.size;
         let rows = height - self.room;
         let same = self.at == now.at;
-        let of_scene = self.keeps.is_some_and(|keeps| keeps.height.is_infinite());
-        if of_scene || same && self.lost(&now.stands) {
-            let height = if of_scene { height + self.card } else { height };
+        let begins = self.of_scene && self.keeps.is_none();
+        if begins || same && self.lost(&now.stands) {
+            let height = if begins { height + self.card } else { height };
             self.keeps = Some(Keeps { height, width, window: now.window, view: now.view, commit: now.commit });
         }
         if self.stands.is_empty() && self.keeps.is_none() {
@@ -120,7 +122,7 @@ impl Rows {
         }
         let most = self.card.max(BETWEEN + COPY_PHONE) + now.beside;
         self.room = self.keeps.map_or(0.0, |keeps| (keeps.height - rows).clamp(0.0, most));
-        if self.room > 0.0 && self.hidden >= self.room {
+        if self.room > 0.0 && self.hidden >= self.room && !self.of_scene {
             (self.keeps, self.room) = (None, 0.0);
         }
         self.room
@@ -137,8 +139,7 @@ impl Steady {
 
     /// For a scene: a card so high was answered just now at the end of `talk`.
     pub(in crate::crew) fn answered(&mut self, talk: &str, card: f32) {
-        let keeps = Keeps { height: f32::INFINITY, width: 0.0, window: 0.0, view: 0.0, commit: 0 };
-        self.0.get_mut().insert(talk.to_owned(), Rows { card, keeps: Some(keeps), ..Rows::default() });
+        self.0.get_mut().insert(talk.to_owned(), Rows { card, of_scene: true, ..Rows::default() });
     }
 
     /// A card of a talk is so high.
@@ -171,7 +172,7 @@ pub(in crate::crew) fn is_persons(message: &ChatMessage) -> bool {
 /// top. [`at`] made the last one.
 pub(in crate::crew) fn keep(s: &State, look: Look, talk: &str, key: &str, rows: El, stands: Vec<Stand>, at: &str) -> El {
     let mut talks = s.crew_ui.talk.steady.0.borrow_mut();
-    let is_over = stands.is_empty();
+    let is_over = stands.is_empty() && !talks.get(talk).is_some_and(|known| known.of_scene);
     if is_over && !talks.contains_key(talk) {
         return rows;
     }

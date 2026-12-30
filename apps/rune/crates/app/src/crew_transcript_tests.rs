@@ -238,7 +238,8 @@ fn stays(rt: &mut Runtime<State>, key: &str, what: &str, change: impl FnOnce(&mu
     rt.update(|s, _| change(s));
     for n in 0..20 {
         rt.frame(FRAME);
-        assert!((top(rt, key) - before).abs() < 1.0, "{what}, frame {n}: {before} {}", top(rt, key));
+        let now = top(rt, key);
+        assert!((now - before).abs() < 1.0, "{what}, frame {n}: from {before} to {now}");
     }
 }
 
@@ -272,6 +273,9 @@ fn answered(rt: &mut Runtime<State>, size: (f32, f32)) {
         rt.frame(FRAME);
         result_shows(rt, "crew-mia", "perm-mia", "crew-now-room", &format!("{size:?}, frame {n}"));
     }
+    let [_, _, _, view] = place(rt, &ui::chat::scroll_key("crew-mia"));
+    let room = under(rt, "crew-now-room");
+    assert!(room > (view - 360.0) * 0.6, "{size:?}: {room} in {view}, the words that come have room");
 }
 
 /// The card went and all that was said before dropped by its height.
