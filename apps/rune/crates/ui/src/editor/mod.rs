@@ -677,6 +677,7 @@ impl Editors {
 
     pub fn replace_next(&mut self, path: &str) {
         let now = self.now / 1000.0;
+        let before = self.docs.docs.get(path).map(|doc| (doc.version(), doc.editor.selection().range()));
         let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
         let fold_touch = {
             let Some(doc) = self.docs.docs.get_mut(path) else { return };
@@ -699,7 +700,10 @@ impl Editors {
         };
         if let Some(pane) = self.panes.get_mut(path) {
             pane.reveal = true;
-            pane.show = Some(Show::Near);
+            // Without a match nothing happened, and the view stays where it was scrolled to.
+            if self.docs.docs.get(path).map(|doc| (doc.version(), doc.editor.selection().range())) != before {
+                pane.show = Some(Show::Near);
+            }
             if let Some((edit_line, delta, caret, spans)) = fold_touch {
                 pane.retarget_closed(edit_line, delta, false, caret, &spans);
             }

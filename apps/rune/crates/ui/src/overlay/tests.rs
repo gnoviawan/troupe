@@ -943,5 +943,5 @@ fn a_submenu_longer_than_the_window_stays_inside_it_and_scrolls() {
     rt.settle_all();
     rt.frame(0.0);
     let last = rect(&rt, &last_key);
-    assert!(last[1] + last[3] <= sub[1] + sub[3] + 0.5, "a wheel brings the last row into it: {last:?} in {sub:?}");
+    assert!(last[1] >= sub[1] - 0.5 && last[1] + last[3] <= sub[1] + sub[3] + 0.5, "a wheel brings the last row into it: {last:?} in {sub:?}");
 }

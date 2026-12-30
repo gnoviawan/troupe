@@ -61,6 +61,10 @@ impl State {
             DeleteScope::Conversation => self.session.chat.acp.conversation_delete_ids(session_id),
             DeleteScope::Quick | DeleteScope::Older => vec![session_id.to_owned()],
         };
+        // A Retry that is still starting would send the deleted message.
+        if self.session.composer.launching.as_ref().and_then(|l| l.replaces.as_ref()).is_some_and(|old| ids.contains(old)) {
+            self.cancel_launch("rail.delete");
+        }
         log::info!("[rail] deleting a chat of {} session(s)", ids.len());
         for id in &ids {
             *self.rail.deleting.entry(id.clone()).or_default() += 1;

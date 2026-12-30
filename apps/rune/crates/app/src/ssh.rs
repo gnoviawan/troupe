@@ -88,8 +88,6 @@ pub struct HostForm {
     pub name: TextEdit,
     pub host: TextEdit,
     pub port: TextEdit,
-    /// The port the form opened with: one typed since wins over one in the address.
-    pub port_before: String,
     pub username: TextEdit,
     pub auth: String,
     pub key_path: TextEdit,

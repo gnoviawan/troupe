@@ -358,6 +358,21 @@ fn a_failed_start_waits_for_the_crashed_runes_server_to_release_the_data_dir() {
     assert!(log.contains("to release the data dir (released)"), "{log}");
 }
 
+/// A folder in the choice file's place: no start can read or write the failure count.
+#[test]
+fn two_failures_end_the_handoff_when_the_choice_cannot_be_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    fs::create_dir(choice_path(dir.path())).unwrap();
+    let (mut spawner, spawned) = script(&[Some(false), Some(false)]);
+    let outcome = hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO);
+    assert_eq!(
+        outcome,
+        open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
+    );
+    assert_eq!(spawned.borrow().len(), 2);
+}
+
 #[test]
 fn a_missing_install_opens_classic_to_fetch_it_and_keeps_the_choice() {
     let dir = tempfile::tempdir().unwrap();

@@ -1044,6 +1044,41 @@ fn a_terminal_the_host_did_not_kill_comes_back_and_one_that_is_gone_does_not() {
 }
 
 #[test]
+fn a_refused_close_attaches_the_terminal_again() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let config = crate::host::Host::quiet().http().clone();
+    // It waits for a route, so it dials nothing.
+    s.session.terms.host = Some(crate::term_host::TermHost::connect(config, std::sync::Arc::new(|| {}), true));
+    let call = refused_close(&mut s);
+    assert!(!s.session.terms.views.contains_key("pty-1"));
+    s.session.terms.sent.clear();
+    let running = json!({ "terminals": [{ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 40, "rows": 20, "claim": "c2" }] });
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(running) });
+    assert!(s.session.terms.views.contains_key("pty-1"), "its screen is back");
+    assert!(s.session.terms.sent.iter().any(|c| matches!(c, client::terminal::Command::Attach { claim, .. } if claim == "c2")));
+    assert_eq!(s.session.terms.names.get("pty-1").map(String::as_str), Some("api"));
+}
+
+#[test]
+fn a_refused_close_says_so_without_a_claim_and_for_a_lost_terminal() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    let unclaimed = json!({ "terminals": [{ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10 }] });
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(unclaimed) });
+    assert_eq!(s.toasts.visible()[0].title, "Not authorized for terminal");
+    assert!(!s.shows_terminal("pty-1"), "there is nothing to attach with");
+
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.sessions.sessions.get_mut("pty-1").expect("a session").status = model::terminal::Status::Lost { reason: "gone".into() };
+    s.reap_closed_tabs();
+    let (pane, tab) = tab_of(&s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert_eq!(s.session.terms.closing.len(), 1, "only the host knows whether it runs");
+}
+
+#[test]
 fn closing_a_terminal_that_ended_by_itself_asks_nothing_more() {
     let mut s = alpha_with_layout(serde_json::Value::Null);
     spawned(&mut s, 41, "pty-1");
@@ -1066,4 +1101,42 @@ fn a_pane_too_small_for_a_terminal_leaves_its_size_alone() {
     assert!(resize_payloads(&s).is_empty(), "a program would redraw for one row");
     s.terminal_measured("pty-1", 600.0, 40.0, &mut tx);
     assert_eq!(resize_payloads(&s).len(), 1);
+}
+
+/// The lines a user scrolled up to stay on screen while a program goes on printing.
+#[test]
+fn output_does_not_move_the_lines_being_read() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    let cells = std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::with_scrollback(40, 5, 50)));
+    let print = |from: usize, to: usize| {
+        let mut term = cells.lock().unwrap();
+        for n in from..to {
+            term.advance(format!("line {n}\r\n").as_bytes());
+        }
+    };
+    print(0, 30);
+    let mut view = crate::terminal::TermView::new(cells.clone());
+    view.hold_lines();
+    s.session.terms.views.insert("pty-1".into(), view);
+    let top = |s: &crate::State| {
+        let term = cells.lock().unwrap();
+        let line = term.screen_start() - s.session.terms.views["pty-1"].scrolled;
+        term.lines()[line].cells.iter().map(|c| c.text()).collect::<String>().trim().to_owned()
+    };
+    let output = |s: &mut crate::State| s.session.terms.views.get_mut("pty-1").expect("a view").hold_lines();
+    print(30, 31);
+    output(&mut s);
+    assert_eq!(s.session.terms.views["pty-1"].scrolled, 0, "at the bottom it follows the output");
+    s.session.terms.views.get_mut("pty-1").expect("a view").scrolled = 10;
+    let read = top(&s);
+    for (from, to) in [(31, 32), (32, 45)] {
+        print(from, to);
+        output(&mut s);
+        assert_eq!(top(&s), read, "after line {to}");
+    }
+    print(45, 200);
+    output(&mut s);
+    let view = &s.session.terms.views["pty-1"];
+    assert_eq!(view.scrolled, cells.lock().unwrap().screen_start(), "lines that are gone leave the oldest on top");
 }

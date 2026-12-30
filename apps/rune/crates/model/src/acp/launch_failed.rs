@@ -55,6 +55,13 @@ pub fn launch_config_id(session: &super::types::Session) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// Whether the chat is a launch's own (`isLaunchPlaceholderSessionId`): the host has never
+/// heard of it.
+#[must_use]
+pub fn is_launch_placeholder(session_id: &str) -> bool {
+    session_id.starts_with("launch-")
+}
+
 impl State {
     /// `isFailedLaunch`: a chat whose launch failed and offers Retry.
     pub fn is_failed_launch(&self, session_id: &str) -> bool {
