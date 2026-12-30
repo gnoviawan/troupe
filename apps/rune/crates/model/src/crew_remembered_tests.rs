@@ -107,8 +107,11 @@ fn several_changes_are_counted() {
     let (removed, undone) = (json!({"kind": "removed"}), json!({"undone": true}));
     assert_eq!(words(&[json!({}), json!({}), json!({})]), "Remembered 3 things");
     assert_eq!(words(&[json!({}), json!({}), removed.clone()]), "Remembered 2 things, forgot\u{a0}1");
-    assert_eq!(words(&[removed, undone.clone()]), "Forgot 1 thing, took back\u{a0}1");
+    assert_eq!(words(&[removed.clone(), undone.clone()]), "Forgot 1 thing, took back\u{a0}1");
     assert_eq!(words(&[undone.clone(), undone]), "Took back 2 things");
+    let changed = json!({"kind": "changed", "before": "On Mondays"});
+    assert_eq!(words(&[changed.clone(), removed.clone(), changed.clone(), removed]), "Changed 2 notes, forgot\u{a0}2");
+    assert_eq!(words(&[changed]), "Changed 1 note");
 }
 
 #[test]

@@ -90,6 +90,7 @@ pub(crate) enum MemoryStatus {
     Error(String),
 }
 
+#[derive(Default)]
 pub(crate) struct MemoryUi {
     /// The member this state belongs to. Switching members starts it over.
     pub member: Option<String>,
@@ -104,22 +105,8 @@ pub(crate) struct MemoryUi {
     pub add_command: Option<(String, String)>,
     /// The note id and command id of the latest remove. A retry after `closed` reuses it.
     pub remove_command: Option<(String, String)>,
-}
-
-impl Default for MemoryUi {
-    fn default() -> Self {
-        Self {
-            member: None,
-            status: MemoryStatus::Idle,
-            pending: None,
-            add: TextEdit::default(),
-            add_error: None,
-            show_all: false,
-            stale: false,
-            add_command: None,
-            remove_command: None,
-        }
-    }
+    /// "Ask Mia to tidy up".
+    pub tidy: super::memory_tidy::TidyUi,
 }
 
 /// `not_implemented` is the host dispatcher's answer to a request type it does not know; some
@@ -252,6 +239,7 @@ impl State {
     pub(crate) fn crew_about_tick(&mut self, focused: Option<&str>) -> bool {
         let mut changed = self.initiative_tab_tick(focused) | self.about_saved_tick();
         let Some(id) = self.about_member_id() else {
+            self.look_at_tidying(None);
             changed |= self.crew_ui.role.focused;
             self.crew_ui.role.focused = false;
             return changed;
@@ -272,6 +260,7 @@ impl State {
             AboutTab::Brain | AboutTab::Initiative => self.read_member_models(&id),
             AboutTab::Job | AboutTab::Routines => {}
         }
+        self.look_at_tidying((self.crew_ui.about_tab == AboutTab::Memory).then_some(id.as_str()));
         self.about_folder_tick(&id);
         changed
     }

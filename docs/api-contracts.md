@@ -1178,7 +1178,7 @@ The agent of a member's chat keeps what it was told, so the host tells it only w
 | Block | Holds | Told again |
 |---|---|---|
 | `<troupe-role member="<id>">` | `ROLE.md` after what holds for every member: what it always asks about first, and that work that repeats becomes a routine. Or that `ROLE.md` is empty now | Whole, when it changed |
-| `<troupe-memory>` | `MEMORY.md`, how to save a note and what is worth one, which is less for a member that learns skills | The notes that were added and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
+| `<troupe-memory>` | `MEMORY.md`, how to save a note and to change one, and what is worth a note, which is less for a member that learns skills | The notes that were added, those that have other words under the same id, and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
 | `<troupe-skills>` | The name of each skill that counts in this chat and when it is used, and how to follow and to save one. The part about saving only for a member that learns, and nothing at all when it has no skill and does not learn | Whole, when it changed |
 | `<troupe-place name="<group>">` | In a group's chat: the brief, the members, how to answer, the folder for its files | Whole, when it changed |
 | `<troupe-from-phone app="Telegram">` | In each turn the person wrote in a messenger: that they read the answer on their phone, that lines with `> ` are not their words, and that commands, money, posts and deleting wait for a screen of Troupe. When the message came late, also when it was written | Its name alone, and when it was written |
@@ -3791,15 +3791,15 @@ that asks (see [Groups that ask first](#groups-that-ask-first)). Two limits:
   The same holds in a group on `allowAll`, where every member may ask every other one and
   `canAsk` does not count.
 
-Six of the host's own MCP tools, `crew_hand_off`, `crew_until_done`, `crew_routine_propose`,
-`crew_look_back`, `crew_skill_read` and `crew_skill_save`, are allowed once without the user,
+Seven of the host's own MCP tools, `crew_hand_off`, `crew_until_done`, `crew_routine_propose`,
+`crew_look_back`, `crew_skill_read`, `crew_skill_save` and `crew_note_change`, are allowed once without the user,
 before the guard, and leave no entry in `crew_requests`. Each checks the member itself, and the
 work the first three start is judged again. This needs an
 allow-once option and a call the host can place at its own server, which only Claude's
 adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
 `mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
 client gave the session. One of that name from the user's own Claude settings has another
-source and asks. On every other agent the host answers the six tools as it answers every
+source and asks. On every other agent the host answers the seven tools as it answers every
 tool. The name `troupe` is the host's: a server a client or the user's list gives under it is
 left out of the session.
 
@@ -3824,6 +3824,8 @@ they do. A test holds the marks of each one and names what it touches
 - `crew_look_back` and `crew_skill_read` only read, so Codex does not ask for them either.
 - `crew_until_done` is closed: it changes a card in the member's own chat, and only the user's
   words or a press let the member go on.
+- `crew_note_change` is closed: it changes one line of the member's own notes, keeps what the
+  user wrote, and the user sees the change under the answer and can take it back.
 - `crew_skill_save` is closed: it changes nothing but the member's own skills, and the user sees
   each change and can take it back.
 - `crew_routine_propose` is closed, so Codex does not ask for it: the routine does not run

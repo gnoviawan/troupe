@@ -150,6 +150,8 @@ pub(crate) enum Call {
     Role { id: String, role: String },
     /// A read or a change of a member's notes, with its call id.
     Memory(MemoryPending, String, u64),
+    /// A member is asked to tidy its notes, with the call id.
+    Tidy(String, u64),
     /// A change of the notes that is taken back or put in place again, by its id.
     Remembered(String),
     /// A teammate's skills.
@@ -559,6 +561,10 @@ impl State {
             }
             Call::Memory(asked, id, call) => {
                 self.memory_answered(*asked, id, *call, result);
+                return;
+            }
+            Call::Tidy(id, call) => {
+                self.tidy_answered(id, *call, &result);
                 return;
             }
             Call::Remembered(id) => {
