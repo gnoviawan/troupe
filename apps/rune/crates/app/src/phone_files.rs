@@ -28,6 +28,8 @@ pub struct FolderMemory {
     project: String,
     /// The read is out.
     asked: bool,
+    /// The number of the newest read, over all projects: only its answer counts.
+    reads: u64,
     /// The stored folder is known: until then nothing is written over it.
     read: bool,
     /// What the store holds, as far as this client knows.
@@ -63,21 +65,23 @@ impl State {
             }
             self.session.explorer.phone_dir = left.remove(&project);
             let unstored = self.session.explorer.phone_dir.is_some();
-            self.phone.folder = FolderMemory { project: project.clone(), unstored, left, ..FolderMemory::default() };
+            self.phone.folder = FolderMemory { project: project.clone(), unstored, reads: before.reads, left, ..FolderMemory::default() };
         }
         if self.phone.folder.asked || self.phone.folder.read {
             return;
         }
         self.phone.folder.asked = true;
+        self.phone.folder.reads += 1;
+        let read = self.phone.folder.reads;
         let key = self.device_key(&folder_key(&project));
-        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::PhoneFolder(project));
+        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::PhoneFolder(project, read));
     }
 
     /// The stored folder came: the sheet goes there, now or when it opens next, unless the user
     /// moved on or it lies outside the project now.
-    pub(crate) fn phone_folder_read(&mut self, project: &str, result: Result<Option<Value>, WsError>) {
-        // Left and opened again, a project's folder is read once more: the first answer counts.
-        if self.phone.folder.project != project || !self.phone.folder.asked {
+    pub(crate) fn phone_folder_read(&mut self, project: &str, read: u64, result: Result<Option<Value>, WsError>) {
+        // Left and opened again, a project's folder is read once more: an older read is over.
+        if self.phone.folder.project != project || self.phone.folder.reads != read {
             return;
         }
         self.phone.folder.asked = false;

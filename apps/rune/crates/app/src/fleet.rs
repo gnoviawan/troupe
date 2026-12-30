@@ -424,6 +424,10 @@ impl State {
     /// One not connected yet connects. A link that gave up, or that started before the computer
     /// allowed this device, connects again.
     fn show_opened(&mut self, now: f64) -> bool {
+        // The last saves are on their way over the shown computer's link, which a switch replaces.
+        if matches!(self.quit, crate::quit::Quit::Leaving { .. }) {
+            return false;
+        }
         let Some(host_id) = self.troupe_connect.show_next.take() else { return false };
         let keys = &self.troupe_connect.remote_device_auth;
         let granted = keys.as_ref().is_some_and(|keys| keys.has_connect_grant(&host_id));
