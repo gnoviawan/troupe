@@ -1,6 +1,8 @@
 //! The phone's Files sheet (`MobileFileExplorer`) over the explorer state, and its row actions
 //! sheet: Rename, Duplicate and Delete, the delete asking first.
 
+use std::collections::BTreeMap;
+
 use model::explorer::in_spelling_of;
 use rune::El;
 use serde_json::{Value, json};
@@ -34,6 +36,8 @@ pub struct FolderMemory {
     writing: Option<String>,
     /// When a write that failed goes again.
     retry_at: f64,
+    /// Folders of other projects that weren't stored before the user went on.
+    left: BTreeMap<String, String>,
 }
 
 /// How long a failed write waits.
@@ -49,8 +53,14 @@ impl State {
     fn remember_phone_folder(&mut self) {
         let Some(project) = self.active_project().map(|p| p.id.clone()) else { return };
         if self.phone.folder.project != project {
-            self.phone.folder = FolderMemory { project: project.clone(), ..FolderMemory::default() };
-            self.session.explorer.phone_dir = None;
+            let before = std::mem::take(&mut self.phone.folder);
+            let mut left = before.left;
+            let moved = self.session.explorer.phone_dir.take().filter(|dir| before.read && before.saved.as_ref() != Some(dir));
+            if let Some(dir) = moved {
+                left.insert(before.project, dir);
+            }
+            self.session.explorer.phone_dir = left.remove(&project);
+            self.phone.folder = FolderMemory { project: project.clone(), left, ..FolderMemory::default() };
         }
         if self.phone.folder.asked || self.phone.folder.read {
             return;

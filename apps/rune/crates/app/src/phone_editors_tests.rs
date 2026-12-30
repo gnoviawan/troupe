@@ -368,3 +368,29 @@ fn a_toast_on_the_phone_leaves_the_composer_free() {
     let toast = found.iter().find(|e| !e.exiting && e.key.as_deref() == Some(&card)).expect("the toast's card").rect;
     assert!(toast[1] + toast[3] <= tray[1], "{toast:?} over {tray:?}");
 }
+
+/// The folder couldn't be stored, and the user opened another project's files before the retry.
+#[test]
+fn a_files_folder_that_was_not_stored_survives_another_project() {
+    let (mut rt, call) = files_opened();
+    answer_folder(&mut rt.state, call, "/w/alpha/src");
+    rt.state.session.explorer.browse("/w/alpha/docs".into());
+    crate::tests::polled(&mut rt);
+    let write = folder_calls(&rt.state, StoreWrite)[0].0;
+    refuse_call(&mut rt.state, write);
+    let to = |s: &mut State, id: &str, root: &str| {
+        s.close(ui::explorer::FILES);
+        s.select_project(id);
+        s.session.explorer.step(model::explorer::Event::Root(Some(root.into())));
+        s.open_files();
+    };
+    to(&mut rt.state, "p-b", "/w/beta");
+    assert_eq!(rt.state.session.explorer.phone_folder().as_deref(), Some("/w/beta"));
+    to(&mut rt.state, "p-a", "/w/alpha");
+    let reads = folder_calls(&rt.state, StoreRead);
+    answer_folder(&mut rt.state, reads.last().expect("a read").0, "/w/alpha/src");
+    assert_eq!(rt.state.session.explorer.phone_folder().as_deref(), Some("/w/alpha/docs"));
+    crate::tests::polled(&mut rt);
+    assert_eq!(written(&rt.state).last().map(String::as_str), Some("/w/alpha/docs"), "and it is stored now");
+    assert_eq!(written(&rt.state).len(), 2);
+}
