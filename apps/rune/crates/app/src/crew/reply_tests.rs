@@ -232,6 +232,50 @@ fn the_message_has_the_quote_over_the_words_in_both_workspaces() {
     }
 }
 
+/// The message that is answered is a long one, and the reply quotes how it begins.
+fn answers_a_long_one(s: &mut State) {
+    let long = "The bags are on the shelf by the window, and the labels are in the second drawer. ".repeat(6);
+    if let Some(room) = s.crew_ui.rooms.group(GROUP) {
+        let at = |id: &str| room.room.message(id).map(|message| message.at).expect("the reply");
+        let text = quoted("Bima", &long).expect("a quote").over(TYPED);
+        let said = json!({"memberId": "bima", "memberName": "Bima", "state": "done", "text": long, "createdAt": at("m2") - 60_000, "startedAt": at("m2") - 60_000, "finishedAt": at("m2") - 30_000});
+        let mut said = crate::crew_rooms_tests::turn("t-stock", 3, &said);
+        said["rev"] = json!(40);
+        let reply = json!({"kind": "message", "id": "m2", "seq": 5, "rev": 41, "groupId": GROUP, "at": at("m2"), "text": text, "mentions": ["bima"]});
+        s.apply(room_delta(&json!([said, reply])));
+    }
+    if let Some(messages) = s.session.chat.acp.messages.get_mut(CHAT) {
+        let reply = quoted("Raka", &long).expect("a quote").over("Good. Post it at ten.");
+        for (id, role, words) in [("a1", "agent", &long), ("turn:u3", "user", &reply)] {
+            let Some(message) = messages.iter_mut().find(|message| message.id == id) else { return };
+            let row = json!({"id": id, "role": role, "blocks": [{"type": "text", "text": words}], "streaming": false, "timestamp": message.timestamp});
+            *message = serde_json::from_value(row).expect("a message");
+        }
+    }
+}
+
+#[test]
+fn a_long_quote_takes_three_lines_and_still_leads_to_its_message() {
+    for of in REPLIED {
+        for size in [DESKTOP, PHONE, SMALL] {
+            let mut rt = drawn(of, size);
+            update(&mut rt, answers_a_long_one);
+            let quote = quote_of(&rt);
+            let height = |rt: &Runtime<State>| rect(rt, quote)[3];
+            // Three lines of 22 to 24. With the room of a finger one line has 44.
+            let (least, most) = if size == DESKTOP { (66.0, 72.0) } else { (88.0, 92.0) };
+            let all = height(&rt);
+            assert!(all > least - 0.5 && all < most + 0.5, "{quote} {size:?}: {all}");
+            update(&mut rt, |s| s.now += 1.0);
+            assert_eq!(height(&rt), all, "{quote} {size:?}: it keeps its height");
+            let label = rt.elements().iter().find(|e| e.key.as_deref() == Some(quote)).and_then(|e| e.label.clone());
+            assert!(label.is_some_and(|label| label.starts_with("Show what ") && label.ends_with('…')), "{quote} {size:?}");
+            tap(&mut rt, quote);
+            assert_eq!(rt.state.marked_message(), Some(if quote == "crew-quote-m2" { "t-stock" } else { "a1" }));
+        }
+    }
+}
+
 /// Twelve more answers, then one more message that answers the same.
 fn far_down(s: &mut State) {
     let long = "The bags are on the shelf by the window, and the labels are in the second drawer. ".repeat(4);
@@ -355,6 +399,8 @@ fn a_phone_has_it_under_the_last_answer_and_in_the_sheet_of_every_other() {
             });
         });
         assert!(tells(&rt, "Reply to Raka"));
+        let title = |words: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words));
+        assert!(title("Message") && !title("Reply"), "the title is no second Reply");
         tap_settled(&mut rt, "message-sheet-reply");
         assert!(present(&rt, STRIP) && !present(&rt, "message-sheet-reply"));
     }
@@ -424,6 +470,31 @@ fn a_reply_that_is_taken_back_is_a_strip_and_words_again() {
     tap(&mut rt, "crew-group-back-add");
     let (words, to) = room(&rt);
     assert_eq!((words, to.map(|to| to.member.as_str())), ("Bima then order 20 kg.", Some("raka")));
+}
+
+/// The quote writes a name with another ": " in it without that sign.
+#[test]
+fn the_author_of_a_reply_that_is_taken_back_is_known_by_any_name() {
+    let mut s = scene(crew::group_reply_scene);
+    let bima = s.crew.members.iter_mut().find(|m| m.id == "bima").expect("Bima");
+    bima.name = "Stock: Bima".into();
+    let sent = Reply::to("Stock: Bima", "I'd cap the promo at 80.").expect("a quote").over("Then order 20 kg.");
+    let (to, words) = s.split_group_reply(GROUP, &sent);
+    assert_eq!((to.map(|to| to.member).as_deref(), words), (Some("bima"), "Then order 20 kg."));
+}
+
+#[test]
+fn a_reply_that_is_refused_is_a_strip_and_words_again() {
+    let mut s = scene(crew::code_chat_reply_scene);
+    let host = Host::Chat(CHAT.into());
+    s.draft_mut(&host).edit.insert("Tag the bakery too.");
+    let reply = s.reply_in(&host).cloned();
+    assert!(reply.is_some());
+    s.session.chat.acp.sessions.remove(CHAT);
+    s.composer_send(&host);
+    assert!(!s.toasts.visible().is_empty(), "it was sent and refused");
+    let draft = s.draft(&host).expect("a draft");
+    assert_eq!((draft.edit.text.as_str(), &draft.reply), ("Tag the bakery too.", &reply));
 }
 
 #[test]

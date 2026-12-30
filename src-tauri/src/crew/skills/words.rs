@@ -4,6 +4,7 @@
 //! come together over the gap.
 
 use agent_client_protocol::schema::v1::ContentBlock;
+use troupe_crew_words::first_words::is_unseen;
 
 use crate::crew::check::CHECK_OPENS;
 use crate::crew::follow_up::EDIT_OPENS;
@@ -47,14 +48,27 @@ pub fn own_words(text: &str) -> String {
     if BY_HOST.iter().any(|opening| start.starts_with(opening)) {
         return String::new();
     }
-    let text = without_labels(&without_pills(&without_skills(text)));
+    let text = without_pills(&without_skills(text));
+    // Before the labels: a sign of theirs in a quote would take the lines
+    // between it and a real one along, and with them the sign of the quote.
+    without_labels(&without_quotes(&text))
+}
+
+fn without_quotes(text: &str) -> String {
     let cut = CUT.to_string();
     let own = |line| if is_quoted(line) { cut.as_str() } else { line };
     text.lines().map(own).collect::<Vec<_>>().join("\n")
 }
 
+/// A sign that nobody sees before the `>` hides no quote, and neither does one
+/// that an app writes for itself.
 fn is_quoted(line: &str) -> bool {
-    line.trim_start().starts_with('>')
+    let is_passed_over = |c: char| {
+        c.is_whitespace()
+            || is_unseen(c)
+            || matches!(c, '\u{200c}' | '\u{200d}' | '\u{e000}'..='\u{f8ff}')
+    };
+    line.trim_start_matches(is_passed_over).starts_with('>')
 }
 
 /// Whether there is a word in `text`, and not only what [`typed`] left there.

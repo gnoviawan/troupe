@@ -99,7 +99,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         return out;
     }
     // A message that a quote leads to is nobody's note: it has no colour and no line at its side.
-    let Some(color) = color else { return out.radius(6.0).fill(ctx.t.colors.foreground.alpha(FLASH)) };
+    let Some(color) = color else { return out.child(el().pin(Some(-8.0), Some(0.0), Some(-8.0), Some(0.0)).radius(8.0).fill(ctx.t.colors.foreground.alpha(FLASH))) };
     let ink = super::user_chips::note_hue(ctx.t, color);
     out.radius(6.0).fill(ink.alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], ink)
 }

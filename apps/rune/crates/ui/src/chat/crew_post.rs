@@ -66,13 +66,16 @@ fn title(t: &Tokens, mark: &'static Icon, words: String, phone: bool) -> El {
 
 pub(super) fn view(t: &Tokens, id: &str, post: &Post<'_>, phone: bool) -> El {
     let words = post.kind.word().map_or_else(|| post.name.to_owned(), |word| format!("{word} · {}", post.name));
+    let font = if phone { TEXT_TOUCH } else { crate::type_::TEXT_SM };
+    let plain = |words: &str| text(words.to_owned()).font(font).color(t.colors.foreground).wrap_anywhere();
     let body = (!post.body.is_empty()).then(|| {
-        text(post.body.to_owned())
-            .key(format!("crew-post-body-{id}"))
-            .font(if phone { TEXT_TOUCH } else { crate::type_::TEXT_SM })
-            .color(t.colors.foreground)
-            .wrap_anywhere()
-            .pl(20.0)
+        // What a person wrote in a group can answer a message there.
+        let (reply, typed) = if post.kind == Kind::Group { model::crew_via::split(post.body) } else { (None, post.body) };
+        let body = match reply {
+            Some(reply) => super::via::over(super::via::answered(t, font, &reply), (!typed.trim().is_empty()).then(|| plain(typed))),
+            None => plain(typed),
+        };
+        body.key(format!("crew-post-body-{id}")).pl(20.0)
     });
     col()
         .key(format!("crew-post-{id}"))

@@ -24,8 +24,13 @@ impl Reply {
     #[must_use]
     pub fn to(name: &str, words: &str) -> Option<Self> {
         let words = one_line(words);
-        // The first ": " of the line ends the name.
-        (!words.is_empty()).then(|| Self { name: one_line(name).replace(": ", " "), words })
+        (!words.is_empty()).then(|| Self { name: name_in(name), words })
+    }
+
+    /// Whether it is a message of `name`.
+    #[must_use]
+    pub fn is_of(&self, name: &str) -> bool {
+        self.name == name_in(name)
     }
 
     /// What goes before what the person `typed` and what goes after it, to make the message that goes
@@ -53,6 +58,11 @@ impl Reply {
         let (name, words) = line.split_once(": ").filter(|(name, words)| !name.is_empty() && !words.is_empty())?;
         Some(Self { name: name.to_owned(), words: words.trim_end().to_owned() })
     }
+}
+
+/// `name` as it stands in the line of a quote, where the first ": " ends it.
+fn name_in(name: &str) -> String {
+    one_line(name).replace(": ", " ")
 }
 
 fn is_command(typed: &str) -> bool {
