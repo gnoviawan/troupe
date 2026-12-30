@@ -966,9 +966,16 @@ async fn replayed_spawn_finds_the_stamped_pty_and_issues_a_fresh_claim() {
         .replay_spawn("cmd-spawn-1", Some("p"))
         .expect("replayed spawn");
     assert_eq!(replay.info.id, spawned.info.id);
-    assert_ne!(replay.claim, spawned.claim, "the resender gets a fresh claim");
-    assert!(manager.verify_claim(&spawned.info.id, &spawned.claim).is_ok());
-    assert!(manager.verify_claim(&spawned.info.id, &replay.claim).is_ok());
+    assert_ne!(
+        replay.claim, spawned.claim,
+        "the resender gets a fresh claim"
+    );
+    assert!(manager
+        .verify_claim(&spawned.info.id, &spawned.claim)
+        .is_ok());
+    assert!(manager
+        .verify_claim(&spawned.info.id, &replay.claim)
+        .is_ok());
     assert_eq!(manager.get_all().len(), 1, "a replay never spawns again");
 
     // Nobody attached (e.g. a concurrent resend before the first client
@@ -978,8 +985,12 @@ async fn replayed_spawn_finds_the_stamped_pty_and_issues_a_fresh_claim() {
         .replay_spawn("cmd-spawn-1", Some("p"))
         .expect("replayed spawn");
     assert!(manager.verify_claim(&spawned.info.id, &again.claim).is_ok());
-    assert!(manager.verify_claim(&spawned.info.id, &spawned.claim).is_ok());
-    assert!(manager.verify_claim(&spawned.info.id, &replay.claim).is_ok());
+    assert!(manager
+        .verify_claim(&spawned.info.id, &spawned.claim)
+        .is_ok());
+    assert!(manager
+        .verify_claim(&spawned.info.id, &replay.claim)
+        .is_ok());
 
     manager.force_kill(&spawned.info.id).await.unwrap();
 }
@@ -1031,7 +1042,9 @@ async fn replayed_spawn_does_not_resurrect_a_revoked_claim() {
         .expect("revoke");
 
     assert!(manager.replay_spawn("cmd-spawn-3", Some("p")).is_none());
-    assert!(manager.verify_claim(&spawned.info.id, &spawned.claim).is_err());
+    assert!(manager
+        .verify_claim(&spawned.info.id, &spawned.claim)
+        .is_err());
 
     manager.force_kill(&spawned.info.id).await.unwrap();
 }
@@ -1044,7 +1057,9 @@ async fn terminal_set_observer_hears_each_change_of_the_project_once() {
     let manager = crate::web::test_pty_manager();
     let heard = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
     let sink = Arc::clone(&heard);
-    manager.set_terminal_set_observer(Arc::new(move |project| sink.lock().push(project.to_string())));
+    manager.set_terminal_set_observer(Arc::new(move |project| {
+        sink.lock().push(project.to_string())
+    }));
 
     let spawned = manager
         .spawn(
@@ -1057,7 +1072,10 @@ async fn terminal_set_observer_hears_each_change_of_the_project_once() {
         .await
         .expect("spawn");
     // A terminal without a project belongs to no scope.
-    let loose = manager.spawn(SpawnOptions::default(), None).await.expect("spawn loose");
+    let loose = manager
+        .spawn(SpawnOptions::default(), None)
+        .await
+        .expect("spawn loose");
     let set = manager.terminal_set("proj-x");
     assert_eq!(set.len(), 1);
     assert_eq!(set[0].terminal_id, spawned.info.id);
@@ -1107,4 +1125,62 @@ fn merge_environment_expands_custom_refs_against_process_env() {
         !path.contains(&format!("${var}")) && !path.contains("$PATH"),
         "no reference may survive expansion, got: {path}"
     );
+}
+
+/// A project folder that is a link opens as the folder it points to, and one that is gone is
+/// refused rather than replaced by another.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_terminal_opens_in_the_folder_a_link_points_to() {
+    let manager = crate::web::test_pty_manager();
+    let base = std::env::temp_dir().join(format!("troupe-pty-link-{}", uuid::Uuid::new_v4()));
+    let real = base.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    let real = std::fs::canonicalize(&real).unwrap();
+    let link = base.join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let options = |cwd: &std::path::Path| SpawnOptions {
+        cwd: Some(cwd.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+
+    let spawned = manager.spawn(options(&link), None).await.expect("spawn");
+    assert_eq!(spawned.info.cwd, real.to_string_lossy());
+    manager.force_kill(&spawned.info.id).await.unwrap();
+
+    let error = manager
+        .spawn(options(&base.join("gone")), None)
+        .await
+        .err()
+        .expect("no such folder");
+    assert!(error.contains("Invalid working directory"), "{error}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Cleanup ends the program first. The other way round it waits for output that never ends, five
+/// seconds for each terminal, and leaves the reader thread behind (#390).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cleanup_ends_a_quiet_program_without_waiting_for_its_output() {
+    let manager = crate::web::test_pty_manager();
+    let spawned = manager
+        .spawn(
+            SpawnOptions {
+                program: Some("sleep".to_string()),
+                args: Some(vec!["300".to_string()]),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("spawn");
+    let instance = manager.get(&spawned.info.id).expect("the terminal");
+    let took = tokio::task::spawn_blocking(move || {
+        let start = std::time::Instant::now();
+        PtyManager::cleanup_terminal_resources_sync(instance, true);
+        start.elapsed()
+    })
+    .await
+    .unwrap();
+    assert!(took < std::time::Duration::from_secs(4), "it took {took:?}");
 }

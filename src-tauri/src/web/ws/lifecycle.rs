@@ -114,7 +114,7 @@ pub(super) async fn handle_promote_session(
             tracing::info!(
                 target: "termul::web::ws",
                 agent_id = %parsed.agent_id,
-                session_id = %session_id,
+                session_id = %crate::logging::redact_session_id(&session_id),
                 "promote_session: warm-pool session promoted to durable"
             );
             WsReply::ok(id, Some(json!({})))
@@ -125,7 +125,7 @@ pub(super) async fn handle_promote_session(
             tracing::warn!(
                 target: "termul::web::ws",
                 agent_id = %parsed.agent_id,
-                session_id = %session_id,
+                session_id = %crate::logging::redact_session_id(&session_id),
                 error = %e,
                 "promote_session: unknown session"
             );
@@ -135,7 +135,7 @@ pub(super) async fn handle_promote_session(
             tracing::warn!(
                 target: "termul::web::ws",
                 agent_id = %parsed.agent_id,
-                session_id = %session_id,
+                session_id = %crate::logging::redact_session_id(&session_id),
                 error = %e,
                 "promote_session: promotion failed"
             );
@@ -476,7 +476,7 @@ pub(super) async fn handle_register_discovered_session(
         Ok(metadata) => {
             tracing::info!(
                 target: "termul::web::ws",
-                session_id = %metadata.session_id,
+                session_id = %crate::logging::redact_session_id(&metadata.session_id),
                 "register_discovered_session: metadata promoted"
             );
             relay.note_session_registered_inherent(&metadata.session_id);
