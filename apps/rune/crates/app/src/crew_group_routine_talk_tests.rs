@@ -234,6 +234,55 @@ fn a_run_that_ended_is_told_once_in_the_words_of_the_push() {
     assert_eq!(told(&ends("failed", "", false)), [("Shop team", "Plan for the week: Something went wrong while Nina was working.")]);
 }
 
+/// The host stops waiting after 2 hours and tells the run when Nina is done.
+#[test]
+fn a_run_that_took_too_long_is_told_with_what_came_of_it() {
+    let mut s = away();
+    s.crew_rooms_activity(&groups(Some("done"), 3));
+    let mut said = conversation("failed", "");
+    said["entries"][1]["reason"] = json!("still_working");
+    let mut late = conversation("done", "Tuesday: the roast.")["entries"][1].clone();
+    for (field, value) in [("id", json!("t9")), ("seq", json!(9)), ("rev", json!(9)), ("follows", json!("t7")), ("chatTurnId", json!("crew-t9"))] {
+        late[field] = value;
+    }
+    said["entries"].as_array_mut().expect("entries").push(late);
+    answer(&mut s, READ, Ok(said));
+    assert_eq!(told(&s), [("Shop team", "Plan for the week: Tuesday: the roast.")]);
+}
+
+#[test]
+fn a_run_is_told_also_when_the_clock_was_set_back() {
+    let mut before = groups(Some("stopped"), 3);
+    before["groups"][0]["routineEnded"]["runId"] = json!("g6");
+    before["groups"][0]["routineEnded"]["at"] = json!(RUN_AT + 86_400_000);
+    let mut s = away();
+    s.crew_rooms_activity(&before);
+    s.crew_rooms_activity(&groups(Some("done"), 3));
+    answer(&mut s, READ, Ok(conversation("done", "Tuesday: the roast.")));
+    assert_eq!(told(&s), [("Shop team", "Plan for the week: Tuesday: the roast.")]);
+}
+
+/// Much was said since the routine posted.
+#[test]
+fn a_run_whose_answer_is_far_back_is_told_in_general_words() {
+    let ends = |how: &str, hides: bool| {
+        let mut s = away();
+        s.push.hide_content = hides;
+        s.crew_rooms_activity(&groups(Some(how), 3));
+        answer(&mut s, READ, Ok(json!({"groupId": "shop-team", "entries": [], "hasMore": true})));
+        s
+    };
+    assert_eq!(told(&ends("failed", false)), [("Shop team", "Plan for the week: Didn't finish.")]);
+    assert_eq!(told(&ends("failed", true)), [("Troupe", "A teammate couldn't answer.")]);
+    assert_eq!(told(&ends("done", true)), [("Troupe", "A teammate is done.")]);
+    let mut s = ends("done", false);
+    assert_eq!(told(&s), [("Shop team", "Plan for the week: Is done.")]);
+    let notice = s.notify.sent[0].clone();
+    assert_eq!(notice.id.as_deref(), Some("routine-g7"));
+    s.notification_clicked(&notice.target.expect("a way there").encode());
+    assert_eq!(s.crew.crew_page, CrewPage::Group { id: "shop-team".into() });
+}
+
 #[test]
 fn a_run_is_not_told_to_who_has_seen_it_or_stopped_it() {
     let asks = |s: &State| calls(s, READ).len();

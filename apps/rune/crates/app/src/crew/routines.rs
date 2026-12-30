@@ -47,7 +47,6 @@ const ANSWER_MS: f64 = 30.0 * 60_000.0;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RunsOf {
     Member(String),
-    Group(String),
     Routine(String),
     Today,
     /// Everyone's, for Schedule and Activity.
@@ -58,7 +57,6 @@ impl RunsOf {
     fn payload(&self) -> Value {
         match self {
             RunsOf::Member(id) => json!({"memberId": id, "limit": RUNS_READ}),
-            RunsOf::Group(id) => json!({"groupId": id, "limit": RUNS_READ}),
             RunsOf::Routine(id) => json!({"routineId": id, "limit": RUNS_READ}),
             RunsOf::Today => json!({"limit": routines::RUNS_LISTED}),
             RunsOf::Week => json!({"limit": routines::RUNS_LISTED}),
@@ -482,6 +480,10 @@ impl State {
     pub(crate) fn crew_routines_watched(&mut self, value: &Value) {
         match self.crew_ui.routines.list.replace(value) {
             Ok(proposals) => {
+                let left_out = self.crew_ui.routines.list.left_out;
+                if left_out > 0 {
+                    log::warn!("[crew.routines] {left_out} routines cannot be read and are left out");
+                }
                 self.drop_landed_routines();
                 self.keep_deleted_routines();
                 self.routines_changed(proposals);

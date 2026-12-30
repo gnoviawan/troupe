@@ -318,10 +318,10 @@ impl RoutineRun {
         self.summary.as_deref().map(str::trim).filter(|s| !s.is_empty())
     }
 
-    /// One plain line about how it went. `who` is the teammate's name or the group's, and `clock`
-    /// prints a time of day.
+    /// One plain line about how it went. `clock` prints a time of day.
     #[must_use]
-    pub fn line(&self, who: &str, clock: impl Fn(i64) -> String) -> String {
+    pub fn line<'a>(&self, who: impl Into<Who<'a>>, clock: impl Fn(i64) -> String) -> String {
+        let who = who.into();
         match self.status {
             RunStatus::Running => "Working on it".to_owned(),
             RunStatus::Cancelled => "Stopped by you".to_owned(),
@@ -341,10 +341,43 @@ impl RoutineRun {
 
     /// The line for Recent runs, where a late run's result says more than its lateness.
     #[must_use]
-    pub fn result(&self, who: &str, clock: impl Fn(i64) -> String) -> String {
+    pub fn result<'a>(&self, who: impl Into<Who<'a>>, clock: impl Fn(i64) -> String) -> String {
         match (self.status, self.summary()) {
             (RunStatus::Succeeded, Some(summary)) => summary.to_owned(),
             _ => self.line(who, clock),
+        }
+    }
+}
+
+/// Whom the words about a run speak of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who<'a> {
+    /// The teammate whose routine ran.
+    Member(&'a str),
+    /// The group whose routine ran, and who answered there, where this device knows it. The host does
+    /// not say it of a run.
+    Group { group: &'a str, member: Option<&'a str> },
+}
+
+impl<'a> From<&'a str> for Who<'a> {
+    fn from(member: &'a str) -> Self {
+        Self::Member(member)
+    }
+}
+
+impl<'a> Who<'a> {
+    /// Whose routine it is.
+    fn home(self) -> &'a str {
+        match self {
+            Self::Member(name) | Self::Group { group: name, .. } => name,
+        }
+    }
+
+    /// Who worked, or `nameless`.
+    fn teammate(self, nameless: &'a str) -> &'a str {
+        match self {
+            Self::Member(name) => name,
+            Self::Group { member, .. } => member.unwrap_or(nameless),
         }
     }
 }
@@ -407,11 +440,11 @@ impl<'a> AppProblem<'a> {
 
 /// Why a one-time routine failed at its only slot. A repeating routine is skipped for the same
 /// reasons, and its next slot makes up for it.
-fn only_slot_words(reason: &str, member: &str) -> Option<String> {
-    match reason {
-        "paused" => Some("Paused when it was due".to_owned()),
-        "member_busy" => Some(format!("{member} was busy when it was due")),
-        "overlap" => Some("The run before was still going when it was due".to_owned()),
+fn only_slot_words(reason: &str, who: Who<'_>) -> Option<String> {
+    match (reason, who) {
+        ("paused", _) => Some("Paused when it was due".to_owned()),
+        ("member_busy", Who::Member(name)) => Some(format!("{name} was busy when it was due")),
+        ("overlap", _) => Some("The run before was still going when it was due".to_owned()),
         _ => None,
     }
 }
@@ -423,16 +456,20 @@ pub fn time_has_passed(message: &str) -> bool {
     message.contains("time of this routine has passed")
 }
 
-/// A run's stop reason in plain words. `member` is the group's name for a group's run.
+/// A run's stop reason in plain words.
 #[must_use]
-pub fn reason_words(reason: &str, member: &str) -> String {
+pub fn reason_words<'a>(reason: &str, who: impl Into<Who<'a>>) -> String {
+    let who = who.into();
+    let member = who.teammate("The teammate");
     if let Some(problem) = AppProblem::parse(reason) {
         return problem.words(member);
     }
     match reason {
         "paused" => "Paused, didn't run".to_owned(),
         "archived" => "Archived, didn't run".to_owned(),
-        "nobody_answers" => format!("Nobody answers in {member}"),
+        "nobody_answers" => format!("Nobody answers in {}", who.home()),
+        // A group's message waits there for a day.
+        "member_busy" if matches!(who, Who::Group { .. }) => "Waited a whole day and never started".to_owned(),
         "member_busy" => format!("{member} was busy"),
         "missed" => "Skipped, your computer was asleep".to_owned(),
         "still_working" => "Still working after 2 hours".to_owned(),
@@ -440,7 +477,7 @@ pub fn reason_words(reason: &str, member: &str) -> String {
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
         "account_move_failed" => format!("{member} couldn't go on after an account change"),
-        "cannot_ask_first" => format!("Not sent, {member}'s AI can't ask you first"),
+        "cannot_ask_first" => format!("Not sent, {}'s AI can't ask you first", who.teammate("the teammate")),
         "agent_not_installed" => format!("{member}'s AI isn't installed"),
         "agent_did_not_start" => format!("{member}'s AI didn't start"),
         "chat_unavailable" | "chat_did_not_open" | "chat_refused_the_turn" => {
@@ -484,20 +521,22 @@ pub struct Routines {
     pub status: Status,
     all: Vec<CrewRoutine>,
     for_groups: bool,
+    /// How many of the newest list this client could not read.
+    pub left_out: usize,
 }
 
 impl Routines {
     /// Replace the list with the host's. Answers whose it is and the routine for each proposal that
-    /// was not waiting before; nothing in the first list is news.
+    /// was not waiting before; nothing in the first list is news. A routine this client cannot read
+    /// is left out rather than hiding the rest.
     pub fn replace(&mut self, value: &Value) -> Result<Vec<(Whose, String)>, serde_json::Error> {
-        let mut next: Vec<CrewRoutine> =
-            serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
+        let of_members: Vec<Value> = serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
         // An older host has none for groups and does not say so.
-        let of_groups = value.get("groupRoutines").cloned();
+        let of_groups = value.get("groupRoutines").and_then(Value::as_array);
         let for_groups = of_groups.is_some();
-        if let Some(of_groups) = of_groups {
-            next.extend(serde_json::from_value::<Vec<CrewRoutine>>(of_groups)?);
-        }
+        let sent = of_members.iter().chain(of_groups.into_iter().flatten());
+        let next: Vec<CrewRoutine> = sent.clone().filter_map(|routine| CrewRoutine::deserialize(routine).ok()).collect();
+        self.left_out = sent.count() - next.len();
         let mut proposals = Vec::new();
         if self.status == Status::Ready {
             for routine in next.iter().filter(|r| r.proposed) {
