@@ -4,7 +4,7 @@
 use super::files_tests::{file, send, PNG};
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
-use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
+use crate::acp::session_persistence::{replay_reads, PersistedEventRecord, SESSION_SCHEMA_VERSION};
 use crate::crew::another_ai::GoOn;
 
 /// The other group that ana is in, "Ads team".
@@ -517,6 +517,30 @@ async fn many_topics_are_looked_through_in_a_few_looks() {
         };
     }
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// Each can be long, so a look in another place leaves them alone.
+#[tokio::test]
+async fn chats_with_the_user_are_read_only_when_a_look_can_find_them() {
+    let (host, history) = quiet().await;
+    let (old, own) = ("ana-looked-old", "ana-looked-now");
+    goes_on(&host, &history, old, true).await;
+    let talk = (1, "What does the lamp cost?", "It costs 45 euro.");
+    talked_in(&history, old, now(), talk, json!({}));
+    goes_on(&host, &history, own, true).await;
+    let was_read = || [old, own].map(|chat| replay_reads(chat).reads > 0);
+
+    for place in ["teammates", "ideas", "Ads team"] {
+        let found = finds(&host, own, at(place)).await;
+        assert!(found.contains("Nothing was found."), "{found}");
+        assert_eq!(was_read(), [false, false], "{place}");
+    }
+    assert_eq!(refused(&host, own, at("nowhere")).await.0, "no_such_place");
+    finds(&host, &in_ads(), at("here")).await;
+    assert_eq!(was_read(), [false, false]);
+    let found = finds(&host, own, at("user")).await;
+    assert!(found.contains("45 euro"), "{found}");
+    assert_eq!(was_read(), [true, true]);
 }
 
 #[tokio::test]

@@ -159,6 +159,18 @@ impl Looker {
         }
     }
 
+    /// The chats outside a group that the member works in now.
+    fn open_chats(&self) -> Vec<ItsChat> {
+        let chats = self.crew.chats_of(&self.member).into_iter();
+        let open = chats.filter(|chat| !chat.ended && chat.place.group().is_none());
+        open.map(|chat| ItsChat {
+            id: chat.chat_id,
+            place: chat.place,
+            earlier: None,
+        })
+        .collect()
+    }
+
     /// Whether the member hears here of the group, or of work outside one.
     fn may_tell(&self, group: Option<&str>) -> bool {
         group.is_none_or(|id| {
@@ -297,27 +309,23 @@ impl RoomsEngine {
         let id = id
             .map(|id| PieceId::parse(id).ok_or(LookBackError::NoPiece))
             .transpose()?;
-        let is_here = ask.place.as_deref().map(str::trim) == Some("here");
-        let asks_for_talks = match id {
-            Some(id) => !matches!(id, PieceId::Entry(_)),
-            None => !is_here || looker.place.group().is_none(),
+        let Some(id) = id else {
+            let engine = Arc::clone(&self);
+            let named = ask.place.clone();
+            let (looker, wanted) = beside(move || {
+                let look = looker.look();
+                let worked_in = engine.store.worked_in(look.member, look.hire)?;
+                let wanted = looker.wanted(named.as_deref(), &worked_in)?;
+                Ok((looker, wanted))
+            })
+            .await?;
+            let (chats, since) = self.chats_with(&looker, &wanted, ask.before);
+            let saved = self.saved_talks(chats, since).await;
+            return beside(move || self.list(&looker, wanted, saved, &ask)).await;
         };
-        let saved = if asks_for_talks {
-            let (chats, since) = self.chats_to_read(&looker, id, ask.before);
-            self.saved_talks(chats, since).await
-        } else {
-            Saved::default()
-        };
-        // SQLite may wait for the disk.
-        tokio::task::spawn_blocking(move || match id {
-            Some(id) => self.one(&looker, id, saved, &ask),
-            None => self.list(&looker, saved, &ask),
-        })
-        .await
-        .map_err(|error| {
-            log::error!("[crew-rooms] a look back stopped: {error}");
-            LookBackError::Stopped
-        })?
+        let chats = self.chat_of_piece(&looker, id);
+        let saved = self.saved_talks(chats, None).await;
+        beside(move || self.one(&looker, id, saved, &ask)).await
     }
 
     fn looker(&self, chat: &str) -> Result<Looker, LookBackError> {
@@ -337,52 +345,64 @@ impl RoomsEngine {
         })
     }
 
-    /// The chats outside a group that the piece `id` or a list may come from,
-    /// and since when a list has all there is, when older ones are left for the
-    /// next look. With the user it had one for each topic, and one for each AI.
-    fn chats_to_read(
+    /// The chats outside a group that a list of what is `wanted` may come from.
+    /// Each can be long, so no other one is read. And since when the list has all
+    /// there is, when older ones are left for the next look.
+    fn chats_with(
         &self,
         looker: &Looker,
-        id: Option<PieceId>,
+        wanted: &Wanted,
         before: Option<i64>,
     ) -> (Vec<ItsChat>, Option<i64>) {
-        let open = looker.crew.chats_of(&looker.member).into_iter();
-        let open = open.filter(|chat| !chat.ended && chat.place.group().is_none());
-        let mut chats: Vec<ItsChat> = open
-            .map(|chat| ItsChat {
-                id: chat.chat_id,
-                place: chat.place,
-                earlier: None,
-            })
-            .collect();
+        let mut chats = looker.open_chats();
+        chats.retain(|chat| wanted.has(&chat.place));
+        if !wanted.has(&Place::Personal) {
+            return (chats, None);
+        }
+        let earlier = self.earlier_chats(looker);
+        let ended = |at: usize| earlier.get(at).and_then(|(_, ended)| *ended);
+        // A chat began when the one before it ended.
+        let is_newer = |at: &usize| ended(at + 1) >= Some(before.unwrap_or(i64::MAX));
+        let from = (0..earlier.len()).take_while(is_newer).count();
+        let to = earlier.len().min(from + MAX_EARLIER);
+        chats.extend(earlier[from..to].iter().map(|(chat, _)| chat.clone()));
+        (chats, ended(to).map(|ended| ended.saturating_add(1)))
+    }
+
+    /// The chats outside a group that the piece `id` may come from.
+    fn chat_of_piece(&self, looker: &Looker, id: PieceId) -> Vec<ItsChat> {
+        match id {
+            PieceId::Entry(_) => Vec::new(),
+            PieceId::Talk(..) => looker.open_chats(),
+            PieceId::Earlier(number, _) => {
+                let mut chats = self.earlier_chats(looker).into_iter().map(|(chat, _)| chat);
+                let it = chats.find(|chat| chat.earlier == Some(number));
+                it.into_iter().collect()
+            }
+        }
+    }
+
+    /// The chats the member had with the user before the one of now, the newest
+    /// first, and when each ended: one for each topic, and one for each AI.
+    fn earlier_chats(&self, looker: &Looker) -> Vec<(ItsChat, Option<i64>)> {
         let now = looker.member.chat_id.as_deref();
         let rows = now.map(|chat| self.crew.rows_before(chat));
         let rows = rows.unwrap_or_default();
-        let ended = |at: usize| {
-            let ended = rows.get(at).and_then(|row| row.ended_at);
-            ended.map(|ended| i64::try_from(ended).unwrap_or(i64::MAX))
-        };
-        let number = |at: usize| u64::try_from(rows.len() - at).unwrap_or(u64::MAX);
-        let earlier = |at: usize| ItsChat {
-            id: rows[at].chat_id.clone(),
-            place: Place::Personal,
-            earlier: Some(number(at)),
-        };
-        match id {
-            Some(PieceId::Earlier(wanted, _)) => {
-                let it = (0..rows.len()).find(|at| number(*at) == wanted);
-                (it.map(earlier).into_iter().collect(), None)
-            }
-            Some(_) => (chats, None),
-            None => {
-                // A chat began when the one before it ended.
-                let is_newer = |at: &usize| ended(at + 1) >= Some(before.unwrap_or(i64::MAX));
-                let from = (0..rows.len()).take_while(is_newer).count();
-                let to = rows.len().min(from + MAX_EARLIER);
-                chats.extend((from..to).map(earlier));
-                (chats, ended(to).map(|ended| ended.saturating_add(1)))
-            }
-        }
+        let numbers = (1..=rows.len()).rev();
+        let numbered = numbers.zip(rows);
+        numbered
+            .map(|(number, row)| {
+                let ended = row
+                    .ended_at
+                    .map(|ended| i64::try_from(ended).unwrap_or(i64::MAX));
+                let chat = ItsChat {
+                    id: row.chat_id,
+                    place: Place::Personal,
+                    earlier: Some(u64::try_from(number).unwrap_or(u64::MAX)),
+                };
+                (chat, ended)
+            })
+            .collect()
     }
 
     async fn saved_talks(&self, chats: Vec<ItsChat>, since: Option<i64>) -> Saved {
@@ -460,10 +480,14 @@ impl RoomsEngine {
             || (is_begun_alone(turn) && matches!(self.store.own_turn(chat, turn), Ok(Some(_))))
     }
 
-    fn list(&self, looker: &Looker, saved: Saved, ask: &LookBack) -> Result<String, LookBackError> {
+    fn list(
+        &self,
+        looker: &Looker,
+        wanted: Wanted,
+        saved: Saved,
+        ask: &LookBack,
+    ) -> Result<String, LookBackError> {
         let look = looker.look();
-        let worked_in = self.store.worked_in(look.member, look.hire)?;
-        let wanted = looker.wanted(ask.place.as_deref(), &worked_in)?;
         let words = words(ask.query.as_deref());
         let before = ask.before.unwrap_or(i64::MAX);
 
@@ -473,9 +497,7 @@ impl RoomsEngine {
             .store
             .look_back(look, before, may_tell, |piece| entries.add(piece))?;
         let mut said = Found::new(&wanted, &words);
-        if wanted.has(&Place::Personal) {
-            reached = reached.max(saved.since);
-        }
+        reached = reached.max(saved.since);
         let mut talks = saved.talks;
         talks.sort_by_key(|(_, talk)| std::cmp::Reverse(talk.at));
         for (chat, talk) in talks {
@@ -483,7 +505,6 @@ impl RoomsEngine {
             if at >= before {
                 continue;
             }
-            let is_wanted = wanted.has(&chat.place);
             match self.piece_of(looker, &chat, talk) {
                 Ok(piece) => {
                     if said.add(piece).is_break() {
@@ -491,8 +512,8 @@ impl RoomsEngine {
                         break;
                     }
                 }
-                Err(NotTold::Unknown) if is_wanted => said.unknown.push(at),
-                Err(NotTold::Unknown | NotTold::NotHere) => {}
+                Err(NotTold::Unknown) => said.unknown.push(at),
+                Err(NotTold::NotHere) => {}
             }
         }
         // Both have all there is down to here.
@@ -508,7 +529,7 @@ impl RoomsEngine {
             kept_back: kept_back.filter(|at| **at >= since).count(),
             unknown: said.unknown.iter().filter(|at| **at >= since).count(),
             reached,
-            is_partial: saved.is_partial && wanted.may_have(None),
+            is_partial: saved.is_partial,
             words: &words,
         };
         let (text, shown) = list_text(&looker.crew, &looker.place, &found, now());
@@ -573,6 +594,17 @@ impl RoomsEngine {
         }
         Ok(())
     }
+}
+
+/// Does `work` where it may wait for the disk, as SQLite can.
+async fn beside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, LookBackError> + Send + 'static,
+) -> Result<T, LookBackError> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|error| {
+        log::error!("[crew-rooms] a look back stopped: {error}");
+        LookBackError::Stopped
+    })?
 }
 
 fn said_at(talk: &Talk) -> i64 {
