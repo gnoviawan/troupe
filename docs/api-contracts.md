@@ -1049,7 +1049,7 @@ In a chat of a crew member the host ends a turn itself when the member did the s
 | The run of a group's routine that ended last (`routineEnded` of the `groups` scope) | `how: "failed"`, `reason: "went_in_circles"`, `times` |
 | A job (`CrewWork`) | `state: "halted"`, `why: "stuck"`, `inCircles: true`. The host did the round once more before that; until then the job stays `working` |
 
-A client that does not know the name shows a turn that failed. `times` is left out of every other end. A person's own Stop in the same moment wins and stays `cancelled`.
+A client that does not know the name shows a turn that failed. `times` is left out of every other end. A person's own Stop in the same moment wins and stays `cancelled`. A turn that ended by itself in that moment, or at the limit of its AI, keeps that end.
 
 ### Agent and session endings
 

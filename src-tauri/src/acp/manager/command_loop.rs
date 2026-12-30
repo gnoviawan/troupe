@@ -1221,6 +1221,9 @@ pub(super) async fn run_command_loop(
                         hard,
                     )
                     .await;
+                    // Read before anything waits: a turn that is over cannot be
+                    // stopped any more, and keeps the end it has.
+                    let went_in_circles = turn_state.lock().went_in_circles(&session_id.0);
 
                     match &outcome {
                         Ok(stop_reason) => log::info!(
@@ -1249,7 +1252,6 @@ pub(super) async fn run_command_loop(
                         turn_plan_server.cancel_asks_for_session(&session_id.0);
                         cancel_permissions(&turn_state, &session_id.0).await;
                     }
-                    let went_in_circles = turn_state.lock().went_in_circles(&session_id.0);
                     let pending =
                         turn_state.lock().finish_own_turn(&session_id.0, turn_number);
                     let Some(pending) = pending else {
@@ -1322,7 +1324,7 @@ pub(super) async fn run_command_loop(
 
                     // What ended above was cancelled; what is told from here on is
                     // why. An agent may answer the cancel with any stop reason or
-                    // with an error, and only one that went away has its own end.
+                    // with an error; see `in_circles_outcome` for the ends it keeps.
                     let outcome = in_circles_outcome(outcome, went_in_circles);
 
                     let is_ephemeral = turn_state.lock().is_ephemeral(&session_id.0);
