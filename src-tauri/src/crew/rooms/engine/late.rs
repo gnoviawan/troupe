@@ -5,13 +5,14 @@
 //! the group (`Turn::follows`).
 //!
 //! The entry is made with the first words, approval or question. A wake that
-//! ends without any leaves nothing in the group.
+//! ends without any leaves nothing in the group, unless a routine's run ends
+//! with it.
 
 use std::sync::Arc;
 
 use super::{hire, log_turn, now, Outcome, RoomsEngine, Tried};
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::{turn_of_chat_turn, End, Target};
+use crate::crew::rooms::model::{turn_of_chat_turn, End, Target, Turn};
 use crate::crew::rooms::sink::{EndedLate, How, LateWork};
 use crate::crew::rooms::store::{Late, Scope};
 
@@ -57,9 +58,8 @@ impl RoomsEngine {
         let group = place.group()?;
         let member = self.crew.member_working_in(&late.chat)?;
         self.crew.state().group(group)?;
-        let began = super::in_chat::before_edit(late.works_for.clone());
-        let follows = turn_of_chat_turn(&began)
-            .and_then(|id| self.store.turn(id).ok().flatten())
+        let follows = self
+            .goes_on_from(late)
             .filter(|turn| turn.group_id.as_deref() == Some(group));
         let new = Late {
             group,
@@ -85,6 +85,20 @@ impl RoomsEngine {
         }
     }
 
+    /// The turn whose work `late` goes on with.
+    fn goes_on_from(&self, late: &LateWork) -> Option<Turn> {
+        let began = super::in_chat::before_edit(late.works_for.clone());
+        let id = turn_of_chat_turn(&began)?;
+        self.store.turn(id).ok().flatten()
+    }
+
+    /// Whether the run of a routine ends with `late`. It gets an entry then also
+    /// without words, because the person hears how a run ended.
+    fn ends_long_run(&self, late: &LateWork) -> bool {
+        let turn = self.goes_on_from(late);
+        turn.is_some_and(|turn| self.is_outlived_run(&turn))
+    }
+
     /// Ends the entries of the late work that is over. What was said only now
     /// gets its entry here.
     pub(super) fn end_late(self: &Arc<Self>) {
@@ -104,11 +118,11 @@ impl RoomsEngine {
         };
         let entry = match (work.entry.clone(), &said) {
             (Some(entry), _) => entry,
-            (None, Some(_)) => match self.show(&work) {
+            (None, None) if !self.ends_long_run(&work) => return,
+            (None, _) => match self.show(&work) {
                 Some(entry) => entry,
                 None => return,
             },
-            (None, None) => return,
         };
         let end = match how {
             How::Done => End::Done(said),

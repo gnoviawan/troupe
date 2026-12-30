@@ -341,7 +341,7 @@ impl RoomsEngine {
     fn why_not(&self, turn: &Turn) -> WhyNot {
         match turn.reason.as_deref().unwrap_or_default() {
             "host_stopped" => return WhyNot::HostStopped,
-            super::deliver::STILL_WORKING => return WhyNot::StillWorks,
+            STILL_WORKING => return WhyNot::StillWorks,
             CannotAsk::REASON => return WhyNot::CannotAsk,
             "member_gone" | "not_in_group" => return WhyNot::Gone,
             "waited_too_long" | "no_free_place" => return WhyNot::WaitedTooLong,
@@ -395,7 +395,7 @@ impl RoomsEngine {
 }
 
 /// The turn of the member's chat that `turn` is there.
-fn said_in(turn: &Turn) -> TurnsOf {
+pub(super) fn said_in(turn: &Turn) -> TurnsOf {
     TurnsOf {
         chat: turn.chat_id.clone().unwrap_or_default(),
         turns: turn.chat_turn_id.iter().cloned().collect(),

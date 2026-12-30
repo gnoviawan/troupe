@@ -280,7 +280,7 @@ pub(super) async fn look(
 /// The turns whose files go with news of `happened`.
 fn turns_of(rooms: &RoomsEngine, happened: &Happened) -> TurnsOf {
     match &happened.what {
-        Happening::Routine { turn, .. } => TurnsOf::one(&happened.chat, turn),
+        Happening::Routine { turn, .. } => rooms.routine_made_in(&happened.chat, turn),
         Happening::Job { id, .. } => rooms.job(id).map_or_else(TurnsOf::default, |job| {
             // What the person wrote there was answered there, with its files.
             let first = (!happened.is_from_there).then_some(job.turn_id);

@@ -2,16 +2,26 @@
 //! routine has said something since.
 //!
 //! The answer to a run is the first try of the turn that its message asked for.
-//! One that a person tried again is that person's, and no run.
+//! One that a person tried again is that person's, and no run. When that try took
+//! longer than the queue waits ([`STILL_WORKING`]), its member goes on, and the
+//! run ends with the first entry that follows it.
 
 use rusqlite::{params, OptionalExtension};
 
 use super::{read_turn_row, Result, RoomStore};
 use crate::crew::rooms::model::Turn;
 
-/// The turns of runs. The same as `engine::routine::is_of_a_run`.
-const OF_A_RUN: &str = "kind = 'turn' AND routine_json IS NOT NULL
-     AND retry_of IS NULL AND follows IS NULL";
+/// Why a turn failed whose member goes on with it, and nobody waits any more.
+pub const STILL_WORKING: &str = "still_working";
+
+/// The turns with whose end a run ends, one for each run.
+const ENDS_A_RUN: &str = "kind = 'turn' AND routine_json IS NOT NULL AND retry_of IS NULL
+     AND CASE WHEN follows IS NULL THEN reason IS NOT 'still_working'
+     ELSE EXISTS (SELECT 1 FROM entry AS tried WHERE tried.id = entry.follows
+                  AND tried.reason IS 'still_working'
+                  AND tried.retry_of IS NULL AND tried.follows IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM entry AS first WHERE first.request_id = entry.request_id
+                          AND first.follows = entry.follows AND first.seq < entry.seq) END";
 
 /// The `command_id` of the message that the run `run` posts, so it posts one.
 #[must_use]
@@ -20,13 +30,14 @@ pub fn command_of_run(run: &str) -> String {
 }
 
 impl RoomStore {
-    /// The turn that answers the run `run` in its group.
+    /// The turn with whose end the run `run` ends in its group. `None` as long as its
+    /// member goes on after the queue stopped waiting and said nothing yet.
     pub fn turn_of_run(&self, run: &str) -> Result<Option<Turn>> {
         let turn = self
             .db
             .lock()
             .prepare_cached(&format!(
-                "SELECT * FROM entry WHERE {OF_A_RUN} AND request_id = (
+                "SELECT * FROM entry WHERE {ENDS_A_RUN} AND request_id = (
                      SELECT id FROM entry WHERE command_id = ?1 AND kind = 'message')"
             ))?
             .query_row(params![command_of_run(run)], read_turn_row)
@@ -46,11 +57,26 @@ impl RoomStore {
         self.db
             .lock()
             .prepare_cached(&format!(
-                "SELECT * FROM entry WHERE {OF_A_RUN} AND group_id = ?1 AND finished_at IS NOT NULL
+                "SELECT * FROM entry WHERE {ENDS_A_RUN} AND group_id = ?1
+                 AND finished_at IS NOT NULL
                  ORDER BY finished_at DESC, rev DESC LIMIT 1"
             ))?
             .query_row(params![group], read_turn_row)
             .optional()
+    }
+
+    /// The turns of runs that took too long, and whose members did not end since.
+    pub fn outlived_runs(&self) -> Result<Vec<Turn>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(
+            "SELECT * FROM entry WHERE kind = 'turn' AND routine_json IS NOT NULL
+             AND retry_of IS NULL AND follows IS NULL AND reason IS 'still_working'
+             AND NOT EXISTS (SELECT 1 FROM entry AS next WHERE next.request_id = entry.request_id
+                             AND next.follows = entry.id)
+             ORDER BY seq",
+        )?;
+        let turns = query.query_map([], read_turn_row)?.collect();
+        turns
     }
 
     /// Whether the routine of `turn` has said something in a later run.
@@ -61,7 +87,7 @@ impl RoomStore {
         self.db
             .lock()
             .prepare_cached(&format!(
-                "SELECT EXISTS (SELECT 1 FROM entry WHERE {OF_A_RUN} AND group_id = ?1 AND seq > ?2
+                "SELECT EXISTS (SELECT 1 FROM entry WHERE {ENDS_A_RUN} AND group_id = ?1 AND seq > ?2
                      AND state = 'done' AND text IS NOT NULL
                      AND json_extract(routine_json, '$.id') = ?3)"
             ))?

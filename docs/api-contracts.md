@@ -1610,6 +1610,11 @@ a message a person typed there without a mention.
   the `crew` watch. There is none for a group that keeps to itself, for a run that was
   stopped, that no member began or that ended with the host, or for a turn that a
   person tried again. The messenger on the phone tells it as it tells any routine.
+- **After 2 hours** the turn and the run fail with `still_working`, but the member goes
+  on and nobody is told yet. The run is told with the first entry that `follows` that
+  turn, once that is over, under the same id; `routineEnded` names it then as well. It
+  gets such an entry also when the member said nothing more, and when a host stopped
+  meanwhile: that one is `failed` with `host_stopped`, without a push.
 - **A member may suggest one** with `for_group: true` in `crew_routine_propose`. In a
   group's chat it is for that group, which the host reads from the chat. In the
   member's own chat it is for the group that a person picked with `forGroup` in the

@@ -41,7 +41,7 @@ use ran_on::json;
 mod read_mark;
 mod runs;
 pub use read_mark::ReadMark;
-pub use runs::command_of_run;
+pub use runs::{command_of_run, STILL_WORKING};
 mod take_back;
 pub use take_back::TakeBack;
 mod unseen;

@@ -19,7 +19,8 @@ impl RoomsEngine {
             let began = turn.state == TurnState::Running && turn.started_at.is_some();
             (began || is_of_a_run(turn)).then_some(End::Failed("host_stopped"))
         });
-        let queued = cut_off.and_then(|_| self.queue_again());
+        let cut_off = cut_off.and_then(|_| self.end_outlived_runs());
+        let queued = cut_off.and_then(|()| self.queue_again());
         match queued.and_then(|()| self.note_what_was_left()) {
             Ok(()) => {
                 self.clear_lost_groups();

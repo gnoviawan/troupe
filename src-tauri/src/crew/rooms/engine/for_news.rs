@@ -2,10 +2,11 @@
 //! work that the person did not ask for there: how a job stands, what a routine
 //! brought, and whether they have read it in Troupe since.
 
-use super::routine::is_of_a_run;
+use super::for_phone::said_in;
 use super::RoomsEngine;
 use crate::acp::host_mcp::chat_reader::{talks, turn_records};
 use crate::acp::session_persistence::PersistedEventRecord;
+use crate::crew::made::TurnsOf;
 use crate::crew::messenger::store::ReadUpTo;
 use crate::crew::rooms::model::{Turn, TurnState};
 use crate::crew::rooms::works::Work;
@@ -96,7 +97,7 @@ impl RoomsEngine {
         root: &str,
     ) -> Option<RoutineSaid> {
         let row = self.turn_of(chat, turn).ok().flatten();
-        if let Some(row) = row.filter(is_of_a_run) {
+        if let Some(row) = row.filter(|row| row.routine.is_some()) {
             return self.said_in_group(row);
         }
         let history = self.acp.persistence()?;
@@ -124,6 +125,13 @@ impl RoomsEngine {
 }
 
 impl RoomsEngine {
+    /// The turns that made the files of what a routine brought in `turn` of `chat`.
+    pub(crate) fn routine_made_in(&self, chat: &str, turn: &str) -> TurnsOf {
+        let row = self.turn_of(chat, turn).ok().flatten();
+        let row = row.filter(|row| row.routine.is_some());
+        row.map_or_else(|| TurnsOf::one(chat, turn), |row| said_in(&row))
+    }
+
     fn said_in_group(&self, turn: Turn) -> Option<RoutineSaid> {
         let has_newer = self.store.ran_since(&turn).ok()?;
         Some(RoutineSaid {
