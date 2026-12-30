@@ -37,4 +37,8 @@ pub struct Record {
     /// can grow long again, and is then offered once more.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub long_talks_put_away: BTreeMap<String, String>,
+    /// Where this device saved what is half written in the talk with each teammate: the store key of the
+    /// draft, which ends with the chat. The talk can go on in another chat while the app is away.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub words_left: BTreeMap<String, String>,
 }

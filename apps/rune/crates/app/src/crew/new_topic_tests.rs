@@ -127,15 +127,20 @@ fn chat_comes(rt: &mut Runtime<State>) {
     });
 }
 
-/// The crew says that Raka's chat is another one now, and what for.
+/// The crew says that Raka's chat is another one now, because a new topic began.
 fn watch(rt: &mut Runtime<State>) {
+    watch_after(rt, true);
+}
+
+/// The same, after a new topic or after a change of AI.
+fn watch_after(rt: &mut Runtime<State>, new_topic: bool) {
     let mut crew = json!({"members": rt.state.crew.members, "takesNewTopic": true});
     let raka = crew["members"].as_array_mut().expect("members").iter_mut().find(|m| m["id"] == "raka").expect("Raka");
     let place = json!({"kind": "personal"});
     raka["chatId"] = json!(TO);
     raka["chats"] = json!([
         {"chatId": TO, "place": place, "ended": false},
-        {"chatId": FROM, "place": place, "ended": true, "newTopic": true},
+        {"chatId": FROM, "place": place, "ended": true, "newTopic": new_topic},
     ]);
     update(rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta: crew }));
     settle(rt);
@@ -269,12 +274,15 @@ fn a_chat_in_which_nothing_was_said_takes_the_words_itself() {
 
 #[test]
 fn while_the_teammate_works_nothing_goes_out_and_the_strip_says_what_helps() {
-    for size in [DESKTOP, PHONE] {
+    for size in [DESKTOP, PHONE, SMALL] {
         let mut rt = drawn(scenes::waits_scene, size);
-        assert!(says(&rt, BUSY) || size == PHONE && says(&rt, "Press Stop, or wait for Raka."), "{size:?}: before anything is pressed");
+        let is_said = |rt: &Runtime<State>| says(rt, BUSY) || size != DESKTOP && says(rt, "Press Stop, or wait for Raka.");
+        assert!(is_said(&rt), "{size:?}: before anything is pressed");
+        let height = rect(&rt, STRIP)[3];
         update(&mut rt, |s| s.composer_send(&raka()));
         settle(&mut rt);
-        assert!(rt.state.new_topic_refused(FROM) == Some(BUSY) && says(&rt, BUSY), "{size:?}: in red");
+        assert!(rt.state.new_topic_refused(FROM) == Some(BUSY) && is_said(&rt), "{size:?}: in red");
+        assert_eq!(rect(&rt, STRIP)[3], height, "{size:?}: the box does not grow");
         assert!(calls(&rt.state, OPEN).is_empty() && sent(&rt).is_empty());
         assert_eq!(typed(&rt.state, &raka()), NEXT);
     }
@@ -293,6 +301,29 @@ fn on_a_phone_the_box_is_as_high_while_the_teammate_works() {
         });
         assert!(!says(&rt, BEGINS), "{size:?}: Raka works");
         assert_eq!(height(&rt), before, "{size:?}");
+    }
+}
+
+/// The link was made anew, and the crew is not read again yet: this could be anybody's chat.
+#[test]
+fn send_waits_with_its_strip_until_the_crew_is_back() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(scenes::code_chat_scene, size);
+        let crew = json!({"members": rt.state.crew.members, "takesNewTopic": true});
+        update(&mut rt, |s| {
+            s.crew.relink("this computer");
+            s.composer_send(&raka());
+        });
+        settle(&mut rt);
+        assert!(sent(&rt).is_empty() && calls(&rt.state, OPEN).is_empty(), "{size:?}");
+        assert_eq!(typed(&rt.state, &raka()), NEXT);
+        assert!(present(&rt, STRIP) && says(&rt, AWAY), "{size:?}");
+
+        update(&mut rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta: crew }));
+        assert!(present(&rt, STRIP) && says(&rt, BEGINS), "{size:?}");
+        update(&mut rt, |s| s.composer_send(&raka()));
+        settle(&mut rt);
+        assert!(sent(&rt).is_empty() && calls(&rt.state, OPEN).len() == 1, "{size:?}: now it begins the topic");
     }
 }
 
@@ -332,6 +363,36 @@ fn a_lost_answer_is_read_from_the_crew_and_sends_only_what_was_sent() {
         assert!(!rt.state.topic_next(&host), "it began already");
         watch(&mut rt);
         assert_eq!(sent(&rt).len(), usize::from(goes_out));
+    }
+}
+
+/// Raka goes on with another AI while a new topic is half written: by a press here, or elsewhere.
+#[test]
+fn the_strip_and_its_words_outlive_a_change_of_the_ai() {
+    for (of, here) in [(scenes::chat_scene as Scene, false), (scenes::chat_scene, true), (scenes::code_chat_scene, false)] {
+        let mut rt = drawn(of, DESKTOP);
+        chat_comes(&mut rt);
+        if here {
+            update(&mut rt, |s| {
+                s.crew.takes.another_ai = true;
+                s.go_on_with(FROM, "acp-registry:codex-acp", false);
+            });
+            answer(&mut rt, went(TO, true));
+        }
+        watch_after(&mut rt, false);
+        let host = Host::Chat(TO.into());
+        assert_eq!(typed(&rt.state, &host), NEXT, "here: {here}");
+        assert!(rt.state.topic_next(&host) && present(&rt, STRIP), "here: {here}");
+        assert!(sent(&rt).is_empty() && !rt.state.topic_next(&raka()));
+
+        update(&mut rt, |s| s.composer_send(&host));
+        settle(&mut rt);
+        let go_on = calls(&rt.state, OPEN).pop().expect("a request").1["goOn"].clone();
+        assert_eq!((&go_on["insteadOf"], &go_on["newTopic"]), (&json!(TO), &json!(true)));
+        assert!(sent(&rt).is_empty(), "the words do not go into the old topic");
+        // Nothing was said there yet, so the computer takes that chat for the topic.
+        answer(&mut rt, went(TO, true));
+        assert_eq!(sent(&rt), [(TO.to_owned(), NEXT.to_owned())]);
     }
 }
 
@@ -464,6 +525,33 @@ fn a_topic_that_waits_says_for_what_under_its_line() {
             assert!(says(&rt, words) && present(&rt, "crew-group-skip-t-rain"), "{size:?}: {words}");
             let (old, line) = (rect(&rt, "crew-group-turn-t-photo"), rect(&rt, "crew-topic-m2"));
             assert!(old[1] + old[3] <= line[1] + 0.5 && line[1] < rect(&rt, "crew-group-turn-t-rain")[1], "{size:?}");
+        }
+    }
+}
+
+/// The computer tries again and again whether the turn can begin, and sends it each time.
+#[test]
+fn the_row_of_a_topic_that_waits_stands_still_until_its_turn_begins() {
+    const WAITS: &str = "Waiting, Raka is still on something here.";
+    for of in [scenes::group_waits_scene as Scene, scenes::code_group_waits_scene] {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = drawn(of, size);
+            let row = |rt: &Runtime<State>| (rect(rt, "crew-group-turn-t-rain"), rect(rt, "crew-group-skip-t-rain"));
+            let before = row(&rt);
+            let send = |rt: &mut Runtime<State>, rev: i64, state: &str, started: Option<i64>| {
+                let waits = started.is_none().then(|| json!({"place": {"kind": "group", "id": GROUP}}));
+                let turn = json!({
+                    "kind": "turn", "id": "t-rain", "seq": 4, "rev": rev, "groupId": GROUP, "requestId": "m2", "memberId": "raka", "memberName": "Raka",
+                    "cause": "message", "state": state, "waiting": waits.is_some().then_some("busy"), "waitsFor": waits, "createdAt": 1, "startedAt": started,
+                });
+                update(rt, |s| s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [turn]}), true));
+            };
+            for rev in 30..33 {
+                send(&mut rt, rev, "queued", None);
+                assert!(says(&rt, WAITS) && row(&rt) == before, "{size:?}: {rev}");
+            }
+            send(&mut rt, 33, "running", Some(2));
+            assert!(!says(&rt, WAITS), "{size:?}: it began");
         }
     }
 }

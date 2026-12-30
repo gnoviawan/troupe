@@ -934,6 +934,7 @@ fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
     .optional()
 }
 
+/// An entry as clients read it.
 fn read_entry(row: &Row<'_>) -> Result<Entry> {
     let kind: String = row.get("kind")?;
     if kind == "message" {
@@ -952,7 +953,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             new_topic: row.get("new_topic")?,
         })));
     }
-    Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
+    Ok(Entry::Turn(Box::new(read_turn_row(row)?.as_told())))
 }
 
 fn read_turn_row(row: &Row<'_>) -> Result<Turn> {

@@ -84,8 +84,10 @@ pub(super) enum LastMessage {
 
 impl GroupRoom {
     /// Offer `words` over the field, under what is offered there already. A message answers one other,
-    /// so what the first one answers stays, and what the next one does not.
-    pub(super) fn offer(&mut self, words: &str) {
+    /// so what the first one answers stays, and what the next one does not. With `new_topic` they still
+    /// begin one when they are put back.
+    pub(super) fn offer(&mut self, words: &str, new_topic: bool) {
+        self.back_topic |= new_topic;
         if words.is_empty() {
             return;
         }
@@ -107,6 +109,7 @@ impl GroupRoom {
     /// The offered message is not wanted.
     fn leave_out(&mut self) {
         self.back = None;
+        self.back_topic = false;
         self.back_files.clear();
         self.note = self.note.filter(|note| *note != ADD_AGAIN);
     }
@@ -347,7 +350,7 @@ impl State {
         if let Some(taking) = &room.taking {
             // Another message was asked back since. The older words have no other place.
             if taking.id != message && room.room.message(&message).is_none() {
-                room.offer(&words);
+                room.offer(&words, new_topic);
                 if has_files {
                     room.note = Some(ADD_AGAIN);
                 }
@@ -384,9 +387,8 @@ impl State {
     }
 
     /// The words and files of the last message return to an empty box, with what it answers and the
-    /// new topic that it began. Over
-    /// another message that is being made they are offered, and so they are while nobody knows what is
-    /// saved for the field.
+    /// new topic that it began. Over another message that is being made they are offered, and so they
+    /// are while nobody knows what is saved for the field.
     fn put_group_message_back(&mut self, id: &str, taking: &Taking) {
         let (reply, typed) = self.split_group_reply(id, &taking.words);
         let Some((text, names)) = self.with_names(id, typed) else {
@@ -410,7 +412,7 @@ impl State {
     fn offer_message(&mut self, id: &str, taking: &Taking) {
         let files = self.files_of_taken(id, taking);
         let room = self.crew_ui.rooms.group_mut(id);
-        room.offer(&taking.words);
+        room.offer(&taking.words, taking.new_topic);
         room.back_files.extend(files);
     }
 
@@ -432,6 +434,7 @@ impl State {
     pub(super) fn add_words_back(&mut self, id: &str) {
         let room = self.crew_ui.rooms.group_mut(id);
         let (words, files) = (room.back.take(), std::mem::take(&mut room.back_files));
+        room.new_topic |= std::mem::take(&mut room.back_topic);
         let asks = room.note.filter(|note| *note == ADD_AGAIN);
         let words = words.unwrap_or_default();
         let (reply, typed) = self.split_group_reply(id, &words);

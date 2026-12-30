@@ -308,6 +308,7 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             group_tabs: Default::default(),
             messenger_put_away: None,
             long_talks_put_away: Default::default(),
+            words_left: Default::default(),
         };
         let place = Output::WatchState {
             watch: WsWatchName::Store,

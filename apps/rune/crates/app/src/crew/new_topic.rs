@@ -24,6 +24,8 @@ use crate::composer::Host;
 
 const BEGINS: &str = "Begins with your next message.";
 const COMING: &str = "Beginning the new topic…";
+/// The link was made anew, and who this chat belongs to is not known yet.
+const AWAY: &str = "Waiting for your computer…";
 /// The room beside the strip's words on a phone: before them, under the cross, and after that.
 const START: f32 = 16.0;
 const END: f32 = 4.0;
@@ -50,7 +52,7 @@ impl State {
         match host {
             Host::Chat(chat) => {
                 let own = self.crew.is_own_talk(chat);
-                own && self.crew.takes.new_topic && !self.session.chat.acp.is_older_chat(chat) && self.was_said_in(chat)
+                own && self.crew.takes.new_topic && !self.session.chat.acp.is_older_chat(chat) && self.was_said_in_topic(chat)
             }
             Host::Group(id) => {
                 let is_open = self.group_named(id).is_some_and(|group| !group.archived);
@@ -60,15 +62,32 @@ impl State {
         }
     }
 
-    /// Whether anything was said in this chat itself, and not only in those that it goes on from.
-    fn was_said_in(&self, chat: &str) -> bool {
-        self.session.chat.acp.messages.get(chat).into_iter().flatten().any(|message| splice_origin(&message.id).is_none())
+    /// Whether anything was said in the topic of now: in this chat, or in the one it goes on from with
+    /// another AI.
+    fn was_said_in_topic(&self, chat: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        let own = acp.messages.get(chat).into_iter().flatten().any(|message| splice_origin(&message.id).is_none());
+        own || acp.agent_switches.get(chat).is_some_and(|records| !records.is_empty()) && !self.began_topic(chat)
     }
 
-    /// Whether the next message of `host`'s box begins a new topic.
+    /// Whether this chat took over from the one before it because a new topic began.
+    pub(super) fn began_topic(&self, chat: &str) -> bool {
+        let records = self.session.chat.acp.agent_switches.get(chat);
+        records.and_then(|records| records.last()).is_some_and(|record| self.begins_topic(record))
+    }
+
+    /// Whether the crew is still on its way here. Until then nobody knows what a chat takes.
+    fn crew_comes(&self) -> bool {
+        !self.crew.loaded && self.crew.unavailable.is_none()
+    }
+
+    /// Whether the next message of `host`'s box begins a new topic. While the crew is on its way that
+    /// stays as it was, so that the words don't go out as an ordinary message.
     pub(crate) fn topic_next(&self, host: &Host) -> bool {
         match host {
-            Host::Chat(chat) => self.draft(host).is_some_and(|draft| draft.new_topic) && (self.takes_new_topic(host) || self.topic_comes(chat)),
+            Host::Chat(chat) => {
+                self.draft(host).is_some_and(|draft| draft.new_topic) && (self.crew_comes() || self.takes_new_topic(host) || self.topic_comes(chat))
+            }
             Host::Group(id) => self.crew_ui.rooms.group(id).is_some_and(|room| room.new_topic) && self.takes_new_topic(host),
             Host::Launcher(_) | Host::Today => false,
         }
@@ -121,11 +140,15 @@ impl State {
         if self.goes_on_elsewhere(chat) || !self.draft(&host).is_some_and(|draft| !draft.edit.text.trim().is_empty() || !draft.attachments.is_empty()) {
             return;
         }
+        // Before the crew is back the strip says what the words wait for.
         let Some(member) = self.crew.seat(chat).and_then(|seat| seat.member) else { return };
         let (name, agent) = (member.name.clone(), brain_agent(member).to_owned());
         if self.works_in(chat) {
             return self.stays_here(chat, still_at_work(&name), true);
         }
+        // The app can end before the chat is here.
+        self.save_composer_draft(&host);
+        self.crew_left_words_tick();
         let words = self.topic_begins_with(chat).unwrap_or_default();
         self.go_over(chat, &agent, Press::Topic(words));
     }
@@ -189,6 +212,7 @@ fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, phone: bool)
     let c = &t.colors;
     let coming = matches!(host, Host::Chat(chat) if s.topic_comes(chat));
     let (with, refused, waits) = match host {
+        Host::Chat(_) if s.crew_comes() => (LINE.to_owned(), None, Some((AWAY.to_owned(), AWAY.to_owned()))),
         Host::Chat(chat) => {
             let name = &s.crew_home_member(chat)?.name;
             let refused = s.new_topic_refused(chat).filter(|_| !coming).map(str::to_owned);
@@ -198,9 +222,14 @@ fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, phone: bool)
         Host::Launcher(_) | Host::Today => return None,
     };
     let failed = refused.is_some();
-    // Work begins and ends while this stands, so on a phone it keeps to one row as the line under the box.
-    let waits = waits.map(|(long, short)| if phone && !fits_on_phone(&long) { short } else { long });
-    let says = if coming { COMING.to_owned() } else { refused.or(waits).unwrap_or_else(|| BEGINS.to_owned()) };
+    // Work begins and ends while this stands, so on a phone it keeps to one row as the line under the box,
+    // also in red after Send.
+    let in_short = |says: String| match &waits {
+        Some((long, short)) if says == *long && phone && !fits_on_phone(long) => short.clone(),
+        _ => says,
+    };
+    let waited = waits.as_ref().map(|(long, _)| long.clone());
+    let says = if coming { COMING.to_owned() } else { refused.or(waited).map_or_else(|| BEGINS.to_owned(), in_short) };
     let (title_font, font) = if phone { (TEXT_TOUCH_MEDIUM, TEXT_TOUCH) } else { (TEXT_XS_MEDIUM, TEXT_XS) };
     let label = format!("{with}. {says}");
     let title = text(with).font(title_font).color(c.foreground).single_line().truncate().shrink().min_w(0.0);

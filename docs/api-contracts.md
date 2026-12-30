@@ -1112,7 +1112,7 @@ Refusals, after which nothing has changed: `CREW_MEMBER_BUSY` (a turn runs in th
 
 #### A new topic
 
-The talk goes on in the same place, and the member's AI begins without what was said before. A topic begins with the first message in it, never by itself, and has no name and no id.
+The talk goes on in the same place, and the member's AI begins without what was said before. A topic begins with the first message in it, never by itself, and has no name. In a group it is known by the message that began it.
 
 | Where | What | Says |
 | --- | --- | --- |
@@ -1123,6 +1123,7 @@ The talk goes on in the same place, and the member's AI begins without what was 
 | A `message` entry of a group | `newTopic: true` | The line stands over this message |
 | A turn entry of a group | `commandsStopped: true` | The member began its new chat with this turn, and a command it had left running in the old one was stopped, then or by the press that ended what the topic waited for. Said once, on this turn, whatever becomes of it |
 | Scope `groups`, a group in `groups[]` | `isLong: true` | The talk in this group is long since its newest topic |
+| Scope `groups`, a group in `groups[]` | `topic: <message id>` | The message that began the newest topic. Left out before the first one. A client that closed the offer of a new topic keeps this id with it |
 
 Each `true` is left out when it is not so, and by older hosts. Long means that half of what the AI can hold is in use or that the AI cut the talk down once; where the AI does not say that, 60 messages of people. In a group it goes by the member with the most in use. It does not get short again before a new topic, unless it was counted by messages and an AI says then that it has less in use. After a start the host reads the saved chats again, about 20 seconds later. Until then it does not count the messages of a group, because it does not know whether an AI there says how much it has in use. The view and the list of groups are sent with each change, both ways. The host says no more than that: whether a day has passed, whether something works or waits, and whether the offer was closed on this device is for the client.
 
@@ -2257,7 +2258,9 @@ know files, and one that does shows only the files.
 ```
 
 - `state` is `queued`, `running`, `done`, `failed`, `stopped` or `refused`. Show a state,
-  `cause` or `reason` you do not know in plain words.
+  `cause` or `reason` you do not know in plain words. A `running` turn has `startedAt`. While
+  the host only tries whether a turn can start, it is `queued`; older hosts say `running`
+  then, without `startedAt`.
 - `memberName` is the name when the turn was made. `text` is the reply once the turn
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
@@ -2417,8 +2420,7 @@ How it runs:
   first one was replaced, the request stands there in full.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
-  go on in the same order, and so does a `running` turn without `startedAt`: it was still
-  waiting for a free place for its agent.
+  go on in the same order, also one that was still waiting for a free place for its agent.
 - **Lost chat:** when the member's chat for a group does not open any more, the turn goes on
   in a new chat and has `reason` `new_chat`. This happens at once when the agent says that it
   does not have the session, and otherwise after 3 failures in a row over at least 30 minutes.

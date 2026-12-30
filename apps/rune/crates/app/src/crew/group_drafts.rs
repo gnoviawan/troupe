@@ -37,6 +37,9 @@ fn stored(room: &GroupRoom) -> String {
     let mut draft = json!({"text": edit.text, "names": names});
     if let Some(back) = &room.back {
         draft["back"] = json!(back);
+        if room.back_topic {
+            draft["backTopic"] = json!(true);
+        }
     }
     if let Some(taking) = &room.taking {
         draft["taking"] = json!([taking.id, taking.words, taking.files, taking.new_topic]);
@@ -331,8 +334,9 @@ impl State {
         if let Some(saved) = value.get("back").and_then(Value::as_str) {
             // What came back since goes under it.
             if let Some(since) = room.back.replace(saved.to_owned()) {
-                room.offer(&since);
+                room.offer(&since, false);
             }
+            room.back_topic |= value.get("backTopic").and_then(Value::as_bool) == Some(true);
         }
         if let Some(taking) = read_taking(&value) {
             self.take_back_missed(id, taking);
