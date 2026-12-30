@@ -31,6 +31,9 @@ impl State {
             ));
             Value::Null
         });
+        if let Some(open) = self.book.history.opens.get_mut(&id) {
+            open.list_failed = !agents.is_array();
+        }
         let config_id = open.payload.pointer("/metadata/agentConfigId");
         let lists = |agent: &Value, key: &str| {
             let ids = agent.get(key).and_then(Value::as_array);

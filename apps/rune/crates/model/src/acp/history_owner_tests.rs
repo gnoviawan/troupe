@@ -483,6 +483,23 @@ fn listing_failure_keeps_normal_resume_path() {
     );
     finish_spawn_and_expect_resume(&mut state, fx);
 }
+/// The turn would look stopped, and an open to write would start a second agent.
+#[test]
+fn a_running_turn_stays_on_its_connected_agent_when_the_host_cannot_list() {
+    for (mut state, id) in [opening(true), attaching(true)] {
+        state.agents.insert("old".into(), json!({ "id": "old" }));
+        state.agent_status.insert("old".into(), json!("connected"));
+        let fx = run(
+            &mut state,
+            Event::AgentCommandFailed(Effect::ListHostAgents { open: id }, "offline".into(), None),
+        );
+        assert!(!fx.iter().any(|e| matches!(e, Effect::SpawnAgent { .. })), "{fx:?}");
+        assert!(fx.iter().any(|e| matches!(e, Effect::ActionResolved { request: 7, .. })));
+        let chat = &state.sessions["s1"];
+        assert_eq!((chat.agent_id.as_str(), chat.status), ("old", super::types::SessionStatus::Active));
+        assert!(chat.active_turn);
+    }
+}
 
 #[test]
 fn host_reports_during_listing_win_over_its_snapshot() {

@@ -94,6 +94,8 @@ pub(crate) struct Open {
     /// The host was asked which agent has the chat, and what it answered.
     owner_asked: bool,
     pub(super) owner: Option<String>,
+    /// It could not say.
+    pub(super) list_failed: bool,
     /// Agents that went away since the open began: an older answer of the host may still name them.
     pub(super) disconnected: BTreeSet<String>,
     /// The agent configs were read again for this open.
@@ -329,6 +331,7 @@ impl State {
                 owner_connected: false,
                 owner_asked: false,
                 owner: None,
+                list_failed: false,
                 configs_read: false,
                 begun: None,
                 live_agent: String::new(),
@@ -547,10 +550,11 @@ impl State {
         let force = open.options.force_new_agent;
         // The host moves the chats of Crew between agents by itself, so only its list says who runs one.
         let asks_first = open.of_crew() || open.options.attach_only || open.owner_refused;
-        // The persisted agent, still connected, may still run the turn.
+        // The persisted agent, still connected, may still run the turn. Where the host's list comes
+        // first, that is so only when there is none.
+        let may_run = if asks_first { open.list_failed && !open.owner_refused } else { !open.owner_asked };
         let runs_turn = !force
-            && !asks_first
-            && !open.owner_asked
+            && may_run
             && open.turn_live
             && self.agent_status.get(&persisted) == Some(&json!("connected"));
         // Any other agent may have the chat: another device started it, or this app did before it

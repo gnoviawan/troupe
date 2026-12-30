@@ -214,7 +214,7 @@ impl State {
     fn owner_lookup_pending(&self, open: u64) -> bool {
         self.session.sync.pending.values().any(|pending| match pending {
             Pending::Agent(effect) => matches!(&**effect, Effect::ListHostAgents { open: id } if *id == open),
-            // Then the owner is looked for again.
+            // How the chat opens is chosen once they are here.
             Pending::ReadAgents(id) => *id == Some(open),
             _ => false,
         })
