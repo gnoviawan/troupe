@@ -289,24 +289,26 @@ impl RoomsEngine {
         // "Stop" and "only 3" are too short to prove anything else.
         let message = said.message(words);
         // Nor do those that an AI wrote. To stop needs no proof.
-        let was_pressed = said.was_pressed(words);
+        let pressed = said.pressed_sentence(words);
         let is_stop = call.next == Wish::UserStopped;
-        if said.proves(words) || (is_stop && (message.is_some() || was_pressed)) {
+        if said.proves(words) || (is_stop && (message.is_some() || pressed.is_some())) {
             return Quote::Found;
         }
         let running = work.filter(|work| work.is_running());
-        let is_less = running.is_some_and(|work| {
-            let (_, of) = work_progress(&work.parts, work.total);
-            // The same call again changes nothing.
-            let total = call.total.filter(|total| *total <= of);
-            let both = total.zip(message);
-            both.is_some_and(|(total, message)| holds_number(message, total))
-        });
-        if is_stop {
-            Quote::NotFound
-        } else if was_pressed && running.is_some() {
+        let Some(work) = running.filter(|_| !is_stop) else {
+            return Quote::NotFound;
+        };
+        let (_, of) = work_progress(&work.parts, work.total);
+        // The same call again changes nothing.
+        let total = call.total.filter(|total| *total <= of);
+        let is_less = |message: &str| total.is_some_and(|total| holds_number(message, total));
+        // "Go on with the other three" is no reason to do less.
+        let asks_less = |sentence: &&str| {
+            says_less(sentence) && (total.is_none() || !has_number(sentence) || is_less(sentence))
+        };
+        if pressed.as_deref().filter(asks_less).is_some() {
             Quote::Pressed
-        } else if is_less {
+        } else if message.is_some_and(is_less) {
             Quote::OnlyLess
         } else {
             Quote::NotFound
@@ -404,31 +406,97 @@ impl UntilDone {
     }
 }
 
+/// From two on.
+const FROM_TWO: [&str; 19] = [
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+];
+
+/// Whether `text` names an amount, in digits or as an English word.
+fn has_number(text: &str) -> bool {
+    let is_number =
+        |word: &String| word.contains(char::is_numeric) || FROM_TWO.contains(&word.as_str());
+    words_in(text).iter().any(is_number)
+}
+
+/// Whether `sentence` itself says to stop, to do only something or to leave
+/// something out, in English or Indonesian. Not in doubt: "don't stop", "go on
+/// with only two".
+fn says_less(sentence: &str) -> bool {
+    const LESS: [&str; 15] = [
+        "stop",
+        "only",
+        "enough",
+        "skip",
+        "cancel",
+        "leave out",
+        "berhenti",
+        "hentikan",
+        "hanya",
+        "cuma",
+        "cukup",
+        "lewati",
+        "batalkan",
+        "tidak usah",
+        "nggak usah",
+    ];
+    const GOES_ON: [&str; 6] = [
+        "go on",
+        "going",
+        "continue",
+        "lanjut",
+        "lanjutkan",
+        "teruskan",
+    ];
+    const NOT: [&str; 10] = [
+        "don't", "dont", "not", "never", "without", "jangan", "tidak", "nggak", "bukan", "tanpa",
+    ];
+    let words = words_in(sentence);
+    let at = |phrase: &str| {
+        let phrase: Vec<&str> = phrase.split(' ').collect();
+        words
+            .windows(phrase.len())
+            .position(|words| words == phrase)
+    };
+    let is_meant = |at: usize| at == 0 || !NOT.contains(&words[at - 1].as_str());
+    !GOES_ON.iter().any(|phrase| at(phrase).is_some())
+        && LESS.iter().any(|phrase| at(phrase).is_some_and(is_meant))
+}
+
+/// Its words in small letters, without the signs around them.
+fn words_in(text: &str) -> Vec<String> {
+    let text = text.to_lowercase().replace('\u{2019}', "'");
+    let is_sign = |c: char| !c.is_alphanumeric();
+    let words = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(is_sign));
+    words
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Whether `message` says no other number than `number`, in digits or as an
 /// English word. Not "one", which mostly counts nothing: "good one". One that
 /// may be a time, a price or a number to add does not count, nor any in doubt.
 pub(super) fn holds_number(message: &str, number: u32) -> bool {
-    const FROM_TWO: [&str; 19] = [
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-        "ten",
-        "eleven",
-        "twelve",
-        "thirteen",
-        "fourteen",
-        "fifteen",
-        "sixteen",
-        "seventeen",
-        "eighteen",
-        "nineteen",
-        "twenty",
-    ];
     /// What makes another thing of the number beside it, in English and in
     /// Indonesian.
     const BESIDE: [&str; 73] = [

@@ -472,7 +472,7 @@ fn of_too_many_the_oldest_goes_with_its_site() {
     let known = open(dir.path(), &two_chats());
     known.wrote_before(None, "first@tokosari.example", now_ms() - DAY_MS);
     let many = (0..MAX_KNOWN).map(|at| format!("a{at}@shop.example\n"));
-    known.wrote(None, &many.collect::<String>());
+    known.wrote(None, &many.collect::<String>(), "");
     let heard = |address: &Address| known.heard(MIA, address);
     assert_eq!(heard(&mail("first@tokosari.example")), Heard::CannotTell);
     assert_eq!(heard(&site("tokosari.example")), Heard::CannotTell);
@@ -554,6 +554,7 @@ fn an_address_that_was_only_written_looks_like_an_older_one_until_something_went
     known.wrote(
         None,
         "orders@roasterr.example tanya@gmail.com agus@gmial.com",
+        "",
     );
     let known = again(&known, dir.path(), &two_chats());
     let like = |text: &str| known.almost(MIA, &mail(text)).map(|almost| almost.like);
@@ -615,7 +616,7 @@ fn a_site_that_is_only_written_for_long_looks_like_one_that_something_went_to() 
     let known = open(dir.path(), &two_chats());
     let wrong = mail("orders@roasterr.example");
     known.wrote_before(None, &wrong.shown, now_ms() - 90 * DAY_MS);
-    known.wrote(None, "orders@roaster.example");
+    known.wrote(None, "orders@roaster.example", "");
     assert_eq!(known.almost(MIA, &wrong), None);
     known.went(MIA, &[mail("orders@roaster.example")], &[]);
     let like = known.almost(MIA, &wrong).map(|almost| almost.like);

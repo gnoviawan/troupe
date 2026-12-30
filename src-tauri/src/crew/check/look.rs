@@ -139,6 +139,7 @@ fn find(
     let request = again::request_of(&parts, arguments);
     let is_left = |one: &&Strange| !looked_at.contains(&again::id_of(one, request));
     let again = Again::of(strange.iter().filter(is_left), request);
+    let things = Again::of(strange.iter(), request).count();
     let has_looked = !strange.is_empty() && again.is_empty();
     let Parts {
         to,
@@ -156,7 +157,7 @@ fn find(
         people,
         taught: Arc::new(Taught { addresses, sources }),
         again,
-        looked_again: has_looked.then(|| says::looked_again(who, strange.len())),
+        looked_again: has_looked.then(|| says::looked_again(who, things)),
         files: Files::default(),
         around: Some(around),
         before: None,
@@ -195,13 +196,16 @@ fn strange_in(parts: &Parts, known: &Known, chat: &str) -> Vec<Strange> {
             continue;
         }
         if address.kind == AddressKind::Mail {
-            if let Some((named, by_button)) = named.take() {
+            if let Some((named, by_message)) = named.take() {
                 strange.push(Strange::Elsewhere {
-                    address,
+                    address: address.clone(),
                     named: named.clone(),
-                    by_button,
+                    by_message,
                 });
-                continue;
+                // Where a new one stood is told beside what an AI wrote.
+                if !by_message {
+                    continue;
+                }
             }
         }
         if is_new(from) {

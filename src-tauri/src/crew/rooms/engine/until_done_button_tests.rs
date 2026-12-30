@@ -68,7 +68,7 @@ async fn a_button_that_an_ai_drew_stops_a_job() {
 #[tokio::test]
 async fn a_button_that_an_ai_drew_makes_a_job_smaller() {
     for (button, quote) in [
-        ("Only 2", Quote::OnlyLess),
+        ("Only 2", Quote::Pressed),
         ("Two are enough", Quote::Pressed),
     ] {
         let mut crew = Crew::new();
@@ -113,4 +113,49 @@ async fn a_button_that_an_ai_drew_makes_a_job_smaller() {
     assert_eq!(other.unwrap().left_out, ["Bener"]);
     let fewer = crew.call(list(&["Gayo"], "leave out Bener")).unwrap();
     assert_eq!((fewer.left_out.len(), fewer.work.parts.len()), (0, 1));
+}
+
+#[tokio::test]
+async fn a_button_that_asks_for_no_less_makes_no_job_smaller() {
+    for button in [
+        "Go on with the other two",
+        "Don't stop at two",
+        "Only 2 more",
+        "Not only two",
+        "Lanjutkan dengan dua",
+    ] {
+        let mut crew = Crew::new();
+        crew.has_a_job();
+        crew.gets("t2", &drawn(button), false);
+        let two = UntilDone {
+            total: Some(2),
+            ..call(Some(button))
+        };
+        assert_eq!(crew.refusal(two), "needs_user_words", "{button}");
+    }
+}
+
+/// A part that nobody asked for takes the place of none, also when it is said to
+/// be done.
+#[tokio::test]
+async fn a_button_that_leaves_parts_out_brings_no_new_one() {
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    let both = UntilDone {
+        total: None,
+        parts: vec![part("Sari", false, None), part("Dina", false, None)],
+        ..call(Some(WORDS))
+    };
+    crew.call(both).unwrap();
+    crew.ends("t1", true);
+    crew.gets("t2", &drawn("Only to Budi"), false);
+    let budi = UntilDone {
+        parts: vec![part("Budi", true, None)],
+        next: Wish::Done,
+        total: None,
+        ..call(Some("Only to Budi"))
+    };
+    let answered = crew.call(budi).unwrap();
+    assert_eq!(answered.left_out, ["Sari", "Dina"]);
+    assert_eq!(answered.work.parts.len(), 3);
 }

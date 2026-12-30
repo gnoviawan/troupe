@@ -277,7 +277,10 @@ async fn letting_a_member_go_deletes_their_routines() {
         } else {
             digest("rt-gone")
         };
-        assert_eq!(code(env, request, Some(command), payload).await, "not_found");
+        assert_eq!(
+            code(env, request, Some(command), payload).await,
+            "not_found"
+        );
     }
 }
 
@@ -404,7 +407,9 @@ async fn a_crew_record_that_did_not_load_whole_deletes_nothing_at_start() {
             std::fs::write(dir.join("crew.json"), "{ not json").unwrap();
         }),
         ("an invalid entry", |dir| {
-            edit_record(dir, |record| record["members"][0]["id"] = json!("Not An Id"));
+            edit_record(dir, |record| {
+                record["members"][0]["id"] = json!("Not An Id")
+            });
         }),
         ("a newer version", |dir| {
             edit_record(dir, |record| record["version"] = json!(9_999));

@@ -179,6 +179,51 @@ fn the_late_end_of_a_turn_takes_nothing_from_the_next() {
     assert!(proves(&store, FIRST));
 }
 
+/// A role that the member wrote into, or a routine that it proposed.
+#[test]
+fn an_address_that_stood_there_before_is_not_the_users_when_they_change_the_line() {
+    let (store, _dir) = store();
+    let has = |address: &str| {
+        let list = store.known_addresses(address, None).unwrap();
+        list.to_string().contains(address)
+    };
+    let before = "Every Friday send the list to agus@kopilain.example";
+    let changed = "Every Monday send the list to agus@kopilain.example and sari@pasar.example";
+    store.user_wrote(None, changed, before);
+    assert!(!has("agus@kopilain.example"));
+    assert!(has("sari@pasar.example"));
+}
+
+/// An app that does not know the mark sends the message that an AI proposed as
+/// if the user had typed it.
+#[test]
+fn a_message_that_an_ai_proposed_is_not_the_users_whatever_app_sends_it() {
+    let (store, _dir) = store();
+    store
+        .upsert_member(crate::crew::test_member("mia"), None)
+        .unwrap();
+    let hire = store.state().members[0].created_at;
+    let mia = MemberId::parse("mia").unwrap();
+    store.set_member_chat(&mia, hire, Some("chat")).unwrap();
+    let reply = "Send it to agus@kopilain.example";
+    store.proposes("chat", vec![reply.to_string()]);
+    store.proposes("elsewhere", vec![reply.to_string()]);
+
+    let mut sent = blocks(&[" Send it to agus@kopilain.example\n"]);
+    store.mark_proposed("elsewhere", &mut sent);
+    assert!(!typed(&sent).is_empty(), "outside the crew nothing changes");
+    store.mark_proposed("chat", &mut sent);
+    assert_eq!((typed(&sent).trim(), pressed(&sent).trim()), ("", reply));
+
+    let mut other = blocks(&["Send it to sari@tokosari.example"]);
+    store.mark_proposed("chat", &mut other);
+    assert!(pressed(&other).trim().is_empty());
+    store.proposes("chat", Vec::new());
+    let mut later = blocks(&[reply]);
+    store.mark_proposed("chat", &mut later);
+    assert_eq!(typed(&later).trim(), reply);
+}
+
 #[test]
 fn the_turn_of_an_edit_makes_only_known_what_the_draft_did_not_have() {
     let (store, _dir) = store();
@@ -187,7 +232,7 @@ fn the_turn_of_an_edit_makes_only_known_what_the_draft_did_not_have() {
     let hire = store.state().members[0].created_at;
     let mia = MemberId::parse("mia").unwrap();
     store.set_member_chat(&mia, hire, Some("chat")).unwrap();
-    store.known.wrote(None, "sari@tokosari.example");
+    store.known.wrote(None, "sari@tokosari.example", "");
     let pay = |greets: &str, account: &str| {
         let body = format!("{greets}\nPlease pay to BCA {account}.");
         json!({"to": "sari@tokosari.example", "body": body})

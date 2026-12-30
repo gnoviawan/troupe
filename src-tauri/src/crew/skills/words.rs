@@ -6,7 +6,7 @@
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use troupe_crew_words::first_words::is_unseen;
 use troupe_crew_words::sent_by_app::is_sent_by_app;
-use troupe_protocol::ws::WRITTEN_BY;
+use troupe_protocol::ws::{WrittenBy, WRITTEN_BY};
 
 use crate::crew::check::CHECK_OPENS;
 use crate::crew::follow_up::EDIT_OPENS;
@@ -61,6 +61,12 @@ fn words_of(content: &[ContentBlock], by_another: bool) -> String {
 fn is_written_by_another(text: &TextContent) -> bool {
     let meta = text.meta.as_ref();
     meta.is_some_and(|meta| meta.contains_key(WRITTEN_BY))
+}
+
+pub(super) fn mark_written_by_ai(text: &mut TextContent) {
+    let meta = text.meta.get_or_insert_with(Default::default);
+    meta.entry(WRITTEN_BY)
+        .or_insert_with(|| serde_json::json!(WrittenBy::Ai));
 }
 
 /// [`typed`] of one text.

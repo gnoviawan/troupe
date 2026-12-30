@@ -2157,6 +2157,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-check-alike-light", crew::check_alike_light_scene),
             ("crew-check-amount", crew::check_amount_scene),
             ("crew-check-asked", crew::check_asked_scene),
+            ("crew-check-button", crew::check_button_scene),
+            ("crew-check-button-light", crew::check_button_light_scene),
             ("crew-check-command", crew::check_command_scene),
             ("crew-check-edit", crew::check_edit_scene),
             ("crew-check-group", crew::check_group_scene),

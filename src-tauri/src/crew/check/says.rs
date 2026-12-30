@@ -32,11 +32,26 @@ pub(super) fn findings(strange: &[Strange], who: &str) -> (Vec<Finding>, usize) 
             findings.extend(each.map(|(address, from)| new_here(address, *from, about, who)));
         }
     }
-    findings.extend(strange.iter().filter_map(|one| finding(one, who)));
-    findings.sort_by_key(|finding| finding.kind);
+    let mut findings: Vec<_> = findings.into_iter().map(|one| (false, one)).collect();
+    let others = strange.iter();
+    findings.extend(others.filter_map(|one| Some((one.is_of_message(), finding(one, who)?))));
+    // What differs from words that an AI wrote comes last: where an address
+    // stood and how large an amount is say more.
+    findings.sort_by_key(|(is_of_message, finding)| (*is_of_message, finding.kind));
+    let mut findings: Vec<Finding> = findings.into_iter().map(|(_, finding)| finding).collect();
     let more = findings.len().saturating_sub(MAX_FINDINGS);
     findings.truncate(MAX_FINDINGS);
     (findings, more)
+}
+
+impl Strange {
+    fn is_of_message(&self) -> bool {
+        match self {
+            Self::Elsewhere { by_message, .. } => *by_message,
+            Self::Amount(slip) => slip.kind.than().is_some_and(|than| than.by == By::Message),
+            _ => false,
+        }
+    }
 }
 
 /// `None` for a new address, which [`findings`] sees to.
@@ -50,9 +65,9 @@ fn finding(strange: &Strange, who: &str) -> Option<Finding> {
         Strange::Elsewhere {
             address,
             named,
-            by_button,
+            by_message,
         } => {
-            let by = if *by_button { By::Button } else { By::User };
+            let by = if *by_message { By::Message } else { By::User };
             let said = who_said(by, who);
             let says = match (seen(&address.shown), seen(&named.shown)) {
                 (Some(shown), Some(named)) => {
@@ -270,7 +285,7 @@ fn several(new: &[(&Address, &Heard)], about: FindingAbout, who: &str) -> Findin
 fn who_said(by: By, who: &str) -> String {
     match by {
         By::User => "you wrote".to_string(),
-        By::Button => "the button said".to_string(),
+        By::Message => "your message said".to_string(),
         By::Member => format!("{who} read"),
     }
 }

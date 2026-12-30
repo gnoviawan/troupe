@@ -312,8 +312,12 @@ pub async fn accept_prompt_turn(
 pub(crate) async fn accept_typed_turn(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
-    request: PromptTurnRequest,
+    mut request: PromptTurnRequest,
 ) -> Result<PromptAdmission, PromptTurnError> {
+    if let Some(crew) = crate::crew::installed() {
+        crew.mark_proposed(&request.session_id.0, &mut request.content);
+        crew.mark_proposed(&request.session_id.0, &mut request.record_content);
+    }
     let part = HostPart {
         said: Some(typed(&request.record_content)),
         ..HostPart::default()

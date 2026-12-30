@@ -460,12 +460,23 @@ impl CrewStore {
     fn know_lines_of_user(&self, before: &Book, book: &Book) {
         for skill in &book.skills {
             let old = before.skill(&skill.id).ok();
-            if old.is_some_and(|old| old.text == skill.text) {
+            // What stands in a changed file may be of the member.
+            if old.is_some_and(|old| old.text == skill.text || old.file_changed) {
                 continue;
             }
+            // An offer that the user changed is the member's but for that.
+            let is_its = |offer: &&CrewSkillOffer| offer.skill_id.as_deref() == Some(&skill.id);
+            let offers = book.offers.iter().filter(is_its).map(|offer| &offer.text);
+            let texts = old.map(|old| &old.text).into_iter().chain(offers);
+            let before: Vec<&str> = texts
+                .flat_map(|text| text.steps.iter().chain(&text.look_out))
+                .map(|line| line.text.as_str())
+                .collect();
+            let before = before.join("\n");
             let lines = skill.text.steps.iter().chain(&skill.text.look_out);
             for line in lines.filter(|line| line.by == CrewSkillLineBy::User) {
-                self.known.wrote(skill.only_in.as_deref(), &line.text);
+                self.known
+                    .wrote(skill.only_in.as_deref(), &line.text, &before);
             }
         }
     }

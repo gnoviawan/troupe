@@ -283,8 +283,8 @@ struct Talk {
     /// The mail addresses the user wrote for this answer. Empty once a request
     /// of it went to one of them.
     named: Vec<Address>,
-    /// The same of a button that an AI drew and the user pressed. It is in no
-    /// other list: what a button says makes nothing known.
+    /// The same of what an AI wrote and the user sent, such as a button. It is
+    /// in no other list: such words make nothing known.
     pressed: Vec<Address>,
     figures: Figures,
 }
@@ -296,8 +296,7 @@ struct Talk {
 struct Figures {
     /// The user wrote them for the running answer.
     wrote: Vec<Amount>,
-    /// A button that an AI drew said them, and the user pressed it. They explain
-    /// nothing.
+    /// An AI wrote them, and the user sent them. They explain nothing.
     pressed: Vec<Amount>,
     /// Tools gave them during the running answer.
     read: Vec<Amount>,
@@ -326,8 +325,8 @@ enum SlipKind {
     PartOf { factor: u16, than: Figure },
     /// `than` with two digits swapped.
     Swapped { than: Figure },
-    /// The call pays, and the user wrote only this other amount, or pressed a
-    /// button that said only this one.
+    /// The call pays, and the user wrote only this other amount, or
+    /// sent only this one of an AI.
     Other { than: Figure },
     /// The call pays, and the amount stands nowhere.
     Nowhere,
@@ -346,8 +345,8 @@ struct Figure {
 enum By {
     /// "you wrote"
     User,
-    /// "the button said": an AI drew it, and the user pressed it.
-    Button,
+    /// "your message said": an AI wrote it, and the user sent it, maybe changed.
+    Message,
     /// "Mia read"
     Member,
 }
@@ -364,8 +363,9 @@ enum Strange {
     Elsewhere {
         address: Address,
         named: Address,
-        /// A button that an AI drew said `named`. Otherwise the user wrote it.
-        by_button: bool,
+        /// An AI wrote `named` in the message that the user sent. Otherwise the
+        /// user wrote it.
+        by_message: bool,
     },
     Link {
         says: String,

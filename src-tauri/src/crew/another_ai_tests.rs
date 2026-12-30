@@ -629,7 +629,7 @@ fn the_words_of_a_button_that_an_ai_drew_are_not_told_as_the_users() {
         lines(&pressed),
         [
             "You: Sent.",
-            "The user pressed a button that you drew: Send it to Sari"
+            "The user sent words that you wrote, maybe changed: Send it to Sari"
         ]
     );
     let before = talk("Write it", false);
