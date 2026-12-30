@@ -300,25 +300,24 @@ fn nothing_drops_in_a_group_when_its_question_is_answered() {
                 let ([_, y, _, h], [_, at, _, high]) = (rect(rt, "crew-group-entries"), rect(rt, last));
                 y + h - at - high
             };
+            // What is higher than the card, as a failure with its button is on a phone, pushes the talk
+            // up by the rest once the room is filled.
             let stays = |rt: &mut Runtime<State>, what: &str| {
                 for n in 0..20 {
                     look(rt);
-                    assert!((high(rt) - before).abs() < 1.0, "{what}, frame {n} at {size:?}: {before} {}", high(rt));
+                    let (at, left) = (high(rt), room(rt, "crew-group-turn-t-2"));
+                    let is_full = at < before && left < 40.0;
+                    assert!((at - before).abs() < 1.0 || is_full, "{what}, frame {n} at {size:?}: {before} {at}, room {left} of {card}");
                 }
             };
             tap(&mut rt, PRICE);
             assert!(!present(&rt, CARD));
             stays(&mut rt, "the answer");
+            assert!((high(&rt) - before).abs() < 1.0, "{size:?}: the answer alone fills nothing");
             rt.update(|s, _| s.apply(end()));
             stays(&mut rt, "the end of the turn");
             rt.update(|s, _| s.apply(ended(&json!({"state": "stopped"}))));
-            // Its line is higher than the row it had. It goes up by that once the room is filled.
-            for n in 0..20 {
-                look(&mut rt);
-                let (at, left) = (high(&rt), room(&rt, "crew-group-turn-t-2"));
-                assert!((at - before).abs() < 1.0 || at < before && left < 40.0, "the end of the other turn, frame {n} at {size:?}: {before} {at}, room {left}");
-            }
-
+            stays(&mut rt, "the end of the other turn, which had no word");
             assert!(room(&rt, "crew-group-turn-t-2") < card + 24.0, "{} for a card of {card}", room(&rt, "crew-group-turn-t-2"));
             let next = json!({"kind": "message", "id": "m-99", "seq": 999, "rev": 999, "at": 999, "text": "Thanks.", "mentions": []});
             update(&mut rt, |s| s.apply(room_delta(&json!([next]))));
