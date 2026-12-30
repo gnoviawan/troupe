@@ -238,7 +238,10 @@ fn far_down(s: &mut State) {
     if let Some(room) = s.crew_ui.rooms.group(GROUP) {
         let (text, at) = room.room.message("m2").map(|message| (message.text.clone(), message.at)).expect("the reply");
         let mut rows: Vec<Value> = (7..19)
-            .map(|n| crate::crew_rooms_tests::turn(&format!("t{n}"), n, &json!({"state": "done", "text": long, "createdAt": at + n * 60_000, "finishedAt": at + n * 60_000})))
+            .map(|n| {
+                let when = at + n * 60_000;
+                crate::crew_rooms_tests::turn(&format!("t{n}"), n, &json!({"state": "done", "text": long, "createdAt": when, "startedAt": when, "finishedAt": when}))
+            })
             .collect();
         rows.push(json!({"kind": "message", "id": "last", "seq": 20, "rev": 20, "groupId": GROUP, "at": at + 20 * 60_000, "text": text, "mentions": ["bima"]}));
         s.apply(room_delta(&json!(rows)));
