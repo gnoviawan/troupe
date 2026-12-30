@@ -240,3 +240,26 @@ fn the_drawer_opens_with_its_search_unfocused() {
     let source = include_str!("phone.rs");
     assert!(source.contains("\"Search chats…\""), "React's placeholder, with its ellipsis");
 }
+
+#[test]
+fn a_toast_on_the_phone_leaves_the_composer_free() {
+    let mut s = crate::tests::showing_alpha();
+    for call in [8, 9] {
+        s.apply(client::ws::Output::Reply { call, result: Ok(None) });
+    }
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update_if(|s, _| {
+        s.toasts.push(s.now, ui::overlay::ToastKind::Error, "Could not save", None);
+        true
+    });
+    for n in 0..20 {
+        rt.frame(0.1 + f64::from(n) * 0.05);
+    }
+    let found = rt.elements();
+    let tray = found.iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.ends_with("-tray"))).expect("the composer").rect;
+    let toast = found.iter().find(|e| !e.exiting && e.text.as_deref() == Some("Could not save")).expect("the toast").rect;
+    assert!(toast[1] + toast[3] <= tray[1], "{toast:?} over {tray:?}");
+}
