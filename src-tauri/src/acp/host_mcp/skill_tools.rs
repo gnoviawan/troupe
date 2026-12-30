@@ -1,5 +1,6 @@
-//! Inputs and descriptions of the `crew_skill_read` and `crew_skill_save`
-//! tools. Only a chat that runs in a crew member's home gets them: all others
+//! Inputs and descriptions of the tools for what a member knows: its skills
+//! with `crew_skill_read` and `crew_skill_save`, and its notes with
+//! `crew_note_change`. Only a chat that runs in a crew member's home gets them: all others
 //! would carry the text of tools they may not use.
 
 use rmcp::schemars;
@@ -26,12 +27,36 @@ are. A refused call says why; do not repeat it.";
 pub const SAVE_LATE: &str = "The Troupe host did not answer in time. The skill may have been \
 saved: do not call it again.";
 
-/// Which of the two tools a frame serves, and with what.
+pub const NOTE_DESCRIPTION: &str =
+    "Change one of your notes in MEMORY.md, or drop it. Use it when \
+a note is no longer true, or when a new one would say the same: change the old one and do not add \
+a second one. To add a new note, append a line to MEMORY.md as you were told. A note that the user \
+wrote changes only when the user writes something new about it in the message you answer. The user \
+sees the change under your answer and can take it back. A refused call says why; do not repeat it.";
+
+/// What the agent reads when `crew_note_change` outlives its wait.
+pub const NOTE_LATE: &str = "The Troupe host did not answer in time. The note may have been \
+changed: look in MEMORY.md before you call it again.";
+
+/// Which of the tools a frame serves, and with what.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillCall {
     Read(SkillReadInput),
     Save(SkillSaveInput),
+    Note(NoteChangeInput),
+}
+
+/// Input of `crew_note_change`.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct NoteChangeInput {
+    /// The id of the note, which stands behind crew-note: in its line. For a line without an id,
+    /// the whole line.
+    pub note: String,
+    /// What the note says from now on: one line of at most 500 characters, without the id. Leave
+    /// it out to drop the note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// Input of `crew_skill_read`.

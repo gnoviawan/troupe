@@ -85,6 +85,7 @@ const HOST_TOOLS: &[Row] = &[
     ("comu_guide", Reads, READ_ONLY),
     ("crew_hand_off", OtherAgent, ALL_CLOSED),
     ("crew_look_back", Reads, READ_ONLY),
+    ("crew_note_change", TroupeData, ALL_CLOSED),
     ("crew_routine_propose", TroupeData, CLOSED),
     ("crew_skill_read", Reads, READ_ONLY),
     ("crew_skill_save", TroupeData, ALL_CLOSED),

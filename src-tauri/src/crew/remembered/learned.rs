@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
 
-use super::lines::{digest, lines, names, words};
+use super::lines::{digest, lines, names, words, Line};
 use super::row::Row;
 use super::{Held, Hire, Remembered, Watch, MAX_SENT};
 use crate::crew::home::RoleText;
@@ -191,6 +191,33 @@ impl Held {
             work.learn(&mut known, text);
         }
         known
+    }
+
+    /// The line `after` will be `before` in other words, written in the group
+    /// `written_in`, and stays where that was. Answers whether any group has it.
+    pub(super) fn stays_with(
+        &mut self,
+        hire: &Hire,
+        before: &Line,
+        after: &Line,
+        written_in: Option<String>,
+    ) -> bool {
+        let all = self.saved.learned.get_or_insert_with(Vec::new);
+        let known = &mut put(all, hire).lines;
+        let mut learned_in = known.get(&before.digest).cloned().unwrap_or_default();
+        learned_in.extend(written_in);
+        let is_kept = !learned_in.is_empty();
+        add(known, after.digest.clone(), learned_in);
+        is_kept
+    }
+
+    /// Whether the member may be told `line`, which is or was one of its notes,
+    /// in `place`.
+    pub(super) fn may_tell(&self, hire: &Hire, line: &Line, place: &Place) -> bool {
+        let mut all = self.saved.learned.iter().flatten();
+        let known = all.find(|learned| learned.is_of(hire));
+        let learned_in = known.and_then(|known| known.lines.get(&line.digest));
+        learned_in.is_none_or(|ids| self.saved.groups.may_tell(ids, place))
     }
 
     /// The host wrote `text` as the notes of `hire`.

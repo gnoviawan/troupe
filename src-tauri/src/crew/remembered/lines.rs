@@ -76,7 +76,7 @@ pub(super) struct Change {
 }
 
 /// The lines a person would call notes: no headings and no rules.
-fn is_note(line: &str) -> bool {
+pub(super) fn is_note(line: &str) -> bool {
     let line = line.trim();
     !line.starts_with('#') && line.chars().any(char::is_alphanumeric)
 }
@@ -96,7 +96,7 @@ pub(super) fn names(raw: &str) -> Vec<String> {
 }
 
 /// The id of the line above the one at `at`.
-fn above(lines: &[&str], at: usize) -> Option<String> {
+pub(super) fn above(lines: &[&str], at: usize) -> Option<String> {
     Some(note(lines[at.checked_sub(1)?]).id)
 }
 

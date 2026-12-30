@@ -89,6 +89,7 @@ mod crew_rooms;
 mod crew_routines;
 mod crew_skills;
 mod crew_steps;
+mod crew_tidy;
 mod crew_works;
 mod devices;
 mod http_invoke;

@@ -50,6 +50,10 @@ const TURNS: u32 = 19;
 /// How a member saves a note.
 const SAVE_A_NOTE: &str = "- <text> <!-- crew-note:<unique-id> added:<unix secs> -->";
 
+/// How a member keeps its notes true. Without this it adds a second one.
+const CHANGE_A_NOTE: &str = "When a note is no longer true, or says the same as a new one, change \
+                             it with `crew_note_change`. Do not add a second one.";
+
 /// What is worth a note. Without this a member saves only what it is asked to.
 const WORTH_A_NOTE: &str = "Save, without being asked, what will still help you next month: how \
                             the user wants things done, what they corrected, and the names, \
@@ -316,15 +320,17 @@ impl Notes {
             "<troupe-memory>\nThese are your notes as they are now, from MEMORY.md in your home \
              folder. They count until you are told of a change. To remember something new, append \
              one line there as: {SAVE_A_NOTE}. Notes save immediately; never store secrets. \
-             {worth_a_note} If you ever do not find {look_again}.\n{warning}{left_out}{}\n</troupe-memory>",
+             {CHANGE_A_NOTE} {worth_a_note} If you ever do not find {look_again}.\n\
+             {warning}{left_out}{}\n</troupe-memory>",
             self.text
         )
     }
 
-    /// What was added to the end and what was taken out since `told`; `now` is
-    /// the mark of these notes. `None` when the change is another one, or
-    /// something that is gone has no id to name it by. Empty when there is
-    /// nothing to say: a line that is only left out by now is not named.
+    /// What was added to the end, what has other words under its id and what was
+    /// taken out since `told`; `now` is the mark of these notes. `None` when the
+    /// change is another one, or something that is gone has no id to name it by.
+    /// Empty when there is nothing to say: a line that is only left out by now is
+    /// not named.
     fn change(&self, told: &NotesMark, now: &NotesMark) -> Option<String> {
         if told.truncated || now.truncated || told.learns != now.learns {
             return None;
@@ -332,19 +338,29 @@ impl Notes {
         let left_out: HashSet<u64> = self.left_out.iter().map(|line| hash(line)).collect();
         let mut kept = 0;
         let mut gone = Vec::new();
+        let mut changed = Vec::new();
         for line in &told.lines {
-            if now.lines.get(kept).is_some_and(|now| now.hash == line.hash) {
+            let there = now.lines.get(kept);
+            if there.is_some_and(|now| now.hash == line.hash) {
+                kept += 1;
+            } else if there.is_some_and(|now| now.id.is_some() && now.id == line.id) {
+                changed.push(kept);
                 kept += 1;
             } else if !left_out.contains(&line.hash) {
                 gone.push(line.id.as_deref()?);
             }
         }
-        let is_there = |id: &&str| now.lines.iter().any(|line| line.id.as_deref() == Some(*id));
-        if gone.iter().any(is_there) {
+        let has_id = |id: &str| {
+            let lines = now.lines.iter();
+            lines.filter(|line| line.id.as_deref() == Some(id)).count()
+        };
+        let mut ids = changed.iter().filter_map(|at| now.lines[*at].id.as_deref());
+        // An id that is there twice names neither line.
+        if gone.iter().any(|id| has_id(id) > 0) || ids.any(|id| has_id(id) > 1) {
             return None;
         }
         let leaves_out = now.leaves_out && !told.leaves_out;
-        if kept == now.lines.len() && gone.is_empty() && !leaves_out {
+        if kept == now.lines.len() && changed.is_empty() && gone.is_empty() && !leaves_out {
             return Some(String::new());
         }
         let mut block = "<troupe-memory>\nYour notes in MEMORY.md changed since you were last \
@@ -357,6 +373,15 @@ impl Notes {
                 block.push('\n');
             }
         }
+        if !changed.is_empty() {
+            block.push_str("Changed:\n");
+            for (at, line) in self.lines().enumerate() {
+                if changed.contains(&at) {
+                    block.push_str(line);
+                    block.push('\n');
+                }
+            }
+        }
         if !gone.is_empty() {
             block.push_str("Removed, so these no longer count:\n");
             for id in gone {
@@ -367,7 +392,8 @@ impl Notes {
             block.push_str(LEFT_OUT);
         }
         block.push_str(&format!(
-            "To save a note, append one line there as: {SAVE_A_NOTE}. Never store secrets.\n\
+            "To save a note, append one line there as: {SAVE_A_NOTE}. Never store secrets. \
+             {CHANGE_A_NOTE}\n\
              </troupe-memory>"
         ));
         Some(block)

@@ -436,3 +436,87 @@ async fn a_note_of_a_file_that_is_too_long_can_count_everywhere() {
     assert!(ana.told("own").contains("Fridays"));
     assert_eq!(ana.reads(), format!("{long}{FRIDAY}"));
 }
+
+/// The id of a note is no secret, but whether there is one is.
+#[tokio::test]
+async fn only_a_chat_that_is_told_a_note_can_change_it() {
+    let ana = private_shop();
+    ana.turn("own", "1", TAXES).await;
+    ana.turn("in-shop", "crew-1", &format!("{TAXES}{FRIDAY}"))
+        .await;
+    let _own = ana.begins("own", "2").await;
+    for new in [Some("Invoices go out on Mondays"), None] {
+        let kept = ana.store.change_own_note("own", "inv", new).unwrap_err();
+        assert_eq!(kept.code, "unknown_note");
+        assert_eq!(
+            kept,
+            ana.store.change_own_note("own", "none", new).unwrap_err()
+        );
+    }
+    let whole = FRIDAY.trim_end();
+    let kept = ana.store.change_own_note("own", whole, None).unwrap_err();
+    assert_eq!(kept.code, "unknown_note");
+    assert_eq!(ana.reads(), format!("{TAXES}{FRIDAY}"));
+
+    let _shop = ana.begins("in-shop", "crew-2").await;
+    let new = Some("Invoices go out on Mondays");
+    let done = ana.store.change_own_note("in-shop", "inv", new).unwrap();
+    assert_eq!(done, NoteDone::Changed);
+    assert_eq!(ana.only_in(), [vec![], in_shop()], "it stays there");
+    assert!(ana.told("in-shop").contains("on Mondays"));
+    assert!(!ana.told("own").contains("on Mondays"));
+    // What it was is not told either, and the change says where it counts.
+    assert_eq!(ana.changes().pop().unwrap().only_in, in_shop());
+}
+
+/// It was open when the note was changed in another chat, and is not any more.
+#[tokio::test]
+async fn a_changed_note_keeps_the_groups_of_the_note() {
+    let ana = ana();
+    ana.turn("in-shop", "crew-1", FRIDAY).await;
+    let turn = ana.begins("own", "2").await;
+    let new = Some("Invoices go out on Mondays");
+    ana.store.change_own_note("own", "inv", new).unwrap();
+    turn.end().await;
+    ana.shop_keeps(true);
+    let ana = ana.again();
+    assert_eq!(ana.only_in(), [in_shop()]);
+    assert!(!ana.told("own").contains("on Mondays"));
+}
+
+/// A host that is killed between the file and its own record of the change.
+#[tokio::test]
+async fn a_changed_note_keeps_its_groups_over_a_cut() {
+    let ana = ana();
+    ana.turn("in-shop", "crew-1", FRIDAY).await;
+    let turn = ana.begins("own", "2").await;
+    let copy = tempfile::tempdir().unwrap();
+    let from = ana.store.works_from("own").unwrap();
+    let change = Change {
+        before: Some(Line::of(FRIDAY.trim_end())),
+        after: Some(Line::of(MONDAY.trim_end())),
+        below: None,
+    };
+    let is_cut = || {
+        let record = [FILE_NAME, crate::crew::store::FILE_NAME];
+        for name in record {
+            std::fs::copy(ana.dir.path().join(name), copy.path().join(name)).unwrap();
+        }
+    };
+    let hire = ana.hire();
+    ana.store
+        .make_change(&ana.id, &hire, &from, change, is_cut)
+        .unwrap();
+    turn.end().await;
+
+    let next = Ana {
+        store: Arc::new(CrewStore::open(copy.path())),
+        dir: copy,
+        id: ana.id.clone(),
+    };
+    next.shop_keeps(true);
+    std::fs::create_dir_all(next.file().parent().unwrap()).unwrap();
+    next.writes(MONDAY);
+    assert_eq!(next.only_in(), [in_shop()]);
+    assert!(!next.told("own").contains("on Mondays"));
+}

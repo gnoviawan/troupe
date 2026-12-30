@@ -140,8 +140,8 @@ fn a_member_reads_once_what_the_group_is_and_who_is_in_it() {
          before you say you do not know. Do not tell here what was said there, unless the user \
          asks for it here.\n\
          You may be working in another chat at the same moment. Read a file again before \
-         you change it, and keep this group's files in `groups/launch/`. Only add lines to \
-         `MEMORY.md`, do not write it anew.\n\
+         you change it, and keep this group's files in `groups/launch/`. In `MEMORY.md` only \
+         add lines, and change one with `crew_note_change`; do not write the file anew.\n\
          The user does not see this block.\n\
          </troupe-place>"
     );

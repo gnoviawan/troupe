@@ -61,6 +61,12 @@ impl Said {
         self.typed.extend(Message::of(message, is_from_phone));
     }
 
+    /// Whether the user wrote any of it. What an AI wrote and the user only sent
+    /// does not count.
+    pub(in crate::crew) fn is_typed(&self) -> bool {
+        !self.typed.is_empty()
+    }
+
     /// Whether the user typed any of it on their phone, in the middle of work
     /// that began in Troupe.
     pub(super) fn has_from_phone(&self) -> bool {

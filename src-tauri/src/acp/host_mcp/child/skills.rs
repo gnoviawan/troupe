@@ -1,4 +1,4 @@
-//! The `crew_skill_read` and `crew_skill_save` tools: forward the input to the
+//! The `crew_skill_read`, `crew_skill_save` and `crew_note_change` tools: forward the input to the
 //! parent and return its reply.
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -7,8 +7,8 @@ use rmcp::{tool, tool_router};
 
 use super::TermulPlanServer;
 use crate::acp::host_mcp::skill_tools::{
-    SkillCall, SkillReadInput, SkillSaveInput, READ_DESCRIPTION, READ_LATE, SAVE_DESCRIPTION,
-    SAVE_LATE,
+    NoteChangeInput, SkillCall, SkillReadInput, SkillSaveInput, NOTE_DESCRIPTION, NOTE_LATE,
+    READ_DESCRIPTION, READ_LATE, SAVE_DESCRIPTION, SAVE_LATE,
 };
 use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
@@ -44,6 +44,22 @@ impl TermulPlanServer {
     ) -> CallToolResult {
         let request = self.skill_frame(SkillCall::Save(input));
         self.text_call_or("crew_skill_save", request, ROUND_TRIP, SAVE_LATE)
+            .await
+    }
+
+    // Not destructive although it can drop a note: the host keeps the words, and
+    // the user takes the change back with one press.
+    #[tool(
+        name = "crew_note_change",
+        description = NOTE_DESCRIPTION,
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn crew_note_change(
+        &self,
+        Parameters(input): Parameters<NoteChangeInput>,
+    ) -> CallToolResult {
+        let request = self.skill_frame(SkillCall::Note(input));
+        self.text_call_or("crew_note_change", request, ROUND_TRIP, NOTE_LATE)
             .await
     }
 
