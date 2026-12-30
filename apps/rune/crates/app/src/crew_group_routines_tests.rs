@@ -148,17 +148,30 @@ fn activity_tells_what_a_group_did_and_not_what_it_keeps() {
     assert!(says(&runtime_with(s, DESKTOP), "A past group finished “Plan for the week”"));
 }
 
-/// Shop team's conversation, where a routine posted before much else was said.
-fn conversation() -> State {
+fn message(id: &str, seq: i64, words: &str) -> Value {
+    json!({"kind": "message", "id": id, "seq": seq, "rev": seq, "at": seq, "text": words, "mentions": []})
+}
+
+fn much_else(from: i64) -> impl Iterator<Item = Value> {
+    (from..from + 60).map(|seq| message(&format!("late-{seq}"), seq, &format!("Something else, number {seq}.")))
+}
+
+/// Shop team's conversation, where a routine posted before much else was said. `end` is how the turn
+/// ended that it asked for.
+fn conversation_where(end: &Value, later: impl IntoIterator<Item = Value>) -> State {
     let mut s = live(crew::group_chat_scene);
-    let message = |id: &str, seq: i64, words: &str| json!({"kind": "message", "id": id, "seq": seq, "rev": seq, "at": seq, "text": words, "mentions": []});
     let mut posted = message("m9", 40, "Write the plan for the week.");
     posted["routine"] = json!({"id": "plan", "name": "Plan for the week", "runId": "g1"});
-    let answer = turn("t-plan", 41, &json!({"requestId": "m9", "state": "done", "finishedAt": 41, "text": "Three posts, and the market on Saturday."}));
-    let mut entries = vec![posted, answer];
-    entries.extend((0..60).map(|n| message(&format!("late-{n}"), 42 + n, &format!("Something else, number {n}."))));
-    s.apply(room_delta(&Value::Array(entries)));
+    let mut answer = turn("t-plan", 41, end);
+    answer["requestId"] = json!("m9");
+    answer["finishedAt"] = json!(41);
+    let entries = [posted, answer].into_iter().chain(much_else(42)).chain(later);
+    s.apply(room_delta(&Value::Array(entries.collect())));
     s
+}
+
+fn conversation() -> State {
+    conversation_where(&json!({"state": "done", "text": "Three posts, and the market on Saturday."}), [])
 }
 
 fn plan_ran(s: &mut State, of: RunsOf) {
@@ -176,6 +189,25 @@ fn shop() -> CrewPage {
     CrewPage::Group { id: "shop-team".into() }
 }
 
+/// Presses `row` on `page` after the plan ran, and looks for `answer` in the group.
+fn opens(mut s: State, page: CrewPage, of: RunsOf, row: &str, answer: &str) {
+    let entries = s.crew_ui.rooms.group("shop-team").expect("the room").room.clone();
+    plan_ran(&mut s, of);
+    s.open_crew_page(page);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    tap(&mut rt, row);
+    assert_eq!(rt.state.crew.crew_page, shop(), "{row}");
+    update(&mut rt, |s| {
+        s.crew_ui.rooms.group_mut("shop-team").room = entries;
+    });
+    for _ in 0..3 {
+        rt.update_if(|s, tx| s.crew_activity_poll(tx));
+        rt.frame(0.016);
+    }
+    let [_, top, _, height] = rect(&rt, answer);
+    assert!(top >= 0.0 && top + height <= 900.0, "{row}: the answer is on screen: {top} and {height} high");
+}
+
 #[test]
 fn a_run_opens_its_answer_in_the_group() {
     for (page, of, row) in [
@@ -183,23 +215,44 @@ fn a_run_opens_its_answer_in_the_group() {
         (CrewPage::Schedule, RunsOf::Week, "crew-schedule-run-g1"),
         (CrewPage::Today, RunsOf::Today, "crew-today-done-g1"),
     ] {
-        let mut s = conversation();
-        let entries = s.crew_ui.rooms.group("shop-team").expect("the room").room.clone();
-        plan_ran(&mut s, of);
-        s.open_crew_page(page);
-        let mut rt = runtime_with(s, (1440.0, 900.0));
-        tap(&mut rt, row);
-        assert_eq!(rt.state.crew.crew_page, shop(), "{row}");
-        update(&mut rt, |s| {
-            s.crew_ui.rooms.group_mut("shop-team").room = entries;
-        });
-        for _ in 0..3 {
-            rt.update_if(|s, tx| s.crew_activity_poll(tx));
-            rt.frame(0.016);
-        }
-        let [_, top, _, height] = rect(&rt, "crew-group-turn-t-plan");
-        assert!(top >= 0.0 && top + height <= 900.0, "{row}: the answer is on screen: {top} and {height} high");
+        opens(conversation(), page, of, row, "crew-group-turn-t-plan");
     }
+}
+
+/// The conversation says who answered, and else the chat it was in. Without both it stays open.
+#[test]
+fn why_a_run_failed_names_who_answered_and_never_the_group() {
+    let now = crate::ids::now_ms() as i64;
+    let failed = |run: &str, reason: &str, chat: Value| {
+        json!({
+            "runId": run, "routineId": "plan", "groupId": "shop-team", "routineName": "Plan for the week", "status": "failed",
+            "stopReason": reason, "scheduledFor": now, "startedAt": now, "finishedAt": now, "chatId": chat,
+        })
+    };
+    let runs = json!({"runs": [
+        failed("g1", "member_gone", Value::Null),
+        failed("g2", "turn_failed", json!("crew-nina")),
+        failed("g3", "agent_not_installed", Value::Null),
+    ]});
+    let mut plan = routine("plan");
+    plan.as_object_mut().expect("a routine").remove("memberId");
+    plan["groupId"] = json!("shop-team");
+    for size in [DESKTOP, PHONE] {
+        let mut s = conversation();
+        s.crew_routines_watched(&json!({"routines": [], "groupRoutines": [plan]}));
+        s.crew_ui.routines.fill(RunsOf::Routine("plan".into()), &runs);
+        s.crew_ui.routines.panel = Some("plan".into());
+        let rt = runtime_with(s, size);
+        for words in ["Raka isn't on the crew any more", "Nina couldn't finish it", "The teammate's AI isn't installed"] {
+            assert!(says(&rt, words), "{size:?}: {words}");
+        }
+    }
+    let mut s = conversation();
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": [failed("g1", "member_gone", Value::Null)]}));
+    let room = s.crew_ui.rooms.group("shop-team").expect("the room").room.clone();
+    s.open_crew_page(CrewPage::Activity);
+    s.crew_ui.rooms.group_mut("shop-team").room = room;
+    assert_eq!(text(&runtime_with(s, DESKTOP), "crew-activity-detail-g1"), "Raka isn't on the crew any more");
 }
 
 #[test]

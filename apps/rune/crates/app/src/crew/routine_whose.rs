@@ -3,13 +3,14 @@
 
 use model::crew::CrewMemberView;
 use model::crew_groups::CrewGroupView;
-use model::crew_routines::{CrewRoutine, Whose};
+use model::crew_routines::{CrewRoutine, RoutineRun, Who, Whose};
 use rune::{Color, El};
 use theme::Tokens;
 use ui::ButtonVariant;
 
 use super::RunsOf;
 use crate::State;
+use crate::crew::activity_state::answer_of;
 use crate::crew::schedule::small;
 use crate::crew::{group_faces, member_view, routine_parts};
 use crate::ids::now_ms;
@@ -80,6 +81,19 @@ impl<'a> Owner<'a> {
             Owner::Group(group) => RunsOf::Group(group.id.clone()),
         }
     }
+}
+
+/// Whom the words about `run` speak of. `home` is what its teammate or its group is called. Who worked
+/// in a group is known from the conversation, or from the chat it was in.
+pub(crate) fn who_ran<'a>(s: &'a State, home: &'a str, run: &RoutineRun) -> Who<'a> {
+    let Some(group) = run.whose.group() else { return Who::Member(home) };
+    let answered = || {
+        let room = &s.crew_ui.rooms.group(group)?.room;
+        Some(room.turn(answer_of(room, &run.run_id)?)?.member_name.as_str())
+    };
+    let worked = || s.crew.seat(run.chat_id.as_deref()?)?.name;
+    let member = answered().or_else(worked).filter(|name| !name.trim().is_empty());
+    Who::Group { group: home, member }
 }
 
 /// The teammate who answers: the member it belongs to, or in a group the one picked for it, else the
