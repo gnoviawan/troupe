@@ -171,6 +171,7 @@ impl State {
                 continue;
             }
             match self.session.chat.acp.sessions.get(session).map(|x| &x.status) {
+                Some(SessionStatus::Error) if self.session.chat.acp.is_failed_launch(session) => continue,
                 Some(SessionStatus::Error) | None => {}
                 Some(status) => {
                     // Only a landed `active` resets: a mid-open `closed` must not re-fire.

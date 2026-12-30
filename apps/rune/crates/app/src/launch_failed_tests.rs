@@ -246,6 +246,7 @@ fn a_failed_launch_keeps_a_row_until_it_works_or_is_deleted() {
     assert_eq!(kinds, [], "the host is asked nothing about it");
 
     let chat = s.session.chats.get(&id).cloned().expect("the row");
+    assert!(crate::thread_window::popout_button(theme::tokens("termul", true), &id, "go").is_none(), "another window could not show it");
     assert!(!crate::rail_menus::can_rename(&chat) && s.chat_arrange("p-a", &id).is_none(), "nothing is stored for it on the host");
 
     s.retry_failed_launch(&id);
@@ -292,4 +293,57 @@ fn the_apps_poll_lists_a_failed_launch() {
     crate::tests::polled(&mut rt);
     let id = failed_id(&rt.state);
     assert!(rt.find(&format!("rail-chat-{id}")).is_some(), "its row is drawn");
+}
+
+/// Delete while Retry starts the agent: the late replies start nothing.
+#[test]
+fn a_chat_deleted_during_its_retry_sends_nothing() {
+    for spawned in [false, true] {
+        let mut s = ready();
+        failed_launch(&mut s, "p-a", refused("boom", "failed"));
+        let id = failed_id(&s);
+        s.retry_failed_launch(&id);
+        if spawned {
+            s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+        }
+        let seq = s.session.composer.launch_seq;
+        s.delete_chat(&id, crate::rail_delete::DeleteScope::Older);
+        assert!(s.session.composer.launching.is_none() && s.session.composer.launch_seq != seq, "spawned {spawned}: late replies are for nobody");
+        s.failed_launch_rows_tick();
+        assert!(rows(&s, "p-a").is_empty() && chat_tabs(&s).is_empty());
+        assert!(calls(&s, WsRequestType::SendPrompt).is_empty());
+    }
+}
+
+/// Its tab closes and opens again: the host has no history of it to ask for.
+#[test]
+fn a_failed_launch_opened_again_reads_no_history_and_cannot_be_reloaded() {
+    let mut rt = crate::tests::runtime_with(ready(), (1280.0, 800.0));
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    rt.update_if(|s, _| {
+        failed_launch(s, "p-a", refused("boom", "failed"));
+        true
+    });
+    crate::tests::polled(&mut rt);
+    let id = failed_id(&rt.state);
+    let tab = model::workspace::leaves(rt.state.session.workspace.root()).into_iter().flat_map(|l| &l.tabs).find(|t| matches!(t, model::workspace::Tab::AgentChat { .. })).map(|t| t.id().to_owned()).expect("its tab");
+    rt.update_if(|s, _| {
+        s.session.workspace.step(model::workspace::Event::RemoveTab(tab));
+        true
+    });
+    for _ in 0..3 {
+        crate::tests::polled(&mut rt);
+    }
+    rt.update_if(|s, _| {
+        s.open_chat(&id);
+        true
+    });
+    for _ in 0..3 {
+        crate::tests::polled(&mut rt);
+    }
+    assert_eq!(chat_tabs(&rt.state), [id.clone()]);
+    let about_it = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Call { payload, .. } if payload["sessionId"] == id.as_str())).count();
+    assert_eq!(about_it(&rt.state), 0);
+    assert_eq!(rt.state.session.chat.acp.reload_blocked_reason(&id), Some("This chat cannot be reloaded."));
+    assert!(rt.state.can_retry_failed_launch(&id));
 }

@@ -399,7 +399,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             s.open_chat_in_split(&split_id);
         }));
     }
-    if crate::thread_window::supported() {
+    // Another window asks the host for the chat, which doesn't know a failed launch.
+    if crate::thread_window::supported() && !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) {
         let pop = id.clone();
         menu = menu.item(
             MenuItem::new("Open in new window").icon(glyph("PopOut")).on_select(move |s: &mut State| {
