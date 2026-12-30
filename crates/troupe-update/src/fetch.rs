@@ -81,6 +81,11 @@ fn content_length(response: &ureq::http::Response<ureq::Body>) -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether the server answered `error`'s request, but not with the file (a 404, say).
+pub fn is_missing(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref::<ureq::Error>(), Some(ureq::Error::StatusCode(_)))
+}
+
 /// Reads `url` into memory, at most `cap` bytes, reporting `(received, total)` as it goes.
 pub fn get(url: &str, cap: usize, progress: impl FnMut(u64, u64)) -> Result<Vec<u8>> {
     get_with(url, cap, DEFAULT_TIMEOUTS, progress)
