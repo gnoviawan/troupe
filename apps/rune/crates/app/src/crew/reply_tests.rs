@@ -398,7 +398,7 @@ fn a_phone_has_it_under_the_last_answer_and_in_the_sheet_of_every_other() {
                 retry: false,
             });
         });
-        assert!(tells(&rt, "Reply to Raka"));
+        assert!(tells(&rt, "Reply to Raka") && !tells(&rt, "Reply"));
         tap_settled(&mut rt, "message-sheet-reply");
         assert!(present(&rt, STRIP) && !present(&rt, "message-sheet-reply"));
     }
