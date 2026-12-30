@@ -194,7 +194,7 @@ fn a_busy_member_keeps_the_idea() {
         frame(s, &[in_state("a", "starting")]);
         answer(s, "crew_idea_start", Err(("CREW_MEMBER_BUSY", "busy")));
     });
-    assert_eq!(text_of(&rt, "crew-idea-error-a").as_deref(), Some("Leo is busy. Try again in a moment."));
+    assert_eq!(text_of(&rt, "crew-idea-error-a").as_deref(), Some("Leo is busy."));
     tap(&mut rt, "crew-idea-start-a");
     let sent = starts(&rt.state);
     assert_eq!(sent.len(), 2);

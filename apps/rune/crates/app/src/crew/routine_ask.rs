@@ -143,9 +143,8 @@ impl State {
         let name = self.crew.members.iter().find(|m| m.id == by).map_or(by, |m| m.name.as_str());
         let note = match &result {
             Ok(_) => AskNote::Sent,
-            Err(e) if e.code == "CREW_MEMBER_BUSY" => {
-                AskNote::Failed(format!("{name} is busy. Try again in a moment."))
-            }
+            // The sentence stands there still, with its button.
+            Err(e) if e.code == "CREW_MEMBER_BUSY" => AskNote::Failed(format!("{name} is busy.")),
             Err(e) => AskNote::Failed(words(e)),
         };
         let ui = &mut self.crew_ui.routines;

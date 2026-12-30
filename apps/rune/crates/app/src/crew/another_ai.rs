@@ -302,8 +302,15 @@ impl State {
     /// A toast's button was pressed; it does something here when the toast is one of these.
     pub(crate) fn run_brain_undo(&mut self, toast: u64) {
         let Some(at) = self.crew_ui.other_ai.back.iter().position(|back| back.toast == toast) else { return };
-        if self.crew.read_only || self.crew_ui.mutation_pending {
-            self.toast_error("Not changed back", "Another change is being saved. Try again in a moment.");
+        if self.crew.read_only {
+            let why = self.crew.read_only_reason.clone();
+            self.toast_error("Not changed back", why.as_deref().unwrap_or("You can look at this crew here, but not change it."));
+            return;
+        }
+        if self.crew_ui.mutation_pending {
+            // It lies over the one that was pressed, so it takes its place and has the button.
+            self.toasts.dismiss(toast);
+            self.crew_ui.other_ai.back[at].toast = self.toast_try_again("Not changed back", "Another change is being saved.");
             return;
         }
         let Back { member, agent, brain, .. } = self.crew_ui.other_ai.back.remove(at);
