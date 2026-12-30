@@ -221,7 +221,7 @@ pub(crate) enum Pending {
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
     /// The folder a project's Files sheet showed last.
-    PhoneFolder(String),
+    PhoneFolder(String, u64),
     /// It was stored.
     PhoneFolderWritten(String),
     /// Web Push VAPID configuration read (`push.config`).
@@ -478,7 +478,7 @@ impl State {
                     | Pending::WriteTerminalLayout(_)
                     | Pending::RefreshTerminalLayout(_)
                     | Pending::RereadTerminalLayout(_)
-                    | Pending::PhoneFolder(_)
+                    | Pending::PhoneFolder(..)
                     | Pending::PhoneFolderWritten(_)
             )
         };
@@ -1700,7 +1700,7 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
-            Pending::PhoneFolder(project) => self.phone_folder_read(&project, result),
+            Pending::PhoneFolder(project, read) => self.phone_folder_read(&project, read, result),
             Pending::PhoneFolderWritten(project) => self.phone_folder_written(&project, result),
             Pending::PushConfig(generation) => self.push_config_replied(generation, result),
             Pending::PushSubscribe(generation) => self.push_subscribe_replied(generation, result),

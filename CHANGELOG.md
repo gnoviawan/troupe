@@ -10,24 +10,56 @@ All notable changes to this project will be documented in this file.
 
 ## [0.8.0] - 2026-12-30
 
+**Troupe now opens in Rune, its new native client.** This release makes Rune the default on macOS, Windows, Linux x64 and in the browser. It also adds Troupe Connect, all your computers in one window, and push notifications.
+
+![Troupe 0.8.0 in Rune: projects and chats on the left, a chat with two sub-agents at work, and the Changes panel on the right](https://raw.githubusercontent.com/gnoviawan/troupe/release-assets/v0.8.0/rune-desktop.png)
+
+### Troupe moves to Rune
+
+Rune is Troupe's client rebuilt in Rust. On the desktop it draws its own interface instead of running a web page in a window. In 0.7.0 it was an experiment that you had to turn on. Now it is what Troupe opens.
+
+- **Nothing to move.** Rune uses the same projects, chats, files and settings as the classic app on that computer.
+- **The first start.** The classic app opens once more while Rune downloads in the background, about 200 MB. Then choose **Restart into Rune**, or **Later**. Troupe never restarts on its own. (#2824)
+- **After that, Rune opens directly.** Each Troupe update brings the Rune build that matches it. (#2797, #2823)
+- **In the browser, too.** Your server opens Rune at `/`, on a computer and on a phone. (#2799)
+- **If Rune can't start.** After two failed starts, Troupe opens the classic app by itself.
+
+![Rune on a phone: a new chat, the project list, and an agent that asks for approval](https://raw.githubusercontent.com/gnoviawan/troupe/release-assets/v0.8.0/phone.png)
+
+**Want the classic app back?** It stays installed and updated, and Rune is still marked **Preview**.
+
+| Where | How to go back |
+|---|---|
+| In Rune | **Settings > About > Switch back** |
+| For one start | Start Troupe with `--classic`, or hold `Shift` while it starts on macOS and Windows |
+| In a browser | Open `/?ui=react` |
+
+If you already chose the classic app, it stays your choice. [Rune and the classic app](https://usetroupe.dev/docs/rune) lists the differences.
+
 ### Highlights
 
-- **Rune is the default client.** Troupe now opens Rune, its new native client, on macOS, Windows and Linux x64, and in the browser. The first start opens the classic app while Rune downloads, then offers **Restart into Rune**. If you already chose the classic app, it stays your choice. To go back, use **Settings > About > Switch back**, start Troupe with `--classic`, or open `/?ui=react` in a browser. (#2797, #2799, #2823, #2824)
-- **Troupe Connect.** Link a computer to your account and open it from any browser at app.usetroupe.dev, over an end-to-end encrypted relay. One Remote access page covers setup, your computers and the devices that may use them. (#2626, #2627, #2628, #2629, #2847, #2852, #2861)
 - **All your computers in one window.** Rune keeps your saved computers connected, groups projects by computer, and finds chats on every computer from the command palette. An offline computer still shows its saved chats. (#2926, #2927, #2928, #2929)
+
+  ![Rune with the projects of two computers in the sidebar and the computer menu open under the composer](https://raw.githubusercontent.com/gnoviawan/troupe/release-assets/v0.8.0/computers.png)
+
+- **Troupe Connect.** Link a computer to your account and open it from any browser at app.usetroupe.dev, over an end-to-end encrypted relay. One Remote access page covers setup, your computers and the devices that may use them. (#2626, #2627, #2628, #2629, #2847, #2852, #2861)
+- **Push notifications.** Get a notification when an agent needs you or finishes, also on your phone. (#2515, #2530, #2534)
+- **A new model picker and composer.** The picker keeps one size and shows providers as icons. Press `Tab` to take the agent's suggested next prompt. OpenCode takes a queued prompt into its running turn. (#2980, #3011, #3023, #3343, #3414)
+
+  ![The model picker with provider icons on the left, the models of one provider, and the effort levels below](https://raw.githubusercontent.com/gnoviawan/troupe/release-assets/v0.8.0/model-picker.png)
+
 - **A sidebar you can arrange.** Pin, reorder and archive chats, fold sections, sort and filter projects, and use focus mode. The order follows you to your other devices. (#2957, #3225)
 - **Chats in their own window.** Open a chat in a separate window on desktop and in the browser. (#2478, #2619, #3569, thanks @julianromli)
-- **Push notifications.** Get a notification when an agent needs you or finishes, also on your phone. (#2515, #2530, #2534)
-- **Composer.** The model picker keeps one size and shows providers as icons. Press `Tab` to take the agent's suggested next prompt. OpenCode takes a queued prompt into its running turn. (#2980, #3011, #3023, #3343, #3414)
 - **Automations.** Agent steps can run for up to 6 hours, and use every kind of tool. Claude Agent steps can also start sub-agents. (#2862, #2863, #2864)
 
 ### Changes to know about
 
-- **Telemetry starts in this release.** Builds from this release on send one anonymous ping a day with the app version, OS, architecture, release channel and whether it is the desktop app or the server. Usage stats wait until Troupe has shown its one-time notice, and error reports stay off until you turn them on. `DO_NOT_TRACK=1`, `TROUPE_TELEMETRY=off`, a CI environment, or `"telemetry": {"enabled": false}` in `server-config.json` turns everything off. The Telemetry page in the docs lists every event. (#3204)
-- **Usage stats name what you use, never what you work on.** Once usage stats are on, Troupe records when it starts, the first chat and first prompt, one active-day mark per day, which registry agent each chat uses (or `custom`), MCP installs as `registry` or `custom` (never the server's name), automation runs, paired devices, Connect links and Crew hires, plus a weekly total of chats, terminals and sub-agents. No names, commands, paths or prompts are sent. Crew is a feature that this release does not show yet.
-- **Usage stats count turns and tokens per agent and model.** After each day ends, a computer with usage stats on sends the number of turns each agent and model finished, sub-agents and automations included, and the tokens each model used when the agent reports them. Models outside a fixed list of published names are sent as `custom`. Turning usage stats off deletes the totals that were not sent yet.
-- **Error reports and chat open times cover every app.** With error reports on, crashes and errors in Troupe Rune are reported too, on the desktop and in the browser. A crash from before you turned error reports on is never sent. With usage stats on, Troupe also counts how many chats you open each day and how long they take, in eight ranges of time. It sends the counts once, after the day ends.
-- **Rune is still marked Preview.** The classic app stays installed and updated. [Rune and the classic app](https://usetroupe.dev/docs/rune) lists the differences.
+**Telemetry starts in this release.** The ping and the usage stats never contain your code, prompts, commands, file paths, or account and repository names. The [Telemetry page](https://usetroupe.dev/docs/telemetry) lists every event.
+
+- **Anonymous ping: on from the first start.** Once a day, it sends the app version, OS, architecture, release channel, and whether it is the desktop app or the server. (#3204)
+- **Usage stats: on after a one-time notice.** They carry a random install ID and count things such as active days, chats, turns and tokens per agent and model, and how long chats take to open. Custom agents, models and MCP servers are sent only as `custom`. (#3264, #3344, #3357)
+- **Error reports: off until you turn them on.** They cover the classic app and Rune. Troupe first replaces your home folder, project paths, email addresses and tokens with placeholders. An error message can still contain other text, such as a relative path. (#3357)
+- **To turn it off:** use the switches in **Settings > Privacy**. To turn off all three at once, set `DO_NOT_TRACK=1` or `TROUPE_TELEMETRY=off`, or put `"telemetry": {"enabled": false}` in `server-config.json`. All three are also off in CI.
 
 ### Fixes
 

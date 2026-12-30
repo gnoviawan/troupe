@@ -4384,6 +4384,13 @@ async fn log_epoch_rides_subscribe_snapshot_and_cursor_replies() {
     let (tx, _rx) = test_outbound();
     let subs = Arc::new(Subscriptions::default());
 
+    for _ in 0..200 {
+        if persistence.last_seq("session-epoch").unwrap() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
     // Cursor reply: the epoch the watermark is valid under + the allocated frontier.
     let reply = handle_get_session_cursor(
         "c1".to_string(),
@@ -4396,6 +4403,7 @@ async fn log_epoch_rides_subscribe_snapshot_and_cursor_replies() {
     let payload = reply.payload.unwrap();
     assert_eq!(payload["logEpoch"], json!(epoch));
     assert_eq!(payload["headSeq"], 3);
+    assert_eq!(payload["watermark"], 3, "a client that comes back goes on after event 3");
 
     // A session the host does not know has no log: neither epoch nor head.
     let reply = handle_get_session_cursor(
