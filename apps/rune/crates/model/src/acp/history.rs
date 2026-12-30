@@ -39,6 +39,10 @@ pub struct OpenHistoryOptions {
     /// it shows its history and stays stopped.
     #[serde(default)]
     pub attach_only: bool,
+    /// The chat goes on from others: read only the newest of them now, and each one before it when
+    /// the reader gets there.
+    #[serde(default)]
+    pub one_earlier: bool,
     /// The MCP servers to reopen with; `None` picks the registry's.
     #[serde(default)]
     pub mcp_servers: Option<Vec<Value>>,

@@ -39,7 +39,7 @@ impl State {
         }
         match host {
             Host::Chat(chat) => {
-                let own = self.crew.seat(chat).is_some_and(|seat| seat.member.is_some() && seat.is_personal());
+                let own = self.crew.is_own_talk(chat);
                 own && self.crew.takes.new_topic && !self.session.chat.acp.is_older_chat(chat) && self.was_said_in(chat)
             }
             Host::Group(id) => {

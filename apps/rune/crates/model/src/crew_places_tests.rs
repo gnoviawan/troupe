@@ -71,6 +71,7 @@ fn the_chat_from_before_another_ai_is_only_to_be_read() {
     assert_eq!(place("mia-now"), Some((Place::Personal, false)));
     assert_eq!(place("mia-before"), Some((Place::Earlier, true)));
     assert!(crew.only_to_read("mia-before") && !crew.only_to_read("mia-now"));
+    assert!(crew.is_own_talk("mia-now") && !crew.is_own_talk("mia-before"));
 }
 
 #[test]

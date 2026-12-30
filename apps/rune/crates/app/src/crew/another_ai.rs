@@ -126,8 +126,7 @@ impl OtherAi {
 impl State {
     /// Whether the teammate of this chat can go on with another AI in it, from this device.
     pub(super) fn takes_another_ai(&self, chat: &str) -> bool {
-        let own = self.crew.seat(chat).is_some_and(|seat| seat.member.is_some() && seat.is_personal());
-        own && self.crew.takes.another_ai && self.groups_locked().is_none()
+        self.crew.is_own_talk(chat) && self.crew.takes.another_ai && self.groups_locked().is_none()
     }
 
     /// Whether they are on their way from this chat to another one.

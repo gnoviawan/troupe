@@ -210,6 +210,12 @@ impl State {
             .filter(move |seat| seat.place == Place::Group(group))
     }
 
+    /// Whether this is the chat in which the user talks with a teammate.
+    #[must_use]
+    pub fn is_own_talk(&self, chat: &str) -> bool {
+        self.seat(chat).is_some_and(|seat| seat.member.is_some() && seat.is_personal())
+    }
+
     /// Whether the user only reads this chat: it is the crew's, and not a teammate's own.
     #[must_use]
     pub fn only_to_read(&self, chat: &str) -> bool {

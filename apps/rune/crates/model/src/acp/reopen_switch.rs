@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::history::{OpenHistoryOptions, OpenId, OpenWaiter};
 use super::history_install::project_transcript;
 use super::host_error::HostError;
+use super::older_band::reads_on;
 use super::splice::{Band, SPLICE_PREFIX, splice_switch_transcript, with_switch_marker};
 use super::transcript::HistoryPayload;
 use super::types::SessionStatus;
@@ -51,6 +52,8 @@ pub(crate) struct Resplice {
     /// The source being read, and the marker its live link holds.
     source: String,
     live_marker: Option<Value>,
+    /// The source before the oldest hop, when it is only read once the reader gets there.
+    unread: Option<String>,
 }
 
 /// `resolveSwitchRedirect`: the last marker's new session, when it names one
@@ -228,6 +231,7 @@ impl State {
         }
         let options = self.open_of(open).map(|o| OpenHistoryOptions {
             attach_only: o.options.attach_only,
+            one_earlier: o.options.one_earlier,
             ..Default::default()
         });
         self.open_history_for(target, options, OpenWaiter::Redirect(open), fx);
@@ -328,6 +332,7 @@ impl State {
             successor: session_id,
             source: String::new(),
             live_marker: None,
+            unread: None,
         };
         self.resplice_next(open, walk, edge, fx);
     }
@@ -341,7 +346,12 @@ impl State {
     ) {
         let live = self.book.switch.live_sources.get(&walk.successor).cloned();
         let source = live.as_ref().map(|(source, _)| source.clone()).or(edge);
+        let has_enough = !walk.hops.is_empty() && self.reads_one_earlier(open);
         match source.filter(|source| !walk.visited.contains(source)) {
+            Some(source) if has_enough => {
+                walk.unread = Some(source);
+                self.finish_resplice(open, walk, fx);
+            }
             Some(source) => {
                 walk.source = source.clone();
                 walk.live_marker = live.map(|(_, marker)| marker);
@@ -350,6 +360,10 @@ impl State {
             }
             None => self.finish_resplice(open, walk, fx),
         }
+    }
+
+    fn reads_one_earlier(&self, open: OpenId) -> bool {
+        self.open_of(open).is_some_and(|o| o.options.one_earlier)
     }
 
     fn resplice_hop(
@@ -381,7 +395,10 @@ impl State {
         });
         let marker =
             marker.unwrap_or_else(|| self.fabricated_marker(&source, &successor, &payload));
-        let (band, _) = with_switch_marker(installed, &marker);
+        let (mut band, _) = with_switch_marker(installed, &marker);
+        if self.reads_one_earlier(open) {
+            band.switches.iter_mut().for_each(reads_on);
+        }
         let edge = continued_from(&payload);
         walk.hops.push((source.clone(), payload, band));
         walk.visited.push(source.clone());
@@ -391,7 +408,7 @@ impl State {
 
     /// A `continuedFrom` edge with no readable marker still splices, under a
     /// boundary made from the index's config ids.
-    fn fabricated_marker(&self, source: &str, successor: &str, payload: &Value) -> Value {
+    pub(super) fn fabricated_marker(&self, source: &str, successor: &str, payload: &Value) -> Value {
         let entry = |id: &str| {
             self.session_index
                 .iter()
@@ -438,8 +455,20 @@ impl State {
             for (source, _, hop) in &walk.hops {
                 band = splice_switch_transcript(source, hop, band);
             }
+            if let (Some(unread), Some((successor, payload, _))) = (&walk.unread, walk.hops.last()) {
+                let marker = self.fabricated_marker(unread, successor, payload);
+                let (mut edge, _) = with_switch_marker(Band::default(), &marker);
+                edge.switches.iter_mut().for_each(reads_on);
+                band = splice_switch_transcript(unread, &edge, band);
+                // The window can start where the chat's own log does, and that is no longer the start.
+                self.book.at_oldest.remove(&target);
+            }
             self.install_spliced(&target, band, fx);
         }
         self.find_history_agent(open, fx);
     }
 }
+
+#[cfg(test)]
+#[path = "one_earlier_tests.rs"]
+mod tests;
