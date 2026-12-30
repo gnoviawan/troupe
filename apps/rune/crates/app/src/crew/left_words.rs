@@ -8,7 +8,7 @@
 //! Send of a new topic saves both before the computer is asked, so words that went nowhere are found
 //! again. Those that are a message in the new chat already are not put into its box.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::WORDS_KEY;
 use serde_json::{Value, json};
@@ -48,9 +48,11 @@ impl State {
         self.crew_ui.words = Stored::Known;
         match serde_json::from_value::<BTreeMap<String, String>>(value) {
             Ok(mut words) if !is_first => {
-                let is_here = |member: &str| self.crew.members.iter().any(|m| m.id == member && m.chat_id.as_deref().is_some_and(|chat| self.key_of_saved(chat).is_some()));
-                words.retain(|member, _| !is_here(member));
-                self.crew.words_left.retain(|member, _| is_here(member));
+                let is_here = |chat: &str| self.key_of_saved(chat).is_some();
+                let here = self.crew.members.iter().filter(|m| m.chat_id.as_deref().is_some_and(is_here)).map(|m| m.id.clone());
+                let here: BTreeSet<String> = here.collect();
+                words.retain(|member, _| !here.contains(member));
+                self.crew.words_left.retain(|member, _| here.contains(member));
                 self.crew.words_left.append(&mut words);
             }
             Ok(words) => self.crew.words_left = words,
