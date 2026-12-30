@@ -738,7 +738,7 @@ fn a_request_waits_no_longer_for_all_that_is_known() {
     let many: Vec<String> = (0..4_900)
         .map(|at| format!("p{at}@shop{at}abc.example"))
         .collect();
-    shop.store.known.wrote(None, &many.join("\n"));
+    shop.store.known.wrote(None, &many.join("\n"), "");
     // People wait 5 ms for it at most. Tests are built without speed, on
     // computers that do other things too, so there is much room here. To compare
     // it letter by letter with each of the 4,900 would still not fit.

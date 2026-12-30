@@ -136,6 +136,10 @@ pub(super) fn deliver_prompt_suggestions(
         parsed.suggestions.len(),
         parsed.skipped
     );
+    if let Some(crew) = crate::crew::installed() {
+        let texts = parsed.suggestions.iter().map(|one| one.text.clone());
+        crew.proposes(&parsed.session_id, texts.collect());
+    }
     let event = PromptSuggestionsEvent {
         agent_id: agent_id.clone(),
         session_id: SessionId::new(parsed.session_id.clone()),

@@ -201,6 +201,14 @@ impl Words {
         }
         words
     }
+
+    /// Without the addresses that stand in `before` too.
+    fn without(mut self, before: &str) -> Self {
+        let old = Self::of(before).addresses;
+        let old: HashSet<u64> = old.iter().map(|old| old.keys.number).collect();
+        self.addresses.retain(|new| !old.contains(&new.keys.number));
+        self
+    }
 }
 
 fn is_number(address: &Address) -> bool {
@@ -315,8 +323,8 @@ impl Known {
         self.adds_all(chat, Words::of(words));
     }
 
-    /// The user pressed a button that an AI drew, which said `words`. Nobody gets
-    /// known by it: a request that differs is told, and that is all.
+    /// The user sent `words` that an AI wrote. Nobody gets known by it: a request
+    /// that differs is told, and that is all.
     pub(in crate::crew) fn presses(&self, chat: &str, words: &str) {
         let words = Words::of(words);
         if let Some(chat) = self.held.lock().chats.get_mut(chat) {
@@ -328,11 +336,7 @@ impl Known {
     /// not known any more. Who stood in the draft is as new as before: to leave
     /// an address in it is not to write it.
     pub(in crate::crew) fn edits(&self, chat: &str, edit: &str, draft: Option<&str>) {
-        let mut words = Words::of(edit);
-        let old = Words::of(draft.unwrap_or(edit)).addresses;
-        let old: HashSet<u64> = old.iter().map(|old| old.keys.number).collect();
-        let is_new = |new: &New| !old.contains(&new.keys.number);
-        words.addresses.retain(is_new);
+        let words = Words::of(edit).without(draft.unwrap_or(edit));
         self.adds_all(chat, words);
     }
 
@@ -347,9 +351,10 @@ impl Known {
     }
 
     /// The user wrote `words` elsewhere: a role, a routine, a line of a skill.
-    /// `group` when it is for one alone.
-    pub(in crate::crew) fn wrote(&self, group: Option<&str>, words: &str) {
-        let words = Words::of(words).addresses;
+    /// `group` when it is for one alone. An address in the words that stood there
+    /// `before` is as new as it was: a member may have written it.
+    pub(in crate::crew) fn wrote(&self, group: Option<&str>, words: &str, before: &str) {
+        let words = Words::of(words).without(before).addresses;
         self.learn(&mut self.held.lock(), words, group, now_ms());
     }
 

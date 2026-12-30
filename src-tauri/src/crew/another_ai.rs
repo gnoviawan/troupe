@@ -519,7 +519,7 @@ fn lines(talk: &Talk) -> Vec<String> {
     let asked_by = if talk.origin.is_some() {
         "Troupe"
     } else if talk.is_by_ai {
-        "The user pressed a button that you drew"
+        "The user sent words that you wrote, maybe changed"
     } else {
         "The user"
     };

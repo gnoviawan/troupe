@@ -40,7 +40,8 @@ pub enum TakesAway {
     Nothing,
     /// The person wrote no more than a smaller number. It counts for `total`.
     Number,
-    /// The person sent what an AI wrote. It counts for `total` and for parts.
+    /// The person sent a sentence of an AI that asks for less. It counts for
+    /// `total` and for parts.
     Parts,
 }
 
@@ -308,15 +309,10 @@ impl Work {
             && told.total.is_some_and(|total| total < of)
     }
 
-    /// Whether the call may leave out parts, because it brings no new work.
+    /// Whether the call may leave out parts, because it brings no new one.
     fn gets_less(&self, told: &Told) -> bool {
-        let is_old_or_done = |part: &CrewWorkPart| {
-            let is_done = part.done && part.found != Some(CrewWorkFound::Missing);
-            is_done || find(&self.before, &part.text).is_some()
-        };
-        told.takes_away == TakesAway::Parts
-            && self.is_running()
-            && told.parts.iter().all(is_old_or_done)
+        let is_old = |part: &CrewWorkPart| find(&self.before, &part.text).is_some();
+        told.takes_away == TakesAway::Parts && self.is_running() && told.parts.iter().all(is_old)
     }
 
     /// A call about this job. Without the person's words it can neither end nor

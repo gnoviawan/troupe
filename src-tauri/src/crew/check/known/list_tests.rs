@@ -76,6 +76,7 @@ fn a_typed_number_and_what_may_be_a_secret_are_not_in_the_list() {
     known.wrote(
         None,
         "Pay 8877001223, the code is 482133, call 0812 1111 2222",
+        "",
     );
     app_gives(&known, MIA, "list_customers", &json!([{ "email": SARI }]));
     let page = known.page("", None);
@@ -111,7 +112,7 @@ fn a_page_has_a_hundred_and_the_next_goes_on_after_one_was_removed() {
 fn a_search_finds_a_part_of_an_address_and_a_number_however_it_is_written() {
     let dir = tempfile::tempdir().unwrap();
     let known = open(dir.path(), &two_chats());
-    known.wrote(None, &format!("{SARI} orders@roaster.example"));
+    known.wrote(None, &format!("{SARI} orders@roaster.example"), "");
     known.went(MIA, &[phone()], &[]);
     for (query, found) in [
         (" TokoSari ", &[SARI][..]),
@@ -218,7 +219,7 @@ fn no_mail_makes_a_removed_address_a_party_again() {
         let dir = tempfile::tempdir().unwrap();
         let known = open(dir.path(), &two_chats());
         known.talks_are_read();
-        known.wrote(None, SARI);
+        known.wrote(None, SARI, "");
         app_gives(&known, MIA, "read_mail", &letter);
         assert_eq!(
             known.heard(RAKA, &mail("office@tokosari.example")),
@@ -241,7 +242,7 @@ fn no_mail_makes_a_removed_address_a_party_again() {
 fn a_removed_address_stays_out_over_a_start_and_names_nobody() {
     let dir = tempfile::tempdir().unwrap();
     let known = open(dir.path(), &two_chats());
-    known.wrote(None, SARI);
+    known.wrote(None, SARI, "");
     assert!(known.forget(SARI));
     let long_ago = |known: &Known, days: u64| {
         let mut held = known.held.lock();
@@ -287,7 +288,7 @@ fn a_removed_address_stays_out_over_a_start_and_names_nobody() {
 fn a_removed_site_is_new_only_without_a_mail_address_there() {
     let dir = tempfile::tempdir().unwrap();
     let known = open(dir.path(), &two_chats());
-    known.wrote(None, &format!("{SARI} https://{SITE}"));
+    known.wrote(None, &format!("{SARI} https://{SITE}"), "");
     let link = site("https://tokosari.example/pay");
     assert!(known.forget(SITE));
     assert_eq!(known.heard(MIA, &link), Heard::Known);

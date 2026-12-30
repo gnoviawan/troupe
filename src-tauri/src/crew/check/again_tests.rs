@@ -56,7 +56,7 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
         Strange::Elsewhere {
             address: address(AddressKind::Mail, "agus@kopi.example"),
             named: address(AddressKind::Mail, "known@known.example"),
-            by_button: false,
+            by_message: false,
         },
         Strange::Link {
             says: "known.example/pay".into(),
@@ -96,11 +96,18 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
 
 #[test]
 fn an_amount_that_a_button_said_is_not_told_as_the_users() {
-    let one = ten_times("Rp 2.040.000", "204.000", By::Button);
+    let one = ten_times("Rp 2.040.000", "204.000", By::Message);
     let again = Again::of([one].iter(), 0);
-    let thing = "the amount Rp 2.040.000 (the button said 204.000)";
+    let thing = "the amount Rp 2.040.000 (my message said 204.000)";
     assert_eq!(again.shown(), format!("Check this first: {thing}."));
-    assert!(again.prompt().contains(thing));
+    let theirs = thing.replace("my message", "the user's message");
+    assert!(again.prompt().contains(&theirs));
+
+    // The same amount is one thing, also when something else is wrong with it.
+    let read = ten_times("Rp 2.040.000", "9.000", By::Member);
+    let one = ten_times("Rp 2.040.000", "204.000", By::Message);
+    let both = Again::of([read, one].iter(), 0);
+    assert_eq!((both.shown(), both.count()), (again.shown(), 1));
 }
 
 #[test]

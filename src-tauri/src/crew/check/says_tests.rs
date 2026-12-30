@@ -108,7 +108,7 @@ fn every_kind_has_its_sentence() {
             Strange::Elsewhere {
                 address: mail("agus@kopilain.example"),
                 named: mail("sari@tokosari.example"),
-                by_button: false,
+                by_message: false,
             },
             "agus@kopilain.example",
             "You wrote sari@tokosari.example. This goes to agus@kopilain.example.",
@@ -117,10 +117,10 @@ fn every_kind_has_its_sentence() {
             Strange::Elsewhere {
                 address: mail("agus@kopilain.example"),
                 named: mail("sari@tokosari.example"),
-                by_button: true,
+                by_message: true,
             },
             "agus@kopilain.example",
-            "The button said sari@tokosari.example. This goes to agus@kopilain.example.",
+            "Your message said sari@tokosari.example. This goes to agus@kopilain.example.",
         ),
         (
             Strange::Link {
@@ -195,7 +195,7 @@ fn every_kind_has_its_sentence() {
 fn an_amount_is_named_beside_the_one_it_was_compared_with() {
     let than = figure("Rp 204.000", true);
     let button = Figure {
-        by: By::Button,
+        by: By::Message,
         ..than.clone()
     };
     let table = [
@@ -239,11 +239,11 @@ fn an_amount_is_named_beside_the_one_it_was_compared_with() {
             SlipKind::Swapped {
                 than: button.clone(),
             },
-            "Rp 2.040 is not the Rp 204.000 the button said. Two digits are swapped.",
+            "Rp 2.040 is not the Rp 204.000 your message said. Two digits are swapped.",
         ),
         (
             SlipKind::Other { than: button },
-            "The button said Rp 204.000. This pays Rp 2.040.",
+            "Your message said Rp 204.000. This pays Rp 2.040.",
         ),
         (
             SlipKind::Nowhere,
@@ -330,7 +330,7 @@ fn what_may_be_a_secret_is_not_named() {
         Strange::Elsewhere {
             address: hidden(AddressKind::Mail),
             named: mail("sari@tokosari.example"),
-            by_button: true,
+            by_message: true,
         },
         Strange::Account {
             address: hidden(AddressKind::Account),

@@ -485,9 +485,15 @@ fn save(
     let old = change
         .as_ref()
         .and_then(|old| service.routine(&old.id).ok());
-    let old = old.as_ref().and_then(message_of);
+    // To give a proposal to somebody else is to save a new routine with its
+    // words, and nothing says which one it was.
+    let routines = service.routines()?;
+    let is_proposal = |one: &&Automation| one.approved_revision != Some(one.revision);
+    let proposals = routines.iter().filter(is_proposal);
+    let before = old.iter().chain(proposals).filter_map(message_of);
+    let before = before.collect::<Vec<_>>().join("\n");
     let group = asked.group_id.as_deref();
-    crew.user_wrote(group, &asked.message, old.unwrap_or_default());
+    crew.user_wrote(group, &asked.message, &before);
     // An editor that does not know `missed` leaves it as it is.
     let missed = match (asked.missed, &change) {
         (Some(missed), _) => missed,

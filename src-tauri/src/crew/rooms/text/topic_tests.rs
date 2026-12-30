@@ -44,7 +44,7 @@ fn a_message_that_only_quotes_is_told_as_a_quote() {
 #[test]
 fn a_button_that_was_pressed_last_is_told_as_one() {
     let block = topic_block(Topic::Begins, &[(By::Button, "Don't send it yet")]);
-    let line = "\nThe user pressed a button that you drew: \"Don't send it yet\"\n";
+    let line = "\nThe user sent words that you wrote, maybe changed: \"Don't send it yet\"\n";
     assert!(block.contains(line), "{block}");
 }
 

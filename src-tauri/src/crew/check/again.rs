@@ -33,7 +33,7 @@ pub(in crate::crew) struct Again {
 struct Thing {
     /// "the amount Rp 2.040.000"
     name: String,
-    /// The amount that it does not fit, of the user or of a button.
+    /// The amount of the user's message that it does not fit.
     than: Option<Figure>,
 }
 
@@ -44,7 +44,10 @@ impl Thing {
             return self.name.clone();
         };
         match by {
-            By::Button => format!("{} (the button said {shown})", self.name),
+            By::Message => {
+                let whose = if user == "I" { "my" } else { "the user's" };
+                format!("{} ({whose} message said {shown})", self.name)
+            }
             By::User | By::Member => format!("{} ({user} wrote {shown})", self.name),
         }
     }
@@ -60,14 +63,17 @@ impl std::fmt::Debug for Again {
 impl Again {
     /// `request` is of [`request_of`].
     pub(super) fn of<'a>(strange: impl Iterator<Item = &'a Strange>, request: u64) -> Self {
-        let (mut kinds, mut things, mut ids) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut kinds, mut things, mut ids) = (Vec::new(), Vec::<Thing>::new(), Vec::new());
         for one in strange {
             let (kind, thing) = named(one);
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
-            if !things.contains(&thing) {
-                things.push(thing);
+            let same = things.iter_mut().find(|other| other.name == thing.name);
+            match same {
+                // One thing, whatever is wrong with it.
+                Some(same) => same.than = same.than.take().or(thing.than),
+                None => things.push(thing),
             }
             ids.push(id_of(one, request));
         }
@@ -80,6 +86,10 @@ impl Again {
 
     pub(in crate::crew) fn is_empty(&self) -> bool {
         self.kinds.is_empty()
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.things.len()
     }
 
     pub(in crate::crew) fn ids(&self) -> &[u64] {
@@ -185,8 +195,8 @@ fn kind_of(address: &Address, about: FindingAbout) -> &'static str {
     }
 }
 
-/// The amount in the user's message that this one does not fit: they wrote it or
-/// pressed a button that said it.
+/// The amount in the user's message that this one does not fit: they or an AI
+/// wrote it.
 fn user_sent(slip: &Slip) -> Option<&Figure> {
     slip.kind.than().filter(|than| than.by != By::Member)
 }

@@ -104,7 +104,7 @@ impl ChatTalk {
         self.lost |= self.wrote.keep(MAX_OF_ANSWER);
     }
 
-    /// A button said it. That one is not here any more loses nothing.
+    /// An AI wrote it, and the user sent it. One that has to go is not `lost`.
     pub(super) fn user_pressed(&mut self, named: Vec<Address>, amounts: Vec<Amount>) {
         add_new(&mut self.pressed_named, named);
         for amount in amounts {
@@ -131,7 +131,7 @@ impl ChatTalk {
         if goes_to_named || goes_to(&self.pressed_named) {
             self.pressed_named.clear();
         }
-        // What a button said takes no line away that the user's words give.
+        // What an AI wrote takes no line away that the user's words give.
         if goes_to_named {
             self.named.clear();
         }

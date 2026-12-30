@@ -277,33 +277,51 @@ fn dotted(amount: u64) -> String {
     dotted
 }
 
-/// The amount of a button makes a line about one that differs, and explains none.
+/// An amount that an AI wrote and the user sent makes a line about one that
+/// differs, beside the others, and explains none.
 #[test]
-fn what_a_button_said_is_only_compared() {
+fn what_an_ai_wrote_is_only_compared() {
     let pressed = |said: &str, figures: Figures| Figures {
         pressed: read(said),
         ..figures
     };
-    let button = |shown: &str| Figure {
+    let sent = |shown: &str| Figure {
         shown: shown.to_string(),
-        by: By::Button,
+        by: By::Message,
     };
     let said = "Pay Rp 204.000 to Sari";
     let nothing = || wrote("");
     let times = |than| SlipKind::Times { factor: 10, than };
 
     let other = SlipKind::Other {
-        than: button("Rp 204.000"),
+        than: sent("Rp 204.000"),
     };
     let pays = |amount: &str, figures| kinds(&payment(amount), &figures);
-    assert_eq!(pays("Rp 350.000", pressed(said, nothing())), [other]);
+    assert_eq!(
+        pays("Rp 350.000", pressed(said, nothing())),
+        [SlipKind::Nowhere, other]
+    );
     let wrong = parts("Total Rp 2.040.000");
     assert_eq!(
         kinds(&wrong, &pressed(said, nothing())),
-        [times(button("Rp 204.000"))]
+        [times(sent("Rp 204.000"))]
     );
 
-    // The same amount has no line of the button. That nobody wrote it stays.
+    // One that was read keeps its line.
+    let both = Figures {
+        pressed: read("Rp 125.000"),
+        ..gave("Rp 1.250.000")
+    };
+    let of_message = SlipKind::Times {
+        factor: 100,
+        than: sent("Rp 125.000"),
+    };
+    assert_eq!(
+        kinds(&parts("Total Rp 12.500.000"), &both),
+        [times(than("Rp 1.250.000", false)), of_message]
+    );
+
+    // The same amount has no line of its own. That nobody wrote it stays.
     let same = pays("Rp 204.000", pressed(said, nothing()));
     assert_eq!(same, [SlipKind::Nowhere]);
     assert_eq!(same, pays("Rp 204.000", nothing()));

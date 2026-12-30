@@ -104,21 +104,23 @@ pub(super) fn counts_in_cents(tool_name: &str) -> bool {
     parts.iter().any(|part| COUNT_IN_CENTS.contains(&&**part))
 }
 
-/// At most one for each amount of the request, in their order.
+/// At most one for each amount of the request, in their order. After them one
+/// for each that differs from what an AI wrote and the user sent.
 pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
-    let mut found = compare(parts, figures, &[]);
+    let found = compare(parts, figures, &[]);
+    let mut of_message = Vec::new();
     if !figures.pressed.is_empty() {
-        // The line that the words of the button would have, had the user typed
-        // them. It takes the place of another one and never leaves one out.
+        // What would be wrong, had the user typed those words. It stands beside
+        // the others and takes the place of none.
         let typed = Figures {
             wrote: [&figures.wrote[..], &figures.pressed].concat(),
             ..figures.clone()
         };
         let pressed = compare(parts, &typed, &figures.pressed);
-        for ((_, kind), (_, pressed)) in found.iter_mut().zip(pressed) {
-            let by = |kind: &Option<SlipKind>| kind.as_ref().and_then(SlipKind::than).map(|t| t.by);
-            if by(kind) != Some(By::User) && by(&pressed) == Some(By::Button) {
-                *kind = pressed;
+        let by = |kind: &Option<SlipKind>| kind.as_ref().and_then(SlipKind::than).map(|t| t.by);
+        for ((_, kind), pressed) in found.iter().zip(pressed) {
+            if by(kind) != Some(By::User) && by(&pressed.1) == Some(By::Message) {
+                of_message.push(pressed);
             }
         }
     }
@@ -126,11 +128,12 @@ pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
         let shown = asked.shown.clone();
         kind.map(|kind| Slip { shown, kind })
     };
-    found.into_iter().filter_map(slip).collect()
+    let all = found.into_iter().chain(of_message);
+    all.filter_map(slip).collect()
 }
 
 /// Each amount of the request once, with what is wrong with it. Those of
-/// `figures.wrote` that are in `pressed` are of a button.
+/// `figures.wrote` that are in `pressed` are of an AI.
 fn compare<'a>(
     parts: &'a Parts,
     figures: &Figures,
@@ -241,7 +244,7 @@ impl<'a> Compared<'a> {
     /// Whose one of `figures.wrote` is.
     fn by(&self, own: &Amount) -> By {
         if self.pressed.contains(own) {
-            By::Button
+            By::Message
         } else {
             By::User
         }

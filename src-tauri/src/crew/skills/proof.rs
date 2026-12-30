@@ -14,7 +14,7 @@ use agent_client_protocol::schema::v1::ContentBlock;
 use parking_lot::Mutex;
 
 use super::sentence::sentence_with;
-use super::words::{own_words, pressed, says_something, typed, CUT};
+use super::words::{mark_written_by_ai, own_words, pressed, says_something, typed, CUT};
 use super::CrewStore;
 use crate::crew::draft::DraftText;
 use crate::crew::follow_up::{is_check, request_of};
@@ -100,23 +100,30 @@ impl Said {
         self.typed.iter().map(|message| message.text.as_str())
     }
 
-    /// Whether `quote` stands in what an AI wrote and the user sent. Ask it
-    /// only for what stops something or makes it less.
+    /// The sentence with `quote` in what an AI wrote and the user sent, or the
+    /// message that it is all of. Ask it only for what stops something or makes
+    /// it less.
     #[must_use]
-    pub fn was_pressed(&self, quote: &str) -> bool {
-        message_with(&self.pressed, quote, 2).is_some()
+    pub fn pressed_sentence(&self, quote: &str) -> Option<String> {
+        let Some(message) = message_with(&self.pressed, quote, 2) else {
+            return whole(&self.pressed, quote).map(|message| message.text.clone());
+        };
+        Some(sentence_with(&message.text, quote).unwrap_or_else(|| message.text.clone()))
     }
 
     /// The message that `text` is all of, however short, in small letters and
-    /// with its signs: "$3" is quoted as "3" too. Also one that an AI wrote and
-    /// the user sent, so it is only for what stops something or makes it less.
+    /// with its signs: "$3" is quoted as "3" too.
     #[must_use]
     pub fn message(&self, text: &str) -> Option<&str> {
-        let text = bare(text);
-        let messages = self.typed.iter().chain(&self.pressed);
-        let mut messages = messages.map(|message| message.plain.as_str());
-        messages.find(|message| !text.is_empty() && bare(message) == text)
+        whole(&self.typed, text).map(|message| message.plain.as_str())
     }
+}
+
+/// The one of `messages` that `text` is all of, however short.
+fn whole<'a>(messages: &'a [Message], text: &str) -> Option<&'a Message> {
+    let text = bare(text);
+    let mut messages = messages.iter();
+    messages.find(|message| !text.is_empty() && bare(&message.plain) == text)
 }
 
 /// The first of `messages` in which `words`, at least `fewest`, stand.
@@ -220,6 +227,8 @@ pub(super) struct Answers {
     /// The questions that the user answers on their phone, the newest last. The
     /// answer is read a moment after it was given.
     on_phone: Mutex<VecDeque<String>>,
+    /// What an AI proposed last as the user's next message, by the chat.
+    proposed: Mutex<HashMap<String, Vec<String>>>,
 }
 
 /// Nobody types so many answers in that moment.
@@ -393,6 +402,30 @@ impl CrewStore {
         }
     }
 
+    /// An AI proposes `texts` as the user's next message in `chat`.
+    pub(crate) fn proposes(&self, chat: &str, texts: Vec<String>) {
+        if self.member_of_chat(chat).is_some() {
+            let mut proposed = self.skills.answers.proposed.lock();
+            proposed.insert(chat.to_string(), texts);
+        }
+    }
+
+    /// Says of each text in `content` that is one of those that an AI wrote it.
+    /// An app that does not know the mark sends it as if the user had typed it.
+    pub(crate) fn mark_proposed(&self, chat: &str, content: &mut [ContentBlock]) {
+        let proposed = self.skills.answers.proposed.lock();
+        let Some(proposed) = proposed.get(chat) else {
+            return;
+        };
+        for block in content {
+            if let ContentBlock::Text(text) = block {
+                if proposed.iter().any(|one| one.trim() == text.text.trim()) {
+                    mark_written_by_ai(text);
+                }
+            }
+        }
+    }
+
     /// The user typed `text` into the question `question` of the member that
     /// answers in `chat`. What the user only picks there are the words of the
     /// member.
@@ -434,13 +467,14 @@ impl CrewStore {
     }
 
     /// The user wrote `text` where no chat is: a role or a routine. What stood
-    /// in it `before` may be the words of a member. With a `group` it is for
-    /// that group alone.
+    /// in it `before` may be the words of a member, and an address that stood
+    /// there is not the user's when they change what is around it. With a `group`
+    /// it is for that group alone.
     pub(crate) fn user_wrote(&self, group: Option<&str>, text: &str, before: &str) {
-        let before: HashSet<&str> = before.lines().collect();
-        let new = text.lines().filter(|line| !before.contains(line));
+        let old: HashSet<&str> = before.lines().collect();
+        let new = text.lines().filter(|line| !old.contains(line));
         let new = new.collect::<Vec<_>>().join("\n");
-        self.known.wrote(group, &own_words(&new));
+        self.known.wrote(group, &own_words(&new), before);
     }
 }
 
