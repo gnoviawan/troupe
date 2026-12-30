@@ -9,7 +9,7 @@ use troupe_protocol::ws::{CanvasCallTag, CanvasLeaseLostReason, CanvasLeaseLostT
 use ui::canvas::{Phase, Then};
 
 use crate::State;
-use crate::canvas_host::{CanvasFetch, CanvasWsPending, slice_end_utf8, theme_tokens};
+use crate::canvas_host::{CanvasFetch, CanvasWsPending, editor_base, slice_end_utf8, theme_tokens};
 
 fn state_with_project(id: &str, root: &str) -> State {
     let mut s = State::default();
@@ -40,6 +40,13 @@ fn theme_tokens_emit_all_required_rrggbb_fields() {
         assert!(hex.starts_with('#'));
         assert!(hex[1..].bytes().all(|b| b.is_ascii_hexdigit()));
     }
+}
+
+#[test]
+fn the_editor_page_loads_from_the_computer_and_not_from_the_page_origin() {
+    assert_eq!(editor_base("", "https://home.example/").as_deref(), Some("https://home.example"));
+    assert_eq!(editor_base("http://127.0.0.1:5199", "https://home.example").as_deref(), Some("http://127.0.0.1:5199"));
+    assert_eq!(editor_base("", "https://connect.example/v1/relay/host-1"), None);
 }
 
 #[test]
