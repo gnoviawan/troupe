@@ -103,12 +103,12 @@ pub struct RoutineProposeInput {
 fn when_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "object",
-        "description": "When it runs. {kind:\"cron\", expr, timezone}, {kind:\"every\", every_ms, anchor_ms}, {kind:\"at\", at}, or, to run when something new shows up in one of your apps, {kind:\"app_items\", server_id, tool, arguments, items, key, time, every_ms, active_hours}: Troupe calls the tool every every_ms and tells you about items it has not seen before.",
+        "description": "When it runs. {kind:\"cron\", expr, timezone}, {kind:\"every\", every_ms, anchor_ms}, {kind:\"at\", at}, or, to run when something new shows up in one of your apps, {kind:\"app_items\", server_id, tool, arguments, items, key, time, every_ms, active_hours}: Troupe calls the tool every every_ms and tells you about items it has not seen before. Or, to run when a public web page changes or a price on it falls under a limit, {kind:\"page\", url, tell, under, currency, beside, every_ms, active_hours}: Troupe looks at the page every every_ms, and you are only told when there is something new.",
         "properties": {
-            "kind": { "type": "string", "enum": ["cron", "every", "at", "app_items"] },
+            "kind": { "type": "string", "enum": ["cron", "every", "at", "app_items", "page"] },
             "expr": { "type": "string", "description": "cron: five fields, e.g. 0 8 * * 1-5" },
             "timezone": { "type": "string", "description": "cron: the user's IANA timezone, e.g. Asia/Jakarta" },
-            "every_ms": { "type": "integer", "description": "every: milliseconds between runs. app_items: milliseconds between checks, 300000 (5 minutes) to 86400000 (24 hours)" },
+            "every_ms": { "type": "integer", "description": "every: milliseconds between runs. app_items: milliseconds between checks, 300000 (5 minutes) to 86400000 (24 hours). page: milliseconds between looks, 900000 (15 minutes) to 86400000 (24 hours), an hour when left out" },
             "anchor_ms": { "type": "integer", "description": "every: epoch ms the runs are counted from" },
             "at": { "type": "integer", "description": "at: epoch ms of the one run" },
             "server_id": { "type": "string", "description": "app_items: the id or name of one of your MCP servers" },
@@ -125,9 +125,14 @@ fn when_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
             "items": { "type": "string", "description": "app_items: where the list is in the tool's result, e.g. {{result.messages}}, or {{result}} when the result is the list" },
             "key": { "type": "string", "description": "app_items: what tells items apart and never changes, e.g. {{item.id}}" },
             "time": { "type": "string", "description": "app_items: when an item arrived, e.g. {{item.received_at}}. Give it whenever items have one: it keeps old items from looking new" },
+            "url": { "type": "string", "description": "page: the whole https address of a public page, without a name, password or key in it" },
+            "tell": { "type": "string", "enum": ["changes", "price_under"], "description": "page: changes when its text changes, price_under once when its price is under `under`" },
+            "under": { "type": "number", "description": "price_under: the limit, e.g. 900000" },
+            "currency": { "type": "string", "description": "price_under: the currency of the price, such as IDR or USD" },
+            "beside": { "type": "string", "description": "price_under: the words beside the price, when the page has several, e.g. 1 kg" },
             "active_hours": {
                 "type": "object",
-                "description": "app_items: check only in these hours",
+                "description": "app_items and page: look only in these hours",
                 "properties": {
                     "from": { "type": "string", "description": "HH:MM" },
                     "to": { "type": "string", "description": "HH:MM" },
@@ -151,7 +156,7 @@ fn missed_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 fn for_group_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "boolean",
-        "description": "true: a routine of the group you speak in, or of the one the user picked when they asked you for it. Troupe posts the message there at each time, everybody in the group reads it, and you answer it there. It runs at set times only, so not with app_items. Left out, it is a routine of yours."
+        "description": "true: a routine of the group you speak in, or of the one the user picked when they asked you for it. Troupe posts the message there at each time, everybody in the group reads it, and you answer it there. It runs at set times only, so not with app_items or page. Left out, it is a routine of yours."
     })
 }
 
@@ -208,9 +213,12 @@ Propose one routine of yours: at each time in `when`, Troupe sends you `message`
 with the user, and you answer there, also when you propose it from a group. Set `for_group` \
 when the group should get it instead. \
 Use it when the user wants you to do something on a schedule, or when something new shows up in \
-one of your apps, such as a customer's email. For an app, first call the tool yourself to see \
+one of your apps, such as a customer's email, or when a web page changes or a price falls. \
+For an app, first call the tool yourself to see \
 what its result looks like, then name the list and the item's id in `when` (kind app_items). \
-Each run then gives you `message` and the new items. The user turns it on; it does not run until \
+Each run then gives you `message` and the new items. For a page (kind page) give only its \
+address: Troupe looks at it itself, for the first time when the user turns it on, and gives you \
+what changed. The user turns it on; it does not run until \
 then. Returns JSON {routineId, revision, whenLabel, nextRuns}. It waits for the \
 user right under this answer. Say in your own words what you would do and when, and that it waits \
 there for their yes. Do not list buttons, steps or ids. In any other chat it is refused with not_a_member_chat.";
