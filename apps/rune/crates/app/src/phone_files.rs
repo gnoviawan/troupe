@@ -1,6 +1,7 @@
 //! The phone's Files sheet (`MobileFileExplorer`) over the explorer state, and its row actions
 //! sheet: Rename, Duplicate and Delete, the delete asking first.
 
+use model::explorer::in_spelling_of;
 use rune::El;
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -23,65 +24,99 @@ fn glyph(name: &str) -> &'static rune::Icon {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FolderMemory {
     project: String,
-    /// The stored folder is known, or can't be read: a move may be stored.
+    /// The read is out.
+    asked: bool,
+    /// The stored folder is known: until then nothing is written over it.
     read: bool,
+    /// What the store holds, as far as this client knows.
     saved: Option<String>,
+    /// The folder on its way to the store.
+    writing: Option<String>,
+    /// When a write that failed goes again.
+    retry_at: f64,
 }
+
+/// How long a failed write waits.
+const RETRY_AFTER: f64 = 30.0;
 
 fn folder_key(project: &str) -> String {
     format!("mobile-file-explorer/{project}")
 }
 
 impl State {
-    /// The first time the sheet opens in a project, the folder it showed last is read.
+    /// The first time the sheet opens in a project, the folder it showed last is read. A read
+    /// that failed is made again the next time.
     fn remember_phone_folder(&mut self) {
         let Some(project) = self.active_project().map(|p| p.id.clone()) else { return };
-        if self.phone.folder.project == project {
+        if self.phone.folder.project != project {
+            self.phone.folder = FolderMemory { project: project.clone(), ..FolderMemory::default() };
+            self.session.explorer.phone_dir = None;
+        }
+        if self.phone.folder.asked || self.phone.folder.read {
             return;
         }
-        self.phone.folder = FolderMemory { project: project.clone(), ..FolderMemory::default() };
-        self.session.explorer.phone_dir = None;
+        self.phone.folder.asked = true;
         let key = self.device_key(&folder_key(&project));
         self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::PhoneFolder(project));
     }
 
-    /// The stored folder came: the sheet goes there, unless the user moved on or it lies outside
-    /// the project now.
+    /// The stored folder came: the sheet goes there, now or when it opens next, unless the user
+    /// moved on or it lies outside the project now.
     pub(crate) fn phone_folder_read(&mut self, project: &str, result: Result<Option<Value>, WsError>) {
         if self.phone.folder.project != project {
             return;
         }
-        self.phone.folder.read = true;
+        self.phone.folder.asked = false;
         let stored = match result {
             Ok(reply) => crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned)),
             Err(e) => return log::warn!("[files] the last folder could not be read: {}", e.code),
         };
-        let Some(folder) = stored else { return };
-        let root = self.session.explorer.tree.root.clone().unwrap_or_default();
-        let climbs = folder.split(['/', '\\']).any(|part| part == "..");
-        if climbs || !model::explorer::is_within(&folder, &root) {
+        self.phone.folder.read = true;
+        let (Some(stored), Some(root)) = (stored, self.project_by_id(project).and_then(|p| p.path.clone())) else { return };
+        let Some(folder) = in_spelling_of(&root, &stored, self.server_folds_case(Some(&root))) else {
             return log::warn!("[files] the last folder is outside the project; showing the project's");
-        }
+        };
         self.phone.folder.saved = Some(folder.clone());
-        if self.overlays.is_open(FILES) && self.session.explorer.phone_folder().as_deref() == Some(root.as_str()) {
+        if self.session.explorer.phone_dir.as_ref().is_some_and(|dir| *dir != root) {
+            return;
+        }
+        if self.overlays.is_open(FILES) {
             self.session.explorer.browse(folder);
             self.run_explorer_effects();
+        } else {
+            self.session.explorer.phone_dir = Some(folder);
         }
     }
 
-    /// A move in the open sheet is stored.
+    /// A move in the sheet is stored.
     pub(crate) fn phone_folder_tick(&mut self) {
-        if !self.phone.folder.read || !self.overlays.is_open(FILES) || self.active_project().is_none_or(|p| p.id != self.phone.folder.project) {
+        let memory = &self.phone.folder;
+        if !memory.read || memory.writing.is_some() || self.now < memory.retry_at {
             return;
         }
-        let shown = self.session.explorer.phone_folder();
-        let before = self.phone.folder.saved.as_ref().or(self.session.explorer.tree.root.as_ref());
-        if shown.is_none() || shown.as_ref() == before {
+        // By the project's own folder: the tree can still be another project's.
+        let Some(root) = self.active_project().filter(|p| p.id == memory.project).and_then(|p| p.path.clone()) else { return };
+        let Some(shown) = self.session.explorer.phone_dir.clone().filter(|dir| model::explorer::is_within(dir, &root)) else { return };
+        if shown == *memory.saved.as_ref().unwrap_or(&root) {
             return;
         }
-        self.phone.folder.saved.clone_from(&shown);
-        let key = folder_key(&self.phone.folder.project);
-        self.write(&key, Value::from(shown), Pending::Write(self.device_key(&key)));
+        let project = memory.project.clone();
+        self.phone.folder.writing = Some(shown.clone());
+        self.write(&folder_key(&project), Value::from(shown), Pending::PhoneFolderWritten(project));
+    }
+
+    pub(crate) fn phone_folder_written(&mut self, project: &str, result: Result<Option<Value>, WsError>) {
+        if self.phone.folder.project != project {
+            return;
+        }
+        let written = self.phone.folder.writing.take();
+        match result {
+            Ok(_) => self.phone.folder.saved = written,
+            Err(e) => {
+                log::warn!("[files] the folder could not be stored: {}; trying again later", e.code);
+                self.phone.folder.retry_at = self.now + RETRY_AFTER;
+            }
+        }
     }
 
     /// The More sheet's Files row and the drawer's Files view.

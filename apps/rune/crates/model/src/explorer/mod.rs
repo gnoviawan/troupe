@@ -16,6 +16,7 @@ use crate::Level;
 
 pub mod git;
 mod restore;
+pub use restore::in_spelling_of;
 pub mod search;
 
 #[cfg(test)]

@@ -220,6 +220,8 @@ pub(crate) enum Pending {
     GithubLinks(crate::github_handoff::LinksCall),
     /// The folder a project's Files sheet showed last.
     PhoneFolder(String),
+    /// It was stored.
+    PhoneFolderWritten(String),
     /// Web Push VAPID configuration read (`push.config`).
     PushConfig(u64),
     /// Web Push subscription registration (`push.subscribe`).
@@ -436,7 +438,7 @@ impl State {
     }
 
     /// The plain store calls whose owner sends nothing more until their reply: a draft, a note
-    /// record, a terminal layout, or a settings, prefs or workspace record. Without a reply,
+    /// record, a terminal layout, the phone's Files folder, or a settings, prefs or workspace record. Without a reply,
     /// what the user changes later is never saved.
     fn store_calls_waited_on(&self) -> Vec<CallId> {
         let waited_on = |pending: &Pending| {
@@ -452,6 +454,8 @@ impl State {
                     | Pending::WriteTerminalLayout(_)
                     | Pending::RefreshTerminalLayout(_)
                     | Pending::RereadTerminalLayout(_)
+                    | Pending::PhoneFolder(_)
+                    | Pending::PhoneFolderWritten(_)
             )
         };
         self.session.sync.pending.iter().filter(|(_, pending)| waited_on(pending)).map(|(call, _)| *call).collect()
@@ -1368,6 +1372,7 @@ impl State {
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
             Pending::PhoneFolder(project) => self.phone_folder_read(&project, result),
+            Pending::PhoneFolderWritten(project) => self.phone_folder_written(&project, result),
             Pending::PushConfig(generation) => self.push_config_replied(generation, result),
             Pending::PushSubscribe(generation) => self.push_subscribe_replied(generation, result),
             Pending::PushUnsubscribe(generation) => {

@@ -1,6 +1,7 @@
 use model::persistence::{Cursor, OpenFile, ViewMode};
 use model::workspace::Event;
 use rune::Runtime;
+use troupe_protocol::ws::WsRequestType::{StoreRead, StoreWrite};
 
 use super::{label, rows};
 use crate::phone_terminals::Section;
@@ -241,49 +242,97 @@ fn the_drawer_opens_with_its_search_unfocused() {
     assert!(source.contains("\"Search chats…\""), "React's placeholder, with its ellipsis");
 }
 
+/// The store calls for alpha's Files folder.
+fn folder_calls(s: &State, kind: troupe_protocol::ws::WsRequestType) -> Vec<(u64, serde_json::Value)> {
+    s.session.sync.sent.iter().filter_map(|c| match c {
+        client::ws::Command::Call { call, kind: k, payload, .. } if *k == kind && payload["key"].as_str().is_some_and(|key| key.ends_with("mobile-file-explorer/p-a")) => Some((*call, payload.clone())),
+        _ => None,
+    }).collect()
+}
+
+/// The Files sheet opened for the first time in alpha, and the call that asks for its folder.
+fn files_opened() -> (rune::Runtime<State>, u64) {
+    let mut rt = drawer(|_| {});
+    rt.state.session.explorer.step(model::explorer::Event::Root(Some("/w/alpha".into())));
+    rt.update_if(|s, _| {
+        s.open_files();
+        true
+    });
+    assert_eq!(rt.state.session.explorer.phone_folder().as_deref(), Some("/w/alpha"), "until the answer comes");
+    let (call, _) = folder_calls(&rt.state, StoreRead).pop().expect("the folder is asked for");
+    (rt, call)
+}
+
+fn answer_folder(s: &mut State, call: u64, stored: &str) {
+    s.apply(client::ws::Output::Reply { call, result: Ok(Some(serde_json::json!({ "revision": 1, "value": { "_version": 1, "data": stored } }))) });
+}
+
+fn refuse_call(s: &mut State, call: u64) {
+    let error = troupe_protocol::ws::WsError { code: "CLOSED".into(), message: "gone".into(), details: None };
+    s.apply(client::ws::Output::Reply { call, result: Err(error) });
+}
+
+fn written(s: &State) -> Vec<String> {
+    folder_calls(s, StoreWrite).into_iter().map(|(_, p)| p["value"]["data"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
 /// `mobileFileExplorerFolder`: the sheet opens where it was left, per project, after a reload too.
 #[test]
 fn the_files_sheet_opens_where_it_was_left() {
-    use client::ws::{Command, Output};
-    use troupe_protocol::ws::WsRequestType;
-    let calls = |s: &State, kind: WsRequestType| -> Vec<(u64, serde_json::Value)> {
-        s.session.sync.sent.iter().filter_map(|c| match c {
-            Command::Call { call, kind: k, payload, .. } if *k == kind && payload["key"].as_str().is_some_and(|key| key.ends_with("mobile-file-explorer/p-a")) => Some((*call, payload.clone())),
-            _ => None,
-        }).collect()
-    };
     let shown = |s: &State| s.session.explorer.phone_folder();
-    let opened = |stored: serde_json::Value| {
-        let mut rt = drawer(|_| {});
-        rt.state.session.explorer.step(model::explorer::Event::Root(Some("/w/alpha".into())));
-        rt.update_if(|s, _| {
-            s.open_files();
-            true
-        });
-        assert_eq!(shown(&rt.state).as_deref(), Some("/w/alpha"), "until the answer comes");
-        let (call, _) = calls(&rt.state, WsRequestType::StoreRead).pop().expect("the folder is asked for");
-        rt.state.apply(Output::Reply { call, result: Ok(Some(serde_json::json!({ "revision": 1, "value": { "_version": 1, "data": stored } }))) });
-        rt
-    };
-    let mut rt = opened(serde_json::json!("/w/alpha/src"));
-    let first = calls(&rt.state, WsRequestType::StoreRead).len();
+    let (mut rt, call) = files_opened();
+    answer_folder(&mut rt.state, call, "/w/alpha/src");
     assert_eq!(shown(&rt.state).as_deref(), Some("/w/alpha/src"));
     crate::tests::polled(&mut rt);
-    assert!(calls(&rt.state, WsRequestType::StoreWrite).is_empty(), "nothing moved");
+    assert!(written(&rt.state).is_empty(), "nothing moved");
     rt.state.session.explorer.browse("/w/alpha/src/app".into());
     crate::tests::polled(&mut rt);
     crate::tests::polled(&mut rt);
-    let writes = calls(&rt.state, WsRequestType::StoreWrite);
-    assert_eq!(writes.len(), 1);
-    assert_eq!(writes[0].1["value"]["data"], "/w/alpha/src/app");
+    assert_eq!(written(&rt.state), ["/w/alpha/src/app"]);
     rt.state.close(ui::explorer::FILES);
     rt.state.open_files();
     assert_eq!(shown(&rt.state).as_deref(), Some("/w/alpha/src/app"));
-    assert_eq!(calls(&rt.state, WsRequestType::StoreRead).len(), first, "read once");
+    assert_eq!(folder_calls(&rt.state, StoreRead).len(), 1, "read once");
 
     for outside in ["/w/beta", "/w/alphabet", "/w/alpha/../beta"] {
-        assert_eq!(shown(&opened(serde_json::json!(outside)).state).as_deref(), Some("/w/alpha"), "{outside}");
+        let (mut rt, call) = files_opened();
+        answer_folder(&mut rt.state, call, outside);
+        assert_eq!(shown(&rt.state).as_deref(), Some("/w/alpha"), "{outside}");
     }
+}
+
+/// The answer can come after the sheet closed, and a call can fail or be lost with its link.
+#[test]
+fn a_late_answer_or_a_lost_call_does_not_lose_the_files_folder() {
+    let (mut rt, call) = files_opened();
+    rt.state.close(ui::explorer::FILES);
+    crate::tests::polled(&mut rt);
+    answer_folder(&mut rt.state, call, "/w/alpha/src");
+    crate::tests::polled(&mut rt);
+    rt.state.open_files();
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.explorer.phone_folder().as_deref(), Some("/w/alpha/src"));
+    assert!(written(&rt.state).is_empty(), "the project's folder isn't written over it");
+
+    let (mut rt, call) = files_opened();
+    refuse_call(&mut rt.state, call);
+    rt.state.session.explorer.browse("/w/alpha/docs".into());
+    crate::tests::polled(&mut rt);
+    assert!(written(&rt.state).is_empty(), "nothing is written over what could not be read");
+    rt.state.open_files();
+    let reads = folder_calls(&rt.state, StoreRead);
+    assert_eq!(reads.len(), 2, "it is asked for again");
+    answer_folder(&mut rt.state, reads[1].0, "/w/alpha/src");
+    assert_eq!(rt.state.session.explorer.phone_folder().as_deref(), Some("/w/alpha/docs"), "where the user went stays");
+    crate::tests::polled(&mut rt);
+    assert_eq!(written(&rt.state), ["/w/alpha/docs"]);
+    let write = folder_calls(&rt.state, StoreWrite)[0].0;
+    refuse_call(&mut rt.state, write);
+    crate::tests::polled(&mut rt);
+    assert_eq!(written(&rt.state).len(), 1, "not at once again");
+    rt.state.now += 31.0;
+    crate::tests::polled(&mut rt);
+    assert_eq!(written(&rt.state), ["/w/alpha/docs", "/w/alpha/docs"]);
 }
 
 #[test]
