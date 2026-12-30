@@ -186,5 +186,7 @@ fn what_was_tidied_stands_under_the_answer_with_an_undo_each() {
         for n in 0..8 {
             assert!(present(&rt, &format!("crew-remembered-undo-t{n}")), "change {n} at {size:?}");
         }
+        let was = place(&rt, "It was “The shop's photos are on the shared drive”.");
+        assert!(was[0] + was[2] <= size.0, "all of it is on the screen at {size:?}: {was:?}");
     }
 }

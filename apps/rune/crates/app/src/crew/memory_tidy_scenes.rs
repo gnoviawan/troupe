@@ -43,7 +43,7 @@ pub fn tidied_scene(s: &mut State) {
     let now = crate::ids::now_ms() as i64;
     let said = [
         ("turn:u3", "user", "Tidy up your notes.", 60_000),
-        ("a3", "agent", "I put together what said the same about posting times and photos, and dropped five notes about offers that are over.", 20_000),
+        ("a3", "agent", "I put together what said the same about posting times and photos, and dropped five notes that were double or over.", 20_000),
     ]
     .map(|(id, role, words, ago)| {
         let blocks = json!([{"type": "text", "text": words}]);
