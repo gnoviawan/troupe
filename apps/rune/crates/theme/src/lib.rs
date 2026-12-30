@@ -30,10 +30,16 @@ pub const DEFAULT_FAMILY: &str = "termul";
 /// `AppSpec::fonts`. The same files the web client bundles, converted from woff2
 /// (`scripts/rune/gen-fonts.ts`).
 pub const FONTS: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/InterVariable.ttf"),
-    include_bytes!("../assets/fonts/InterVariable-Italic.ttf"),
+    INTER[0],
+    INTER[1],
     include_bytes!("../assets/fonts/PaperMono.ttf"),
     include_bytes!("../assets/fonts/TermulSymbols.ttf"),
+];
+
+/// Inter alone, upright then italic, for the canvas editor's document text.
+pub const INTER: [&[u8]; 2] = [
+    include_bytes!("../assets/fonts/InterVariable.ttf"),
+    include_bytes!("../assets/fonts/InterVariable-Italic.ttf"),
 ];
 
 /// `AppSpec::families`: (sans, mono), as `lib/font-stacks.ts` names them.
