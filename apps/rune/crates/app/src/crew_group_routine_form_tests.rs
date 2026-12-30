@@ -284,7 +284,7 @@ fn the_panel_says_which_group_and_who_answers() {
     for size in SIZES {
         let mut rt = runtime_with(live(scenes::panel_scene), size);
         let line = text(&rt, "crew-routine-panel-when");
-        assert!(line.starts_with("Shop team · ") && line.contains("Raka decides who answers"), "{line}");
+        assert!(line.starts_with("Shop team · ") && line.contains("Raka picks who answers"), "{line}");
         tap_settled(&mut rt, "crew-routine-panel-run-p1");
         assert!(rt.state.crew_ui.routines.panel.is_none(), "{size:?}");
         assert_eq!(rt.state.crew.crew_page, CrewPage::Group { id: "shop-team".into() });

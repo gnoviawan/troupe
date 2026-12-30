@@ -109,7 +109,7 @@ fn heading(t: &Tokens, words: &str, touch: bool) -> El {
 fn answers_words(s: &State, routine: &CrewRoutine, owner: Owner) -> Option<String> {
     owner.group()?;
     let who = &whose::answers(s, routine)?.name;
-    Some(if routine.answers.is_some() { format!("{who} answers") } else { format!("{who} decides who answers") })
+    Some(if routine.answers.is_some() { format!("{who} answers") } else { format!("{who} picks who answers") })
 }
 
 /// What it waits for before anything comes of it.
