@@ -41,19 +41,22 @@ pub struct Marks {
     size: BTreeMap<String, [f32; 2]>,
     /// Per session, the messages (by place among the user's) whose turns are on screen.
     lit: BTreeMap<String, Range<usize>>,
-    /// The session and message under the pointer or the keyboard.
-    active: Option<(String, usize)>,
+    /// The session and the row key of the message under the pointer or the keyboard. The key, not
+    /// the place: older messages paged in above move every place.
+    active: Option<(String, String)>,
 }
 
 impl Marks {
-    /// The message under the pointer or the keyboard in `session`, of `count`.
-    fn active(&self, session: &str, count: usize) -> Option<usize> {
-        self.active.as_ref().filter(|(s, n)| s == session && *n < count).map(|(_, n)| *n)
+    /// The place among `keys` of the message under the pointer or the keyboard in `session`; none
+    /// once that message is gone.
+    fn active(&self, session: &str, keys: &[String]) -> Option<usize> {
+        let (_, key) = self.active.as_ref().filter(|(s, _)| s == session)?;
+        keys.iter().position(|k| k == key)
     }
 
-    /// Points at message `to`, or at none; true when that is a change.
-    fn point(&mut self, session: &str, to: Option<usize>) -> bool {
-        let next = to.map(|n| (session.to_owned(), n));
+    /// Points at the message whose row is keyed `to`, or at none; true when that is a change.
+    fn point(&mut self, session: &str, to: Option<&String>) -> bool {
+        let next = to.map(|key| (session.to_owned(), key.clone()));
         if to.is_none() && self.active.as_ref().is_some_and(|(s, _)| s != session) {
             return false;
         }
@@ -184,7 +187,9 @@ pub(super) fn marks<S: 'static>(t: &'static Tokens, state: &S, session: &str, le
     let store = &(lenses.reader)(state).marks;
     let place = Place::of(*store.size.get(session)?, count, notes)?;
     let c = &t.colors;
-    let active = store.active(session, count);
+    // Only the row keys a press or a move needs, so the handlers hold no message text.
+    let keys: std::rc::Rc<[String]> = sent.iter().filter_map(|&r| rows.get(r)).map(|r| r.key.clone()).collect();
+    let active = store.active(session, &keys);
     let lit = store.lit.get(session).cloned().unwrap_or(0..0);
     let lit_marks = if lit.is_empty() { 0..0 } else { place.mark_of(lit.start, count)..place.mark_of(lit.end - 1, count) + 1 };
     let active_mark = active.map(|n| place.mark_of(n, count));
@@ -225,13 +230,11 @@ pub(super) fn marks<S: 'static>(t: &'static Tokens, state: &S, session: &str, le
     };
     let current = if lit.is_empty() { count - 1 } else { lit.start };
     let name = named(active.unwrap_or(current)).unwrap_or_default();
-    // Only the row keys a press needs, so the handlers hold no message text.
-    let keys: std::rc::Rc<[String]> = sent.iter().filter_map(|&r| rows.get(r)).map(|r| r.key.clone()).collect();
 
     let point = {
-        let session = session.to_owned();
+        let (session, keys) = (session.to_owned(), keys.clone());
         move |s: &mut S, to: Option<usize>, tx: &mut Tx| {
-            if (lenses.reader_mut)(s).marks.point(&session, to) {
+            if (lenses.reader_mut)(s).marks.point(&session, to.and_then(|n| keys.get(n))) {
                 tx.animated();
             } else {
                 tx.live_only();
@@ -240,6 +243,7 @@ pub(super) fn marks<S: 'static>(t: &'static Tokens, state: &S, session: &str, le
     };
     let (moved, left, focused, keyed) = (point.clone(), point.clone(), point.clone(), point);
     let (hovering, pressed, on_key) = (session.to_owned(), session.to_owned(), session.to_owned());
+    let (move_keys, key_keys) = (keys.clone(), keys.clone());
     let strip = el()
         .key(format!("chat-marks-{session}"))
         .role("button")
@@ -255,7 +259,7 @@ pub(super) fn marks<S: 'static>(t: &'static Tokens, state: &S, session: &str, le
         .children(lines)
         .on_pointer_move_local(move |s: &mut S, p: PointerEvent, tx: &mut Tx| {
             // A press that began elsewhere (a text selection) passes over the marks.
-            if p.pressing && (lenses.reader)(s).marks.active(&hovering, count).is_none() {
+            if p.pressing && (lenses.reader)(s).marks.active(&hovering, &move_keys).is_none() {
                 return tx.live_only();
             }
             moved(s, Some(message_at(p.y, p.h, count)), tx);
@@ -268,7 +272,7 @@ pub(super) fn marks<S: 'static>(t: &'static Tokens, state: &S, session: &str, le
             focused(s, to, tx);
         })
         .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-            let at = (lenses.reader)(s).marks.active(&on_key, count);
+            let at = (lenses.reader)(s).marks.active(&on_key, &key_keys);
             if ev.key == Key::Escape && at.is_some() {
                 keyed(s, None, tx);
                 return true;
@@ -280,7 +284,7 @@ pub(super) fn marks<S: 'static>(t: &'static Tokens, state: &S, session: &str, le
         .on_press(move |s: &mut S, tx: &mut Tx| {
             // A tap brings no hover first: it says where it landed.
             let tapped = tx.press_point().filter(|_| tx.touch_tap()).map(|p| message_at(p.y, p.h, count));
-            let to = tapped.or_else(|| (lenses.reader)(s).marks.active(&pressed, count)).unwrap_or(current);
+            let to = tapped.or_else(|| (lenses.reader)(s).marks.active(&pressed, &keys)).unwrap_or(current);
             let Some(key) = keys.get(to) else { return };
             log::info!("[chat] jump to user message {} of {count}", to + 1);
             tx.scroll_center_in(scroll_key(&pressed), key.clone());

@@ -214,6 +214,32 @@ fn the_keyboard_walks_the_marks() {
 }
 
 #[test]
+fn older_messages_paged_in_above_leave_the_selection_on_its_message() {
+    let mut rt = open(state(4), 1200.0);
+    rt.update_if(|_, tx| {
+        tx.focus("chat-marks-c1", true);
+        true
+    });
+    settle(&mut rt);
+    rt.key(rune::KeyEvent { key: rune::Key::End, mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert_eq!(label(&rt), "Jump to message: Question 3");
+    let prepend = |s: &mut S| {
+        let older = json!({ "id": "p0", "role": "user", "streaming": false, "timestamp": -1.0, "seq": -1.0, "blocks": [{ "type": "text", "text": "Older" }] });
+        let mut messages = s.acp.messages.get("c1").cloned().unwrap();
+        messages.insert(0, serde_json::from_value(older).unwrap());
+        s.acp.messages.insert("c1".into(), messages);
+    };
+    rt.update_if(|s, _| {
+        prepend(s);
+        true
+    });
+    settle(&mut rt);
+    assert!(rect(&rt, "chat-mark-c1-4").is_some(), "the older message has its mark");
+    assert_eq!(label(&rt), "Jump to message: Question 3");
+}
+
+#[test]
 fn a_long_chat_shares_marks_but_reaches_every_message() {
     let place = Place::of([1200.0, 600.0], 400, false).unwrap();
     assert_eq!(place.height, 360.0);
