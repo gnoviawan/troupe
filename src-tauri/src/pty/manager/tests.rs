@@ -1153,6 +1153,7 @@ async fn a_terminal_opens_in_the_folder_a_link_points_to() {
         .await
         .err()
         .expect("no such folder");
+    let error = format!("{error:?}");
     assert!(error.contains("Invalid working directory"), "{error}");
     let _ = std::fs::remove_dir_all(&base);
 }
