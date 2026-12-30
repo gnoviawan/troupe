@@ -141,7 +141,7 @@ async fn a_run_that_went_in_circles_says_that() {
     room.host
         .repeats_a_step(&group_chat_of("ana"), "ana", SAME_STEPS);
     room.host.ended(&turn.id).await;
-    room.has_pushed(1).await;
+    room.has_told(1).await;
     let stopped = [
         "Plan for the week: Member ana stopped. The same step gave the same answer 5 times.",
         "Member ana couldn't answer.",
