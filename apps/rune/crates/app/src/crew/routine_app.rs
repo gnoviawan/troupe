@@ -4,7 +4,7 @@
 use model::crew_room_words::name_list;
 use model::crew_routine_page::{looks_again, remedy};
 use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status};
-use rune::{El, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::CrewPageProblem;
