@@ -363,7 +363,8 @@ fn a_pasted_address_is_saved_in_its_parts() {
         s.ssh.form.host = TextEdit::new(host);
         s.ssh.form.username = TextEdit::new(user);
         if let Some(port) = port {
-            s.ssh.form.port = TextEdit::new(port);
+            s.ssh.form.port.clear();
+            s.ssh.form.port.insert(port);
         }
         s.ssh_save_host(false);
         let payload = sent(&s, WsRequestType::SshSaveProfile).pop().unwrap_or_else(|| panic!("{host}: {:?}", s.ssh.form.error));
@@ -371,4 +372,36 @@ fn a_pasted_address_is_saved_in_its_parts() {
         assert_eq!((profile["host"].as_str(), profile["username"].as_str(), profile["port"].as_u64()), (Some(saved.0), Some(saved.1), Some(saved.2)), "{host}");
         assert_eq!(profile["name"], saved.0, "{host}: the address is its label");
     }
+}
+
+/// Only typing makes a port the user's own: neither its value nor a save that failed does.
+#[test]
+fn a_port_typed_on_purpose_wins_and_one_from_an_address_does_not_stay() {
+    let mut rt = Runtime::new(showing_alpha(), crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.update_if(|s, _| {
+        s.ssh_edit_host(None);
+        s.ssh.form.auth = "agent".into();
+        s.ssh.form.host = TextEdit::new("ops@db.internal:2200");
+        true
+    });
+    rt.frame(0.1);
+    rt.update(|_, tx| tx.focus("ssh-form-port", false));
+    rt.frame(0.2);
+    for k in [Key::End, Key::Backspace, Key::Backspace, Key::Text("22".into())] {
+        press(&mut rt, k);
+    }
+    assert_eq!(rt.state.ssh.form.port.text, "22");
+    rt.state.ssh_save_host(false);
+    let port = |s: &State| sent(s, WsRequestType::SshSaveProfile).pop().map(|p| p["profile"]["port"].clone());
+    assert_eq!(port(&rt.state), Some(json!(22)), "typed, although it is the usual one");
+
+    let mut s = showing_alpha();
+    s.ssh_edit_host(None);
+    s.ssh.form.auth = "agent".into();
+    s.ssh.form.host = TextEdit::new("db.internal:2200");
+    s.ssh_save_host(false);
+    assert_eq!((s.ssh.form.port.text.as_str(), port(&s)), ("2200", None), "a user name is missing");
+    s.ssh.form.host = TextEdit::new("alice@other:3300");
+    s.ssh_save_host(false);
+    assert_eq!(port(&s), Some(json!(3300)));
 }

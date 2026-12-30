@@ -393,6 +393,11 @@ impl State {
     /// The user edited `host`'s composer (`composer_changed`): before its saved draft is
     /// read, that edit wins over the stored copy.
     pub(crate) fn composer_draft_edited(&mut self, host: &Host) {
+        // Emptied by hand: what is written next isn't the message that came back.
+        let empty = self.draft(host).is_none_or(|d| d.edit.text.is_empty() && d.attachments.is_empty());
+        if empty && let Some(saved) = self.session.composer.saved.by_host.get_mut(host) {
+            saved.returned = false;
+        }
         if let Some(saved) = self.session.composer.saved.by_host.get_mut(host).filter(|s| s.reading || s.unread) {
             saved.touched = true;
         }

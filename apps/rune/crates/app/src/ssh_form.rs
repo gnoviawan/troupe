@@ -35,6 +35,12 @@ fn split_address(typed: &str) -> (Option<String>, String, Option<String>) {
     (user, host.to_owned(), None)
 }
 
+/// Whether the user changed `edit` since the form filled it in: a new field starts at the first
+/// revision, also with a text.
+fn typed_in(edit: &TextEdit) -> bool {
+    edit.content_revision() != TextEdit::new("").content_revision()
+}
+
 impl State {
     pub(crate) fn ssh_edit_host(&mut self, profile_id: Option<&str>) {
         let profile = profile_id.and_then(|id| self.ssh.model.profile(id).cloned());
@@ -63,7 +69,6 @@ impl State {
                 form.auth = "key".into();
             }
         }
-        form.port_before = form.port.text.clone();
         self.overlays.open(EDITOR);
         self.ssh_keys_editor_opened();
     }
@@ -78,7 +83,7 @@ impl State {
         if let Some(user) = user.filter(|_| form.username.text.trim().is_empty()) {
             form.username = TextEdit::new(&user);
         }
-        if let Some(port) = port.filter(|_| form.port.text == form.port_before) {
+        if let Some(port) = port.filter(|_| !typed_in(&form.port)) {
             form.port = TextEdit::new(&port);
         }
         let (host, username) = (text(&form.host), text(&form.username));

@@ -107,7 +107,8 @@ impl State {
             && (self.rail.live.activity.get(session_id).is_some_and(|r| r.busy) || self.local_busy(session_id))
     }
 
-    /// `useChatLiveState`: the host's record, plus this client's own running turn.
+    /// `useChatLiveState`: the host's record, plus what this client knows of its own session: a
+    /// running turn, a reopen that failed, an agent that is gone.
     pub(crate) fn chat_live_state(&self, session_id: &str) -> LiveState {
         self.live_state_in(session_id, &self.viewing())
     }
@@ -120,7 +121,7 @@ impl State {
         let record = self.rail.live.activity.get(session_id);
         let busy = self.chat_turn_busy(session_id);
         let unread = record.is_some_and(|r| r.unread) && !viewing.contains(session_id);
-        live_state(record.is_some_and(|r| r.needs_you), busy, unread)
+        live_state(self.chat_needs_you(session_id, true), busy, unread)
     }
 
     /// The chat's project: the host's record, else this client's session (`chatProjectId`).

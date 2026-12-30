@@ -105,7 +105,7 @@ fn state_words(state: LiveState) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn linked_state(t: &'static Tokens, state: LiveState) -> Option<El> {
+fn linked_state(t: &'static Tokens, state: LiveState) -> Option<El> {
     let c = &t.colors;
     let words = state_words(state)?;
     let line = row().gap(4.0).items_center();

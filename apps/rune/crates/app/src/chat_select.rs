@@ -110,6 +110,7 @@ impl State {
         self.close(MESSAGE_SHEET);
         if self.session.chat.reader.enter_select(&sheet.message_id) {
             self.overlays.open(MESSAGE_SELECT);
+            self.session.chat.selection.selecting_in = Some(sheet.session.clone());
         }
         tx.select_all_text(sheet.text_key());
         // Hold the whole message as the selection now, so Save to Notes has it before any
@@ -124,6 +125,19 @@ impl State {
     /// Select mode ends (Done, Escape, back, or its overlay closing under it).
     pub(crate) fn message_select_closed(&mut self) {
         self.session.chat.reader.exit_select(None);
+        self.session.chat.selection.selecting_in = None;
+    }
+
+    /// Select mode ends when its chat leaves the screen. Left on, it would hide the message's
+    /// actions there and take the next Back press here.
+    pub(crate) fn message_select_tick(&mut self) -> bool {
+        let gone = self.session.chat.selection.selecting_in.as_ref().is_some_and(|chat| !self.drawn_chats().contains(chat));
+        if gone {
+            log::info!("[chat] select mode ends: its chat left the screen");
+            self.close(MESSAGE_SELECT);
+            self.message_select_closed();
+        }
+        gone
     }
 
     /// The sheet's Save to Notes: the whole message.
