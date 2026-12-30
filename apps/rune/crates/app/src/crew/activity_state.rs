@@ -12,8 +12,8 @@ use super::code_tabs::Shown;
 use super::member_view::shown_chat;
 use crate::State;
 
-/// How many older pages a jump reads before it gives up.
-const PAGES: u32 = 20;
+/// How many older pages a jump reads before it gives up. See [`State::pages_back`].
+pub(super) const PAGES: u32 = 20;
 
 #[derive(Default)]
 pub(crate) struct Ui {
@@ -151,15 +151,23 @@ impl State {
         }
     }
 
+    /// How many older pages a jump reads in the talk of `chat`. A page ends where a topic began, so each
+    /// chat before this one can take one more.
+    pub(super) fn pages_back(&self, chat: &str) -> u32 {
+        let member = self.crew.seat(chat).and_then(|seat| seat.member);
+        let earlier = member.map_or(0, |m| self.crew.chats_of(&m.id).filter(|seat| seat.place == model::crew_places::Place::Earlier).count());
+        PAGES.saturating_add(u32::try_from(earlier).unwrap_or(u32::MAX))
+    }
+
     fn jump_place(&self, jump: &Jump) -> Place {
-        let more = |whole: bool| if whole || jump.pages >= PAGES { Place::Gone } else { Place::Wait };
+        let more = |whole: bool, pages: u32| if whole || jump.pages >= pages { Place::Gone } else { Place::Wait };
         match &jump.page {
             CrewPage::Member { id } => {
                 let Some(chat) = shown_chat(self, id) else { return Place::Wait };
                 let acp = &self.session.chat.acp;
                 let said = acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
                 let Some(at) = said.iter().position(|m| turn_id(&m.id).as_deref() == Some(jump.turn.as_str())) else {
-                    return more(acp.history_complete(chat));
+                    return more(acp.history_complete(chat), self.pages_back(chat));
                 };
                 let first = &said[at];
                 let key = if jump.turn.starts_with(RUN) && by_host(&first.id) {
@@ -183,7 +191,7 @@ impl State {
                 let own = ["turn", "chain"].map(|kind| format!("crew-group-{kind}-{turn}"));
                 match own.into_iter().find(|key| keys.contains(key)) {
                     Some(key) => Place::Row(ui::chat::scroll_key(&model::crew_rooms::scope(id)), key),
-                    None => more(!group.room.has_more || group.older_failed),
+                    None => more(!group.room.has_more || group.older_failed, PAGES),
                 }
             }
             _ => Place::Gone,
@@ -209,5 +217,28 @@ impl State {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// The talk opens with two chats, and each page brings at most one more of them.
+    #[test]
+    fn a_jump_reaches_a_topic_that_began_thirty_topics_ago() {
+        let mut s = State::default();
+        super::super::new_topic_scenes::chat_scene(&mut s);
+        let personal = json!({"kind": "personal"});
+        let mut crew = json!({"members": s.crew.members, "takesNewTopic": true});
+        let raka = crew["members"].as_array_mut().expect("members").iter_mut().find(|m| m["id"] == "raka").expect("Raka");
+        let earlier = (0..30).map(|n| json!({"chatId": format!("topic-{n}"), "place": personal, "ended": true, "newTopic": true}));
+        raka["chats"] = std::iter::once(json!({"chatId": "crew-raka", "place": personal, "ended": false})).chain(earlier).collect();
+        s.crew.apply_watch(crew).expect("a crew");
+        let after = |s: &State, pages: u32| s.jump_place(&Jump { page: CrewPage::Member { id: "raka".into() }, turn: "u-old".into(), pages, found: false });
+        assert!(matches!(after(&s, 29), Place::Wait), "it reads on");
+        assert!(matches!(after(&s, 50), Place::Gone), "and ends");
     }
 }
