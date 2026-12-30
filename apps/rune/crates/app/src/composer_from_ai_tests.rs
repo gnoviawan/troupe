@@ -145,6 +145,7 @@ fn retry_sends_it_as_it_was_also_from_another_device() {
     heard(&mut s, "t1", written_by_ai(CARD));
     let over = json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "end_turn" }, null] });
     s.acp_step(serde_json::from_value(over).expect("an event"));
+    s.chat_tick(&mut Tx::default());
     s.retry_last_turn(CHAT);
     assert_eq!(sent(&s, WsRequestType::SendPrompt), [written_by_ai(CARD)]);
     let again = s.stopped_retry_wire(CHAT, None).expect("a prompt");
