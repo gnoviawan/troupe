@@ -250,7 +250,7 @@ pub(super) fn handle_crew_set_paused(id: String, payload: &Value) -> WsReply {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct MemberOpenChatPayload {
     member_id: String,
-    /// The member goes on with another AI.
+    /// The member goes on with another AI, or with a new topic.
     #[serde(default)]
     go_on: Option<GoOnPayload>,
 }
@@ -261,13 +261,17 @@ struct GoOnPayload {
     agent_id: String,
     /// The chat the person has on screen.
     instead_of: String,
+    /// The member keeps its AI and begins a new topic.
+    #[serde(default)]
+    new_topic: bool,
 }
 
 /// `crew_member_open_chat` `{ memberId, goOn? }` → `{ memberId, chatId }`. An
 /// unknown or let-go member is `not_found`. With `goOn` `{ agentId, insteadOf }`
 /// the member goes on with that AI, in a new chat that takes the place of
 /// `insteadOf`, and the reply has `changed`: whether this request did that, or
-/// another one before it. `refusal` is the reply of a device that may not approve, for an
+/// another one before it. With `newTopic: true` in it the member keeps its AI and
+/// starts without what was said before. `refusal` is the reply of a device that may not approve, for an
 /// AI with which the member would ask less.
 pub(super) async fn handle_crew_member_open_chat(
     id: String,
@@ -294,6 +298,7 @@ pub(super) async fn handle_crew_member_open_chat(
                 agent: &picked.agent_id,
                 instead_of: &picked.instead_of,
                 may_approve: refusal.is_none(),
+                new_topic: picked.new_topic,
             };
             let went = go_on_with(acp, &store, member, &picked, resolve).await;
             went.map(|went| {

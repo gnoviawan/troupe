@@ -108,6 +108,7 @@ impl RoomsEngine {
             command: Some(&command),
             via: None,
             routine: Some(by),
+            new_topic: false,
         };
         let posted = self.put_in(sent, vec![answers])?;
         turn_in(posted).ok_or(NotPosted::TakenBack)

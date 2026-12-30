@@ -129,6 +129,8 @@ pub fn view_value(view: &CrewView) -> Value {
     fields.remove("privateWork");
     // `crew_member_open_chat` takes another AI.
     fields.insert("takesAnotherAi".to_string(), Value::Bool(true));
+    // Its `goOn` takes `newTopic`.
+    fields.insert("takesNewTopic".to_string(), Value::Bool(true));
     // `crew_folder_add` and `crew_folder_remove` are known.
     fields.insert("takesFolders".to_string(), Value::Bool(true));
     let members = fields.get_mut("members").and_then(Value::as_array_mut);

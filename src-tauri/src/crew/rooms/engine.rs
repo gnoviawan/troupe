@@ -61,6 +61,7 @@ pub(super) mod routine;
 mod seats;
 use seats::{hire, hired, seat, target};
 mod take_back;
+mod topic;
 mod unseen;
 pub(crate) use unseen::{
     may_be_unseen, turn_begins, unseen_in, unseen_without_a_turn, Starting, Unseen,
@@ -68,14 +69,14 @@ pub(crate) use unseen::{
 mod until_done;
 pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
 mod works;
-pub(crate) use works::job_in;
+pub(crate) use works::{has_job_that_goes_on, job_in};
 mod works_after;
 pub(crate) use works_after::{tells_later, will_not_resume};
 
 use super::files::stand_in;
 use super::live::{self, Live};
 use super::model::{
-    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Via, Wait, Waiting, WaitsFor,
+    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor, Wrote,
     MAX_MENTIONS, MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
@@ -286,7 +287,7 @@ impl RoomsEngine {
         self.due.notify_one();
     }
 
-    /// [`Self::send_via`] without files.
+    /// [`Self::send_message`] with nothing else.
     #[cfg(test)]
     pub fn send(
         &self,
@@ -295,22 +296,20 @@ impl RoomsEngine {
         mentions: &[String],
         command: Option<&str>,
     ) -> Result<Vec<Entry>, RoomError> {
-        self.send_via(group_id, text, mentions, &[], command, None)
+        self.send_message(Wrote {
+            group: group_id,
+            text,
+            mentions,
+            command,
+            ..Wrote::default()
+        })
     }
 
-    /// Posts a person's message with the files it has by id, and queues a turn
-    /// for everyone it is for: those it mentions, or else who leads the group.
-    /// Answers the message and its turns, also when `command` posted them
-    /// before. `via` says where it was written, if not in Troupe.
-    pub fn send_via(
-        &self,
-        group_id: &str,
-        text: &str,
-        mentions: &[String],
-        files: &[String],
-        command: Option<&str>,
-        via: Option<Via<'_>>,
-    ) -> Result<Vec<Entry>, RoomError> {
+    /// Posts a person's message and queues a turn for everyone it is for: those
+    /// it mentions, or else who leads the group. Answers the message and its
+    /// turns, also when its command posted them before.
+    pub fn send_message(&self, wrote: Wrote<'_>) -> Result<Vec<Entry>, RoomError> {
+        let (group_id, command) = (wrote.group, wrote.command);
         // Before any refusal: the group may have changed since.
         if let Some(command) = command {
             let sent = self.store.sent(group_id, command)?;
@@ -329,8 +328,8 @@ impl RoomsEngine {
         if group.archived {
             return Err(RoomError::Archived);
         }
-        let text = text.trim();
-        if text.is_empty() && files.is_empty() {
+        let text = wrote.text.trim();
+        if text.is_empty() && wrote.files.is_empty() {
             return Err(RoomError::Invalid("the message is empty".to_string()));
         }
         if text.len() > MAX_MESSAGE_BYTES {
@@ -339,7 +338,7 @@ impl RoomsEngine {
             )));
         }
         let mut mentioned: Vec<String> = Vec::new();
-        for id in mentions {
+        for id in wrote.mentions {
             if !group.members.contains(id) {
                 return Err(RoomError::Invalid(
                     "a mentioned member is not in the group".to_string(),
@@ -367,7 +366,7 @@ impl RoomsEngine {
             return Err(RoomError::Unavailable);
         }
 
-        let files = self.files_to_send(group_id, files)?;
+        let files = self.files_to_send(group_id, wrote.files)?;
         let only_files = text.is_empty();
         let words = if only_files {
             stand_in(&files)
@@ -381,8 +380,9 @@ impl RoomsEngine {
             files: &files,
             only_files,
             command,
-            via,
+            via: wrote.via,
             routine: None,
+            new_topic: wrote.new_topic,
         };
         self.put_in(sent, targets)
     }

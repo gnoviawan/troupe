@@ -353,7 +353,9 @@ impl RoomsEngine {
 
     /// Ends the jobs whose member or chat is gone, and those that nobody
     /// answered for a week. One whose member has a new chat in the group goes on
-    /// there. Answers whether none is left.
+    /// there. After a new topic it moves as it is: the AI and its limit are the
+    /// same, and one that stands still goes on from its card. Answers whether none
+    /// is left.
     ///
     /// Their rounds end as every turn does then: with the member that was let
     /// go, and before it begins in a group the member left. One that runs in
@@ -369,14 +371,16 @@ impl RoomsEngine {
                 if let Some(why) = self.is_gone(&work).or_else(unanswered) {
                     self.close_work(&work.id, why)?;
                 } else if let Some(chat) = self.chat_of(&work).filter(|to| *to != work.chat_id) {
+                    let has_other_ai = !self.crew().ended_for_topic(&work.chat_id);
                     self.sink().job_moves(&work.chat_id, &chat);
                     self.change_work(Works::OfWork(&work.id), |works, _| {
                         let at = position(works, &work.id)?;
                         works[at].chat_id = chat;
                         // Of the AI that the member had before.
-                        if works[at].waits_for_limit() {
+                        if has_other_ai && works[at].waits_for_limit() {
                             works[at].next_at = Some(now);
-                        } else if works[at].group_id.is_none()
+                        } else if has_other_ai
+                            && works[at].group_id.is_none()
                             && works[at].halted_by_limit()
                             && may_go_on(works, at)
                         {

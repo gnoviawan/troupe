@@ -17,7 +17,7 @@ use crate::crew::from_phone::{late_line, FromPhone};
 use crate::crew::messenger::Kind;
 use crate::crew::post::{self, StartError};
 use crate::crew::rooms::files::RoomFile;
-use crate::crew::rooms::model::{Cause, End, Entry, RoomError, Turn, Via};
+use crate::crew::rooms::model::{Cause, End, Entry, RoomError, Turn, Via, Wrote};
 use crate::crew::rooms::works::Press;
 use crate::crew::{CrewState, CrewStore, MemberId};
 use crate::web::prompt_turn::complete_prompt_turn;
@@ -204,21 +204,21 @@ impl RoomsEngine {
         })
     }
 
-    /// [`Self::send_via`] for what was written on the phone.
+    /// [`Self::send_message`] for what was written on the phone.
     pub(crate) fn send_from_phone(&self, sent: &ToGroup<'_>) -> Result<Vec<Entry>, RoomError> {
         let via = Via {
             messenger: sent.kind.id(),
             written_at: sent.written_at,
         };
-        let command = Some(sent.command);
-        self.send_via(
-            sent.group,
-            sent.text,
-            sent.mentions,
-            sent.files,
-            command,
-            Some(via),
-        )
+        self.send_message(Wrote {
+            group: sent.group,
+            text: sent.text,
+            mentions: sent.mentions,
+            files: sent.files,
+            command: Some(sent.command),
+            via: Some(via),
+            new_topic: false,
+        })
     }
 
     /// Keeps a whole file for a message to `group`, under `id`. One that is there

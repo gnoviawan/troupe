@@ -172,6 +172,34 @@ async fn a_note_of_a_private_group_is_made_to_count_everywhere_over_the_socket()
     assert!(done["notes"][0].get("onlyIn").is_none());
 }
 
+/// The press of another device was first, so this one only gets the chat.
+#[tokio::test]
+async fn a_new_topic_that_began_already_answers_its_chat() {
+    let store = crate::crew::installed_for_test();
+    let member = crate::crew::test_member("ws-topic");
+    store.upsert_member(member.clone(), None).unwrap();
+    let hire = store.state().member(&member.id).unwrap().created_at;
+    let id = crate::crew::MemberId::parse(&member.id).unwrap();
+    store.set_member_chat(&id, hire, Some("ws-topic-now")).unwrap();
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let ask = |go_on: Value| {
+        let acp = Arc::clone(&acp);
+        async move {
+            let payload = json!({ "memberId": "ws-topic", "goOn": go_on });
+            handle_crew_member_open_chat("t".into(), &payload, &acp, None).await
+        }
+    };
+    let begins =
+        json!({ "agentId": "claude-acp", "insteadOf": "ws-topic-before", "newTopic": true });
+    let answer = ask(begins).await.payload.unwrap();
+    let now = json!({
+        "memberId": "ws-topic", "chatId": "ws-topic-now", "changed": false, "stopped": false,
+    });
+    assert_eq!(answer, now);
+    let misspelt = json!({ "agentId": "claude-acp", "insteadOf": "x", "newTopics": true });
+    assert_eq!(code(&ask(misspelt).await), "VALIDATION_ERROR");
+}
+
 #[tokio::test]
 async fn upsert_succeeds_when_the_member_chat_has_no_history() {
     let store = crate::crew::installed_for_test();
