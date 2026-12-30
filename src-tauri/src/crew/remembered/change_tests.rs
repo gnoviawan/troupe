@@ -35,6 +35,19 @@ fn code(refused: Result<NoteDone, NotDone>) -> &'static str {
     refused.unwrap_err().code
 }
 
+/// Every one of them is said in a chat that may not have all of the file.
+#[test]
+fn no_refusal_sends_her_to_the_file() {
+    let io = CrewError::Io("MEMORY.md could not be read or written safely".into());
+    let over = CrewError::Invalid("MEMORY.md exceeds 64 KiB; edit the file".into());
+    for error in [CrewError::NoteChanged, over, io] {
+        let refused = NotDone::from(error);
+        assert!(!refused.message.contains("MEMORY.md"), "{refused:?}");
+        assert!(refused.message.contains("Do not add a second") || refused.code == "not_saved");
+    }
+    assert!(!crate::acp::host_mcp::skill_tools::NOTE_LATE.contains("MEMORY.md"));
+}
+
 #[tokio::test]
 async fn one_note_is_changed_and_one_dropped_each_with_its_undo() {
     let ana = ana();
@@ -82,6 +95,8 @@ async fn a_line_without_an_id_is_named_by_its_words_and_gets_one() {
     );
     assert_eq!(ana.drops("own", "* Two"), Ok(NoteDone::Dropped));
     assert_eq!(code(ana.drops("own", "Shop")), "unknown_note");
+    let none = ana.drops("own", "none").unwrap_err().message;
+    assert!(!none.contains("MEMORY.md") && none.contains("give the whole line"));
     for unfit in [
         "",
         "one\ntwo",
@@ -306,4 +321,108 @@ async fn she_is_at_work_until_every_chat_is_done() {
     assert!(ana.store.is_at_work(&ana.hire()));
     turn.end().await;
     assert!(!ana.store.is_at_work(&ana.hire()));
+}
+
+/// Agents write these lines themselves, and not always as the host does.
+#[tokio::test]
+async fn an_odd_line_is_named_whole_and_a_note_can_begin_with_a_sign() {
+    let ana = ana();
+    let odd = "* Opens at 9 <!-- crew-note:open added:2026-12-30 -->";
+    ana.has(&format!("{odd}\n- #orders is where Nina posts returns\n"))
+        .await;
+    let _turn = ana.begins("own", "1").await;
+    assert_eq!(
+        code(ana.makes("own", "open", "Opens at 10")),
+        "unknown_note"
+    );
+    assert_eq!(ana.makes("own", odd, "Opens at 10"), Ok(NoteDone::Changed));
+    let raka = "#orders is where Raka posts returns";
+    let done = ana.makes("own", "#orders is where Nina posts returns", raka);
+    assert_eq!(done, Ok(NoteDone::Changed));
+    assert!(ana.reads().contains(&format!("- {raka} <!-- crew-note:")));
+}
+
+#[tokio::test]
+async fn a_refusal_for_the_persons_note_says_what_to_do_instead() {
+    let ana = ana();
+    let milk = ana.is_given("I drink no milk");
+    for (turn, next) in [
+        ("routine-1", "Do not add a second one."),
+        (TIDY, "Go on with the next one."),
+    ] {
+        let running = ana.begins("own", turn).await;
+        let refused = ana.drops("own", &milk).unwrap_err();
+        assert!(refused.message.contains(next), "{turn}: {refused:?}");
+        running.end().await;
+    }
+}
+
+/// "Try again" of an app sends the words of the press as a message.
+#[tokio::test]
+async fn the_words_of_the_press_are_not_the_persons() {
+    let ana = ana();
+    let milk = ana.is_given("I drink no milk");
+    let _turn = ana.begins("own", "2").await;
+    let said = Some(troupe_crew_words::sent_by_app::TIDY_UP);
+    let _answer = ana.store.answers("own", Some("2"), None, said);
+    assert_eq!(code(ana.drops("own", &milk)), "users_note");
+}
+
+/// The account reached its limit, and the chat went on with another one.
+#[tokio::test]
+async fn what_goes_on_after_tidying_still_tidies() {
+    let ana = ana();
+    ana.has(FRIDAY).await;
+    let admitted = AdmittedTurn {
+        chat: "own".into(),
+        member: ana.id.clone(),
+        hire: ana.hire().1,
+    };
+    let on = Some(TIDY.to_string());
+    let _turn = ana.store.remembers(admitted, Some("2".into()), on).await;
+    let made_up = "Invoices go out on Fridays at 9";
+    assert_eq!(code(ana.makes("own", "inv", made_up)), "not_in_notes");
+}
+
+#[tokio::test]
+async fn a_note_of_an_unknown_writer_is_not_hers_once_she_reworded_it() {
+    let ana = ana();
+    ana.writes("- The rent is 900\n");
+    let ana = ana.again();
+    let rent = |ana: &Ana, was: &str, new: &str| {
+        let _answer = ana.store.answers("own", Some("1"), None, Some("It is new"));
+        assert_eq!(ana.makes("own", was, new), Ok(NoteDone::Changed));
+    };
+    let turn = ana.begins("own", "1").await;
+    rent(&ana, "The rent is 900", "The rent is 950");
+    rent(&ana, "The rent is 950", "The rent is 980");
+    turn.end().await;
+    let turn = ana.begins("own", TIDY).await;
+    assert_eq!(code(ana.drops("own", "The rent is 980")), "users_note");
+    turn.end().await;
+
+    // Nor when she wrote the same into the file anew.
+    ana.writes("- By hand\n");
+    let ana = ana.again();
+    let turn = ana.begins("own", "2").await;
+    ana.writes("- By hand <!-- crew-note:new added:1 -->\n");
+    turn.end().await;
+    let _turn = ana.begins("own", TIDY).await;
+    assert_eq!(code(ana.drops("own", "new")), "users_note");
+}
+
+/// Only the newest changes are kept.
+#[tokio::test]
+async fn a_note_of_the_person_stays_theirs_when_its_adding_is_forgotten() {
+    let ana = ana();
+    let milk = ana.is_given("I drink no milk");
+    let turn = ana.begins("own", "1").await;
+    let answer = ana.store.answers("own", Some("1"), None, Some("A little"));
+    ana.makes("own", &milk, "They drink little milk").unwrap();
+    answer.end();
+    turn.end().await;
+    let first = ana.store.remembered.held.lock().saved.changes.remove(0);
+    assert_eq!(first.from.by, CrewNoteBy::User);
+    let _turn = ana.begins("own", TIDY).await;
+    assert_eq!(code(ana.drops("own", &milk)), "users_note");
 }

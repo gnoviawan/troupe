@@ -143,7 +143,6 @@ fn the_answer_takes_nobody_away_from_another_page() {
 fn a_refusal_is_said_in_plain_words_and_the_page_stays() {
     for (code, title, why) in [
         ("CREW_MEMBER_BUSY", "Mia is at work", "Ask again when Mia is done."),
-        ("CREW_PAUSED", "Mia is paused", "Ask again when Mia is working again."),
         ("CREW_CHAT_FAILED", "Could not ask Mia to tidy up", "The chat didn't open. Try again."),
     ] {
         let mut s = memory(Some(true));
@@ -178,12 +177,23 @@ fn a_crew_that_is_only_to_read_asks_nobody() {
     assert!(disabled(&crate::tests::runtime_with(s, DESKTOP)));
 }
 
+/// As a message of the person it would let Raka change what the person wrote.
+#[test]
+fn a_tidying_that_failed_is_not_sent_again_as_a_message() {
+    let mut s = crate::crew_groups_tests::live(tidied_scene);
+    assert!(s.last_turn("crew-raka").is_some_and(|message| message.id == "turn:notes-tidy-1"));
+    assert_eq!(s.last_user_blocks("crew-raka"), None);
+    let messages = s.session.chat.acp.messages.get_mut("crew-raka").expect("the chat");
+    messages.retain(|message| message.id != "turn:notes-tidy-1");
+    assert!(s.last_user_blocks("crew-raka").is_some(), "their own message can");
+}
+
 #[test]
 fn what_was_tidied_stands_under_the_answer_with_an_undo_each() {
     for size in [DESKTOP, PHONES[0], PHONES[1]] {
         let rt = drawn(tidied_scene, size);
         place(&rt, "Changed 3 notes, forgot 5");
-        for n in 0..8 {
+        for n in 0..9 {
             assert!(present(&rt, &format!("crew-remembered-undo-t{n}")), "change {n} at {size:?}");
         }
         let was = place(&rt, "It was “The shop's photos are on the shared drive”.");

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+use troupe_crew_words::sent_by_app::TIDY_UP;
 
 use super::chat::AgentResolver;
 use super::model::MemberId;
@@ -23,9 +24,6 @@ const FEWEST_BYTES: usize = 16 * 1024;
 
 /// Starts the id of the turn. Not "crew-": that is a turn in a group.
 const TIDY_TURN: &str = "notes-tidy-";
-
-/// What stands in the chat as the message.
-const SAID: &str = "Tidy up your notes.";
 
 /// What the member reads before it.
 const HOW: &str = "The user pressed a button that asks you to tidy up your notes in MEMORY.md. Do \
@@ -63,9 +61,9 @@ pub async fn ask(
         return Err(StartError::Busy);
     }
     let turn = Turn {
-        content: format!("<troupe-tidy>\n{HOW}\n</troupe-tidy>\n{SAID}"),
+        content: format!("<troupe-tidy>\n{HOW}\n</troupe-tidy>\n{TIDY_UP}"),
         pictures: Vec::new(),
-        record: SAID.to_string(),
+        record: TIDY_UP.to_string(),
         turn_id: format!("{TIDY_TURN}{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
         sent_for: None,

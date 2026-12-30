@@ -37,12 +37,13 @@ pub fn tidy_busy_scene(s: &mut State) {
     s.toasts.push(s.now, ToastKind::Error, "Mia is at work", Some("Ask again when Mia is done."));
 }
 
-/// `--scene crew-chat-tidied`: Raka was asked, and the list of what changed is open.
+/// `--scene crew-chat-tidied`: Raka was asked, and the list of what changed is open. Three notes were put
+/// into one, so that one changed twice.
 pub fn tidied_scene(s: &mut State) {
     super::chat_knows_scene(s);
     let now = crate::ids::now_ms() as i64;
     let said = [
-        ("turn:u3", "user", "Tidy up your notes.", 60_000),
+        ("turn:notes-tidy-1", "user", "Tidy up your notes.", 60_000),
         ("a3", "agent", "I put together what said the same about posting times and photos, and dropped five notes that were double or over.", 20_000),
     ]
     .map(|(id, role, words, ago)| {
@@ -52,22 +53,23 @@ pub fn tidied_scene(s: &mut State) {
     s.session.chat.acp.messages.get_mut("crew-raka").expect("the chat").extend(said);
     let changed = [
         ("Post at 10:00, and on Saturday at 9:00", "Post at 10:00"),
+        ("Post at 10:00, on Saturday at 9:00 and never on Sunday", "Post at 10:00, and on Saturday at 9:00"),
         ("The shop's photos are on the shared drive, by month", "The shop's photos are on the shared drive"),
         ("Bima checks every price before it is posted", "Ask Bima about prices"),
     ]
     .map(|(text, before)| json!({"kind": "changed", "text": text, "before": before}));
     let forgot = [
         "On Saturday post at 9:00",
+        "Do not post on Sunday",
         "Photos are sorted by month",
         "The September offer ends on the 30th",
-        "Two bags for the price of one until Sunday",
         "The shop is closed on 17 August",
     ]
     .map(|text| json!({"kind": "removed", "text": text}));
     let rows: Vec<_> = changed.into_iter().chain(forgot).enumerate().collect();
-    let rows: Vec<_> = rows.iter().map(|(n, fields)| change(&format!("t{n}"), *n as u64 + 1, "crew-raka", "u3", fields)).collect();
+    let rows: Vec<_> = rows.iter().map(|(n, fields)| change(&format!("t{n}"), *n as u64 + 1, "crew-raka", "notes-tidy-1", fields)).collect();
     s.crew_remembered_watched(&json!({"changes": rows}), false);
-    s.session.chat.reader.toggle_tool("crew-remembered-crew-raka-u3");
+    s.session.chat.reader.toggle_tool("crew-remembered-crew-raka-notes-tidy-1");
 }
 
 /// `--scene crew-chat-tidied-light`: the same in the light theme.

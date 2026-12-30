@@ -40,6 +40,14 @@ fn a_check_is_the_persons_message_and_never_goes_again_as_typed() {
 }
 
 #[test]
+fn what_asks_to_tidy_up_never_goes_again_as_typed() {
+    for id in ["turn:notes-tidy-2f1c", "switch-splice:old:turn:notes-tidy-2f1c"] {
+        assert!(not_typed(id, false) && not_typed(id, true), "{id}");
+        assert!(!by_host(id), "{id}: it stands on their side");
+    }
+}
+
+#[test]
 fn what_a_person_wrote_is_never_a_post() {
     let texts = ["From Nina\n\nHe says thanks.", "From the shop · today\n\nHello", "Replies · x\n\nHello", "Group · Shop team\n\nHello", "Routine · Sweep\nHello", "Idea · Sweep\n\nHello"];
     let ids = ["turn:2f1c", "msg-3", "user:seq-4", "turn:crew-edit-r1", "turn:routine-ask-2f1c"];

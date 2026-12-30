@@ -101,17 +101,32 @@ fn a_long_note_is_cut_and_the_rest_is_a_press_away() {
 }
 
 #[test]
-fn several_changes_are_counted() {
+fn several_changes_are_counted_by_note() {
     let rows = |fields: &[Value]| fields.iter().map(|f| read(change("a", 1, f.clone()))).collect::<Vec<_>>();
     let words = |fields: &[Value]| several_words(&rows(fields).iter().collect::<Vec<_>>());
-    let (removed, undone) = (json!({"kind": "removed"}), json!({"undone": true}));
-    assert_eq!(words(&[json!({}), json!({}), json!({})]), "Remembered 3 things");
-    assert_eq!(words(&[json!({}), json!({}), removed.clone()]), "Remembered 2 things, forgot\u{a0}1");
-    assert_eq!(words(&[removed.clone(), undone.clone()]), "Forgot 1 thing, took back\u{a0}1");
-    assert_eq!(words(&[undone.clone(), undone]), "Took back 2 things");
-    let changed = json!({"kind": "changed", "before": "On Mondays"});
-    assert_eq!(words(&[changed.clone(), removed.clone(), changed.clone(), removed]), "Changed 2 notes, forgot\u{a0}2");
-    assert_eq!(words(&[changed]), "Changed 1 note");
+    let added = |text: &str| json!({"text": text});
+    let changed = |before: &str, text: &str| json!({"kind": "changed", "before": before, "text": text});
+    let removed = |text: &str| json!({"kind": "removed", "text": text});
+    let undone = |mut fields: Value| {
+        fields["undone"] = json!(true);
+        fields
+    };
+    assert_eq!(words(&[added("a"), added("b"), added("c")]), "Remembered 3 things");
+    assert_eq!(words(&[added("a"), added("b"), removed("c")]), "Remembered 2 things, forgot\u{a0}1");
+    assert_eq!(words(&[removed("a"), undone(added("b"))]), "Forgot 1 thing, took back\u{a0}1");
+    assert_eq!(words(&[undone(added("a")), undone(removed("b"))]), "Took back 2 things");
+    assert_eq!(words(&[changed("a", "b"), removed("c"), changed("d", "e"), removed("f")]), "Changed 2 notes, forgot\u{a0}2");
+
+    // Three notes put into one, one at a time.
+    let merged = [changed("a", "ab"), removed("b"), changed("ab", "abc"), removed("c")];
+    assert_eq!(words(&merged), "Changed 1 note, forgot\u{a0}2");
+    assert_eq!(words(&merged.map(undone)), "Took back 3 things");
+    assert_eq!(words(&[changed("a", "b"), changed("b", "c"), removed("c")]), "Forgot 1 thing");
+    assert_eq!(words(&[changed("a", "b"), undone(changed("b", "c"))]), "Changed 1 note, took back\u{a0}1");
+    assert_eq!(words(&[added("a"), changed("a", "b")]), "Remembered 1 thing");
+    // What may be a password has no words to tell it by.
+    let secret = json!({"kind": "changed", "text": null, "secret": true});
+    assert_eq!(words(&[secret.clone(), secret]), "Changed 2 notes");
 }
 
 #[test]

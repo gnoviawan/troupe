@@ -214,10 +214,19 @@ impl Held {
     /// Whether the member may be told `line`, which is or was one of its notes,
     /// in `place`.
     pub(super) fn may_tell(&self, hire: &Hire, line: &Line, place: &Place) -> bool {
+        let ids = self.learned_in(hire, line);
+        ids.is_empty() || self.saved.groups.may_tell(ids, place)
+    }
+
+    /// The groups in which `line` was learned, which is or was a note.
+    pub(super) fn learned_in(&self, hire: &Hire, line: &Line) -> &[String] {
         let mut all = self.saved.learned.iter().flatten();
         let known = all.find(|learned| learned.is_of(hire));
-        let learned_in = known.and_then(|known| known.lines.get(&line.digest));
-        learned_in.is_none_or(|ids| self.saved.groups.may_tell(ids, place))
+        let ids = known.and_then(|known| {
+            let now = known.lines.get(&line.digest);
+            now.or_else(|| known.removed.get(&line.digest))
+        });
+        ids.map_or(&[], Vec::as_slice)
     }
 
     /// The host wrote `text` as the notes of `hire`.

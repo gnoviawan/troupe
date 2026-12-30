@@ -4,10 +4,16 @@
 //! What the person wrote stays, unless they typed something for this answer,
 //! and always while the member tidies up. A note that this chat may not be told
 //! is refused like one that is not there. In a turn that tidies, new words may
-//! only have the numbers, dates and addresses of the notes: [`facts`].
+//! only have the numbers, dates and addresses of the notes: [`facts`]. Those of
+//! a note that was learned in a group go into no note that counts beyond it.
+//!
+//! No refusal tells the member to read MEMORY.md: it can have lines that this
+//! chat is not told.
 //!
 //! Neither a note nor a change of one is anybody's word for an address or an
 //! amount: nothing in here tells `check::known` of it.
+
+use std::collections::HashMap;
 
 use super::facts::are_in;
 use super::learned::group_of;
@@ -22,8 +28,6 @@ use crate::crew::store::CrewStore;
 use crate::crew::tidy::is_tidy_turn;
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom};
 
-const LOOK_AGAIN: &str = "Read MEMORY.md again and use the note's id.";
-
 /// What became of the note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteDone {
@@ -36,21 +40,24 @@ fn refused<T>(code: &'static str, message: impl Into<String>) -> Result<T, NotDo
     Err(NotDone { code, message })
 }
 
-/// The refusals of the crew, for the member. None has a word of a note.
+/// The refusals of the crew, for the member. Those that are about the file are
+/// for a person, who can edit it.
 impl From<CrewError> for NotDone {
     fn from(error: CrewError) -> Self {
-        let (code, message) = match error {
-            CrewError::NoteChanged => (
-                "note_changed",
-                format!("The note is another one by now. {LOOK_AGAIN}"),
-            ),
-            CrewError::Invalid(message) => ("invalid_note", message),
-            other => (
-                "not_saved",
-                format!("The note stays as it was: {other}. Go on without it."),
-            ),
+        let (code, message) = if error == CrewError::NoteChanged {
+            let changed = "The note was changed meanwhile. Leave it: you are told how it reads \
+                           now with the next message. Do not add a second one.";
+            ("note_changed", changed)
+        } else {
+            log::warn!("[crew] a note stays as it was: {error}");
+            let not_saved = "The note stays as it was, because the host could not change it. Go \
+                             on without it, and do not add a second one.";
+            ("not_saved", not_saved)
         };
-        Self { code, message }
+        Self {
+            code,
+            message: message.to_string(),
+        }
     }
 }
 
@@ -84,18 +91,23 @@ fn named<'a>(told: &'a str, name: &str) -> Result<&'a str, NotDone> {
     }
     refused(
         "unknown_note",
-        format!("None of your notes in this chat is called that. {LOOK_AGAIN}"),
+        "None of your notes in this chat is called that. Use the id as it stands in the notes \
+         you were told, or give the whole line. Do not add a second note.",
     )
 }
 
 /// The words of a note as the member gave them, or as it copied the whole line.
 fn new_words(given: &str) -> Result<String, NotDone> {
     let new = words(given.trim());
-    let new = note_words(&new)?;
-    if !is_note(new) || new.contains("crew-note:") {
-        return refused("invalid_note", "Give the words of the note alone.");
+    // "#orders is where Nina posts returns" is a note, and no heading in its line.
+    let is_said = new.chars().any(char::is_alphanumeric) && !new.contains("crew-note:");
+    if !is_said || note_words(&new).is_err() {
+        return refused(
+            "invalid_note",
+            "Give the words of the note alone, on one line of at most 500 characters.",
+        );
     }
-    Ok(new.to_string())
+    Ok(new)
 }
 
 fn tidies(from: &CrewNoteFrom) -> bool {
@@ -133,23 +145,24 @@ impl CrewStore {
         let line = named(&told, name)?;
         let is_tidying = tidies(&from);
         if (is_tidying || !is_asked) && self.is_of_person(&hire, line) {
-            return refused(
-                "users_note",
-                "The user wrote this note, so it stays. It changes only when the user writes \
-                 something new about it.",
-            );
+            let stays = "The user wrote this note, so it stays.";
+            let next = if is_tidying {
+                "Go on with the next one."
+            } else {
+                "Do not add a second one. If it is no longer true, tell the user in your answer."
+            };
+            return refused("users_note", format!("{stays} {next}"));
         }
         if let Some(new) = &new {
             if note(line).text == *new {
                 return Ok(NoteDone::Changed);
             }
-            let mut known: Vec<String> = lines(&told).into_iter().map(words).collect();
-            known.extend(self.changed_in(&hire, &from, &place));
-            if is_tidying && !are_in(new, known.iter()) {
+            if is_tidying && !are_in(new, self.sources(&hire, &from, &place, &told, line).iter()) {
                 return refused(
                     "not_in_notes",
-                    "A number, a date or an address in these words is in none of your notes. \
-                     Write each one exactly as a note has it, or leave the note as it is.",
+                    "A number, a date or an address in these words is in none of the notes that \
+                     this one can take it from. Write each one exactly as a note has it. If it is \
+                     in another note, that one was learned in a group: leave both as they are.",
                 );
             }
         }
@@ -215,45 +228,72 @@ impl CrewStore {
     }
 
     /// Whether the person wrote `line`, also when the member reworded it since,
-    /// or whether nobody knows that the member did.
+    /// or whether nobody knows that the member did. A note is the member's only
+    /// when it began with the member: to reword one, or to write it into the
+    /// file anew, makes it nobody else's.
     fn is_of_person(&self, hire: &Hire, line: &str) -> bool {
-        let now = Line::of(line);
         let id = |line: &str| {
             let found = note(line);
             found.added_at.map(|_| found.id)
         };
+        // What a note is known by, and whether it is the member's.
+        let mut known: HashMap<String, bool> = HashMap::new();
+        let is_members = |known: &HashMap<String, bool>, line: &Line| {
+            let whose: Vec<_> = line.known_by().filter_map(|it| known.get(&it)).collect();
+            whose.contains(&&true) && !whose.contains(&&false)
+        };
         let held = self.remembered.held.lock();
         let rows = held.saved.changes.iter();
-        let mut is_members = false;
         for row in rows.filter(|row| row.is_of(hire) && !row.undone) {
+            let began = row.before.as_ref().is_none_or(|before| {
+                for it in before.known_by() {
+                    known.entry(it).or_insert(false);
+                }
+                is_members(&known, before)
+            });
             let Some(after) = &row.after else {
                 continue;
             };
-            let says_it = after.says(&now) || after.digest == now.digest;
             let had_id = after.raw.as_deref().and_then(id);
-            if row.from.by == CrewNoteBy::User
-                && (says_it || had_id.is_some_and(|had| Some(had) == id(line)))
-            {
+            if row.from.by == CrewNoteBy::User && had_id.is_some() && had_id == id(line) {
                 return true;
             }
-            if says_it {
-                is_members = row.from.by == CrewNoteBy::Member;
+            let is_new = began && row.from.by == CrewNoteBy::Member;
+            for it in after.known_by() {
+                let whose = known.entry(it).or_insert(is_new);
+                *whose &= is_new;
             }
         }
-        !is_members
+        !is_members(&known, &Line::of(line))
     }
 
-    /// The words that notes had before the turn of `from` changed or dropped
-    /// them, when they may be told in `place`.
-    fn changed_in(&self, hire: &Hire, from: &CrewNoteFrom, place: &Place) -> Vec<String> {
+    /// The words that `line`, one of the notes `told`, can take a number, a date
+    /// or an address from: those of the notes, and what notes had before the turn
+    /// of `from` changed or dropped them, when this chat may be told it. Not of
+    /// one that was learned in a group `line` is not of: that group can keep to
+    /// itself, or do so later, and nobody would know the words are from there.
+    fn sources(
+        &self,
+        hire: &Hire,
+        from: &CrewNoteFrom,
+        place: &Place,
+        told: &str,
+        line: &str,
+    ) -> Vec<String> {
         let held = self.remembered.held.lock();
+        let of_line = held.learned_in(hire, &Line::of(line));
         let rows = held.saved.changes.iter();
         let of_the_turn = rows.filter(|row| {
             row.is_of(hire) && row.from.turn_id.is_some() && row.from.turn_id == from.turn_id
         });
-        let before = of_the_turn.filter_map(|row| row.before.as_ref());
-        let told = before.filter(|line| held.may_tell(hire, line, place));
-        told.filter_map(|line| line.raw.as_deref().map(words))
+        let before = of_the_turn.filter_map(|row| row.before.clone());
+        let before = before.filter(|line| held.may_tell(hire, line, place));
+        let all = lines(told).into_iter().map(Line::of).chain(before);
+        let near = all.filter(|other| {
+            let learned_in = held.learned_in(hire, other);
+            learned_in.iter().all(|id| of_line.contains(id))
+        });
+        near.filter_map(|line| line.raw.as_deref().map(words))
             .collect()
     }
 

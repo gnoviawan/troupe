@@ -97,7 +97,6 @@ impl State {
         let name = self.crew_name(id);
         let (title, why) = match error.code.as_str() {
             "CREW_MEMBER_BUSY" => (format!("{name} is at work"), format!("Ask again when {name} is done.")),
-            "CREW_PAUSED" => (format!("{name} is paused"), format!("Ask again when {name} is working again.")),
             _ => (format!("Could not ask {name} to tidy up"), words(error)),
         };
         self.toast_error(&title, &why);

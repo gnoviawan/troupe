@@ -484,6 +484,29 @@ async fn a_changed_note_keeps_the_groups_of_the_note() {
     assert!(!ana.told("own").contains("on Mondays"));
 }
 
+/// An open group can keep to itself one day, also what was learned before.
+#[tokio::test]
+async fn what_a_group_knows_goes_into_no_note_that_counts_beyond_it() {
+    const RAISE: &str = "- Sari's raise is decided in May <!-- crew-note:raise added:1 -->\n";
+    const PAY: &str = "- Sari gets 8 percent more <!-- crew-note:pay added:2 -->\n";
+    let ana = ana();
+    ana.turn("own", "1", RAISE).await;
+    ana.turn("in-shop", "crew-1", &format!("{RAISE}{PAY}"))
+        .await;
+    let turn = ana.begins("own", "notes-tidy-1").await;
+    let put = |note: &str, new: &str| ana.store.change_own_note("own", note, Some(new));
+    let both = "Sari's raise is decided in May, 8 percent";
+    assert_eq!(put("raise", both).unwrap_err().code, "not_in_notes");
+    // The other way round it stays with the group, and so it may.
+    assert_eq!(put("pay", both), Ok(NoteDone::Changed));
+    let dropped = ana.store.change_own_note("own", "pay", None);
+    assert_eq!(dropped, Ok(NoteDone::Dropped));
+    assert_eq!(put("raise", both).unwrap_err().code, "not_in_notes");
+    turn.end().await;
+    ana.shop_keeps(true);
+    assert!(!ana.told("own").contains("8 percent"));
+}
+
 /// A host that is killed between the file and its own record of the change.
 #[tokio::test]
 async fn a_changed_note_keeps_its_groups_over_a_cut() {
