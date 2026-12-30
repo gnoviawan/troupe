@@ -529,6 +529,33 @@ fn a_topic_that_waits_says_for_what_under_its_line() {
     }
 }
 
+/// The computer tries again and again whether the turn can begin, and sends it each time.
+#[test]
+fn the_row_of_a_topic_that_waits_stands_still_until_its_turn_begins() {
+    const WAITS: &str = "Waiting, Raka is still on something here.";
+    for of in [scenes::group_waits_scene as Scene, scenes::code_group_waits_scene] {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = drawn(of, size);
+            let row = |rt: &Runtime<State>| (rect(rt, "crew-group-turn-t-rain"), rect(rt, "crew-group-skip-t-rain"));
+            let before = row(&rt);
+            let send = |rt: &mut Runtime<State>, rev: i64, state: &str, started: Option<i64>| {
+                let waits = started.is_none().then(|| json!({"place": {"kind": "group", "id": GROUP}}));
+                let turn = json!({
+                    "kind": "turn", "id": "t-rain", "seq": 4, "rev": rev, "groupId": GROUP, "requestId": "m2", "memberId": "raka", "memberName": "Raka",
+                    "cause": "message", "state": state, "waiting": waits.is_some().then_some("busy"), "waitsFor": waits, "createdAt": 1, "startedAt": started,
+                });
+                update(rt, |s| s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [turn]}), true));
+            };
+            for rev in 30..33 {
+                send(&mut rt, rev, "queued", None);
+                assert!(says(&rt, WAITS) && row(&rt) == before, "{size:?}: {rev}");
+            }
+            send(&mut rt, 33, "running", Some(2));
+            assert!(!says(&rt, WAITS), "{size:?}: it began");
+        }
+    }
+}
+
 /// The computer ends the work before the topic with each of these.
 #[test]
 fn what_a_topic_waits_for_can_be_ended_with_skip_stop_and_try_again() {
