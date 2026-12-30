@@ -3,6 +3,8 @@
 
 use serde_json::{Value, json};
 use troupe_crew_words::notices::{self, Says};
+/// What "Go on" sends, as the person's own message.
+pub use troupe_crew_words::sent_by_app::ANOTHER_WAY;
 
 /// What the host calls it, beside an error, in a group's turn and at a run.
 pub const WENT_IN_CIRCLES: &str = "went_in_circles";

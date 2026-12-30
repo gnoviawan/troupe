@@ -1,12 +1,14 @@
 //! What a person sees of a teammate who went in circles, and "Go on".
 
-use client::ws::Command;
+use client::ws::{Command, Output};
+use model::crew_circles::ANOTHER_WAY;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
-use troupe_protocol::ws::{DeviceAccess, WsRequestType};
+use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType};
 
 use crate::State;
 use crate::composer::Host;
+use crate::composer_accounts_tests::calls;
 use crate::crew::failures::circle_scenes as scenes;
 use crate::crew_groups_tests::{live, says, tells, update};
 use crate::crew_rooms_tests::rect;
@@ -98,6 +100,25 @@ fn go_on_is_offered_only_where_it_can_be_sent() {
     assert_eq!(offered(|s| s.crew.read_only = true), (true, false));
     assert_eq!(offered(|s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly)), (true, false));
     assert!(!present(&drawn(scenes::chat_reads_scene, SIZES[1]), GO_ON));
+}
+
+/// Another device was faster, so it waits here until that turn is over. It goes out then as it was: the
+/// host knows these words, and that nobody wrote them.
+#[test]
+fn what_waits_goes_out_unchanged() {
+    let mut rt = drawn(scenes::chat_scene, SIZES[0]);
+    tap(&mut rt, GO_ON);
+    let call = calls(&rt.state, WsRequestType::SendPrompt).last().expect("the message").0;
+    let busy = WsError { code: "rate_limited".into(), message: "a prompt turn is already in progress".into(), details: None };
+    update(&mut rt, |s| s.apply(Output::Reply { call, result: Err(busy) }));
+    assert_eq!(rt.state.session.chat.acp.prompt_queues.get(CHAT).map(Vec::len), Some(1));
+    update(&mut rt, |s| {
+        asked(s, "u8");
+        let end = json!({"agentId": "assistant", "sessionId": CHAT, "turnId": "u8", "stopReason": "end_turn"});
+        hears(s, json!({"_onPromptComplete": [end, null]}));
+    });
+    let go_on = json!([{"type": "text", "text": ANOTHER_WAY}]);
+    assert_eq!(sent(&rt.state), [go_on.clone(), go_on]);
 }
 
 /// The host tells it as it happens. The message box stays where it is, and the notice goes once the

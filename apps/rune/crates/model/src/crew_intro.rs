@@ -2,6 +2,7 @@
 //! in its place, who counts as new, and what Today offers to ask for.
 
 use serde_json::Value;
+use troupe_crew_words::sent_by_app::HIRED;
 
 use crate::chat_activity::ChatActivity;
 use crate::crew::{CrewMemberView, State, needs_you_title};
@@ -12,8 +13,6 @@ pub const NEW_FOR_MS: u64 = 24 * 60 * 60 * 1000;
 /// How many ideas Today offers under "Or try".
 pub const IDEAS: usize = 3;
 
-const MARKER: &str = "Hired · ";
-
 /// A member hired without a title still needs a name for the job.
 fn role_name(title: &str) -> String {
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -23,13 +22,13 @@ fn role_name(title: &str) -> String {
 /// What the chat records in place of [`first_prompt`].
 #[must_use]
 pub fn marker(title: &str) -> String {
-    format!("{MARKER}{}", role_name(title))
+    format!("{HIRED}{}", role_name(title))
 }
 
 /// The title in a message that is exactly the hire marker.
 #[must_use]
 pub fn hired_marker(text: &str) -> Option<&str> {
-    let title = text.trim().strip_prefix(MARKER)?.trim();
+    let title = text.trim().strip_prefix(HIRED)?.trim();
     (!title.is_empty() && !title.contains('\n')).then_some(title)
 }
 

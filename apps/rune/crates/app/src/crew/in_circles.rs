@@ -3,7 +3,7 @@
 
 use model::acp::Event;
 use model::crew::CrewMemberView;
-use model::crew_circles::Circles;
+use model::crew_circles::{ANOTHER_WAY, Circles};
 use model::crew_posts::turn_id;
 use model::crew_works::is_its_turn;
 use rune::El;
@@ -11,9 +11,6 @@ use theme::Tokens;
 use ui::chat::notice::{Actions, Spec, error_notice};
 
 use crate::State;
-
-/// What "Go on" sends, as the person's own message.
-const ANOTHER_WAY: &str = "Go on, but try another way.";
 
 impl State {
     /// How the last turn of a teammate's chat went in circles, and whose it is. None once the chat went
