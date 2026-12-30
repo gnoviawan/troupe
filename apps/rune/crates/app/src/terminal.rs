@@ -128,6 +128,9 @@ pub struct TerminalUi {
     /// The tab name a spawn's terminal takes, by the spawn call: a respawned restored tab's
     /// saved name, a profile's name or a launched agent's.
     pub restored_names: BTreeMap<CallId, String>,
+    /// What a respawned restored tab printed before, by the spawn call and then by its new id.
+    pub(crate) restored_text: BTreeMap<CallId, Vec<String>>,
+    pub(crate) starts_with: BTreeMap<String, Vec<String>>,
     /// The failure toast a spawn shows in place of "Couldn't open a terminal", by the spawn
     /// call: Launch Agent's and a terminal profile's, as `use-tab-openers.ts` words them.
     pub spawn_failures: BTreeMap<CallId, SpawnFailure>,
@@ -358,6 +361,7 @@ impl State {
                         self.session.terms.sessions.spawn_failed(call);
                         self.session.terms.restarts.remove(&call);
                         self.session.terms.restored_names.remove(&call);
+                        self.session.terms.restored_text.remove(&call);
                         self.session.terms.spawn_failures.remove(&call);
                         log::error!("[term] unreadable spawn reply: {e}");
                     }
@@ -366,6 +370,7 @@ impl State {
                     self.session.terms.sessions.spawn_failed(call);
                     self.session.terms.restarts.remove(&call);
                     self.session.terms.restored_names.remove(&call);
+                    self.session.terms.restored_text.remove(&call);
                     log::error!("[term] spawn failed: {} {}", e.code, e.message);
                     match self.session.terms.spawn_failures.remove(&call) {
                         _ if self.github_sign_in_spawn_failed(call) => {}
@@ -412,6 +417,7 @@ impl State {
     fn terminal_spawned(&mut self, call: CallId, s: SpawnedTerminal) {
         let restarted = self.session.terms.restarts.remove(&call);
         let restored_name = self.session.terms.restored_names.remove(&call);
+        let restored_text = self.session.terms.restored_text.remove(&call);
         self.session.terms.spawn_failures.remove(&call);
         let spawned = Spawned { id: s.id.clone(), shell: s.shell, cwd: s.cwd, pid: s.pid, cols: s.cols, rows: s.rows, claim: s.claim.clone() };
         let Some((session, pane)) = self.session.terms.sessions.spawned(call, spawned) else { return };
@@ -434,6 +440,10 @@ impl State {
             self.session.terms.sessions.close(&s.id);
             self.session.terms.request(WebTerminalRequestType::Kill, json!({ "terminalId": s.id }), true);
             return;
+        }
+        if let Some(lines) = restored_text {
+            log::info!("[term] {} shows {} lines of the terminal it replaces", s.id, lines.len());
+            self.session.terms.starts_with.insert(s.id.clone(), lines);
         }
         self.terminal_attach(&s.id, &s.claim, cols, rows);
         self.snapshot_terminal_named(call, &s.id);
@@ -500,9 +510,10 @@ impl State {
     pub(crate) fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
         let scrollback = terminal_scrollback(&self.settings);
         let screen_reader = self.settings.bool("terminalScreenReaderMode");
+        let history = self.session.terms.starts_with.remove(id).unwrap_or_default();
         let cells = {
             let Some(host) = &mut self.session.terms.host else { return };
-            host.open(id, cols, rows, scrollback)
+            host.open(id, cols, rows, scrollback, history)
         };
         self.session.terms.views.insert(id.to_owned(), self.terminal_view(cells));
         log::info!("[term] {id} attached with {scrollback} lines of scrollback; screen reader {}", if screen_reader { "on" } else { "off" });
@@ -573,9 +584,13 @@ impl State {
         let cwd = saved.and_then(|l| model::persistence::terminal_layout::saved_cwd(l, id));
         let shell = saved.and_then(|l| model::persistence::terminal_layout::saved_shell(l, id));
         let name = saved.and_then(|l| model::persistence::terminal_layout::saved_name(l, id));
+        let text = self.saved_terminal_text(project, id);
         log::info!("[term] respawning restored tab {id}");
         if let Some(call) = self.spawn_terminal_with(Some(pane), cwd, shell) {
             self.session.terms.restarts.insert(call, id.to_owned());
+            if !text.is_empty() {
+                self.session.terms.restored_text.insert(call, text);
+            }
             if let Some(name) = name {
                 self.session.terms.restored_names.insert(call, name);
             }

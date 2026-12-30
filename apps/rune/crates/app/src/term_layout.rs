@@ -46,6 +46,8 @@ pub(crate) struct LayoutSync {
     attempt: Option<Vec<Value>>,
     /// The layout could not be read: when to read it again, and how many reads failed.
     unread: Option<(f64, u32)>,
+    /// Save although only output is new: the project is being left, or the app quits.
+    output: bool,
 }
 
 /// How many times a layout whose read failed is read again.
@@ -114,12 +116,25 @@ impl State {
         (self.shown_terminals(), self.layout_active_terminal(), removed)
     }
 
-    /// Saves the visible project's layout now rather than after its pause (the app is quitting).
+    /// Whether a terminal shows other text than its saved entry holds.
+    fn unsaved_output(&self, project: &str) -> bool {
+        let saved = self.session.terms.layouts.get(project).map(Vec::as_slice).unwrap_or_default();
+        let texts = self.terminal_texts();
+        self.shown_terminals().iter().any(|tab| {
+            let stored = terminal_layout::saved_output(saved, &tab.id);
+            texts.get(&tab.id).is_some_and(|lines| stored != Some(terminal_layout::Printed::Lines(lines.clone())))
+        })
+    }
+
+    /// Saves the visible project's layout, with what its terminals show, now rather than after
+    /// its pause (the app is quitting, or the project is being left).
     pub(crate) fn flush_terminal_layout(&mut self) {
         // Sees what changed since the last frame.
         self.terminal_layout_tick();
         let Some(project) = self.session.workspace.project().map(str::to_owned) else { return };
+        let output = self.unsaved_output(&project);
         if let Some(sync) = self.session.terms.layout_sync.get_mut(&project) {
+            sync.output |= output;
             if let Some((_, since)) = &mut sync.seen {
                 *since = f64::NEG_INFINITY;
             }
@@ -170,13 +185,14 @@ impl State {
         }
         let due = match sync.retry {
             Some((retry_at, _)) => retry_at,
-            None if *saved == now => return None,
+            None if *saved == now && !sync.output => return None,
             None => changed_at + DEBOUNCE_SECS,
         };
         if at < due {
             return Some(due);
         }
         sync.in_flight = Some(now);
+        sync.output = false;
         let key = self.device_key(&terminal_layout::key(&project));
         self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::RefreshTerminalLayout(project));
         None
@@ -196,6 +212,7 @@ impl State {
         let fresh_active = fresh.as_ref().and_then(|v| v["activeTerminalId"].as_str()).map(str::to_owned);
         let known = self.session.terms.layouts.get(project).cloned().unwrap_or_default();
         let list = terminal_layout::merge(&fresh_list, &known, &prior, shown, removed);
+        let list = terminal_layout::with_output(list, &self.terminal_texts());
         let active = terminal_layout::active(&list, active.as_deref(), fresh_active.as_deref());
         let value = terminal_layout::layout(list, active.as_deref(), model::snapshots::iso(crate::editor_host::epoch_ms()));
         let value = terminal_layout::trim(value, STORE_VALUE_MAX_BYTES);
