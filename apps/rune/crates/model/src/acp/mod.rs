@@ -51,6 +51,7 @@ pub mod mention_transcript;
 #[cfg(test)]
 mod mention_transcript_tests;
 mod history;
+mod history_owner;
 mod history_install;
 mod host_error;
 mod import;
@@ -355,6 +356,9 @@ pub struct Book {
     /// The newest host report per (session, agent).
     #[serde(skip)]
     pub host_reports: BTreeMap<(String, String), HostReports>,
+    /// Per agent that the host already ran, the chats it had when one of them opened here.
+    #[serde(skip)]
+    pub adopted_chats: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip)]
     pub report_seq: u64,
     /// Per session, the wire id of the prompt turn this client has open.

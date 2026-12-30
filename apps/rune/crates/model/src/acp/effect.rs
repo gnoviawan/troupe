@@ -382,6 +382,12 @@ pub enum Effect {
         #[serde(skip_serializing)]
         read: PayloadRead,
     },
+    /// Read which agents run on the host and which chats each one has, then send
+    /// `Event::AgentCommandDone` with the list, or `AgentCommandFailed`.
+    ListHostAgents {
+        #[serde(skip_serializing)]
+        open: super::history::OpenId,
+    },
     /// Read the agent configs again, send them with `Event::AgentConfigsChanged`, then
     /// `Event::AgentConfigsRead` with `open`, also when the read failed.
     ReadAgentConfigs {

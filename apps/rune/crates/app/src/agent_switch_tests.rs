@@ -278,6 +278,8 @@ fn a_reopened_switched_chat_opens_its_continuation_with_the_whole_transcript() {
     assert_eq!(reads(&rt.state, tail), [json!("old"), json!("new")], "then opens it");
     answer(&mut rt, tail, payload("new", "gemini", json!([])));
     settle(&mut rt);
+    answer(&mut rt, WsRequestType::ListAgents, json!([]));
+    settle(&mut rt);
     let spawns = calls(&rt.state, WsRequestType::SpawnAgent);
     assert_eq!(spawns.last().map(|(_, p)| p["config"]["configId"].clone()), Some(json!("gemini")), "on the agent it ended with");
     answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-9", "capabilities": { "loadSession": true }, "authMethods": [] }));
