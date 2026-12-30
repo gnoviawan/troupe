@@ -197,9 +197,8 @@ pub(super) fn is_look_graph(graph: &Graph) -> bool {
 }
 
 /// `source` as clients write it: how often and when come from the settings.
-fn source_view(source: &AppItems) -> Value {
-    let mut value =
-        serde_json::to_value(EventTrigger::AppItems(source.clone())).unwrap_or(Value::Null);
+fn source_view(source: &EventTrigger) -> Value {
+    let mut value = serde_json::to_value(source).unwrap_or(Value::Null);
     if let Some(fields) = value.as_object_mut() {
         fields.remove("every_ms");
         fields.remove("active_hours");
@@ -356,11 +355,10 @@ impl AutomationService {
                 Some(look)
             }
         };
+        let event = EventTrigger::AppItems(source.clone());
         let known = current.as_ref().is_some_and(|look| {
-            look.enabled
-                && look
-                    .event()
-                    .is_some_and(|before| before.same_source(&source))
+            let before = look.event().filter(|_| look.enabled);
+            before.is_some_and(|before| before.same_source(&event))
         });
         let on = enabled.unwrap_or_else(|| current.as_ref().is_none_or(|look| look.enabled));
         let app = self.engine().mcp().server(&scope, &source.server_id);
@@ -374,9 +372,7 @@ impl AutomationService {
         look.name = format!("{app} · {}", source.tool);
         look.purpose = Purpose::Look;
         look.graph = look_graph()?;
-        look.trigger = Trigger::Event {
-            event: EventTrigger::AppItems(source.clone()),
-        };
+        look.trigger = Trigger::Event { event };
         let issues = super::graph::validate(&look);
         if !issues.is_empty() {
             return Err(ServiceError::HasIssues(issues));

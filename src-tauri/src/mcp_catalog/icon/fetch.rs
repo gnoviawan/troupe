@@ -162,7 +162,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 
 /// The IPv4 address an IPv4-mapped, IPv4-compatible, NAT64 or 6to4 address
 /// reaches.
-fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+pub(crate) fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let v4 = |high: u16, low: u16| Some(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)));
     match ip.segments() {
         [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => v4(high, low),

@@ -8,6 +8,7 @@ mod events;
 mod acts;
 mod initiative;
 mod origin;
+mod pages;
 mod readable;
 mod runs;
 mod secret_names;
@@ -25,6 +26,7 @@ use super::scope::CREW_PREFIX;
 use readable::{from_i64, read_automation};
 
 pub use events::PollOutcome;
+pub(in crate::automation) use pages::PageOutcome;
 pub use initiative::{EndedLook, IdeaRefusal, LookFacts, StoredInitiative};
 pub use runs::{ParkEnd, RunFilter, ScopedRun, SettleOutcome, HOST_STOPPED_REASON};
 
@@ -182,7 +184,7 @@ ALTER TABLE crew_initiative ADD COLUMN act_refusals INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE crew_initiative ADD COLUMN dropped_back_at INTEGER;
 "#, r#"
 ALTER TABLE automation ADD COLUMN suggested_in_json TEXT;
-"#];
+"#, pages::TABLE];
 
 #[derive(Debug)]
 pub enum StoreError {

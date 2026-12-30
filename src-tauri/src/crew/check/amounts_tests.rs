@@ -88,6 +88,25 @@ fn a_number_is_shown_with_what_makes_it_money() {
     assert_eq!(shown, ["Rp 3,5 jt", "20 €", "14"]);
 }
 
+/// An old price and the new one.
+#[test]
+fn two_amounts_side_by_side_have_each_its_own_currency() {
+    for (text, each) in [
+        ("Rp 1.150.000 Rp 850.000", ["Rp 1.150.000", "Rp 850.000"]),
+        ("Rp1.150.000 Rp. 850.000", ["Rp1.150.000", "Rp. 850.000"]),
+        ("IDR 5 jt IDR 3 jt", ["IDR 5 jt", "IDR 3 jt"]),
+        ("$ 20 $ 15", ["$ 20", "$ 15"]),
+        ("$20 $15", ["$20", "$15"]),
+        ("€ 12,99 € 9,99", ["€ 12,99", "€ 9,99"]),
+        ("12,99 € 9,99 €", ["12,99 €", "9,99 €"]),
+        ("20 USD 15 USD", ["20 USD", "15 USD"]),
+        ("$20 AUD 3 bags", ["$20 AUD", "3"]),
+    ] {
+        let shown: Vec<String> = read(text).into_iter().map(|amount| amount.shown).collect();
+        assert_eq!(shown, each, "{text}");
+    }
+}
+
 #[test]
 fn dates_weights_and_counts_are_no_money() {
     let texts = [

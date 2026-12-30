@@ -50,7 +50,8 @@ async fn a_group_has_its_own_routines_also_next_to_one_of_the_same_name() {
     assert_eq!(shop["routines"], json!([]));
     assert_eq!(shop["groupRoutines"], json!([routine]));
     let lead = of(json!({ "memberId": "gr-ana" })).await;
-    assert_eq!(lead, json!({ "routines": [], "groupRoutines": [] }));
+    let none = json!({ "watchesPages": true, "routines": [], "groupRoutines": [] });
+    assert_eq!(lead, none);
     let all = of(json!({})).await;
     assert_eq!(all["groupRoutines"].as_array().unwrap().len(), 2);
 

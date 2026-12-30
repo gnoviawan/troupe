@@ -9,9 +9,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::events::{AppItems, EventTrigger, RunEvent};
+use super::events::{EventTrigger, RunEvent};
 use super::scope::{default_chat_timeout_ms, Missed};
-use troupe_protocol::ws::CrewNoteFrom;
+use troupe_protocol::ws::{CrewNoteFrom, CrewPageProblem};
 
 /// The serde name of a unit enum variant, e.g. `RunStatus::CatchUp` -> `catch_up`.
 pub fn wire_name<T: Serialize>(value: &T) -> String {
@@ -236,21 +236,22 @@ impl Automation {
         }
     }
 
-    pub fn event(&self) -> Option<&AppItems> {
+    /// What starts it, when that is no time. Whoever asks says what it does for
+    /// each kind: one left out would be taken for a schedule, and start the
+    /// member's agent each time the host only has to look.
+    pub fn event(&self) -> Option<&EventTrigger> {
         match &self.trigger {
-            Trigger::Event {
-                event: EventTrigger::AppItems(source),
-            } => Some(source),
+            Trigger::Event { event } => Some(event),
             Trigger::Manual | Trigger::Schedule { .. } => None,
         }
     }
 
-    /// When the host has to look at it: its schedule, or how often its app
-    /// is checked.
+    /// When the host has to look at it: its schedule, or how often its app or
+    /// its page is checked.
     pub fn cadence(&self) -> Option<Schedule> {
         match self.event() {
-            Some(source) => Some(Schedule::Every {
-                every_ms: source.every_ms,
+            Some(event) => Some(Schedule::Every {
+                every_ms: event.every_ms(),
                 anchor_ms: self.created_at,
             }),
             None => self.schedule().cloned(),
@@ -756,6 +757,9 @@ pub enum IssueCode {
     /// answer that can be read, or its answer has no such items.
     AppCheckFailed,
     AppItemsInvalid,
+    /// Why a web page cannot be watched.
+    #[serde(untagged)]
+    Page(CrewPageProblem),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

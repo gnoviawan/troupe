@@ -3674,6 +3674,32 @@
     }
   },
   {
+    "file": "ws-request.json",
+    "name": "crew_page_try",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pages.rs",
+    "frame": {
+      "id": "req-crew_page_try",
+      "type": "crew_page_try",
+      "payload": {
+        "url": "https://toko.example/kopi-gayo"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_page_look",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pages.rs",
+    "frame": {
+      "id": "req-crew_page_look",
+      "type": "crew_page_look",
+      "payload": {
+        "routineId": "routine-7"
+      }
+    }
+  },
+  {
     "file": "ws-reply.json",
     "name": "crew_routines",
     "_handwritten": true,
@@ -3934,7 +3960,7 @@
             "nextRunAt": 1766020200000,
             "upcoming": [],
             "eventsToday": 1,
-            "failing": false,
+            "failing": true,
             "consecutiveErrors": 0,
             "unseenFailures": 0,
             "createdAt": 1766000000000,
@@ -3942,6 +3968,130 @@
           }
         ],
         "groupRoutines": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routines.page",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routines",
+      "ok": true,
+      "payload": {
+        "routines": [
+          {
+            "id": "routine-7",
+            "memberId": "ana",
+            "name": "Gayo coffee",
+            "message": "Tell me what it costs now.",
+            "when": {
+              "kind": "page",
+              "url": "https://toko.example/kopi-gayo",
+              "tell": "price_under",
+              "under": 900000,
+              "currency": "IDR",
+              "beside": "Paket 1 kg",
+              "every_ms": 3600000
+            },
+            "whenLabel": "When the price at toko.example is under Rp 900.000, looked at every hour",
+            "missed": "run_once",
+            "enabled": true,
+            "armed": true,
+            "proposed": false,
+            "revision": 1,
+            "approvedRevision": 1,
+            "upcoming": [],
+            "eventsToday": 0,
+            "failing": false,
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1766000000000,
+            "updatedAt": 1766000000000,
+            "page": {
+              "lookedAt": 1766019900000,
+              "nextLookAt": 1766023500000,
+              "price": {
+                "amount": 1150000,
+                "currency": "IDR",
+                "shown": "Rp 1.150.000",
+                "beside": "Paket 1 kg"
+              }
+            }
+          },
+          {
+            "id": "routine-8",
+            "memberId": "ana",
+            "name": "Term dates",
+            "message": "Tell me what is new.",
+            "when": {
+              "kind": "page",
+              "url": "https://school.example/dates",
+              "tell": "changes",
+              "every_ms": 86400000
+            },
+            "whenLabel": "When the page at school.example changes, looked at every day",
+            "missed": "run_once",
+            "enabled": true,
+            "armed": true,
+            "proposed": false,
+            "revision": 1,
+            "approvedRevision": 1,
+            "upcoming": [],
+            "eventsToday": 1,
+            "failing": false,
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1766000000000,
+            "updatedAt": 1766000000000,
+            "page": {
+              "foundAt": "https://www.school.example/dates/",
+              "lookedAt": 1766019900000,
+              "changedAt": 1766019900000,
+              "nextLookAt": 1766106300000,
+              "leavesOut": 4,
+              "waits": true
+            }
+          },
+          {
+            "id": "routine-9",
+            "memberId": "ana",
+            "name": "Old offer",
+            "message": "Tell me what it costs now.",
+            "when": {
+              "kind": "page",
+              "url": "https://toko.example/teh",
+              "tell": "price_under",
+              "under": 900000,
+              "currency": "IDR",
+              "beside": "Paket 1 kg",
+              "every_ms": 3600000
+            },
+            "whenLabel": "When the price at toko.example is under Rp 900.000, looked at every hour",
+            "missed": "run_once",
+            "enabled": false,
+            "armed": false,
+            "proposed": false,
+            "revision": 1,
+            "approvedRevision": 1,
+            "upcoming": [],
+            "eventsToday": 0,
+            "failing": true,
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1766000000000,
+            "updatedAt": 1766000000000,
+            "page": {
+              "lookedAt": 1765400000000,
+              "problem": "page_no_price",
+              "over": "gave_up",
+              "overAt": 1766019900000
+            }
+          }
+        ],
+        "groupRoutines": [],
+        "watchesPages": true
       }
     }
   },
@@ -4256,6 +4406,113 @@
             ]
           }
         ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_page_try",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pages.rs",
+    "frame": {
+      "id": "req-crew_page_try",
+      "ok": true,
+      "payload": {
+        "foundAt": "https://www.toko.example/kopi-gayo",
+        "changes": true,
+        "preview": [
+          "Kopi Gayo",
+          "Paket 1 kg Rp 1.150.000",
+          "Paket 250 g Rp 312.500",
+          "Export 200 kg $3.500"
+        ],
+        "prices": [
+          {
+            "amount": 1150000,
+            "currency": "IDR",
+            "shown": "Rp 1.150.000",
+            "beside": "Paket 1 kg"
+          },
+          {
+            "amount": 312500,
+            "currency": "IDR",
+            "shown": "Rp 312.500",
+            "beside": "Paket 250 g"
+          },
+          {
+            "amount": 3500,
+            "currency": "USD",
+            "shown": "$3.500",
+            "readAs": "$3,500",
+            "beside": "Export 200 kg"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_page_look",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pages.rs",
+    "frame": {
+      "id": "req-crew_page_look",
+      "ok": true,
+      "payload": {
+        "routine": {
+          "id": "routine-7",
+          "memberId": "ana",
+          "name": "Gayo coffee",
+          "message": "Tell me what it costs now.",
+          "when": {
+            "kind": "page",
+            "url": "https://toko.example/kopi-gayo",
+            "tell": "price_under",
+            "under": 900000,
+            "currency": "IDR",
+            "beside": "Paket 1 kg",
+            "every_ms": 3600000
+          },
+          "whenLabel": "When the price at toko.example is under Rp 900.000, looked at every hour",
+          "missed": "run_once",
+          "enabled": true,
+          "armed": true,
+          "proposed": false,
+          "revision": 1,
+          "approvedRevision": 1,
+          "upcoming": [],
+          "eventsToday": 0,
+          "failing": false,
+          "consecutiveErrors": 0,
+          "unseenFailures": 0,
+          "createdAt": 1766000000000,
+          "updatedAt": 1766000000000,
+          "page": {
+            "lookedAt": 1766019900000,
+            "nextLookAt": 1766023500000,
+            "price": {
+              "amount": 1150000,
+              "currency": "IDR",
+              "shown": "Rp 1.150.000",
+              "beside": "Paket 1 kg"
+            },
+            "prices": [
+              {
+                "amount": 1150000,
+                "currency": "IDR",
+                "shown": "Rp 1.150.000",
+                "beside": "Paket 1 kg"
+              },
+              {
+                "amount": 850000,
+                "currency": "IDR",
+                "shown": "Rp 850.000",
+                "beside": "Paket 1 kg"
+              }
+            ],
+            "problem": "page_price_unclear"
+          }
+        }
       }
     }
   },
@@ -5531,6 +5788,29 @@
               "node_id": null,
               "code": "mcp_tool_not_read_only",
               "message": "Mail does not mark \"send_mail\" as read-only, so a routine cannot check with it"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_page_try.issues",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pages.rs",
+    "frame": {
+      "id": "req-crew_page_try",
+      "ok": false,
+      "err": {
+        "code": "VALIDATION_ERROR",
+        "message": "the page is gone",
+        "details": {
+          "issues": [
+            {
+              "node_id": null,
+              "code": "page_gone",
+              "message": "the page is gone"
             }
           ]
         }

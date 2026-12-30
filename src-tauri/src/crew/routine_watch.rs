@@ -185,6 +185,7 @@ pub fn before_group(service: &AutomationService, crew: &CrewStore, group: &str) 
 /// error would say that there are none.
 pub fn watch_value(service: &AutomationService, crew: &CrewState) -> ServiceResult<Value> {
     Ok(json!({
+        "watchesPages": true,
         "routines": routines(service, crew, None)?,
         "groupRoutines": group_routines(service, crew, None)?,
     }))

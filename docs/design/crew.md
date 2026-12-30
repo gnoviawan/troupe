@@ -322,6 +322,39 @@ Run now and Try it now run the revision on screen, and nothing else. When the ro
 
 An event routine starts when something new shows up in an app. Its row and its panel say how often that was today ("6 times today", "Not yet today"), from the host's own count, and a run says how much was new ("3 new items"). It has no next slot, and none is claimed. While its app checks fail, a line under the count says why, with a warning colour on the icon only, and the button that helps: **Fix** opens the app to sign in again, or the member's Abilities when this device does not know the app; **Edit** opens the routine. An app that only did not answer gets no button. The same buttons stand on the failed run in Recent runs and in Activity, and from the panel over Code's Crew page **Fix** goes to the Crew workspace. The reason is in the routine's runs. When a member's other routines ran so often that their list no longer has it, the client reads that routine's own runs, on the member's page and in "All routines".
 
+A page routine starts when a page on the web changed or a price on it fell under a limit (`when.kind: "page"`, a third way beside a time and an app). Troupe looks at the page and not the teammate's AI, which starts only when there is something to tell. The computer says in `crew_routines` whether it can (`watchesPages`); on one that cannot, this way is not offered. Before anything is fetched a person presses: **Try it** (`crew_page_try`) shows the first lines Troupe reads there and the prices to pick from, and turning it on looks once more. A suggestion of a teammate looks at nothing. The next look is `page.nextLookAt` and never `nextRunAt`, so it is not on Schedule or under Coming up as a run: "Looks again at 14:00". Looking now is `crew_page_look`. A price that was reached turns the routine off ("Rp 890.000 now. Done watching.", with **Watch again**), and a page that could not be read for a week does too.
+
+A date that moves is told, and a page that only says it is from today is not:
+
+| In a line whose words stay | Example, looked at on 30 December | |
+| --- | --- | --- |
+| another date | "Exam: 12 March" is "Exam: 14 March" | told |
+| the day of the look, the day before or the day after, as a site may be in another time zone, when the old date was not after tomorrow | "Updated 30 December", "Diperbarui 30/12" | quiet |
+| the same day, when the old date was after tomorrow: an update is never dated ahead | "Exam: 12 March" is "Exam: 31 December" | told |
+| a date that was such a day at one of the last looks, so it moves along with the days | "Updated 23 December" is "Updated 27 December", after days without a look | quiet |
+| a date that may be the same day as before | "4 March 2026" is "03/04/2026" | quiet |
+| a word that is no date by itself | "Thursday", "kemarin" | quiet |
+| only a time of day | "Opens at 09:00" | quiet |
+
+A date without a year is the nearest one: on 30 December "1 January" is in two days. "03/04" is 3 April and 4 March, and counts as another date when neither was there before. Dates are read in English and Indonesian. An exam that is moved on its own day, or on the day before or after, stays quiet, because its line looks like one that moves along.
+
+Why a page cannot be watched comes as one word, on the form, on a failed run and in `page.problem`:
+
+| Word | For example | What helps |
+| --- | --- | --- |
+| `page_address_refused` | "Troupe can't watch this address" | **Edit** |
+| `page_gone` | "The page is gone" | **Edit** |
+| `page_refuses` | "This site doesn't want programs to look at this page" | another page |
+| `page_sign_in_needed` | "You have to sign in for this page, so Troupe can't watch it" | an app instead |
+| `page_needs_browser` | "This page only builds itself in a browser, so Troupe can't watch it yet" | another page |
+| `page_unreadable` | "This is too large, or not a page" | another page |
+| `page_moved` | "The page moved" | **Edit** |
+| `page_no_price` | "There is no price on the page" (on a run "any more", often sold out) | watch for changes |
+| `page_price_unclear` | "There are several prices. Pick one"; on a routine when a second amount appears beside the price, as in a sale that crosses the old one out by its style alone | the list of prices, `page.prices` on a routine |
+| `page_other_currency` | "The price is in another currency" | **Edit** |
+| `page_already_under` | "It is under your limit already" | a lower limit |
+| `page_no_answer` | "The page didn't answer" | nothing, Troupe looks again |
+
 A routine is made with three answers. **When**: at a time or from an app, a switch at the top of the row, and each side keeps what was typed until the dialog closes. Under the picker stands when it runs next ("Next: tomorrow at 08:00, 09:00 and 10:00", each day named once), also before it is saved, and with the 29th, 30th or 31st the months it skips; a saved routine says those too. **What**: the field. **How often to look**, for an app only: the interval, and under it whether to look only between two times. Everything else is in one last row, **More**, which is closed and says how it stands ("Limit: 20 · If asleep: run when it wakes"). A stored routine has When folded to its words, and the row unfolds into the same questions; the words are gone then, because the rows under it say them. The title is the name: a new routine takes it from the words of What, and the pencil turns it into a field. A long sentence gives its first part ("Sort the new mail"), and a name that has to break off ends in "…". The member stands under the title ("for Mia", "Mia suggests this routine").
 
 Under **From an app** the questions are the app, what to check in it, and the details the tool needs whose own names say what they are (`app_source_words::plain_name`: "folder" does, "q" and "user_id" do not). A line says what the check looks for: "Looks for new mail in INBOX." The other details, the raw name of the tool in a proposal, and which list, key and time Troupe reads are under More. While When is folded, a second line has everything the app is asked with, because a person who approves a routine approves that too. Names of tools read as words ("Search mail" for `search_mail`), in the dialog and, in Detailed, in a routine's panel. A routine's row says only where something new shows up: "New in Gmail, checked every 5 minutes, 08:00 to 20:00". An app that needs a sign-in, did not answer or has nothing Troupe can check safely stays in the list and says so. A switch the tool does not require is a choice of Not set, On and Off.

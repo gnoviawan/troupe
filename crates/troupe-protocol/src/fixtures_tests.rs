@@ -128,6 +128,8 @@ fn every_ws_request_round_trips() {
             WsRequestType::CrewWorkAnswer => {
                 drop(round_trip::<CrewWorkAnswerPayload>(&label, body));
             }
+            WsRequestType::CrewPageTry => drop(round_trip::<CrewPageTryPayload>(&label, body)),
+            WsRequestType::CrewPageLook => drop(round_trip::<CrewPageLookPayload>(&label, body)),
             WsRequestType::CrewFolderAdd => {
                 drop(round_trip::<CrewFolderAddPayload>(&label, body));
             }
@@ -187,6 +189,13 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
         "crew_work_answer" => drop(round_trip::<CrewWorkReply>(label, body)),
+        "crew_page_try" => drop(round_trip::<CrewPageTried>(label, body)),
+        "crew_routines" => {
+            let routines = body["routines"].as_array().into_iter().flatten();
+            for page in routines.filter_map(|routine| routine.get("page")) {
+                drop(round_trip::<CrewRoutinePage>(label, page));
+            }
+        }
         "crew_folder_add" | "crew_folder_remove" => drop(round_trip::<CrewFolders>(label, body)),
         "crew_messenger_connect" | "crew_messenger_set" | "crew_messenger_disconnect" => {
             drop(round_trip::<CrewMessengerReply>(label, body));

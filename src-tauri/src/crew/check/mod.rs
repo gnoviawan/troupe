@@ -114,6 +114,14 @@ pub(super) fn goes_to_somebody(tool_name: &str, arguments: &Value) -> bool {
     parts::of(Some(tool_name), arguments).is_some()
 }
 
+/// The amounts of money in `text`: how each stands there, and every way to read
+/// it in hundredths. For the price on a web page.
+pub(crate) fn money_in(text: &str) -> Vec<(String, Vec<u64>)> {
+    let found = amounts::read(text).into_iter();
+    let money = found.filter(|amount| amount.is_money);
+    money.map(|amount| (amount.shown, amount.readings)).collect()
+}
+
 /// Where something can go.
 #[derive(Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(test, derive(Debug))]

@@ -480,12 +480,18 @@ async fn read_proposal(
     if group.is_some() && matches!(draft.when, RoutineWhen::Event(_)) {
         return Err(Refusal::new(
             "invalid_input",
-            "a routine of a group runs at set times; to watch an app, leave for_group out",
+            "a routine of a group runs at set times; to watch an app or a page, leave for_group out",
         ));
     }
-    if let RoutineWhen::Event(EventTrigger::AppItems(source)) = &mut draft.when {
-        service.name_to_app(member, source);
-        service.check_app(member, source).await?;
+    match &mut draft.when {
+        RoutineWhen::Event(EventTrigger::AppItems(source)) => {
+            service.name_to_app(member, source);
+            service.check_app(member, source).await?;
+        }
+        // Its address is checked when it is saved. The page is not fetched before
+        // a person turns the routine on: a member may have read the address in a
+        // text from outside.
+        RoutineWhen::Event(EventTrigger::Page(_)) | RoutineWhen::Schedule(_) => {}
     }
     // Who suggests it would do it. The one who leads answers without being picked,
     // so that goes on with whoever leads after it.

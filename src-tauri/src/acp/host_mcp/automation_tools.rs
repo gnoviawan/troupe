@@ -103,12 +103,12 @@ pub struct RoutineProposeInput {
 fn when_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "object",
-        "description": "When it runs. {kind:\"cron\", expr, timezone}, {kind:\"every\", every_ms, anchor_ms}, {kind:\"at\", at}, or, to run when something new shows up in one of your apps, {kind:\"app_items\", server_id, tool, arguments, items, key, time, every_ms, active_hours}: Troupe calls the tool every every_ms and tells you about items it has not seen before.",
+        "description": "When it runs. {kind:\"cron\", expr, timezone}, {kind:\"every\", every_ms, anchor_ms}, {kind:\"at\", at}, or, to run when something new shows up in one of your apps, {kind:\"app_items\", server_id, tool, arguments, items, key, time, every_ms, active_hours}: Troupe calls the tool every every_ms and tells you about items it has not seen before. Or, to run when a public web page changes or a price on it falls under a limit, {kind:\"page\", url, tell, under, currency, beside, every_ms, active_hours}: Troupe looks at the page every every_ms, and you are only told when there is something new.",
         "properties": {
-            "kind": { "type": "string", "enum": ["cron", "every", "at", "app_items"] },
+            "kind": { "type": "string", "enum": ["cron", "every", "at", "app_items", "page"] },
             "expr": { "type": "string", "description": "cron: five fields, e.g. 0 8 * * 1-5" },
             "timezone": { "type": "string", "description": "cron: the user's IANA timezone, e.g. Asia/Jakarta" },
-            "every_ms": { "type": "integer", "description": "every: milliseconds between runs. app_items: milliseconds between checks, 300000 (5 minutes) to 86400000 (24 hours)" },
+            "every_ms": { "type": "integer", "description": "every: milliseconds between runs. app_items: milliseconds between checks, 300000 (5 minutes) to 86400000 (24 hours). page: milliseconds between looks, 900000 (15 minutes) to 86400000 (24 hours), an hour when left out" },
             "anchor_ms": { "type": "integer", "description": "every: epoch ms the runs are counted from" },
             "at": { "type": "integer", "description": "at: epoch ms of the one run" },
             "server_id": { "type": "string", "description": "app_items: the id or name of one of your MCP servers" },
@@ -125,9 +125,14 @@ fn when_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
             "items": { "type": "string", "description": "app_items: where the list is in the tool's result, e.g. {{result.messages}}, or {{result}} when the result is the list" },
             "key": { "type": "string", "description": "app_items: what tells items apart and never changes, e.g. {{item.id}}" },
             "time": { "type": "string", "description": "app_items: when an item arrived, e.g. {{item.received_at}}. Give it whenever items have one: it keeps old items from looking new" },
+            "url": { "type": "string", "description": "page: the whole https address of a public page, without a name, password or key in it" },
+            "tell": { "type": "string", "enum": ["changes", "price_under"], "description": "page: changes when its text changes, price_under once when its price is under `under`" },
+            "under": { "type": "number", "description": "price_under: the limit, e.g. 900000" },
+            "currency": { "type": "string", "description": "price_under: the currency of the price, such as IDR or USD" },
+            "beside": { "type": "string", "description": "price_under: the words beside the price, when the page has several, e.g. 1 kg" },
             "active_hours": {
                 "type": "object",
-                "description": "app_items: check only in these hours",
+                "description": "app_items and page: look only in these hours",
                 "properties": {
                     "from": { "type": "string", "description": "HH:MM" },
                     "to": { "type": "string", "description": "HH:MM" },
@@ -151,7 +156,7 @@ fn missed_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 fn for_group_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "boolean",
-        "description": "true: a routine of the group you speak in, or of the one the user picked when they asked you for it. Troupe posts the message there at each time, everybody in the group reads it, and you answer it there. It runs at set times only, so not with app_items. Left out, it is a routine of yours."
+        "description": "true: a routine of the group you speak in, or of the one the user picked when they asked you for it. Troupe posts the message there at each time, everybody in the group reads it, and you answer it there. It runs at set times only, so not with app_items or page. Left out, it is a routine of yours."
     })
 }
 
@@ -208,9 +213,12 @@ Propose one routine of yours: at each time in `when`, Troupe sends you `message`
 with the user, and you answer there, also when you propose it from a group. Set `for_group` \
 when the group should get it instead. \
 Use it when the user wants you to do something on a schedule, or when something new shows up in \
-one of your apps, such as a customer's email. For an app, first call the tool yourself to see \
+one of your apps, such as a customer's email, or when a web page changes or a price falls. \
+For an app, first call the tool yourself to see \
 what its result looks like, then name the list and the item's id in `when` (kind app_items). \
-Each run then gives you `message` and the new items. The user turns it on; it does not run until \
+Each run then gives you `message` and the new items. For a page (kind page) give only its \
+address: Troupe looks at it itself, for the first time when the user turns it on, and gives you \
+what changed. The user turns it on; it does not run until \
 then. Returns JSON {routineId, revision, whenLabel, nextRuns}. It waits for the \
 user right under this answer. Say in your own words what you would do and when, and that it waits \
 there for their yes. Do not list buttons, steps or ids. In any other chat it is refused with not_a_member_chat.";
@@ -292,7 +300,7 @@ Ops, applied atomically in order:
 - {op:"rename", name}
 - {op:"set_isolation", isolation}
 
-Issue codes: duplicate_node_id, unknown_edge_endpoint, illegal_port, trigger_edge_count, cycle, unreachable, invalid_template, unknown_node_reference, non_ancestor_reference, secret_not_allowed, invalid_url, host_not_allowed, templated_host_without_allowlist, invalid_output_schema, agent_timeout_out_of_range, agent_max_attempts_out_of_range, mcp_servers_without_other (list other or set mcp_servers to null), missing_condition_operand, invalid_schedule, schedule_in_past (a Crew routine with no time left to run; pick a new time), for_each_max_iterations_out_of_range, wait_duration_out_of_range, loop_body_not_closed, nested_for_each, loop_item_outside_body, merge_needs_two_inputs, approval_timeout_out_of_range, chat_outside_crew (chat nodes exist only in the routines of Crew members, which are made in Crew), chat_timeout_out_of_range, node_not_allowed_in_routine, worktree_in_routine, untrusted_agent_outbound_tool, outbound_agent_file_tool, unknown_agent (start that agent once in a chat, or pick one from automation_capabilities), agent_subagents_unsupported (only a Claude Agent node may list agents), mcp_timeout_out_of_range, invalid_mcp_arguments (a required tool argument is missing, an argument the tool does not take, or an empty or repeated name), unknown_mcp_server (an mcp_tool node's server_id or an id in an agent's mcp_servers; pick a server_id from automation_capabilities), mcp_tools_pending (the host is still listing that server's tools; call automation_get again in a moment), mcp_server_unavailable (the server did not list its tools; the user may need to sign in to it in the MCP settings), unknown_mcp_tool; and, for the routines of Crew members that watch an app, event_outside_crew (only those start from an app), event_cadence_out_of_range, invalid_active_hours, mcp_tool_not_read_only (the app does not mark the tool as read-only, so it cannot be checked), app_check_failed and app_items_invalid (only while a person tries out an app's tool in Crew).
+Issue codes: duplicate_node_id, unknown_edge_endpoint, illegal_port, trigger_edge_count, cycle, unreachable, invalid_template, unknown_node_reference, non_ancestor_reference, secret_not_allowed, invalid_url, host_not_allowed, templated_host_without_allowlist, invalid_output_schema, agent_timeout_out_of_range, agent_max_attempts_out_of_range, mcp_servers_without_other (list other or set mcp_servers to null), missing_condition_operand, invalid_schedule, schedule_in_past (a Crew routine with no time left to run; pick a new time), for_each_max_iterations_out_of_range, wait_duration_out_of_range, loop_body_not_closed, nested_for_each, loop_item_outside_body, merge_needs_two_inputs, approval_timeout_out_of_range, chat_outside_crew (chat nodes exist only in the routines of Crew members, which are made in Crew), chat_timeout_out_of_range, node_not_allowed_in_routine, worktree_in_routine, untrusted_agent_outbound_tool, outbound_agent_file_tool, unknown_agent (start that agent once in a chat, or pick one from automation_capabilities), agent_subagents_unsupported (only a Claude Agent node may list agents), mcp_timeout_out_of_range, invalid_mcp_arguments (a required tool argument is missing, an argument the tool does not take, or an empty or repeated name), unknown_mcp_server (an mcp_tool node's server_id or an id in an agent's mcp_servers; pick a server_id from automation_capabilities), mcp_tools_pending (the host is still listing that server's tools; call automation_get again in a moment), mcp_server_unavailable (the server did not list its tools; the user may need to sign in to it in the MCP settings), unknown_mcp_tool; and, for the routines of Crew members that watch an app or a web page, event_outside_crew (only those start from one), event_cadence_out_of_range, invalid_active_hours, mcp_tool_not_read_only (the app does not mark the tool as read-only, so it cannot be checked), app_check_failed and app_items_invalid (only while a person tries out an app's tool in Crew); and for those that watch a page, page_address_refused (give the whole https address of a public page, without a name, password or key in it), and, mostly when the user turns it on, page_gone, page_refuses (the site wants no programs), page_sign_in_needed, page_needs_browser, page_unreadable, page_moved, page_no_price, page_price_unclear (several prices; the user picks one), page_other_currency, page_already_under (the price is under the limit now), page_no_answer and unknown.
 
 ## Example
 

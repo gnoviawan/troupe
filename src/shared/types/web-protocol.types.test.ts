@@ -235,6 +235,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_routine_ask',
       'crew_app_checks',
       'crew_app_sample',
+      'crew_page_try',
+      'crew_page_look',
       'crew_initiative',
       'crew_initiative_set',
       'crew_look_save',

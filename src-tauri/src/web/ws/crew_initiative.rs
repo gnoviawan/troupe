@@ -336,7 +336,9 @@ fn source_of(mut source: Value) -> Result<AppItems, Refusal> {
     );
     match parse::<RoutineWhen>(&source)? {
         RoutineWhen::Event(EventTrigger::AppItems(source)) => Ok(source),
-        RoutineWhen::Schedule(_) => Err(Refusal::invalid("source must be an app_items object")),
+        RoutineWhen::Schedule(_) | RoutineWhen::Event(EventTrigger::Page(_)) => {
+            Err(Refusal::invalid("source must be an app_items object"))
+        }
     }
 }
 

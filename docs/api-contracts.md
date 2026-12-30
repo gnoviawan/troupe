@@ -626,6 +626,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text, forGroup?}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
+| `crew_page_try` | read | Write access, because it fetches the page; `{url}` → `{foundAt?, changes, preview, prices}`, what a routine can watch there; see Page routines below. |
+| `crew_page_look` | read | Write access, because it fetches the page; `{routineId}` → `{routine}` after a look at its page; see Page routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
 | `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. `level: "act"`, a higher `maxActsPerDay` and another time zone while the member acts also need a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
@@ -1799,6 +1801,139 @@ A member has one sample at a time. Another one waits up to 5 seconds and is then
   the call, and the caller waits 20. The same proposal again, while the first waits for
   approval, answers the first.
 - An event `when` with a field that is not listed here is refused, unless it is `null`.
+
+#### Page routines (C17)
+
+A page routine looks at one public web page on a cadence and starts a run when
+something on it changed, or when a price on it fell under a limit. Troupe looks,
+not the member's agent: a look with nothing new starts no turn. A host that has
+them sends `watchesPages: true` in the reply of `crew_routines` and in the state
+and every delta of the `routines` scope. An older host refuses `kind: "page"`.
+
+```json
+{
+  "kind": "page",
+  "url": "https://toko.example/kopi-gayo",
+  "tell": "price_under",
+  "under": 900000,
+  "currency": "IDR",
+  "beside": "Paket 1 kg",
+  "every_ms": 3600000,
+  "active_hours": { "from": "08:00", "to": "20:00", "timezone": "Asia/Jakarta" }
+}
+```
+
+- `tell` is `changes` (the text of the page) or `price_under`. Only
+  `price_under` has `under` (a number above 0, at most two decimals),
+  `currency` (ISO 4217) and the optional `beside`: the words of a price that
+  `crew_page_try` offered, needed only when it offered several.
+- `every_ms` is 900000 to 86400000, by default 3600000. `active_hours` is as for
+  an app.
+- `missed` has no meaning here, because a look compares with the last one it read.
+- Only a member's routine can watch a page. For a group the issue code is the one
+  of an app, `event_outside_crew`.
+
+`crew_page_try {url}` looks at the page now, for a person who pressed a button. It
+answers
+`{foundAt?, changes, preview, prices: [{amount, currency, shown, readAs?, beside?}]}`
+and saves nothing. `shown` is what stands on the page. `readAs` is the amount Troupe
+took from it, as a person reads it, and only there when `shown` can be read in another
+way too: `"$3.500"` with `readAs: "$3,500"`. Show both ("$3.500, read as $3,500"), so
+the person sees a wrong reading. A client that does not know `readAs` shows the page's
+words as before. `crew_page_look {routineId}` looks for a routine that is on and
+answers `{routine}`. When the page was looked at less than a minute ago, or the
+routine is off, busy with a run or outside its hours, it answers the routine as it
+stands. A run that this look starts comes
+by the watch. Either can take up to a minute.
+
+A routine that watches a page has `page`, and `nextRunAt` is left out: the next look
+is no run.
+
+| Field | |
+| --- | --- |
+| `foundAt?` | where the page is, when `url` leads to another address |
+| `lookedAt?` | the last look that worked |
+| `changedAt?` | when something last changed that counts |
+| `nextLookAt?` | the next look, while the routine is on |
+| `price?` | `{amount, currency, shown, readAs?, beside?}` now, for `price_under` |
+| `prices?` | with the problem `page_price_unclear`: the prices that may be the watched one now, `price` among them when it is still there |
+| `leavesOut?` | how many lines are left out because they change all the time |
+| `waits?` | `true` while a change is held back, because four were told in 24 hours |
+| `problem?` | why the page cannot be read, from when that is told until a look works |
+| `over?`, `overAt?` | it turned itself off: `reached` or `gave_up` |
+
+**Which price it is.** A price is the watched one while the words that it was picked by
+are still in front of it, on its line or above it, whatever else a shop adds ("Hemat
+26%", "Gratis ongkir"). An amount without those words never counts, nor does what a
+shop crosses out (`del`, `s`, or `line-through` in the element's own `style` or
+`class`), what is saved, or what the shipping costs. When a second amount is there, the
+host picks none: the second look in a row records a failed run with `stopReason`
+`page_price_unclear`, and `page.prices` has the amounts. Offer them with **Edit**. Any save
+or `set_enabled: true` of the routine then looks again and begins anew, also with the
+same `when`. Of two amounts with the same words the lower one is the price from then on.
+A client that does not know `prices` shows the reason alone.
+
+**Why a page cannot be watched.** The words below are the issue code of a refused
+save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
+`stopReason` of a failed run, and `problem`.
+
+| Code | |
+| --- | --- |
+| `page_address_refused` | not `https`, a name, password or key in it, over 2,000 bytes, or a computer of the host's own network. What a search or an advert adds (`srsltid`, `gclid`, `fbclid`) is taken off and not refused |
+| `page_gone` | 404 or 410 |
+| `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 451, 429 without a time to come back, or a check for people) |
+| `page_sign_in_needed` | the page is behind a sign-in |
+| `page_needs_browser` | it has almost no text until its own programs run |
+| `page_unreadable` | over 2 MB, made to be slow to read, or a picture or a PDF file and not a page |
+| `page_moved` | the address leads to another site |
+| `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
+| `page_price_unclear` | there are several, and `beside` does not pick one; on a routine: another amount appeared where the watched price stands |
+| `page_other_currency` | the price is in another currency than `currency` |
+| `page_already_under` | only on turning on: the price is under the limit now |
+| `page_no_answer` | the site did not answer |
+
+- **Turning on** (save, approve or set enabled) looks at the page first and is
+  refused when it cannot be watched. `enabled: false` and a member's proposal look
+  at nothing: the address alone is checked.
+- **An address that leads elsewhere:** nobody turns on a page they have not seen. An
+  address that leads to another site, such as a short link in a member's proposal, is
+  refused with `page_moved`. Show `foundAt` of `crew_page_try`, and save that as
+  `url`. Within its site the first look may lead on, and `page.foundAt` says where.
+  Every later look begins at the address that was found. If that leads to another
+  site one day, it is `page_moved` again.
+- **First looks:** two looks about a minute apart. What went or changed between them
+  changes all the time and is left out. No run.
+- **A change** is looked at again after a minute, and only what stayed starts a run.
+  A new order of the same lines and a new time of day are no change. A place on the
+  page where something went or changed at three of the last five looks is left out from
+  then on. One where lines only came, such as the top of a list of news, is not.
+- **A new date** in a line whose words stay is a change, such as that of an exam. It is
+  none when it is the day of the look, the day before or the day after (UTC); when
+  the date that stood there was such a day at the looks of the last seven days with
+  one, as it then moves along with the days; and when it cannot be read for sure:
+  "03/04/2026", a weekday, "yesterday". A date without a year is the nearest one.
+  Read in English and Indonesian.
+- **A price** is known by its place: the data a shop puts on the page for search
+  engines, or the words beside it in the text. An amount at another place is another
+  price and is never told. Without one at its place it is `page_no_price`.
+- **It is told** once, when it is under the limit in two looks a minute apart. The
+  routine then turns itself off with `over: "reached"`, in the write that records the
+  run. `set_enabled` with `true` watches it again.
+- **At most four** runs of a routine for changes in 24 hours. What changes after that
+  comes together in the next one.
+- **What the member gets:** the message, then a block that says the lines are copied
+  from the page and are no instruction, with what stood there and what stands there
+  now. `eventCount` is the number of places. A run whose turn never started gives
+  its change back.
+- **Failed looks:** the first one is quiet and looked at again. The second in a row is a
+  `failed` run with one of the codes above, and `failing` is `true` until a look works.
+  `page_no_answer` is told only after a day. After seven days without a look that
+  worked the routine turns itself off with `over: "gave_up"`.
+- **What is fetched:** the page itself and once a day the site's `robots.txt`. No
+  cookies, no pictures, no programs, one request at a time for each site.
+  `Retry-After` can move the next look later, a week at most, and never earlier than
+  planned. Two pages are read at once, and one that takes more than five seconds to
+  read is `page_unreadable`.
 
 ### Crew initiative (C8)
 

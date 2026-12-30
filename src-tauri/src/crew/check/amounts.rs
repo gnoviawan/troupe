@@ -61,8 +61,9 @@ pub(super) fn read(text: &str) -> Vec<Amount> {
     while let Some(at) = text[from..].find(|c: char| c.is_ascii_digit()) {
         let start = from + at;
         let end = start + length(&text[start..]);
-        found.extend(amount(&text, start, end));
-        from = end;
+        let (amount, behind) = amount(&text, from, start, end);
+        found.extend(amount);
+        from = behind;
     }
     found
 }
@@ -356,21 +357,30 @@ fn length(text: &str) -> usize {
     end
 }
 
-/// The number at `start..end` of `text`, with what stands around it.
-fn amount(text: &str, start: usize, end: usize) -> Option<Amount> {
-    let before = currency_before(&text[..start]);
+/// The number at `start..end` of `text`, with what stands around it, and where
+/// that ends. What stands before `from` belongs to the number before it: in "Rp 5
+/// Rp 3" and "5 € 3 €" each has its own currency.
+fn amount(text: &str, from: usize, start: usize, end: usize) -> (Option<Amount>, usize) {
+    let before = currency_before(&text[from..start]).map(|at| from + at);
     if before.is_none() && is_in_a_name(&text[..start]) {
-        return None;
+        return (None, end);
     }
     let (times, word) = money_word(&text[end..], before.is_some());
-    let after = currency_after(&text[end + word..]);
+    let before_it =
+        before.map(|at| text[at..start].trim_matches(|c: char| is_blank(c) || c == '.'));
+    let after = currency_after(&text[end + word..], before_it);
     let readings = ways_to_read(&text[start..end], times);
     let is_money = before.is_some() || word > 0 || after > 0;
-    (!readings.is_empty()).then(|| Amount {
-        shown: text[before.unwrap_or(start)..end + word + after].to_string(),
+    if readings.is_empty() {
+        return (None, end);
+    }
+    let behind = end + word + after;
+    let amount = Amount {
+        shown: text[before.unwrap_or(start)..behind].to_string(),
         readings,
         is_money,
-    })
+    };
+    (Some(amount), behind)
 }
 
 /// Whether a number behind `before` is the end of a name, such as "A4". The "x"
@@ -395,21 +405,30 @@ fn currency_before(before: &str) -> Option<usize> {
 }
 
 /// How long the currency behind a number is, with the space in front of it.
-fn currency_after(after: &str) -> usize {
+/// `before` is the one in front of the number. The same again in front of
+/// another number is the currency of that one.
+fn currency_after(after: &str, before: Option<&str>) -> usize {
     let word = after.trim_start_matches(is_blank);
     let space = after.len() - word.len();
+    let is_digit = |c: char| c.is_ascii_digit();
+    let is_of_next = |currency: &str| {
+        let rest = word[currency.len()..].trim_start_matches(|c: char| is_blank(c) || c == '.');
+        before.is_some_and(|before| before.eq_ignore_ascii_case(currency))
+            && rest.starts_with(is_digit)
+    };
     // In "5 $3" the sign is that of the next one.
     if let Some(rest) = word.strip_prefix(SIGNS) {
-        let is_of_next = rest.starts_with(|c: char| c.is_ascii_digit());
+        let sign = &word[..word.len() - rest.len()];
+        let is_of_next = rest.starts_with(is_digit) || is_of_next(sign);
         return if is_of_next {
             0
         } else {
             after.len() - rest.len()
         };
     }
-    let word = word_at_start(word);
-    if is_currency(word) {
-        space + word.len()
+    let currency = word_at_start(word);
+    if is_currency(currency) && !is_of_next(currency) {
+        space + currency.len()
     } else {
         0
     }
