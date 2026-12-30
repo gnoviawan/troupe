@@ -106,6 +106,12 @@ impl AutomationService {
         })
     }
 
+    /// Whether a person was told to pick the price that `routine` watches again.
+    pub fn waits_for_pick(&self, routine: &Automation) -> bool {
+        let state = self.engine().store().page_state(&routine.id);
+        state.is_ok_and(|(_, state)| state.waits_for_pick())
+    }
+
     /// Takes `first` as the first look of the routine `id`, which is saved now.
     pub fn saw_page(&self, id: &AutomationId, first: &FirstLook) -> ServiceResult<()> {
         let store = self.engine().store();

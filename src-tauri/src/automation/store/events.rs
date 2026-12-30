@@ -275,6 +275,7 @@ pub(super) fn next_slot(
     };
     let watching = current.filter(|current| {
         current.armed()
+            && !pages::waits_for_pick(db, current)
             && current
                 .event()
                 .is_some_and(|before| before.same_source(watched))

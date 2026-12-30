@@ -1193,7 +1193,7 @@
       "type": "object"
     },
     "CrewPageProblem": {
-      "description": "Why a page cannot be watched: the issue code of a refused `crew_page_try` or\nsave, the `stopReason` of a run that says so, and `problem` of a routine's\n`page`.\n\n`page_address_refused` (it is not https, has a name, password or key in it, or\nleads into the network of the host's computer), `page_gone`, `page_refuses`\n(the site does not want programs to look at it), `page_sign_in_needed`,\n`page_needs_browser` (it has almost no text until its own programs run),\n`page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it\nleads to another site; watch the page there), `page_no_price`,\n`page_price_unclear` (it has several prices and none was picked),\n`page_other_currency`, `page_already_under` (only when turning it on: the price\nis under the limit now) and `page_no_answer`.",
+      "description": "Why a page cannot be watched: the issue code of a refused `crew_page_try` or\nsave, the `stopReason` of a run that says so, and `problem` of a routine's\n`page`.\n\n`page_address_refused` (it is not https, has a name, password or key in it, or\nleads into the network of the host's computer), `page_gone`, `page_refuses`\n(the site does not want programs to look at it), `page_sign_in_needed`,\n`page_needs_browser` (it has almost no text until its own programs run),\n`page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it\nleads to another site; watch the page there), `page_no_price`,\n`page_price_unclear` (it has several prices and none was picked, or another\none appeared at the place of the one that is watched),\n`page_other_currency`, `page_already_under` (only when turning it on: the price\nis under the limit now) and `page_no_answer`.",
       "enum": [
         "page_address_refused",
         "page_gone",
@@ -1452,6 +1452,13 @@
         "price": {
           "$ref": "#/$defs/CrewPagePrice",
           "description": "The price now, of a routine that watches one."
+        },
+        "prices": {
+          "description": "With the problem `page_price_unclear`: the prices that may be the one that\nis watched, `price` among them when it is still there. A person picks again,\nand any save of the routine then begins anew.",
+          "items": {
+            "$ref": "#/$defs/CrewPagePrice"
+          },
+          "type": "array"
         },
         "problem": {
           "$ref": "#/$defs/CrewPageProblem",

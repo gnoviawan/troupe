@@ -310,7 +310,7 @@ async fn reply_to(id: String, request: &str, payload: &Value, env: &HandlerEnv) 
 /// Before a request turns an event routine on, asks its app whether it can
 /// be checked, or looks at its page. One that is on and keeps watching the same
 /// is not asked again, so an app that is down does not block an edit of the
-/// message.
+/// message. A price that was to be picked again is looked at again.
 async fn check_event(
     request: &str,
     payload: &Value,
@@ -361,9 +361,10 @@ async fn check_event(
         _ => return Ok(None),
     };
     let same = watching.is_some_and(|routine| {
-        routine
-            .event()
-            .is_some_and(|before| before.same_source(&event))
+        !service.waits_for_pick(&routine)
+            && routine
+                .event()
+                .is_some_and(|before| before.same_source(&event))
     });
     if same {
         return Ok(None);

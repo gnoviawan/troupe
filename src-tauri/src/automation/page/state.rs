@@ -11,7 +11,7 @@ use super::compare::{changes, leave_out, steady, with_dates, with_only, Change, 
 use super::dates::{day_of, Days};
 use super::fetch::{Mark, Refusal};
 use super::look::{Looked, Reading};
-use super::price::Place as PricePlace;
+use super::place::{NotFound, Place as PricePlace};
 use super::{address, money, PageTell, PageWatch, PriceLimit};
 use crate::automation::events::RunEvent;
 
@@ -66,6 +66,8 @@ pub(in crate::automation) struct PageState {
     price: Option<CrewPagePrice>,
     /// Where the price stood at the first look. One at another place never counts.
     price_at: Option<PricePlace>,
+    /// Those that may be the price now, when nobody can tell.
+    maybe: Vec<CrewPagePrice>,
     /// Failed looks in a row, and those of them with an answer.
     failures: u32,
     answered: u32,
@@ -173,7 +175,7 @@ impl PageState {
             PageTell::PriceUnder(limit) => match reading.prices.pick(limit, None) {
                 Ok((price, _)) if price.amount < limit.under => Some(CrewPageProblem::AlreadyUnder),
                 Ok(_) => None,
-                Err(problem) => Some(problem),
+                Err(NotFound { problem, .. }) => Some(problem),
             },
         }
     }
@@ -188,6 +190,12 @@ impl PageState {
     /// cannot.
     pub(in crate::automation) fn is_failing(&self) -> bool {
         self.problem.is_some()
+    }
+
+    /// Whether a person was told to pick the price again. Whatever they save then
+    /// begins anew, also when the words are the same.
+    pub(in crate::automation) fn waits_for_pick(&self) -> bool {
+        self.problem == Some(CrewPageProblem::PriceUnclear)
     }
 
     pub(super) fn found_at(&self) -> Option<&str> {
@@ -336,15 +344,19 @@ impl PageState {
     ) -> Result<(Verdict, Next), Refusal> {
         let price = match looked {
             Looked::Read(reading) => {
-                let (price, at) = reading.prices.pick(limit, self.price_at.as_ref())?;
-                let price = price.clone();
-                self.price_at.get_or_insert(at);
+                let found = reading.prices.pick(limit, self.price_at.as_ref());
+                let (price, at) = found.map_err(|not| {
+                    self.maybe = not.prices;
+                    not.problem
+                })?;
+                self.price_at = Some(at);
                 self.found(&reading);
                 self.mark = reading.mark;
                 price
             }
             Looked::Same => self.price.clone().ok_or(CrewPageProblem::NoAnswer)?,
         };
+        self.maybe.clear();
         let before = self.price.replace(price.clone());
         if before
             .as_ref()
@@ -460,6 +472,11 @@ impl PageState {
             changed_at: at(self.changed_at),
             next_look_at: at(next_look_at),
             price: self.price.clone(),
+            prices: if self.waits_for_pick() {
+                self.maybe.clone()
+            } else {
+                Vec::new()
+            },
             leaves_out: self.leaves_out,
             waits: self.waits,
             problem: self.problem,

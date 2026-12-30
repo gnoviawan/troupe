@@ -19,7 +19,8 @@ use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 /// `page_needs_browser` (it has almost no text until its own programs run),
 /// `page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it
 /// leads to another site; watch the page there), `page_no_price`,
-/// `page_price_unclear` (it has several prices and none was picked),
+/// `page_price_unclear` (it has several prices and none was picked, or another
+/// one appeared at the place of the one that is watched),
 /// `page_other_currency`, `page_already_under` (only when turning it on: the price
 /// is under the limit now) and `page_no_answer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -196,6 +197,11 @@ pub struct CrewRoutinePage {
     /// The price now, of a routine that watches one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<CrewPagePrice>,
+    /// With the problem `page_price_unclear`: the prices that may be the one that
+    /// is watched, `price` among them when it is still there. A person picks again,
+    /// and any save of the routine then begins anew.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prices: Vec<CrewPagePrice>,
     /// How many lines are left out because they change all the time.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub leaves_out: u32,

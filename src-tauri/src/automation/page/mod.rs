@@ -12,6 +12,7 @@ mod dates;
 mod fetch;
 mod html;
 mod look;
+mod place;
 mod price;
 mod robots;
 mod state;
