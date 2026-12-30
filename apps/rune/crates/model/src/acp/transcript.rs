@@ -491,8 +491,8 @@ impl State {
             if live {
                 self.note_other_turn(&session_id, turn_id);
             }
-            self.book.history.turn_began(&session_id, turn_id);
         }
+        self.book.history.turn_began(&session_id, turn_id.as_deref());
         if duplicate {
             return;
         }
