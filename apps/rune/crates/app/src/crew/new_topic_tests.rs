@@ -235,6 +235,16 @@ fn escape_in_an_empty_box_takes_the_reply_away_first_and_then_the_topic() {
 }
 
 #[test]
+fn code_does_not_offer_to_stop_with_escape_while_that_takes_the_strip() {
+    let mut rt = drawn(scenes::code_chat_scene, DESKTOP);
+    type_in(&mut rt, "");
+    update(&mut rt, |s| s.session.chat.acp.sessions.get_mut(FROM).expect("a chat").active_turn = true);
+    assert!(present(&rt, STRIP) && !says(&rt, "esc to stop"));
+    update(&mut rt, |s| s.set_topic_next(&raka(), false));
+    assert!(!present(&rt, STRIP) && says(&rt, "esc to stop"));
+}
+
+#[test]
 fn send_begins_the_topic_and_the_words_go_out_once_in_its_chat() {
     for (of, in_code) in [(scenes::chat_scene as Scene, false), (scenes::code_chat_scene, true)] {
         // On another device somebody was faster, or this one asked twice.
