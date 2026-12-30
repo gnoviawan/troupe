@@ -760,3 +760,25 @@ fn a_failed_launch_leaves_what_was_opened_meanwhile_on_screen() {
         assert!((s.route.clone(), s.new_chat.quick.clone()) == before);
     }
 }
+
+/// An empty chat has nothing to hand over: no switch is written down, and the new chat opens
+/// without a separator (`docs/in-chat-agent-switch.md`).
+#[test]
+fn an_empty_chat_starts_on_the_picked_agent_without_a_switch() {
+    for (cwd, folder) in [("/w/alpha", "/w/alpha"), (FEAT, FEAT)] {
+        let mut s = empty_chat(cwd);
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+        s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+        send(&mut s);
+        assert_eq!(calls(&s, WsRequestType::SpawnAgent)[0]["config"]["configId"], "cfg-b");
+        s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+        assert_eq!(calls(&s, WsRequestType::CreateSession)[0]["cwd"], folder);
+        s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+        s.flush_chat();
+        assert!(calls(&s, WsRequestType::RecordAgentSwitch).is_empty(), "nothing to hand over");
+        assert_eq!(chat_tabs(&s), ["chat-9"], "it takes the empty chat's tab");
+        assert!(s.session.chat.acp.agent_switches.get("chat-9").is_none_or(Vec::is_empty), "no separator");
+        let sent = calls(&s, WsRequestType::SendPrompt);
+        assert_eq!((sent.len(), sent[0]["content"][0]["text"].as_str()), (1, Some("go")), "only what was written");
+    }
+}

@@ -555,10 +555,13 @@ impl State {
             return StartSend::Restarted;
         }
         let (cwd, worktree, new_base) = match self.start_target(session) {
-            Target::Stay => {
-                self.session.worktrees.start_picks.remove(session);
-                return StartSend::Normal(send);
-            }
+            Target::Stay => match self.empty_chat_moves(session) {
+                Some((cwd, worktree)) => (cwd, worktree, None),
+                None => {
+                    self.session.worktrees.start_picks.remove(session);
+                    return StartSend::Normal(send);
+                }
+            },
             Target::Blocked(why) => {
                 log::warn!("[chat-start] an empty chat's pick cannot apply");
                 self.toast_error(why, "");
@@ -723,6 +726,26 @@ impl State {
             return;
         }
         self.remember_new_chat_agent(&config_id);
+    }
+
+    /// Where an empty chat starts again on the agent that was picked for it (`replaceEmptyChat`):
+    /// the place it runs in. It has nothing to hand over, so no switch is recorded and its
+    /// transcript opens without a separator. None without a picked agent, or with messages waiting.
+    fn empty_chat_moves(&self, session: &str) -> Option<(String, Option<LaunchWorktree>)> {
+        let armed = self.armed_config(session)?;
+        let acp = &self.session.chat.acp;
+        if acp.prompt_queues.get(session).is_some_and(|q| !q.is_empty()) {
+            return None;
+        }
+        self.session.composer.agents.iter().find(|agent| agent.id == armed)?;
+        let project = self.project_of(&crate::composer::Host::Chat(session.to_owned()))?;
+        let cwd = self.start_cwd(session)?;
+        let worktree = match self.here(session, &project) {
+            Here::Worktree(id) => self.chat_worktrees(&project).into_iter().find(|w| w.id == id).map(|w| LaunchWorktree { path: w.path, branch: w.branch }),
+            _ => None,
+        };
+        log::info!("[chat-start] an empty chat starts on the agent that was picked");
+        Some((cwd, worktree))
     }
 
     /// The agent the restart starts: an armed switch's target when that agent is listed,
