@@ -567,28 +567,42 @@ fn flat(text: &str) -> String {
 fn written(text: &str) -> String {
     let told = parts(text).into_iter().map(|part| match part {
         Part::Typed(words) => flat(&words),
-        Part::Quoted(words) => {
-            let flat = flat(&words).replace('"', "'");
-            let short: String = flat.chars().take(MAX_QUOTE_BESIDE).collect();
-            let more = if short.len() < flat.len() { "…" } else { "" };
-            format!("(quoting \"{short}{more}\")")
-        }
+        Part::Quoted(words) => quoting(&words),
     });
     told.collect::<Vec<_>>().join(" ")
 }
 
-/// What a person typed in the message `text`, without what they quote. All of it
-/// when there is nothing else in it.
-fn without_quotes(text: &str) -> String {
-    let typed = parts(text).into_iter().filter_map(|part| match part {
-        Part::Typed(words) => Some(words),
-        Part::Quoted(_) => None,
-    });
-    let typed = typed.collect::<Vec<_>>().join("\n\n");
-    if typed.trim().is_empty() {
-        text.to_string()
-    } else {
-        typed
+/// How the `words` begin that a person quotes. They cannot end their own
+/// quotation marks.
+fn quoting(words: &str) -> String {
+    let flat = flat(words).replace('"', "'");
+    let short: String = flat.chars().take(MAX_QUOTE_BESIDE).collect();
+    let more = if short.len() < flat.len() { "…" } else { "" };
+    format!("(quoting \"{}{more}\")", escape_troupe_tags(&short))
+}
+
+/// What a person quotes in the message `text`, as [`quoting`] says it, and what
+/// they typed themselves.
+fn apart(text: &str) -> (Option<String>, Option<String>) {
+    let (mut quoted, mut typed) = (Vec::new(), Vec::new());
+    for part in parts(text) {
+        match part {
+            Part::Quoted(words) => quoted.push(words),
+            Part::Typed(words) if words.trim().is_empty() => {}
+            Part::Typed(words) => typed.push(words),
+        }
+    }
+    let quoted = (!quoted.is_empty()).then(|| quoting(&quoted.join(" ")));
+    (quoted, (!typed.is_empty()).then(|| typed.join("\n\n")))
+}
+
+/// What a person asked for in the message `text`: what they typed, as `quote`
+/// gives it. What they quote is told only when there is nothing else.
+fn asked_for(text: &str, quote: impl Fn(&str) -> String) -> String {
+    match apart(text) {
+        (_, Some(typed)) => quote(&typed),
+        (Some(quoted), None) => quoted,
+        (None, None) => quote(text),
     }
 }
 
