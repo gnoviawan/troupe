@@ -251,6 +251,12 @@ impl State {
     pub(crate) fn mcp_fetched(&mut self, effect: Effect, result: Result<Value, HttpError>) {
         match &effect {
             Effect::ProbeMcpServer { server, .. } => {
+                let id = server.get("id").and_then(Value::as_str).unwrap_or_default();
+                if matches!(result, Err(HttpError::Network(_))) {
+                    self.mcp_ui.unasked.insert(id.to_owned());
+                } else {
+                    self.mcp_ui.unasked.remove(id);
+                }
                 let reply = result.unwrap_or_else(|e| {
                     let name = server.get("name").and_then(Value::as_str).unwrap_or_default();
                     log::warn!("[acp-mcp-probe.probeMcpServer] MCP probe transport failed for server '{name}' ({e})");

@@ -38,7 +38,7 @@ pub(crate) mod apps_install;
 mod apps_scenes;
 pub use apps_scenes::{
     all_light_scene as apps_all_light_scene, all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
-    empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
+    away_light_scene as apps_away_light_scene, away_scene as apps_away_scene, empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
     hidden_scene as apps_hidden_scene, installed_scene as apps_scene, nothing_scene as apps_nothing_scene,
     searching_scene as apps_searching_scene, sheet_refused_scene as apps_sheet_refused_scene, sheet_scene as apps_sheet_scene,
     remove_scene as apps_remove_scene, sign_in_scene as apps_sign_in_scene, sign_out_scene as apps_sign_out_scene,
@@ -84,7 +84,7 @@ mod approval_scenes;
 pub use approval_scenes::{
     chat_scene as approval_chat_scene, command_scene as approval_command_scene, edit_scene as approval_edit_scene,
     many_scene as approval_many_scene, payment_scene as approval_payment_scene, question_scene, sent_scene as approval_sent_scene,
-    shape_scene as approval_shape_scene, today_waiting_scene, unseen_scene as approval_unseen_scene,
+    went_scene as approval_went_scene, shape_scene as approval_shape_scene, today_waiting_scene, unseen_scene as approval_unseen_scene,
 };
 mod about_folder;
 mod about_saved;

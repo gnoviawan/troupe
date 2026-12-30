@@ -145,7 +145,9 @@ pub(crate) fn scrolls(list: El, name: &str) -> El {
     let gone = name.to_owned();
     list.on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| {
         s.crew_ui.approval.stood.places.scrolled(&scrolled, at);
-        tx.live_only();
+        if !s.crew_ui.talk.steady.scrolled(&scrolled, at) {
+            tx.live_only();
+        }
     })
     .on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| {
         if !s.crew_ui.approval.stood.places.laid(&laid, rect) {
@@ -153,6 +155,7 @@ pub(crate) fn scrolls(list: El, name: &str) -> El {
         }
     })
     .on_unmount(move |s: &mut State, tx: &mut Tx| {
+        s.crew_ui.talk.steady.forget(&gone);
         // The same talk can be on the page that comes now, where its card settles again.
         if !s.crew_ui.approval.stood.places.forget(&gone) {
             tx.live_only();
@@ -167,6 +170,7 @@ pub(crate) fn stands(card: El, list: &str, id: &str) -> El {
         // What of this the page shows: whether the buttons are dim, and whether it is in view.
         let shows = |s: &State| (s.crew_card_settles(&list, &id), s.crew_ui.approval.stood.places.side(&list, &id));
         let before = shows(s);
+        s.crew_ui.talk.steady.card(&list, rect[3]);
         let stood = &mut s.crew_ui.approval.stood;
         let at = stood.drawn_at();
         stood.places.drawn(&list, &id, rect, at);

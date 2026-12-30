@@ -337,6 +337,23 @@ fn a_press_on_the_quote_goes_to_the_message_and_marks_it_for_a_moment() {
     }
 }
 
+/// Two teammates can say the same, as "Done." is said often.
+#[test]
+fn a_quote_leads_to_the_words_of_its_author_when_somebody_else_said_the_same_after() {
+    let mut s = scene(crew::group_replied_scene);
+    let room = &s.crew_ui.rooms.group(GROUP).expect("the room").room;
+    let said = room.turns().find(|turn| turn.id == "t-stock").and_then(model::crew_rooms::Turn::said).expect("what Bima said").to_owned();
+    let replies = [("last", "Bima", "t-stock"), ("renamed", "Bimo", "t-raka")].map(|(id, name, to)| (id, quoted(name, &said).expect("a quote"), to));
+    let mut rows = vec![crate::crew_rooms_tests::turn("t-raka", 30, &json!({"state": "done", "text": said, "finishedAt": 2}))];
+    for (seq, (id, reply, _)) in (31..).zip(&replies) {
+        rows.push(json!({"kind": "message", "id": id, "seq": seq, "rev": seq, "groupId": GROUP, "at": seq, "text": reply.over(TYPED), "mentions": []}));
+    }
+    s.apply(room_delta(&json!(rows)));
+    for (id, reply, to) in &replies {
+        assert_eq!(s.answered_by(&model::crew_rooms::scope(GROUP), id, reply).as_deref(), Some(*to), "{id}");
+    }
+}
+
 #[test]
 fn a_quote_of_a_message_that_is_not_here_leads_nowhere() {
     let label = |rt: &Runtime<State>, key: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label.clone());

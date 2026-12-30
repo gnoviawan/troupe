@@ -203,7 +203,9 @@ fn works(p: &Page, turn: &Turn) -> El {
     if writes || doing.what == "writing" && p.room.has_quiet_row(turn) {
         doing.what = if writes { "writing" } else { "working" }.to_owned();
     }
-    doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing)
+    let line = doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing);
+    // The first words take its place in Crew, also under steps, so it is as high as a line of them.
+    if p.look().code { line } else { line.min_h(p.look().prose().line_height) }
 }
 
 /// The side of Skip on a phone.

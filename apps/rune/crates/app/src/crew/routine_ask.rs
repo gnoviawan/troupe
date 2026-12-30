@@ -2,7 +2,7 @@
 //! Routines tab has one, and so does Schedule, where the foot picks who gets the sentence.
 
 use model::crew_routines::{MAX_ASK_BYTES, Whose, clip_bytes};
-use rune::{El, TextEdit, col, row, text};
+use rune::{El, TextEdit, TextStyle, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
@@ -13,7 +13,7 @@ use ui::pointer::TOUCH_TARGET;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
-use super::page::is_small_phone;
+use super::page::{is_small_phone, window_width};
 use super::routine_commands::words;
 use super::routines::who::{self, AskTo};
 use super::routines::{Act, RoutinesUi};
@@ -143,9 +143,8 @@ impl State {
         let name = self.crew.members.iter().find(|m| m.id == by).map_or(by, |m| m.name.as_str());
         let note = match &result {
             Ok(_) => AskNote::Sent,
-            Err(e) if e.code == "CREW_MEMBER_BUSY" => {
-                AskNote::Failed(format!("{name} is busy. Try again in a moment."))
-            }
+            // The sentence stands there still, with its button.
+            Err(e) if e.code == "CREW_MEMBER_BUSY" => AskNote::Failed(format!("{name} is busy.")),
             Err(e) => AskNote::Failed(words(e)),
         };
         let ui = &mut self.crew_ui.routines;
@@ -175,6 +174,84 @@ impl State {
 pub(super) fn first_words(to: &AskTo) -> String {
     let words = format!("{} sets it up and shows it to you first", to.by.name);
     to.group.map_or(words.clone(), |group| format!("{} · {words}", group.name))
+}
+
+const NOTE: &str = "crew-routine-ask-note";
+const OPEN: &str = "crew-routine-ask-open";
+const OPEN_CHAT: &str = "Open chat";
+
+fn foot_font(phone: bool) -> TextStyle {
+    sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0)
+}
+
+/// What of a phone's window is not there for words beside "Use a form": the sides of the page and of
+/// the foot, the button and the gap, and with a picker its face, its chevron and what is between.
+const BESIDE_FORM: f32 = 175.0;
+const BESIDE_PICKER: f32 = 239.0;
+/// How much less of it a small phone has.
+const SMALLER: f32 = 28.0;
+
+/// The foot of the box on a phone while it tells how a sentence went. It is as tall as before the
+/// sentence was sent, and the picker and "Use a form" stay where they are: nothing under the box moves.
+/// Only a reason that has no room between the two stands under them.
+fn told_on_phone(t: &'static Tokens, to: &AskTo, note: &AskNote, whom: Option<El>, form: El) -> El {
+    let c = &t.colors;
+    let name = &to.by.name;
+    let picks = whom.is_some();
+    let small_phone = is_small_phone();
+    let link = sans(15.0, 500.0, 18.0);
+    // "Open chat" is whole between the two, and a long name in the picker gives way to it.
+    let least = rune::text::advance(OPEN_CHAT, link).ceil();
+    let say = |words: String, ink| text(words).key(NOTE).role("status").font(foot_font(true)).color(ink).wrap().min_w(0.0);
+    let (mut between, mut under) = (None, None);
+    match note {
+        // The picker says who gets it.
+        AskNote::Sending => {
+            let words = if picks { "Sending…".to_owned() } else { format!("Sending to {name}…") };
+            between = Some(say(words, c.muted_foreground));
+        }
+        // The member may answer with a question instead of a routine: that is in the chat.
+        AskNote::Sent => {
+            let words = if picks { "Sent.".to_owned() } else { format!("Sent to {name}.") };
+            let member = to.by.id.clone();
+            let open = col()
+                .key(OPEN)
+                .role("button")
+                .label(format!("Open chat with {name}"))
+                .min_h(TOUCH_TARGET)
+                .min_w(0.0)
+                .justify_center()
+                .radius(6.0)
+                .focusable(true)
+                .focus_ring(2.0, 0.0, c.focus_ring)
+                .hover(c.foreground.alpha(0.04))
+                .child(say(words, c.muted_foreground))
+                .child(text(OPEN_CHAT).font(link).color(c.foreground).single_line())
+                .on_press(move |s: &mut State| s.open_member_here(&member));
+            between = Some(open);
+        }
+        AskNote::Failed(why) => {
+            let taken = if picks { BESIDE_PICKER + rune::text::advance(to.owner().name(), foot_font(true)) } else { BESIDE_FORM };
+            let taken = if small_phone { taken - SMALLER } else { taken };
+            // Two lines are as tall as the button, and a line seldom breaks at its very end.
+            let fits = window_width().is_none_or(|width| rune::text::advance(why, foot_font(true)) <= 1.6 * (width - taken));
+            let said = say(why.clone(), c.destructive);
+            if fits {
+                between = Some(said);
+            } else {
+                under = Some(said.w_full().pr(8.0).pb(10.0));
+            }
+        }
+    }
+    let line = row()
+        .w_full()
+        .min_h(TOUCH_TARGET)
+        .gap(if small_phone { 4.0 } else { 8.0 })
+        .items_center()
+        .children(whom)
+        .child(row().key("between").grow(1.0).min_w(least).children(between))
+        .child(form.shrink_by(0.0));
+    col().w_full().pl(16.0).pr(8.0).child(line).children(under)
 }
 
 /// The sentence box: a raised one-line field over a foot that says what happens to it. `whom`
@@ -247,6 +324,22 @@ pub(super) fn ask(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, whom: 
             ),
         &t.shadows.shadow_control,
     );
+    let form = Button::new("Use a form")
+        .variant(ButtonVariant::Ghost)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .disabled(s.routines_locked())
+        .build(t)
+        .key("crew-routine-new")
+        .on_press(move |s: &mut State| s.new_routine_for(new.clone()));
+    // Room for who sets it up.
+    let form = match phone {
+        true if small_phone => form.px(10.0),
+        true => form.px(12.0),
+        false => form,
+    };
+    if let Some(note) = ui.ask_note.as_ref().filter(|_| phone) {
+        return boxed(t, card, told_on_phone(t, to, note, whom, form));
+    }
     let note = match &ui.ask_note {
         // On a phone there is room for one line beside the button, as on Schedule.
         None if phone => whom.is_none().then(|| (format!("{} sets it up", m.name), c.muted_foreground)),
@@ -259,9 +352,9 @@ pub(super) fn ask(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, whom: 
     };
     let note = note.map(|(words, ink)| {
         text(words)
-            .key("crew-routine-ask-note")
+            .key(NOTE)
             .role("status")
-            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+            .font(foot_font(phone))
             .color(ink)
             .wrap()
             .grow(1.0)
@@ -271,8 +364,8 @@ pub(super) fn ask(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, whom: 
     // The member may answer with a question instead of a routine: that is in the chat.
     let chat = (ui.ask_note == Some(AskNote::Sent)).then(|| {
         let member = m.id.clone();
-        small(t, "Open chat", ButtonVariant::Ghost, phone)
-            .key("crew-routine-ask-open")
+        small(t, OPEN_CHAT, ButtonVariant::Ghost, phone)
+            .key(OPEN)
             .on_press(move |s: &mut State| s.open_member_here(&member))
     });
     let foot = row()
@@ -282,20 +375,12 @@ pub(super) fn ask(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, whom: 
         .pr(8.0)
         .gap(if small_phone { 4.0 } else { 8.0 })
         .items_center();
-    let form = Button::new("Use a form")
-        .variant(ButtonVariant::Ghost)
-        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-        .disabled(s.routines_locked())
-        .build(t)
-        .key("crew-routine-new")
-        .on_press(move |s: &mut State| s.new_routine_for(new.clone()));
     let foot = if alone { foot.justify_between() } else { foot.flex_wrap() };
-    let foot = foot
-        .children(whom)
-        .children(note)
-        .children(chat)
-        // Room for who sets it up.
-        .child(if small_phone { form.px(12.0) } else { form });
+    boxed(t, card, foot.children(whom).children(note).children(chat).child(form))
+}
+
+fn boxed(t: &Tokens, card: El, foot: El) -> El {
+    let c = &t.colors;
     col()
         .key("crew-routine-ask-box")
         .w_full()
