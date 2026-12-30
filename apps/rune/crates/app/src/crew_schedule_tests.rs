@@ -694,7 +694,7 @@ fn on_a_phone_a_sent_sentence_moves_nothing_under_the_box() {
             s.crew.members.iter_mut().find(|m| m.id == id).expect("the teammate").name = name.to_owned();
             let whose = Whose::Member(id.clone());
             // What the picker says from when it is sent: only the name.
-            s.crew_ui.routines.ask_whose = Some(whose.clone());
+            s.ask_someone_else(whose.clone());
             let mut rt = runtime_with(s, size);
             let at = |rt: &rune::Runtime<State>| STAYS.map(|key| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0);
             let height = |rt: &rune::Runtime<State>| at(rt).map(|rect| (rect[1], rect[3]));

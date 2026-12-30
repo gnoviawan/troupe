@@ -310,7 +310,7 @@ fn nothing_drops_in_a_group_when_its_question_is_answered() {
             rt.update(|s, _| s.apply(ended(&json!({"state": "stopped"}))));
             stays(&mut rt, "the end of the other turn, which had no word");
 
-            let entries = crate::crew::group_transcript::ENTRIES;
+            let entries = "crew-group-entries";
             let room = |rt: &Runtime<State>, last: &str| {
                 let ([_, y, _, h], [_, at, _, high]) = (rect(rt, entries), rect(rt, last));
                 y + h - at - high
