@@ -239,7 +239,7 @@ pub fn code_group_topics_scene(s: &mut State) {
 
 /// The new topic is for Raka, whose turn before it is not over: `old` says what it still does.
 fn group_waits(s: &mut State, old: &Value) {
-    let mut ends = json!({"state": "running", "finishedAt": null});
+    let mut ends = json!({"state": "running", "finishedAt": null, "chatId": "crew-shop-raka"});
     ends.as_object_mut().expect("scene turn").extend(old.as_object().expect("scene turn").clone());
     let mut began = message("@Raka what do we post when it rains?", &json!(["raka"]));
     let at = began["at"].as_i64().expect("scene time") + 6 * MINUTE;
