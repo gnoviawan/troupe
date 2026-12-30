@@ -723,10 +723,12 @@ impl State {
 
     /// The store watch supplies the initial device place without reserving a call id.
     pub(crate) fn read_crew_place(&mut self) {
-        self.send(client::ws::Command::Watch {
-            watch: troupe_protocol::ws::WsWatchName::Store,
-            scope: self.device_key(crew::KEY),
-        });
+        for key in [crew::KEY, crew::WORDS_KEY] {
+            self.send(client::ws::Command::Watch {
+                watch: troupe_protocol::ws::WsWatchName::Store,
+                scope: self.device_key(key),
+            });
+        }
     }
 
     pub(crate) fn crew_place_read(
@@ -742,12 +744,13 @@ impl State {
                     .filter(|v| !v.is_null())
                 {
                     match serde_json::from_value::<Record>(value) {
-                        Ok(record) => {
+                        Ok(mut record) => {
                             log::info!(
                                 "[crew] restored {:?} / {:?}",
                                 record.mode,
                                 record.crew_page
                             );
+                            self.crew_words_kept_before(std::mem::take(&mut record.words_left));
                             self.crew.hydrate(record);
                             // Crew keeps its page for later: the address asked for Code.
                             if opened_in_code {

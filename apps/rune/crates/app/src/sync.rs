@@ -653,6 +653,7 @@ impl State {
         profiles.relink();
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
+            words: if kept { self.crew_ui.words } else { Default::default() },
             about,
             about_tab,
             role,
@@ -768,6 +769,9 @@ impl State {
                 self.restore_group_tabs();
             }
             return;
+        }
+        if scope == self.device_key(model::crew::WORDS_KEY) {
+            return self.crew_words_watched(state);
         }
         if scope == model::settings::mcp::KEY {
             return self.mcp_watched(state);

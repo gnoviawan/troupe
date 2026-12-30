@@ -23,6 +23,10 @@ use crate::workspace::GroupPlace;
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
 pub const KEY: &str = "crew/workspace";
 
+/// Device-store key of [`State::words_left`]. A window that shows only one chat writes it while somebody
+/// types, and knows nothing of the place that another one is at.
+pub const WORDS_KEY: &str = "crew/words-left";
+
 /// Shown where the user's computer has a Troupe from before Crew.
 pub const OUTDATED: &str = "Your computer has an older Troupe. Update it to use Crew.";
 
@@ -168,7 +172,8 @@ pub struct State {
     pub messenger_put_away: Option<String>,
     /// As in [`Record::long_talks_put_away`].
     pub long_talks_put_away: BTreeMap<String, String>,
-    /// As in [`Record::words_left`].
+    /// Where this device saved what is half written in the talk with each teammate: the store key of the
+    /// draft, which ends with the chat. The talk can go on in another chat while the app is away.
     pub words_left: BTreeMap<String, String>,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
@@ -270,7 +275,7 @@ impl State {
             group_tabs: self.group_tabs.clone(),
             messenger_put_away: self.messenger_put_away.clone(),
             long_talks_put_away: self.long_talks_put_away.clone(),
-            words_left: self.words_left.clone(),
+            words_left: BTreeMap::new(),
         }
     }
 
@@ -293,7 +298,6 @@ impl State {
         self.group_tabs = record.group_tabs;
         self.messenger_put_away = record.messenger_put_away;
         self.long_talks_put_away = record.long_talks_put_away;
-        self.words_left = record.words_left;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();
