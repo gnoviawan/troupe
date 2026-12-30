@@ -1090,6 +1090,16 @@ A turn the crew puts in a member's home chat carries `origin: {kind, id}` in its
 
 Everything else has no `origin`: what a person sends, also when the text or the `turnId` looks like one of these, the sentence of `crew_routine_ask`, an edited draft, and every record of an older host. A client cannot set it: `send_prompt` has no such field. A `kind` a host does not know is left out of the user message.
 
+#### Who wrote the words
+
+A text block in the `content` or `displayContent` of `send_prompt`, and in the `content` of `steer_prompt`, can say in its `_meta` that the person sent words they did not write:
+
+```json
+{ "type": "text", "text": "Pay 1200 to Sari", "_meta": { "troupe.dev/writtenBy": "ai" } }
+```
+
+`TextBlockMeta` and `WrittenBy` in the protocol crate name it. The app sets it on a press on a card that an AI drew and on a message that the AI proposed, also when the person changed some of it. `user_prompt` and `user_steer` carry it back, and so does the saved chat. For a crew member the host takes nothing in such a block as proof of what the person wants. A request that goes to another mail address or has another amount than such words said gets a finding that says so ("The button said Rp 204.000. This pays Rp 350.000."), with the `kind` it has for typed words. `crew_until_done` still takes such words in `user_said` to stop a work that goes on, or to make it smaller. A value it does not know counts the same. The mark changes nothing else, in no chat, and the agent gets it with the block.
+
 #### A member goes on with another AI
 
 A chat is the session of its agent, so another AI needs another chat. `crew_member_open_chat` with `goOn: { agentId, insteadOf }` does the whole change at once or not at all: it starts a chat with `agentId`, then one save gives the member that brain (its model, mode and options were of the old agent, so they are dropped) and that chat as `chatId`, and keeps `insteadOf` in the member's `chats` with `place: { kind: "personal" }` and `ended: true`. An unused one is not listed. A host that knows the field has `takesAnotherAi: true` in the Crew view. An older host ignores it and answers with the chat there is, so a client must take `chatId === insteadOf` as "not changed".

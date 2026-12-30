@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use serde_json::Value;
+use troupe_protocol::ws::is_written_by_another;
 
 use super::{is_prompt, load, turn_of_prompt, ReadChatError};
 use crate::acp::host_mcp::read_chat::{chat_from_records, Names, Role};
 use crate::acp::session_persistence::{
-    PersistedEventRecord, SessionMetadata, SessionPersistence, SessionPersistenceError,
+    PersistedEventRecord, SessionMetadata, SessionPersistence, SessionPersistenceError, SENT,
 };
 
 /// One prompt of a chat and what its agent said last before the next one.
@@ -21,6 +22,9 @@ pub struct Talk {
     /// When it was asked (epoch ms).
     pub at: u64,
     pub asked: String,
+    /// The user sent `asked` and did not write it: it is of a button that an AI
+    /// drew.
+    pub is_by_ai: bool,
     pub said: Option<String>,
 }
 
@@ -62,10 +66,24 @@ fn talks_of(metadata: &SessionMetadata, records: &[PersistedEventRecord]) -> Vec
                 origin: origin.and_then(Value::as_str).map(str::to_string),
                 at: prompt.recorded_at,
                 asked: body(Role::User).unwrap_or_default(),
+                is_by_ai: is_last_by_ai(&records[start..end]),
                 said: body(Role::Assistant),
             }
         })
         .collect()
+}
+
+/// Whether an AI wrote what the user sent last in `records`.
+fn is_last_by_ai(records: &[PersistedEventRecord]) -> bool {
+    let sent = records.iter().rev();
+    let sent = sent.filter(|record| SENT.contains(&record.type_.as_str()));
+    let mut blocks = sent.filter_map(|record| record.payload["content"].as_array());
+    let has_words = |block: &Value| {
+        let text = block["text"].as_str();
+        text.is_some_and(|text| !text.trim().is_empty())
+    };
+    let last = blocks.find(|blocks| blocks.iter().any(has_words));
+    last.is_some_and(|blocks| blocks.iter().any(is_written_by_another))
 }
 
 #[cfg(test)]

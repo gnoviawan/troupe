@@ -7,6 +7,7 @@ use model::acp::Event;
 use rune::{El, Tx};
 use serde_json::json;
 use theme::Tokens;
+use troupe_protocol::ws::written_by_ai;
 use ui::markdown::{CardAsk, CardCall, CardEdit, CardHooks, CardPage, CardView};
 use ui::overlay::ToastKind;
 use ui::settings::{card, described, switch_row};
@@ -82,7 +83,8 @@ impl State {
                 log::info!("[chat] a card sends a message to {session}");
                 // A stopped chat resumes first, as for the composer's own send.
                 self.start_auto_resume(session);
-                self.acp_step(Event::SendPrompt(session.to_owned(), words));
+                // An AI drew the button and wrote what it says.
+                self.acp_step(Event::SendPromptBlocks(session.to_owned(), vec![written_by_ai(&words)], None));
             }
         }
     }

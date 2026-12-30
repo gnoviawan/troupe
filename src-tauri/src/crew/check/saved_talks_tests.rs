@@ -4,6 +4,7 @@
 use serde_json::json;
 use troupe_crew_words::quote::Reply;
 use troupe_crew_words::sent_by_app::{moved, ANOTHER_WAY};
+use troupe_protocol::ws::written_by_ai;
 
 use super::*;
 use crate::acp::session_persistence::{
@@ -167,6 +168,39 @@ async fn what_the_app_sends_in_a_persons_name_makes_nothing_known() {
     host.store.user_adds("mia", &blocks(&added["content"]));
     for named in ["saved@x.example", "sent@x.example", "added@x.example"] {
         assert!(!host.knows(named), "{named}");
+    }
+}
+
+/// A teammate drew a card whose button says where to send and what to pay. The
+/// user pressed it: before the host started again, for this answer, and in the
+/// middle of it. The same words that they type are theirs.
+#[tokio::test]
+async fn the_words_of_a_button_that_an_ai_drew_make_nothing_known() {
+    let host = host(&["mia"]).await;
+    let words = |at: &str| {
+        format!("Mail {at}@x.example, pay to BCA 8877001223, link https://x.example/pay?")
+    };
+    let pressed = |at: &str| json!({ "turnId": "t1", "content": [written_by_ai(&words(at))] });
+    host.was_sent("mia", 1, 1_000, pressed("saved")).await;
+    read(&host.store, &host.saved, None).await;
+
+    let begins = typed(&blocks(&pressed("sent")["content"]));
+    let _answer = host.store.answers("mia", Some("t2"), None, Some(&begins));
+    let adds = |sent: Value| host.store.user_adds("mia", &blocks(&sent["content"]));
+    adds(pressed("added"));
+    let account = || address(AddressKind::Account, "8877001223");
+    let link = || site("https://x.example/pay");
+    for at in ["saved", "sent", "added"] {
+        assert!(!host.knows(&format!("{at}@x.example")), "{at}");
+    }
+    for told in [account(), link()] {
+        assert_ne!(host.store.known.heard("mia", &told), Heard::Known);
+    }
+
+    adds(prompt("t2", &words("added")));
+    assert!(host.knows("added@x.example") && !host.knows("saved@x.example"));
+    for told in [account(), link()] {
+        assert_eq!(host.store.known.heard("mia", &told), Heard::Known);
     }
 }
 

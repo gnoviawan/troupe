@@ -55,7 +55,7 @@ fn slip(shown: &str, kind: SlipKind) -> Strange {
 fn figure(shown: &str, by_user: bool) -> Figure {
     Figure {
         shown: shown.to_string(),
-        by_user,
+        by: if by_user { By::User } else { By::Member },
     }
 }
 
@@ -108,9 +108,19 @@ fn every_kind_has_its_sentence() {
             Strange::Elsewhere {
                 address: mail("agus@kopilain.example"),
                 named: mail("sari@tokosari.example"),
+                by_button: false,
             },
             "agus@kopilain.example",
             "You wrote sari@tokosari.example. This goes to agus@kopilain.example.",
+        ),
+        (
+            Strange::Elsewhere {
+                address: mail("agus@kopilain.example"),
+                named: mail("sari@tokosari.example"),
+                by_button: true,
+            },
+            "agus@kopilain.example",
+            "The button said sari@tokosari.example. This goes to agus@kopilain.example.",
         ),
         (
             Strange::Link {
@@ -184,6 +194,10 @@ fn every_kind_has_its_sentence() {
 #[test]
 fn an_amount_is_named_beside_the_one_it_was_compared_with() {
     let than = figure("Rp 204.000", true);
+    let button = Figure {
+        by: By::Button,
+        ..than.clone()
+    };
     let table = [
         (
             SlipKind::Times {
@@ -220,6 +234,16 @@ fn an_amount_is_named_beside_the_one_it_was_compared_with() {
         (
             SlipKind::Other { than },
             "You wrote Rp 204.000. This pays Rp 2.040.",
+        ),
+        (
+            SlipKind::Swapped {
+                than: button.clone(),
+            },
+            "Rp 2.040 is not the Rp 204.000 the button said. Two digits are swapped.",
+        ),
+        (
+            SlipKind::Other { than: button },
+            "The button said Rp 204.000. This pays Rp 2.040.",
         ),
         (
             SlipKind::Nowhere,
@@ -306,6 +330,7 @@ fn what_may_be_a_secret_is_not_named() {
         Strange::Elsewhere {
             address: hidden(AddressKind::Mail),
             named: mail("sari@tokosari.example"),
+            by_button: true,
         },
         Strange::Account {
             address: hidden(AddressKind::Account),

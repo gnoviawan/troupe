@@ -74,7 +74,7 @@ fn quote((by, words): &(By, &str)) -> Option<String> {
     };
     let said = match by {
         By::User => asked_for(words, quoted),
-        By::Itself | By::Routine | By::Teammate(_) => quoted(words),
+        By::Itself | By::Button | By::Routine | By::Teammate(_) => quoted(words),
     };
     Some(format!("{who}: {said}"))
 }

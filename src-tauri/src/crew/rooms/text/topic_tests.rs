@@ -40,6 +40,14 @@ fn a_message_that_only_quotes_is_told_as_a_quote() {
     assert!(block.contains(line), "{block}");
 }
 
+/// "Not yet" holds back, whoever wrote it. It is not told as the user's words.
+#[test]
+fn a_button_that_was_pressed_last_is_told_as_one() {
+    let block = topic_block(Topic::Begins, &[(By::Button, "Don't send it yet")]);
+    let line = "\nThe user pressed a button that you drew: \"Don't send it yet\"\n";
+    assert!(block.contains(line), "{block}");
+}
+
 /// It comes in the middle of the topic too, so it is true at any time there.
 #[test]
 fn a_topic_that_goes_on_is_not_told_that_it_begins() {

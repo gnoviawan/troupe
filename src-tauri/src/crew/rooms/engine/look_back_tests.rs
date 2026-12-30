@@ -3,6 +3,8 @@
 
 use super::files_tests::{file, send, PNG};
 use super::*;
+use troupe_protocol::ws::written_by_ai;
+
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::acp::session_persistence::{replay_reads, PersistedEventRecord, SESSION_SCHEMA_VERSION};
 use crate::crew::another_ai::GoOn;
@@ -308,6 +310,10 @@ async fn a_groups_words_in_the_own_chat_are_not_told_as_the_users() {
         ("Woken for it", json!({ "turnId": woken })),
         ("From the user", json!({ "turnId": "typed" })),
         ("By itself", json!({ "turnId": "idea-1-self" })),
+        (
+            "On a button",
+            json!({ "content": [written_by_ai("On a button")] }),
+        ),
     ];
     for (seq, (asked, more)) in (1..).step_by(2).zip(turns) {
         talked(&history, "ana", seq, asked, &format!("{asked}: done"), more);
@@ -315,6 +321,9 @@ async fn a_groups_words_in_the_own_chat_are_not_told_as_the_users() {
     let own = finds(&host, &chat_of("ana"), at("user")).await;
     assert!(own.contains("From the user: done"), "{own}");
     assert!(own.contains("you began this by yourself. You said: \"By itself: done\""));
+    // The member drew the button, so its words are not the user's.
+    assert!(own.contains("the user asked: \"From the user\""), "{own}");
+    assert!(own.contains("you worked on \"On a button\""), "{own}");
     for hidden in ["From the group", "Sent by the group", "Woken for it"] {
         assert!(!own.contains(hidden), "{own}");
     }

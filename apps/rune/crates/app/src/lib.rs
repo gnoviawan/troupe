@@ -157,6 +157,7 @@ mod composer_drafts_tests;
 mod composer_fold;
 #[cfg(test)]
 mod composer_fold_tests;
+mod composer_from_ai;
 mod composer_keys;
 mod composer_launch_focus;
 #[cfg(test)]

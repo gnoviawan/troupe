@@ -125,6 +125,7 @@ impl State {
             return false;
         };
         let Some(text) = step.text else { return self.history_took(host) };
+        self.note_sent_before(host, &text);
         if !browsing {
             log::info!("[composer-prompt-history] browse started ({} prompts)", entries.len());
         } else if step.nav.index.is_none() {

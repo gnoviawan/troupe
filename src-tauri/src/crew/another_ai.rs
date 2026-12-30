@@ -496,15 +496,17 @@ async fn has_words(history: &Arc<SessionPersistence>, chat: &str) -> bool {
     said.map_or(true, |said| !said.is_empty())
 }
 
-/// What the user wrote last in a chat, and the answer.
+/// What the user wrote last in a chat, or the button that they pressed, and the
+/// answer.
 fn last_words(said: &[Talk]) -> Vec<(By, &str)> {
     let last = said.iter().rev().find(|talk| talk.origin.is_none());
     let Some(last) = last else {
         return Vec::new();
     };
     let answer = last.said.as_deref().map(|said| (By::Itself, said));
-    let asked = (By::User, last.asked.as_str());
-    [asked].into_iter().chain(answer).collect()
+    let by = if last.is_by_ai { By::Button } else { By::User };
+    let asked = [(by, last.asked.as_str())];
+    asked.into_iter().chain(answer).collect()
 }
 
 /// [`CrewStore::said_before`] on this host.
@@ -516,6 +518,8 @@ pub(crate) async fn said_before(acp: &AcpManager, chat: &str) -> Option<String> 
 fn lines(talk: &Talk) -> Vec<String> {
     let asked_by = if talk.origin.is_some() {
         "Troupe"
+    } else if talk.is_by_ai {
+        "The user pressed a button that you drew"
     } else {
         "The user"
     };

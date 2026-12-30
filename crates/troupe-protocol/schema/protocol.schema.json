@@ -4258,6 +4258,16 @@
       "required": ["terminals"],
       "type": "object"
     },
+    "TextBlockMeta": {
+      "description": "What Troupe says of a text block in its `_meta`, in the content of\n`send_prompt` and `steer_prompt` and in what the host recorded of them. It is\nnot how the block is drawn. A host that does not know it takes the words for\nthe person's.",
+      "properties": {
+        "troupe.dev/writtenBy": {
+          "$ref": "#/$defs/WrittenBy",
+          "description": "Only on words that the person sent and did not write: they pressed a\nbutton in a card that an AI drew, or took the message that it proposed.\nIt stays when they changed some of it. A value that the host does not\nknow says as well that they are not the person's."
+        }
+      },
+      "type": "object"
+    },
     "TitleSource": {
       "description": "Who named a chat; a local alias wins over every other source.",
       "enum": ["background_generated", "agent_supplied", "derived_first_message", "local_alias"],
@@ -4796,6 +4806,11 @@
       },
       "required": ["type", "payload"],
       "type": "object"
+    },
+    "WrittenBy": {
+      "description": "Who wrote the words of a message, when it wasn't the person who sent it.",
+      "enum": ["ai"],
+      "type": "string"
     },
     "WsAgentSummary": {
       "description": "One element of the `list_agents` reply. Older hosts omit the session lists.",

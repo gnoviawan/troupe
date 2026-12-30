@@ -90,7 +90,7 @@ fn a_smaller_number_alone_changes_the_total_and_nothing_else() {
         goal: "Two suppliers".to_string(),
         total: Some(2),
         parts: vec![seen("One"), part("Two", false)],
-        is_only_less: true,
+        takes_away: TakesAway::Number,
         ..told(CHAT, "message", by)
     };
     let mut works = vec![new_work(told(CHAT, "answer", by_words()))];

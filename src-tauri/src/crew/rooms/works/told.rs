@@ -25,14 +25,23 @@ pub struct Told {
     /// All parts, with what the host found of each proof in `found`. Of a part
     /// that is not proven to be missing, `None` stands for unchecked.
     pub parts: Vec<CrewWorkPart>,
-    /// The person wrote no more than a smaller number. It counts for `total` of
-    /// a job that goes on, and for nothing else.
-    pub is_only_less: bool,
+    /// What it may do to a job that goes on without words in `by`.
+    pub takes_away: TakesAway,
     pub next: Wish,
     /// Only with [`Wish::Wait`].
     pub wait_ms: Option<u64>,
     /// One sentence for the person.
     pub why: Option<String>,
+}
+
+/// What may become less by words that prove nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakesAway {
+    Nothing,
+    /// The person wrote no more than a smaller number. It counts for `total`.
+    Number,
+    /// The person sent what an AI wrote. It counts for `total` and for parts.
+    Parts,
 }
 
 /// Who began the turn of a call.
@@ -288,17 +297,30 @@ impl Work {
     /// stops it, or still names a part of it.
     fn is_changed_by(&self, told: &Told) -> bool {
         let is_its = |part: &CrewWorkPart| find(&self.before, &part.text).is_some();
-        let is_person = told.words().is_some() || self.gets_smaller(told);
+        let is_person = told.words().is_some() || self.gets_smaller(told) || self.gets_less(told);
         is_person && (told.next == Wish::UserStopped || told.parts.iter().any(is_its))
     }
 
     fn gets_smaller(&self, told: &Told) -> bool {
         let (_, of) = work_progress(&self.parts, self.total);
-        told.is_only_less && self.is_running() && told.total.is_some_and(|total| total < of)
+        told.takes_away != TakesAway::Nothing
+            && self.is_running()
+            && told.total.is_some_and(|total| total < of)
+    }
+
+    /// Whether the call may leave out parts, because it brings no new work.
+    fn gets_less(&self, told: &Told) -> bool {
+        let is_old_or_done = |part: &CrewWorkPart| {
+            let is_done = part.done && part.found != Some(CrewWorkFound::Missing);
+            is_done || find(&self.before, &part.text).is_some()
+        };
+        told.takes_away == TakesAway::Parts
+            && self.is_running()
+            && told.parts.iter().all(is_old_or_done)
     }
 
     /// A call about this job. Without the person's words it can neither end nor
-    /// get smaller.
+    /// get smaller, but for what the call may take away.
     fn hear(&mut self, told: Told, now: u64) -> Result<Vec<String>, WorkRefused> {
         let has_words = told.words().is_some();
         let is_allowed = match told.by {
@@ -313,6 +335,7 @@ impl Work {
         }
         let changes_total = told.total.is_some() && told.total != self.total;
         let gets_smaller = self.gets_smaller(&told);
+        let may_drop = has_words || self.gets_less(&told);
         if !has_words && ((changes_total && !gets_smaller) || told.next == Wish::UserStopped) {
             return Err(WorkRefused::NeedsWords);
         }
@@ -331,7 +354,7 @@ impl Work {
         let is_report = told.by == TurnBy::Report;
         let (_, before) = work_progress(&self.before, self.total);
         // "These three are enough", which names no number.
-        let is_enough = has_words
+        let is_enough = may_drop
             && told.next == Wish::Done
             && told
                 .parts
@@ -340,7 +363,7 @@ impl Work {
         // A smaller number drops no part.
         let had_total = self.total.is_some() && !gets_smaller;
         self.total = told.total.or(self.total.filter(|_| !is_enough));
-        let left_out = self.set_parts(told.parts, has_words, had_total, now);
+        let left_out = self.set_parts(told.parts, may_drop, had_total, now);
         if self.parts.len() > MAX_PARTS {
             return Err(WorkRefused::TooMuch);
         }

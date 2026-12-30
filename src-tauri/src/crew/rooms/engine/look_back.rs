@@ -452,6 +452,10 @@ impl RoomsEngine {
             WorkFor::NoGroup | WorkFor::Phone(None) if talk.origin.is_some() => {
                 AskedBy::Unknown(Some(talk.asked))
             }
+            // The user pressed a button, and the words on it are the member's.
+            WorkFor::NoGroup | WorkFor::Phone(None) if talk.is_by_ai => {
+                AskedBy::Unknown(Some(talk.asked))
+            }
             WorkFor::NoGroup | WorkFor::Phone(None) => AskedBy::User(talk.asked),
         };
         Ok(Piece {

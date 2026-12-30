@@ -315,6 +315,15 @@ impl Known {
         self.adds_all(chat, Words::of(words));
     }
 
+    /// The user pressed a button that an AI drew, which said `words`. Nobody gets
+    /// known by it: a request that differs is told, and that is all.
+    pub(in crate::crew) fn presses(&self, chat: &str, words: &str) {
+        let words = Words::of(words);
+        if let Some(chat) = self.held.lock().chats.get_mut(chat) {
+            chat.talk.user_pressed(words.named, words.amounts);
+        }
+    }
+
     /// The user sent `edit` instead of the member's `draft`, `None` when that is
     /// not known any more. Who stood in the draft is as new as before: to leave
     /// an address in it is not to write it.

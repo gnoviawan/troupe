@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use troupe_crew_words::sent_by_app::is_teach;
 use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState};
 
 use super::RoomsEngine;
@@ -19,7 +20,7 @@ use crate::automation::initiative::is_begun_alone;
 use crate::crew::place::Place;
 use crate::crew::rooms::model::{is_engine_turn, Cause, RoomError};
 use crate::crew::rooms::works::{
-    also_named, find, Heard, Judged, Look, Told, TurnBy, Wish, Work, WorkError,
+    also_named, find, Heard, Judged, Look, TakesAway, Told, TurnBy, Wish, Work, WorkError,
 };
 use crate::crew::turns::escape_troupe_tags;
 use crate::crew::{CrewMember, MemberId};
@@ -53,6 +54,9 @@ pub enum Quote {
     /// A short message with a smaller number, such as "only 3": it makes a job
     /// that goes on smaller and does nothing else.
     OnlyLess,
+    /// An AI wrote them and the user sent them, such as a press on its button.
+    /// They can take something away from a job that goes on.
+    Pressed,
     /// The user did not write them for this turn, so they count for nothing.
     NotFound,
 }
@@ -193,7 +197,7 @@ impl RoomsEngine {
             Some(work) => self.is_led_to_by(work, chat, &root)?,
             None => false,
         };
-        let quote = self.quote(chat, &call, work);
+        let quote = self.quote(chat, &member, &call, work);
         let by = match quote {
             // Also in a round: the user wrote in the middle of it.
             Quote::Found => TurnBy::Person {
@@ -214,7 +218,11 @@ impl RoomsEngine {
             goal: call.goal,
             total: call.total.filter(|total| *total > 0),
             parts: looked.parts,
-            is_only_less: quote == Quote::OnlyLess,
+            takes_away: match quote {
+                Quote::OnlyLess => TakesAway::Number,
+                Quote::Pressed => TakesAway::Parts,
+                Quote::None | Quote::Found | Quote::NotFound => TakesAway::Nothing,
+            },
             next: call.next,
             wait_ms: call
                 .look_again_in
@@ -263,27 +271,42 @@ impl RoomsEngine {
         Ok(asker.is_some_and(|asker| is_its(&asker)))
     }
 
-    fn quote(&self, chat: &str, call: &UntilDone, work: Option<&Work>) -> Quote {
+    fn quote(
+        &self,
+        chat: &str,
+        member: &CrewMember,
+        call: &UntilDone,
+        work: Option<&Work>,
+    ) -> Quote {
         let Some(words) = &call.user_said else {
             return Quote::None;
         };
         let Some(said) = self.crew.said_in(chat) else {
             return Quote::NotFound;
         };
+        // The press that teaches says nothing of a job.
+        let said = said.without(|message| is_teach(message, &member.name));
         // "Stop" and "only 3" are too short to prove anything else.
         let message = said.message(words);
+        // Nor do those that an AI wrote. To stop needs no proof.
+        let was_pressed = said.was_pressed(words);
         let is_stop = call.next == Wish::UserStopped;
-        if said.proves(words) || (is_stop && message.is_some()) {
+        if said.proves(words) || (is_stop && (message.is_some() || was_pressed)) {
             return Quote::Found;
         }
-        let is_less = work.filter(|work| work.is_running()).is_some_and(|work| {
+        let running = work.filter(|work| work.is_running());
+        let is_less = running.is_some_and(|work| {
             let (_, of) = work_progress(&work.parts, work.total);
             // The same call again changes nothing.
             let total = call.total.filter(|total| *total <= of);
             let both = total.zip(message);
             both.is_some_and(|(total, message)| holds_number(message, total))
         });
-        if !is_stop && is_less {
+        if is_stop {
+            Quote::NotFound
+        } else if was_pressed && running.is_some() {
+            Quote::Pressed
+        } else if is_less {
             Quote::OnlyLess
         } else {
             Quote::NotFound

@@ -46,7 +46,7 @@ fn gave(text: &str) -> Figures {
 fn than(shown: &str, by_user: bool) -> Figure {
     Figure {
         shown: shown.to_string(),
-        by_user,
+        by: if by_user { By::User } else { By::Member },
     }
 }
 
@@ -296,6 +296,48 @@ fn dotted(amount: u64) -> String {
     dotted
 }
 
+/// The amount of a button makes a line about one that differs, and explains none.
+#[test]
+fn what_a_button_said_is_only_compared() {
+    let pressed = |said: &str, figures: Figures| Figures {
+        pressed: read(said),
+        ..figures
+    };
+    let button = |shown: &str| Figure {
+        shown: shown.to_string(),
+        by: By::Button,
+    };
+    let said = "Pay Rp 204.000 to Sari";
+    let nothing = || wrote("");
+    let times = |than| SlipKind::Times { factor: 10, than };
+
+    let other = SlipKind::Other {
+        than: button("Rp 204.000"),
+    };
+    let pays = |amount: &str, figures| kinds(&payment(amount), &figures);
+    assert_eq!(pays("Rp 350.000", pressed(said, nothing())), [other]);
+    let wrong = parts("Total Rp 2.040.000");
+    assert_eq!(
+        kinds(&wrong, &pressed(said, nothing())),
+        [times(button("Rp 204.000"))]
+    );
+
+    // The same amount has no line of the button. That nobody wrote it stays.
+    let same = pays("Rp 204.000", pressed(said, nothing()));
+    assert_eq!(same, [SlipKind::Nowhere]);
+    assert_eq!(same, pays("Rp 204.000", nothing()));
+
+    // What the user typed goes first, and what fits it has no line.
+    let typed = wrote("Make it Rp 350.000");
+    assert_eq!(pays("Rp 350.000", pressed(said, typed.clone())), []);
+    let ten_times = [times(than("Rp 350.000", true))];
+    assert_eq!(
+        pays("Rp 3.500.000", pressed(said, typed.clone())),
+        ten_times
+    );
+    assert_eq!(pays("Rp 3.500.000", typed), ten_times);
+}
+
 /// 500 orders over each of four price lists, which the member read: one to
 /// three goods, shipping, and a discount or a tax. No right one may speak. With
 /// ten times the total that the user wrote, 1,985 of 2,000 are seen: in the
@@ -332,7 +374,7 @@ fn right_orders_are_quiet_and_ten_times_the_total_is_seen() {
             figures.wrote = read(&format!("the total is {}", dotted(total)));
             let wrong = parts(&format!("{lines}Total Rp {}", dotted(total * 10)));
             let kinds = kinds(&wrong, &figures);
-            let is_seen = |kind: &SlipKind| matches!(kind, SlipKind::Times { factor: 10, than } if than.by_user);
+            let is_seen = |kind: &SlipKind| matches!(kind, SlipKind::Times { factor: 10, than } if than.by == By::User);
             seen += usize::from(kinds.iter().any(is_seen));
         }
     }

@@ -600,6 +600,7 @@ impl State {
         if edit.text.is_empty() && attachments.is_empty() && reply.is_none() && !begins_next {
             return;
         }
+        let from_ai = std::mem::take(&mut old.from_ai);
         let host = Host::Chat(to.to_owned());
         // The copy in the store goes along: the one of `to` is written first, also while no page shows it.
         let saved = &mut self.session.composer.saved.by_host;
@@ -608,6 +609,7 @@ impl State {
             old.follows = Some(host.clone());
         }
         let draft = self.draft_mut(&host);
+        draft.from_ai.extend(from_ai);
         if draft.edit.text.is_empty() {
             draft.edit = edit;
         } else {

@@ -17,6 +17,7 @@ mod skills;
 mod ssh;
 mod watch;
 mod works;
+mod written_by;
 
 pub use agents::*;
 pub use crew::*;
@@ -33,6 +34,7 @@ pub use skills::*;
 pub use ssh::*;
 pub use watch::*;
 pub use works::*;
+pub use written_by::*;
 
 #[cfg(test)]
 mod made_tests;

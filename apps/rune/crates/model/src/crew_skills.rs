@@ -2,6 +2,7 @@
 //! suggestion or a use of a skill stands under.
 
 use serde_json::Value;
+pub use troupe_crew_words::sent_by_app::{TEACH, teach_in_group};
 use troupe_protocol::ws::{
     CrewMemberSkills, CrewSkill, CrewSkillChange, CrewSkillChangeKind, CrewSkillOffer, CrewSkillOfferState as Offered, CrewSkillUse, CrewSkills,
     WsError,

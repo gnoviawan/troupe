@@ -460,6 +460,7 @@ impl State {
             return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
         }
         self.composer_draft_seeded(&host);
+        self.note_sent_before(&host, typed);
         let (reply, typed) = self.split_reply(session_id, typed);
         let draft = self.draft_mut(&host);
         draft.reply = reply;

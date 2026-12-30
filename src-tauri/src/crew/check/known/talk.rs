@@ -54,10 +54,26 @@ fn is_small(amount: &Amount) -> bool {
     amount.readings.iter().all(|reading| *reading < SMALL)
 }
 
+fn has(named: &[Address], address: &Address) -> bool {
+    let same = |named: &Address| named.kind == address.kind && named.key == address.key;
+    named.iter().any(same)
+}
+
+fn add_new(named: &mut Vec<Address>, more: Vec<Address>) {
+    for address in more {
+        if !has(named, &address) {
+            named.push(address);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ChatTalk {
     named: Vec<Address>,
     wrote: Numbers,
+    /// See [`Talk::pressed`]. They are gone with the answer.
+    pressed_named: Vec<Address>,
+    pressed: Numbers,
     read: Numbers,
     before: Numbers,
     /// A number of this chat is not here any more.
@@ -69,6 +85,8 @@ impl ChatTalk {
     /// it stays longer.
     pub(super) fn begins(&mut self) {
         self.named.clear();
+        self.pressed_named.clear();
+        self.pressed = Numbers::default();
         let read = std::mem::take(&mut self.read);
         let wrote = std::mem::take(&mut self.wrote);
         let old = read.all().into_iter().chain(wrote.all());
@@ -79,15 +97,20 @@ impl ChatTalk {
     }
 
     pub(super) fn user_wrote(&mut self, named: Vec<Address>, amounts: Vec<Amount>) {
-        for address in named {
-            if !self.names(&address) {
-                self.named.push(address);
-            }
-        }
+        add_new(&mut self.named, named);
         for amount in amounts {
             self.wrote.add(amount);
         }
         self.lost |= self.wrote.keep(MAX_OF_ANSWER);
+    }
+
+    /// A button said it. That one is not here any more loses nothing.
+    pub(super) fn user_pressed(&mut self, named: Vec<Address>, amounts: Vec<Amount>) {
+        add_new(&mut self.pressed_named, named);
+        for amount in amounts {
+            self.pressed.add(amount);
+        }
+        self.pressed.keep(MAX_OF_ANSWER);
     }
 
     pub(super) fn tool_gave(&mut self, amounts: Vec<Amount>) {
@@ -103,21 +126,24 @@ impl ChatTalk {
     }
 
     pub(super) fn asks_for(&mut self, to: &[Address]) {
-        if to.iter().any(|address| self.names(address)) {
+        let goes_to = |named: &[Address]| to.iter().any(|address| has(named, address));
+        let goes_to_named = goes_to(&self.named);
+        if goes_to_named || goes_to(&self.pressed_named) {
+            self.pressed_named.clear();
+        }
+        // What a button said takes no line away that the user's words give.
+        if goes_to_named {
             self.named.clear();
         }
-    }
-
-    fn names(&self, address: &Address) -> bool {
-        let same = |named: &Address| named.kind == address.kind && named.key == address.key;
-        self.named.iter().any(same)
     }
 
     pub(super) fn now(&self, is_whole: bool) -> Talk {
         Talk {
             named: self.named.clone(),
+            pressed: self.pressed_named.clone(),
             figures: Figures {
                 wrote: self.wrote.all(),
+                pressed: self.pressed.all(),
                 read: self.read.all(),
                 before: self.before.all(),
                 heard_all: is_whole && !self.lost,

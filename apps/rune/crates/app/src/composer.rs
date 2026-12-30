@@ -82,6 +82,8 @@ pub struct Draft {
     pub edit: TextEdit,
     /// The message of a teammate that this one answers, in the chat they have with the person.
     pub(crate) reply: Option<model::crew_via::Reply>,
+    /// What an AI wrote and came into this box since the last send.
+    pub(crate) from_ai: Vec<String>,
     /// It begins a new topic with that teammate (`crew::new_topic`).
     pub(crate) new_topic: bool,
     pub attachments: Vec<Attachment>,
@@ -147,6 +149,7 @@ impl Default for Draft {
         Draft {
             edit: TextEdit::new("").rich(),
             reply: None,
+            from_ai: Vec::new(),
             new_topic: false,
             attachments: Vec::new(),
             attachment_hover: None,
@@ -1052,6 +1055,7 @@ impl State {
             crate::chat_start_pick::StartSend::Restarted
             | crate::chat_start_pick::StartSend::Blocked => return,
         };
+        let send = self.says_who_wrote(host, send);
         log::info!("[composer] send to {session}: {}", send_kind(&send));
         let event = match send {
             Send::Text { text } => Event::SendPrompt(session.clone(), text),
@@ -1066,6 +1070,7 @@ impl State {
         };
         let draft = self.draft_mut(host);
         let kept = (draft.edit.clone(), std::mem::take(&mut draft.attachments), draft.reply.take());
+        let from_ai = std::mem::take(&mut draft.from_ai);
         draft.edit.clear();
         draft.reset_panels();
         self.session.composer.rejected = false;
@@ -1073,6 +1078,7 @@ impl State {
         if std::mem::take(&mut self.session.composer.rejected) {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments, draft.reply) = kept;
+            draft.from_ai = from_ai;
         } else {
             // A sent recalled prompt ends its browse.
             self.draft_mut(host).history = Default::default();
@@ -1087,6 +1093,7 @@ impl State {
                 self.session.composer.switch_sends.insert(session.clone(), (kept.0.text.clone(), kept.1.clone()));
                 let draft = self.draft_mut(host);
                 (draft.edit, draft.attachments, draft.reply) = kept;
+                draft.from_ai = from_ai;
             }
         }
     }
@@ -1289,21 +1296,13 @@ impl State {
                 log::info!("[composer] a queued prompt stays: the composer holds one that is on its way");
             }
             QueueAct::Edit(id) => {
-                let Some((text, true)) = self
-                    .session.chat
-                    .acp
-                    .prompt_queues
-                    .get(&session)
-                    .and_then(|q| {
-                        q.iter()
-                            .find(|item| item.get("id").and_then(Value::as_str) == Some(&id))
-                    })
-                    .map(queued_text)
-                else {
-                    return;
-                };
+                let queue = self.session.chat.acp.prompt_queues.get(&session);
+                let item = queue.and_then(|q| q.iter().find(|item| item.get("id").and_then(Value::as_str) == Some(&id)));
+                let is_of_ai = item.and_then(|item| item["blocks"].as_array()).is_some_and(|blocks| crate::composer_from_ai::is_of_ai(blocks));
+                let Some((text, true)) = item.map(queued_text) else { return };
                 let (reply, text) = self.split_reply(&session, &text);
                 let draft = self.draft_mut(host);
+                draft.from_ai.extend(is_of_ai.then(|| text.to_owned()));
                 // What the draft answers already stays: the words come under it.
                 draft.reply = draft.reply.take().or(reply);
                 let current = field::doc_of(&draft.edit).display_text();

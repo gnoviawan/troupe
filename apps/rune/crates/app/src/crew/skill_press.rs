@@ -6,6 +6,7 @@ use model::acp::Event;
 use model::acp::types::{Role, SessionStatus};
 use model::crew_posts::turn_id;
 use model::crew_rooms::{Turn, TurnState, scope_group};
+use model::crew_skills::{TEACH, teach_in_group};
 use rune::{El, row};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -86,12 +87,12 @@ impl State {
                 log::info!("[crew.skills] a message that asks to do it like this goes to {talk}");
                 self.start_auto_resume(talk);
                 self.reopen_for_send(talk);
-                self.acp_step(Event::SendPrompt(talk.to_owned(), format!("{PRESS}.")));
+                self.acp_step(Event::SendPrompt(talk.to_owned(), TEACH.to_owned()));
                 // A chat that could not take it said so. The box has nothing of it to give back.
                 self.session.composer.rejected = false;
             }
             Some(To::Group { group, member, name }) => {
-                let said = format!("@{name} do it like this from now on.");
+                let said = teach_in_group(&name);
                 let payload = send_payload(&group, &said, &[member], &[], false);
                 // The same words under a later answer are another message, also after a lost link.
                 let print = fingerprint(SEND, &json!([id, payload]));

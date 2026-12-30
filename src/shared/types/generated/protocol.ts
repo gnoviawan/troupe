@@ -2491,6 +2491,22 @@ export type TerminalsWatchState = {
   terminals: Array<WsTerminalSetEntry>
 }
 
+/**
+ * What Troupe says of a text block in its `_meta`, in the content of
+ * `send_prompt` and `steer_prompt` and in what the host recorded of them. It is
+ * not how the block is drawn. A host that does not know it takes the words for
+ * the person's.
+ */
+export type TextBlockMeta = {
+  /**
+   * Only on words that the person sent and did not write: they pressed a
+   * button in a card that an AI drew, or took the message that it proposed.
+   * It stays when they changed some of it. A value that the host does not
+   * know says as well that they are not the person's.
+   */
+  'troupe.dev/writtenBy'?: WrittenBy
+}
+
 /** Who named a chat; a local alias wins over every other source. */
 export type TitleSource =
   | 'background_generated'
@@ -2780,6 +2796,11 @@ export type WebTerminalRoutesChanged = {
   payload: RoutesChanged
   type: 'routes.changed'
 }
+
+/** Who wrote the words of a message, when it wasn't the person who sent it. */
+export type WrittenBy = 'ai'
+
+export const WrittenByValues = ['ai'] as const
 
 /** One element of the `list_agents` reply. Older hosts omit the session lists. */
 export type WsAgentSummary = {
