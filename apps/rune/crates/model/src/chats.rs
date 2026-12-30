@@ -132,9 +132,15 @@ impl Chat {
 pub struct Chats {
     list: Vec<Chat>,
     pub is_loaded: bool,
+    /// See [`Chats::set_local`]; also in `list`.
+    local: Vec<Chat>,
     /// Moves on every write to `list` and never comes back to an old value, so equal
     /// revisions mean the same list.
     rev: u64,
+}
+
+fn newest_first(list: &mut [Chat]) {
+    list.sort_by(|a, b| b.last_activity_at.total_cmp(&a.last_activity_at).then_with(|| a.session_id.cmp(&b.session_id)));
 }
 
 fn next_rev() -> u64 {
@@ -144,7 +150,7 @@ fn next_rev() -> u64 {
 
 impl Default for Chats {
     fn default() -> Self {
-        Self { list: Vec::new(), is_loaded: false, rev: next_rev() }
+        Self { list: Vec::new(), local: Vec::new(), is_loaded: false, rev: next_rev() }
     }
 }
 
@@ -162,17 +168,28 @@ impl Chats {
         for chat in list.iter_mut().filter(|c| c.is_crew() && c.project().is_none()) {
             chat.project_id = Some(UNASSIGNED_PROJECT.to_owned());
         }
-        list.sort_by(|a, b| {
-            b.last_activity_at
-                .total_cmp(&a.last_activity_at)
-                .then_with(|| a.session_id.cmp(&b.session_id))
-        });
+        list.extend(self.local.iter().cloned());
+        newest_first(&mut list);
         // A reply equal to the list keeps the revision, so the rail's cache stamp holds.
         if self.list != list {
             self.list = list;
             self.rev = next_rev();
         }
         self.is_loaded = true;
+    }
+
+    /// The chats only this client has: launches that failed, which the host never listed. They
+    /// stay in the list whatever it answers, until they are no longer given here.
+    pub fn set_local(&mut self, local: Vec<Chat>) {
+        if self.local == local {
+            return;
+        }
+        let old = std::mem::replace(&mut self.local, local);
+        let local = self.local.clone();
+        let list = self.list_mut();
+        list.retain(|chat| !old.iter().any(|o| o.session_id == chat.session_id));
+        list.extend(local);
+        newest_first(list);
     }
 
     /// Every chat, newest first.

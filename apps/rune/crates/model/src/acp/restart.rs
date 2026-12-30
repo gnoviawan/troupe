@@ -159,7 +159,7 @@ impl State {
         let Some(session) = self.sessions.get(session_id) else {
             return Some("This chat is not open.");
         };
-        if self.book.ephemeral_sessions.contains(session_id) {
+        if self.book.ephemeral_sessions.contains(session_id) || self.is_failed_launch(session_id) {
             return Some("This chat cannot be reloaded.");
         }
         if !matches!(session.status, SessionStatus::Active | SessionStatus::Error) {
