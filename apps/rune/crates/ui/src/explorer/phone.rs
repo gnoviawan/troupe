@@ -51,7 +51,7 @@ impl Explorer {
     pub fn phone_folder(&self) -> Option<String> {
         let root = self.tree.root.as_deref()?;
         match self.phone_dir.as_deref() {
-            Some(dir) if dir == root || dir.strip_prefix(root).is_some_and(|r| r.starts_with(['/', '\\'])) => Some(dir.to_owned()),
+            Some(dir) if model::explorer::is_within(dir, root) => Some(dir.to_owned()),
             _ => Some(root.to_owned()),
         }
     }
