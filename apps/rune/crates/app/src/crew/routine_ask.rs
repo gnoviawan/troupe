@@ -199,9 +199,9 @@ fn told_on_phone(t: &'static Tokens, to: &AskTo, note: &AskNote, whom: Option<El
     let name = &to.by.name;
     let picks = whom.is_some();
     let small_phone = is_small_phone();
-    let (link, inset) = (sans(15.0, 500.0, 18.0), if small_phone { 0.0 } else { 4.0 });
+    let link = sans(15.0, 500.0, 18.0);
     // "Open chat" is whole between the two, and a long name in the picker gives way to it.
-    let least = rune::text::advance(OPEN_CHAT, link).ceil() + 2.0 * inset;
+    let least = rune::text::advance(OPEN_CHAT, link).ceil();
     let say = |words: String, ink| text(words).key(NOTE).role("status").font(foot_font(true)).color(ink).wrap().min_w(0.0);
     let (mut between, mut under) = (None, None);
     match note {
@@ -220,7 +220,6 @@ fn told_on_phone(t: &'static Tokens, to: &AskTo, note: &AskNote, whom: Option<El
                 .label(format!("Open chat with {name}"))
                 .min_h(TOUCH_TARGET)
                 .min_w(0.0)
-                .px(inset)
                 .justify_center()
                 .radius(6.0)
                 .focusable(true)
@@ -333,7 +332,11 @@ pub(super) fn ask(s: &State, t: &'static Tokens, to: &AskTo, phone: bool, whom: 
         .key("crew-routine-new")
         .on_press(move |s: &mut State| s.new_routine_for(new.clone()));
     // Room for who sets it up.
-    let form = if small_phone { form.px(10.0) } else { form };
+    let form = match phone {
+        true if small_phone => form.px(10.0),
+        true => form.px(12.0),
+        false => form,
+    };
     if let Some(note) = ui.ask_note.as_ref().filter(|_| phone) {
         return boxed(t, card, told_on_phone(t, to, note, whom, form));
     }
