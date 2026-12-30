@@ -1602,8 +1602,10 @@ a message a person typed there without a mention.
   the member or the crew is paused, comes after what a person wrote, and does not mark
   the group as read. The sentence proves no skill and makes no address known when it is
   posted. Saved by a person, it is what that person wrote for this group alone.
-- **A host that stops** in the middle ends the run, and its next start the turn, with
-  `host_stopped`. Neither is tried again by itself.
+- **A host that stops** in the middle: one that closes ends the run with `host_stopped`,
+  and after one that was killed the next start ends it as `stranded`. That start ends the
+  turn with `host_stopped` either way. Killed between the answer and the end of the run,
+  the run is `stranded` beside a turn that is `done`. Nothing is tried again by itself.
 - **Told once.** When a run's turn is done or failed, the host sends one push, titled
   with the group's name: "Plan for the week: " and how the answer begins, or without
   the contents "Nina answered.". Its `eventId` is `routine-<runId>`, so a client that
