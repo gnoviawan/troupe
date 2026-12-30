@@ -75,6 +75,9 @@ impl State {
         self.book
             .host_reports
             .retain(|(reported, _), _| *reported != session_id);
+        if super::launch_failed::is_launch_placeholder(&session_id) {
+            return self.finish_delete(&session_id, fx);
+        }
         let live = self.sessions.get(&session_id);
         let indexed = self
             .session_index

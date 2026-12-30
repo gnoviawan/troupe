@@ -236,7 +236,7 @@ impl State {
 
     /// Whether the server's file system ignores case (Windows and macOS by default): from the
     /// host's OS in the ACP catalog, else guessed from the project's path.
-    fn server_folds_case(&self, root: Option<&str>) -> bool {
+    pub(crate) fn server_folds_case(&self, root: Option<&str>) -> bool {
         let os = self.session.composer.selector.acp_catalog.as_ref().and_then(model::new_project::picker::host_os);
         match os {
             Some(os) => matches!(os, "windows" | "macos"),

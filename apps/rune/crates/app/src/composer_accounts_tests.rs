@@ -167,6 +167,7 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
         }
         answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
     }
+    assert!(calls(&rt.state, WsRequestType::ListAgents).is_empty(), "the agent it leaves may still have the chat, so nobody asks for it");
     let (_, spawn) = calls(&rt.state, WsRequestType::SpawnAgent).pop().expect("the reopen starts a fresh agent");
     assert_eq!(spawn["config"]["configId"], CLAUDE);
     assert_eq!(spawn["sessionId"], CHAT, "the agent belongs to the chat, so the host starts it on the chat's Account");
@@ -320,6 +321,9 @@ pub(crate) fn reopen(rt: &mut Runtime<State>, agent: &str) {
             break;
         }
         answer(rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     assert!(calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns, "the reopen starts a fresh agent");
     answer(rt, WsRequestType::SpawnAgent, json!({ "agentId": agent, "capabilities": { "loadSession": true }, "authMethods": [] }));
@@ -471,6 +475,9 @@ fn a_chat_reopening_from_history_when_the_project_account_changes_restarts_once_
             break;
         }
         answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(&mut rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": [] }));
     assert!(rt.state.session.chat.acp.history_opening(CHAT), "the chat is still opening");

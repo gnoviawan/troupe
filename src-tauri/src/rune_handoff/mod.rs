@@ -11,9 +11,9 @@
 //! exe in `TROUPE_CLASSIC_EXE`, so Rune can switch back) and exits without a window. Rune and
 //! its `troupe-server` take the data-dir lock this app would hold, so the two never run at once.
 //! With no matching install this app opens and fetches it in the background, writing no choice.
-//! Fetches read the Rune manifest of the shell's update channel (`updater.updateChannel` in
-//! `updater-preferences.json`, stable by default): on stable the immutable `rune-stable.json` of
-//! this app's own release, on nightly `rune-nightly.json`. Each background fetch caches the
+//! Fetches read the Rune manifest of this build, whatever the updater's channel setting says: a
+//! stable build the immutable `rune-stable.json` of its own release, a nightly build
+//! `rune-nightly.json`. Each background fetch caches the
 //! manifest's `defaultClient` (the fleet-wide kill switch) as `remoteDefault`.
 //!
 //! A Rune start that ends within [`FAST_EXIT`] with a failure counts in `failedStarts`; two in
@@ -215,6 +215,8 @@ pub fn hand_off(
 ) -> Outcome {
     let root = rune_root(data_dir);
     let mut fallback = None;
+    // The failures of this pass: the loop also ends when the file cannot keep the count.
+    let mut failed_now = 0;
     loop {
         let choice = read_choice(data_dir);
         let installs = install::installs(&root);
@@ -267,7 +269,8 @@ pub fn hand_off(
                 return Outcome::HandedOff { version };
             }
             Some(false) => {
-                let failed_starts = choice.failed_starts + 1;
+                let failed_starts = choice.failed_starts.max(failed_now) + 1;
+                failed_now = failed_starts;
                 log_line(
                     data_dir,
                     &format!("Rune {version} failed at start ({failed_starts} in a row)"),
@@ -292,6 +295,7 @@ pub fn hand_off(
                     );
                 }
                 if failed_starts >= MAX_FAILED_STARTS {
+                    failed_now = 0;
                     let _ = update_choice(data_dir, |c| c.failed_starts = 0);
                     fallback = Some(Fallback::Failed);
                     // The mark takes this install out of `effective`, so each pass tries an
@@ -529,7 +533,7 @@ fn under_kill_switch(choice: &UiChoice, shell: &Shell) -> bool {
 /// fetches the archive [`wants_archive`] picks, for the next start to run. The download shows
 /// no progress: that belongs to the foreground "Use Rune" install. False on a failure.
 fn update_in_background(data_dir: &Path, shell: &Shell) -> bool {
-    let source = install::Source::for_shell(shell, handoff_channel(data_dir, shell));
+    let source = install::Source::for_shell(shell, handoff_channel(shell));
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -714,7 +718,7 @@ pub async fn rune_handoff_install() -> Result<String, String> {
     }
     let data_dir = data_dir()?;
     let shell = Shell::current();
-    let source = install::Source::for_shell(&shell, handoff_channel(&data_dir, &shell));
+    let source = install::Source::for_shell(&shell, handoff_channel(&shell));
     let (version, installed) = install::fetch_and_install(&rune_root(&data_dir), &source, &shell)
         .await
         .map_err(|e| {

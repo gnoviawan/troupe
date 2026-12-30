@@ -15,7 +15,13 @@
  */
 
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
-import { buildCanvasEmbedUrl, canvasOriginOf, createCanvasBridge } from '@/lib/canvas-bridge'
+import {
+  buildCanvasEmbedUrl,
+  canvasEditorBase,
+  canvasOriginOf,
+  createCanvasBridge
+} from '@/lib/canvas-bridge'
+import { serverBase } from '@/lib/ipc/http'
 import { type CanvasMount, useCanvasStore } from '@/stores/canvas-store'
 
 interface CanvasShellProps {
@@ -92,16 +98,21 @@ export function CanvasShell({
     if (!iframe) return
     const { mountSeq, info } = mount
     const store = useCanvasStore.getState()
+    const baseUrl = canvasEditorBase(info.baseUrl, serverBase())
+    if (baseUrl === null) {
+      store.editorUnreachable(projectId, mountSeq)
+      return
+    }
     const bridge = createCanvasBridge({
       iframe,
-      canvasOrigin: canvasOriginOf(info.baseUrl),
+      canvasOrigin: canvasOriginOf(baseUrl),
       mountSeq,
       onEvent: (event) => {
         useCanvasStore.getState().handleBridgeEvent(projectId, mountSeq, event)
       }
     })
     store.attachBridge(projectId, mountSeq, bridge)
-    iframe.src = buildCanvasEmbedUrl(info, window.location.origin, mountSeq)
+    iframe.src = buildCanvasEmbedUrl({ ...info, baseUrl }, window.location.origin, mountSeq)
     return () => {
       useCanvasStore.getState().detachBridge(projectId, bridge)
     }

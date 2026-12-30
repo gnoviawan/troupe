@@ -348,6 +348,9 @@ impl State {
             Ok(body) => {
                 self.first_run.health_host_id =
                     body.get("hostId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
+                if let Some(id) = self.first_run.health_host_id.as_deref().filter(|_| self.first_run_is_direct()) {
+                    crate::remote_hosts::note_page_host(id);
+                }
                 if body["status"] == json!("ok") {
                     self.first_run.remote_policy = match body.get("remotePolicy").and_then(Value::as_str) {
                         Some("off") => Some("off".into()),

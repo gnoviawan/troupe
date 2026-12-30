@@ -360,7 +360,7 @@ fn host_owner_lookup_is_an_unledgered_read_for_viewers_too() {
     // list_agents is a read permitted by the host's view-only capability gate.
     let mut s = showing_alpha();
     s.session.sync.sent.clear();
-    assert!(s.run_agent_command(Effect::ListHostAgents { open: 1 }).is_none());
+    assert!(s.run_history_effect(Effect::ListHostAgents { open: 1 }).is_none());
     assert!(matches!(s.session.sync.sent.as_slice(), [Command::Call {
         kind: WsRequestType::ListAgents, payload, ledgered: false, ..
     }] if payload == &json!({})));

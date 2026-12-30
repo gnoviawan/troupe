@@ -2588,7 +2588,7 @@ async fn resume_session_rejected_when_other_agent_owns_session_mid_turn() {
         "expected {ACP_SESSION_OWNED_BY_OTHER} prefix, got: {error}"
     );
     assert!(
-        error.contains("agent-original"),
+        error.contains("live agent agent-original with a turn in flight; stop that agent"),
         "the rejection names the owning agent: {error}"
     );
 }
@@ -3490,8 +3490,10 @@ async fn a_reopen_the_host_answered_keeps_the_live_token_and_plan_cache() {
         .plan_cached_for_test("sess-answered"));
 }
 
+/// No list at all means none of the user's servers. The agent still gets the
+/// host's own (#2881), so it holds a token beside the live agent's.
 #[tokio::test]
-async fn a_reopen_without_an_mcp_list_touches_no_tokens() {
+async fn a_reopen_without_an_mcp_list_still_gets_its_own_token() {
     let (manager, old_token) = manager_with_live_plan_token("sess-none-list");
     let agent = AgentId("agent-none-list".to_string());
     manager.install_test_agent_with_resume(agent.clone(), [].into_iter().collect());
@@ -3507,10 +3509,15 @@ async fn a_reopen_without_an_mcp_list_touches_no_tokens() {
         .await
         .expect("the fixture accepts session/resume");
 
-    assert_eq!(
-        manager.host_plan_server.tokens_bound_to("sess-none-list"),
-        vec![old_token]
-    );
+    let (_, new_token, _) = manager
+        .host_plan_server
+        .bound_credentials("agent-none-list", "sess-none-list")
+        .expect("the resuming agent holds a settled token");
+    let mut bound = manager.host_plan_server.tokens_bound_to("sess-none-list");
+    bound.sort();
+    let mut expected = vec![old_token, new_token];
+    expected.sort();
+    assert_eq!(bound, expected);
 }
 
 async fn resume_with_empty_user_list(manager: &AcpManager, agent: &AgentId, session_id: &str) {

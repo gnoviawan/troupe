@@ -306,19 +306,17 @@ impl State {
         // A handoff takes over the trailing draft bubble its caller painted
         // (never a spliced record of the old agent), or shows none for a
         // summary-only handoff.
-        // A steered row joined a turn rather than opening one: never the one
-        // a resend takes over (it stays its own row).
-        let own_user = list.iter().rposition(|message| {
-            message.role == Role::User
-                && !message.id.starts_with(super::splice::SPLICE_PREFIX)
-                && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
-        });
+        let own_user = list.iter().rposition(super::queries::own_prompt);
         // A Retry's resend takes over its own last bubble too, re-stamped to the
         // turn so the host's echo is matched and a busy host takes it off again.
         let takes_over = switch.is_some() || turn.caller == Caller::Resend;
         let user_message_id = match (takes_over, own_user) {
             (true, Some(at)) => {
-                list[at].id = format!("turn:{turn_id}");
+                let earlier = std::mem::replace(&mut list[at].id, format!("turn:{turn_id}"));
+                // The saved history can hold only the earlier attempt (`resentFrom`).
+                if earlier.starts_with("turn:") {
+                    list[at].rest.insert("resentFrom".to_owned(), json!(earlier));
+                }
                 if guard.is_some() {
                     list[at].read_only_guard.clone_from(&guard);
                 }
@@ -360,6 +358,7 @@ impl State {
         self.book
             .active_wire_turns
             .insert(session_id.to_owned(), turn_id.clone());
+        self.book.restarts.set_continued(session_id, false);
         fx.push(Effect::PersistSession {
             session_id: session_id.to_owned(),
         });
@@ -685,7 +684,7 @@ impl State {
 
     /// `queuedFileUris`: the files that the prompts still waiting in a session link to: held
     /// steers, then its queue.
-    pub(crate) fn queued_file_uris(&self, session_id: &str) -> Vec<String> {
+    pub fn queued_file_uris(&self, session_id: &str) -> Vec<String> {
         let held = self.book.parked_steers.get(session_id);
         let queue = self.prompt_queues.get(session_id);
         held.into_iter()

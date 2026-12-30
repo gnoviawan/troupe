@@ -22,6 +22,11 @@ pub struct Closing {
     refusal: Option<String>,
 }
 
+/// Whether the host's answer names terminal `id`, with a claim or without.
+fn listed(data: &Value, id: &str) -> bool {
+    data["terminals"].as_array().is_some_and(|all| all.iter().any(|t| t["id"] == id))
+}
+
 impl State {
     /// A closed terminal tab kills its PTY, when this client holds it. A tab that went because
     /// the project switched is not closed: its session stays. A shown tab for a PTY this client
@@ -69,7 +74,7 @@ impl State {
             log::info!("[term] tab closed; killing {id}");
             let call = self.session.terms.request(WebTerminalRequestType::Kill, json!({ "terminalId": id }), true);
             // One that ended by itself has nothing left to kill.
-            if session.status == model::terminal::Status::Live {
+            if !matches!(session.status, model::terminal::Status::Exited { .. }) {
                 let closing = Closing { project: session.project_id, id: id.clone(), name, refusal: None };
                 self.session.terms.closing.insert(call, closing);
             }
@@ -95,6 +100,10 @@ impl State {
             }
             (Some(refusal), Ok(data)) => match preserved_entry(&data, &closing.id) {
                 Some(found) => (refusal, Some(found)),
+                None if listed(&data, &closing.id) => {
+                    log::warn!("[term] {} runs on, but the host gave no claim for it", closing.id);
+                    (refusal, None)
+                }
                 None => return log::info!("[term] {} was gone already", closing.id),
             },
             // It may run on. A tab for it could end up with a new shell, so only the error shows.
