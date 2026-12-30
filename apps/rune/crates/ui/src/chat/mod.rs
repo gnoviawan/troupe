@@ -2,7 +2,8 @@
 //! `TurnActivity`): one virtual row per timeline row in the centred `max-w-3xl` column, inside
 //! a scroll viewport that follows the end while it is at the end and holds the reader's place
 //! when scrolled up (`ScrollSpec::stick_bottom`; virtual rows keep their first visible row),
-//! with `MessageScrollerButton`'s "Scroll to latest" over the bottom while it is scrolled up.
+//! with `MessageScrollerButton`'s "Scroll to latest" over the bottom while it is scrolled up, and
+//! a mark per user message down its left edge to jump by (`marks.rs`).
 //!
 //! Tool calls draw as `ToolCallCard`s and thought runs as `ThoughtGroup`s; a subagent dispatch
 //! draws nothing here, its row is in the agents tray above the composer (`agents_tray*.rs`). Scrolling up to the first row pages older messages in
@@ -35,6 +36,7 @@ pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
 pub mod lightbox;
+mod marks;
 pub mod notice;
 pub mod plan;
 pub mod older_status;
@@ -258,6 +260,8 @@ pub struct Reader {
     ring_nonce: u64,
     /// The message in phone "Select text" mode (`message-select-mode.ts`): one at a time.
     selecting: Option<String>,
+    /// The user-message marks on the transcript's left edge (`marks.rs`).
+    marks: marks::Marks,
     /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
     tool_settles: std::cell::RefCell<BTreeMap<String, (bool, Option<f64>)>>,
 }
@@ -952,9 +956,12 @@ pub fn transcript_mode_on<S: 'static>(
     let away = (lenses.reader)(state).is_away(session_id);
     let new = (lenses.reader)(state).new_rows(session_id, count);
     let step = lenses.step;
-    let marks = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
+    let marks: std::collections::HashMap<_, _> = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
     // Cached rows ask the hooks through this recorder, so a row knows what it showed.
     let hooks = crate::markdown::probe::recording(&hooks);
+    // The phone has no pointer to slide along the marks, and no gutter to hold them.
+    let sent: Rc<[usize]> = if phone { Rc::new([]) } else { marks::sent(&listed.rows, messages).into() };
+    let strip = marks::marks(t, state, session_id, lenses, &listed.rows, &sent, !marks.is_empty());
     let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows: listed.rows, lenses, hooks, phone, marks, past: Default::default() });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &listed.enter);
@@ -1014,6 +1021,7 @@ pub fn transcript_mode_on<S: 'static>(
                 .collect();
             let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s), &open);
             let changed = visible.hooks.visible_rows.clone().is_some_and(|report| report(s, &visible.session, keys));
+            let changed = (lenses.reader_mut)(s).marks.set_visible(&visible.session, &visible.rows, &sent, &range) || changed;
             let Some(scan) = visible.hooks.link_scan.clone() else {
                 return changed;
             };
@@ -1033,47 +1041,54 @@ pub fn transcript_mode_on<S: 'static>(
     let session = session_id.to_owned();
     let measured = session.clone();
     let watch = ctx.hooks.watched.clone();
+    let laid_out = session.clone();
+    let viewport = col()
+        .key(scroll_key(session_id))
+        .role("log")
+        .label("Messages")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .px(sizes::SIDE)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .on_at_bottom_if(move |s: &mut S, at_end| {
+            let changed = (lenses.reader_mut)(s).set_at_end(&session, at_end);
+            // Back at the live edge: the next flush trims the window to its bound again.
+            if changed && at_end {
+                (lenses.step)(s, acp::Event::ClearSessionBackfill(session.clone()));
+            }
+            changed
+        })
+        .on_scroll_offset_state(move |s: &mut S, at: ScrollPos, tx: &mut rune::Tx| {
+            let fits = at.max[1] < 1.0;
+            let moved = (lenses.reader_mut)(s).set_at_top(&measured, at.offset[1] < 1.0);
+            let changed = (lenses.reader_mut)(s).set_fits(&measured, fits);
+            if changed && fits && fills_itself((lenses.acp)(s), &measured) {
+                (lenses.step)(s, acp::Event::LoadOlderMessages(measured.clone(), OLDER_PAGE));
+            } else if !moved || !(lenses.acp)(s).history_complete(&measured) {
+                tx.live_only();
+            }
+        })
+        .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
+        .thin_bar(t);
+    // On the viewport and not on the frame, which has a layout handler of its own.
+    let viewport = match watch {
+        Some(watch) => (watch.list)(viewport),
+        None => viewport,
+    };
     let frame = el()
         .key(format!("chat-transcript-{session_id}"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(
-            col()
-                .key(scroll_key(session_id))
-                .role("log")
-                .label("Messages")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .px(sizes::SIDE)
-                .scroll(ScrollSpec { stick_bottom: true })
-                .on_at_bottom_if(move |s: &mut S, at_end| {
-                    let changed = (lenses.reader_mut)(s).set_at_end(&session, at_end);
-                    // Back at the live edge: the next flush trims the window to its bound again.
-                    if changed && at_end {
-                        (lenses.step)(s, acp::Event::ClearSessionBackfill(session.clone()));
-                    }
-                    changed
-                })
-                .on_scroll_offset_state(move |s: &mut S, at: ScrollPos, tx: &mut rune::Tx| {
-                    let fits = at.max[1] < 1.0;
-                    let moved = (lenses.reader_mut)(s).set_at_top(&measured, at.offset[1] < 1.0);
-                    let changed = (lenses.reader_mut)(s).set_fits(&measured, fits);
-                    if changed && fits && fills_itself((lenses.acp)(s), &measured) {
-                        (lenses.step)(s, acp::Event::LoadOlderMessages(measured.clone(), OLDER_PAGE));
-                    } else if !moved || !(lenses.acp)(s).history_complete(&measured) {
-                        tx.live_only();
-                    }
-                })
-                .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
-                .thin_bar(t),
-        )
-        .children(edges(t));
-    let frame = match watch {
-        Some(watch) => (watch.list)(frame),
-        None => frame,
-    };
+        .on_layout_tx(move |s: &mut S, [_, _, w, h], tx: &mut rune::Tx| {
+            if phone || !(lenses.reader_mut)(s).marks.set_size(&laid_out, [w, h]) {
+                tx.live_only();
+            }
+        })
+        .child(viewport)
+        .children(edges(t))
+        .children(strip);
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
     let at_start = away && (lenses.reader)(state).at_top.contains(session_id);
     match older_status::older_banner_kind(acp_state, session_id, at_start) {

@@ -36,10 +36,9 @@ pub fn code_rail_header(
     header_with_mark(s, t, collapsed, toggle, lights, layer, "Code")
 }
 
-/// The scrolled part of Crew's rails. Folded to icons it shows no bar, as Code's rail does.
-pub(super) fn rail_bar(nav: El, t: &Tokens, folded: bool) -> El {
-    let nav = nav.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false });
-    if folded { nav.no_bar() } else { nav.thin_bar(t) }
+/// The scrolled part of Crew's rails. It shows no bar, open or folded, as Code's rail does.
+pub(super) fn rail_bar(nav: El) -> El {
+    nav.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).no_bar()
 }
 
 /// Crew's rail body. A phone has `phone_lists` in its place.
@@ -156,7 +155,7 @@ pub fn body(
         .w_full()
         .h_full()
         .child(header)
-        .child(rail_bar(nav, t, collapsed))
+        .child(rail_bar(nav))
         .child(
             col()
                 .w_full()

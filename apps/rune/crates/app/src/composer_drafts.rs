@@ -212,6 +212,11 @@ impl State {
     pub(crate) fn flush_composer_drafts(&mut self) {
         let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
+            // A read that failed goes again without its pause: the text is written after it.
+            let now = self.now;
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host).filter(|saved| saved.unread) {
+                saved.retry_at = now;
+            }
             self.end_draft_pause(&host);
         }
         self.composer_drafts_tick();

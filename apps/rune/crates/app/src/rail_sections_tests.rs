@@ -311,3 +311,52 @@ fn a_folded_headers_pill_stays_and_the_count_spinner_then_title_give_way() {
     // Every step showed up: all, no count, no spinner, and a cut title.
     assert_eq!(saw, [true; 4], "states seen (shown marks + whole title)");
 }
+
+/// A quick chat shows over the panes, which keep their own chat open under it: the rail marks
+/// the one on screen, on the keycap a project's chat gets, and only that one.
+#[test]
+fn the_open_quick_chat_is_marked_as_a_projects_open_chat_is() {
+    let mut s = crate::tests::showing_alpha();
+    let project = json!({ "sessionId": "chat-0", "agentId": "a", "projectId": "p-a", "title": "Greeting", "lastActivityAt": 5.0 });
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([project, quick_chat("q1"), quick_chat("q2")]))) });
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.install_new_chat("chat-0", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    let c = &rt.state.tokens().colors;
+    settle(&mut rt);
+    let fill = |rt: &Runtime<State>, id: &str| element(rt, &format!("rail-chat-{id}")).fill;
+    let marked = fill(&rt, "chat-0");
+    assert_eq!(marked, c.rail_keycap_fill);
+
+    for id in ["q1", "q2"] {
+        rt.update_if(|s, _| {
+            s.open_chat(id);
+            true
+        });
+        settle(&mut rt);
+        for row in ["chat-0", "q1", "q2"] {
+            assert_eq!(fill(&rt, row) == marked, row == id, "{row} while {id} is open");
+        }
+    }
+    // Its launcher shows no chat.
+    rt.update_if(|s, _| {
+        s.open_new_quick_chat("test");
+        true
+    });
+    settle(&mut rt);
+    assert!(["chat-0", "q1", "q2"].iter().all(|row| fill(&rt, row) != marked));
+
+    // A row with its actions out and no pointer on it is washed whole, not only under them.
+    focus(&mut rt, "rail-chat-q1");
+    settle(&mut rt);
+    assert_eq!(fill(&rt, "q1"), c.row_hover);
+
+    rt.update_if(|s, _| {
+        s.open_chat("chat-0");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(fill(&rt, "chat-0"), marked, "back in the pane");
+}
