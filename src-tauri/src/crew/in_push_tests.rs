@@ -406,6 +406,37 @@ fn a_group_that_keeps_to_itself_says_nothing_of_what_is_asked_there() {
     }
 }
 
+/// Mia is let go in the middle of a turn there, and it still asks.
+#[test]
+fn a_teammate_let_go_from_a_private_group_tells_nothing_either() {
+    let there = |event: Event| Event {
+        chat: Some(BOARD_CHAT.to_string()),
+        ..event
+    };
+    for keeps_to_itself in [true, false] {
+        let crew = Crew::new();
+        crew.saves_board_team(keeps_to_itself);
+        crew.store.chat_in_group("mia", "board", BOARD_CHAT);
+        crew.store.let_go("mia").unwrap();
+        let asks = there(asked_for("run", "`npm run build`"));
+        let question = there(Event {
+            kind: Kind::QuestionWaiting,
+            ..ended("which", "end_turn")
+        });
+        let [(_, body, buttons), _] = crew.shows(&asks);
+        if keeps_to_itself {
+            assert_eq!(buttons, REJECT);
+            for event in [&asks, &question] {
+                assert_eq!(crew.bodies(event), ["A teammate needs you."; 2]);
+            }
+            let failed = crew.bodies(&there(ended("one", "error")));
+            assert_eq!(failed, ["A teammate couldn't answer."; 2]);
+        } else {
+            assert!(body.contains("npm run build"), "{body}");
+        }
+    }
+}
+
 /// Whatever it is, a chat of nobody on the crew keeps each of its bytes.
 #[test]
 fn every_other_chat_keeps_its_bytes() {
