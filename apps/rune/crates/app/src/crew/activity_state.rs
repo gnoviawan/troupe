@@ -33,10 +33,17 @@ pub(super) fn turn_of_run(run: &str) -> String {
 
 const RUN: &str = "routine-";
 
-/// The turn that answers the message a run posted in a group.
+/// Why a turn failed whose teammate goes on with it after the host stopped waiting.
+const STILL_WORKING: &str = "still_working";
+
+/// The turn that answers the message a run posted in a group: the first one, or what follows it when
+/// that took too long. The host tells the end of a run by the same turn.
 pub(super) fn answer_of<'a>(room: &'a Room, run: &str) -> Option<&'a str> {
     let posted = room.messages().into_iter().find(|m| m.routine.as_ref().is_some_and(|by| by.run_id == run))?;
-    room.turns().filter(|turn| turn.request_id == posted.id).min_by_key(|turn| turn.seq).map(|turn| turn.id.as_str())
+    let first = room.turns().filter(|turn| turn.request_id == posted.id).min_by_key(|turn| turn.seq)?;
+    let goes_on = room.turns().filter(|turn| turn.follows.as_deref() == Some(first.id.as_str()));
+    let end = goes_on.min_by_key(|turn| turn.seq).filter(|_| first.reason.as_deref() == Some(STILL_WORKING));
+    Some(end.unwrap_or(first).id.as_str())
 }
 
 /// The turn a page is opened for.

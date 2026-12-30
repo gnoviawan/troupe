@@ -219,6 +219,22 @@ fn a_run_opens_its_answer_in_the_group() {
     }
 }
 
+/// The host stops waiting after 2 hours, and Raka goes on. What he says then is the answer.
+#[test]
+fn a_run_that_took_too_long_opens_what_came_of_it() {
+    let late = turn("t-late", 110, &json!({
+        "requestId": "m9", "follows": "t-plan", "state": "done", "startedAt": 110, "finishedAt": 111, "text": "Three posts, after all.",
+    }));
+    let s = conversation_where(&json!({"state": "failed", "reason": "still_working"}), std::iter::once(late).chain(much_else(112)));
+    opens(s, CrewPage::Activity, RunsOf::Week, "crew-activity-open-g1", "crew-group-turn-t-late");
+    // Something else that came of an answer is not the answer.
+    let helper = turn("t-late", 110, &json!({
+        "requestId": "m9", "follows": "t-plan", "state": "done", "startedAt": 110, "finishedAt": 111, "text": "The pictures are there too.",
+    }));
+    let s = conversation_where(&json!({"state": "done", "text": "Three posts."}), std::iter::once(helper).chain(much_else(112)));
+    opens(s, CrewPage::Activity, RunsOf::Week, "crew-activity-open-g1", "crew-group-turn-t-plan");
+}
+
 /// The conversation says who answered, and else the chat it was in. Without both it stays open.
 #[test]
 fn why_a_run_failed_names_who_answered_and_never_the_group() {
