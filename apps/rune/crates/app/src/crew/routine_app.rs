@@ -127,15 +127,15 @@ impl State {
     }
 
     /// Where others ran more often, the run a routine's row needs is not among the ones `of` lists.
-    /// Once those are read, read the routine's own.
-    pub(super) fn read_reasons(&mut self, member: Option<&str>, of: &RunsOf) -> bool {
+    /// Once those are read, read the routine's own, for the ones that are `shown` with it.
+    pub(super) fn read_reasons(&mut self, shown: impl Fn(&CrewRoutine) -> bool, of: &RunsOf) -> bool {
         let ui = &self.crew_ui.routines;
         let Some(runs) = ui.runs(of).filter(|runs| runs.current()) else { return false };
         let missing: Vec<String> = ui
             .list
             .all()
             .iter()
-            .filter(|r| (member.is_none() || r.whose.member() == member) && needs_run(r))
+            .filter(|r| shown(r) && needs_run(r))
             .filter(|r| !runs.rows.iter().any(|run| explains(r, run)))
             .map(|r| r.id.clone())
             .collect();

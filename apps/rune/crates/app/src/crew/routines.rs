@@ -357,8 +357,11 @@ impl State {
         if odd {
             changed |= self.read_runs(RunsOf::Week);
         }
-        if odd || self.on_schedule() {
-            changed |= self.read_reasons(None, &RunsOf::Week);
+        if odd || self.on_schedule() && self.crew_ui.feeds.all_routines {
+            changed |= self.read_reasons(|_| true, &RunsOf::Week);
+        } else if self.on_schedule() {
+            // The week says of an app only how often it started one.
+            changed |= self.read_reasons(CrewRoutine::is_page, &RunsOf::Week);
         }
         // The phone lists the routines on the Job tab too, where a run says why one failed.
         let list = &self.crew_ui.routines.list;
@@ -366,7 +369,7 @@ impl State {
         if let Some(id) = about.filter(|id| self.crew_ui.about_tab == AboutTab::Routines || why(id)) {
             let of = RunsOf::Member(id.clone());
             changed |= self.read_runs(of.clone());
-            changed |= self.read_reasons(Some(&id), &of);
+            changed |= self.read_reasons(|routine| routine.whose.member() == Some(id.as_str()), &of);
         }
         if let Some(id) = panel {
             changed |= self.read_runs(RunsOf::Routine(id.clone()));
@@ -636,10 +639,11 @@ impl State {
     pub(super) fn goes_on(&self, draft: &Draft) -> String {
         let how = match &draft.routine {
             Some(_) => "Open the routine again".to_owned(),
-            None => {
-                let name = whose::Owner::of(self, &draft.whose).map_or("them", whose::Owner::name);
-                format!("Start a new routine for {name}")
-            }
+            None => match whose::Owner::of(self, &draft.whose) {
+                Some(owner) => format!("Start a new routine for {}", owner.name()),
+                // The crew is read again after a link was lost.
+                None => "Start a new routine".to_owned(),
+            },
         };
         format!("{how} to go on where you were.")
     }

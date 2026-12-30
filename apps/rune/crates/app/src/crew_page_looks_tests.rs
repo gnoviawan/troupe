@@ -65,6 +65,7 @@ fn a_look_that_failed_for_a_closed_form_says_so() {
     refuse(&mut rt.state, "crew_page_try", "page_no_answer");
     assert_eq!(toasted(&rt.state).as_deref(), Some("Troupe couldn't look at the page"));
     let mut rt = closed();
+    rt.state.crew.host = Some(rt.state.host_switcher.active_host_id.clone());
     rt.state.begin();
     assert_eq!(toasted(&rt.state).as_deref(), Some("Troupe couldn't look at the page"), "its answer went with the link");
 }
@@ -90,6 +91,7 @@ fn another_currency_empties_the_limit_and_asks_again() {
         rt.state.submit_routine(Then::Close);
         assert!(saves(&rt.state) == 0 && calls(&rt.state, "crew_routine_approve").is_empty(), "50 dollars are not 50 rupiah");
         set_limit(&mut rt.state, "800.000");
+        draft(&mut rt.state).error = None;
         draw(&mut rt);
         assert!(!says(&rt, "Enter your limit again."));
         rt.state.submit_routine(Then::Close);
@@ -253,12 +255,13 @@ fn a_failure_long_ago_does_not_hide_the_price_in_code() {
     page_scenes::code_scene(&mut s);
     s.session.status = client::link::Status::Live;
     let mut healthy = looked("a");
+    healthy["memberId"] = json!("leo");
     healthy["lastRun"] = json!({"runId": "old", "status": "failed", "finishedAt": now() - 400 * HOUR});
     show(&mut s, &[healthy]);
     s.crew_routines_tick();
     answer(&mut s, "crew_routine_runs", Ok(json!({"runs": []})));
     s.crew_routines_tick();
-    let run = json!({"runId": "old", "routineId": "a", "memberId": "mia", "routineName": "Morning sweep", "trigger": "event",
+    let run = json!({"runId": "old", "routineId": "a", "memberId": "leo", "routineName": "Morning sweep", "trigger": "event",
         "scheduledFor": 1, "startedAt": 1, "finishedAt": 1, "status": "failed", "stopReason": "page_no_answer"});
     answer(&mut s, "crew_routine_runs", Ok(json!({ "runs": [run] })));
     assert!(s.crew_ui.routines.runs(&RunsOf::Routine("a".into())).is_some(), "its own runs were asked for");
