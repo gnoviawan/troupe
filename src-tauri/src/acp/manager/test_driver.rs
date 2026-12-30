@@ -169,8 +169,12 @@ impl FakeDriver {
     }
 
     /// Takes input into the turn that `session_id` runs, as `run_steer` does.
-    pub(crate) fn steer(&self, session_id: &str) -> SteerResult {
+    pub(crate) fn steer(&self, session_id: &str, only: Option<&str>) -> SteerResult {
         let state = self.state.lock();
+        if only.is_some() && state.active_turn_id(session_id).as_deref() != only {
+            let reason = Some("anotherTurn".to_string());
+            return SteerResult::PromptRequired { reason };
+        }
         if !state.is_turn_steerable(session_id) {
             let reason = Some("noRunningTurn".to_string());
             return SteerResult::PromptRequired { reason };

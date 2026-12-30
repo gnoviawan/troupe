@@ -1,4 +1,5 @@
-//! The prompts at the end of a chat's log, found without parsing the rest of it.
+//! The records of a few types at the end of a chat's log, found without parsing
+//! the rest of it.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -7,8 +8,8 @@ use memchr::memmem;
 
 use super::{PersistedEventRecord, Result, SessionPersistence, MESSAGES_FILE};
 
-/// Begins the type of a prompt and of what a person adds while an answer runs.
-const TYPE: &[u8] = b"\"type\":\"user_";
+/// A prompt, and what a person adds while an answer runs.
+pub(crate) const SENT: [&str; 2] = ["user_prompt", "user_steer"];
 
 impl SessionPersistence {
     /// What was sent to the agent of `session_id`, as far as it is in the last
@@ -17,6 +18,17 @@ impl SessionPersistence {
         &self,
         session_id: &str,
         most: u64,
+    ) -> Result<(Vec<PersistedEventRecord>, u64)> {
+        self.records_of(session_id, most, &SENT)
+    }
+
+    /// The same for the records of these types. None is one of a tool, which
+    /// has another log.
+    pub(crate) fn records_of(
+        &self,
+        session_id: &str,
+        most: u64,
+        types: &[&str],
     ) -> Result<(Vec<PersistedEventRecord>, u64)> {
         let storage_key = self.metadata(session_id)?.storage_key;
         let mut log = File::open(self.session_dir(&storage_key)?.join(MESSAGES_FILE))?;
@@ -30,8 +42,12 @@ impl SessionPersistence {
             // It begins somewhere in the middle of a line.
             read += log.read_until(b'\n', &mut line)?;
         }
-        let is_prompt = memmem::Finder::new(TYPE);
-        let mut prompts = Vec::new();
+        let marks: Vec<String> = types
+            .iter()
+            .map(|type_| format!("\"type\":\"{type_}\""))
+            .collect();
+        let marks: Vec<_> = marks.iter().map(memmem::Finder::new).collect();
+        let mut records = Vec::new();
         loop {
             line.clear();
             let length = log.read_until(b'\n', &mut line)?;
@@ -39,17 +55,17 @@ impl SessionPersistence {
                 break;
             }
             read += length;
-            if is_prompt.find(&line).is_none() {
+            if marks.iter().all(|mark| mark.find(&line).is_none()) {
                 continue;
             }
             // The last line may still be written.
             if let Ok(record) = serde_json::from_slice::<PersistedEventRecord>(&line) {
-                if matches!(record.type_.as_str(), "user_prompt" | "user_steer") {
-                    prompts.push(record);
+                if types.contains(&record.type_.as_str()) {
+                    records.push(record);
                 }
             }
         }
-        Ok((prompts, read as u64))
+        Ok((records, read as u64))
     }
 }
 

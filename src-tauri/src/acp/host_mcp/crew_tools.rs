@@ -51,7 +51,7 @@ pub struct LookBackInput {
     /// Words that all have to be in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
-    /// Read one in full: the id behind "turn", such as 812 or c34. With `query`
+    /// Read one in full: the id behind "turn", such as 812, c34 or c2-34. With `query`
     /// a long one begins near those words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,

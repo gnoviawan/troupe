@@ -64,6 +64,7 @@ pub(crate) mod in_push;
 pub mod initiative;
 mod let_go;
 mod load;
+pub(crate) mod long_talk;
 pub mod model;
 pub mod memory;
 pub(crate) mod messenger;
@@ -84,6 +85,7 @@ pub mod skills;
 pub mod store;
 pub(crate) mod told;
 pub mod turns;
+mod view;
 pub(crate) mod waiting;
 
 use std::path::Path;
@@ -108,9 +110,10 @@ pub use seats::{
     is_place_chat, may_read, place_title, NOT_THE_PERSONAL_CHAT, NOT_YOURS_TO_READ,
     ONLY_THE_HOST_DELETES, ONLY_THE_HOST_WRITES,
 };
-pub use store::{CrewStore, CrewView};
+pub use store::CrewStore;
 pub(crate) use tool_name::word_parts;
 pub use turns::{EndedChat, NotAdmitted, PausedTurn};
+pub use view::CrewView;
 
 use crate::web::watch::{publish_chat_history, WatchKind};
 use crate::web::WsRelaySink;
@@ -129,11 +132,17 @@ pub fn view_value(view: &CrewView) -> Value {
     fields.remove("privateWork");
     // `crew_member_open_chat` takes another AI.
     fields.insert("takesAnotherAi".to_string(), Value::Bool(true));
+    // Its `goOn` takes `newTopic`.
+    fields.insert("takesNewTopic".to_string(), Value::Bool(true));
     // `crew_folder_add` and `crew_folder_remove` are known.
     fields.insert("takesFolders".to_string(), Value::Bool(true));
     let members = fields.get_mut("members").and_then(Value::as_array_mut);
     for (member, of) in members.into_iter().flatten().zip(&view.state.members) {
-        member["chats"] = json!(view.state.chats_of(of));
+        let mut chats = view.state.chats_of(of);
+        for chat in &mut chats {
+            chat.is_long = view.long.contains(&chat.chat_id);
+        }
+        member["chats"] = json!(chats);
     }
     if fields.remove("retainedChats").is_some() {
         let kept = view.state.retained_chats.iter().filter(|kept| !kept.gone);

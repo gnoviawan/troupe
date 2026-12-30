@@ -203,7 +203,7 @@ fn place_and_time(crew: &CrewState, piece: &Piece, now: i64) -> String {
     format!("{place}, {}", when(piece.at, now))
 }
 
-fn speaker(by: &By) -> String {
+pub(super) fn speaker(by: &By) -> String {
     match by {
         By::Itself => "You said".to_string(),
         By::User => "The user wrote".to_string(),

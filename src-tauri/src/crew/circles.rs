@@ -1,5 +1,6 @@
 //! A member that goes in circles: the same tool with the same input and the
-//! same answer, again and again in one turn. The host stops that turn
+//! same answer, again and again in one turn. After [`TOLD_AT`] the host tells it so,
+//! when its AI hears something in the middle of a turn. Then the host stops that turn
 //! (`rooms::engine::in_circles`), and it ends with a reason of its own
 //! ([`WENT_IN_CIRCLES`]).
 //!
@@ -43,6 +44,8 @@ use crate::acp::events;
 use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::web::sink::AcpEvent;
 
+/// So many times in a row the same step may come before the member is told.
+pub(crate) const TOLD_AT: u32 = 3;
 /// So many times in a row a step may fail in the same way. Then the turn ends.
 pub(crate) const FAILED_STEPS: u32 = 5;
 /// And so many times it may work and give the same answer.
@@ -74,6 +77,15 @@ const FOLDER: [&str; 2] = ["cwd", "workdir"];
 const PRINTED_NOTHING: &str = "(no output";
 
 type Fingerprint = [u8; 32];
+
+/// What the host does about the same step again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Again {
+    /// It came [`TOLD_AT`] times in a row: the member is told.
+    Tell,
+    /// It came so many times in a row, which is too often: the turn ends.
+    Stop(u32),
+}
 
 /// How many times the member did the same step, when `end`, the payload of
 /// `acp:prompt_complete`, is of a turn that the host stopped for this.
@@ -140,8 +152,8 @@ struct End {
 }
 
 impl Circles {
-    /// Hears `event` of `chat`. Answers how many times in a row the turn there did
-    /// the same step, once, when that is too often. Asks `is_members` only about a
+    /// Hears `event` of `chat`. Answers what to do about it, once, when the turn
+    /// there did the same step again and again. Asks `is_members` only about a
     /// tool's event, and `has_helper` only at the end of a step.
     pub(crate) fn hears(
         &self,
@@ -149,7 +161,7 @@ impl Circles {
         event: &AcpEvent,
         is_members: impl FnOnce() -> bool,
         has_helper: impl FnOnce() -> bool,
-    ) -> Option<u32> {
+    ) -> Option<Again> {
         let (tool, begins) = match event.type_ {
             events::EVENT_TOOL_CALL => (&event.payload["toolCall"], true),
             events::EVENT_TOOL_CALL_UPDATE => (&event.payload["update"], false),
@@ -203,7 +215,7 @@ impl Circles {
         begins: bool,
         now: Instant,
         has_helper: impl FnOnce() -> bool,
-    ) -> Option<u32> {
+    ) -> Option<Again> {
         // A sub-agent did it, so one works.
         if tool["_meta"]["claudeCode"]["parentToolUseId"].is_string() {
             self.begins_anew(chat);
@@ -238,9 +250,15 @@ impl Chat {
             .insert(id.to_string(), Step::begin(now, is_beside));
     }
 
-    /// Answers how many times in a row the step that `heard` ends was the same,
-    /// when it may not come again.
-    fn hears(&mut self, id: &str, heard: Heard<'_>, now: Instant, has_helper: bool) -> Option<u32> {
+    /// Answers what to do about the step that `heard` ends, when it was the same
+    /// as the ones before it.
+    fn hears(
+        &mut self,
+        id: &str,
+        heard: Heard<'_>,
+        now: Instant,
+        has_helper: bool,
+    ) -> Option<Again> {
         // What an AI adds to a step that ended is nothing new.
         let end = self.open.get_mut(id)?.hears(heard)?;
         let step = self.open.remove(id);
@@ -262,7 +280,11 @@ impl Chat {
             WORKED_STEPS
         };
         self.last = (times < most).then_some((print, times));
-        (times >= most).then_some(times)
+        match times {
+            times if times >= most => Some(Again::Stop(times)),
+            TOLD_AT => Some(Again::Tell),
+            _ => None,
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use troupe_protocol::ws::PromptOrigin;
 
 use super::asking::CannotAsk;
-use super::chat::{open_place_chat, replace_place_chat, AgentResolver, OpenMemberChatError};
+use super::chat::{open_place_chat, replace_place_chat, AgentResolver, OpenMemberChatError, Over};
 use super::from_phone::FromPhone;
 use super::model::{CrewError, CrewState, MemberId};
 use super::open_agents::{NoRoom, Room};
@@ -138,7 +138,8 @@ pub(super) async fn start(
     turn: Turn,
     cancel: &CancellationToken,
 ) -> Result<Started, StartError> {
-    let opened = open(acp, store, member, &Place::Personal, resolve, turn.origin).await?;
+    let own = Place::Personal;
+    let opened = open(acp, store, member, &own, resolve, turn.origin, None).await?;
     send(acp, relay, store, member, opened, turn, cancel).await
 }
 
@@ -159,7 +160,8 @@ pub(super) async fn hold_place(
 /// when it has none that can go on. A chat that is not personal is live after
 /// this. When its agent does not have the session, cannot open one again, or
 /// failed to for too long ([`super::failed_opens`]), a new chat takes its place;
-/// after any other error it stays.
+/// after any other error it stays. The chat `before_topic`, if the member still
+/// has it there, ends with the new topic that this turn is of.
 pub(super) async fn open(
     acp: &Arc<AcpManager>,
     store: &Arc<CrewStore>,
@@ -167,6 +169,7 @@ pub(super) async fn open(
     place: &Place,
     resolve: AgentResolver<'_>,
     origin: TurnOrigin,
+    before_topic: Option<&SessionId>,
 ) -> Result<Opened, StartError> {
     let state = store.state();
     let known = state
@@ -176,8 +179,12 @@ pub(super) async fn open(
         return Err(StartError::Paused);
     }
     let room = hold_place(acp, store, member, place).await?;
-    let mut chat = open_place_chat(acp, store, member.as_str(), place, resolve)
-        .await
+    let id = member.as_str();
+    let opened = match before_topic.map(Over::NewTopic) {
+        Some(over) => replace_place_chat(acp, store, id, place, resolve, over).await,
+        None => open_place_chat(acp, store, id, place, resolve).await,
+    };
+    let mut chat = opened
         .map(SessionId)
         .map_err(|error| open_refusal(member, &error))?;
     let mut replaces_lost = false;
@@ -197,7 +204,7 @@ pub(super) async fn open(
                 "[crew] the agent of {member} cannot open chat {} again; opening a new one",
                 redact_session_id(&chat.0)
             );
-            let new = replace_place_chat(acp, store, member.as_str(), place, resolve, &chat)
+            let new = replace_place_chat(acp, store, id, place, resolve, Over::Lost(&chat))
                 .await
                 .map_err(|error| open_refusal(member, &error))?;
             store.failed_opens.forget(&chat.0);

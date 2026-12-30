@@ -920,6 +920,14 @@
           "description": "The chat takes no new turn: the member left the group, or its agent\nchanged. It can still be read, and a turn that began before goes on.",
           "type": "boolean"
         },
+        "isLong": {
+          "description": "The talk is long: half of what its AI can hold is in use, the AI had to\ncut it down, or the user wrote 60 messages. Only on the personal chat\nthe member has now. Left out when not, and by older hosts.",
+          "type": "boolean"
+        },
+        "newTopic": {
+          "description": "The user began a new topic after this chat, so the talk goes on under\nthe line \"New topic\" in the chat that took its place. Only on a chat\nthat `ended`. Left out when not, and by older hosts.",
+          "type": "boolean"
+        },
         "place": {
           "$ref": "#/$defs/CrewPlace"
         }

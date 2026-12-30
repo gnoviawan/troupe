@@ -293,6 +293,7 @@ async fn the_personal_chat_a_member_had_with_another_ai_is_closed() {
         agent: "another-ai",
         instead_of: &old,
         may_approve: true,
+        new_topic: false,
     };
     host.crew.goes_on_in(&member, &picked, new, true).unwrap();
     let began = std::time::Instant::now();

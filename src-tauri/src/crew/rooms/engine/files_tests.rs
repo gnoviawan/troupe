@@ -56,7 +56,13 @@ pub(super) fn send(
 ) -> (Message, Vec<Turn>) {
     let files: Vec<String> = files.iter().map(|file| file.id.clone()).collect();
     let to: Vec<String> = to.iter().map(|id| (*id).to_string()).collect();
-    let entries = host.engine.send_via(GROUP, text, &to, &files, None, None);
+    let entries = host.engine.send_message(Wrote {
+        group: GROUP,
+        text,
+        mentions: &to,
+        files: &files,
+        ..Wrote::default()
+    });
     let (mut messages, mut turns) = (Vec::new(), Vec::new());
     for entry in entries.unwrap() {
         match entry {
@@ -198,7 +204,12 @@ async fn nine_files_and_a_strange_id_are_refused() {
         .collect();
     let ids: Vec<String> = files.iter().map(|file| file.id.clone()).collect();
     let refused = |ids: &[String]| {
-        let sent = host.engine.send_via(GROUP, "Go", &[], ids, None, None);
+        let sent = host.engine.send_message(Wrote {
+            group: GROUP,
+            text: "Go",
+            files: ids,
+            ..Wrote::default()
+        });
         sent.unwrap_err().code()
     };
     assert_eq!(refused(&ids), "VALIDATION_ERROR");
@@ -233,8 +244,13 @@ async fn a_send_without_an_answer_sent_again_stores_its_files_once() {
     assert_eq!(upload(&host, &id, "photo.png", PNG).unwrap(), first);
     let ids = [id.clone()];
     let send = || {
-        host.engine
-            .send_via(GROUP, "Go", &[], &ids, Some("send-1"), None)
+        host.engine.send_message(Wrote {
+            group: GROUP,
+            text: "Go",
+            files: &ids,
+            command: Some("send-1"),
+            ..Wrote::default()
+        })
     };
     let sent = send().unwrap();
     assert_eq!(upload(&host, &id, "photo.png", PNG).unwrap(), first);

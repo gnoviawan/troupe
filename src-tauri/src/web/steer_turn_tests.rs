@@ -246,6 +246,13 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
     let (chat, turn) = (h.session_id.0.as_str(), Some("turn-1"));
     let _answering = crew.answers(chat, turn, None, Some("count to 200"));
 
+    let (agent, chat) = (&h.agent_id, h.session_id.clone());
+    let (earlier, words) = (Some("turn-0".to_string()), SteerHarness::text("say LEMON"));
+    let late = h.acp.steer_prompt(agent, chat, earlier, words).await;
+    let another = SteerResult::PromptRequired {
+        reason: Some("anotherTurn".to_string()),
+    };
+    assert_eq!(late.unwrap(), another, "the turn it was for is over");
     assert_eq!(
         h.steer("say PINEAPPLE").await.unwrap(),
         SteerResult::Injected {
