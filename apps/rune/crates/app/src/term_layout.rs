@@ -334,6 +334,10 @@ impl State {
             }
             // The closed terminals it dropped are gone from the key: no later save needs them.
             sync.removed.retain(|id| !snapshot.2.contains(id));
+            // A project that was left compares what it showed last with this: it is saved now.
+            if let Some((seen, _)) = &mut sync.seen {
+                seen.2.retain(|id| !snapshot.2.contains(id));
+            }
             snapshot.2.clear();
         }
         sync.retry = None;

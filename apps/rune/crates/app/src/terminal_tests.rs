@@ -1299,3 +1299,34 @@ fn a_terminal_attached_again_keeps_the_text_of_the_shell_before() {
         s.session.terms.host.as_mut().expect("a link").forget("pty-1");
     }
 }
+
+/// A terminal is closed and its project left before that is saved: one save, not one after the
+/// other for as long as the project isn't shown.
+#[test]
+fn a_project_left_after_closing_a_terminal_is_saved_once() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    for (call, id) in [(41, "pty-1"), (42, "pty-2")] {
+        spawned(&mut s, call, id);
+        showing(&mut s, id, "$ one");
+    }
+    s.reap_closed_tabs();
+    let written = save(&mut s, serde_json::Value::Null).expect("both terminals");
+    answer_write(&mut s, Ok(None));
+    let (pane, tab) = tab_of(&s, "pty-2");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    let before = layout_calls(&s).len();
+    s.select_project("p-b");
+    let read = layout_calls(&s)[before].0;
+    finish_switch(&mut s);
+    s.apply(crate::tests::read_reply(read, written));
+    let last = layout_writes(&s).pop().expect("a write");
+    assert_eq!(last["terminals"].as_array().map(Vec::len), Some(1), "the closed one is gone");
+    answer_write(&mut s, Ok(None));
+    let after = layout_calls(&s).len();
+    for _ in 0..3 {
+        s.now += 60.0;
+        assert_eq!(s.terminal_layout_tick(), None);
+    }
+    assert_eq!(layout_calls(&s).len(), after, "nothing is left to save");
+}
