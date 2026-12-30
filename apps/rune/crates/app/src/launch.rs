@@ -435,10 +435,12 @@ impl State {
     pub(crate) fn launch_ended_saying(&mut self, error: Option<&str>) {
         let handed_off = self.troupe_connect_take_intent_launch_send();
         self.troupe_connect_clear_pending_launch();
+        let mut away = None;
         if let Some(old) = self.session.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
             self.session.composer.restart_shown.remove(&old);
             // A retried launch that ends with no host verdict leaves its chat failed again.
             self.restamp_retried_launch(&old, error);
+            away = self.launch_left_its_chat(&old).map(|own| (old, own));
         }
         self.session.composer.launching = None;
         self.session.composer.launch_chats = None;
@@ -457,6 +459,23 @@ impl State {
             (None, Some(error)) => self.toast_error(error, ""),
             _ => {}
         }
+        if let Some((old, own)) = away {
+            log::info!("[launch] back to the chat whose launch in another project ended");
+            // First the project: `show_chat` goes by the tree on screen, and the other
+            // project's can still be loading.
+            self.select_project(&own);
+            self.show_chat(&old);
+        }
+    }
+
+    /// The project of `old` when the launch that takes its place went to another one, which is
+    /// on screen now: `old` still holds the message in its own (`openAgentChatInOwnProject`).
+    fn launch_left_its_chat(&self, old: &str) -> Option<String> {
+        let launch = self.session.composer.launching.as_ref()?;
+        let own = self.session.chat.acp.session_project_id(old).filter(|own| *own != launch.project_id)?;
+        // Snapshots or a quick chat opened meanwhile leave the project active, and stay.
+        let in_front = self.route == crate::Route::Workspace && self.new_chat.quick.is_none();
+        (in_front && self.active_project().is_some_and(|p| p.id == launch.project_id)).then(|| own.to_owned())
     }
 
     pub(crate) fn launch_spawned(&mut self, result: Result<Option<Value>, WsError>) {

@@ -845,6 +845,7 @@ impl Default for State {
                 remote_hosts::resolve_web_base_url(
                     "",
                     &host_switcher.active_host_id,
+                    remote_hosts::page_host_id().as_deref(),
                     &remote_hosts,
                     remote_hosts::page_protocol().as_deref(),
                     now,
