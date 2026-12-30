@@ -320,3 +320,11 @@ fn an_empty_mention_filter_keeps_the_listed_order() {
     let rows = mention_rows(&super::menu::Panel::Conversations, &chats, "", &[]);
     assert_eq!(rows, [(None::<String>, vec!["Zeta".to_owned(), "Alpha".to_owned()])]);
 }
+
+/// An installed skill wins over the agent's command of the same name, which would only send text.
+#[test]
+fn a_command_named_like_an_installed_skill_is_not_shown_twice() {
+    let commands = ["Review", "skill:review", "skill: REVIEW ", "other", "reviewer", "skill:"].map(|name| json!({ "name": name }));
+    let sections = slash_sections(&commands, &[skill("review", "Review code")], "");
+    assert_eq!(labels(&sections), [vec!["/review"], vec!["/other", "/reviewer", "/skill:"]]);
+}
