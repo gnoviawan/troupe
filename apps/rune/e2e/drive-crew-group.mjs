@@ -457,6 +457,7 @@ async function reply() {
     await writeInGroup('bo', `[REPLY:320] ${first}`)
     shelf = (await talkEnds([{ says: first }, { who: 'Bo', says: first }])).at(-1).id
     await groupAtRest()
+    // It begins as Bo's does, so the press on the quote has to tell the two apart by who said it.
     await typeInto('crew-group-field', `[REPLY:600] ${between}`)
     await clickKey('crew-group-send')
     await talkEnds([{ says: between }, { who: 'Ana', says: between }])
