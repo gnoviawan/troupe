@@ -537,3 +537,14 @@ fn a_removed_screenshot_takes_its_copied_tick_with_it() {
     s.remove_bug_shot(0);
     assert_eq!(s.copy_words("bug-shot-copy-0", "Copy").0, "Copy", "b.png was never copied");
 }
+
+#[test]
+fn a_reopened_report_starts_with_no_copied_tick() {
+    let mut s = State::default();
+    s.open_bug_report();
+    s.session.chat.copy_ticks.insert("bug-shot-copy-0".into(), s.now + 9.0);
+    s.close_bug_report();
+    s.open_bug_report();
+    s.bug.shots.push(Shot { name: "b.png".into(), png: PNG.to_vec() });
+    assert_eq!(s.copy_words("bug-shot-copy-0", "Copy").0, "Copy", "b.png was never copied");
+}

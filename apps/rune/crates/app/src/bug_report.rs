@@ -212,6 +212,8 @@ impl State {
         b.preview_open = false;
         b.submitting = false;
         b.shots.clear();
+        // A tick belongs to the last report's screenshot, not to one staged in its place.
+        self.session.chat.copy_ticks.retain(|key, _| !key.starts_with(COPY_SHOT));
         b.drafting = false;
         let abandon = b.draft_request.take();
         let opened = b.opened;
