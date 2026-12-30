@@ -511,6 +511,7 @@ impl State {
             .entry(session_id.clone())
             .or_default()
             .push(message);
+        self.leave_circles(&session_id);
         if mark_turn_active && let Some(session) = self.sessions.get_mut(&session_id) {
             session.active_turn = true;
             if turn_message_id.is_some() {

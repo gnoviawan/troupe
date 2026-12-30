@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use troupe_protocol::ws::CrewNoteFrom;
 
+use crate::crew_circles::WENT_IN_CIRCLES;
 use crate::crew_routine_event as event;
 use crate::crew_routine_when::When;
 
@@ -439,6 +440,7 @@ pub fn reason_words(reason: &str, member: &str) -> String {
         "member_gone" => format!("{member} isn't on the crew any more"),
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
+        WENT_IN_CIRCLES => format!("{member} went round in circles"),
         "account_move_failed" => format!("{member} couldn't go on after an account change"),
         "cannot_ask_first" => format!("Not sent, {member}'s AI can't ask you first"),
         "agent_not_installed" => format!("{member}'s AI isn't installed"),

@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 
 fn turn() -> Turn {
@@ -45,6 +47,7 @@ fn every_reason_has_words() {
         "not_in_group",
         "account_move_failed",
         "cannot_ask_first",
+        "went_in_circles",
         "a_reason_from_next_year",
     ] {
         let words = words(reason);
@@ -52,6 +55,20 @@ fn every_reason_has_words() {
     }
     assert_eq!(words("host_stopped"), "Troupe stopped while Raka was working. Check Raka's chat before you try again.");
     assert_eq!(words("a_reason_from_next_year"), "Something went wrong while Raka was working.");
+}
+
+#[test]
+fn a_turn_that_went_in_circles_says_how_often_when_the_host_does() {
+    let words = |fields: serde_json::Value| {
+        let mut turn = json!({"id": "t1", "memberName": "Raka", "state": "failed", "reason": "went_in_circles"});
+        turn.as_object_mut().expect("a turn").extend(fields.as_object().expect("fields").clone());
+        failure_words(&serde_json::from_value(turn).expect("a turn"), None)
+    };
+    assert_eq!(words(json!({"times": 5})), "Raka stopped. The same step gave the same answer 5 times.");
+    for silent in [json!({}), json!({"times": null}), json!({"times": "five"})] {
+        assert_eq!(words(silent), "Raka stopped. The same step gave the same answer again and again.");
+    }
+    assert_eq!(words(json!({"times": 5, "reason": "turn_failed"})), "Something went wrong while Raka was working.");
 }
 
 /// A group's work is in no chat a person has with the member.

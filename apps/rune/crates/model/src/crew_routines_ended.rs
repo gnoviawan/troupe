@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::crew_rooms::soft;
+
 /// How a run ended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +30,12 @@ pub struct Ended {
     pub at: i64,
     #[serde(default)]
     pub how: How,
+    /// Why it failed, as its last turn says it.
+    #[serde(default, deserialize_with = "soft")]
+    pub reason: Option<String>,
+    /// How often the same step gave the same answer, when that is why.
+    #[serde(default, deserialize_with = "soft")]
+    pub times: Option<u32>,
 }
 
 #[derive(Deserialize)]

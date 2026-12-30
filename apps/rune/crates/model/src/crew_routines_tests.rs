@@ -202,6 +202,7 @@ fn every_stop_reason_has_plain_words() {
         ("host_stopped", "Troupe stopped mid-run"),
         ("stranded", "Troupe stopped mid-run"),
         ("turn_failed", "Mia couldn't finish it"),
+        ("went_in_circles", "Mia went round in circles"),
         ("chat_unavailable", "Mia's chat didn't open"),
         ("agent_did_not_start", "Mia's AI didn't start"),
         ("routines_unavailable", "Routines weren't running on your computer"),
