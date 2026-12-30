@@ -84,20 +84,38 @@ fn counted(line: &str, start: &str, ends: [&str; 2]) -> Option<usize> {
     ends.iter().find_map(|end| rest.strip_suffix(end)?.parse().ok())
 }
 
-/// What came with a routine that an app started: how many items, and what each is called, as far as
-/// it has a name.
+/// What came with a routine that an app or a page started: how many items, and what each is called,
+/// as far as it has a name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrived {
     pub count: usize,
     pub titles: Vec<String>,
+    /// It is what changed on a page.
+    pub page: bool,
 }
 
 impl Arrived {
-    /// "With 1 new item".
+    /// "With 1 new item", and of a page "With 1 change".
     #[must_use]
     pub fn words(&self) -> String {
-        if self.count == 1 { "With 1 new item".to_owned() } else { format!("With {} new items", self.count) }
+        let what = if self.page { "change" } else { "new item" };
+        format!("With {} {what}{}", self.count, if self.count == 1 { "" } else { "s" })
     }
+}
+
+/// What changed on a page: "Rp 890.000, under Rp 900.000", or the line that is there now.
+fn change_title(item: &serde_json::Value) -> Option<String> {
+    let of = |key: &str| {
+        let words = match item.get(key)? {
+            serde_json::Value::Array(lines) => lines.iter().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(" "),
+            words => words.as_str()?.trim().to_owned(),
+        };
+        (!words.is_empty()).then_some(words)
+    };
+    if let Some(price) = of("price") {
+        return Some(of("limit").map_or(price.clone(), |limit| format!("{price}, {limit}")));
+    }
+    of("now").or_else(|| of("was").map(|was| format!("Gone: {was}")))
 }
 
 /// The name of an item from an app. Its shape is the app's own, so this looks for the usual fields.
@@ -119,10 +137,12 @@ impl<'a> Post<'a> {
         let host = said.find(|at| *at == 0 || self.body[..*at].ends_with("\n\n"));
         let arrived = host.and_then(|at| {
             let rest = &self.body[at + "What arrived (".len()..];
-            let count = rest.split_once(')')?.0.parse().ok()?;
+            let (count, said) = rest.split_once(')')?;
+            let (count, page) = (count.parse().ok()?, said.starts_with(". Troupe looked at "));
             let block = rest.split_once("```json\n")?.1.split_once("\n```")?.0;
             let items: Vec<serde_json::Value> = serde_json::from_str(block).unwrap_or_default();
-            Some((at, Arrived { count, titles: items.iter().filter_map(item_title).collect() }))
+            let title = if page { change_title } else { item_title };
+            Some((at, Arrived { count, titles: items.iter().filter_map(title).collect(), page }))
         });
         match arrived {
             Some((at, arrived)) => (self.body[..at].trim_end(), Some(arrived)),

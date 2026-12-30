@@ -6,6 +6,7 @@ code-automations-crew-first
 code-automations-crew-groups 1440x1400 390x1700
 code-automations-crew-light
 code-automations-crew-only
+code-automations-crew-pages 1440x900 390x1100
 code-automations-none
 code-automations-none-light
 code-crew-about
@@ -534,6 +535,25 @@ crew-routine-marker-simple
 crew-routine-new
 crew-routine-off
 crew-routine-once-failed
+crew-routine-page-changes 1440x900 390x1100
+crew-routine-page-edit 1440x900 390x1100
+crew-routine-page-failed 1440x900 390x1100
+crew-routine-page-looking
+crew-routine-page-low 1440x900 390x1100
+crew-routine-page-lower 1440x900 390x1100
+crew-routine-page-new 1440x900 390x844 320x640
+crew-routine-page-new-light
+crew-routine-page-panel 1440x900 390x844 320x900
+crew-routine-page-panel-changes
+crew-routine-page-panel-gone
+crew-routine-page-panel-reached
+crew-routine-page-panel-reached-light
+crew-routine-page-panel-unclear 1440x900 390x844 320x900
+crew-routine-page-price 1440x900 390x1100 320x1200
+crew-routine-page-prices 1440x1000 390x1200 320x1500
+crew-routine-page-prices-light 1440x1000 390x1200
+crew-routine-page-suggested 1440x900 390x844 320x900
+crew-routine-page-suggested-found
 crew-routine-panel
 crew-routine-proposal
 crew-routine-rename
@@ -544,6 +564,7 @@ crew-routines
 crew-routines-empty
 crew-routines-failing
 crew-routines-light
+crew-routines-pages 1440x900 390x1200
 crew-routines-paused
 crew-routines-proposal
 crew-routines-runs
@@ -562,6 +583,9 @@ crew-schedule-group-asked-light
 crew-schedule-group-light
 crew-schedule-light
 crew-schedule-long-all 390x1900 320x2400
+crew-schedule-pages 1440x1400 390x1900 320x2200
+crew-schedule-pages-all 1440x1400 390x1900
+crew-schedule-pages-light 1440x1400 390x1900
 crew-settings-addresses
 crew-settings-addresses-empty
 crew-settings-addresses-light

@@ -1,7 +1,7 @@
 //! The small pieces the routine views share: the lines a routine and a run read as.
 
 use model::crew::CrewMemberView;
-use model::crew_routines::{CrewRoutine, Missed, RunStatus};
+use model::crew_routines::{CrewRoutine, Missed, RoutineRun, RunStatus};
 use rune::{El, row, text};
 use theme::Tokens;
 use ui::base::diff_stat_counts::tabular;
@@ -10,7 +10,7 @@ use ui::ButtonVariant;
 
 pub(super) use super::form_rows::{FADE, choices, picker};
 use super::local_time;
-use super::routine_app::count_today;
+use super::routine_app::{stands_now, watch};
 use super::routines::whose::{self, Owner, who_ran};
 use super::routines::{RUNS_READ, RunsOf};
 use super::schedule::small;
@@ -56,6 +56,13 @@ pub(super) fn panel_when_words(s: &State, routine: &CrewRoutine) -> String {
         Some(tool) => format!("{when} · Uses {tool}"),
         None => when,
     }
+}
+
+/// `words` of how `run` went, with how much an app brought. A page brings what changed on it, which is
+/// no number of items.
+pub(super) fn with_items(s: &State, run: &RoutineRun, words: String) -> String {
+    let page = s.crew_ui.routines.list.get(&run.routine_id).is_some_and(CrewRoutine::is_page);
+    if page { words } else { run.with_items(words) }
 }
 
 /// Whether the host will skip what is due at `at`: the member, or the whole crew, is paused.
@@ -154,8 +161,10 @@ pub(super) fn routine_line(s: &State, owner: Owner, routine: &CrewRoutine) -> St
 /// The phone's short list says when a routine runs, and what went wrong if something did.
 pub(super) fn short_line(s: &State, owner: Owner, routine: &CrewRoutine) -> String {
     let failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
-    let paused = !routine.enabled && !routine.spent(crate::ids::now_ms() as i64);
-    if failed && !paused && count_today(s, routine).is_none() { routine_line(s, owner, routine) } else { when_words(routine) }
+    let paused = !routine.enabled && !routine.ended(crate::ids::now_ms() as i64);
+    // What a page costs or since when it is the same is why somebody looks here.
+    let says_more = routine.is_page() || failed && !paused && stands_now(s, routine).is_none();
+    if says_more { routine_line(s, owner, routine) } else { when_words(routine) }
 }
 
 /// Why the last run failed, once its runs have been read.
@@ -179,13 +188,20 @@ fn last_words(s: &State, owner: Owner, routine: &CrewRoutine) -> Option<String> 
     if running {
         return Some("running now".to_owned());
     }
+    if let Some(over) = watch::over_words(routine) {
+        return Some(over);
+    }
     // A one-time routine is off once its moment came: how that went says more than "Paused".
     let over = routine.spent(now) && routine.last_run.is_some();
     if !routine.enabled && !over {
         return Some("Paused".to_owned());
     }
-    if let Some(count) = count_today(s, routine) {
-        return Some(count);
+    // Why its page cannot be read has the line under this one.
+    if routine.is_page() && routine.is_failing() {
+        return None;
+    }
+    if let Some(stands) = stands_now(s, routine) {
+        return Some(stands);
     }
     let last = routine.last_run.as_ref()?;
     let at = last.finished_at?;

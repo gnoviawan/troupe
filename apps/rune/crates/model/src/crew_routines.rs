@@ -2,12 +2,14 @@
 //! replaces, and what a run reads as in plain words. The host owns every fact; this module
 //! only orders, compares and describes them.
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use troupe_protocol::ws::CrewNoteFrom;
+use troupe_protocol::ws::{CrewNoteFrom, CrewPageProblem, CrewRoutinePage};
 
 use crate::crew_circles::WENT_IN_CIRCLES;
 use crate::crew_routine_event as event;
+use crate::crew_routine_page as page;
 use crate::crew_routine_when::When;
 
 /// The Crew watch scope that carries every routine of the crew.
@@ -188,10 +190,13 @@ pub struct CrewRoutine {
     /// An event routine's next app check, or a clock routine's next slot.
     #[serde(default)]
     pub next_run_at: Option<i64>,
+    /// How a routine stands that watches a page.
+    #[serde(default, deserialize_with = "readable")]
+    pub page: Option<CrewRoutinePage>,
 }
 
-/// A place this client cannot read hides no routine.
-fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Option<CrewNoteFrom>, D::Error> {
+/// A place or a page this client cannot read hides no routine.
+fn readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(from)?).ok())
 }
 
@@ -199,10 +204,34 @@ impl CrewRoutine {
     /// Started by something arriving, not by a clock.
     #[must_use]
     pub fn is_event(&self) -> bool {
-        self.when.get("kind").and_then(Value::as_str) == Some("app_items")
+        self.is_page() || self.when.get("kind").and_then(Value::as_str) == Some("app_items")
     }
 
-    /// It is on, and its app cannot be checked right now.
+    /// Started by a page that changed or a price that fell.
+    #[must_use]
+    pub fn is_page(&self) -> bool {
+        page::is_page(&self.when)
+    }
+
+    /// Why its page cannot be read now, or could not when it gave up.
+    #[must_use]
+    pub fn page_problem(&self) -> Option<CrewPageProblem> {
+        self.page.as_ref()?.problem.filter(|_| !self.proposed)
+    }
+
+    /// It turned itself off: its price was reached, or its page could not be read for a week.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        !self.enabled && !self.proposed && self.page.as_ref().is_some_and(|page| page.over.is_some())
+    }
+
+    /// Nothing starts it any more and nobody paused it: [`Self::spent`] or [`Self::is_over`].
+    #[must_use]
+    pub fn ended(&self, now: i64) -> bool {
+        self.is_over() || self.spent(now)
+    }
+
+    /// It is on, and its app or its page cannot be looked at right now.
     #[must_use]
     pub fn is_failing(&self) -> bool {
         self.enabled && !self.proposed && self.failing == Some(true)
@@ -244,7 +273,8 @@ impl CrewRoutine {
     #[must_use]
     pub fn when_words(&self, zone: &str, at: impl Fn(i64) -> String) -> String {
         if self.is_event() {
-            return event::row_words(&self.when, &self.when_label, zone).unwrap_or_else(|| self.when_label.clone());
+            let words = if self.is_page() { page::row_words(&self.when, zone) } else { event::row_words(&self.when, &self.when_label, zone) };
+            return words.unwrap_or_else(|| self.when_label.clone());
         }
         let when = When::parse(&self.when);
         let words = when.words(zone, at).unwrap_or_else(|| self.when_label.clone());
@@ -279,7 +309,7 @@ pub struct RoutineRun {
     pub chat_id: Option<String>,
     #[serde(default)]
     pub trigger: Trigger,
-    /// How many new items an event run was started with.
+    /// How many new items an event run was started with. A page counts what changed on it.
     #[serde(default)]
     pub event_count: Option<u32>,
 }
@@ -309,6 +339,12 @@ impl RoutineRun {
     #[must_use]
     pub fn app_problem(&self) -> Option<AppProblem<'_>> {
         self.stop_reason.as_deref().filter(|_| self.status == RunStatus::Failed).and_then(AppProblem::parse)
+    }
+
+    /// Why the page it watches could not be read, when that is why it failed.
+    #[must_use]
+    pub fn page_problem(&self) -> Option<CrewPageProblem> {
+        self.stop_reason.as_deref().filter(|_| self.status == RunStatus::Failed).and_then(page::problem)
     }
 
     /// `words` with how much the app brought: "Answered two emails · 3 new items".
@@ -471,6 +507,9 @@ pub fn reason_words<'a>(reason: &str, who: impl Into<Who<'a>>) -> String {
     if let Some(problem) = AppProblem::parse(reason) {
         return problem.words(member);
     }
+    if let Some(problem) = page::problem(reason) {
+        return page::stopped_words(problem).to_owned();
+    }
     match reason {
         "paused" => "Paused, didn't run".to_owned(),
         "archived" => "Archived, didn't run".to_owned(),
@@ -529,6 +568,7 @@ pub struct Routines {
     pub status: Status,
     all: Vec<CrewRoutine>,
     for_groups: bool,
+    watches_pages: bool,
     /// How many of the newest list this client could not read.
     pub left_out: usize,
 }
@@ -555,6 +595,7 @@ impl Routines {
         }
         self.all = next;
         self.for_groups = for_groups;
+        self.watches_pages = value.get("watchesPages").and_then(Value::as_bool).unwrap_or(false);
         self.status = Status::Ready;
         Ok(proposals)
     }
@@ -563,6 +604,12 @@ impl Routines {
     #[must_use]
     pub fn for_groups(&self) -> bool {
         self.for_groups
+    }
+
+    /// The host can watch a page or a price.
+    #[must_use]
+    pub fn watches_pages(&self) -> bool {
+        self.watches_pages
     }
 
     /// Put one routine a command answered with in the list, ahead of the watch.

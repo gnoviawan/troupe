@@ -6,7 +6,7 @@ use model::crew_routines::Whose;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 
-use crate::crew::routine_draft::Field;
+use crate::crew::routine_draft::{Field, Start};
 use crate::crew::routines::group_scenes as scenes;
 use crate::crew::routines::Then;
 use crate::crew_rooms_tests::{rect, says, scene, update};
@@ -152,14 +152,16 @@ fn only_a_group_that_can_have_one_is_offered() {
 }
 
 #[test]
-fn an_app_waits_while_a_group_is_picked() {
-    let mut s = new_for_leo();
-    let form = s.crew_ui.routines.dialog.as_mut().expect("the form");
-    form.set_from_app(true);
-    form.set_whose(Whose::Group("shop-team".into()));
-    assert!(!form.from_app && form.when_open, "it starts at a time, which is asked for");
-    form.set_whose(Whose::Member("raka".into()));
-    assert!(form.from_app);
+fn an_app_and_a_page_wait_while_a_group_is_picked() {
+    for start in [Start::App, Start::Page] {
+        let mut s = new_for_leo();
+        let form = s.crew_ui.routines.dialog.as_mut().expect("the form");
+        form.set_start(start);
+        form.set_whose(Whose::Group("shop-team".into()));
+        assert!(form.start == Start::Clock && form.when_open, "it starts at a time, which is asked for");
+        form.set_whose(Whose::Member("raka".into()));
+        assert_eq!(form.start, start);
+    }
 }
 
 #[test]

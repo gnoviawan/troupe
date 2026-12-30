@@ -3,6 +3,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use model::crew_routine_page::{looks_again, problem_words};
 use model::crew_routines::{self as routines, CrewRoutine, Missed};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
@@ -11,7 +12,8 @@ use ui::overlay::ToastKind;
 use super::app_source::{Part, issues};
 use super::member_view::older_words;
 use super::members::Call;
-use super::routine_draft::{CHANGED, Draft, Field, MAY_BE_SAVED, NOBODY};
+use super::routine_draft::page::problem_of;
+use super::routine_draft::{CHANGED, Draft, Field, MAY_BE_SAVED, NOBODY, PagePart};
 use super::routine_event::HOST;
 use super::routines::{Act, Then, who};
 use crate::State;
@@ -25,6 +27,9 @@ const NOT_ANSWERED: &str = "The connection dropped before this finished. Try aga
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
 pub(super) fn words(error: &WsError) -> String {
+    if let Some(problem) = problem_of(error) {
+        return format!("{}.", problem_words(problem));
+    }
     match error.code.as_str() {
         CLOSED => NOT_ANSWERED.to_owned(),
         "forbidden" => CANNOT_CHANGE.to_owned(),
@@ -65,7 +70,7 @@ pub(super) fn fingerprint(kind: &str, payload: &Value) -> u64 {
     hasher.finish()
 }
 
-fn reply_routine(value: Option<Value>) -> Option<CrewRoutine> {
+pub(super) fn reply_routine(value: Option<Value>) -> Option<CrewRoutine> {
     serde_json::from_value(value?.get("routine")?.clone()).ok()
 }
 
@@ -91,7 +96,15 @@ impl State {
         // it stays off, unless another device has turned it on meanwhile.
         let tries_proposal = then == Then::Try && draft.proposed;
         if let Some(id) = draft.routine.clone().filter(|_| !tries_proposal && draft.untouched()) {
-            let (revision, turns_on) = (draft.revision, draft.turns_on);
+            // The host begins anew when the person says yes to the price that is there now.
+            let (revision, turns_on) = (draft.revision, draft.turns_on || draft.is_page() && draft.page.mends);
+            if then == Then::Close && turns_on && draft.is_page() && !draft.page.unread() {
+                match draft.page.ready(true) {
+                    Err((Field::Page(PagePart::Look), _)) => return self.look_at_page(Some(then)),
+                    Err((field, why)) => return draft.refuse(field, why),
+                    Ok(()) => {}
+                }
+            }
             match then {
                 Then::Close if turns_on => {
                     let payload = json!({"routineId": id, "revision": revision, "enabled": true});
@@ -108,6 +121,7 @@ impl State {
         };
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
             Ok(payload) => self.send_draft("crew_routine_save", payload, act, then),
+            Err((Field::Page(PagePart::Look), _)) => self.look_at_page(Some(then)),
             Err((field @ Field::Source(Part::Look), why)) => {
                 draft.waits = Some(then);
                 if self.look_to_save(HOST) {
@@ -273,6 +287,8 @@ impl State {
                 return;
             }
             Act::Runs(of) => return self.runs_read(&of, tag, result),
+            Act::PageTry => return self.page_tried(tag, result),
+            Act::PageLook(id) => return self.page_looked(&id, tag, result),
             Act::Told { group, run } => return self.group_run_read(&group, &run, result),
             _ => {}
         }
@@ -299,7 +315,10 @@ impl State {
             }
             Act::Enable(id) => {
                 self.crew_ui.routines.switching.remove(&id);
-                if !(matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id)) {
+                let problem = result.as_ref().err().and_then(problem_of);
+                let opened = matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id)
+                    || problem.is_some_and(|problem| self.page_not_on(&id, problem));
+                if !opened {
                     let conflict = matches!(&result, Err(e) if e.code == "REVISION_CONFLICT");
                     self.routine_settled("Could not change the routine", result);
                     if conflict {
@@ -343,7 +362,7 @@ impl State {
                 _ => self.routine_deleted(&id),
             },
             Act::Ask { by, whose } => self.asked(&by, whose, tag, result),
-            Act::List | Act::Refresh | Act::Runs(_) | Act::Told { .. } => {}
+            Act::List | Act::Refresh | Act::Runs(_) | Act::Told { .. } | Act::PageTry | Act::PageLook(_) => {}
         }
     }
 
@@ -524,8 +543,15 @@ impl State {
                 } else if past(&e) {
                     draft.when_open = true;
                     draft.error = Some((Field::When, words(&e)));
+                } else if let Some(problem) = problem_of(&e).filter(|_| draft.is_page()) {
+                    // Where the page is and which prices there are is asked for again, to say yes to.
+                    if looks_again(problem) && then == Then::Close {
+                        self.look_at_page(Some(then));
+                    } else {
+                        draft.page_refused(problem);
+                    }
                 } else if e.code == "VALIDATION_ERROR" {
-                    let event = draft.from_app.then_some(&draft.event);
+                    let event = draft.is_app().then_some(&draft.event);
                     let reason = issues(&e).iter().find_map(|issue| Field::of_reason(issue, event));
                     let (field, why) = reason.unwrap_or_else(|| (Field::of_issue(&e.message), e.message.clone()));
                     draft.refuse(field, why);
@@ -533,7 +559,7 @@ impl State {
                     draft.error = Some((Field::Form, why));
                 }
                 // A frame that came while this was on the wire waited for its answer.
-                ui.follow_dialog();
+                self.crew_ui.routines.follow_dialog();
                 if conflict {
                     self.read_routines();
                 }

@@ -259,7 +259,14 @@ fn ran(rows: &[Slot]) -> usize {
 /// The routines a person switched off, for the group at the end.
 #[must_use]
 pub fn paused(routines: &Routines, now: i64) -> Vec<&CrewRoutine> {
-    routines.all().iter().filter(|r| !r.enabled && !r.proposed && !r.spent(now)).collect()
+    routines.all().iter().filter(|r| !r.enabled && !r.proposed && !r.ended(now)).collect()
+}
+
+/// The routines that turned themselves off, for the last group of the week. A one-time routine that
+/// ran is not among them.
+#[must_use]
+pub fn over(routines: &Routines) -> Vec<&CrewRoutine> {
+    routines.all().iter().filter(|r| r.is_over()).collect()
 }
 
 /// What members set up and nobody has checked.
@@ -273,7 +280,7 @@ pub fn proposals(routines: &Routines) -> Vec<&CrewRoutine> {
 /// host may have left out some of yesterday's runs.
 #[must_use]
 pub fn summary(routines: &Routines, runs: &[RoutineRun], now: i64, midnight: i64, yesterday: i64, cut: bool) -> String {
-    let count = routines.all().iter().filter(|r| !r.proposed && !r.spent(now)).count();
+    let count = routines.all().iter().filter(|r| !r.proposed && !r.ended(now)).count();
     let paused = paused(routines, now).len();
     let failed = runs
         .iter()

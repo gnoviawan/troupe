@@ -6,7 +6,7 @@ use troupe_protocol::ws::WsError;
 
 use super::about_state::AboutTab;
 use super::app_source::{Picker, Place};
-use super::routine_draft::Draft;
+use super::routine_draft::{Draft, Start};
 use super::routine_scenes::{routine, show};
 use super::scenes::about_scene;
 use crate::State;
@@ -56,7 +56,7 @@ fn open(s: &mut State, apps: Value) {
     let draft = dialog(s);
     draft.message = TextEdit::new("Sort the new mail, and tell me what needs an answer.");
     draft.message_changed();
-    draft.set_from_app(true);
+    draft.set_start(Start::App);
     draft.event.picker.checks_read(Ok(apps));
 }
 

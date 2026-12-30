@@ -14,9 +14,9 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 use super::rows::{blank, button, older, part, says};
 use crate::State;
 use crate::crew::local_time;
-use crate::crew::routine_app::{Fix, count_today, failing_fix, failing_words, told_by_row};
+use crate::crew::routine_app::{Fix, failing_fix, failing_words, stands_now, told_by_row, watch};
 use crate::crew::routine_ask::ask;
-use crate::crew::routine_parts::{FADE, paused_note, routine_line, row_words, runs_failed, short_line, time};
+use crate::crew::routine_parts::{FADE, paused_note, routine_line, row_words, runs_failed, short_line, time, with_items};
 use crate::crew::routines::RunsOf;
 use crate::crew::routines::who::AskTo;
 use crate::crew::routines::whose::Owner;
@@ -109,7 +109,7 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
     let locked = s.routines_locked();
     let id = routine.id.clone();
     let failing = format!("crew-routine-failing-{id}");
-    let count = count_today(s, routine);
+    let stands = stands_now(s, routine);
     let line = if routine.proposed {
         "Check before it's on".to_owned()
     } else if full {
@@ -117,9 +117,11 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
     } else {
         short_line(s, owner, routine)
     };
+    // Why its page cannot be read is said under the line.
+    let told = stands.is_some() || routine.is_page() && routine.is_failing();
     let ink = if routine.proposed {
         c.warning
-    } else if routine.unseen_failures > 0 && count.is_none() && (routine.enabled || routine.spent(crate::ids::now_ms() as i64)) {
+    } else if routine.unseen_failures > 0 && !told && (routine.enabled || routine.spent(crate::ids::now_ms() as i64)) {
         c.destructive
     } else {
         c.muted_foreground
@@ -136,8 +138,8 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
         .child(if phone {
             // The end of it is how the routine stands, so none of it is cut.
             line.wrap()
-        } else if full && count.is_some() {
-            // The count comes last, after words that can fill a line or two.
+        } else if full && (stands.is_some() || routine.is_page()) {
+            // How it stands comes last, after words that can fill a line or two.
             line.wrap().max_lines(3)
         } else {
             line.single_line().truncate_fade_width(FADE)
@@ -160,8 +162,7 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
         .on_press(move |s: &mut State| s.open_routine(&open_id));
     let mut out = row().w_full().gap(12.0).items_center();
     if full {
-        let glyph = if routine.is_event() { &i::INBOX } else { &i::CALENDAR_CLOCK };
-        out = out.child(icon(glyph, 16.0).color(c.muted_foreground).a11y_hidden());
+        out = out.child(icon(watch::glyph(routine), 16.0).color(c.muted_foreground).a11y_hidden());
     }
     out = out.child(words);
     if !phone {
@@ -186,6 +187,16 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
         let look = id.clone();
         let look = button(t, format!("crew-routine-look-{id}"), "Check it", phone, false, move |s| s.edit_routine(&look));
         return whole.child(out.child(look));
+    }
+    if routine.is_over() {
+        let again = watch::again_button(s, t, routine, &format!("crew-routine-{id}"), phone);
+        // A phone has no room for it beside the words, as for the button that puts one right.
+        return if phone {
+            let start = if full { ICON_AND_GAP } else { 0.0 };
+            whole.child(out).child(row().w_full().pl(start).pb(4.0).child(again))
+        } else {
+            whole.child(out.child(again))
+        };
     }
     let on = ui.switch_on(routine);
     let toggle = Switch::new(on)
@@ -250,7 +261,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     // As wide as the glyph of a routine, so both lists of the page start their words on one line.
     let mark = row().size(16.0, 16.0).shrink_by(0.0).items_center().justify_center().child(mark);
     let fix = Fix::of(s, run);
-    let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(m.name.as_str(), local_time::clock)) };
+    let result = if stopped { "Stopped by you".to_owned() } else { with_items(s, run, run.result(m.name.as_str(), local_time::clock)) };
     let line = |words: String| row_words(words, phone);
     let key = format!("crew-routine-run-line-{id}");
     let ended = local_time::ended(run.at(), crate::ids::now_ms() as i64);
