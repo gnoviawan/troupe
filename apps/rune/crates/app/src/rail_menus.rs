@@ -720,12 +720,11 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         Paint::Chat(_) | Paint::Folder(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
+    // With a finger, 20 between them keeps the 44 point targets apart (`ColorPickerPopover`).
+    let finger = ui::pointer::coarse();
     let swatches = COLOURS.map(|colour| {
         let fill = ui::shell::project_color(t, colour);
         let mut dot = el()
-            .key(format!("swatch-{colour}"))
-            .role("button")
-            .label(colour)
             .size(24.0, 24.0)
             .radius(12.0)
             .fill(fill);
@@ -740,7 +739,8 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             );
         }
         let paint = paint.clone();
-        dot.on_press(move |s: &mut State| {
+        let reach = if finger { ui::pointer::TOUCH_TARGET } else { 24.0 };
+        ui::pointer::hit_area(dot, 24.0, 24.0, reach, reach).key(format!("swatch-{colour}")).role("button").label(colour).on_press(move |s: &mut State| {
             s.recolour(&paint, colour);
             s.close(COLOUR);
         })
@@ -759,7 +759,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .color(c.muted_foreground)
                 .mb(8.0),
         )
-        .child(row().gap(8.0).children(swatches))
+        .child(row().flex_wrap().gap(if finger { 20.0 } else { 8.0 }).padding(if finger { 10.0 } else { 0.0 }).children(swatches))
         .modal_surface(true, |s: &mut State| s.close(COLOUR));
     let panel = ui::paint::shadows(panel, &t.shadows.elevation_lg);
     match s.rail.at {
