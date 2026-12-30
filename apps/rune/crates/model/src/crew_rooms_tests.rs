@@ -297,15 +297,12 @@ fn stop_is_for_the_newest_request_that_still_works() {
 }
 
 #[test]
-fn scopes_steps_and_activity_read_back() {
+fn scopes_and_steps_read_back() {
     assert_eq!(scope_group(&scope("shop-team")), Some("shop-team"));
     assert_eq!(scope_group(GROUPS_SCOPE), None);
     let steps = parse_steps(&json!({"steps": [{"id": "a", "title": "Read the sheet", "status": "completed", "startedAt": 5, "finishedAt": 905}, 3]}));
     assert_eq!((steps.len(), steps[0].took_ms(), steps[0].open()), (1, Some(900), false));
     assert!(parse_steps(&json!({})).is_empty());
-    let busy = parse_activity(&json!({"groups": [{"groupId": "shop-team", "running": 2, "lastAt": 9}, {"groupId": "month-end"}]}));
-    let quiet = Activity { group_id: "month-end".into(), ..Activity::default() };
-    assert_eq!(busy, [Activity { group_id: "shop-team".into(), running: 2, last_at: 9 }, quiet]);
 }
 
 #[test]
@@ -518,4 +515,23 @@ fn a_message_says_which_routine_posted_it() {
     let room = room(&rows);
     let runs: Vec<Option<&str>> = room.messages().iter().map(|m| m.routine.as_ref().map(|by| by.run_id.as_str())).collect();
     assert_eq!(runs, [Some("run-1"), None], "one this app cannot read hides no message");
+}
+
+#[test]
+fn a_room_knows_its_topics_and_whether_it_takes_one() {
+    let begins = |id: &str, seq: i64| {
+        let mut message = message(id, seq);
+        message["newTopic"] = json!(true);
+        message
+    };
+    let mut room = Room::default();
+    room.newest(&json!({"entries": [message("m1", 1), begins("m2", 2), message("m3", 3)], "hasMore": false, "takesNewTopic": true}));
+    assert!(room.takes_new_topic);
+    assert_eq!(room.topic().map(|message| message.id.as_str()), Some("m2"));
+    room.changed(&json!({"entries": [begins("m4", 4)]}));
+    assert_eq!(room.topic().map(|message| message.id.as_str()), Some("m4"), "the newest one counts");
+
+    room.newest(&json!({"entries": [message("m1", 1)], "hasMore": false}));
+    assert!(!room.takes_new_topic, "an older computer does not say so");
+    assert_eq!(room.topic(), None);
 }

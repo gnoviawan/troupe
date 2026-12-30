@@ -111,7 +111,7 @@ impl State {
     /// Whether the teammate of this chat can go on with another AI in it, from this device.
     pub(super) fn takes_another_ai(&self, chat: &str) -> bool {
         let own = self.crew.seat(chat).is_some_and(|seat| seat.member.is_some() && seat.is_personal());
-        own && self.crew.takes_another_ai && self.groups_locked().is_none()
+        own && self.crew.takes.another_ai && self.groups_locked().is_none()
     }
 
     /// Whether they are on their way from this chat to another one.
@@ -356,7 +356,7 @@ impl State {
             self.went_over(&from, &to, false, false);
         }
         let mut left = Vec::new();
-        for m in self.crew.members.iter().filter(|_| self.crew.takes_another_ai) {
+        for m in self.crew.members.iter().filter(|_| self.crew.takes.another_ai) {
             let Some(to) = &m.chat_id else { continue };
             let was = before.iter().find(|old| old.id == m.id).and_then(|old| old.chat_id.as_deref()).filter(|was| was != to);
             let was = was.filter(|was| self.left_something(was));

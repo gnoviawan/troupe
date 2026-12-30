@@ -106,7 +106,7 @@ fn means(s: &State) -> Option<String> {
 
 /// The card of the page: its title with the buttons, and a row for each place. None on an older computer.
 pub(super) fn card(s: &State, t: &'static Tokens) -> Vec<El> {
-    if !s.crew.takes_folders {
+    if !s.crew.takes.folders {
         return Vec::new();
     }
     let cannot = s.folders_from_elsewhere().map(|why| note(t, why, false).key("crew-hire-folders-cannot"));
@@ -119,7 +119,7 @@ pub(super) fn card(s: &State, t: &'static Tokens) -> Vec<El> {
 
 /// The same as a field of the phone's form.
 pub(super) fn phone_field(s: &State, t: &'static Tokens) -> Option<El> {
-    if !s.crew.takes_folders {
+    if !s.crew.takes.folders {
         return None;
     }
     let places = picked(s, t, true);

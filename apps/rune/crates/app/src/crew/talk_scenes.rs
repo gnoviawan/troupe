@@ -192,7 +192,7 @@ pub(crate) fn others_set_up(s: &mut State) {
         let accounts = json!({"accounts": [account], "defaultAccountId": "shop", "projectAccounts": {}, "chatAccounts": {}, "autoSwitch": false});
         s.account_group_mut(provider).snapshot = Some(accounts);
     }
-    s.crew.takes_another_ai = true;
+    s.crew.takes.another_ai = true;
 }
 
 /// The chat `to` as the computer makes it for Mia with `agent`: what was said in `crew-mia` is read

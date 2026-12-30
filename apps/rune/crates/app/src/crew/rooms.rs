@@ -8,6 +8,7 @@ use model::crew::CrewMemberView;
 use model::crew_box_words::{NAME_SOMEBODY, ONLY_WORDS, TAKEN_ELSEWHERE};
 use model::crew_group_files::{self as files, MAX_FILES};
 use model::crew_groups::CrewGroupView;
+use model::crew_groups_told::{self, Told};
 use model::crew_mentions;
 use model::crew_requests::unknown_command;
 use model::crew_rooms::{self, GROUPS_SCOPE, MAX_MENTIONS, MAX_TEXT_BYTES, Room, Step, Turn};
@@ -209,9 +210,8 @@ pub(crate) struct RoomsUi {
     watching: BTreeSet<String>,
     /// This link watches how busy the groups are.
     watching_all: bool,
-    running: BTreeMap<String, u32>,
-    /// When somebody last wrote in a group, for those where somebody did.
-    last_at: BTreeMap<String, i64>,
+    /// How busy each group is, when somebody last wrote there, and whether the talk is long.
+    told: BTreeMap<String, Told>,
     /// This host has no group conversations.
     pub unsupported: bool,
     /// This host does not list a turn's steps.
@@ -299,12 +299,16 @@ impl RoomsUi {
 
     /// When somebody last wrote in a group. None for an empty one.
     pub fn last_at(&self, group: &str) -> Option<i64> {
-        self.last_at.get(group).copied()
+        self.told.get(group).map(|told| told.last_at).filter(|at| *at > 0)
     }
 
     /// How many turns of a group run now.
     pub fn running(&self, group: &str) -> u32 {
-        self.running.get(group).copied().unwrap_or(0)
+        self.told.get(group).map_or(0, |told| told.running)
+    }
+
+    pub(super) fn is_long(&self, group: &str) -> bool {
+        self.told.get(group).is_some_and(|told| told.is_long)
     }
 
     pub(super) fn busy(&self, kind: &str, payload: &Value) -> bool {
@@ -431,11 +435,9 @@ impl State {
 
     /// The `groups` scope: which groups work now.
     pub(crate) fn crew_rooms_activity(&mut self, value: &Value) {
-        let rows = crew_rooms::parse_activity(value);
         self.crew_ui.rooms.reads.told(value);
         self.crew_ui.rooms.looks.told(value);
-        self.crew_ui.rooms.last_at = rows.iter().filter(|row| row.last_at > 0).map(|row| (row.group_id.clone(), row.last_at)).collect();
-        self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
+        self.crew_ui.rooms.told = crew_groups_told::read(value).into_iter().map(|told| (told.group_id.clone(), told)).collect();
         self.hand_offs_changed(value);
         self.group_runs_ended(value);
     }
