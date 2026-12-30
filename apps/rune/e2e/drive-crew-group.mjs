@@ -431,15 +431,15 @@ async function fails() {
 
 const box = async (match) => findElement(await tree(), match)?.rect
 
-/** Fails unless the message `id` is whole in the part of the talk that is on screen. */
-async function inView(id, timeoutMs) {
+/** Fails unless all of `key` is in the part of the talk that is on screen. */
+async function inView(key, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const row = await box({ key: `crew-group-turn-${id}` })
+    const row = await box({ key })
     const page = await box({ key: 'crew-group-transcript' })
     if (row && page && row[1] >= page[1] && row[1] + row[3] <= page[1] + page[3]) return
     if (Date.now() >= deadline)
-      throw new Error(`the message is not in view: ${JSON.stringify({ row, page })}`)
+      throw new Error(`${key} is not in view: ${JSON.stringify({ row, page })}`)
     await sleep(100)
   }
 }
@@ -505,15 +505,17 @@ async function reply() {
     await goesRed('a quote of Ana', /timed out/, () =>
       poll('', { ...quote, contains: 'Show what Ana said' }, 1_000)
     )
-    // So low that the answered message is over the top.
-    await resizeWindow(WINDOW[0], 560)
+    // So low that the answered message is over the top, and the quote is not.
+    await resizeWindow(WINDOW[0], 750)
     await sleep(1_500)
     await pollStill('the quote', quote, 15_000)
-    await goesRed('the place before the press', /not in view/, () => inView(shelf, 0))
+    await inView(quote.key, 0)
+    const said = `crew-group-turn-${shelf}`
+    await goesRed('the place before the press', /not in view/, () => inView(said, 0))
     const low = await snapSettled('quote')
     await clickKey(quote.key)
     await poll('the mark on the message', { key: 'crew-marked' }, 5_000)
-    await inView(shelf, 10_000)
+    await inView(said, 10_000)
     const there = await snapSettled('quote-pressed')
     await resizeWindow(...WINDOW)
     return `${low}, ${there}`
