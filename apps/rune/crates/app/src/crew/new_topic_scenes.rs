@@ -178,6 +178,23 @@ pub fn new_scene(s: &mut State) {
     s.session.chat.acp.sessions.insert(CHAT.into(), serde_json::from_value(raka).expect("scene session"));
 }
 
+/// `--scene crew-topic-left`: Raka's chat had crashed with a message waiting, and then a new topic began.
+/// That message stays for the person to decide, and another one waits for the answer.
+pub fn left_scene(s: &mut State) {
+    new_scene(s);
+    let waits = |id: &str, words: &str| json!({"id": id, "blocks": [{"type": "text", "text": words}]});
+    let acp = &mut s.session.chat.acp;
+    acp.prompt_queues.insert(CHAT.into(), vec![waits("q1", "And use the photo with Rina for Sunday.")]);
+    acp.leave_queue_to_person(CHAT);
+    acp.prompt_queues.entry(CHAT.into()).or_default().push(waits("q2", "Keep it under fifty words."));
+    s.draft_mut(&Host::Chat(CHAT.into())).queue_toggled = false;
+}
+
+/// `--scene code-crew-topic-left`.
+pub fn code_left_scene(s: &mut State) {
+    chat_tab(s, left_scene);
+}
+
 /// `--scene crew-long-talk`: the talk got long, and nobody wrote for two days.
 pub fn long_scene(s: &mut State) {
     chat(s, &[(&PHOTO, today(-2 * DAY + 10 * 60 * MINUTE))], true);

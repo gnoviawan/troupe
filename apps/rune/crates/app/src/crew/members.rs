@@ -71,6 +71,8 @@ pub struct Ui {
     /// Settings → Your phone.
     pub(crate) phone: super::phone::PhoneUi,
     pub place_loaded: bool,
+    /// Whether the store was asked for the words that are left, and what it had.
+    pub(crate) words: super::left_words::Stored,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     /// The filled form that asks whether to throw it away.

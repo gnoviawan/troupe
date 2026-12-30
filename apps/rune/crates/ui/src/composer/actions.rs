@@ -47,15 +47,15 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
 /// What the button beside it does while a turn runs: Esc stops the turn (a phone has no Esc key),
 /// and a draft waits for the turn to end. While a stopped chat reopens, that Send still takes a
 /// draft, and that a queued prompt goes once it is back. No word on Esc while it closes the model
-/// panel, or while a card waits on the user.
+/// panel or a strip over the words, or while a card waits on the user.
 pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
     let words = match (spec.busy, can_send) {
         // The strip under a teammate's box says what waits.
         (_, true) | (false, _) if spec.talk.is_some() => return None,
         (false, true) if spec.resuming => "Resuming…",
-        (false, false) if spec.resuming && !spec.queue.is_empty() => "Sends when the chat is ready",
+        (false, false) if spec.resuming && spec.queue.iter().any(|row| !row.left) => "Sends when the chat is ready",
         (true, true) => "Sends after this turn",
-        (true, false) if spec.place != Place::Phone && !spec.card_waits && !spec.selector.as_ref().is_some_and(|s| s.open) => "esc to stop",
+        (true, false) if spec.place != Place::Phone && !spec.card_waits && spec.strips.is_none() && !spec.selector.as_ref().is_some_and(|s| s.open) => "esc to stop",
         _ => return None,
     };
     let font = if spec.place == Place::Phone { TEXT_TOUCH } else { TEXT_XS };

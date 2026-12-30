@@ -260,10 +260,7 @@ impl State {
             .busy_retries
             .get(session_id)
             .is_some_and(|retry| retry.armed.is_some());
-        let queued_before = self
-            .prompt_queues
-            .get(session_id)
-            .is_some_and(|queue| !queue.is_empty());
+        let queued_before = self.queued_to_go(session_id) > 0;
         // A Retry's resend is never held here: it goes straight to the host, which
         // puts it at the back of its queue when the turn is busy (as React's does).
         let awaiting_launch = self.book.awaiting_launch.contains(session_id);
@@ -663,15 +660,14 @@ impl State {
             let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
             queue.splice(0..0, parked);
         }
-        let Some(queue) = self
-            .prompt_queues
-            .get_mut(session_id)
-            .filter(|q| !q.is_empty())
-        else {
+        let next = self.prompt_queues.get_mut(session_id).and_then(|queue| {
+            let at = queue.iter().position(|item| !waits_for_person(item))?;
+            Some(queue.remove(at))
+        });
+        let Some(next) = next else {
             self.clear_busy_retry(session_id);
             return;
         };
-        let next = queue.remove(0);
         let turn = Turn {
             caller: Caller::QueueFlush,
             blocks: item_blocks(&next, "blocks"),
@@ -680,6 +676,19 @@ impl State {
             queued_origin: Some(next),
         };
         self.run_prompt_turn(session_id, turn, env, fx);
+    }
+
+    /// What waits in this chat was meant for another talk. It stays in the queue, where the person
+    /// sees it, and goes out only when they say so.
+    pub fn leave_queue_to_person(&mut self, session_id: &str) {
+        for item in self.prompt_queues.get_mut(session_id).into_iter().flatten() {
+            item[LEFT_TO_PERSON] = json!(true);
+        }
+    }
+
+    /// How many queued prompts go out by themselves.
+    pub fn queued_to_go(&self, session_id: &str) -> usize {
+        self.prompt_queues.get(session_id).into_iter().flatten().filter(|item| !waits_for_person(item)).count()
     }
 
     /// `queuedFileUris`: the files that the prompts still waiting in a session link to: held
@@ -761,11 +770,11 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) {
-        let item = self
-            .prompt_queues
-            .get(session_id)
-            .and_then(|queue| queue.iter().find(|item| item.get("id") == Some(queue_id)))
-            .cloned();
+        let queue = self.prompt_queues.get_mut(session_id).into_iter().flatten();
+        let item = queue.filter_map(Value::as_object_mut).find(|item| item.get("id") == Some(queue_id)).map(|item| {
+            item.remove(LEFT_TO_PERSON);
+            Value::Object(item.clone())
+        });
         let Some(item) = item else {
             return fx.push(Effect::rejected("queued prompt not found"));
         };
@@ -916,6 +925,13 @@ fn item_blocks(item: &Value, key: &str) -> Vec<Value> {
 
 /// A queued item's mark that the host records its display blocks ([`SendOptions::record_display`]).
 pub const RECORD_DISPLAY: &str = "recordDisplay";
+
+/// A queued item's mark that only the person sends it ([`State::leave_queue_to_person`]).
+const LEFT_TO_PERSON: &str = "leftToPerson";
+
+pub fn waits_for_person(item: &Value) -> bool {
+    item.get(LEFT_TO_PERSON) == Some(&json!(true))
+}
 
 /// `appendQueuedPrompt`'s item.
 fn queue_item(

@@ -1807,6 +1807,8 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-topic-reply", crew::new_topic_scenes::code_reply_scene),
             ("crew-topic-add", crew::new_topic_scenes::add_scene),
             ("code-crew-topic-add", crew::new_topic_scenes::code_add_scene),
+            ("crew-topic-left", crew::new_topic_scenes::left_scene),
+            ("code-crew-topic-left", crew::new_topic_scenes::code_left_scene),
             ("crew-topics", crew::new_topic_scenes::topics_scene),
             ("crew-topics-light", crew::new_topic_scenes::topics_light_scene),
             ("code-crew-topics", crew::new_topic_scenes::code_topics_scene),

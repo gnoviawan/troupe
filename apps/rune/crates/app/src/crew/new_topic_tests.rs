@@ -235,6 +235,16 @@ fn escape_in_an_empty_box_takes_the_reply_away_first_and_then_the_topic() {
 }
 
 #[test]
+fn code_does_not_offer_to_stop_with_escape_while_that_takes_the_strip() {
+    let mut rt = drawn(scenes::code_chat_scene, DESKTOP);
+    type_in(&mut rt, "");
+    update(&mut rt, |s| s.session.chat.acp.sessions.get_mut(FROM).expect("a chat").active_turn = true);
+    assert!(present(&rt, STRIP) && !says(&rt, "esc to stop"));
+    update(&mut rt, |s| s.set_topic_next(&raka(), false));
+    assert!(!present(&rt, STRIP) && says(&rt, "esc to stop"));
+}
+
+#[test]
 fn send_begins_the_topic_and_the_words_go_out_once_in_its_chat() {
     for (of, in_code) in [(scenes::chat_scene as Scene, false), (scenes::code_chat_scene, true)] {
         // On another device somebody was faster, or this one asked twice.
@@ -263,13 +273,94 @@ fn send_begins_the_topic_and_the_words_go_out_once_in_its_chat() {
     }
 }
 
+/// Raka's chat crashed with a message waiting in it.
+fn crashed_with(rt: &mut Runtime<State>, words: &str) {
+    update(rt, |s| {
+        let acp = &mut s.session.chat.acp;
+        acp.sessions.get_mut(FROM).expect("a chat").status = model::acp::types::SessionStatus::Error;
+        acp.prompt_queues.insert(FROM.into(), vec![json!({"id": "q1", "blocks": [{"type": "text", "text": words}]})]);
+    });
+    settle(rt);
+}
+
+fn turn_ends(rt: &mut Runtime<State>, chat: &str) {
+    let over = json!({"_onPromptComplete": [{"agentId": "other", "sessionId": chat, "stopReason": "end_turn"}, null]});
+    update(rt, |s| s.acp_step(serde_json::from_value(over).expect("an event")));
+    settle(rt);
+}
+
+#[test]
+fn what_waited_for_the_old_topic_goes_out_only_when_the_person_says_so() {
+    const OLD: &str = "And use the photo with Rina for Sunday.";
+    let one = |words: &str| (TO.to_owned(), words.to_owned());
+    for (of, waits) in [(scenes::chat_scene as Scene, "waiting"), (scenes::code_chat_scene, "queued")] {
+        let mut rt = drawn(of, DESKTOP);
+        crashed_with(&mut rt, OLD);
+        send(&mut rt);
+        chat_comes(&mut rt);
+        answer(&mut rt, went(TO, true));
+        watch(&mut rt);
+        assert_eq!(sent(&rt), [one(NEXT)], "the first message of the topic");
+        assert!(says(&rt, "1 from the topic before") && says(&rt, OLD), "the person sees it");
+        turn_ends(&mut rt, TO);
+        assert_eq!(sent(&rt), [one(NEXT)], "it still waits after the answer");
+
+        // What is sent now does not wait behind it, and says so while the teammate works.
+        update(&mut rt, |s| s.acp_step(model::acp::Event::SendPrompt(TO.into(), "How much are they?".into())));
+        update(&mut rt, |s| s.acp_step(model::acp::Event::SendPrompt(TO.into(), "Per bag.".into())));
+        settle(&mut rt);
+        assert!(says(&rt, &format!("2 {waits}, 1 from before")));
+        turn_ends(&mut rt, TO);
+        turn_ends(&mut rt, TO);
+        let own = [NEXT, "How much are they?", "Per bag."].map(one);
+        assert_eq!(sent(&rt), own);
+
+        tap(&mut rt, &format!("composer-chat-{TO}-queue-steer-0"));
+        settle(&mut rt);
+        assert_eq!(sent(&rt).last(), Some(&one(OLD)));
+        assert!(!says(&rt, "from the topic before"));
+    }
+}
+
+/// Then this window only sees what became of it.
+#[test]
+fn what_waited_stays_too_when_the_topic_began_on_another_device() {
+    let mut rt = drawn(scenes::add_scene, DESKTOP);
+    crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+    chat_comes(&mut rt);
+    watch(&mut rt);
+    assert!(sent(&rt).is_empty() && says(&rt, "1 from the topic before"));
+
+    // The new chat can take messages before this window has read it.
+    let mut rt = drawn(scenes::add_scene, DESKTOP);
+    crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+    watch(&mut rt);
+    update(&mut rt, |s| _ = s.session.chat.acp.sessions.insert(TO.into(), serde_json::from_value(live(TO)).expect("a session")));
+    turn_ends(&mut rt, TO);
+    assert!(sent(&rt).is_empty());
+
+    // With another AI the talk goes on, and so does what waited for it.
+    let mut rt = drawn(scenes::add_scene, DESKTOP);
+    crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+    chat_comes(&mut rt);
+    watch_after(&mut rt, false);
+    assert_eq!(sent(&rt).len(), 1);
+}
+
 #[test]
 fn a_chat_in_which_nothing_was_said_takes_the_words_itself() {
-    let mut rt = drawn(scenes::chat_scene, DESKTOP);
-    send(&mut rt);
-    answer(&mut rt, went(FROM, false));
-    assert_eq!(sent(&rt), [(FROM.to_owned(), NEXT.to_owned())]);
-    assert!(!present(&rt, STRIP) && !tells(&rt, "older Troupe"));
+    for waits in [false, true] {
+        let mut rt = drawn(scenes::chat_scene, DESKTOP);
+        if waits {
+            crashed_with(&mut rt, "And use the photo with Rina for Sunday.");
+            update(&mut rt, |s| _ = s.session.chat.acp.sessions.insert(FROM.into(), serde_json::from_value(live(FROM)).expect("a session")));
+        }
+        send(&mut rt);
+        answer(&mut rt, went(FROM, false));
+        assert_eq!(sent(&rt), [(FROM.to_owned(), NEXT.to_owned())]);
+        assert!(!present(&rt, STRIP) && !tells(&rt, "older Troupe"));
+        assert_eq!(says(&rt, "1 from the topic before"), waits);
+    }
 }
 
 #[test]
@@ -286,6 +377,26 @@ fn while_the_teammate_works_nothing_goes_out_and_the_strip_says_what_helps() {
         assert!(calls(&rt.state, OPEN).is_empty() && sent(&rt).is_empty());
         assert_eq!(typed(&rt.state, &raka()), NEXT);
     }
+}
+
+#[test]
+fn a_job_that_was_stopped_from_its_card_refuses_nothing_any_more() {
+    let job = |rev: i64, state: &str, why: Value| {
+        json!({
+            "id": "w1", "rev": rev, "memberId": "raka", "chatId": FROM, "turnId": "u2", "goal": "Five photos", "parts": [{"text": "The first", "done": false}],
+            "state": state, "why": why, "rounds": 1, "roundsMax": 10, "roundTurns": [], "workedMs": 0, "answers": ["stop"], "createdAt": 1,
+        })
+    };
+    let is_red = |rt: &Runtime<State>| rt.elements().iter().any(|e| e.key.as_deref() == Some("crew-topic-says") && !e.exiting && e.role == "alert");
+    let mut rt = drawn(scenes::chat_scene, DESKTOP);
+    update(&mut rt, |s| s.crew_works_watched(&json!({"works": [job(1, "working", Value::Null)]}), false));
+    // The button waits, and Enter asks.
+    update(&mut rt, |s| s.composer_send(&raka()));
+    assert!(is_red(&rt) && says(&rt, BUSY));
+    update(&mut rt, |s| s.crew_works_watched(&json!({"works": [job(2, "ended", json!("stopped"))]}), false));
+    assert!(!is_red(&rt) && says(&rt, BEGINS));
+    send(&mut rt);
+    assert_eq!(calls(&rt.state, OPEN).len(), 1);
 }
 
 /// Both lines keep to one row, so the box stays as high when Raka's turn begins or ends.
@@ -552,6 +663,28 @@ fn the_row_of_a_topic_that_waits_stands_still_until_its_turn_begins() {
             }
             send(&mut rt, 33, "running", Some(2));
             assert!(!says(&rt, WAITS), "{size:?}: it began");
+        }
+    }
+}
+
+/// While the computer looks whether the turn can begin it says for a moment only that Raka is next.
+#[test]
+fn a_look_of_the_computer_moves_nothing_in_the_row_that_waits() {
+    for of in [scenes::group_waits_scene as Scene, scenes::code_group_waits_scene] {
+        for size in [PHONE, SMALL] {
+            let mut rt = drawn(of, size);
+            let places = |rt: &Runtime<State>| ["crew-group-turn-t-photo", "crew-topic-m2", "crew-group-turn-t-rain", "crew-group-skip-t-rain"].map(|key| rect(rt, key));
+            let before = places(&rt);
+            for (rev, waits, words) in [(30, false, "Raka is next."), (31, true, "Waiting, Raka is still on something here.")] {
+                let place = waits.then(|| json!({"place": {"kind": "group", "id": GROUP}}));
+                let turn = json!({
+                    "kind": "turn", "id": "t-rain", "seq": 4, "rev": rev, "groupId": GROUP, "requestId": "m2", "memberId": "raka", "memberName": "Raka",
+                    "cause": "message", "state": "queued", "waiting": waits.then_some("busy"), "waitsFor": place, "createdAt": 1,
+                });
+                update(&mut rt, |s| s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [turn]}), true));
+                assert!(says(&rt, words), "{size:?}: {words}");
+                assert_eq!(places(&rt), before, "{size:?}: {words}");
+            }
         }
     }
 }
