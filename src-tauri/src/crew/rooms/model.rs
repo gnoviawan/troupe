@@ -227,7 +227,7 @@ impl From<Waiting> for Wait {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Entry {
-    Message(Message),
+    Message(Box<Message>),
     Turn(Box<Turn>),
 }
 
