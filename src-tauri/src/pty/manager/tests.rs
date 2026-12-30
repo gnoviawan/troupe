@@ -1148,11 +1148,9 @@ async fn a_terminal_opens_in_the_folder_a_link_points_to() {
     assert_eq!(spawned.info.cwd, real.to_string_lossy());
     manager.force_kill(&spawned.info.id).await.unwrap();
 
-    let error = manager
-        .spawn(options(&base.join("gone")), None)
-        .await
-        .err()
-        .expect("no such folder");
+    let Err(error) = manager.spawn(options(&base.join("gone")), None).await else {
+        panic!("a terminal opened in a folder that is gone");
+    };
     let error = format!("{error:?}");
     assert!(error.contains("Invalid working directory"), "{error}");
     let _ = std::fs::remove_dir_all(&base);
