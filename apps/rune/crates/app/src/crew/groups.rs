@@ -21,8 +21,8 @@ const UPSERT: &str = "crew_group_upsert";
 const DELETE: &str = "crew_group_delete";
 /// Another device changed the group since this one read it.
 const CONFLICT: &str = "REVISION_CONFLICT";
-const CANNOT_CHANGE: &str = "This device can't change groups";
-const CANNOT_ALLOW: &str = "This device can't turn that on";
+const CANNOT_CHANGE: &str = "This device can't change groups.";
+const CANNOT_ALLOW: &str = "This device can't turn that on.";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 const TOO_FEW: &str = "A group needs at least 2 teammates.";
 pub(super) const FULL: &str = "A group can have 32 teammates.";

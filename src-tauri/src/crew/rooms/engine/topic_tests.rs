@@ -24,7 +24,7 @@ impl Host {
         let (mut message, mut turns) = (None, Vec::new());
         for entry in entries.unwrap() {
             match entry {
-                Entry::Message(posted) => message = Some(posted),
+                Entry::Message(posted) => message = Some(*posted),
                 Entry::Turn(turn) => turns.push(*turn),
             }
         }

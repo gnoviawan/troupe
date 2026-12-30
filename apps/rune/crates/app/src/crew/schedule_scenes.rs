@@ -40,7 +40,7 @@ fn prices() -> Value {
 
 /// One of everything a week shows. What still runs is on later days, so the hour the runner
 /// draws at changes no row.
-fn week() -> Vec<Value> {
+pub(super) fn week() -> Vec<Value> {
     let sweep = routine("sweep", "leo", "Morning inbox sweep", "0 8 * * *", today(DAY + 8 * HOUR));
     let stock = routine("stock", "raka", "Stock update to regulars", "0 10 * * *", today(DAY + 10 * HOUR));
     let sales = routine("sales", "bima", "December sales so far", "0 8 * * 1", today(4 * DAY + 8 * HOUR));
@@ -55,7 +55,7 @@ fn week() -> Vec<Value> {
     vec![sweep, stock, prices(), sales, promo, event("emails", "leo", "When a customer emails"), chase, friday]
 }
 
-fn runs() -> Vec<Value> {
+pub(super) fn runs() -> Vec<Value> {
     let emails = ("emails", "When a customer emails");
     let mut out: Vec<Value> = (1..=6)
         .map(|n| run(&format!("e{n}"), emails, "leo", "succeeded", today(n), json!("Answered Bu Sari about the beans")))

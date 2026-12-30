@@ -47,21 +47,36 @@ impl State {
             }
         };
         let title = self.crew_chat_name(chat).unwrap_or_else(|| member.name.clone());
-        Some(self.notice_saying(&title, Target::Chat(chat.to_owned()), &says))
+        Some(self.notice_saying(&title, Target::Chat(chat.to_owned()), &self.for_everywhere(chat, says)))
     }
 
     /// The notice of a request in the ledger. `title` says who asks and where. None when that is
     /// nobody on the crew any more.
     pub(super) fn crew_request_notice(&self, title: &str, request: &ApprovalRequest) -> Option<Notice> {
         let member = self.crew_approval_member(request)?;
-        Some(self.notice_saying(title, Target::Chat(request.session_id.clone()), &self.request_says(member, request)))
+        let chat = &request.session_id;
+        let says = self.for_everywhere(chat, self.request_says(member, request));
+        Some(self.notice_saying(title, Target::Chat(chat.clone()), &says))
+    }
+
+    /// `says` of what happened in `chat`, without its words when that is a chat of a group that keeps to
+    /// itself: a notification shows on a locked phone and over whatever else is open.
+    fn for_everywhere(&self, chat: &str, says: Says) -> Says {
+        let group = self.crew.seat(chat).and_then(|seat| seat.place.group());
+        if group.is_some_and(|id| self.is_kept_in(id)) { says.kept() } else { says }
+    }
+
+    /// Whether nothing of the group `id` is told outside it. Nobody knows any more how one was that is
+    /// gone.
+    fn is_kept_in(&self, id: &str) -> bool {
+        self.group_named(id).is_none_or(|group| group.told_elsewhere() == Some(false))
     }
 
     /// The notice of a job. None when its teammate is not on the crew any more.
     pub(in crate::crew) fn crew_work_notice(&self, title: &str, work: &CrewWork) -> Option<Notice> {
         let member = self.crew.members.iter().find(|member| member.id == work.member_id)?;
         let says = words::job(&member.name, work);
-        let is_kept = work.group_id.as_deref().is_some_and(|id| self.group_named(id).is_none_or(|group| group.told_elsewhere() == Some(false)));
+        let is_kept = work.group_id.as_deref().is_some_and(|id| self.is_kept_in(id));
         Some(self.notice_saying(title, Target::Chat(work.chat_id.clone()), &if is_kept { says.kept() } else { says }))
     }
 
@@ -88,7 +103,11 @@ impl State {
     fn turn_says(&self, chat: &str, member: &CrewMemberView) -> Says {
         let name = member.name.as_str();
         if let Some(failed) = self.session.chat.acp.last_failure(chat) {
-            return if failed.at_limit { words::at_limit(name) } else { words::failed(name) };
+            return match failed.in_circles {
+                Some(circles) => circles.notice(name),
+                None if failed.at_limit => words::at_limit(name),
+                None => words::failed(name),
+            };
         }
         let Some(answer) = self.newest_words(chat) else { return words::unknown(name) };
         self.answer_says(name, &answer, self.session.chat.acp.ended_turn(chat).map(|turn| (chat, turn)))

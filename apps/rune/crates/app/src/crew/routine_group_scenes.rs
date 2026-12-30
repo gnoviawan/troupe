@@ -135,3 +135,8 @@ pub fn asked_scene(s: &mut State) {
     s.crew_ui.routines.ask.clear();
     s.crew_ui.routines.ask_note = Some(crate::crew::routine_ask::AskNote::Sent);
 }
+
+pub fn asked_light_scene(s: &mut State) {
+    asked_scene(s);
+    s.dark = false;
+}

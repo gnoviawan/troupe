@@ -231,6 +231,9 @@ pub struct Turn {
     pub apps_wait: bool,
     #[serde(default)]
     pub reason: Option<String>,
+    /// How often the same step gave the same answer, when that is why.
+    #[serde(default, deserialize_with = "soft")]
+    pub times: Option<u32>,
     #[serde(default, deserialize_with = "soft")]
     pub question: Option<Question>,
     #[serde(default)]
@@ -279,7 +282,7 @@ fn known_places<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<CrewPlace>, D:
 }
 
 /// What this app cannot read is not there: the turn still shows.
-fn soft<'de, T: DeserializeOwned, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
+pub(crate) fn soft<'de, T: DeserializeOwned, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(from)?).ok())
 }
 

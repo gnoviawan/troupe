@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::turn::finalize_streaming;
 use super::types::{Object, SessionStatus, Usage};
 use super::{Effect, Env, State, js};
+use crate::crew_circles::Circles;
 
 /// JSON-RPC `code` of an agent that wants the user to sign in.
 pub(crate) const AUTH_REQUIRED_RPC_CODE: f64 = -32000.0;
@@ -45,6 +46,9 @@ pub struct AgentFailureEvent {
     pub data: Option<Value>,
     #[serde(default)]
     pub provider_code: Option<Value>,
+    /// How often the same step gave the same answer, when that is why.
+    #[serde(default)]
+    pub times: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -129,7 +133,8 @@ pub(crate) fn describe_provider_failure(provider: Option<&str>, own: &str) -> Op
 impl ErrorDetail {
     fn of(event: &AgentFailureEvent) -> Self {
         let code = js::finite(event.code.as_ref()).filter(|code| code.fract() == 0.0);
-        let data = event.data.clone().filter(|data| !data.is_null());
+        let circles = Circles::of(&json!({"providerCode": event.provider_code, "times": event.times}));
+        let data = circles.map(Circles::data).or_else(|| event.data.clone().filter(|data| !data.is_null()));
         let provider = event.provider_code.as_ref().and_then(Value::as_str);
         let provider = PROVIDER_FAILURES
             .iter()

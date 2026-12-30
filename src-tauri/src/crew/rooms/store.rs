@@ -937,7 +937,7 @@ fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
 fn read_entry(row: &Row<'_>) -> Result<Entry> {
     let kind: String = row.get("kind")?;
     if kind == "message" {
-        return Ok(Entry::Message(Message {
+        return Ok(Entry::Message(Box::new(Message {
             id: row.get("id")?,
             seq: row.get("seq")?,
             rev: row.get("rev")?,
@@ -950,7 +950,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             via: row.get("via")?,
             routine: parse_mark(row, "routine_json"),
             new_topic: row.get("new_topic")?,
-        }));
+        })));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
 }

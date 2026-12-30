@@ -22,6 +22,9 @@
  * - CHUNK_CHARS (default 200): text length per chunk.
  * - WIRE_LOG: when set, every inbound line is appended to that file (via
  *   stderr-style fs append; useful for debugging protocol mismatches).
+ * - ASKED_LOG: when set, each prompt adds a line `{"home", "text"}` to that
+ *   file: the folder its session works in, which is a crew member's own, and
+ *   the prompt without what the host added. So a drive knows who was asked.
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -170,6 +173,9 @@
  * found by its words too, see `fake-phone-turns.ts`, and so is what a member makes
  * (journey `made`), see `fake-made-turns.ts`.
  *
+ * `[FAIL]` (only in a crew member's chat): the prompt ends with an error. When the
+ * host says that the member tries it again, it ends well instead.
+ *
  * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
  * those, and they quote what others wrote, with the markers of earlier prompts.
  */
@@ -212,6 +218,8 @@ const wireLog = (line: string): void => {
     /* best effort */
   }
 }
+
+const ASKED_LOG = process.env.ASKED_LOG ?? ''
 
 const write = (line: string): void => {
   wireLog(`OUT: ${line}`)
@@ -1640,10 +1648,23 @@ function handle(msg: JsonRpcMessage): void {
       const whole = wholePromptText(p.prompt)
       const told = [...(hostBlocksBySession.get(sessionId) ?? []), ...hostBlocks(whole)]
       hostBlocksBySession.set(sessionId, told)
+      if (ASKED_LOG) {
+        const asked = { home: cwdBySession.get(sessionId) ?? '', text: promptText(p.prompt) }
+        appendFileSync(ASKED_LOG, `${JSON.stringify(asked)}\n`)
+      }
       // First: a nested message may carry any other marker.
       const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
         void runHandOffs(id, sessionId, handOffs)
+        return
+      }
+      if (promptText(p.prompt).includes('[FAIL]')) {
+        if (!whole.includes('You are trying this again.')) {
+          respondError(id, -32603, 'the scale does not answer')
+          return
+        }
+        sayText(sessionId, 'It worked this time.')
+        respond(id, { stopReason: 'end_turn' })
         return
       }
       const withApps = checkTurn(promptText(p.prompt), whole, ASKS_LIKE)

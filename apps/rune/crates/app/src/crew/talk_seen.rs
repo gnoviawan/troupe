@@ -45,6 +45,7 @@ pub(crate) struct TalkUi {
     /// one of the skills.
     pub(super) asks: bool,
     pub(super) quotes: super::reply::Quotes,
+    pub(super) steady: super::talk::steady::Steady,
     beat: f64,
 }
 

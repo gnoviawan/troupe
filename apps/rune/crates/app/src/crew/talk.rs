@@ -18,6 +18,9 @@ use model::crew_intro::Idea;
 use crate::State;
 use crate::composer::chat_gutter;
 
+#[path = "talk_steady.rs"]
+pub(super) mod steady;
+
 /// The room between two things that somebody did or said at once.
 pub(super) const BETWEEN: f32 = 10.0;
 /// The room between a name and the words under it on a phone.

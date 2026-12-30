@@ -3,12 +3,14 @@
 
 use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkFound, CrewWorkState, CrewWorkWhy};
 
+use troupe_crew_words::sent_by_app::ANOTHER_WAY;
+
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::crew::rooms::engine::until_done::holds_number;
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::{LastLook, Press, TurnEnd, Wish, Work};
-use crate::crew::skills::Answering;
+use crate::crew::skills::{typed, Answering};
 use crate::web::sink::{AcpEvent, EventSink};
 
 const ASKED: &str = "Find three coffee suppliers and go on until you have all three.";
@@ -241,6 +243,47 @@ async fn only_the_users_words_make_the_job_smaller() {
     crew.host.crew.user_adds(&own(), &more);
     let smaller = crew.call(two(Some("two are enough"))).unwrap();
     assert_eq!(smaller.work.total, Some(2));
+}
+
+/// "Go on" of the app after the host stopped her. The user pressed a button and
+/// wrote none of the words, so the job still waits for "Keep going". The same
+/// when they reach her in the middle of an answer.
+#[tokio::test]
+async fn what_go_on_sends_starts_changes_and_ends_no_job() {
+    let go_on = [ContentBlock::Text(TextContent::new(ANOTHER_WAY))];
+    let sent = typed(&go_on);
+    let quotes = [ANOTHER_WAY, "try another way", "go on, but"];
+    for is_added in [false, true] {
+        let mut crew = Crew::new();
+        if is_added {
+            crew.asks("t1", "Look for coffee");
+            crew.host.crew.user_adds(&own(), &go_on);
+        } else {
+            crew.asks("t1", &sent);
+        }
+        for quote in quotes {
+            let offered = crew.call(call(Some(quote))).unwrap();
+            assert_eq!(offered.work.state, CrewWorkState::Offered, "{quote}");
+            assert_eq!(offered.work.words, None, "{quote}");
+        }
+
+        crew.asks("t2", ASKED);
+        crew.call(call(Some(WORDS))).unwrap();
+        crew.ends("t2", true);
+        crew.asks("t3", &sent);
+        for quote in quotes {
+            let stop = UntilDone {
+                next: Wish::UserStopped,
+                ..call(Some(quote))
+            };
+            let fewer = UntilDone {
+                total: Some(2),
+                ..call(Some(quote))
+            };
+            assert_eq!(crew.refusal(stop), "needs_user_words", "{quote}");
+            assert_eq!(crew.refusal(fewer), "needs_user_words", "{quote}");
+        }
+    }
 }
 
 /// A person says it in one word, which starts nothing.
