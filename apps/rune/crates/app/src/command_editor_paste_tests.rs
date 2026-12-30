@@ -130,3 +130,61 @@ fn a_browser_paste_while_the_line_is_submitting_is_dropped() {
     assert!(!writes(&rt).iter().any(|w| w.contains("echo late")), "{:?}", writes(&rt));
     assert!(!rt.state.session.terms.editor.sessions.draft("pty-1").contains("echo late"));
 }
+
+/// The command took the editor's place: the program gets the keys without a click
+/// (`useFocusReturn` in React).
+#[test]
+fn the_program_gets_the_keyboard_when_the_editor_gives_way() {
+    let mut rt = at_prompt();
+    assert_eq!(rt.presented_focus_key(), Some("command-editor-pty-1"));
+    rt.state.terminal_output(lifecycle("CommandStarted", None));
+    rt.invalidate();
+    for i in 1..=4 {
+        crate::tests::polled(&mut rt);
+        rt.frame(0.04 + 0.02 * f64::from(i));
+    }
+    assert!(!present(&rt, "command-editor-pty-1"));
+    assert_eq!(rt.presented_focus_key(), Some("terminal-surface-pty-1"));
+    rt.key(KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+    rt.frame(0.2);
+    assert_eq!(writes(&rt), ["y"]);
+}
+
+/// The user went elsewhere before the command started: focus stays there.
+#[test]
+fn a_command_that_starts_in_the_background_takes_no_focus() {
+    let mut rt = at_prompt();
+    let (x, y) = rt.find("tab-term-pty-1").expect("the tab");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.06);
+    let before = rt.presented_focus_key().map(str::to_owned);
+    assert_ne!(before.as_deref(), Some("command-editor-pty-1"));
+    rt.state.terminal_output(lifecycle("CommandStarted", None));
+    rt.invalidate();
+    for i in 1..=4 {
+        crate::tests::polled(&mut rt);
+        rt.frame(0.08 + 0.02 * f64::from(i));
+    }
+    assert_eq!(rt.presented_focus_key().map(str::to_owned), before);
+}
+
+/// The user opened a pane beside it in the same moment: that pane keeps the keyboard.
+#[test]
+fn an_editor_that_gives_way_in_another_pane_takes_no_focus() {
+    let mut rt = at_prompt();
+    rt.update_if(|s, _| {
+        let first = s.session.workspace.tree().active_pane_id.clone();
+        let tab = model::workspace::Tab::AgentChat { id: "chat-tab".into(), session_id: "chat-9".into(), mount_key: None };
+        s.session.workspace.step(model::workspace::Event::SplitPane(first.clone(), model::workspace::Direction::Horizontal, tab, None, None));
+        assert_ne!(s.session.workspace.tree().active_pane_id, first);
+        s.terminal_output(lifecycle("CommandStarted", None));
+        true
+    });
+    for i in 1..=4 {
+        crate::tests::polled(&mut rt);
+        rt.frame(0.04 + 0.02 * f64::from(i));
+    }
+    assert!(present(&rt, "terminal-surface-pty-1"), "it still shows");
+    assert_ne!(rt.presented_focus_key(), Some("terminal-surface-pty-1"));
+}
