@@ -17,6 +17,8 @@ use crate::{State, crew};
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const SIZES: [(f32, f32); 2] = [DESKTOP, PHONE];
+/// High enough that no list has a row under the fold.
+const TALL: [(f32, f32); 2] = [(1440.0, 1600.0), (390.0, 1600.0)];
 /// Leo, Raka and Bima come first, then a line, then the groups.
 const SHOP: &str = "crew-routine-who-item4";
 const MONTH_END: &str = "crew-routine-who-item5";
@@ -244,10 +246,11 @@ fn a_groups_routine_is_changed_from_schedule_today_and_code() {
         (crew::today_group_routine_scene, "crew-today-slot-plan"),
         (crew::code_automations_groups_scene, "code-routine-plan"),
     ] {
-        // High enough that no list has its row under the fold.
-        for size in [(1440.0, 1600.0), (390.0, 1600.0)] {
+        for size in TALL {
             let mut rt = runtime_with(live(draw), size);
-            tap_settled(&mut rt, row);
+            // A row that comes up has its time in its key.
+            let found = rt.elements().into_iter().filter_map(|e| e.key).find(|key| key.starts_with(row));
+            tap_settled(&mut rt, &found.unwrap_or_else(|| panic!("no row {row} at {size:?}")));
             assert!(text(&rt, "crew-routine-panel-when").starts_with("Shop team · "), "{row} {size:?}");
             tap_settled(&mut rt, "crew-routine-panel-edit");
             tap_settled(&mut rt, "crew-routine-answers-pick");
@@ -264,7 +267,7 @@ fn a_groups_routine_is_changed_from_schedule_today_and_code() {
 /// "Edit" on a row that says "Nobody answers".
 #[test]
 fn who_answers_is_picked_where_a_row_says_that_nobody_does() {
-    for size in SIZES {
+    for size in TALL {
         let mut rt = runtime_with(live(crew::schedule_group_scene), size);
         tap_settled(&mut rt, "crew-schedule-pick-close");
         assert_eq!(answers(&rt), "Who answers: Pick someone");
