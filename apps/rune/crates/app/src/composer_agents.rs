@@ -126,12 +126,12 @@ impl State {
         true
     }
 
-    /// The launcher's composer while its chat starts (`composerLocked`), or an empty chat's
-    /// while it starts again elsewhere: nothing writes into the draft the launch is sending.
+    /// The launcher's composer while its chat starts (`composerLocked`), an empty chat's while it
+    /// starts again elsewhere, or a chat's while its message goes to another agent: nothing writes into the draft the launch is sending.
     pub(crate) fn composer_locked(&self, host: &Host) -> bool {
         match host {
             Host::Launcher(_) => self.session.composer.launching.is_some(),
-            Host::Chat(session) => self.restart_pending(session),
+            Host::Chat(session) => self.restart_pending(session) || self.session.composer.switch_sends.contains_key(session),
         }
     }
 

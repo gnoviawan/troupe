@@ -599,7 +599,7 @@ fn install_now(s: &mut State, tx: &mut Tx) {
         Ok(relaunch) => {
             log::info!("[updater] installed; restarting");
             *lock(&PENDING) = Some(relaunch);
-            tx.quit();
+            crate::quit::after_saves(s, tx);
         }
         Err(e) => {
             let message = redact(&format!("{e:#}"));

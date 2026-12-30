@@ -688,3 +688,5 @@ mod imp {
 mod imp;
 
 pub use imp::Host;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use imp::{VisibilityListener, page_hidden};

@@ -391,6 +391,8 @@ mod offline_chat_cache;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod offline_chat_cache_tests;
 mod push;
+mod quit;
+pub use quit::{FLUSH_SECS as QUIT_FLUSH_SECS, QuitStep};
 mod push_deep_link;
 mod push_move;
 mod push_platform;
@@ -419,6 +421,9 @@ mod poll_idle_tests;
 mod pointer_cursor_tests;
 mod privacy;
 mod privacy_notice;
+mod prefs_save;
+#[cfg(test)]
+mod prefs_save_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -590,6 +595,7 @@ mod term_close;
 mod term_host;
 mod term_input;
 mod term_keys;
+mod term_kill;
 mod term_layout;
 mod term_menu;
 mod term_select;
@@ -738,6 +744,8 @@ pub struct State {
     pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
+    /// Whether the app is quitting (`quit`).
+    pub(crate) quit: quit::Quit,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
     pub now: f64,
     pub rail: rail::RailUi,
@@ -891,6 +899,7 @@ impl Default for State {
                 worktrees: worktrees::WorktreesUi::default(),
                 busy: project_busy::BusyUi::default(),
                 secrets: project_secrets::Gate::default(),
+                prefs_save: prefs_save::PrefsSave::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
@@ -917,6 +926,7 @@ impl Default for State {
             popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
+            quit: quit::Quit::default(),
             now: 0.0,
             rail: rail::RailUi::default(),
             new_project: new_project::NewProjectUi::default(),
@@ -1204,6 +1214,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_worktrees = state.worktree_reconcile_tick(now);
     let next_prefs = state.sidebar_prefs_tick(now);
     let next_import = state.sidebar_import_tick(now);
+    let next_prefs_save = state.prefs_save_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1291,11 +1302,13 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.sync_drafts(now);
     // A tab closed this frame (Discard, Don't Save) drops its file before auto save looks.
     state.sync_editors();
+    changed |= state.revealed_line_tick(tx);
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
+    state.session.git.hidden = !tx.window_visible();
     let next_git = state.git_tick();
     // After `pump`, which hands over the answers whose next steps run here.
     let next_card_call = state.card_calls_tick(now, tx);
@@ -1306,6 +1319,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
+    state.mcp_open_sign_in(tx);
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
@@ -1381,6 +1395,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_worktrees,
         next_prefs,
         next_import,
+        next_prefs_save,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),
@@ -1440,6 +1455,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.session.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     if let Some(due) = state.pages_wake() {
+        tx.wake_at(due);
+    }
+    // After every save of this poll.
+    let (quit_changed, next_quit) = state.quit_tick(now, tx);
+    changed |= quit_changed;
+    if let Some(due) = next_quit {
         tx.wake_at(due);
     }
     // Last among the host work: requests held for the `/ws` sign-in this poll start their clock.

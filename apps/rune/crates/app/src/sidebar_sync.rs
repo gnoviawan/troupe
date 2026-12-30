@@ -281,11 +281,20 @@ impl State {
         // reorder made after the first.
         let recovered = std::mem::replace(&mut self.session.sidebar.prefs_unread, false);
         if recovered {
+            self.prefs_fill_projects(record.as_ref());
             self.sidebar_merge_recovered(record.as_ref());
         }
         self.projects_step(model::projects::Event::LoadProjectPrefs(record));
         self.hydrate_project_secrets();
+        self.prefs_save_owed();
         self.sidebar_settle();
+    }
+
+    /// Reads prefs that hold back a save again now, not after the pause (the app is quitting).
+    pub(crate) fn sidebar_reread_prefs_now(&mut self) {
+        if self.session.sidebar.prefs_unread && !self.session.sidebar.prefs_rereading && self.prefs_answered() {
+            self.sidebar_reread_prefs();
+        }
     }
 
     /// Read this device's unreadable `project-prefs` again.

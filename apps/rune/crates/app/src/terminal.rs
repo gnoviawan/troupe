@@ -84,7 +84,7 @@ pub struct TerminalUi {
     next_call: CallId,
     /// The terminal tabs the visible project showed last frame, to tell a closed tab from a
     /// project switch.
-    shown: Option<(String, BTreeSet<String>)>,
+    pub(crate) shown: Option<(String, BTreeSet<String>)>,
     metrics: Option<Metrics>,
     /// The terminal that took the last key or press: the Terminal Search shortcut's target.
     pub focused: Option<String>,
@@ -108,6 +108,8 @@ pub struct TerminalUi {
     /// The failure toast a spawn shows in place of "Couldn't open a terminal", by the spawn
     /// call: Launch Agent's and a terminal profile's, as `use-tab-openers.ts` words them.
     pub spawn_failures: BTreeMap<CallId, SpawnFailure>,
+    /// The kills of closed tabs that the host has not answered, by their call.
+    pub closing: BTreeMap<CallId, crate::term_kill::Closing>,
     /// Terminals whose tab closed here and whose focus the next poll hands on.
     pub closed_focus: Vec<String>,
     /// A terminal that just opened in the active pane's active tab and takes keyboard focus at
@@ -148,7 +150,7 @@ impl TerminalUi {
         self.next_call
     }
 
-    fn send(&mut self, command: Command) {
+    pub(crate) fn send(&mut self, command: Command) {
         #[cfg(test)]
         self.sent.push(command.clone());
         match &mut self.host {
@@ -167,7 +169,7 @@ impl TerminalUi {
         self.request(kind, payload, true)
     }
 
-    fn request(&mut self, kind: WebTerminalRequestType, payload: Value, ledgered: bool) -> CallId {
+    pub(crate) fn request(&mut self, kind: WebTerminalRequestType, payload: Value, ledgered: bool) -> CallId {
         let call = self.call();
         self.send(Command::Call { call, kind, payload, ledgered });
         call
@@ -185,7 +187,7 @@ impl State {
     /// A new terminal in the active working copy. `shell` is a detected shell
     /// path; `None` lets the host resolve the saved default.
     pub(crate) fn open_terminal(&mut self, pane: Option<String>, shell: Option<String>) {
-        self.leave_ssh_workspace_if_open();
+        self.show_workspace();
         // No working copy path: the spawn's own default folder, as `getDefaultCwdForProject`.
         let Ok(cwd) = self.working_copy_cwd("Opening a terminal") else { return };
         self.leave_quick_view("new-terminal");
@@ -357,6 +359,7 @@ impl State {
                 }
             },
             Output::Reply { call, result } if self.session.terms.sessions.restoring.contains_key(&call) => self.terminal_restored(call, result),
+            Output::Reply { call, result } if self.session.terms.closing.contains_key(&call) => self.terminal_close_answered(call, result),
             Output::Reply { result: Err(e), .. } => log::warn!("[term] request failed: {} {}", e.code, e.message),
             Output::Status(status) => self.session.connection.note_terminal(&status, self.now),
             Output::Reply { .. } | Output::Data { .. } | Output::Replay { .. } => {}
@@ -468,7 +471,7 @@ impl State {
 
     /// Opens the cells of a session this client now holds and attaches from the start, so the
     /// host replays what the PTY printed.
-    fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
+    pub(crate) fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
         let scrollback = terminal_scrollback(&self.settings);
         let screen_reader = self.settings.bool("terminalScreenReaderMode");
         let cells = {
@@ -577,56 +580,6 @@ impl State {
             self.session.terms.focused = Some(id.clone());
             tx.focus_when_shown(format!("terminal-surface-{id}"), false);
         }
-    }
-
-    /// A closed terminal tab kills its PTY, when this client holds it. A tab that went because
-    /// the project switched is not closed: its session stays. A shown tab for a PTY this client
-    /// does not hold (a saved layout brought it back) asks the host whether it still runs.
-    pub(crate) fn reap_closed_tabs(&mut self) -> bool {
-        let Some(project) = self.session.workspace.project().map(str::to_owned) else { return false };
-        let now: BTreeSet<String> = model::workspace::leaves(self.session.workspace.root())
-            .into_iter()
-            .flat_map(|leaf| leaf.tabs.iter())
-            .filter_map(|tab| match tab {
-                Tab::Terminal { terminal_id, .. } => Some(terminal_id.clone()),
-                _ => None,
-            })
-            .collect();
-        let closed: Vec<String> = match &self.session.terms.shown {
-            Some((shown_project, before)) if *shown_project == project => before.difference(&now).cloned().collect(),
-            _ => Vec::new(),
-        };
-        // The user closed these here: the next layout write drops them.
-        if !closed.is_empty() {
-            self.session.terms.closed_focus.extend(closed.iter().cloned());
-            self.session.terms.layout_sync.entry(project.clone()).or_default().removed.extend(closed.iter().cloned());
-        }
-        // Not while a project switch is loading: the reply could not be acted on yet.
-        let settled = self.active_project().is_some_and(|p| p.id == project);
-        if self.session.terms.host.is_some() && settled {
-            for id in now.iter().filter(|id| self.session.terms.sessions.should_restore(id)).cloned().collect::<Vec<_>>() {
-                let call = self.session.terms.request(WebTerminalRequestType::ListPreserved, json!({ "projectId": project, "terminalId": id }), false);
-                self.session.terms.sessions.restore(call, &project, &id);
-                log::info!("[term] asking whether restored tab {id} still runs (call {call})");
-            }
-        }
-        self.session.terms.shown = Some((project, now));
-        for id in &closed {
-            self.command_editor_forget(id);
-            self.session.terms.views.remove(id);
-            self.session.terms.names.remove(id);
-            if let Some(host) = &mut self.session.terms.host {
-                host.forget(id);
-            }
-            if self.session.terms.sessions.close(id).is_none() {
-                log::info!("[term] tab closed for {id}, which this client does not hold; nothing to kill");
-                continue;
-            }
-            log::info!("[term] tab closed; killing {id}");
-            self.session.terms.request(WebTerminalRequestType::Kill, json!({ "terminalId": id }), true);
-            self.session.terms.send(Command::Detach { terminal_id: id.clone() });
-        }
-        !closed.is_empty()
     }
 
     /// A tab's inline Rename committed (`renameTerminal`): the layout autosave carries it.
@@ -745,22 +698,36 @@ impl State {
     }
 
     fn terminal_fit(&mut self, id: &str, width: f32, height: f32) {
+        // A pane dragged or squeezed this small shows nothing useful, and a program that redraws
+        // for one row does not get its screen back.
+        if width.round() < MIN_FIT || height.round() < MIN_FIT {
+            return;
+        }
         let (cols, rows) = self.session.terms.metrics().fit(width, height);
         if !self.session.terms.sessions.resize(id, cols, rows) {
             return;
         }
-        if let Some(view) = self.session.terms.views.get(id)
-            && let Ok(mut term) = view.cells.lock()
-        {
-            term.resize(cols, rows);
+        if let Some(view) = self.session.terms.views.get_mut(id) {
+            if let Ok(mut term) = view.cells.lock() {
+                term.resize(cols, rows);
+            }
+            // The lines wrap at other places now, so what points into them is out of date.
+            view.selection = None;
+            view.hover = None;
+            if let Some(find) = &mut view.find {
+                find.set_stale();
+            }
         }
         log::info!("[term] resize {id} to {cols}x{rows}");
         self.session.terms.request(WebTerminalRequestType::Resize, json!({ "terminalId": id, "cols": cols, "rows": rows }), false);
     }
 }
 
+/// `MIN_FIT_WIDTH` and `MIN_FIT_HEIGHT` of `use-terminal-resize-v2.ts`.
+const MIN_FIT: f32 = 40.0;
+
 /// The `list_preserved` entry for `terminal_id` with a claim, if the reply holds one.
-fn preserved_entry(data: &Value, terminal_id: &str) -> Option<Spawned> {
+pub(crate) fn preserved_entry(data: &Value, terminal_id: &str) -> Option<Spawned> {
     let entry = data.get("terminals")?.as_array()?.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(terminal_id))?;
     let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::to_owned);
     let number = |key: &str| entry.get(key).and_then(Value::as_u64);

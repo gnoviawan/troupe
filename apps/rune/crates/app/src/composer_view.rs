@@ -56,8 +56,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     // The launcher waits while a chat starts: its own launch, or another project's.
     let launching = match host {
         Host::Launcher(id) => s.session.composer.launching.as_ref().map(|l| &l.project_id == id),
-        // An empty chat starting again elsewhere.
-        Host::Chat(id) => s.restart_pending(id).then_some(true),
+        // An empty chat starting again elsewhere, or a message on its way to another agent.
+        Host::Chat(_) => s.composer_locked(host).then_some(true),
     };
     // An older chat opens read-only (`olderReadOnly`): its composer is off and says why.
     let older = matches!(host, Host::Chat(id) if s.session.chat.acp.is_older_chat(id));
@@ -95,9 +95,9 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
             || match host {
                 Host::Launcher(id) => s.session.composer.launching.is_some() || !s.launcher_ready(id),
                 // A clean stop keeps its field: the first keystroke resumes it.
-                // An empty chat starting again elsewhere keeps the draft it sent until the new chat
-                // takes its tab: edits made meanwhile would be lost.
-                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || s.chat_waits_for_resume(id) || s.restart_pending(id),
+                // One starting again elsewhere, or on another agent, keeps the draft it sent until
+                // the new chat takes its tab: edits made meanwhile would be lost.
+                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || s.chat_waits_for_resume(id) || s.composer_locked(host),
             },
         placeholder: if suggestion.is_some() { String::new() } else { placeholder.to_owned() },
         agent: s.agent_label(host),

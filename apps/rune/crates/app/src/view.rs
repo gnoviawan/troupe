@@ -80,6 +80,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
+    crate::quit::dialog(s, t, &mut layer);
     let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
@@ -502,11 +503,11 @@ fn rail(
 ) -> El {
     let width = if collapsed { COLLAPSED_RAIL } else { width };
     let mut nav = col().key("shell-rail").role("navigation").label("Projects").w(width).h_full().clip_rounded(0.0);
-    // Popover is the behind-window material this Rune pin draws. A 60% background tint keeps
-    // the rows readable, the same wash the classic sidebar uses over its material.
+    // Popover is the behind-window material this Rune pin draws. A 60% rail-ground tint keeps
+    // the rows readable and the rail apart from the main area.
     nav = if glass {
         nav.system_material(rune::SystemMaterial::Popover).child(
-            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.background.alpha(0.6)).a11y_hidden(),
+            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.rail_ground.alpha(0.6)).a11y_hidden(),
         )
     } else {
         nav.fill(t.colors.rail_ground)
@@ -620,7 +621,7 @@ fn main_area(
             glyph: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::AgentChat { session_id, .. } => {
                     let data = crate::agent_icons::chat_data(s, session_id);
-                    Some(crate::agent_icons::view(s, t, &data, 12.0))
+                    Some(crate::agent_icons::view(s, t, &data, 14.0))
                 }
                 _ => None,
             },

@@ -46,6 +46,7 @@ import {
   nextSeq,
   persistComposerOptions
 } from '../shared-state'
+import { acceptSwitch, forgetSwitchWaiters } from '../switch-accepted'
 import type { AcpState } from '../types'
 import { runPromptTurn } from './prompt'
 import { flushCoalescedSync, trimLiveWindow } from './transcript'
@@ -344,11 +345,6 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
       }
       const displayBlocks = pendingDisplayBlocks
 
-      // Clear the old session's composer draft (CAP-3: the draft is the pending
-      // user message, cleared from the old session's draft state).
-      const draftKey = PersistenceKeys.chatDraft(oldSession.projectId, sessionId)
-      void persistenceApi.delete(draftKey).catch(() => {})
-
       // Live merged transcript (spec-agent-switch-live-merged-transcript):
       // run the SAME splice the reopen redirect runs so the remapped tab's
       // first paint already shows old turns → the switch separator → the new
@@ -493,6 +489,12 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
             ? { kind: 'quick' }
             : { worktreePath: oldSession.worktreePath, worktreeBranch: oldSession.worktreeBranch }
         )
+
+        // Clear the old session's composer draft (CAP-3: the draft is the pending
+        // user message). Before this a failure gives it back to the composer.
+        const draftKey = PersistenceKeys.chatDraft(oldSession.projectId, sessionId)
+        void persistenceApi.delete(draftKey).catch(() => {})
+        acceptSwitch(sessionId)
 
         // 2b. Composer picks made while the switch was armed belong to the NEW
         //     session — apply before the handoff prompt so the target agent
@@ -704,6 +706,7 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
       }
     } finally {
       inFlightAgentSwitches.delete(sessionId)
+      forgetSwitchWaiters(sessionId)
     }
   },
 

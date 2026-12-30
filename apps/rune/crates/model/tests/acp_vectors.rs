@@ -45,6 +45,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: error.to_owned(),
             agent_dead: false,
+            code: None,
         }
     } else if let Some(code) = outcome.get("uncertain").and_then(Value::as_str) {
         DispatchOutcome::Uncertain {
@@ -55,6 +56,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: "agent thread is no longer running".into(),
             agent_dead: true,
+            code: None,
         }
     } else {
         DispatchOutcome::Answered(outcome)
@@ -159,6 +161,12 @@ fn replay(vector: &Value) -> Result<usize, String> {
             }) {
                 let tail = effects.remove(index);
                 effects.extend(acp::step(&mut state, Event::SessionPayloadRead(tail, Ok(None)), &mut env));
+                continue;
+            }
+            // Its `loadAgentConfigs` answers an empty list.
+            if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ReadAgentConfigs { .. })) {
+                let Effect::ReadAgentConfigs { open } = effects.remove(index) else { unreachable!() };
+                effects.extend(acp::step(&mut state, Event::AgentConfigsRead(open), &mut env));
                 continue;
             }
             // A set command is acknowledged and a saved-picks read answered

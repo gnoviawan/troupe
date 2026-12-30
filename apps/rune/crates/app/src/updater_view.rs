@@ -40,7 +40,7 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
         Action::Check => s.updater_check(false),
         Action::Download => s.updater_download(),
         Action::Install => s.updater_install_ask(),
-        Action::Retry(step) => s.updater_retry(step, tx),
+        Action::Retry(step) => s.updater_retry(step),
         Action::Busy => {}
     })
 }

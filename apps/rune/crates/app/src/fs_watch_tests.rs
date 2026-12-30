@@ -211,10 +211,10 @@ fn a_clean_editor_reloads_and_a_dirty_one_toasts_reload() {
     );
     s.fs_watch_action(id);
     assert!(s.toasts.visible().iter().all(|t| t.id != id));
-    assert!(matches!(
-        s.session.editors.docs.docs["/w/alpha/src/b.rs"].load,
-        model::editor::Load::Unavailable(_)
-    ));
+    // There is no host here to read it from: the edits stay, and the user hears of it.
+    let doc = &s.session.editors.docs.docs["/w/alpha/src/b.rs"];
+    assert_eq!((doc.editor.text().as_str(), doc.is_dirty()), ("xdisk", true));
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Could not reload b.rs"));
 }
 
 #[test]
@@ -503,10 +503,13 @@ fn reload_on_a_refused_saves_notice_reads_the_disk_version() {
         Err(client::http::HttpError::Refused { status: 409, code: "PRECONDITION_FAILED".into(), message: String::new() }),
     );
     let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("notice").id;
+    s.session.host = Some(crate::host::Host::quiet());
     s.fs_watch_action(id);
-    let doc = &s.session.editors.docs.docs["/w/alpha/a.rs"];
-    assert!(!doc.external_conflict);
-    assert_ne!(doc.load, model::editor::Load::Ready, "the disk version is read again");
+    let path = "/w/alpha/a.rs";
+    assert_eq!(s.session.editors.docs.docs[path].load, model::editor::Load::Loading, "the disk version is read again");
+    s.editor_fetched(crate::host::Fetch::FileRead(path.into()), Ok(json!({ "content": "theirs", "modifiedAt": 2.0 })));
+    let doc = &s.session.editors.docs.docs[path];
+    assert_eq!((doc.editor.text().as_str(), doc.external_conflict), ("theirs", false));
 }
 
 #[test]
@@ -722,4 +725,30 @@ fn a_watcher_event_that_arrives_before_the_saves_reply_does_not_mark_it_ours_aga
     s.now = 11.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
     assert_eq!(s.session.fs_watch.reads, ["/w/alpha/a.rs"], "a real change after the reply is not swallowed");
+}
+
+/// The panel shows a worktree, which lies inside the project's folder.
+#[test]
+fn a_change_in_the_worktree_on_screen_refreshes_that_worktree() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    let x = "/w/alpha/.termul/worktrees/x";
+    let worktree = serde_json::from_value(serde_json::json!({ "id": "x", "name": "x", "branch": "x", "createdAt": "2026-01-01T00:00:00Z", "path": x })).expect("a worktree");
+    s.session.projects.store.projects[0].client.worktrees = Some(vec![worktree]);
+    s.layout.record.worktree_pick_by_project.insert("p-a".into(), model::workspace::normalize_path(x));
+    assert_eq!(s.git_cwd().as_deref(), Some(x));
+    s.sync_fs_watch();
+    tree(&mut s);
+    let mut refreshed = |s: &mut State, at: f64, paths: &[&str]| -> Vec<String> {
+        s.now = at;
+        s.session.git.unsent.clear();
+        s.apply(delta(paths));
+        s.now = at + 1.0;
+        s.sync_fs_watch();
+        s.session.git.unsent.iter().filter_map(|(_, r)| r.body.as_ref()?["cwd"].as_str().map(str::to_owned)).collect()
+    };
+    assert_eq!(refreshed(&mut s, 10.0, &[&format!("{x}/a.rs")]), [x]);
+    assert_eq!(refreshed(&mut s, 20.0, &["/w/alpha/a.rs"]), ["/w/alpha"]);
+    let both = refreshed(&mut s, 30.0, &["/w/alpha/a.rs", &format!("{x}/a.rs")]);
+    assert_eq!(both, ["/w/alpha", x]);
 }

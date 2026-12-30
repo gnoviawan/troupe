@@ -6,10 +6,14 @@
 //! disabled and its press does nothing (it never falls through to what is under the card); the
 //! answer paths check again.
 //!
-//! `ComuConsentCardHost` (`comu/ComuConsentCardHost.tsx`): a pending Computer Use ticket whose
-//! chat did not draw its card this frame (`ChatUi::drawn`: the chat is not on screen, or it is
-//! closed), and every pending ticket while an overlay covers the workspace (the chat then hides
-//! its own card), shows in a corner stack at the bottom right, above the overlays.
+//! `ComuConsentCardHost` and `BrowserConsentCardHost`: a pending Computer Use or browser ticket
+//! whose chat did not draw its card this frame (`ChatUi::drawn`: the chat is not on screen, or it
+//! is closed), and every pending ticket while an overlay covers the workspace (the chat then hides
+//! its own card), shows in a corner stack at the bottom right, above the overlays. Without it the
+//! host waits for an answer nobody can give, and denies on its timeout.
+//!
+//! React's browser host shows nothing at all while the strip asks. Here only the ticket the strip
+//! shows stays out of the corner, and only while no overlay covers the strip.
 //!
 //! React mounts a separate card in each place, each with its own `useConsentArmed`, so a card
 //! that moves to another surface (the strip, a chat, the corner) waits again: arming is keyed by
@@ -44,7 +48,7 @@ pub(crate) enum Surface {
     Strip,
     /// A chat's browser or Computer Use card over its composer.
     Chat,
-    /// The Computer Use corner host (`ComuConsentCardHost`).
+    /// The corner stack.
     Corner,
 }
 
@@ -146,6 +150,15 @@ impl State {
         self.session.chat.acp.pending_comu_consents.values().filter(|t| overlay || !self.chat_hosts(t, &drawn)).collect()
     }
 
+    /// The pending browser tickets neither the strip nor a visible chat hosts: every one while
+    /// `overlay`.
+    pub(crate) fn unhosted_browser_consents(&self, overlay: bool) -> Vec<&Value> {
+        let drawn = self.session.chat.drawn.borrow();
+        let strip = self.strip_drawn();
+        let hosted = |t: &Value| (strip.is_some() && request_of(t) == strip.as_deref()) || self.chat_hosts(t, &drawn);
+        self.session.chat.acp.pending_browser_consents.values().filter(|t| overlay || !hosted(t)).collect()
+    }
+
     /// `syncPendingPrompts` for `pendingPermissions` (`pending-permission-sync.ts`).
     ///
     /// A subscribe or snapshot list is the host's authority for that chat. Each request is
@@ -237,8 +250,7 @@ impl State {
     }
 }
 
-/// `ComuConsentCardHost`: the corner stack of the unhosted Computer Use cards, pushed onto
-/// `layer` above what it holds; `overlay` says an overlay covers the workspace.
+/// The corner stack of the unhosted browser and Computer Use cards, pushed onto `layer` above what it holds; `overlay` says an overlay covers the workspace.
 pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), overlay: bool, layer: &mut Vec<El>) {
     if *s.session.strips.strip_last.borrow() != s.strip_drawn()
         && let Some(wake) = &s.waker
@@ -247,17 +259,25 @@ pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f
         wake();
     }
     if s.session.strips.overlay_drawn.replace(overlay) != overlay
-        && !s.session.chat.acp.pending_comu_consents.is_empty()
+        && !(s.session.chat.acp.pending_comu_consents.is_empty() && s.session.chat.acp.pending_browser_consents.is_empty())
         && let Some(wake) = &s.waker
     {
-        // The chats drew their Computer Use cards for the last overlay state: draw them again.
+        // The chats drew their cards for the last overlay state: draw them again.
         wake();
     }
-    let unhosted = s.unhosted_comu_consents(overlay);
-    if unhosted.is_empty() {
-        return;
-    }
-    let cards: Vec<El> = unhosted
+    let mut cards: Vec<El> = s
+        .unhosted_browser_consents(overlay)
+        .into_iter()
+        .map(|ticket| {
+            let agent = s.shown_agent_name(&Host::Chat(session_of(ticket).unwrap_or_default().to_owned()));
+            let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(Surface::Corner, id));
+            ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, Place::Corner, armed, |s: &mut State, request, option| {
+                s.browser_consent_answer(Surface::Corner, request, option)
+            })
+        })
+        .collect();
+    let comu = s
+        .unhosted_comu_consents(overlay)
         .into_iter()
         .map(|ticket| {
             let session = session_of(ticket).unwrap_or_default().to_owned();
@@ -266,8 +286,11 @@ pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f
             ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Corner, armed, |s: &mut State, request, option| {
                 s.comu_consent_answer(Surface::Corner, request, option)
             })
-        })
-        .collect();
+        });
+    cards.extend(comu);
+    if cards.is_empty() {
+        return;
+    }
     let width = (window.0 - 2.0 * CORNER_INSET).clamp(0.0, CORNER_MAX_W);
     let stack = col()
         .key("comu-consent-card-host")

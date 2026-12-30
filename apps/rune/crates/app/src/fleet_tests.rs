@@ -1046,3 +1046,24 @@ fn preferences_offer_background_sync_on_the_desktop() {
 
     assert!(crate::tests::present(&rt, "select-background-sync-trigger"));
 }
+
+#[test]
+fn a_desktop_switching_away_keeps_the_id_it_knew_from_the_start() {
+    let mut s = desktop_with_own_record();
+    s.start_saved_hosts(Some("host-self".into()));
+    // The status on screen can be another computer's.
+    know_own_id(&mut s);
+    s.troupe_connect.model.host_status.as_mut().expect("a status").host_id = "host-b".into();
+    s.first_run.config = Some(client::Config {
+        base_url: "http://localhost".into(),
+        token: None,
+        device_id: "device".into(),
+        client_instance_id: "client".into(),
+        seed: 0,
+        expected_host_id: None,
+        host_local: Some(client::HostLocalCredential::new(|| None)),
+        device: None,
+    });
+    s.troupe_connect_switch_to_host("host-b");
+    assert_eq!(s.troupe_connect.orig_local_host_id.as_deref(), Some("host-self"));
+}

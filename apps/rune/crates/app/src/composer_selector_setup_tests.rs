@@ -34,7 +34,7 @@ pub(crate) fn agents_writes(s: &crate::State) -> Vec<(u64, Value)> {
 /// Agent 1 is saved; the host's catalog lists an agent that needs an install.
 pub(crate) fn with_install_required() -> (crate::State, Host) {
     let mut s = loaded();
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     let read = calls_of(&s, WsRequestType::StoreRead)
         .into_iter()
         .rev()

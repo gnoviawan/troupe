@@ -131,7 +131,9 @@ impl State {
     /// so a working terminal does not mark its row.
     fn running_cwds(&self, project: &str) -> Vec<String> {
         self.session.chats
-            .of_project(project)
+            .list()
+            .iter()
+            .filter(|c| c.project_id.as_deref() == Some(project))
             .filter(|c| !self.session.chat.acp.is_ephemeral_session(&c.session_id))
             .filter(|c| self.session.chat.acp.sessions.get(&c.session_id).is_some_and(model::acp::types::Session::turn_busy))
             .filter_map(|c| c.cwd.clone())

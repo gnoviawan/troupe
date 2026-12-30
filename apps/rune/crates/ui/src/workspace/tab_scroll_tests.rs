@@ -57,7 +57,13 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
     overlay::root(body, layer)
 }
 
+/// The file whose name is wider than a tab.
+const LONG: usize = 99;
+
 fn path(n: usize) -> String {
+    if n == LONG {
+        return "/p/stop-duplicate-orders-at-checkout-before-the-release.md".into();
+    }
     format!("/p/f{n}.md")
 }
 
@@ -71,13 +77,18 @@ fn file(n: usize) -> Value {
 /// One pane with `count` editor tabs in a 1000 pt window, the first one active. Fourteen
 /// 100 pt tabs overflow the bar.
 fn pane(count: usize) -> Runtime<S> {
-    let tabs: Vec<Value> = (0..count).map(|n| json!({ "type": "editor", "filePath": path(n) })).collect();
-    let first = format!("edit-{}", path(0));
+    pane_of(0..count)
+}
+
+fn pane_of(files: std::ops::Range<usize>) -> Runtime<S> {
+    let opened = path(files.start);
+    let tabs: Vec<Value> = files.clone().map(|n| json!({ "type": "editor", "filePath": path(n) })).collect();
+    let first = format!("edit-{opened}");
     let record = json!({
         "_version": 1,
         "data": {
-            "openFiles": (0..count).map(file).collect::<Vec<_>>(),
-            "activeFilePath": path(0),
+            "openFiles": files.map(file).collect::<Vec<_>>(),
+            "activeFilePath": opened,
             "expandedDirs": [],
             "activeTabId": first,
             "paneLayout": { "type": "leaf", "id": "left", "tabs": tabs, "activeTabId": first },
@@ -304,3 +315,10 @@ fn closing_a_duplicate_tab_in_the_second_pane_keeps_the_first_pane_and_buffer() 
     assert!(rt.state.ws.files.get(&dup).is_some(), "save completion after right pane lost tab keeps file record for left pane");
 }
 
+#[test]
+fn a_long_title_never_squeezes_the_tabs_icon() {
+    let rt = pane_of(LONG..LONG + 1);
+    assert_eq!(rect(&rt, &tab(LONG))[2], 200.0, "the title is cut at the widest tab");
+    let glyph = rect(&rt, &format!("tab-glyph-edit-{}", path(LONG)));
+    assert_eq!([glyph[2], glyph[3]], [14.0, 14.0]);
+}

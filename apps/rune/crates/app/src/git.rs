@@ -93,6 +93,8 @@ impl WorkingDiffView {
 
 #[derive(Default)]
 pub struct GitUi {
+    /// The window can't be seen, so the 30 s poll waits.
+    pub(crate) hidden: bool,
     pub cache: git::State,
     then: HashMap<TaskId, Then>,
     /// Calls made with no server link (a headless run or a test), oldest first.
@@ -623,7 +625,8 @@ impl State {
         let cwd = self.git_cwd()?;
         // The project takes its own folder's branch even while the panel shows a worktree.
         let folder = self.active_project().and_then(|p| p.path.clone()).filter(|p| !p.is_empty());
-        let fresh = matches!(&self.session.git.read, Some((read, at)) if *read == cwd && self.now - at < POLL_SECS);
+        let hidden = self.session.git.hidden;
+        let fresh = matches!(&self.session.git.read, Some((read, at)) if *read == cwd && (hidden || self.now - at < POLL_SECS));
         if !fresh {
             let first = self.session.git.read.as_ref().is_none_or(|(read, _)| *read != cwd);
             self.session.git.read = Some((cwd.clone(), self.now));
@@ -650,7 +653,8 @@ impl State {
         if let Some(folder) = folder {
             self.copy_branch(&folder);
         }
-        let next = self.session.git.read.as_ref().map(|(_, at)| at + POLL_SECS).into_iter().chain(tab_next).reduce(f64::min);
+        // Showing the window wakes the app, and a poll that was due then runs at once.
+        let next = self.session.git.read.as_ref().map(|(_, at)| at + POLL_SECS).into_iter().chain(tab_next).reduce(f64::min).filter(|_| !hidden);
         let trailing = self.session.git.due.iter().map(|(_, at)| at / 1000.0).reduce(f64::min);
         // A tracked refresh's timeout wakes the loop on time, so a stuck read frees its slot.
         let timeout = self.session.git.tracked_due.iter().map(|(_, at)| at / 1000.0).reduce(f64::min);
@@ -684,7 +688,7 @@ impl State {
         self.session.git.others.retain(|cwd, _| shown.contains(cwd));
         for cwd in &cwds {
             let read = self.session.git.tab_reads.get(cwd).copied();
-            if read.is_some_and(|at| self.now - at < POLL_SECS) {
+            if read.is_some_and(|at| self.session.git.hidden || self.now - at < POLL_SECS) {
                 continue;
             }
             self.session.git.tab_reads.insert(cwd.clone(), self.now);

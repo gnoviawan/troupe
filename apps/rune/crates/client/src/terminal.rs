@@ -57,6 +57,11 @@ pub enum Command {
         host_id: String,
         base_url: String,
     },
+    /// The page shows again after `away_s` seconds: a socket that may have died unseen is
+    /// replaced, and every terminal attaches again where it was.
+    Returned {
+        away_s: f64,
+    },
 }
 
 /// A failed `/terminal/ws` request.
@@ -497,6 +502,9 @@ impl TerminalClient {
                 if matches!(self.link.state, crate::link::Link::HostOffline) {
                     self.link_step(LinkEvent::Start, now, fx);
                 }
+            }
+            Command::Returned { away_s } => {
+                self.link_step(LinkEvent::Returned { away_s }, now, fx);
             }
             Command::Route { host_id, base_url } => {
                 self.config.expected_host_id = Some(host_id);
