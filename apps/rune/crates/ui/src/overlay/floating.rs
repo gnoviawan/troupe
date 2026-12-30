@@ -73,8 +73,8 @@ impl Placement {
 /// `Menu::at`).
 const POINT: &str = "-point";
 
-/// Anchors `surface` to the element keyed `anchor`. Above or below, a surface longer than the
-/// room left is cut to fit (a long list scrolls); beside, it only flips.
+/// Anchors `surface` to the element keyed `anchor`. A surface longer than the room left is cut
+/// to fit, so a long list scrolls: the room above or below, or the window's height beside.
 ///
 /// A surface at a press point goes as Radix's `ContextMenu` does (`side="right"`,
 /// `align="start"`): right of the point, its top on it, flipped left when it does not fit, and
@@ -84,12 +84,7 @@ const POINT: &str = "-point";
 pub(crate) fn anchor(surface: El, anchor: &str, placement: Placement, gap: f32) -> El {
     let placement = if anchor.ends_with(POINT) && placement == Placement::BottomStart { Placement::RightStart } else { placement };
     let (side, align) = placement.split();
-    let e = if matches!(side, Side::Top | Side::Bottom) {
-        surface.anchored_fit(anchor, side, align, gap)
-    } else {
-        surface.anchored(anchor, side, align, gap)
-    };
-    e.anchored_round()
+    surface.anchored_fit(anchor, side, align, gap).anchored_round()
 }
 
 /// Mounts `surface` at a window point (a context menu's press), below and after it, flipped and

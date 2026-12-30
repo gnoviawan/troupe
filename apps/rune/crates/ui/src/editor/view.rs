@@ -293,9 +293,8 @@ fn on_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, key: &rune::KeyEvent
         editors.field_chord(path, key)
     };
     let reveal = editors.panes.get_mut(path).is_some_and(|p| std::mem::take(&mut p.reveal));
-    if reveal && let Some(doc) = editors.docs.docs.get(path) {
-        let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
-        tx.scroll_into_view(caret_key(path, line));
+    if reveal {
+        show_caret(editors, path, false, tx);
     }
     match outcome {
         Outcome::Ignored => false,
@@ -322,6 +321,22 @@ fn on_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, key: &rune::KeyEvent
 #[must_use]
 pub fn field_key(path: &str, which: Field) -> String {
     format!("editor-field-{which:?}-{path}")
+}
+
+/// Scrolls to the caret's line, which its virtual row may not have drawn yet: just into view, or
+/// (`jump`) to the middle of the code and the top of the document (`scrollToLine`,
+/// `scrollToBlock`).
+pub(super) fn show_caret(editors: &Editors, path: &str, jump: bool, tx: &mut Tx) {
+    let (Some(doc), Some(pane)) = (editors.docs.docs.get(path), editors.panes.get(path)) else { return };
+    let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
+    let caret = caret_key(path, line);
+    if pane.preview {
+        // The caret's block shows as source while the document has the keyboard.
+        if jump { tx.scroll_key_to(caret, 0.0) } else { tx.scroll_into_view(caret) }
+        return;
+    }
+    let (view, row) = (format!("editor-viewport-{path}"), format!("{}:{}/{caret}", pane.fold_gen, line / CHUNK));
+    if jump { tx.scroll_center_in(view, row) } else { tx.scroll_into_view_in(view, row) }
 }
 
 pub(super) fn caret_key(path: &str, line: usize) -> String {
@@ -752,19 +767,13 @@ pub(super) fn on_field_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, whi
         (Key::Enter, Field::GoTo) => {
             if editors.go_to_line(path) {
                 tx.focus(surface_key(path), false);
-                if let Some(doc) = editors.docs.docs.get(path) {
-                    let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
-                    tx.scroll_into_view(caret_key(path, line));
-                }
+                show_caret(editors, path, true, tx);
             }
             true
         }
         (Key::Enter, Field::Query) => {
             editors.find_step(path, !key.mods.shift);
-            if let Some(doc) = editors.docs.docs.get(path) {
-                let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
-                tx.scroll_into_view(caret_key(path, line));
-            }
+            show_caret(editors, path, false, tx);
             true
         }
         (Key::Enter, Field::Replace) => {
