@@ -2,7 +2,7 @@
 //! something before, and the last of it in short quotes.
 
 use super::look_back::speaker;
-use super::{flat, without_quotes};
+use super::{asked_for, flat};
 use crate::crew::rooms::store::By;
 use crate::crew::secrets::contains_secret;
 use crate::crew::turns::escape_troupe_tags;
@@ -56,20 +56,27 @@ pub fn topic_block(topic: Topic, last: &[(By, &str)]) -> String {
 /// `The user wrote: "Is it paid?"`, on one line that cannot end its own
 /// quotation marks. `None` when nothing was said.
 fn quote((by, words): &(By, &str)) -> Option<String> {
+    if words.trim().is_empty() {
+        return None;
+    }
     let who = speaker(by);
     if contains_secret(words) {
         return Some(format!(
             "{who}: (left out, because it may hold a password or a key)"
         ));
     }
-    let words = match by {
-        By::User => flat(&without_quotes(words)),
-        By::Itself | By::Routine | By::Teammate(_) => flat(words),
+    let quoted = |words: &str| {
+        let words = flat(words);
+        let short: String = words.chars().take(MAX_QUOTE).collect();
+        let more = if short.len() < words.len() { "…" } else { "" };
+        let short = escape_troupe_tags(&short.replace('"', "'"));
+        format!("\"{short}{more}\"")
     };
-    let short: String = words.chars().take(MAX_QUOTE).collect();
-    let more = if short.len() < words.len() { "…" } else { "" };
-    let short = escape_troupe_tags(&short.replace('"', "'"));
-    (!short.is_empty()).then(|| format!("{who}: \"{short}{more}\""))
+    let said = match by {
+        By::User => asked_for(words, quoted),
+        By::Itself | By::Routine | By::Teammate(_) => quoted(words),
+    };
+    Some(format!("{who}: {said}"))
 }
 
 #[cfg(test)]

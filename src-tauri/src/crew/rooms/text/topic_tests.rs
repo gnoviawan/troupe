@@ -33,6 +33,13 @@ fn a_topic_begins_without_a_word_from_before() {
     }
 }
 
+#[test]
+fn a_message_that_only_quotes_is_told_as_a_quote() {
+    let block = topic_block(Topic::Begins, &[(By::User, "> Raka: Is it paid?")]);
+    let line = "The user wrote: (quoting \"Raka: Is it paid?\")\n";
+    assert!(block.contains(line), "{block}");
+}
+
 /// It comes in the middle of the topic too, so it is true at any time there.
 #[test]
 fn a_topic_that_goes_on_is_not_told_that_it_begins() {
