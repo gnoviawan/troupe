@@ -45,11 +45,6 @@ async fn a_press_asks_the_member_in_its_own_chat_and_not_while_it_works() {
     let env = test_env(&acp, &relay, &registry, &tx, &Arc::default());
     let prompts = acp.install_approval_test_agent(AgentId("ws-tidy-agent".into()), "ws-tidy-chat");
 
-    let closing = CancellationToken::new();
-    let (_, mut seen, _, _) = relay
-        .subscribe("ws-tidy-chat", Some(0), None, &closing)
-        .await;
-
     // It answers in a group.
     let elsewhere = crew.remembers(admitted, Some("crew-1".into()), None).await;
     let busy = press(&env, "press-1", "ws-tidy").await.err.unwrap();
@@ -65,6 +60,11 @@ async fn a_press_asks_the_member_in_its_own_chat_and_not_while_it_works() {
     assert_eq!(prompts.lock().len(), 1);
     let sent = prompts.lock()[0].to_string();
     assert!(sent.contains("crew_note_change") && sent.contains("Tidy up your notes."));
+    // The chat is known once it has the message.
+    let closing = CancellationToken::new();
+    let (_, mut seen, _, _) = relay
+        .subscribe("ws-tidy-chat", Some(0), None, &closing)
+        .await;
     let message = loop {
         let Some(StreamItem::Event(event)) = seen.recv().await else {
             panic!("the message is in the chat");
