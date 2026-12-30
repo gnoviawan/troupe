@@ -329,12 +329,14 @@ A date that moves is told, and a page that only says it is from today is not:
 | In a line whose words stay | Example, looked at on 30 December | |
 | --- | --- | --- |
 | another date | "Exam: 12 March" is "Exam: 14 March" | told |
-| the day of the look, the day before or the day after, as a site may be in another time zone | "Updated 30 December", "Diperbarui 31 Desember" | quiet |
+| the day of the look, the day before or the day after, as a site may be in another time zone, when the old date was not after tomorrow | "Updated 30 December", "Diperbarui 30/12" | quiet |
+| the same day, when the old date was after tomorrow: an update is never dated ahead | "Exam: 12 March" is "Exam: 31 December" | told |
 | a date that was such a day at one of the last looks, so it moves along with the days | "Updated 23 December" is "Updated 27 December", after days without a look | quiet |
-| a date that nobody can read for sure | "03/04/2026", "Thursday", "kemarin" | quiet |
+| a date that may be the same day as before | "4 March 2026" is "03/04/2026" | quiet |
+| a word that is no date by itself | "Thursday", "kemarin" | quiet |
 | only a time of day | "Opens at 09:00" | quiet |
 
-A date without a year is the nearest one: on 30 December "1 January" is in two days. Dates are read in English and Indonesian. An exam that is moved on its own day, or on the day before or after, stays quiet, because its line looks like one that moves along.
+A date without a year is the nearest one: on 30 December "1 January" is in two days. "03/04" is 3 April and 4 March, and counts as another date when neither was there before. Dates are read in English and Indonesian. An exam that is moved on its own day, or on the day before or after, stays quiet, because its line looks like one that moves along.
 
 Why a page cannot be watched comes as one word, on the form, on a failed run and in `page.problem`:
 
@@ -348,7 +350,7 @@ Why a page cannot be watched comes as one word, on the form, on a failed run and
 | `page_unreadable` | "This is too large, or not a page" | another page |
 | `page_moved` | "The page moved" | **Edit** |
 | `page_no_price` | "There is no price on the page" (on a run "any more", often sold out) | watch for changes |
-| `page_price_unclear` | "There are several prices. Pick one" | the list of prices |
+| `page_price_unclear` | "There are several prices. Pick one"; on a routine when a second amount appears beside the price, as in a sale that crosses the old one out by its style alone | the list of prices, `page.prices` on a routine |
 | `page_other_currency` | "The price is in another currency" | **Edit** |
 | `page_already_under` | "It is under your limit already" | a lower limit |
 | `page_no_answer` | "The page didn't answer" | nothing, Troupe looks again |
