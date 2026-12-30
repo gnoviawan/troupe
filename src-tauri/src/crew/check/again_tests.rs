@@ -53,7 +53,6 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
         alike("orders@roaster-pay.example"),
         ten_times("Rp 2.040.000", "204.000", By::User),
         ten_times("Rp 90.000", "9.000", By::Member),
-        ten_times("Rp 12.000.000", "1.200.000", By::Button),
         Strange::Elsewhere {
             address: address(AddressKind::Mail, "agus@kopi.example"),
             named: address(AddressKind::Mail, "known@known.example"),
@@ -73,8 +72,7 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
     ];
     let again = Again::of(strange.iter(), 0);
     let things = "the address orders@roaster-pay.example, the amount Rp 2.040.000 (the user \
-                  wrote 204.000), the amount Rp 90.000, the amount Rp 12.000.000 (the button \
-                  said 1.200.000), the address agus@kopi.example, the link \
+                  wrote 204.000), the amount Rp 90.000, the address agus@kopi.example, the link \
                   to pay.example, the link to shop.example, the phone number 0813 2222 3333 and \
                   the account number 8877 001 223";
     // The bubble is the user's own.
@@ -94,6 +92,15 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
     ] {
         assert!(!prompt.contains(told), "{told}");
     }
+}
+
+#[test]
+fn an_amount_that_a_button_said_is_not_told_as_the_users() {
+    let one = ten_times("Rp 2.040.000", "204.000", By::Button);
+    let again = Again::of([one].iter(), 0);
+    let thing = "the amount Rp 2.040.000 (the button said 204.000)";
+    assert_eq!(again.shown(), format!("Check this first: {thing}."));
+    assert!(again.prompt().contains(thing));
 }
 
 #[test]
