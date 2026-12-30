@@ -90,7 +90,7 @@ async fn a_long_talk_with_a_member_is_said_once_and_a_new_topic_is_short() {
     host.uses(&teammates_chat_of("ana"), 80);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(views.load(Ordering::SeqCst), 1);
-    assert_eq!(host.long_chats(), [own.clone()]);
+    assert_eq!(host.long_chats(), std::slice::from_ref(&own));
 
     let member = host.crew.state().member("ana").cloned().unwrap();
     let topic = GoOn {
