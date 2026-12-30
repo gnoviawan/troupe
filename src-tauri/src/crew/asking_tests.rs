@@ -678,6 +678,7 @@ fn what_a_member_does_for_a_group_does_not_change_what_its_own_chat_says() {
         opened_at: 1,
         ended_at: None,
         gone: false,
+        new_topic: false,
     });
     saw("for-shop", true, "shop-turn");
     assert_eq!(modes(&state), seen("own-turn", "shop-turn"));

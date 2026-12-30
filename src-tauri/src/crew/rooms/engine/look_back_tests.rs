@@ -4,7 +4,8 @@
 use super::files_tests::{file, send, PNG};
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
-use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
+use crate::acp::session_persistence::{replay_reads, PersistedEventRecord, SESSION_SCHEMA_VERSION};
+use crate::crew::another_ai::GoOn;
 
 /// The other group that ana is in, "Ads team".
 const ADS: &str = "ana-group";
@@ -72,6 +73,18 @@ fn talked(
     said: &str,
     more: Value,
 ) {
+    let at = now() - 1000 + i64::try_from(seq).unwrap();
+    talked_in(history, &chat_of(member), at, (seq, asked, said), more);
+}
+
+/// The same in the chat `chat`, at `at`.
+fn talked_in(
+    history: &SessionPersistence,
+    chat: &str,
+    at: i64,
+    (seq, asked, said): (u64, &str, &str),
+    more: Value,
+) {
     let mut prompt = json!({ "content": [{ "type": "text", "text": asked }] });
     let more = more.as_object().unwrap().clone();
     prompt.as_object_mut().unwrap().extend(more);
@@ -82,14 +95,41 @@ fn talked(
     ] {
         let record = PersistedEventRecord {
             schema_version: SESSION_SCHEMA_VERSION,
-            session_id: chat_of(member),
+            session_id: chat.to_string(),
             seq,
             type_: type_.to_string(),
-            recorded_at: u64::try_from(now()).unwrap() - 1000 + seq,
+            recorded_at: u64::try_from(at).unwrap(),
             payload,
         };
         history.enqueue_event(record).unwrap();
     }
+}
+
+/// Ana goes on in the new chat `new`: a new topic, or with another AI.
+async fn goes_on(host: &Host, history: &SessionPersistence, new: &str, new_topic: bool) {
+    let registration = SessionRegistration {
+        session_id: new.to_string(),
+        cwd: host.dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    history.register_session(registration).await.unwrap();
+    // Two chats never end in the same moment.
+    std::thread::sleep(Duration::from_millis(2));
+    let member = host.crew.state().member("ana").cloned().unwrap();
+    let old = member.chat_id.clone().unwrap();
+    let picked = GoOn {
+        agent: &member.brain.agent_id,
+        instead_of: &old,
+        may_approve: false,
+        new_topic,
+    };
+    host.crew.goes_on_in(&member, &picked, new, true).unwrap();
+}
+
+/// What `page` says to look before for the rest.
+fn rest_of(page: &str) -> Option<i64> {
+    let rest = page.split("with before ").nth(1)?;
+    Some(rest.split('.').next().unwrap().parse().unwrap())
 }
 
 fn at(place: &str) -> LookBack {
@@ -376,8 +416,7 @@ async fn an_answer_stays_within_its_size_and_says_how_to_go_on() {
         left.retain(|id| !page.contains(&format!("[turn {id}]")));
         assert!(left.len() < all, "nothing new: {page}");
         pages += 1;
-        let next = page.split("with before ").nth(1);
-        before = next.map(|rest| rest.split('.').next().unwrap().parse().unwrap());
+        before = rest_of(&page);
         if before.is_none() {
             break;
         }
@@ -397,6 +436,111 @@ async fn an_answer_stays_within_its_size_and_says_how_to_go_on() {
     let around = finds(&host, &chat_of("ana"), ask).await;
     assert!(around.len() <= 8 * 1024, "{}", around.len());
     assert!(around.contains("needle"));
+}
+
+/// It begins a topic without the weight of the ones before it, and nothing of
+/// them is lost: also not what was said before it went on with another AI.
+#[tokio::test]
+async fn a_member_finds_a_price_from_two_topics_ago() {
+    let (host, history) = quiet().await;
+    let first = chat_of("ana");
+    let price = (1, "What does the lamp cost?", "It costs 45 euro.");
+    talked_in(&history, &first, now(), price, json!({}));
+    let of_group = json!({ "origin": { "kind": "group", "id": ADS } });
+    let kept = (3, "Between us, the lamp", "The lamp is 30 for us.");
+    talked_in(&history, &first, now(), kept, of_group);
+    goes_on(&host, &history, "ana-2", true).await;
+    let key = (1, "The key of the lamp shop", SECRET);
+    talked_in(&history, "ana-2", now(), key, json!({}));
+    goes_on(&host, &history, "ana-3", false).await;
+    let bill = (1, "Write the invoice", "Written.");
+    talked_in(&history, "ana-3", now(), bill, json!({}));
+    goes_on(&host, &history, "ana-4", true).await;
+    let greeting = (1, "Good morning", "Good morning!");
+    talked_in(&history, "ana-4", now(), greeting, json!({}));
+
+    let own = "ana-4";
+    let found = finds(&host, own, for_words("lamp COST")).await;
+    let line = "You said: \"It costs 45 euro.\" [turn c1-1]";
+    assert!(found.contains(line), "{found}");
+    let full = finds(&host, own, in_full("[turn c1-1]")).await;
+    assert!(
+        full.contains("cost?\nYou said:\nIt costs 45 euro.\n"),
+        "{full}"
+    );
+    let all = finds(&host, own, at("user")).await;
+    for its in ["\"Written.\" [turn c3-1]", "\"Good morning!\" [turn c1]"] {
+        assert!(all.contains(its), "{its} is not in {all}");
+    }
+    assert!(!all.contains("30 for us"), "{all}");
+    assert!(all.contains("1 is left out because it may"), "{all}");
+    assert_eq!(rest_of(&all), None, "{all}");
+    assert_eq!(
+        refused(&host, own, in_full("c2-1")).await.0,
+        "may_hold_secret"
+    );
+    for nothing in ["c1-3", "c4-1", "c0-1", "c9-9"] {
+        let refusal = refused(&host, own, in_full(nothing)).await;
+        assert_eq!(refusal.0, "not_found", "{nothing}");
+    }
+    let bens = refused(&host, &chat_of("ben"), in_full("c1-1")).await;
+    assert_eq!(bens.0, "not_found");
+}
+
+/// One look does not read the chats of a year, and says that there are more.
+#[tokio::test]
+async fn many_topics_are_looked_through_in_a_few_looks() {
+    let (host, history) = quiet().await;
+    let mut chat = chat_of("ana");
+    let mut left: Vec<String> = Vec::new();
+    for n in 1..=45 {
+        let talk = (1, "What did we say?", "Something.");
+        talked_in(&history, &chat, now(), talk, json!({}));
+        left.push(format!("[turn c{n}-1]"));
+        chat = format!("ana-after-{n}");
+        goes_on(&host, &history, &chat, true).await;
+    }
+    let mut ask = LookBack::default();
+    for looks in 1.. {
+        let page = finds(&host, &chat, ask).await;
+        let all = left.len();
+        left.retain(|id| !page.contains(id.as_str()));
+        assert!(left.len() < all, "nothing new: {page}");
+        let before = rest_of(&page);
+        if before.is_none() {
+            assert_eq!(looks, 3);
+            break;
+        }
+        ask = LookBack {
+            before,
+            ..LookBack::default()
+        };
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Each can be long, so a look in another place leaves them alone.
+#[tokio::test]
+async fn chats_with_the_user_are_read_only_when_a_look_can_find_them() {
+    let (host, history) = quiet().await;
+    let (old, own) = ("ana-looked-old", "ana-looked-now");
+    goes_on(&host, &history, old, true).await;
+    let talk = (1, "What does the lamp cost?", "It costs 45 euro.");
+    talked_in(&history, old, now(), talk, json!({}));
+    goes_on(&host, &history, own, true).await;
+    let was_read = || [old, own].map(|chat| replay_reads(chat).reads > 0);
+
+    for place in ["teammates", "ideas", "Ads team"] {
+        let found = finds(&host, own, at(place)).await;
+        assert!(found.contains("Nothing was found."), "{found}");
+        assert_eq!(was_read(), [false, false], "{place}");
+    }
+    assert_eq!(refused(&host, own, at("nowhere")).await.0, "no_such_place");
+    finds(&host, &in_ads(), at("here")).await;
+    assert_eq!(was_read(), [false, false]);
+    let found = finds(&host, own, at("user")).await;
+    assert!(found.contains("45 euro"), "{found}");
+    assert_eq!(was_read(), [true, true]);
 }
 
 #[tokio::test]

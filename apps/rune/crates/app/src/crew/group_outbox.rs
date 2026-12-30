@@ -66,11 +66,19 @@ struct HostFile {
 pub(super) struct Going {
     text: String,
     mentions: Vec<String>,
+    new_topic: bool,
     files: Vec<GoingFile>,
     at: At,
     since: f64,
     /// It takes long enough to say so ([`QUIET`]).
     shows: bool,
+}
+
+/// What stands in strips over the words of a message, and goes out with it.
+#[derive(Default)]
+pub(super) struct GoesWith {
+    answers: Option<Reply>,
+    new_topic: bool,
 }
 
 struct GoingFile {
@@ -92,11 +100,14 @@ enum At {
 }
 
 /// What `crew_group_send` takes. `files` are ids of files the host has.
-pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: &[String]) -> Value {
+pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: &[String], new_topic: bool) -> Value {
     let mut payload = json!({"groupId": group, "text": text, "mentions": mentions});
     // An older host turns down a field it does not know.
     if !files.is_empty() {
         payload["files"] = json!(files);
+    }
+    if new_topic {
+        payload["newTopic"] = json!(true);
     }
     payload
 }
@@ -117,9 +128,10 @@ impl Outbox {
         self.going.take().into_iter().flat_map(|going| going.files).map(|file| file.staged).collect()
     }
 
-    /// What the message on its way answers.
-    pub(super) fn answers(&self) -> Option<Reply> {
-        split(&self.going.as_ref()?.text).0
+    /// What the message on its way answers, and whether it begins a new topic.
+    pub(super) fn goes_with(&self) -> GoesWith {
+        let going = self.going.as_ref();
+        going.map(|going| GoesWith { answers: split(&going.text).0, new_topic: going.new_topic }).unwrap_or_default()
     }
 
     /// The host does not have what was sent. Every file goes again, as a new one.
@@ -186,6 +198,12 @@ pub(super) struct NotSent {
 }
 
 impl GroupRoom {
+    /// A message went out with these. What was asked for since then stays.
+    pub(super) fn let_go(&mut self, with: &GoesWith) {
+        self.reply.take_if(|to| Some(&to.quote) == with.answers.as_ref());
+        self.new_topic &= !with.new_topic;
+    }
+
     pub(super) fn stop_sending(&mut self, why: String) {
         self.sending = None;
         self.outbox.going = None;
@@ -273,7 +291,8 @@ impl State {
             size: staged.size().unwrap_or(0),
         };
         let files = self.group_attachments(id).iter().map(file).collect();
-        let going = Going { text, mentions, files, at: At::Message, since: self.now, shows: false };
+        let new_topic = self.topic_next(&Host::Group(id.to_owned()));
+        let going = Going { text, mentions, new_topic, files, at: At::Message, since: self.now, shows: false };
         self.crew_ui.rooms.group_mut(id).outbox.going = Some(going);
         self.send_next(id);
     }
@@ -318,7 +337,7 @@ impl State {
         let was_lost = std::mem::replace(&mut going.at, At::Message) == At::Lost;
         let there: Vec<String> =
             going.files.iter().filter_map(|file| outbox.ids.get(&file.staged)).map(|file| file.id.clone()).collect();
-        let payload = send_payload(id, &going.text, &going.mentions, &there);
+        let payload = send_payload(id, &going.text, &going.mentions, &there, going.new_topic);
         let rooms = &mut self.crew_ui.rooms;
         let resent = rooms.sent_as(fingerprint("crew_group_send", &payload), now_ms()).is_some();
         // The host may have forgotten the command by now, and would post the message twice.

@@ -130,8 +130,22 @@ fn a_taken_turn_has_not_begun_until_there_is_a_place_for_its_agent() {
     assert!(store.begin(id, 2).unwrap().is_none(), "still queued");
     let taken = store.take(id, 3).unwrap().unwrap();
     assert_eq!((taken.state, taken.started_at), (TurnState::Running, None));
+    // It may have to go back, so no client is told that anybody works.
+    let shown = || {
+        let state = |entry: Entry| match entry {
+            Entry::Turn(turn) => Some(turn.state),
+            Entry::Message(_) => None,
+        };
+        let page = store.page(GROUP, None, 10).unwrap().entries;
+        let sent = store.entries(&ids).unwrap();
+        let states = page.into_iter().chain(sent).filter_map(state);
+        let running = store.summary(GROUP).unwrap().running;
+        (states.collect::<Vec<_>>(), running)
+    };
+    assert_eq!(shown(), (vec![TurnState::Queued; 2], 0));
     let begun = store.begin(id, 4).unwrap().unwrap();
     assert_eq!(begun.started_at, Some(4));
+    assert_eq!(shown(), (vec![TurnState::Running; 2], 1));
     store.requeue(id, Waiting::Busy, 5).unwrap().unwrap();
     let again = store.take(id, 6).unwrap().unwrap();
     assert_eq!(again.started_at, None);

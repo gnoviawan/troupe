@@ -151,9 +151,11 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
                 // The pointer opens it without taking focus into it, as Radix's `SubTrigger`.
                 .on_hover_open(pick(TOOLS_HOVER)),
         );
-    skills::item(&spec.key, &spec.skills, &hooks.add)
+    let menu = skills::item(&spec.key, &spec.skills, &hooks.add).into_iter().fold(menu, Menu::item);
+    let topic = skills::topic_item(&spec.skills, &hooks.add);
+    topic
         .into_iter()
-        .fold(menu, Menu::item)
+        .fold(menu, |menu, topic| menu.separator().item(topic))
         .open(spec.add_open)
         .on_close(move |s: &mut S| close(s, false))
         .build(t, layer, trigger)

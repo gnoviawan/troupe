@@ -251,6 +251,8 @@ pub use learned_scenes::{
 pub(crate) use learned_scenes::{change as skill_change, followed as skill_followed, known as skills_known, new_offer as new_skill_offer};
 pub(crate) mod live_words;
 mod local_time;
+mod left_words;
+mod long_talk;
 pub(crate) mod look_dialog;
 mod member_view;
 pub(crate) use member_view::avatar;
@@ -260,12 +262,11 @@ mod member_folders;
 pub(crate) mod members;
 mod memory_undo;
 mod message_box;
+pub(crate) mod new_topic;
+pub mod new_topic_scenes;
 mod notices;
 mod offer_scenes;
-pub use offer_scenes::{
-    done_alone_scene, done_menu_scene, done_page_scene, offers_answered_scene, offers_scene, offers_view_only_scene,
-    own_rules_scene,
-};
+pub use offer_scenes::{done_alone_scene, done_menu_scene, done_page_scene, offers_answered_scene, offers_scene, offers_view_only_scene, own_rules_scene};
 pub(crate) mod offers;
 mod offer_rows;
 mod own_rules;
@@ -419,9 +420,7 @@ mod skill_stranger;
 mod shell;
 mod suggested;
 mod suggested_scenes;
-pub use suggested_scenes::{
-    chat_routine_offer_scene, chat_routine_on_scene, code_chat_routine_scene, group_routine_scene, today_routine_offer_scene,
-};
+pub use suggested_scenes::{chat_routine_offer_scene, chat_routine_on_scene, code_chat_routine_scene, group_routine_scene, today_routine_offer_scene};
 #[cfg(test)]
 pub(crate) use suggested_scenes::{promo as suggested_promo, turned_on as suggested_turned_on};
 mod take_back;
@@ -468,10 +467,7 @@ pub(crate) use viewer_view::{layer as viewer_layer, picture_coming as viewer_pic
 mod via_scenes;
 #[cfg(test)]
 pub(crate) use via_scenes::FORWARDED;
-pub use via_scenes::{
-    approval_answered_there_light_scene, approval_answered_there_scene, chat_via_light_scene, chat_via_scene, code_chat_via_light_scene,
-    code_chat_via_scene, group_via_light_scene, group_via_scene,
-};
+pub use via_scenes::{approval_answered_there_light_scene, approval_answered_there_scene, chat_via_light_scene, chat_via_scene, code_chat_via_light_scene, code_chat_via_scene, group_via_light_scene, group_via_scene};
 pub(crate) mod unseen;
 mod written;
 mod waiting_row;

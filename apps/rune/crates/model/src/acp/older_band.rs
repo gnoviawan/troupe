@@ -5,8 +5,12 @@
 //! hop along the separators the splices left. Each source read is the host's
 //! re-read first, then the cached copy (`loadFreshSourcePayload`), except the
 //! band's own log, which is read cached first and fresh only on a miss.
+//!
+//! A chat opened with `one_earlier` has a band only for the newest chat it goes on from. The chat
+//! before that one has just its separator, and each page that lands from such a chat leaves the
+//! separator of the next one (`leave_next_separator`), so the reader gets to all of them.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::history_install::{max_payload_seq, renderable_rows};
 use super::js;
@@ -68,6 +72,27 @@ fn separator_before<'s>(switches: &'s [Value], successor: &str) -> Option<&'s Va
                 .and_then(Value::as_str)
                 .is_some_and(|id| id.starts_with(SPLICE_PREFIX))
     })
+}
+
+/// Marks a separator whose band is read as the reader gets there, its tool calls with it.
+const READS_ON: &str = "readsOn";
+
+pub(super) fn reads_on(separator: &mut Value) {
+    separator[READS_ON] = json!(true);
+}
+
+/// Whether what stands before `separator` may not have been read yet.
+pub fn does_read_on(separator: &Value) -> bool {
+    separator.get(READS_ON).is_some_and(js::truthy)
+}
+
+/// What a source knows of the separator behind its band, in the place that this chat gave it.
+fn known_separator(own: &Value, placed: &Value) -> Value {
+    let mut known = own.clone();
+    for key in ["id", "seq", "newSessionId", READS_ON] {
+        known[key] = placed[key].clone();
+    }
+    known
 }
 
 /// Where a band read stands.
@@ -225,7 +250,11 @@ impl State {
                     return self.newest_of_previous_band(&target, count, &head_id, &origin.source_id, fx);
                 }
                 self.older_done(&target);
+                let from = page[0].seq;
                 self.prepend_older(&target, &head_id, page, None);
+                if let Some(payload) = payload.filter(|_| self.band_reads_on(&target, &origin)) {
+                    self.land_band_calls(&target, &origin, &payload, head_seq - anchor_seq, from, head_seq);
+                }
             }
             BandRead::Previous { successor, origin, separator_seq, visited, cached } => {
                 let Some(payload) = payload else {
@@ -247,19 +276,76 @@ impl State {
                     return self.older_band_failed(&target);
                 };
                 let rows = renderable_rows(&payload);
+                let own = restored_switches(&payload)
+                    .into_iter()
+                    .find(|sw| sw.get("newSessionId").and_then(Value::as_str) == Some(successor.as_str()));
+                let own_seq = own.as_ref().and_then(|sw| js::finite(sw.get("seq")));
+                let seq_offset = separator_seq - own_seq.unwrap_or_else(|| max_payload_seq(&payload) + 1.0);
+                let reads_on = self.band_reads_on(&target, &origin);
+                if reads_on {
+                    self.leave_next_separator(&target, &origin, own.as_ref(), &payload, seq_offset);
+                }
                 if rows.is_empty() {
                     return self.previous_hop(&target, count, &head_id, origin.source_id, visited, fx);
                 }
-                let own = restored_switches(&payload)
-                    .into_iter()
-                    .find(|sw| sw.get("newSessionId").and_then(Value::as_str) == Some(successor.as_str()))
-                    .and_then(|sw| js::finite(sw.get("seq")));
-                let seq_offset = separator_seq - own.unwrap_or_else(|| max_payload_seq(&payload) + 1.0);
                 let page = restamp_band(&rows[rows.len().saturating_sub(count)..], &origin.prefix, seq_offset);
                 self.older_done(&target);
+                let from = page[0].seq;
                 self.prepend_older(&target, &head_id, page, None);
+                if reads_on {
+                    self.land_band_calls(&target, &origin, &payload, seq_offset, from, separator_seq);
+                }
             }
         }
+    }
+
+    /// Whether the band of `origin` came, or comes, as the reader gets there.
+    fn band_reads_on(&self, target: &str, origin: &SpliceOrigin) -> bool {
+        let behind = |record: &&Value| {
+            let id = record.get("id").and_then(Value::as_str).and_then(splice_origin);
+            id.is_some_and(|id| id.prefix == origin.prefix)
+        };
+        self.agent_switches.get(target).is_some_and(|switches| switches.iter().filter(behind).any(does_read_on))
+    }
+
+    /// `origin`'s log is here: the separator behind its band says what the log says of it (`own`), and
+    /// the chat that `origin` goes on from gets a separator in front of everything.
+    fn leave_next_separator(&mut self, target: &str, origin: &SpliceOrigin, own: Option<&Value>, payload: &Value, seq_offset: f64) {
+        let source = origin.source_id.as_str();
+        let next = payload.pointer("/metadata/continuedFrom").and_then(Value::as_str);
+        let marker = next.map(|next| self.fabricated_marker(next, source, payload));
+        let Some(switches) = self.agent_switches.get_mut(target) else { return };
+        let of_origin = |record: &Value| {
+            record.get("id").and_then(Value::as_str).and_then(splice_origin).is_some_and(|id| id.prefix == origin.prefix)
+        };
+        if let (Some(own), Some(placed)) = (own, switches.iter_mut().find(|record| of_origin(record) && does_read_on(record))) {
+            *placed = known_separator(own, placed);
+        }
+        let (Some(next), Some(mut marker)) = (next, marker) else { return };
+        // A band has a separator in front of it already, and so has a chain that comes back to itself.
+        let is_known = next == source || next == target || separator_before(switches, next).is_some();
+        if is_known || separator_before(switches, source).is_some() {
+            return;
+        }
+        let nested = &origin.prefix[..origin.prefix.len() - SPLICE_PREFIX.len() - source.len() - 1];
+        let first = switches.iter().filter_map(|record| js::finite(record.get("seq"))).fold(seq_offset, f64::min);
+        marker["id"] = json!(format!("{nested}{SPLICE_PREFIX}{next}:switch:fabricated:1"));
+        marker["seq"] = json!(first - 1.0);
+        reads_on(&mut marker);
+        switches.insert(0, marker);
+    }
+
+    /// The tool calls of `origin`'s log from `from` up to `before`, both as the window counts, go with
+    /// the page that landed.
+    fn land_band_calls(&mut self, target: &str, origin: &SpliceOrigin, payload: &Value, seq_offset: f64, from: Option<f64>, before: f64) {
+        let mut calls = self.page_tool_calls(payload, from.map(|from| from - seq_offset), before - seq_offset);
+        for call in &mut calls {
+            let id = format!("{}{}", origin.prefix, js::string_of(call.get("toolCallId")));
+            let seq = js::finite(call.get("seq")).unwrap_or(0.0) + seq_offset;
+            call.insert("toolCallId".into(), json!(id));
+            call.insert("seq".into(), json!(seq));
+        }
+        self.prepend_tool_calls(target, calls);
     }
 }
 

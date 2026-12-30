@@ -225,11 +225,12 @@ fn a_piece_is_asked_for_by_its_number() {
         (" [turn 812] ", PieceId::Entry(812)),
         ("c34", PieceId::Talk('c', 34)),
         ("turn t5", PieceId::Talk('t', 5)),
+        ("[turn c2-34]", PieceId::Earlier(2, 34)),
     ] {
         assert_eq!(PieceId::parse(text), Some(id), "{text}");
         assert_eq!(PieceId::parse(&id.to_string()), Some(id));
     }
-    for nothing in ["", "turn", "c", "x9", "é", "c-1"] {
+    for nothing in ["", "turn", "c", "x9", "é", "c-1", "c1-", "t1-2"] {
         assert_eq!(PieceId::parse(nothing), None, "{nothing}");
     }
 }

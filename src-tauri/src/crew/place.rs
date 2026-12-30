@@ -1,6 +1,7 @@
 //! The record of the chats a member has besides its personal one. Each is for
 //! one place, a group for example, and never changes it. A personal chat is
-//! here once another one took its place ([`super::another_ai`]). A row stays as long
+//! here once another one took its place, with another AI or for a new topic
+//! ([`super::another_ai`]). A row stays as long
 //! as the chat can act: the index ([`super::seats`]) is made from the rows, and
 //! a chat that is in none would lose the permission gate. So a member who
 //! leaves a group ends its chat there, and a deleted group's chats are only
@@ -16,7 +17,8 @@ pub use troupe_protocol::ws::CrewPlace as Place;
 
 use super::model::{CrewError, CrewMember, CrewState, MemberId, RetainedChat, MAX_RETAINED_CHATS};
 use super::private::{PrivateWork, Retired};
-use super::store::{now_ms, CrewStore, CrewView};
+use super::store::{now_ms, CrewStore};
+use super::view::CrewView;
 
 /// One chat of a member that is not the personal one it has now. A member has at most one
 /// open chat per place.
@@ -37,6 +39,9 @@ pub struct PlaceChat {
     /// The chat is to be deleted. It is still the member's until it is.
     #[serde(default)]
     pub gone: bool,
+    /// The user began a new topic after this chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_topic: bool,
 }
 
 impl PlaceChat {
@@ -60,6 +65,8 @@ impl PlaceChat {
 pub(super) enum Replaced {
     /// It has work in it: it stays, and takes no new turn.
     Keep,
+    /// The same, and the user began a new topic after it.
+    NewTopic,
     /// Nothing was ever said in it.
     Delete,
 }
@@ -87,6 +94,8 @@ impl CrewState {
             chat_id: chat.clone(),
             place: Place::Personal,
             ended: false,
+            new_topic: false,
+            is_long: false,
         });
         let others = self
             .place_chats
@@ -96,6 +105,8 @@ impl CrewState {
                 chat_id: chat.chat_id.clone(),
                 place: chat.place.clone(),
                 ended: !chat.is_open(),
+                new_topic: chat.new_topic,
+                is_long: false,
             });
         personal.chain(others).collect()
     }
@@ -312,6 +323,7 @@ impl CrewStore {
             if old.is_open() && old.place == *place && old.is_of(id.as_str(), hire) {
                 old.end(now);
                 old.gone = replaced == Replaced::Delete;
+                old.new_topic = replaced == Replaced::NewTopic;
             }
         }
         next.place_chats.push(PlaceChat {
@@ -322,8 +334,16 @@ impl CrewStore {
             opened_at: now,
             ended_at: None,
             gone: false,
+            new_topic: false,
         });
         self.finish(next)
+    }
+
+    /// Whether `chat` is over because the user began a new topic after it.
+    pub(super) fn ended_for_topic(&self, chat: &str) -> bool {
+        let state = self.state.lock();
+        let mut chats = state.place_chats.iter();
+        chats.any(|old| old.chat_id == chat && old.new_topic)
     }
 
     /// The chats that are to be deleted.

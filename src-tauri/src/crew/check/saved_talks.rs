@@ -127,7 +127,7 @@ fn read_chat(store: &CrewStore, saved: &SessionPersistence, chat: &str) -> u64 {
 
 /// Whether a person sent the prompt, and not the host or another AI. An edited
 /// draft has the member's words too, and which ones is not known any more.
-fn is_of_person(prompt: &Value) -> bool {
+pub(in crate::crew) fn is_of_person(prompt: &Value) -> bool {
     let turn = prompt["turnId"].as_str().unwrap_or_default();
     prompt["origin"].is_null()
         && !rooms::goes_on(turn)

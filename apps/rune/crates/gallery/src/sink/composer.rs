@@ -217,7 +217,8 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         queue_steer_joins_turn: (!resuming).then_some(true),
         resuming,
         history: (name == "history").then_some((2, 5)),
-        reply: None,
+        strips: None,
+        holds: false,
         suggestion,
         prompt: composer_notices::notice(t, name, phone).into_iter().collect(),
         mode: Some(ModeView {

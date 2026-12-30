@@ -267,6 +267,7 @@ fn a_message_that_was_taken_back_waits_for_no_look() {
             written_at: 1,
         }),
         routine: None,
+        new_topic: false,
     };
     let posted = store.post_message(sent, vec![target("ana")], 1).unwrap();
     assert_eq!(listed(&store)[0].messages, [posted[0].id()]);

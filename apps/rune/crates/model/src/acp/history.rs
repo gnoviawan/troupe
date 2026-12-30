@@ -19,6 +19,7 @@ use super::ensure::{Caller, EnsureOptions, Holder};
 use super::history_install::{Installed, resume_misses_session};
 use super::host_error::{HostError, SIGNED_OUT};
 use super::import::RequestId;
+use super::older_band::does_read_on;
 use super::session::RESUME_FAILED_PREFIX;
 use super::types::{Replaying, SessionStatus};
 use super::window::PayloadRead;
@@ -40,6 +41,10 @@ pub struct OpenHistoryOptions {
     /// it shows its history and stays stopped.
     #[serde(default)]
     pub attach_only: bool,
+    /// The chat goes on from others: read only the newest of them now, and each one before it when
+    /// the reader gets there.
+    #[serde(default)]
+    pub one_earlier: bool,
     /// The MCP servers to reopen with; `None` picks the registry's.
     #[serde(default)]
     pub mcp_servers: Option<Vec<Value>>,
@@ -311,6 +316,10 @@ impl State {
             .session_index
             .iter()
             .any(|entry| entry.get("id").and_then(Value::as_str) == Some(&session_id));
+        let mut options = options.unwrap_or_default();
+        // A Retry and a move to another account know nothing of the chats before this one. What was
+        // read piece by piece stays that way.
+        options.one_earlier |= self.agent_switches.get(&session_id).is_some_and(|switches| switches.iter().any(does_read_on));
         let book = &mut self.book.history;
         book.seq += 1;
         let id = book.seq;
@@ -320,7 +329,7 @@ impl State {
             Open {
                 session_id: session_id.clone(),
                 generation: current + 1,
-                options: options.unwrap_or_default(),
+                options,
                 waiters: vec![waiter],
                 was_indexed,
                 payload: Value::Null,

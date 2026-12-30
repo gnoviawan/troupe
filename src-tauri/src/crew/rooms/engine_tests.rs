@@ -269,8 +269,9 @@ impl Host {
             .code()
     }
 
+    /// The turn as the app is told of it.
     fn turn(&self, id: &str) -> Turn {
-        self.engine.store.turn(id).unwrap().unwrap()
+        self.engine.store.turn(id).unwrap().unwrap().as_told()
     }
 
     async fn until(&self, id: &str, wanted: impl Fn(&Turn) -> bool) -> Turn {

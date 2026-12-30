@@ -174,7 +174,7 @@ pub use event::Event;
 pub use oneshot::BugReportInput;
 pub use chain::{ChainNode, fold_nodes, fold_rows, index_entry_from_summary};
 pub use handoff::{build_conversation_context, cap_context_fragment};
-pub use older_band::splice_origin;
+pub use older_band::{does_read_on, splice_origin};
 pub use switch::agent_wide_values;
 pub use warm::{PrepareOptions, PrepareRequest, PrepareStatus};
 pub use history::{OpenHistoryOptions, OpenHistoryRequest};

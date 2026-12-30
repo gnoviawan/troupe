@@ -396,7 +396,24 @@ async fn a_limit_that_nobody_knows_the_end_of_is_told_too() {
 /// Dina picks another AI at the computer. That one gets her last message.
 #[tokio::test]
 async fn the_answer_of_the_ai_that_was_picked_instead_is_the_answer() {
-    const NEW: &str = "mia-on-another-ai";
+    let (shop, asked) = mia_goes_on_at_the_computer(false).await;
+    let shown = shop.dina.sees().await;
+    assert_eq!(shown[0].text, "Yes, he did.");
+    assert_eq!(shown[0].answers, Some(asked));
+}
+
+/// She begins a new topic there with the words she sent from the phone.
+#[tokio::test]
+async fn a_new_topic_at_the_computer_answers_nothing_from_the_phone() {
+    let (shop, _) = mia_goes_on_at_the_computer(true).await;
+    a_moment().await;
+    assert!(shop.dina.says().is_empty());
+}
+
+/// Dina's last message from the phone got no answer. She sends it again at the
+/// computer, in the chat that took over, and Mia answers there.
+async fn mia_goes_on_at_the_computer(new_topic: bool) -> (Shop, i64) {
+    const NEW: &str = "mia-goes-on";
     let shop = Shop::made(vec![FakeTurn::AtLimit], true).await;
     shop.opens();
     let question = "Mia, did the roaster answer?";
@@ -419,6 +436,7 @@ async fn the_answer_of_the_ai_that_was_picked_instead_is_the_answer() {
         agent: "another-ai",
         instead_of: &chat_of("mia"),
         may_approve: true,
+        new_topic,
     };
     shop.host.crew.goes_on_in(&mia, &picked, NEW, true).unwrap();
     let blocks = vec![ContentBlock::Text(TextContent::new(question))];
@@ -433,9 +451,7 @@ async fn the_answer_of_the_ai_that_was_picked_instead_is_the_answer() {
     let (acp, relay) = (Arc::clone(acp), Arc::clone(&shop.host.relay));
     tokio::spawn(async move { run_prompt_turn(&acp, &relay, request).await.is_ok() });
     shop.answers_in(NEW, &mut held, "Yes, he did.").await;
-    let shown = shop.dina.sees().await;
-    assert_eq!(shown[0].text, "Yes, he did.");
-    assert_eq!(shown[0].answers, Some(asked));
+    (shop, asked)
 }
 
 #[tokio::test]

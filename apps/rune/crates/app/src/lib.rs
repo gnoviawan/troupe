@@ -1597,6 +1597,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.about_tab_poll(tx);
     changed |= state.crew_apart_tick(tx);
     changed |= state.crew_rooms_tick();
+    state.crew_long_talk_tick();
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
     state.crew_remembered_tick();
@@ -1621,6 +1622,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_talk_end_tick(tx);
     changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
+    changed |= state.crew_left_words_tick();
     changed |= state.crew_other_ai_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
@@ -1790,6 +1792,37 @@ fn window_spec() -> AppSpec<State> {
             ("crew-phone-turned-off", crew::phone_turned_off_scene),
             ("crew-today-phone-broken", crew::today_phone_broken_scene),
             ("crew-today-phone-broken-light", crew::today_phone_broken_light_scene),
+            ("crew-topic", crew::new_topic_scenes::chat_scene),
+            ("crew-topic-light", crew::new_topic_scenes::chat_light_scene),
+            ("code-crew-topic", crew::new_topic_scenes::code_chat_scene),
+            ("crew-topic-waits", crew::new_topic_scenes::waits_scene),
+            ("crew-topic-refused", crew::new_topic_scenes::refused_scene),
+            ("code-crew-topic-refused", crew::new_topic_scenes::code_refused_scene),
+            ("code-crew-topic-away", crew::new_topic_scenes::code_away_scene),
+            ("crew-topic-reply", crew::new_topic_scenes::reply_scene),
+            ("code-crew-topic-reply", crew::new_topic_scenes::code_reply_scene),
+            ("crew-topic-add", crew::new_topic_scenes::add_scene),
+            ("code-crew-topic-add", crew::new_topic_scenes::code_add_scene),
+            ("crew-topics", crew::new_topic_scenes::topics_scene),
+            ("crew-topics-light", crew::new_topic_scenes::topics_light_scene),
+            ("code-crew-topics", crew::new_topic_scenes::code_topics_scene),
+            ("crew-topic-new", crew::new_topic_scenes::new_scene),
+            ("crew-long-talk", crew::new_topic_scenes::long_scene),
+            ("crew-long-talk-light", crew::new_topic_scenes::long_light_scene),
+            ("code-crew-long-talk", crew::new_topic_scenes::code_long_scene),
+            ("crew-group-topic", crew::new_topic_scenes::group_scene),
+            ("code-crew-group-topic", crew::new_topic_scenes::code_group_scene),
+            ("crew-group-topics", crew::new_topic_scenes::group_topics_scene),
+            ("crew-group-topics-light", crew::new_topic_scenes::group_topics_light_scene),
+            ("code-crew-group-topics", crew::new_topic_scenes::code_group_topics_scene),
+            ("crew-group-topic-add", crew::new_topic_scenes::group_add_scene),
+            ("crew-group-topic-asks", crew::new_topic_scenes::group_asks_scene),
+            ("crew-group-topic-stopped", crew::new_topic_scenes::group_stopped_scene),
+            ("code-crew-group-topic-stopped", crew::new_topic_scenes::code_group_stopped_scene),
+            ("crew-group-topic-waits", crew::new_topic_scenes::group_waits_scene),
+            ("code-crew-group-topic-waits", crew::new_topic_scenes::code_group_waits_scene),
+            ("crew-group-long-talk", crew::new_topic_scenes::group_long_scene),
+            ("code-crew-group-long-talk", crew::new_topic_scenes::code_group_long_scene),
             ("crew-chat-reply", crew::chat_reply_scene),
             ("crew-group-reply", crew::group_reply_scene),
             ("crew-group-replied", crew::group_replied_scene),

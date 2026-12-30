@@ -149,7 +149,12 @@ async fn whoever_works_in_a_group_knows_what_was_written_there() {
         messenger: "telegram",
         written_at: 1,
     };
-    let posted = engine.send_via(&group, "Go", &[], &[], None, Some(via));
+    let posted = engine.send_message(Wrote {
+        group: &group,
+        text: "Go",
+        via: Some(via),
+        ..Wrote::default()
+    });
     let Some(Entry::Turn(turn)) = posted.unwrap().pop() else {
         panic!("nobody works on it");
     };

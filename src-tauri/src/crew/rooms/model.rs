@@ -274,6 +274,25 @@ pub struct Message {
     /// moment is: nobody was there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<ByRoutine>,
+    /// The person began a new topic with it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub new_topic: bool,
+}
+
+/// A message that a person sends to a group.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Wrote<'a> {
+    pub group: &'a str,
+    pub text: &'a str,
+    pub mentions: &'a [String],
+    /// By id.
+    pub files: &'a [String],
+    /// The same one again stores nothing.
+    pub command: Option<&'a str>,
+    /// Where it was written, if not in Troupe.
+    pub via: Option<Via<'a>>,
+    /// See [`Message::new_topic`].
+    pub new_topic: bool,
 }
 
 /// The routine that posted a message, by the name it had then.
@@ -345,6 +364,10 @@ pub struct Turn {
     /// With `reason` `went_in_circles`: how many times the same step came.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub times: Option<u32>,
+    /// A command that the member had left running in the group stopped when this
+    /// turn began a new topic. The person is told once, here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub commands_stopped: bool,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,
@@ -397,6 +420,17 @@ impl Turn {
             Some(_) => TurnOrigin::Host,
             None => self.cause.origin(),
         }
+    }
+
+    /// The turn as clients read it. One that was only taken goes back to the
+    /// queue when its chat or its agent has no place for it, and no agent got
+    /// anything of it. So it is not at work yet.
+    #[must_use]
+    pub fn as_told(mut self) -> Self {
+        if self.state == TurnState::Running && self.started_at.is_none() {
+            self.state = TurnState::Queued;
+        }
+        self
     }
 
     /// Whether a person asked for it, so it goes before what the host starts by

@@ -21,6 +21,8 @@ mod in_circles_tests;
 mod moves_tests;
 #[path = "places_tests.rs"]
 mod places_tests;
+#[path = "topic_tests.rs"]
+mod topic_tests;
 
 const TITLE: &str = "Check the stock";
 

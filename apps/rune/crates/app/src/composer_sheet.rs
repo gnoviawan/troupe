@@ -176,7 +176,8 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
     ];
     // The chat of a teammate in Code.
     let skills = host.and_then(|host| crate::crew::use_skill::sheet_entry(s, t, host));
-    rows.extend(skills.map(|skills| group(t, vec![skills])));
+    let topic = host.and_then(|host| crate::crew::use_skill::topic_entry(s, t, host));
+    rows.extend([skills, topic].into_iter().flatten().map(|row| group(t, vec![row])));
     rows
 }
 

@@ -138,7 +138,13 @@ pub fn view(
             over = (n, next_tool - with.len());
         }
         content = content.children(card.map(|i| asked(s, look, member, session, i, true)));
-        content = content.children(went_on.before(look, &member.name, &message.id));
+        let from = with.first().map_or(message.timestamp, |first| tool_at(first));
+        let went = went_on.before(look, &member.name, &message.id);
+        if went.is_some() && folded.is_none() {
+            // The line belongs to the day of the message under it.
+            content = content.children(marks.lines(from, false));
+        }
+        content = content.children(went);
         theirs = message.role != Role::User && folded.is_none();
         let mut handed_off = None;
         match message.role {
@@ -150,7 +156,6 @@ pub fn view(
             content = content.children(told.next(message, !after_run));
         }
         if folded.is_none() {
-            let from = with.first().map_or(message.timestamp, |first| tool_at(first));
             content = content.children(marks.before(from, theirs.then_some(message.timestamp)));
         }
         if let Some(run) = runs.get(&n) {

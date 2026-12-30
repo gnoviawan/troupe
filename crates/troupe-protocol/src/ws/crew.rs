@@ -47,6 +47,16 @@ pub struct CrewMemberChat {
     /// The chat takes no new turn: the member left the group, or its agent
     /// changed. It can still be read, and a turn that began before goes on.
     pub ended: bool,
+    /// The user began a new topic after this chat, so the talk goes on under
+    /// the line "New topic" in the chat that took its place. Only on a chat
+    /// that `ended`. Left out when not, and by older hosts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_topic: bool,
+    /// The talk is long: half of what its AI can hold is in use, the AI had to
+    /// cut it down, or the user wrote 60 messages. Only on the personal chat
+    /// the member has now. Left out when not, and by older hosts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_long: bool,
 }
 
 /// A chat of a member who was let go: an entry of `retainedChats` in the Crew

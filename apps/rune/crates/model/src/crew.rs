@@ -16,6 +16,8 @@ use crate::crew_asks::AsksView;
 use crate::crew_face::Face;
 use crate::crew_groups::CrewGroupView;
 use crate::crew_places::Seats;
+pub use crate::crew_record::Record;
+use crate::crew_takes::Takes;
 use crate::workspace::GroupPlace;
 
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
@@ -132,35 +134,6 @@ pub struct CrewChat<'a> {
     pub group: Option<&'a str>,
 }
 
-/// What this device last saved of the two-workspace place.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Record {
-    #[serde(default)]
-    pub mode: WorkspaceMode,
-    #[serde(default)]
-    pub crew_page: CrewPage,
-    #[serde(default)]
-    pub last_code_tab: Option<String>,
-    #[serde(default)]
-    pub detailed: bool,
-    /// Device preference for Code’s Crew section, outside the sidebar layout.
-    #[serde(default)]
-    pub code_rail_collapsed: bool,
-    /// "About this group" beside a conversation was closed on this device.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub group_panel_closed: bool,
-    /// The member last opened or asked on this device.
-    #[serde(default)]
-    pub last_member: Option<String>,
-    /// The tabs of groups and of Crew's pages in Code's panes, by project.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
-    /// Why the messenger did not work when Today's line about it was put away.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub messenger_put_away: Option<String>,
-}
-
 /// Live Crew view state. Members and groups stay empty until the host lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
@@ -177,10 +150,8 @@ pub struct State {
     pub read_only_reason: Option<String>,
     /// How much each member asks, by the host's word. None from a host that does not say.
     pub asks: Option<AsksView>,
-    /// Whether a teammate can go on with another AI in their own chat. An older host cannot.
-    pub takes_another_ai: bool,
-    /// Whether a teammate can be given folders ([`crate::crew_folders`]). An older host cannot.
-    pub takes_folders: bool,
+    /// What this host can do for the crew.
+    pub takes: Takes,
     /// What each chat of the crew is for ([`crate::crew_places`]).
     pub(crate) seats: Seats,
     pub loaded: bool,
@@ -195,6 +166,10 @@ pub struct State {
     pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
     /// As in [`Record::messenger_put_away`].
     pub messenger_put_away: Option<String>,
+    /// As in [`Record::long_talks_put_away`].
+    pub long_talks_put_away: BTreeMap<String, String>,
+    /// As in [`Record::words_left`].
+    pub words_left: BTreeMap<String, String>,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
     /// The host this device's place was last linked to.
@@ -216,8 +191,7 @@ impl Default for State {
             read_only: false,
             read_only_reason: None,
             asks: None,
-            takes_another_ai: false,
-            takes_folders: false,
+            takes: Takes::default(),
             seats: Seats::default(),
             loaded: false,
             unavailable: None,
@@ -227,6 +201,8 @@ impl Default for State {
             last_member: None,
             group_tabs: BTreeMap::new(),
             messenger_put_away: None,
+            long_talks_put_away: BTreeMap::new(),
+            words_left: BTreeMap::new(),
             member_chat: MemberChat::Idle,
             open_attempt: 0,
             host: None,
@@ -268,6 +244,8 @@ impl State {
             self.last_member = old.last_member;
             self.group_tabs = old.group_tabs;
             self.messenger_put_away = old.messenger_put_away;
+            self.long_talks_put_away = old.long_talks_put_away;
+            self.words_left = old.words_left;
         }
         same_host
     }
@@ -291,6 +269,8 @@ impl State {
             last_member: self.last_member.clone(),
             group_tabs: self.group_tabs.clone(),
             messenger_put_away: self.messenger_put_away.clone(),
+            long_talks_put_away: self.long_talks_put_away.clone(),
+            words_left: self.words_left.clone(),
         }
     }
 
@@ -312,6 +292,8 @@ impl State {
         self.last_member = record.last_member;
         self.group_tabs = record.group_tabs;
         self.messenger_put_away = record.messenger_put_away;
+        self.long_talks_put_away = record.long_talks_put_away;
+        self.words_left = record.words_left;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();
@@ -393,10 +375,8 @@ impl State {
             asks: Option<Value>,
             #[serde(default)]
             retained_chats: Option<Value>,
-            #[serde(default)]
-            takes_another_ai: bool,
-            #[serde(default)]
-            takes_folders: bool,
+            #[serde(flatten)]
+            takes: Takes,
         }
         let v: View = serde_json::from_value(value)?;
         self.seats = Seats::read(&v.members, v.retained_chats.as_ref());
@@ -408,8 +388,7 @@ impl State {
         self.read_only = v.read_only;
         self.read_only_reason = v.read_only_reason;
         self.asks = AsksView::read(v.asks.as_ref());
-        self.takes_another_ai = v.takes_another_ai;
-        self.takes_folders = v.takes_folders;
+        self.takes = v.takes;
         self.loaded = true;
         self.unavailable = None;
         Ok(())

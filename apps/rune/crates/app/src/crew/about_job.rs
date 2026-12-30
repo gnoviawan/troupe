@@ -36,7 +36,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             vec![role_editor(s, t, m, phone)],
         ),
         // Built in this place: the part that is built first is the one without a line over it.
-        if s.crew.takes_folders { super::where_::section(s, t, m, phone, layer) } else { older_where(s, t, m, phone) },
+        if s.crew.takes.folders { super::where_::section(s, t, m, phone, layer) } else { older_where(s, t, m, phone) },
         part(
             t,
             phone,

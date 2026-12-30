@@ -7,6 +7,7 @@ use model::crew_box_words::{self as words, Chat};
 use ui::composer::talk::{Strip, Talk};
 
 use crate::State;
+use crate::composer::Host;
 
 /// How wide the box is on a phone, once the window was laid out.
 pub(super) fn phone_width() -> Option<f32> {
@@ -22,7 +23,11 @@ impl State {
             .get(session)
             .is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed)
             && !self.goes_on_elsewhere(session);
-        let state = if crate::chat_docks::card_waits(self, session) {
+        let host = Host::Chat(session.to_owned());
+        // The strip over the words says what a new topic waits for, and then nothing goes behind the turn.
+        let state = if self.topic_next(&host) {
+            Chat::Ready
+        } else if crate::chat_docks::card_waits(self, session) {
             Chat::NeedsYou
         } else if self.chat_resuming_shown(session) {
             Chat::Opening

@@ -510,6 +510,18 @@ export type CrewMemberChat = {
    * changed. It can still be read, and a turn that began before goes on.
    */
   ended: boolean
+  /**
+   * The talk is long: half of what its AI can hold is in use, the AI had to
+   * cut it down, or the user wrote 60 messages. Only on the personal chat
+   * the member has now. Left out when not, and by older hosts.
+   */
+  isLong?: boolean
+  /**
+   * The user began a new topic after this chat, so the talk goes on under
+   * the line "New topic" in the chat that took its place. Only on a chat
+   * that `ended`. Left out when not, and by older hosts.
+   */
+  newTopic?: boolean
   place: CrewPlace
 }
 

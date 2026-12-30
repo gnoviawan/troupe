@@ -185,6 +185,31 @@ async fn a_message_is_posted_once_answered_and_paged() {
     assert_eq!(page["hasMore"], false);
 }
 
+/// The app draws the line from the message. There is none over the first one.
+#[tokio::test]
+async fn a_message_begins_a_new_topic_in_the_group() {
+    let host = host("rm-topic");
+    let (env, group) = (&host.env, "rm-topic-group");
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let shown = || crate::crew::rooms::watch::group_value(rooms.store(), group);
+    assert_eq!(shown()["takesNewTopic"], true);
+    for (command, begins) in [("topic-1", Value::Null), ("topic-2", json!(true))] {
+        let message = json!({ "groupId": group, "text": "Go", "mentions": [], "newTopic": true });
+        let sent = ok(env, "crew_group_send", Some(command), message.clone()).await;
+        assert_eq!(sent["entries"][0]["newTopic"], begins);
+        let later = without_ledger(env);
+        let again = ok(&later, "crew_group_send", Some(command), message).await;
+        assert_eq!(again["entries"][0], sent["entries"][0]);
+        ended(env, group, &sent["entries"][1]["id"]).await;
+        let page = shown();
+        let entries = page["entries"].as_array().unwrap();
+        let posted = entries
+            .iter()
+            .find(|it| it["id"] == sent["entries"][0]["id"]);
+        assert_eq!(posted.unwrap()["newTopic"], begins);
+    }
+}
+
 /// Escaping makes the reply larger than what the command ledger keeps.
 #[tokio::test]
 async fn a_large_message_sent_again_answers_its_entries() {

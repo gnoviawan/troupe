@@ -5,20 +5,19 @@
 //! store, then announce. Listeners are called under that lock too, so the
 //! snapshots they see follow the order of the writes.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
-use serde::Serialize;
 
 use super::approvals::asks_less;
-use super::asking::{Asking, AsksView};
+use super::asking::Asking;
 use super::check::{Known, Looks};
 use super::failed_opens::FailedOpens;
 use super::folders::Folders;
 use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
+use super::long_talk::LongTalks;
 use super::made::MadeFiles;
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
@@ -33,6 +32,7 @@ use super::rooms::who_first;
 use super::seats::ChatIndex;
 use super::skills::Skills;
 use super::told::Told;
+use super::view::{build_view, CrewView};
 use crate::acp::atomic_file;
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -40,27 +40,6 @@ use crate::acp::orchestrator::SubagentApprovals;
 pub const FILE_NAME: &str = "crew.json";
 /// The folder of the member homes, in the data dir.
 pub const HOMES_DIR: &str = "crew";
-
-/// What `crew_list`, every change reply and the `crew` watch carry: the
-/// record plus each member's ROLE.md text by member id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewView {
-    #[serde(flatten)]
-    pub state: CrewState,
-    pub roles: BTreeMap<String, String>,
-    /// How much "Ask me first" asks, by member and by agent.
-    pub asks: AsksView,
-    /// Members whose ROLE.md is longer than the read cap; their `roles`
-    /// entry is the start of the file.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub truncated_roles: Vec<String>,
-    /// The record is kept as found: every change is refused.
-    pub read_only: bool,
-    /// Why the record is read-only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_only_reason: Option<String>,
-}
 
 type Listener = Box<dyn Fn(&CrewView) + Send + Sync>;
 
@@ -88,6 +67,7 @@ pub struct CrewStore {
     pub(super) turns_at_once: usize,
     pub(super) failed_opens: FailedOpens,
     pub(super) told: Told,
+    pub(super) long: LongTalks,
     pub(super) looks: Looks,
     pub(super) folders: Folders,
     /// What the members wrote into their notes, and the way back.
@@ -203,6 +183,7 @@ impl CrewStore {
             turns_at_once: turns_at_once(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
+            long: LongTalks::default(),
             looks: Looks::default(),
             folders: Folders::default(),
             remembered,
@@ -261,6 +242,7 @@ impl CrewStore {
         let asks = self.asking.view(&state);
         let mut view = build_view(&state, &self.homes, &self.read_only, asks);
         self.folders.mark(&mut view.state.members);
+        view.long = self.long.own_chats(&state);
         *self.committed_view.lock() = view;
     }
 
@@ -752,34 +734,6 @@ fn make_missing_homes(state: &CrewState, homes: &CrewHomes) {
                 );
             }
         }
-    }
-}
-
-fn build_view(
-    state: &CrewState,
-    homes: &CrewHomes,
-    read_only: &Option<String>,
-    asks: AsksView,
-) -> CrewView {
-    let mut roles = BTreeMap::new();
-    let mut truncated_roles = Vec::new();
-    for member in &state.members {
-        let Ok(id) = MemberId::parse(&member.id) else {
-            continue;
-        };
-        let role = homes.read_role(&id);
-        if role.truncated {
-            truncated_roles.push(member.id.clone());
-        }
-        roles.insert(member.id.clone(), role.text);
-    }
-    CrewView {
-        state: state.clone(),
-        roles,
-        asks,
-        truncated_roles,
-        read_only: read_only.is_some(),
-        read_only_reason: read_only.clone(),
     }
 }
 

@@ -43,11 +43,16 @@ code-crew-folded
 code-crew-group
 code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
+code-crew-group-long-talk 1440x900 390x844 320x640
 code-crew-group-replied 1440x900 390x844 320x640
 code-crew-group-reply 1440x900 390x844 320x640
 code-crew-group-routine-new
 code-crew-group-routines
 code-crew-group-settings
+code-crew-group-topic 1440x900 390x844 320x640
+code-crew-group-topic-stopped
+code-crew-group-topic-waits
+code-crew-group-topics
 code-crew-group-until-away
 code-crew-groups
 code-crew-hire-folders 1440x1600 390x2000 320x2200
@@ -55,6 +60,7 @@ code-crew-hire-profile
 code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
 code-crew-home-light
+code-crew-long-talk 1440x900 390x844 320x640
 code-crew-menu
 code-crew-new-group
 code-crew-palette
@@ -65,6 +71,12 @@ code-crew-routine-group-new
 code-crew-routine-group-panel
 code-crew-settings
 code-crew-skill-give
+code-crew-topic 1440x900 390x844 320x640
+code-crew-topic-add
+code-crew-topic-away
+code-crew-topic-refused
+code-crew-topic-reply 1440x900 390x844 320x640
+code-crew-topics
 code-crew-unasked
 code-crew-until
 code-crew-until-away
@@ -328,6 +340,7 @@ crew-group-lead-removed
 crew-group-learned
 crew-group-left
 crew-group-limit
+crew-group-long-talk 1440x900 390x844 320x640
 crew-group-long-words
 crew-group-looked
 crew-group-mention
@@ -369,6 +382,13 @@ crew-group-skill-answered
 crew-group-stray
 crew-group-take-back
 crew-group-throw-away
+crew-group-topic 1440x900 390x844 320x640
+crew-group-topic-add
+crew-group-topic-asks
+crew-group-topic-stopped
+crew-group-topic-waits 1440x900 390x844 320x640
+crew-group-topics
+crew-group-topics-light
 crew-group-unread
 crew-group-unread-long
 crew-group-unsupported
@@ -423,6 +443,8 @@ crew-initiative-quiet
 crew-initiative-unasked
 crew-let-go
 crew-let-go-since
+crew-long-talk 1440x900 390x844 320x640
+crew-long-talk-light
 crew-looking-around
 crew-made-changed 1440x900 390x844 320x640
 crew-made-code
@@ -615,6 +637,15 @@ crew-today-until
 crew-today-until-light
 crew-today-until-needs
 crew-today-waiting 1440x900 390x844 320x640
+crew-topic 1440x900 390x844 320x640
+crew-topic-add
+crew-topic-light
+crew-topic-new
+crew-topic-refused 1440x900 390x844 320x640
+crew-topic-reply 1440x900 390x844 320x640
+crew-topic-waits 1440x900 390x844 320x640
+crew-topics 1440x900 390x844 320x640
+crew-topics-light
 crew-unavailable
 crew-until-ai-limit
 crew-until-asks

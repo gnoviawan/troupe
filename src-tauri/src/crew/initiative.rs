@@ -322,7 +322,16 @@ async fn reach_chat(
     };
     let never = CancellationToken::new();
     let member = &idea.hire.member;
-    let opened = open(&host.acp, &host.crew, member, &place, &host_agent, origin).await?;
+    let opened = open(
+        &host.acp,
+        &host.crew,
+        member,
+        &place,
+        &host_agent,
+        origin,
+        None,
+    )
+    .await?;
     let started = send(
         &host.acp,
         &host.relay,

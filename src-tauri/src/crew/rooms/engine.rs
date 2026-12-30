@@ -49,6 +49,7 @@ mod late;
 pub(crate) use late::shown_in;
 mod look_back;
 pub use look_back::{LookBack, LookBackError};
+mod long_talk;
 mod moves;
 mod opening;
 mod outside;
@@ -61,6 +62,7 @@ pub(super) mod routine;
 mod seats;
 use seats::{hire, hired, seat, target};
 mod take_back;
+mod topic;
 mod unseen;
 pub(crate) use unseen::{
     may_be_unseen, turn_begins, unseen_in, unseen_without_a_turn, Starting, Unseen,
@@ -68,14 +70,14 @@ pub(crate) use unseen::{
 mod until_done;
 pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
 mod works;
-pub(crate) use works::job_in;
+pub(crate) use works::{has_job_that_goes_on, job_in};
 mod works_after;
 pub(crate) use works_after::{tells_later, will_not_resume};
 
 use super::files::stand_in;
 use super::live::{self, Live};
 use super::model::{
-    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Via, Wait, Waiting, WaitsFor,
+    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor, Wrote,
     MAX_MENTIONS, MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
@@ -160,6 +162,8 @@ pub struct RoomsEngine {
     ended: Mutex<HashSet<String>>,
     /// The chats that ended, until what works for them was stopped.
     to_stop: Mutex<HashSet<String>>,
+    /// The chats from before a topic in which a person's Stop ended a command too.
+    commands_ended: Mutex<HashSet<String>>,
     /// The groups that are gone but could not be cleared. Locked before
     /// `active`.
     uncleared: Mutex<HashSet<String>>,
@@ -191,6 +195,7 @@ impl RoomsEngine {
             // Nothing works for these: the host just started.
             ended: Mutex::new(ended_chats(&crew.state())),
             to_stop: Mutex::default(),
+            commands_ended: Mutex::default(),
             acp,
             relay,
             crew,
@@ -237,6 +242,7 @@ impl RoomsEngine {
     pub(crate) fn start_queue(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
         if self.crew.writable().is_ok() && self.runtime.set(runtime.clone()).is_ok() {
             self.open();
+            self.read_sizes_soon();
             runtime.spawn(rounds::keep_starting(
                 Arc::downgrade(self),
                 Arc::clone(&self.due),
@@ -286,7 +292,7 @@ impl RoomsEngine {
         self.due.notify_one();
     }
 
-    /// [`Self::send_via`] without files.
+    /// [`Self::send_message`] with nothing else.
     #[cfg(test)]
     pub fn send(
         &self,
@@ -295,22 +301,20 @@ impl RoomsEngine {
         mentions: &[String],
         command: Option<&str>,
     ) -> Result<Vec<Entry>, RoomError> {
-        self.send_via(group_id, text, mentions, &[], command, None)
+        self.send_message(Wrote {
+            group: group_id,
+            text,
+            mentions,
+            command,
+            ..Wrote::default()
+        })
     }
 
-    /// Posts a person's message with the files it has by id, and queues a turn
-    /// for everyone it is for: those it mentions, or else who leads the group.
-    /// Answers the message and its turns, also when `command` posted them
-    /// before. `via` says where it was written, if not in Troupe.
-    pub fn send_via(
-        &self,
-        group_id: &str,
-        text: &str,
-        mentions: &[String],
-        files: &[String],
-        command: Option<&str>,
-        via: Option<Via<'_>>,
-    ) -> Result<Vec<Entry>, RoomError> {
+    /// Posts a person's message and queues a turn for everyone it is for: those
+    /// it mentions, or else who leads the group. Answers the message and its
+    /// turns, also when its command posted them before.
+    pub fn send_message(&self, wrote: Wrote<'_>) -> Result<Vec<Entry>, RoomError> {
+        let (group_id, command) = (wrote.group, wrote.command);
         // Before any refusal: the group may have changed since.
         if let Some(command) = command {
             let sent = self.store.sent(group_id, command)?;
@@ -329,8 +333,8 @@ impl RoomsEngine {
         if group.archived {
             return Err(RoomError::Archived);
         }
-        let text = text.trim();
-        if text.is_empty() && files.is_empty() {
+        let text = wrote.text.trim();
+        if text.is_empty() && wrote.files.is_empty() {
             return Err(RoomError::Invalid("the message is empty".to_string()));
         }
         if text.len() > MAX_MESSAGE_BYTES {
@@ -339,7 +343,7 @@ impl RoomsEngine {
             )));
         }
         let mut mentioned: Vec<String> = Vec::new();
-        for id in mentions {
+        for id in wrote.mentions {
             if !group.members.contains(id) {
                 return Err(RoomError::Invalid(
                     "a mentioned member is not in the group".to_string(),
@@ -367,7 +371,7 @@ impl RoomsEngine {
             return Err(RoomError::Unavailable);
         }
 
-        let files = self.files_to_send(group_id, files)?;
+        let files = self.files_to_send(group_id, wrote.files)?;
         let only_files = text.is_empty();
         let words = if only_files {
             stand_in(&files)
@@ -381,8 +385,9 @@ impl RoomsEngine {
             files: &files,
             only_files,
             command,
-            via,
+            via: wrote.via,
             routine: None,
+            new_topic: wrote.new_topic,
         };
         self.put_in(sent, targets)
     }
@@ -432,6 +437,7 @@ impl RoomsEngine {
         }
         log_turn("queued", &queued);
         self.send_changes(std::slice::from_ref(&queued));
+        self.lets_topics_begin(std::slice::from_ref(&queued));
         self.wake();
         Ok(queued)
     }
@@ -442,7 +448,7 @@ impl RoomsEngine {
         if self.store.turn(id)?.is_none() {
             return Err(RoomError::TurnNotFound);
         }
-        Ok(self.stop(Scope::Turn(id))?)
+        Ok(self.stop_by_person(Scope::Turn(id))?)
     }
 
     /// Stops everything a message or turn began.
@@ -450,7 +456,7 @@ impl RoomsEngine {
         if !self.store.has_request(id)? {
             return Err(RoomError::TurnNotFound);
         }
-        Ok(self.stop(Scope::Request(id))?)
+        Ok(self.stop_by_person(Scope::Request(id))?)
     }
 
     /// Ends the open turns of `scope` that `end` has an end for, and stops
@@ -561,8 +567,8 @@ impl RoomsEngine {
         [pause, job_is_due, Some(ROUND)].into_iter().flatten().min()
     }
 
-    /// Starts, ends or marks one queued turn. Answers the turn when it
-    /// changed.
+    /// Starts, ends or marks one queued turn. Answers the turn when clients see
+    /// a change. They see that it started once it begins ([`Self::begin`]).
     fn step(self: &Arc<Self>, crew: &CrewState, turn: &Turn) -> rusqlite::Result<Option<Turn>> {
         let member = match seat(crew, turn) {
             Ok(member) => member,
@@ -620,8 +626,8 @@ impl RoomsEngine {
             );
             taken
         };
-        tokio::spawn(Arc::clone(self).run(taken.clone(), cancel));
-        Ok(Some(taken))
+        tokio::spawn(Arc::clone(self).run(taken, cancel));
+        Ok(None)
     }
 
     fn give_up(&self, turn: &Turn, reason: &'static str) -> rusqlite::Result<Option<Turn>> {
