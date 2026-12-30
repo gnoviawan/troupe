@@ -1659,7 +1659,8 @@ fn it_status_detail_decodes_expanded_untracked_paths_once() {
 
 #[test]
 fn it_status_detail_expands_directory_named_like_a_pathspec_magic() {
-    if git_missing() {
+    // Windows file names cannot hold a colon.
+    if git_missing() || cfg!(windows) {
         return;
     }
     let repo = init_repo("untracked-magic");
