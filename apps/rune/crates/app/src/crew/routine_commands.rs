@@ -20,7 +20,7 @@ use crate::sync::{CLOSED, Pending};
 
 /// How long a retry of an unanswered command counts as the same action.
 pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
-const CANNOT_CHANGE: &str = "This device can't change routines";
+const CANNOT_CHANGE: &str = "This device can't change routines.";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
