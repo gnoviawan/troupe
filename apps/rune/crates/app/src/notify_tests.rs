@@ -106,7 +106,7 @@ fn a_finished_turn_pings_once_with_the_project_and_chat_names() {
     s.notify_tick(2.0, true);
     assert_eq!(
         s.notify.sent,
-        vec![Notice { title: "alpha".into(), body: "Deploy — finished".into(), target: Some(Target::Chat("s1".into())) }]
+        vec![Notice { title: "alpha".into(), body: "Deploy — finished".into(), target: Some(Target::Chat("s1".into())), id: None }]
     );
 }
 
@@ -173,7 +173,7 @@ fn a_long_terminal_burst_pings_once_it_goes_quiet() {
     s.notify_tick(last + QUIET, true);
     assert_eq!(
         s.notify.sent,
-        vec![Notice { title: "alpha".into(), body: "Terminal 1 — agent finished".into(), target: Some(Target::Terminal("pty-1".into())) }]
+        vec![Notice { title: "alpha".into(), body: "Terminal 1 — agent finished".into(), target: Some(Target::Terminal("pty-1".into())), id: None }]
     );
 }
 

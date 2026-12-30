@@ -228,6 +228,7 @@ fn a_run_that_ended_is_told_once_in_the_words_of_the_push() {
     let s = ends("done", "**Tuesday:** the roast.\n\nThursday: the beans.", false);
     assert_eq!(told(&s), [("Shop team", "Plan for the week: Tuesday: the roast. Thursday: the beans.")]);
     assert_eq!(s.notify.sent[0].target, Some(Target::Chat("shop-nina".into())));
+    assert_eq!(s.notify.sent[0].id.as_deref(), Some("routine-g7"), "the push has the same name");
     assert_eq!(told(&ends("done", "Tuesday: the roast.", true)), [("Troupe", "Nina answered.")]);
     assert_eq!(told(&ends("done", "", false)), [("Shop team", "Plan for the week: Nina is done.")]);
     assert_eq!(told(&ends("failed", "", false)), [("Shop team", "Plan for the week: Something went wrong while Nina was working.")]);
@@ -256,10 +257,38 @@ fn a_run_is_not_told_to_who_has_seen_it_or_stopped_it() {
     answer(&mut s, READ, Ok(conversation("done", "Tuesday: the roast.")));
     assert!(s.notify.sent.is_empty());
 
+    // The computer sends no push of these either.
+    for (field, value) in [("reason", json!("host_stopped")), ("chatId", Value::Null)] {
+        let mut s = away();
+        s.crew_rooms_activity(&groups(Some("failed"), 3));
+        let mut said = conversation("failed", "");
+        said["entries"][1][field] = value;
+        answer(&mut s, READ, Ok(said));
+        assert!(s.notify.sent.is_empty(), "{field}");
+    }
+
     // What had ended before the app looked.
     let mut s = State::default();
     s.crew_rooms_activity(&groups(Some("done"), 3));
     assert_eq!(asks(&s), 0);
+}
+
+/// The newest message of a group is a routine's, or the person's own. Neither is said in a list.
+#[test]
+fn a_list_of_groups_does_not_say_you_for_a_routine() {
+    for draw in [scenes::talk_scene as fn(&mut State), scenes::code_scene] {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = runtime_with(live(draw), size);
+            let mut frame = groups(None, 3);
+            frame["groups"][0]["last"] = json!({"memberId": null, "line": "Count the beans again.", "routine": true});
+            update(&mut rt, |s| {
+                s.crew_rooms_activity(&frame);
+                s.open_crew_page(CrewPage::Today);
+            });
+            assert!(!says(&rt, "Count the beans again."), "{size:?}");
+            assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text == "You" || text.starts_with("You: "))), "{size:?}");
+        }
+    }
 }
 
 #[test]

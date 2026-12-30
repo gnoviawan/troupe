@@ -5,6 +5,7 @@
 use model::crew_notice_words::{self as words, Says};
 use model::crew_rooms::{Room, Turn};
 use model::crew_routines_ended::{Ended, How, LastRuns};
+use model::notify::Notice;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 
@@ -16,6 +17,10 @@ use crate::sync::Pending;
 
 /// How many entries of the conversation are read to find the answer.
 const READ: usize = 50;
+/// The computer calls its push `routine-<run>`, and so does this app.
+const PUSH: &str = "routine-";
+/// Why a turn failed that ended with the computer. It sends no push for that.
+const WITH_THE_HOST: &str = "host_stopped";
 
 impl State {
     /// A frame of the `groups` scope. What had ended before the first one is no news.
@@ -56,10 +61,14 @@ impl State {
             log::info!("[crew.routines] a run ended whose answer is not among the newest");
             return;
         };
+        // As the computer does: nothing of a run that no teammate began, or that went with the computer.
+        if turn.chat_id.is_none() || (run.how == How::Failed && turn.reason.as_deref() == Some(WITH_THE_HOST)) {
+            return;
+        }
         let says = words::routine(&run.name, self.group_run_says(run, turn));
         let title = self.group_named(group).map(|group| group.name.clone()).unwrap_or_default();
         let notice = self.notice_saying(&title, turn.chat_id.as_deref().unwrap_or_default(), &says);
-        self.post_notice(notice);
+        self.post_notice(Notice { id: Some(format!("{PUSH}{}", run.run_id)), ..notice });
     }
 
     fn group_run_says(&self, run: &Ended, turn: &Turn) -> Says {

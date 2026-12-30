@@ -168,6 +168,15 @@ fn a_suggestion_for_a_group_says_whose_idea_it_is() {
         tap_settled(&mut rt, "crew-routine-save");
         assert_eq!(calls(&rt.state, "crew_routine_approve")[0].1["routineId"], "plan");
     }
+    // Who suggests it answers, unless that one leads the group.
+    let mut s = live(scenes::suggested_scene);
+    let routine_of = |fields: Value| shops("bimas", &fields);
+    list(&mut s, &[routine_of(json!({"proposed": true, "proposedBy": "Bima", "answers": "bima"}))]);
+    s.crew_ui.routines.dialog = None;
+    s.open_routine("bimas");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Bima suggests this routine, for"));
+    assert_eq!(answers(&rt), "Who answers: Bima");
     // Given to a teammate it is a new routine of theirs, and the suggestion goes.
     let mut rt = runtime_with(live(scenes::suggested_scene), DESKTOP);
     give_to(&mut rt, "crew-routine-who-item0");

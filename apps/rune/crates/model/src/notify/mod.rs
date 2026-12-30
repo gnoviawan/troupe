@@ -59,6 +59,9 @@ pub struct Notice {
     pub body: String,
     /// What a click focuses; none for a notice a click only brings the window forward for.
     pub target: Option<Target>,
+    /// What the computer's push of the same news is called, so a device shows one of the two. None
+    /// where the push has no name this app knows.
+    pub id: Option<String>,
 }
 
 /// `sanitizeNotificationText`: line breaks become spaces, the ends are trimmed, and text

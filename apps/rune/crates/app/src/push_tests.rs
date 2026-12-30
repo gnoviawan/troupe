@@ -472,16 +472,19 @@ fn native_notifications_hide_content_by_default_and_click_opens_chat() {
                 title: "Troupe".into(),
                 body: "An agent finished".into(),
                 target: Some(Target::Chat("s1".into())),
+                id: None,
             },
             Notice {
                 title: "Troupe".into(),
                 body: "An agent needs you".into(),
                 target: Some(Target::Chat("s1".into())),
+                id: None,
             },
             Notice {
                 title: "Troupe".into(),
                 body: "An agent needs you".into(),
                 target: Some(Target::Chat("s1".into())),
+                id: None,
             },
         ]
     );
@@ -510,6 +513,7 @@ fn native_notifications_show_details_when_hide_content_is_off() {
             title: "alpha".into(),
             body: "Secret production credentials — finished".into(),
             target: Some(Target::Chat("s1".into())),
+            id: None,
         }]
     );
 }

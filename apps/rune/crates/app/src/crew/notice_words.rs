@@ -71,6 +71,7 @@ impl State {
             title: if hides { HIDDEN_TITLE.to_owned() } else { clean(title) },
             body: sanitize(says.on(hides), MOST),
             target: Some(Target::Chat(chat.to_owned())),
+            id: None,
         }
     }
 
