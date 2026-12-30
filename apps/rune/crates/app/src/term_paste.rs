@@ -19,10 +19,11 @@ pub struct WebKey<'a> {
 }
 
 /// Whether the browser pastes on `key`: ⌘V on macOS, Ctrl+V and Shift+Insert elsewhere, as
-/// `ui::terminal::keys::clip` takes them. Ctrl+V on macOS is the program's.
+/// `ui::terminal::keys::clip` takes them. Ctrl+V on macOS is the program's. A shortcut can hold
+/// the V key, without and with Shift (`held`): then Rune gets it.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub fn pastes(key: WebKey, mac: bool) -> bool {
-    if key.alt {
+pub fn pastes(key: WebKey, mac: bool, held: [bool; 2]) -> bool {
+    if key.alt || (key.key.eq_ignore_ascii_case("v") && held[usize::from(key.shift)]) {
         return false;
     }
     match key.key {
@@ -39,12 +40,23 @@ pub fn focused_terminal(key: Option<&str>) -> Option<&str> {
 }
 
 impl State {
+    /// Whether a shortcut holds the paste key, without and with Shift: then the key is the
+    /// shortcut's, in a terminal too. (No shortcut can hold Insert.)
+    pub(crate) fn paste_keys_held(&self) -> [bool; 2] {
+        let mac = self.shortcuts.platform.mac;
+        [false, true].map(|shift| {
+            let mods = rune::Mods { cmd: true, ctrl: !mac, logo: mac, shift, ..rune::Mods::default() };
+            let key = rune::KeyEvent { key: rune::Key::Command('v'), mods };
+            crate::keys::chord(&key, self.shortcuts.platform).is_some_and(|chord| model::shortcuts::find_match(&self.shortcuts, &chord).is_some())
+        })
+    }
+
     /// Each poll: tells the page which terminal a paste is for, and pastes what the browser
     /// handed over since the last one. True when something was pasted.
     pub(crate) fn terminal_paste_tick(&mut self, focused: Option<&str>) -> bool {
         #[cfg(target_arch = "wasm32")]
         let pasted = {
-            crate::term_paste_web::set_target(focused_terminal(focused));
+            crate::term_paste_web::set_target(focused_terminal(focused), self.paste_keys_held());
             crate::term_paste_web::take()
         };
         #[cfg(not(target_arch = "wasm32"))]
