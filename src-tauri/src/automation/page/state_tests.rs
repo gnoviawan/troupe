@@ -393,10 +393,25 @@ fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
                 .replace("1150000", "850000"),
         );
     }
-    // The shop's own data is the price under any name.
-    let mut it = Watched::under(900_000);
-    it.look(&by_shop("Kopi", "1150000"));
-    it.told(&by_shop("Kopi, promo akhir tahun", "850000"));
+    // The shop's data has another name, or the lowest price of several alone.
+    let long = "Kopi Gayo ".repeat(12);
+    for (name, field, now) in [
+        ("Kopi", "price", "Kopi, promo akhir tahun"),
+        ("Kaos Merah", "price", "Kaos Biru"),
+        ("Kopi", "lowPrice", "Kopi (from)"),
+        (long.as_str(), "lowPrice", "(from)"),
+    ] {
+        let mut it = Watched::under(900_000);
+        it.look(&by_shop(name, "1150000"));
+        let is_from = field == "lowPrice";
+        let page = by_shop(if is_from { name } else { now }, "60000");
+        let page = page.replace("\"price\"", &format!("\"{field}\""));
+        assert_eq!([it.look(&page), it.look(&page)], [QUIET, gone], "{now}");
+        let view = it.state.view(&it.watch, None);
+        assert_eq!(view.problem, Some(PriceUnclear));
+        let beside = view.prices[0].beside.as_deref().unwrap_or_default();
+        assert!(beside.ends_with(now), "{beside}");
+    }
 }
 
 /// Shops add words and a second amount just when a price falls.

@@ -21,6 +21,8 @@ const MAX_MARKED: usize = 50;
 pub(super) const MAX_BESIDE_CHARS: usize = 80;
 /// A price in a longer line than this is part of a story.
 const MAX_LINE_BYTES: usize = 2_000;
+/// Behind the name of an offer that has the lowest of several prices.
+const LOWEST: &str = " (from)";
 /// The offer, what it is for, and what that is a kind of.
 const SCOPES_ABOVE: usize = 4;
 
@@ -225,7 +227,8 @@ fn offers_in(data: &Value, of: Option<&str>, offers: &mut Offers) {
         details => details,
     };
     let field = |name: &str| offer.get(name).or_else(|| details?.get(name));
-    let amount = ["price", "lowPrice"].iter().find_map(|name| field(name));
+    let lowest = field("lowPrice").filter(|_| field("price").is_none());
+    let amount = field("price").or(lowest);
     let currency = field("priceCurrency").and_then(Value::as_str).and_then(iso);
     let (Some(amount), Some(currency)) = (amount, currency) else {
         if let Some(inside) = offer.get("offers") {
@@ -240,6 +243,12 @@ fn offers_in(data: &Value, of: Option<&str>, offers: &mut Offers) {
     };
     let own = offer.get("itemOffered").and_then(Value::as_object);
     let beside = name_of(offer).or_else(|| name_of(own?)).or(of);
+    let from = lowest.map(|_| {
+        let name = beside.unwrap_or_default().chars();
+        let name: String = name.take(MAX_BESIDE_CHARS - LOWEST.len()).collect();
+        name + LOWEST
+    });
+    let beside = from.as_deref().or(beside);
     offers
         .prices
         .extend(amount.map(|amount| price(amount, currency, beside)));

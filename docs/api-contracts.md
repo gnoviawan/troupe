@@ -1866,7 +1866,9 @@ is no run.
 as it was when a person picked it: the words of its line, the lines above it up to another
 amount, and the line below. Counts, dates and plain words of a sale do not matter ("12
 ulasan", "Hemat 26%", "Harga promo"). An amount that did not change stays the price,
-whatever is said around it now. Every other lower amount in the product's own part of the
+whatever is said around it now. In the data that a shop puts into its page the name of the
+offer has to be the same, and one that has only the lowest of several prices (`lowPrice`)
+gets " (from)" behind its name. Every other lower amount in the product's own part of the
 page is in doubt, and so is every amount there when the price itself is gone. That part goes
 from the product's name to the next product that was there at the pick. What a shop crosses
 out (`del`, `s`, or `line-through` in the element's own `style` or `class`) is not read.

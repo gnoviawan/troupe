@@ -462,7 +462,7 @@ fn pages_that_the_code_was_not_written_for() {
             "Konser Senja / Kelas A Rp 1.150.000 / Kelas B Rp 950.000",
             Some("Kelas A"),
             "Konser Senja / Kelas A habis / Kelas B Rp 850.000",
-            NoPrice,
+            Unclear(&[LOW]),
         ),
         (
             "Camping stove / IDR 1,150,000 / Ships in 2 days",

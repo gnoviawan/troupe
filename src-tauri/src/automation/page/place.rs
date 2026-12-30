@@ -126,12 +126,6 @@ impl Place {
         }
     }
 
-    /// Whether `spot` is the price for sure.
-    fn holds(&self, spot: &Spot, limit: &PriceLimit) -> bool {
-        // The only price that a shop has for its page may be called anything.
-        (self.by_shop && limit.beside.is_none()) || spot.name.around == self.around
-    }
-
     /// Those of `spots` in the product's own part of the page.
     fn own_part<'a>(&self, spots: &[&'a Spot], lines: &[String]) -> Vec<&'a Spot> {
         let has = |name: &String| lines.contains(name);
@@ -158,7 +152,7 @@ impl Place {
     fn look(&self, page: &Prices, spots: &[&Spot], limit: &PriceLimit) -> Found {
         let is_same = |spot: &&&Spot| spot.amount() == self.amount;
         let mut sure = spots.to_vec();
-        sure.retain(|spot| self.holds(spot, limit));
+        sure.retain(|spot| spot.name.around == self.around);
         // The price from before the sale is the price again when it is alone.
         if sure.iter().any(|spot| !self.knows(spot)) {
             sure.retain(|spot| !self.knows(spot));
