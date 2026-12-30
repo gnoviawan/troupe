@@ -1051,6 +1051,8 @@ In a chat of a crew member the host ends a turn itself when the member did the s
 
 A client that does not know the name shows a turn that failed. `times` is left out of every other end. A person's own Stop in the same moment wins and stays `cancelled`. A turn that ended by itself in that moment, or at the limit of its AI, keeps that end.
 
+At the third time in a row the host tells the agent so with `_session/steering`, when the agent takes that. No event and no record says it: it is neither a `user_steer` nor a message.
+
 ### Agent and session endings
 
 Every ending of an agent is announced to every connected client, never only to the one that asked for it. A kill (`kill_agent`), an idle reap and a crash emit `acp:session_closed {agentId, sessionId, reason}` for each live session, then `acp:agent_disconnected {agentId, reason}` (a crash emits `acp:agent_crashed` and `acp:agent_error` first). `close_session` emits `acp:session_closed` with `reason: "closed"` and leaves the agent running. `reason` is one of `killed`, `reaped`, `crashed` or `closed`. Only process shutdown (`kill_all`) is silent.

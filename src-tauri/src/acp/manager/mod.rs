@@ -3577,9 +3577,16 @@ impl AcpManager {
                         let _ = reply.send(Ok(cancelled));
                     }
                     AcpCommand::Steer {
-                        session_id, reply, ..
+                        session_id,
+                        content,
+                        reply,
                     } => {
-                        let _ = reply.send(Ok(driver.steer(&session_id.0)));
+                        let steered = driver.steer(&session_id.0);
+                        let is_in = matches!(steered, SteerResult::Injected { .. });
+                        if let Some(capture) = capture.as_ref().filter(|_| is_in) {
+                            capture.lock().push(content);
+                        }
+                        let _ = reply.send(Ok(steered));
                     }
                     AcpCommand::Authenticate { reply, .. } => driver.authenticate(reply),
                     AcpCommand::RespondElicitation { reply, .. } => {

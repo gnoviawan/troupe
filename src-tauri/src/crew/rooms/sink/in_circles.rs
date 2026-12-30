@@ -16,11 +16,11 @@ impl RoomsSink {
             engine.is_some_and(|engine| engine.is_member_chat(chat))
         };
         let has_helper = || !self.helpers_of(chat).is_empty();
-        let Some(times) = self.circles.hears(chat, event, is_members, has_helper) else {
+        let Some(again) = self.circles.hears(chat, event, is_members, has_helper) else {
             return;
         };
         if let Some(engine) = self.engine() {
-            engine.stop_in_circles(chat, times);
+            engine.same_again(chat, again);
         }
     }
 }

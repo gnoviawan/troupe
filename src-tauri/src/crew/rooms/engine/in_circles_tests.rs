@@ -2,6 +2,7 @@
 //! it, and how its end reads.
 
 use super::*;
+use crate::acp::session_persistence::PersistedEventRecord;
 use crate::acp::work_turn::WorkTurn;
 use crate::acp::SteerResult;
 use crate::crew::circles::{FAILED_STEPS, WORKED_STEPS};
@@ -148,6 +149,65 @@ async fn what_the_person_writes_into_the_turn_begins_the_count_anew() {
     assert!(!turn.is_finished(), "four times since then");
     host.repeats_a_step(&chat, "ana", 1);
     assert!(!turn.await.unwrap(), "and that was the fifth");
+}
+
+/// Also in a group, where nobody else can write into the turn. Troupe's words
+/// are not the person's: the talk does not have them, and the count goes on.
+#[tokio::test]
+async fn at_the_third_step_the_member_hears_it_and_nobody_reads_it_as_the_persons() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = history(dir.path(), &["ana"]).await;
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    let host = start(dir, crew, Some(Arc::clone(&history)));
+    let (turns, _ends) = holds(2);
+    let ana = host.agent("ana", turns);
+    host.acp.let_agent_be_steered(&agent_of("ana"));
+    let said = "You did the same step 3 times and got the same answer.";
+
+    let own = chat_of("ana");
+    let turn = host.own_turn("ana");
+    host.wait("the turn", || host.engine.sink.is_busy(&own))
+        .await;
+    host.repeats_a_step(&own, "ana", 2);
+    tokio::time::sleep(A_MOMENT).await;
+    assert_eq!(times(&ana, said), 0);
+    host.repeats_a_step(&own, "ana", 1);
+    host.wait("the word", || times(&ana, said) == 1).await;
+    host.repeats_a_step(&own, "ana", 1);
+    tokio::time::sleep(A_MOMENT).await;
+    assert_eq!(times(&ana, said), 1, "once");
+    assert!(!turn.is_finished());
+    host.repeats_a_step(&own, "ana", 1);
+    assert!(!turn.await.unwrap(), "that was the fifth");
+    history.flush_all().await.unwrap();
+    let records = history.replay_after_async(own, 0).await.unwrap();
+    let has_it = |record: &PersistedEventRecord| {
+        record.type_ == "user_steer" || record.payload.to_string().contains(said)
+    };
+    assert!(!records.iter().any(has_it));
+
+    let asked = host.send("Is all in stock?", &[]).remove(0);
+    host.runs(&asked).await;
+    host.repeats_a_step(&group_chat_of("ana"), "ana", 3);
+    host.wait("the word in the group", || times(&ana, said) == 2)
+        .await;
+    assert!(host.is_running(&asked));
+}
+
+/// Its AI hears nothing in the middle of a turn, so only the stop is left.
+#[tokio::test]
+async fn an_ai_that_takes_nothing_in_a_turn_is_told_nothing() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, _ends) = holds(1);
+    let ana = host.agent("ana", turns);
+    let asked = host.send("Is all in stock?", &[]).remove(0);
+    host.runs(&asked).await;
+    let chat = group_chat_of("ana");
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS - 1);
+    tokio::time::sleep(A_MOMENT).await;
+    assert_eq!(times(&ana, "You did the same step"), 0);
+    host.repeats_a_step(&chat, "ana", 1);
+    assert_eq!(host.ended(&asked.id).await.times, Some(5));
 }
 
 /// Troupe says nothing to a chat of the person's own, whatever happens there.

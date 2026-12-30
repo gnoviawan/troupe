@@ -22,6 +22,7 @@ use super::model::{Turn, TurnState};
 use super::store::{cut, Asked, Missed, Posted, Read};
 use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::automation::model::wire_name;
+use crate::crew::circles::TOLD_AT;
 use crate::crew::turns::escape_troupe_tags;
 use crate::crew::{CrewGroup, CrewMember, CrewState};
 
@@ -371,6 +372,16 @@ fn why_not(turn: &Turn) -> String {
             why(turn.reason.as_deref().unwrap_or_default())
         ),
     }
+}
+
+/// What Troupe says to a member in the middle of a turn that did the same step
+/// [`TOLD_AT`] times. Nobody reads it in the talk.
+#[must_use]
+pub fn same_step() -> String {
+    format!(
+        "You did the same step {TOLD_AT} times and got the same answer. Do it another way, or wait \
+         longer if you are waiting."
+    )
 }
 
 /// A failure's reason in plain words.
