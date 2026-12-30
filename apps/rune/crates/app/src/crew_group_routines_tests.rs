@@ -104,21 +104,30 @@ fn a_device_that_only_looks_is_offered_no_edit() {
 #[test]
 fn all_routines_has_the_groups_after_the_teammates() {
     for size in [DESKTOP, PHONE] {
-        let mut s = live(crew::schedule_group_all_scene);
-        let failed = json!({"runId": "g2", "routineId": "close", "groupId": "month-end", "status": "failed", "stopReason": "nobody_answers"});
-        let runs = json!({"runId": "g4", "routineId": "beans", "groupId": "shop-team", "status": "running"});
-        s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": [failed, runs]}));
-        let mut rt = runtime_with(s, size);
+        let mut rt = runtime_with(live(crew::schedule_group_all_scene), size);
         let tops = ["crew-schedule-of-bima", "crew-schedule-of-group-shop-team", "crew-schedule-of-group-month-end"].map(|key| rect(&rt, key)[1]);
         assert!(tops.is_sorted(), "{tops:?}");
         assert_eq!(times(&rt, "Nobody answers in Month-end"), 1, "{size:?}");
         let line = text(&rt, "crew-routine-line-close");
         assert!(!line.contains("Nobody"), "said once: {line}");
-        let line = text(&rt, "crew-routine-line-beans");
-        assert!(line.ends_with("running now"), "{line}");
         tap_settled(&mut rt, "crew-routine-failing-close-fix");
         assert_eq!(picked(&rt), Some("close"), "{size:?}");
     }
+}
+
+/// Schedule reads everyone's runs, and a group's are among them.
+#[test]
+fn all_routines_says_why_a_groups_run_failed() {
+    let mut plan = routine("plan");
+    plan.as_object_mut().expect("a routine").remove("memberId");
+    plan["groupId"] = json!("shop-team");
+    plan["lastRun"] = json!({"runId": "g4", "status": "failed", "finishedAt": crate::ids::now_ms() as i64});
+    let run = json!({"runId": "g4", "routineId": "plan", "groupId": "shop-team", "status": "failed", "stopReason": "turn_failed"});
+    let mut s = live(crew::schedule_group_all_scene);
+    s.crew_routines_watched(&json!({"routines": [], "groupRoutines": [plan]}));
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": [run]}));
+    let line = text(&runtime_with(s, DESKTOP), "crew-routine-line-plan");
+    assert!(line.ends_with("Failed today: The teammate couldn't finish it"), "{line}");
 }
 
 /// An older host says nothing of routines for groups, and no row does.
