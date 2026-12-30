@@ -106,7 +106,7 @@ fn turn_error_summary(
         message: detail.client_message(),
         code: detail.code,
         provider_code,
-        times: detail.in_circles,
+        times: detail.in_circles.map(u32::from),
     }
 }
 
