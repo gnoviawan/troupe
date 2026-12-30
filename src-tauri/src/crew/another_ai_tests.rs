@@ -491,6 +491,68 @@ async fn the_old_talk_stays_when_an_unused_chat_goes_on_with_another_ai() {
     kill_all(&host).await;
 }
 
+/// Another device changes the AI while this one writes the first message of a new
+/// topic. The message gets its line and an AI that does not know the old talk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_topic_begins_after_an_ai_that_another_device_picked_meanwhile() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CrewStore::open(dir.path()));
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let resolve = two_ais(&host);
+    let old = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let old = old.await.unwrap();
+    let goes_on = |by: GoOn<'static>, chat: String| {
+        let (host, store, resolve) = (&host, &store, resolve.clone());
+        async move {
+            let by = GoOn {
+                instead_of: &chat,
+                ..by
+            };
+            let went = go_on_with(&host.acp, store, "ana", &by, resolve).await;
+            let went = went.unwrap();
+            (went.chat, went.changed)
+        }
+    };
+    let says = |chat: String, text: &'static str| {
+        let host = &host;
+        async move {
+            let session = SessionId(chat.clone());
+            let agent = live_owner(&host.acp, &session).await.unwrap();
+            host.prompt(&agent, &session, text).await;
+            host.persistence.flush_session(&chat).await.unwrap();
+        }
+    };
+    let begins = "The user began a new topic";
+
+    // Nobody wrote to the other AI yet, so it takes the topic itself.
+    says(old.clone(), "mode").await;
+    let (second, _) = goes_on(picked(OTHER, ""), old.clone()).await;
+    let told = store.said_before(&host.acp, &second).await.unwrap();
+    assert!(!told.contains(begins), "{told}");
+    assert_eq!(
+        goes_on(topic(""), old.clone()).await,
+        (second.clone(), true)
+    );
+    let told = store.said_before(&host.acp, &second).await.unwrap();
+    assert!(told.contains(begins), "{told}");
+    assert!(!told.contains("troupe-earlier-chat"), "{told}");
+    assert_eq!(goes_on(topic(""), old).await, (second.clone(), false));
+
+    says(second.clone(), "pid").await;
+    let (third, _) = goes_on(picked("claude-acp", ""), second.clone()).await;
+    says(third.clone(), "mode").await;
+    let (fourth, changed) = goes_on(topic(""), second.clone()).await;
+    assert!(changed && fourth != third);
+    assert!(store.began_topic(&fourth));
+    let told = store.said_before(&host.acp, &fourth).await.unwrap();
+    assert!(!told.contains("troupe-earlier-chat"), "{told}");
+    assert_eq!(goes_on(topic(""), second).await, (fourth, false));
+    kill_all(&host).await;
+}
+
 /// A command that was left running is stopped and said, as with another AI. A
 /// helper or a turn is waited for, because nobody would hear what it brings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

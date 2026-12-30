@@ -1117,7 +1117,7 @@ Each `true` is left out when it is not so, and by older hosts. Long means that h
 
 **A member's own chat.** Send `crew_member_open_chat` with `goOn: { agentId, insteadOf, newTopic: true }` when the person sends the first message, and then that message into the `chatId` of the reply. `agentId` is not read then: the member keeps its AI, model, mode and options. `insteadOf` is the chat on screen. The change is the one of [another AI](#a-member-goes-on-with-another-ai), all at once or not at all, with the same reply. The message goes into `chatId` once, whatever `changed` says:
 
-- `changed: true`: this request began the topic. `stopped: true` when a command that was left running was stopped with it.
+- `changed: true`: this request began the topic. `stopped: true` when a command that was left running was stopped with it. When another device changed the AI meanwhile, the topic begins after the chat of that one. `chatId` can be a chat that was there before, when nobody had written in it.
 - `changed: false` and another `chatId` than `insteadOf`: the topic had begun, by a second press or on another device.
 - `changed: false` and `chatId` is `insteadOf`: nothing was said there yet, so it is a new topic already.
 
