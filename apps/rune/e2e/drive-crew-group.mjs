@@ -420,8 +420,10 @@ async function fails() {
     await pollGone('Try again', again, 15_000)
     await sleep(3_000)
     const rows = await talk()
-    // The routine posts nothing a second time.
-    if (rows.length !== before + 3) throw new Error(`Try again left ${told(rows)}`)
+    // The answer takes the place of what failed, and the routine posts nothing a second time.
+    if (rows.length !== before + 2 || rows.some((row) => row.id === turn))
+      throw new Error(`Try again left ${told(rows)}`)
+    if (rows.at(-2).routine !== BEANS.name) throw new Error(`Try again left ${told(rows)}`)
     onlyAsked(BEANS.message, ['ana', 'ana'])
     return await snapSettled('routine-tried-again')
   })
@@ -451,10 +453,11 @@ async function reply() {
 
   await proves('let Bo answer, and then Ana, who leads', async () => {
     await openShop()
-    await writeInGroup('bo', `[REPLY:60] ${first}`)
+    // Longer than a quote, so that no name is in what the reply quotes.
+    await writeInGroup('bo', `[REPLY:320] ${first}`)
     shelf = (await talkEnds([{ says: first }, { who: 'Bo', says: first }])).at(-1).id
     await groupAtRest()
-    await typeInto('crew-group-field', `[REPLY:900] ${between}`)
+    await typeInto('crew-group-field', `[REPLY:600] ${between}`)
     await clickKey('crew-group-send')
     await talkEnds([{ says: between }, { who: 'Ana', says: between }])
     await groupAtRest()
@@ -480,7 +483,8 @@ async function reply() {
     if (rows.length !== from + 2) throw new Error(`the reply left ${told(rows.slice(from))}`)
     onlyAsked(answer, ['bo'])
     const [{ text }] = asked(answer)
-    if (!text.includes('> Bo: the reader scrolls back')) throw new Error(`Bo was asked: ${text}`)
+    if (!text.includes('> Bo: the reader scrolls back') || text.includes('@'))
+      throw new Error(`Bo was asked: ${text}`)
     // Without Reply the same box asks Ana, so the check tells the two apart.
     await goesRed('the message without Reply', /went to ana, not to bo/, () =>
       onlyAsked(between, ['bo'])
