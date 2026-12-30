@@ -207,7 +207,7 @@ impl State {
             OTHER_RUNS => Some(Trouble::OtherRuns),
             // Another device was first. The card shows what became of the job.
             CHANGED => None,
-            "CREW_ROOMS_UNAVAILABLE" => Some(Trouble::Words("Your computer can't do this right now. Try again later.".to_owned())),
+            "CREW_ROOMS_UNAVAILABLE" => Some(Trouble::Words("Your computer can't do this right now.".to_owned())),
             _ => Some(Trouble::Words(super::rooms::words(&error))),
         };
         if let Some(reply) = read(error.details) {

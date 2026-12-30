@@ -1,7 +1,9 @@
 //! What the app's own notices say of a teammate, shown and hidden.
 
 use model::crew::{CrewPage, MemberChat};
+use model::crew_requests::ApprovalRequest;
 use model::notify::Target;
+use model::notify::chat::Event as ChatEvent;
 use serde_json::{Value, json};
 
 use super::WAIT;
@@ -291,4 +293,67 @@ fn a_job_of_a_group_that_keeps_to_itself_is_told_without_its_name() {
     let done = crate::crew::works_group_scenes::of_group(&json!({ "rev": 40, "state": "ended", "why": "done" }));
     s.crew_works_watched(&json!({ "works": [done] }), true);
     assert_eq!(told(&s), one("Bima", "Bima finished a job."));
+}
+
+/// Bima works in a chat for Shop team, which keeps to itself or not. None: the group is deleted.
+fn in_shop_team(keeps: Option<bool>, hides: bool) -> State {
+    let mut s = State::default();
+    group_until_hand_offs_scene(&mut s);
+    let mut view = json!({ "members": s.crew.members, "groups": s.crew.groups });
+    let members = view["members"].as_array_mut().expect("the crew");
+    let bima = members.iter_mut().find(|member| member["id"] == "bima").expect("Bima");
+    bima["chats"] = json!([{ "chatId": "shop-bima", "place": { "kind": "group", "id": "shop-team" }, "ended": false }]);
+    let groups = view["groups"].as_array_mut().expect("the groups");
+    match keeps {
+        Some(keeps) => groups.iter_mut().find(|group| group["id"] == "shop-team").expect("the group")["keepsToItself"] = json!(keeps),
+        None => groups.clear(),
+    }
+    s.crew.apply_watch(view).expect("a crew view");
+    s.push.hide_content = hides;
+    s.open_crew_page(CrewPage::Schedule);
+    s
+}
+
+#[test]
+fn what_a_group_that_keeps_to_itself_asks_is_told_without_its_words() {
+    let request = |look_first: bool| {
+        let findings = if look_first { json!([{ "kind": "new", "about": "to", "says": "New here: ani@shop.example.com." }]) } else { json!([]) };
+        let request = json!({
+            "requestId": "perm", "agentId": "assistant", "sessionId": "shop-bima", "memberId": "bima", "createdAt": 1, "toolCallId": "call",
+            "kind": "other", "title": "Send the reply to Pak Budi", "toolName": "mcp__gmail__send_reply", "mcpServer": "gmail", "options": [],
+            "preview": "", "findings": findings, "state": "pending", "answer": null,
+        });
+        serde_json::from_value::<ApprovalRequest>(request).expect("a request")
+    };
+    let question = |s: &mut State| {
+        let question = json!({ "questionId": "q", "agentId": "assistant", "sessionId": "shop-bima", "question": "Which **size**?", "options": [] });
+        s.session.chat.acp.pending_questions.insert("q".into(), serde_json::from_value(question).expect("a question"));
+        let asked = ChatEvent::HasQuestion { session_id: "shop-bima".into(), question_id: "q".into() };
+        s.crew_notice(&asked).expect("a notice").body
+    };
+    for (keeps, sends, checks, asks) in [
+        (Some(false), "Bima wants to send the reply to Pak Budi", "Bima wants to send something. Check who gets it.", "Which size?"),
+        (Some(true), "Bima needs you.", "Bima needs you.", "Bima needs you."),
+        (None, "Bima needs you.", "Bima needs you.", "Bima needs you."),
+    ] {
+        for hides in [false, true] {
+            let mut s = in_shop_team(keeps, hides);
+            let told = |s: &State, look_first: bool| s.crew_request_notice("Bima", &request(look_first)).expect("a notice").body;
+            let said = [told(&s, false), told(&s, true), question(&mut s)];
+            let words = if hides { ["Bima needs you."; 3] } else { [sends, checks, asks] };
+            assert_eq!(said, words, "{keeps:?} {hides}");
+        }
+    }
+}
+
+#[test]
+fn the_chat_of_a_private_group_that_asks_first_waits_for_the_list_and_tells_nothing() {
+    let mut s = in_shop_team(Some(true), false);
+    chat(&mut s, "shop-bima");
+    s.notify_tick(0.0, true);
+    let permission = json!({ "requestId": "perm", "agentId": "assistant", "sessionId": "shop-bima", "options": [], "toolCall": { "title": "Send the reply to Pak Budi" } });
+    s.session.chat.acp.pending_permissions.insert("perm".into(), serde_json::from_value(permission).expect("a permission"));
+    s.notify_tick(1.0, true);
+    s.notify_tick(1.0 + WAIT, true);
+    assert_eq!(told(&s), one("Bima in Shop team", "Bima needs you."));
 }

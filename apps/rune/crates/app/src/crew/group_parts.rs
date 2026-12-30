@@ -229,7 +229,7 @@ fn notes<'a>(
     reach: impl Fn(&'a AsksView, &'a CrewMemberView) -> Option<&'a Reach>,
 ) -> Vec<Note> {
     let Some(asks) = s.crew.asks.as_ref().filter(|asks| asks.holds_groups()) else {
-        let words = format!("Teammates in a group may not ask you first. {}", older_words(s, "change that"));
+        let words = format!("Teammates in a group might not ask you first. {}", older_words(s, "change that"));
         return vec![Note { about: About::Older, words, who: Vec::new() }];
     };
     let of = |m: &'a CrewMemberView| match reach(asks, m) {

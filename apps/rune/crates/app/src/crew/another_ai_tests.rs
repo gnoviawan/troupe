@@ -465,6 +465,33 @@ fn undo_gives_back_what_they_thought_with() {
 }
 
 #[test]
+fn an_undo_while_something_is_saved_leaves_its_button() {
+    for size in SIZES {
+        let mut rt = drawn(size);
+        pick(&mut rt, size);
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        watch(&mut rt);
+        answer(&mut rt, went(true));
+        let undo = rt.state.crew_ui.other_ai.back[0].toast;
+        update(&mut rt, |s| {
+            s.crew_ui.mutation_pending = true;
+            s.run_brain_undo(undo);
+        });
+        assert!(says(&rt, "Not changed back") && says(&rt, "Another change is being saved.") && says(&rt, "Try again"), "{size:?}");
+        assert!(calls(&rt.state, WsRequestType::CrewMemberUpsert).is_empty());
+        let again = rt.state.crew_ui.other_ai.back[0].toast;
+        update(&mut rt, |s| {
+            s.crew_ui.mutation_pending = false;
+            s.run_brain_undo(undo);
+        });
+        assert!(calls(&rt.state, WsRequestType::CrewMemberUpsert).is_empty(), "the first notice is over");
+        update(&mut rt, |s| s.run_brain_undo(again));
+        let saved = calls(&rt.state, WsRequestType::CrewMemberUpsert);
+        assert_eq!(saved.last().expect("a change").1["member"]["brain"], json!({"agentId": "acp-registry:claude-acp"}));
+    }
+}
+
+#[test]
 fn a_reason_goes_with_the_moment_it_was_about() {
     let why = "Mia is still at work here.";
     let refused = || {

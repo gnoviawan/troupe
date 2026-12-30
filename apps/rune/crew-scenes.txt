@@ -178,6 +178,8 @@ crew-approval-unseen
 crew-apps
 crew-apps-all
 crew-apps-all-light
+crew-apps-away
+crew-apps-away-light
 crew-apps-connect 1440x900 390x844 320x640
 crew-apps-connect-details
 crew-apps-empty
@@ -522,7 +524,8 @@ crew-schedule-failed 1440x900 390x844 320x1200
 crew-schedule-group 1440x900 390x1700
 crew-schedule-group-all 1440x1300 390x1900
 crew-schedule-group-ask 1440x900 390x844 320x640
-crew-schedule-group-asked
+crew-schedule-group-asked 1440x900 390x844 320x640
+crew-schedule-group-asked-light
 crew-schedule-group-light
 crew-schedule-light
 crew-settings-addresses

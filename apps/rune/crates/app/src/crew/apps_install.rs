@@ -16,7 +16,7 @@ use ui::settings::{Tone, card, toned_notice_with, touch_notice};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
-use super::app_sheet::{details, problem};
+use super::app_sheet::{details, no_answer, problem};
 use super::approval_settings::always_asks_words;
 use super::apps::Step;
 use super::apps_view::{SIGN_IN_FAILED, button, host_of, member_card, member_row, quiet, tile, waiting, words};
@@ -280,7 +280,8 @@ fn done(s: &State, t: &'static Tokens, target: &Target, server: &Value, probe: O
         }
         Some(probe @ Probe::Disconnected(raw)) => {
             let again = button(t, "probe-again", "Try again", ButtonVariant::Outline, false, phone).on_press(State::install_probe_again);
-            let mut body = vec![told(t, "probe", Tone::Warning, &probe_words(probe, app, who), Some(again), phone)];
+            let line = no_answer(s, id, app).unwrap_or_else(|| probe_words(probe, app, who));
+            let mut body = vec![told(t, "probe", Tone::Warning, &line, Some(again), phone)];
             if let Some(raw) = raw.as_deref().filter(|raw| !raw.is_empty()) {
                 let raw = quiet(t, phone, raw).wrap_anywhere().key("crew-app-raw");
                 body.push(details(s, t, &format!("probe {id}"), "Details", false, raw, phone));
@@ -394,3 +395,7 @@ fn granted(s: &State, t: &'static Tokens, member: &str, app: &str, phone: bool) 
         .on_press(move |s: &mut State| s.crew_apps_give(&target, &server));
     Some(told(t, "crew-app-not-granted", Tone::Warning, &line, Some(again), phone))
 }
+
+#[cfg(test)]
+#[path = "apps_away_tests.rs"]
+mod tests;

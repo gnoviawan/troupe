@@ -35,13 +35,36 @@ pub(crate) fn words(event: &Event) -> Words {
     }
 }
 
-/// [`words`] of what happened in `chat` of `crew`.
+/// [`words`] of what happened in `chat` of `crew`. What a group that keeps to
+/// itself says and asks in its chats is told as on a device that hides it.
 pub(super) fn words_in(
     crew: &CrewStore,
     rooms: Option<&RoomsEngine>,
     chat: &str,
     event: &Event,
 ) -> Words {
+    let words = words_of(crew, rooms, chat, event);
+    let place = crew.place_of(chat);
+    let group = place.as_ref().and_then(|place| place.group());
+    if !group.is_some_and(|group| is_kept(crew, group)) {
+        return words;
+    }
+    match words {
+        Words::Are(says) => Words::Are(says.kept()),
+        Words::Waits(says) => Words::Waits(says.kept()),
+        Words::AsEver => Words::AsEver,
+    }
+}
+
+/// Whether nothing of `group` is told outside it. Nobody knows any more how a
+/// group was that is gone.
+fn is_kept(crew: &CrewStore, group: &str) -> bool {
+    let crew = crew.state();
+    crew.group(group).is_none_or(|group| group.keeps_to_itself)
+}
+
+/// [`words_in`], whatever the chat is for.
+fn words_of(crew: &CrewStore, rooms: Option<&RoomsEngine>, chat: &str, event: &Event) -> Words {
     // Without a name today's words stay.
     let Some(member) = crew.member_working_in(chat) else {
         return Words::AsEver;
@@ -53,10 +76,7 @@ pub(super) fn words_in(
     }
     if let Some(job) = rooms.and_then(|rooms| rooms.job_told(&event.id)) {
         let says = notices::job(&member.name, &job.card());
-        let is_kept = job.group_id.is_some_and(|id| {
-            let crew = crew.state();
-            crew.group(&id).is_none_or(|group| group.keeps_to_itself)
-        });
+        let is_kept = job.group_id.is_some_and(|id| is_kept(crew, &id));
         return Words::Are(if is_kept { says.kept() } else { says });
     }
     if let Some(turn) = rooms.and_then(|rooms| rooms.run_told(&event.id)) {
@@ -79,11 +99,8 @@ pub(super) fn words_in(
 /// The `turn` that answered a run of a group's routine. The queue has kept what
 /// it said, also when the chat has gone on since.
 fn of_run(crew: &CrewStore, name: &str, chat: &str, event: &Event, turn: Turn) -> Words {
-    let is_kept = {
-        let (crew, group) = (crew.state(), turn.group_id.as_deref());
-        let group = group.and_then(|id| crew.group(id));
-        group.is_none_or(|group| group.keeps_to_itself)
-    };
+    let group = turn.group_id.as_deref();
+    let is_kept = group.is_none_or(|id| is_kept(crew, id));
     let routine = turn.routine.map(|by| by.name).unwrap_or_default();
     let of_routine = |says: Says| {
         let says = notices::routine(&routine, says);

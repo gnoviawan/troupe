@@ -159,11 +159,17 @@ fn trouble(s: &State, t: &'static Tokens, server: &Object, name: &str, phone: bo
         AppState::SignIn => (SIGN_IN_FAILED.to_owned(), s.mcp_ui.sign_in_errors.get(id)?.as_str()),
         AppState::Unreachable => {
             let raw = s.session.chat.acp.mcp_probe_error.get(id).and_then(Value::as_str).unwrap_or_default();
-            (format!("{name} does not answer."), raw)
+            (no_answer(s, id, name).unwrap_or_else(|| format!("{name} does not answer.")), raw)
         }
         _ => return None,
     };
     Some(problem(s, t, id, plain, raw, phone))
+}
+
+/// What the last check of `app` came to when it did not get to the computer. The app was not asked then,
+/// so nothing is said of it.
+pub(super) fn no_answer(s: &State, id: &str, app: &str) -> Option<String> {
+    s.mcp_ui.unasked.contains(id).then(|| format!("Your computer did not answer, so {app} is not checked."))
 }
 
 /// `plain` in red, and `raw`, the technical reason, one press away.
