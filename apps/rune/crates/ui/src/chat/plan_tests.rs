@@ -142,6 +142,9 @@ fn an_open_step_stays_open_when_it_gets_an_id_and_when_its_text_changes_after() 
     r.toggle_plan_entry("s", "content:A");
     r.note_plan("s", Some(&[a("A"), b()]));
     assert!(!r.is_plan_entry_open("s", "id:x"));
+    // Nor when it gets another id later.
+    r.note_plan("s", Some(&[entry(serde_json::json!({ "id": "y", "content": "A", "status": "pending" })), b()]));
+    assert!(!r.is_plan_entry_open("s", "id:y"));
 
     // Two steps with one text: nobody can say which of them was open.
     let mut r = Reader::default();

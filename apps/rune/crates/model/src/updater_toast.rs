@@ -27,6 +27,8 @@ pub const INSTALL_FAILED: &str = "Update install failed";
 pub struct ToastTrack {
     /// The available toast's version and its toast id.
     pub available: Option<(String, u64)>,
+    /// The page the available toast's action opens; none when it downloads.
+    pub page: Option<String>,
     /// The ready toast's version and its toast id.
     pub ready: Option<(String, u64)>,
     /// The download progress toast's version and its toast id.
