@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::{Amount, Figure, Figures, Parts, Slip, SlipKind};
+use super::{Amount, By, Figure, Figures, Parts, Slip, SlipKind};
 use crate::crew::addresses::is_unseen;
 use crate::crew::tool_name::word_parts;
 
@@ -106,7 +106,37 @@ pub(super) fn counts_in_cents(tool_name: &str) -> bool {
 
 /// At most one for each amount of the request, in their order.
 pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
-    let talk = Compared::new(parts, figures);
+    let mut found = compare(parts, figures, &[]);
+    if !figures.pressed.is_empty() {
+        // The line that the words of the button would have, had the user typed
+        // them. It takes the place of another one and never leaves one out.
+        let typed = Figures {
+            wrote: [&figures.wrote[..], &figures.pressed].concat(),
+            ..figures.clone()
+        };
+        let pressed = compare(parts, &typed, &figures.pressed);
+        for ((_, kind), (_, pressed)) in found.iter_mut().zip(pressed) {
+            let by = |kind: &Option<SlipKind>| kind.as_ref().and_then(SlipKind::than).map(|t| t.by);
+            if by(kind) != Some(By::User) && by(&pressed) == Some(By::Button) {
+                *kind = pressed;
+            }
+        }
+    }
+    let slip = |(asked, kind): (&Amount, Option<SlipKind>)| {
+        let shown = asked.shown.clone();
+        kind.map(|kind| Slip { shown, kind })
+    };
+    found.into_iter().filter_map(slip).collect()
+}
+
+/// Each amount of the request once, with what is wrong with it. Those of
+/// `figures.wrote` that are in `pressed` are of a button.
+fn compare<'a>(
+    parts: &'a Parts,
+    figures: &Figures,
+    pressed: &[Amount],
+) -> Vec<(&'a Amount, Option<SlipKind>)> {
+    let talk = Compared::new(parts, figures, pressed);
     let mut seen = BTreeSet::new();
     let mut only = talk.only_written();
     let mut found = Vec::new();
@@ -118,17 +148,14 @@ pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
             let than = only.filter(|_| parts.pays && !talk.is_explained(asked))?;
             only = None;
             Some(SlipKind::Other {
-                than: figure(than, true),
+                than: figure(than, talk.by(than)),
             })
         });
         let kind = kind.or_else(|| {
             let is_nowhere = parts.pays && figures.heard_all && !talk.is_known(asked);
             (is_nowhere && !talk.is_explained(asked)).then_some(SlipKind::Nowhere)
         });
-        found.extend(kind.map(|kind| Slip {
-            shown: asked.shown.clone(),
-            kind,
-        }));
+        found.push((asked, kind));
     }
     found
 }
@@ -137,6 +164,7 @@ pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
 struct Compared<'a> {
     parts: &'a Parts,
     figures: &'a Figures,
+    pressed: &'a [Amount],
     /// Every reading of a number in the request.
     asked: BTreeSet<u64>,
     wrote: BTreeSet<u64>,
@@ -151,7 +179,7 @@ struct Compared<'a> {
 }
 
 impl<'a> Compared<'a> {
-    fn new(parts: &'a Parts, figures: &'a Figures) -> Self {
+    fn new(parts: &'a Parts, figures: &'a Figures, pressed: &'a [Amount]) -> Self {
         let Figures {
             wrote,
             read,
@@ -176,6 +204,7 @@ impl<'a> Compared<'a> {
         Self {
             parts,
             figures,
+            pressed,
             asked: readings(parts.amounts.iter()).into_iter().collect(),
             wrote: readings(wrote.iter()).into_iter().collect(),
             known: known.into_iter().collect(),
@@ -191,22 +220,31 @@ impl<'a> Compared<'a> {
             return None;
         }
         let mut wrote = self.figures.wrote.iter();
-        let by_user = wrote.find_map(|own| {
+        let slip = wrote.find_map(|own| {
             if !(own.is_money || largest(own) >= FEWEST) || self.stands_in_request(own) {
                 return None;
             }
             // "10 kg at 150.000" makes ten times as much.
-            self.near(asked, own, true)
+            self.near(asked, own, self.by(own))
                 .filter(|kind| factor(kind).is_none_or(|factor| !self.wrote.contains(&factor)))
         });
-        by_user.or_else(|| {
+        slip.or_else(|| {
             let mut read = self
                 .read
                 .iter()
                 .filter(|read| !self.stands_in_request(read));
-            let kind = read.find_map(|read| self.near(asked, read, false))?;
+            let kind = read.find_map(|read| self.near(asked, read, By::Member))?;
             (!self.is_explained(asked) && !self.is_total(asked)).then_some(kind)
         })
+    }
+
+    /// Whose one of `figures.wrote` is.
+    fn by(&self, own: &Amount) -> By {
+        if self.pressed.contains(own) {
+            By::Button
+        } else {
+            By::User
+        }
     }
 
     /// The only amount the user wrote, unless it stands in the request.
@@ -242,12 +280,12 @@ impl<'a> Compared<'a> {
         })
     }
 
-    fn near(&self, asked: &Amount, own: &Amount, by_user: bool) -> Option<SlipKind> {
+    fn near(&self, asked: &Amount, own: &Amount, by: By) -> Option<SlipKind> {
         let (asked, owned) = (largest(asked), largest(own));
         if owned == 0 {
             return None;
         }
-        let than = figure(own, by_user);
+        let than = figure(own, by);
         for factor in [10, 100, 1000] {
             if factor == 100 && self.parts.in_cents {
                 continue;
@@ -309,10 +347,22 @@ fn largest(amount: &Amount) -> u64 {
     amount.readings.iter().copied().max().unwrap_or_default()
 }
 
-fn figure(amount: &Amount, by_user: bool) -> Figure {
+fn figure(amount: &Amount, by: By) -> Figure {
     Figure {
         shown: amount.shown.clone(),
-        by_user,
+        by,
+    }
+}
+
+impl SlipKind {
+    pub(super) fn than(&self) -> Option<&Figure> {
+        match self {
+            Self::Times { than, .. }
+            | Self::PartOf { than, .. }
+            | Self::Swapped { than }
+            | Self::Other { than } => Some(than),
+            Self::Nowhere => None,
+        }
     }
 }
 

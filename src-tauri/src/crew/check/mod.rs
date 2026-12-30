@@ -282,6 +282,9 @@ struct Talk {
     /// The mail addresses the user wrote for this answer. Empty once a request
     /// of it went to one of them.
     named: Vec<Address>,
+    /// The same of a button that an AI drew and the user pressed. It is in no
+    /// other list: what a button says makes nothing known.
+    pressed: Vec<Address>,
     figures: Figures,
 }
 
@@ -292,6 +295,9 @@ struct Talk {
 struct Figures {
     /// The user wrote them for the running answer.
     wrote: Vec<Amount>,
+    /// A button that an AI drew said them, and the user pressed it. They explain
+    /// nothing.
+    pressed: Vec<Amount>,
     /// Tools gave them during the running answer.
     read: Vec<Amount>,
     /// Older ones of the chat, by both, the newest 200.
@@ -319,7 +325,8 @@ enum SlipKind {
     PartOf { factor: u16, than: Figure },
     /// `than` with two digits swapped.
     Swapped { than: Figure },
-    /// The call pays, and the user wrote only this other amount.
+    /// The call pays, and the user wrote only this other amount, or pressed a
+    /// button that said only this one.
     Other { than: Figure },
     /// The call pays, and the amount stands nowhere.
     Nowhere,
@@ -330,8 +337,18 @@ enum SlipKind {
 #[cfg_attr(test, derive(Debug))]
 struct Figure {
     shown: String,
-    /// The user wrote it. Otherwise the member read it.
-    by_user: bool,
+    by: By,
+}
+
+/// Where a [`Figure`] comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// "you wrote"
+    User,
+    /// "the button said": an AI drew it, and the user pressed it.
+    Button,
+    /// "Mia read"
+    Member,
 }
 
 /// One strange thing, with all that its sentence says ([`says`]).
@@ -346,6 +363,8 @@ enum Strange {
     Elsewhere {
         address: Address,
         named: Address,
+        /// A button that an AI drew said `named`. Otherwise the user wrote it.
+        by_button: bool,
     },
     Link {
         says: String,

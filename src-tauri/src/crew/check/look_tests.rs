@@ -20,7 +20,7 @@ use crate::crew::requests::ApprovalRequest;
 use crate::crew::store::now_ms;
 use crate::crew::{CrewStore, MemberId};
 
-const CHAT: &str = "chat";
+pub(super) const CHAT: &str = "chat";
 const APPS: [&str; 11] = [
     "bank",
     "calendar",
@@ -40,24 +40,24 @@ const SEED: &str = "budi@tokorasa.id sari@tokosari.example dina@kopiarunika.exam
     https://instagram.com/kopiarunika";
 
 /// Mia with every app. She works without asking, and has read all there is.
-struct Shop {
+pub(super) struct Shop {
     dir: tempfile::TempDir,
-    store: Arc<CrewStore>,
+    pub(super) store: Arc<CrewStore>,
     apps: Vec<McpServerEntry>,
     asked: usize,
     chat: &'static str,
 }
 
 /// What came of one request.
-struct Asked {
+pub(super) struct Asked {
     /// Allowed without the user.
-    passes: bool,
+    pub(super) passes: bool,
     guard: Option<String>,
-    says: Vec<String>,
+    pub(super) says: Vec<String>,
 }
 
 impl Shop {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CrewStore::open(dir.path()));
         let mut mia = crate::crew::test_member("mia");
@@ -82,7 +82,7 @@ impl Shop {
     }
 
     /// The user wrote `said`, or nobody did.
-    fn begins(&self, said: Option<&str>) {
+    pub(super) fn begins(&self, said: Option<&str>) {
         self.store.known.begins(self.chat, false, said);
     }
 
@@ -95,7 +95,7 @@ impl Shop {
     }
 
     /// An app's tool `name` gives `answer`.
-    fn gives(&self, name: &str, answer: &Value) {
+    pub(super) fn gives(&self, name: &str, answer: &Value) {
         self.gave(json!({"kind": "other", "title": name, "rawOutput": answer}));
     }
 
@@ -124,7 +124,13 @@ impl Shop {
         .unwrap()
     }
 
-    fn asks(&mut self, name: &str, arguments: &Value, is_looked_into: bool, answer: &str) -> Asked {
+    pub(super) fn asks(
+        &mut self,
+        name: &str,
+        arguments: &Value,
+        is_looked_into: bool,
+        answer: &str,
+    ) -> Asked {
         let mut request = self.request(name);
         let id = request.request_id.clone();
         let mut context = GuardContext::from_raw(Some(arguments));
@@ -151,7 +157,7 @@ impl Shop {
     }
 
     /// The lines on one request, which the user refuses.
-    fn says(&mut self, name: &str, arguments: Value) -> Vec<String> {
+    pub(super) fn says(&mut self, name: &str, arguments: Value) -> Vec<String> {
         self.asks(name, &arguments, true, "no").says
     }
 

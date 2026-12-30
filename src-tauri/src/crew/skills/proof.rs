@@ -383,10 +383,12 @@ impl CrewStore {
     /// Notes what an AI wrote of `content`, which the user sent for the running
     /// answer of `chat`.
     pub(crate) fn user_presses(&self, chat: &str, content: &[ContentBlock]) {
+        let words = pressed(content);
+        self.known.presses(chat, &words);
         let mut chats = self.skills.answers.chats.lock();
         let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
         if let Some(answer) = answer {
-            let message = Message::of(&pressed(content), false);
+            let message = Message::of(&words, false);
             answer.said.pressed.extend(message);
         }
     }
