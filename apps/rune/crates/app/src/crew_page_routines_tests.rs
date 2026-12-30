@@ -453,11 +453,11 @@ fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
 
 #[test]
 fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
-    let named = "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch.";
+    let named = "There are two prices now. Pick the one to watch.";
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(pages(&[on_sale(Some("Before"), Some("Today only"))]), size);
         draw(&mut rt);
-        assert!(says(&rt, named), "{size:?}");
+        assert!(says(&rt, named) && says(&rt, "Rp 1.150.000 · Before") && says(&rt, "Rp 850.000 · Today only"), "{size:?}");
         tap_settled(&mut rt, "crew-routine-failing-a-fix");
         let both = &[(1_150_000, "Rp 1.150.000", Some("Before")), (850_000, "Rp 850.000", Some("Today only"))];
         answer(&mut rt.state, "crew_page_try", Ok(found(both)));

@@ -310,7 +310,7 @@ pub fn panel_unclear_scene(s: &mut State) {
     out["failing"] = json!(true);
     out["page"].as_object_mut().expect("a page").remove("price");
     out["page"]["problem"] = json!("page_price_unclear");
-    out["page"]["prices"] = json!([price(1_150_000, "Rp 1.150.000", Some("Before")), price(850_000, "Rp 850.000", Some("Today only"))]);
+    out["page"]["prices"] = json!([price(1_150_000, "Rp 1.150.000", Some("Economy, 1 seat with a bag of 20 kg")), price(850_000, "Rp 850.000", Some("Jakarta to Bali on 22 January, all flights of the day (from)"))]);
     let mut stopped = run("ticket-failed", ("ticket", "Ticket to Bali"), "mia", "failed", today(MINUTE), Value::Null);
     stopped["trigger"] = json!("event");
     stopped["stopReason"] = json!("page_price_unclear");

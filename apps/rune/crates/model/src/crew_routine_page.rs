@@ -297,9 +297,27 @@ pub fn same_price<'a>(prices: &'a [CrewPagePrice], currency: &str, beside: Optio
     }
 }
 
-/// "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch." When the same words
-/// stand beside all of them, there is nothing to pick. One alone stands where the price was, but not
-/// with all of its words. None where the host named no prices, or too many to read in a line.
+/// What the page says beside each amount of a question, for the lines under [`unclear_words`], whole: "Rp
+/// 850.000 · Mulai dari". A person knows by them which price it is. None where they are all the same.
+#[must_use]
+pub fn unclear_lines(prices: &[CrewPagePrice]) -> Vec<String> {
+    if let [one] = prices {
+        return one.beside.iter().map(|words| format!("Beside it on the page: {words}")).collect();
+    }
+    if !matches!(prices.len(), 2 | 3) || choices(prices).len() < 2 {
+        return Vec::new();
+    }
+    let line = |price: &CrewPagePrice| match &price.beside {
+        Some(words) => format!("{} · {words}", unbroken(price)),
+        None => unbroken(price),
+    };
+    prices.iter().map(line).collect()
+}
+
+/// "There are two prices now. Pick the one to watch.", with [`unclear_lines`] under it. When the same
+/// words stand beside all of them, there is nothing to pick, and the amounts are in the sentence. One
+/// alone stands where the price was, but not with all of its words. None where the host named no prices,
+/// or too many to read in a few lines.
 #[must_use]
 pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
     if let [one] = prices {
@@ -310,10 +328,12 @@ pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
         3 => "three",
         _ => return None,
     };
+    if choices(prices).len() > 1 {
+        return Some(format!("There are {count} prices now. Pick the one to watch."));
+    }
     let shown: Vec<String> = prices.iter().map(unbroken).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
-    let way = if choices(prices).len() > 1 { "Pick the one to watch." } else { "Troupe can watch the lowest one." };
-    Some(format!("There are {count} prices now: {}. {way}", name_list(&shown)))
+    Some(format!("There are {count} prices now: {}. Troupe can watch the lowest one.", name_list(&shown)))
 }
 
 /// The reason with this code. None for one that is not about a page.

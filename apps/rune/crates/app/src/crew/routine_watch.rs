@@ -2,7 +2,7 @@
 //! now and watching again. The host looks; nothing here does.
 
 use model::crew_routine_event::active_hours;
-use model::crew_routine_page::{Tell, Watch, stopped_words, unclear_words};
+use model::crew_routine_page::{Tell, Watch, stopped_words, unclear_lines, unclear_words};
 use model::crew_routines::{CrewRoutine, RunStatus};
 use rune::{El, Tx, col, row, text};
 use serde_json::{Value, json};
@@ -96,6 +96,12 @@ pub(super) fn reason(routine: &CrewRoutine) -> String {
         }
         problem => problem.map_or(COULD_NOT_LOOK, stopped_words).to_owned(),
     }
+}
+
+/// Under [`reason`], what the page says beside each price it asks about.
+pub(super) fn reason_lines(routine: &CrewRoutine) -> Vec<String> {
+    let asks = routine.is_failing() && routine.page_problem() == Some(CrewPageProblem::PriceUnclear);
+    routine.page.as_ref().filter(|_| asks).map_or_else(Vec::new, |page| unclear_lines(&page.prices))
 }
 
 /// The same in a few words, where a row has no room for more.

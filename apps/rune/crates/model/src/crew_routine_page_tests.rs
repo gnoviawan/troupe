@@ -192,8 +192,25 @@ fn of_two_amounts_with_the_same_words_the_lower_one_is_the_choice() {
     assert_eq!(unclear_words(&[]), None);
     let apart = [sale[0].clone(), price("Rp 300.000", 300_000, "250 g")];
     assert_eq!(shown(&apart).len(), 2);
-    let words = "There are two prices now: Rp 1.150.000 and Rp 300.000. Pick the one to watch.";
-    assert_eq!(unclear_words(&apart), Some(on_one_line(words)));
+    assert_eq!(unclear_words(&apart).as_deref(), Some("There are two prices now. Pick the one to watch."));
+}
+
+#[test]
+fn a_question_has_the_words_of_the_page_beside_each_amount() {
+    let price = |shown: &str, whole: u64, beside: Option<&str>| CrewPagePrice {
+        amount: amount(whole),
+        currency: "IDR".to_owned(),
+        shown: shown.to_owned(),
+        read_as: None,
+        beside: beside.map(str::to_owned),
+    };
+    let both = [price("Rp 1.150.000", 1_150_000, Some("Kopi Gayo 1 kg")), price("Rp 850.000", 850_000, Some("Kopi Gayo (from)"))];
+    assert_eq!(unclear_lines(&both), ["Rp\u{a0}1.150.000 · Kopi Gayo 1 kg", "Rp\u{a0}850.000 · Kopi Gayo (from)"]);
+    assert_eq!(unclear_lines(&both[1..]), ["Beside it on the page: Kopi Gayo (from)"]);
+    let bare = [price("Rp 1.150.000", 1_150_000, None), price("Rp 850.000", 850_000, Some("Mulai dari"))];
+    assert_eq!(unclear_lines(&bare), ["Rp\u{a0}1.150.000", "Rp\u{a0}850.000 · Mulai dari"]);
+    let same = [both[0].clone(), price("Rp 850.000", 850_000, Some("Kopi Gayo 1 kg"))];
+    assert!(unclear_lines(&same).is_empty() && unclear_lines(&[]).is_empty());
 }
 
 #[test]

@@ -268,6 +268,10 @@ pub(super) fn failing_words<'a>(
 ) -> Option<El> {
     let words = failing_reason(s, whose.into().name(), routine)?;
     let c = &t.colors;
+    let font = sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 });
+    let lines = watch::reason_lines(routine).into_iter().enumerate().map(|(n, line)| {
+        text(line).key(format!("{key}-price-{n}")).font(font).color(c.foreground).wrap()
+    });
     Some(
         row()
             .key(key.to_owned())
@@ -277,15 +281,20 @@ pub(super) fn failing_words<'a>(
             .items_start()
             .child(icon(&i::ALERT_TRIANGLE, 14.0).color(c.warning).mt(if phone { 3.0 } else { 1.0 }).a11y_hidden())
             .child(
-                text(words)
-                    .key(format!("{key}-why"))
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                    .color(c.muted_foreground)
-                    .wrap()
-                    .max_lines(if phone { 5 } else { 3 })
+                col()
                     .grow(1.0)
                     .shrink()
-                    .min_w(0.0),
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        text(words)
+                            .key(format!("{key}-why"))
+                            .font(font)
+                            .color(c.muted_foreground)
+                            .wrap()
+                            .max_lines(if phone { 5 } else { 3 }),
+                    )
+                    .children(lines),
             ),
     )
 }

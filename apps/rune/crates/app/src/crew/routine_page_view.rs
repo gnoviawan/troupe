@@ -236,11 +236,12 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[&CrewPagePrice], locked: 
         let words = text(beside.clone()).font(font(400.0)).color(c.muted_foreground);
         let amount = text(price.shown.clone()).font(font(500.0)).color(c.foreground).single_line();
         // On a phone the words have the whole width, under the amount. Beside it they begin under one another.
+        // They are never cut, because the end can say what the amount is: "(from)".
         let named = if touch {
-            let words = (!beside.is_empty()).then(|| words.wrap().max_lines(3));
+            let words = (!beside.is_empty()).then(|| words.wrap());
             col().grow(1.0).shrink().min_w(0.0).child(amount).children(words)
         } else {
-            let words = words.single_line().truncate_fade_width(FADE).grow(1.0).shrink().min_w(0.0);
+            let words = words.wrap().grow(1.0).shrink().min_w(0.0);
             row().grow(1.0).shrink().min_w(0.0).gap(10.0).items_center().child(amount.min_w(84.0).shrink_by(0.0)).child(words)
         };
         let row = row()
