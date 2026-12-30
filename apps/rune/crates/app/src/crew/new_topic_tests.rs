@@ -178,6 +178,7 @@ fn the_row_in_the_plus_puts_a_strip_over_the_words_and_sends_nothing() {
             } else {
                 rt.update(|s, tx| assert!(s.composer_skill(&host, TOPIC, tx)));
                 rt.settle_all();
+                rt.frame(0.1);
             }
             assert!(present(&rt, STRIP) && says(&rt, BEGINS), "{size:?} {host:?}");
             let with = if host == shop() { "New topic in Shop team" } else { "New topic with Raka" };
