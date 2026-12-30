@@ -32,10 +32,10 @@ impl Circles {
         json!({"providerCode": WENT_IN_CIRCLES, "times": self.times})
     }
 
-    /// "The same step gave the same answer 5 times."
+    /// "The same step gave the same answer 5 times." A line never ends between the number and "times".
     #[must_use]
     pub fn same_step(self) -> String {
-        let often = self.times.map_or_else(|| "again and again".to_owned(), |times| format!("{times} times"));
+        let often = self.times.map_or_else(|| "again and again".to_owned(), |times| format!("{times}\u{a0}times"));
         format!("The same step gave the same answer {often}.")
     }
 

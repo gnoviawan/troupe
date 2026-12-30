@@ -239,6 +239,7 @@ fn a_run_that_ended_is_told_once_in_the_words_of_the_push() {
 fn a_run_that_went_in_circles_is_told_as_the_push_tells_it() {
     let told_with = |run: Value, turn: Value| {
         let mut s = away();
+        s.push.hide_content = false;
         let mut frame = groups(Some("failed"), 3);
         let mut said = conversation("failed", "");
         for (into, fields) in [(&mut frame["groups"][0]["routineEnded"], run), (&mut said["entries"][1], turn)] {

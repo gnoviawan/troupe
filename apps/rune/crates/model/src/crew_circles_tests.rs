@@ -9,7 +9,7 @@ fn circles(times: Option<u32>) -> Circles {
 
 #[test]
 fn the_sentence_names_the_number_that_the_host_counted() {
-    assert_eq!(circles(Some(5)).stopped("Mia"), "Mia stopped. The same step gave the same answer 5 times.");
+    assert_eq!(circles(Some(5)).stopped("Mia"), "Mia stopped. The same step gave the same answer 5\u{a0}times.");
     for none in [None, Some(0), Some(1)] {
         assert_eq!(circles(none).stopped("Mia"), "Mia stopped. The same step gave the same answer again and again.");
     }
@@ -19,7 +19,7 @@ fn the_sentence_names_the_number_that_the_host_counted() {
 #[test]
 fn a_notice_says_what_the_push_says() {
     assert_eq!(circles(Some(10)).notice("Mia"), notices::in_circles("Mia", 10));
-    assert_eq!(circles(Some(10)).notice("Mia").shown, circles(Some(10)).stopped("Mia"));
+    assert_eq!(circles(Some(10)).notice("Mia").shown, circles(Some(10)).stopped("Mia").replace('\u{a0}', " "));
     let uncounted = circles(None).notice("Mia");
     assert_eq!((uncounted.shown, uncounted.hidden), (circles(None).stopped("Mia"), notices::failed("Mia").hidden));
 }

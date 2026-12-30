@@ -30,7 +30,7 @@ pub fn chat_scene(s: &mut State) {
     talk_scenes::doing_scene(s);
     let asked = crate::ids::now_ms() as i64 - 95_000;
     let looks = (0..5).map(|n| {
-        json!({"toolCallId": format!("find-{n}"), "title": "mcp__gmail__search_messages", "kind": "other", "status": "failed", "timestamp": asked + n * 6_000})
+        json!({"toolCallId": format!("find-{n}"), "title": "mcp__gmail__search_messages", "kind": "other", "status": "failed", "timestamp": asked + 4_000 + n * 6_000})
     });
     let looks = Value::Array(looks.collect());
     s.session.chat.acp.tool_calls.insert("crew-mia".into(), serde_json::from_value(looks).expect("scene tools"));

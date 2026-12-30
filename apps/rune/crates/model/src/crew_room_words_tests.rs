@@ -64,7 +64,7 @@ fn a_turn_that_went_in_circles_says_how_often_when_the_host_does() {
         turn.as_object_mut().expect("a turn").extend(fields.as_object().expect("fields").clone());
         failure_words(&serde_json::from_value(turn).expect("a turn"), None)
     };
-    assert_eq!(words(json!({"times": 5})), "Raka stopped. The same step gave the same answer 5 times.");
+    assert_eq!(words(json!({"times": 5})), "Raka stopped. The same step gave the same answer 5\u{a0}times.");
     for silent in [json!({}), json!({"times": null}), json!({"times": "five"})] {
         assert_eq!(words(silent), "Raka stopped. The same step gave the same answer again and again.");
     }
