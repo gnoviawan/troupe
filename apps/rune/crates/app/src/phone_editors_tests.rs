@@ -240,3 +240,58 @@ fn the_drawer_opens_with_its_search_unfocused() {
     let source = include_str!("phone.rs");
     assert!(source.contains("\"Search chats…\""), "React's placeholder, with its ellipsis");
 }
+
+/// `mobileFileExplorerFolder`: the sheet opens where it was left, per project, after a reload too.
+#[test]
+fn the_files_sheet_opens_where_it_was_left() {
+    use client::ws::{Command, Output};
+    use troupe_protocol::ws::WsRequestType;
+    let calls = |s: &State, kind: WsRequestType| -> Vec<(u64, serde_json::Value)> {
+        s.session.sync.sent.iter().filter_map(|c| match c {
+            Command::Call { call, kind: k, payload, .. } if *k == kind && payload["key"].as_str().is_some_and(|key| key.ends_with("mobile-file-explorer/p-a")) => Some((*call, payload.clone())),
+            _ => None,
+        }).collect()
+    };
+    let shown = |s: &State| s.session.explorer.phone_folder();
+    let opened = |stored: serde_json::Value| {
+        let mut rt = drawer(|_| {});
+        rt.state.session.explorer.step(model::explorer::Event::Root(Some("/w/alpha".into())));
+        rt.update_if(|s, _| {
+            s.open_files();
+            true
+        });
+        assert_eq!(shown(&rt.state).as_deref(), Some("/w/alpha"), "until the answer comes");
+        let (call, _) = calls(&rt.state, WsRequestType::StoreRead).pop().expect("the folder is asked for");
+        rt.state.apply(Output::Reply { call, result: Ok(Some(serde_json::json!({ "revision": 1, "value": { "_version": 1, "data": stored } }))) });
+        rt
+    };
+    let mut rt = opened(serde_json::json!("/w/alpha/src"));
+    let first = calls(&rt.state, WsRequestType::StoreRead).len();
+    assert_eq!(shown(&rt.state).as_deref(), Some("/w/alpha/src"));
+    crate::tests::polled(&mut rt);
+    assert!(calls(&rt.state, WsRequestType::StoreWrite).is_empty(), "nothing moved");
+    rt.state.session.explorer.browse("/w/alpha/src/app".into());
+    crate::tests::polled(&mut rt);
+    crate::tests::polled(&mut rt);
+    let writes = calls(&rt.state, WsRequestType::StoreWrite);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].1["value"]["data"], "/w/alpha/src/app");
+    rt.state.close(ui::explorer::FILES);
+    rt.state.open_files();
+    assert_eq!(shown(&rt.state).as_deref(), Some("/w/alpha/src/app"));
+    assert_eq!(calls(&rt.state, WsRequestType::StoreRead).len(), first, "read once");
+
+    for outside in ["/w/beta", "/w/alphabet", "/w/alpha/../beta"] {
+        assert_eq!(shown(&opened(serde_json::json!(outside)).state).as_deref(), Some("/w/alpha"), "{outside}");
+    }
+}
+
+#[test]
+fn a_project_at_the_root_of_the_disk_can_be_browsed() {
+    for (root, inside) in [("/", "/tmp"), ("C:\\", "C:\\work"), ("/w/alpha", "/w/alpha/src")] {
+        let mut x = ui::explorer::Explorer::default();
+        x.step(model::explorer::Event::Root(Some(root.into())));
+        x.browse(inside.into());
+        assert_eq!(x.phone_folder().as_deref(), Some(inside));
+    }
+}

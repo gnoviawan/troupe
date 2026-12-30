@@ -299,7 +299,8 @@ pub fn base_name(path: &str) -> &str {
 /// `path` is `dir` or inside it.
 #[must_use]
 pub fn is_within(path: &str, dir: &str) -> bool {
-    path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with(['/', '\\']))
+    // A root such as `/` or `C:\\` ends in its separator.
+    path == dir || path.strip_prefix(dir.trim_end_matches(['/', '\\'])).is_some_and(|rest| rest.starts_with(['/', '\\']))
 }
 
 /// A name for a copy of `name` that `taken` does not hold: with [`Copies::Keep`], `name` itself

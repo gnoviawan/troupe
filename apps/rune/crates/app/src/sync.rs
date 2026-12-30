@@ -218,6 +218,8 @@ pub(crate) enum Pending {
     LimitResume(Box<crate::limits::ResumeCall>),
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
+    /// The folder a project's Files sheet showed last.
+    PhoneFolder(String),
     /// Web Push VAPID configuration read (`push.config`).
     PushConfig(u64),
     /// Web Push subscription registration (`push.subscribe`).
@@ -1365,6 +1367,7 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
+            Pending::PhoneFolder(project) => self.phone_folder_read(&project, result),
             Pending::PushConfig(generation) => self.push_config_replied(generation, result),
             Pending::PushSubscribe(generation) => self.push_subscribe_replied(generation, result),
             Pending::PushUnsubscribe(generation) => {
