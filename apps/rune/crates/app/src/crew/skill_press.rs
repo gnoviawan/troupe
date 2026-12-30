@@ -6,11 +6,11 @@ use model::acp::Event;
 use model::acp::types::{Role, SessionStatus};
 use model::crew_posts::turn_id;
 use model::crew_rooms::{Turn, TurnState, scope_group};
+use model::crew_skills::{TEACH, teach_in_group};
 use rune::{El, row};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_crew_words::sent_by_app::{TEACH, teach_in_group};
 use troupe_protocol::ws::WsError;
 use ui::{IconActionButton, IconActionSize};
 
