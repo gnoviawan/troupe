@@ -179,7 +179,7 @@ fn the_ordinary_notice_of_it_can_be_dismissed_too() {
 
     let mut changing = drawn(scenes::chat_scene, SIZES[0]);
     update(&mut changing, |s| {
-        s.crew.takes_another_ai = true;
+        s.crew.takes.another_ai = true;
         s.go_on_with(CHAT, "acp-registry:codex-acp", true);
     });
     assert!(tells(&changing, "Mia goes on with") && !says(&changing, "Mia stopped."), "on her way to another AI");
