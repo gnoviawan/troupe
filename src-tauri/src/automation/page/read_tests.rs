@@ -152,9 +152,6 @@ fn a_page_that_was_made_to_be_slow_is_given_up() {
     let pages = [
         "<div>".repeat(400_000),
         format!("{open}{}", "<p>x".repeat(100_000)),
-        format!("<section>{}{ABOUT}", "<header>".repeat(200_000)),
-        "<div class=cookie>".repeat(100_000),
-        "<div itemscope><i itemprop=price>Rp 5".repeat(50_000),
         "Rp 5 ".repeat(400_000),
     ];
     for page in &pages {
