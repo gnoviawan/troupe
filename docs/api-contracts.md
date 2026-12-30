@@ -2247,7 +2247,9 @@ know files, and one that does shows only the files.
 ```
 
 - `state` is `queued`, `running`, `done`, `failed`, `stopped` or `refused`. Show a state,
-  `cause` or `reason` you do not know in plain words.
+  `cause` or `reason` you do not know in plain words. A `running` turn has `startedAt`. While
+  the host only tries whether a turn can start, it is `queued`; older hosts say `running`
+  then, without `startedAt`.
 - `memberName` is the name when the turn was made. `text` is the reply once the turn
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
@@ -2407,8 +2409,7 @@ How it runs:
   first one was replaced, the request stands there in full.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
-  go on in the same order, and so does a `running` turn without `startedAt`: it was still
-  waiting for a free place for its agent.
+  go on in the same order, also one that was still waiting for a free place for its agent.
 - **Lost chat:** when the member's chat for a group does not open any more, the turn goes on
   in a new chat and has `reason` `new_chat`. This happens at once when the agent says that it
   does not have the session, and otherwise after 3 failures in a row over at least 30 minutes.

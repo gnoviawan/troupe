@@ -293,6 +293,47 @@ async fn answered_once(real: &RealHost) -> (Host, Turn) {
     (host, turn)
 }
 
+/// The host takes the turn at each look, and puts it back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_topic_that_waits_is_never_shown_at_work() {
+    let Some(real) = RealHost::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let (host, _) = answered_once(&real).await;
+    let old = host.never_ends(A_HELPER);
+    let (out, mut frames) = outbound_channel(256, 15);
+    let watches = host.relay.watches();
+    let scope = watch::group_scope(GROUP);
+    watches
+        .subscribe(WatchKind::Crew, &scope, &out, || Value::Null)
+        .unwrap();
+    let topic = host.topic("mode", &[]).1.remove(0);
+    host.waits_here(&topic).await;
+    for _ in 0..20 {
+        host.engine.wake();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let mut states = Vec::new();
+    while let Ok(Some(frame)) =
+        tokio::time::timeout(Duration::from_millis(100), frames.recv()).await
+    {
+        let Outbound::Watch(frame) = frame else {
+            continue;
+        };
+        let delta = frame.delta_value().cloned().unwrap_or_default();
+        let rows = delta["entries"].as_array().into_iter().flatten();
+        let rows = rows.filter(|row| row["id"] == json!(topic.id));
+        states.extend(rows.map(|row| row["state"].clone()));
+    }
+    assert!(!states.is_empty());
+    assert!(states.iter().all(|state| state == "queued"), "{states:?}");
+    old.activity.lock().running_subagents = 0;
+    host.engine.wake();
+    host.begins_the_topic(&topic).await;
+    host.quit_all().await;
+}
+
 /// Nothing else ends a helper whose end never comes, or a question that nobody
 /// answers. The turn would wait for a day.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

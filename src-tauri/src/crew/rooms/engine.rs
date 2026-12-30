@@ -567,8 +567,8 @@ impl RoomsEngine {
         [pause, job_is_due, Some(ROUND)].into_iter().flatten().min()
     }
 
-    /// Starts, ends or marks one queued turn. Answers the turn when it
-    /// changed.
+    /// Starts, ends or marks one queued turn. Answers the turn when clients see
+    /// a change. They see that it started once it begins ([`Self::begin`]).
     fn step(self: &Arc<Self>, crew: &CrewState, turn: &Turn) -> rusqlite::Result<Option<Turn>> {
         let member = match seat(crew, turn) {
             Ok(member) => member,
@@ -626,8 +626,8 @@ impl RoomsEngine {
             );
             taken
         };
-        tokio::spawn(Arc::clone(self).run(taken.clone(), cancel));
-        Ok(Some(taken))
+        tokio::spawn(Arc::clone(self).run(taken, cancel));
+        Ok(None)
     }
 
     fn give_up(&self, turn: &Turn, reason: &'static str) -> rusqlite::Result<Option<Turn>> {
