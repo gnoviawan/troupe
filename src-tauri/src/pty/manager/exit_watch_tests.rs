@@ -211,3 +211,32 @@ fn the_reader_hangs_up_a_shell_s_jobs_before_it_reaps_the_shell() {
     assert!(reapable, "the shell never exited");
     assert!(gone, "the background job outlived its shell");
 }
+
+/// A job that does not hold the PTY open: EOF comes as the shell exits, so the
+/// reader and the watcher race for it on every Unix, as they do on macOS for
+/// any job (#2683).
+#[tokio::test]
+async fn a_job_that_does_not_hold_the_pty_is_hung_up_too() {
+    let manager = crate::web::test_pty_manager();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut survivors = 0;
+    for round in 0..20 {
+        let pid_file = dir.path().join(format!("job-{round}.pid"));
+        let script = format!(
+            "set -m; sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > '{}'; exit 0",
+            pid_file.display()
+        );
+        let spawned = manager
+            .spawn(shell_running(script), None)
+            .await
+            .expect("spawn");
+        let job = read_pid(&pid_file).await;
+        if !wait_gone(job).await {
+            survivors += 1;
+            // SAFETY: `kill` has no memory-safety preconditions.
+            unsafe { libc::kill(job, libc::SIGKILL) };
+        }
+        manager.force_kill(&spawned.info.id).await.unwrap();
+    }
+    assert_eq!(survivors, 0, "jobs outlived their shell");
+}
