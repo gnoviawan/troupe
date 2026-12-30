@@ -76,6 +76,9 @@ struct Step {
     title: Option<Fingerprint>,
     /// `None` while the AI told none.
     input: Option<Fingerprint>,
+    /// The files and folders it is about. Cursor tells the folder of a search
+    /// only there.
+    places: Option<Fingerprint>,
     /// What a command printed, in the pieces it came in.
     printed: Sha256,
     has_printed: bool,
@@ -90,6 +93,7 @@ struct Heard<'a> {
     tool: &'a Value,
     title: Option<Fingerprint>,
     input: Option<Fingerprint>,
+    places: Option<Fingerprint>,
     end: Option<End>,
 }
 
@@ -243,6 +247,7 @@ impl Step {
             kind: "other".to_string(),
             title: None,
             input: None,
+            places: None,
             printed: Sha256::new(),
             has_printed: false,
             is_beside,
@@ -255,6 +260,7 @@ impl Step {
             tool,
             title,
             input,
+            places,
             end,
         } = heard;
         if let Some(kind) = tool["kind"].as_str() {
@@ -263,6 +269,7 @@ impl Step {
         self.is_hosts |= is_hosts_own(tool, &self.kind);
         self.title = title.or(self.title);
         self.input = input.or(self.input);
+        self.places = places.or(self.places);
         for key in ["terminal_output_delta", "terminal_output"] {
             let printed = tool["_meta"][key]["data"].as_str();
             if let Some(printed) = printed.filter(|printed| !printed.is_empty()) {
@@ -286,7 +293,7 @@ impl Step {
         }
         all.update(input);
         all.update(self.printed.finalize());
-        for part in [self.title, end.answer] {
+        for part in [self.title, self.places, end.answer] {
             all.update([u8::from(part.is_some())]);
             all.update(part.unwrap_or_default());
         }
@@ -307,6 +314,7 @@ impl<'a> Heard<'a> {
             tool,
             title: Marks::of(&[&tool["title"]], id, None),
             input: Marks::of(&[&tool["rawInput"]], id, None),
+            places: Marks::of(&[&tool["locations"]], id, None),
             end: status.map(|status| End {
                 status,
                 answer: Marks::of(&[&tool["rawOutput"], &tool["content"], exit], id, notes),

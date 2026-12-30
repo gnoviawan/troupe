@@ -145,6 +145,27 @@ fn another_tool_input_or_answer_is_another_step() {
     turn.begins_anew("each of them was in between");
 }
 
+/// Cursor tells the folder of a search only beside the input, and of the answer
+/// only how many files there are.
+#[test]
+fn the_same_search_in_another_folder_is_another_step() {
+    let search = |folder: String| {
+        json!({ "kind": "search", "title": "Find `*.pdf`", "rawInput": { "pattern": "*.pdf" },
+                "locations": [{ "path": folder }] })
+    };
+    let none = |_| json!({ "status": "completed", "rawOutput": { "totalFiles": 0 } });
+    assert!(!stops(|step| search(format!("/home/{step}")), none));
+    assert!(stops(|_| search("/home".to_string()), none));
+    // It may say so only at the end.
+    let ends = |step: usize| {
+        with(
+            none(step),
+            json!({ "locations": [{ "path": format!("/home/{step}") }] }),
+        )
+    };
+    assert!(!stops(|_| search("/home".to_string()), ends));
+}
+
 #[test]
 fn a_step_without_an_input_or_an_answer_never_counts() {
     let input = json!({ "command": "true" });
