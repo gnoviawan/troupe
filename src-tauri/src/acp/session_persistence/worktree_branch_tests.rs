@@ -256,6 +256,33 @@ async fn rename_rewrites_every_matching_session_across_path_forms_including_clos
     let _ = fs::remove_dir_all(root);
 }
 
+/// The web route sends the canonical path; a session of a project opened
+/// through a symlink holds the other spelling.
+#[cfg(unix)]
+#[tokio::test]
+async fn rename_reaches_a_session_that_holds_a_symlinked_path() {
+    let root = temp_dir("symlink");
+    let persistence = open(&root).await;
+    let real = root.join("real").join("wt");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    let linked = root.join("link").join("wt");
+    register(&persistence, &root, "linked", linked.to_str(), true).await;
+    register(&persistence, &root, "other", root.to_str(), true).await;
+
+    let canonical = fs::canonicalize(&real).unwrap();
+    let count = persistence
+        .rename_worktree_branch(canonical.to_str().unwrap(), "chat/mine", true)
+        .await
+        .unwrap();
+
+    assert_eq!(count, 1);
+    let branch = |id: &str| persistence.metadata(id).unwrap().worktree_branch;
+    assert_eq!(branch("linked").as_deref(), Some("chat/mine"));
+    assert_eq!(branch("other").as_deref(), Some("chat/ab12cd34"));
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn rename_by_hand_flips_source_to_user_only_on_carriers() {
     let root = temp_dir("by-hand");

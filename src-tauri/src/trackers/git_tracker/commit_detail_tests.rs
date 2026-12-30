@@ -41,8 +41,8 @@ fn unique_temp_dir(tag: &str) -> TestDir {
 
 fn git(cwd: &std::path::Path, args: &[&str]) -> String {
     // Longer than the 2s poll default: `add`/`commit` of ~1000 files can
-    // outlast it on a loaded CI machine.
-    let out = GitTracker::run_git_command_with_timeout(cwd.to_str().unwrap(), args, 30_000)
+    // outlast it on a loaded CI machine, and 30s was not enough on Windows.
+    let out = GitTracker::run_git_command_with_timeout(cwd.to_str().unwrap(), args, 120_000)
         .expect("git command should run");
     assert!(
         out.status.success(),
@@ -526,10 +526,15 @@ fn it_signed_commit_detail_ignores_show_signature() {
     {
         return;
     }
-    let home = unique_temp_dir("gpg-home");
-    std::fs::set_permissions(&*home, std::fs::Permissions::from_mode(0o700))
+    // The agent's socket sits in this folder and a socket path is at most 104
+    // bytes on macOS, where the temp dir alone is about half of that.
+    let home = tempfile::Builder::new()
+        .prefix("tgpg-")
+        .tempdir_in("/tmp")
+        .expect("gpg home");
+    std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700))
         .expect("gpg home mode");
-    let home_s = home.to_str().unwrap();
+    let home_s = home.path().to_str().unwrap();
     let gen = std::process::Command::new("gpg")
         .env("GNUPGHOME", home_s)
         .args([

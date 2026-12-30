@@ -49,6 +49,14 @@ const HOME_HARNESS_SKILL_DIRS: &[&str] = &[
     ".gemini/skills",
 ];
 
+/// Join a `/`-separated folder from the lists above one part at a time, so a
+/// Windows path has one kind of separator.
+fn join_rel(base: &Path, rel: &str) -> PathBuf {
+    let mut path = base.to_path_buf();
+    path.extend(rel.split('/'));
+    path
+}
+
 /// Upper bound for the walk from the project root to its git root.
 const MAX_ANCESTOR_DEPTH: usize = 32;
 
@@ -140,17 +148,17 @@ pub fn list_skill_files_with_roots(
             return Err(format!("project root must be absolute, got: {root}"));
         }
         for dir in project_dirs(&root_path) {
-            roots.extend(PROJECT_SKILL_DIRS.iter().map(|rel| dir.join(rel)));
+            roots.extend(PROJECT_SKILL_DIRS.iter().map(|rel| join_rel(&dir, rel)));
         }
     }
     if let Some(home) = home {
         roots.push(home.join(".agents").join("skills"));
     }
     if let Some(config) = config_home {
-        roots.extend(CONFIG_SKILL_DIRS.iter().map(|rel| config.join(rel)));
+        roots.extend(CONFIG_SKILL_DIRS.iter().map(|rel| join_rel(config, rel)));
     }
     if let Some(home) = home {
-        roots.extend(HOME_HARNESS_SKILL_DIRS.iter().map(|rel| home.join(rel)));
+        roots.extend(HOME_HARNESS_SKILL_DIRS.iter().map(|rel| join_rel(home, rel)));
     }
 
     let mut seen = HashSet::new();
