@@ -87,6 +87,8 @@ impl CrewState {
             chat_id: chat.clone(),
             place: Place::Personal,
             ended: false,
+            new_topic: false,
+            is_long: false,
         });
         let others = self
             .place_chats
@@ -96,6 +98,8 @@ impl CrewState {
                 chat_id: chat.chat_id.clone(),
                 place: chat.place.clone(),
                 ended: !chat.is_open(),
+                new_topic: false,
+                is_long: false,
             });
         personal.chain(others).collect()
     }
