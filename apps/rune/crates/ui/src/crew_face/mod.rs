@@ -313,6 +313,13 @@ impl Faces {
         };
         let px = (side * SCALE).round() as u32;
         let asked = Look { face, state, size: size_for(side, motion), px, base, edged };
+        // Asked for before the first tap, so that the tap finds it there.
+        let reaction = match motion {
+            Motion::Preview { taps } if base == Layer::Body => {
+                Some((taps, self.ask(cache, Look { base: Layer::Loved, edged: false, ..asked })))
+            }
+            _ => None,
+        };
         let (parts, whole) = self.ask(cache, asked);
         let (look, parts) = if whole {
             self.note_drawn(asked);
@@ -339,14 +346,9 @@ impl Faces {
         if let Some(clip) = motion::body(look.state, look.size) {
             body = body.looping(motion::repeating(clip, frame.unit));
         }
-        let Motion::Preview { taps } = motion else {
+        let Some((taps @ 1.., (reaction, true))) = reaction else {
             return root.child(body);
         };
-        // Asked for before the first tap, so that the tap finds it there.
-        let (reaction, whole) = self.ask(cache, Look { base: Layer::Loved, edged: false, ..asked });
-        if taps == 0 || !whole || look.base != asked.base {
-            return root.child(body);
-        }
         root.child(
             fill()
                 .key(format!("crew-face-hop-{taps}"))

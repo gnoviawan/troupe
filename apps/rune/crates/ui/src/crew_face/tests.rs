@@ -197,15 +197,18 @@ fn polled(rt: &mut Runtime<S>) {
     rt.frame(0.0);
 }
 
+/// The kind the library gives a picture among the things it paints.
+const PICTURE: f32 = 7.0;
+
 /// The pictures a person sees, and of each whether it is one of [`was_there`]. None may be half
 /// there.
 fn shown(rt: &Runtime<S>) -> Vec<bool> {
-    let seen = rt.instances().iter().filter(|i| i.fill[3] > 0.0);
-    seen.map(|i| {
-        assert_eq!(i.fill[3], 1.0, "it does not fade");
-        i.rect[2] > i.rect[3] * 1.5
-    })
-    .collect()
+    let painted = rt.instances().iter().filter(|i| i.fill[3] > 0.0);
+    painted
+        .inspect(|i| assert_eq!(i.fill[3], 1.0, "nothing fades"))
+        .filter(|i| i.params[1] == PICTURE)
+        .map(|i| i.rect[2] > i.rect[3] * 1.5)
+        .collect()
 }
 
 const SIDE: f32 = 64.0;
