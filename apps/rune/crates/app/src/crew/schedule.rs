@@ -16,7 +16,7 @@ use super::about::routines::routine_row;
 use super::local_time;
 use super::member_view::{older_title, older_ways};
 use super::page::{self, Page};
-use super::routine_app::Fix;
+use super::routine_app::{Fix, failing_fix, stands_now, watch};
 use super::routine_ask::{AskNote, ask, first_words};
 use super::routine_parts::{FADE, row_words, runs_failed, time, when_words};
 use super::routines::RunsOf;
@@ -342,6 +342,10 @@ fn week(s: &State, t: &'static Tokens, phone: bool) -> El {
         let (name, date) = day_words(day.start, now);
         groups.push((name, Some(date), day_rows(s, t, &day, now, phone)));
     }
+    let over: Vec<El> = schedule::over(list).into_iter().filter_map(|r| over_row(s, t, r, phone)).collect();
+    if !over.is_empty() {
+        groups.push(("Done watching".to_owned(), None, over));
+    }
     let paused: Vec<El> = schedule::paused(list, now).into_iter().filter_map(|r| paused_row(s, t, r, phone)).collect();
     if !paused.is_empty() {
         groups.push(("Paused".to_owned(), None, paused));
@@ -526,6 +530,9 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
         }
         Went::Often { done: 0, .. } => "Several times".to_owned(),
         Went::Often { done, .. } => times(done, cut(s)),
+        Went::AllDay { .. } if routine.is_some_and(CrewRoutine::is_page) => {
+            routine.and_then(|routine| page_words(s, routine)).unwrap_or_else(|| "Nothing yet".to_owned())
+        }
         // The host counted these itself, so none can be missing.
         Went::AllDay { done, .. } => times(done, cut(s) && routine.is_none_or(|r| r.events_today.is_none())),
     };
@@ -535,7 +542,10 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     };
     let fix = match slot.went {
         Went::Run(run) => fix_button(s, t, run, slot.name, phone),
-        _ => routine.and_then(|routine| pick(s, t, routine, phone)),
+        _ => routine.and_then(|routine| {
+            let key = format!("crew-schedule-page-{}", routine.id);
+            pick(s, t, routine, phone).or_else(|| failing_fix(s, t, routine, &key, phone).filter(|_| routine.is_page()))
+        }),
     };
     let label = format!("{at}, {}, {}, {words}", slot.name, owner.name());
     let who = routine.map_or_else(|| owner.name().to_owned(), |routine| who(owner, routine, true, phone));
@@ -588,7 +598,8 @@ pub(super) fn pressable(line: El, t: &Tokens) -> El {
 /// 08:00". `dated` is for a row that stands under its day.
 pub(super) fn who(owner: Owner, routine: &CrewRoutine, dated: bool, phone: bool) -> String {
     if !phone {
-        return owner.name().to_owned();
+        let what = watch::beside_name(routine);
+        return what.map_or_else(|| owner.name().to_owned(), |what| format!("{}, {what}", owner.name()));
     }
     let when = match When::parse(&routine.when) {
         When { repeat: Repeat::Once, at, .. } if dated => format!("once at {}", local_time::clock(at)),
@@ -644,6 +655,27 @@ fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: boo
         .key(format!("crew-schedule-proposal-{}", routine.id))
         .label(format!("Check {}, {}", routine.name, owner.name()));
     Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)))
+}
+
+/// How the page of an all-day row is at the last look, or that it cannot be read. The panel says why.
+fn page_words(s: &State, routine: &CrewRoutine) -> Option<String> {
+    if routine.is_failing() { Some("Can't look there".to_owned()) } else { stands_now(s, routine) }
+}
+
+/// A watch that turned itself off, with the way to begin it again.
+fn over_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {
+    let owner = Owner::of(s, &routine.whose)?;
+    let words = watch::over_words(routine)?;
+    let words = words.split(". ").next().unwrap_or(&words).to_owned();
+    let again = watch::again_button(s, t, routine, &format!("crew-schedule-{}", routine.id), phone);
+    let label = format!("Open {}, {}, {words}", routine.name, owner.name());
+    let edge = Edge::of(&words, phone);
+    let out = line(s, t, owner, &routine.name, String::new(), who(owner, routine, false, phone), true, phone);
+    let out = ended(out, Some(word(t, words, None, phone)), Some(again), edge)
+        .key(format!("crew-schedule-over-{}", routine.id))
+        .label(label);
+    let id = routine.id.clone();
+    Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&id)))
 }
 
 fn paused_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {

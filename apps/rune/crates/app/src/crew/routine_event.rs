@@ -2,14 +2,16 @@
 //! hours, and its round trip to the host's `when`.
 
 use model::crew_app_source::{AppSource, plain, readable};
-use model::crew_routine_event::{ActiveHours, DEFAULT_CADENCE, active_hours, app_name, every_ms};
-use model::crew_routine_when::parse_time;
-use rune::TextEdit;
+use model::crew_routine_event::{DEFAULT_CADENCE, app_name};
 use serde_json::{Map, Value, json};
 
 use super::app_source::{Fault, Host, Picker};
 use super::routine_dialog;
 use super::routine_draft::UNDER_WHEN;
+
+#[path = "routine_rhythm.rs"]
+mod rhythm;
+pub(crate) use rhythm::Rhythm;
 
 /// How much of one value the When row shows.
 const SHOWN: usize = 120;
@@ -41,13 +43,7 @@ pub(crate) enum Missing {
 
 pub(crate) struct Event {
     pub picker: Picker,
-    pub every_ms: u64,
-    /// Only between two times of the day.
-    pub between: bool,
-    pub from: TextEdit,
-    pub to: TextEdit,
-    /// The stored zone. None for hours nobody has saved, which are this device's.
-    pub zone: Option<String>,
+    pub rhythm: Rhythm,
     /// The trigger as the host has it, with whatever this client does not know.
     kept: Value,
 }
@@ -56,11 +52,7 @@ impl Event {
     pub fn new(member: &str) -> Event {
         Event {
             picker: Picker::new(member),
-            every_ms: DEFAULT_CADENCE,
-            between: false,
-            from: TextEdit::new("08:00"),
-            to: TextEdit::new("20:00"),
-            zone: None,
+            rhythm: Rhythm::new(DEFAULT_CADENCE),
             kept: Value::Object(Map::new()),
         }
     }
@@ -71,19 +63,7 @@ impl Event {
         if let Some(source) = AppSource::parse(when) {
             self.picker.load(source, app_name(when, label));
         }
-        if let Some(every) = every_ms(when) {
-            self.every_ms = every;
-        }
-        self.show_hours(active_hours(when));
-    }
-
-    fn show_hours(&mut self, hours: Option<ActiveHours>) {
-        self.between = hours.is_some();
-        if let Some(hours) = hours {
-            self.from.replace_text(&hours.from);
-            self.to.replace_text(&hours.to);
-            self.zone = Some(hours.timezone);
-        }
+        self.rhythm.load(when);
     }
 
     /// Take a newer trigger of the host's, except for the parts changed here. Returns those the
@@ -101,39 +81,15 @@ impl Event {
                 self.picker.keep(source);
             }
         }
-        let (was, now) = (every_ms(&old).unwrap_or(DEFAULT_CADENCE), every_ms(when).unwrap_or(DEFAULT_CADENCE));
-        if self.every_ms == was {
-            self.every_ms = now;
-        } else if now != was && now != self.every_ms {
-            both.push(HOW_OFTEN);
-        }
-        let (was, now, mine) = (active_hours(&old), active_hours(when), self.hours(zone));
-        if mine.as_ref() == Ok(&was) {
-            self.show_hours(now);
-        } else if now != was && mine != Ok(now) && !both.contains(&HOW_OFTEN) {
+        if self.rhythm.rebase(&old, when, zone) {
             both.push(HOW_OFTEN);
         }
         both
     }
 
-    /// The hours on screen, or what is wrong with them. `zone` is this device's.
-    pub fn hours(&self, zone: &str) -> Result<Option<ActiveHours>, String> {
-        if !self.between {
-            return Ok(None);
-        }
-        let read = |edit: &TextEdit| parse_time(&edit.text).map(|(hour, minute)| format!("{hour:02}:{minute:02}"));
-        let (Some(from), Some(to)) = (read(&self.from), read(&self.to)) else {
-            return Err("Enter times like 08:00.".to_owned());
-        };
-        if from == to {
-            return Err("Pick two different times.".to_owned());
-        }
-        Ok(Some(ActiveHours { from, to, timezone: self.zone.clone().unwrap_or_else(|| zone.to_owned()) }))
-    }
-
     /// The host's `when`. What was not changed goes back as it came.
     pub fn when(&self, zone: &str) -> Result<Value, Missing> {
-        let hours = self.hours(zone).map_err(Missing::Hours)?;
+        let hours = self.rhythm.hours(zone).map_err(Missing::Hours)?;
         // A trigger this client can't read goes back as it came, until a person picks an app.
         let unread = AppSource::parse(&self.kept).is_none() && self.kept.get("kind").is_some();
         let source = match self.picker.source() {
@@ -146,18 +102,7 @@ impl Event {
         if let Some(source) = source.filter(|source| AppSource::parse(&self.kept).as_ref() != Some(source)) {
             source.write(&mut out);
         }
-        if every_ms(&self.kept).unwrap_or(DEFAULT_CADENCE) != self.every_ms || !unread {
-            out.insert("every_ms".to_owned(), json!(self.every_ms));
-        }
-        if hours != active_hours(&self.kept) {
-            match hours {
-                Some(h) => {
-                    let hours = json!({"from": h.from, "to": h.to, "timezone": h.timezone});
-                    out.insert("active_hours".to_owned(), hours)
-                }
-                None => out.shift_remove("active_hours"),
-            };
-        }
+        self.rhythm.write(&mut out, &self.kept, hours, !unread);
         Ok(Value::Object(out))
     }
 

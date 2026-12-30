@@ -27,6 +27,8 @@ use crate::sync::{CLOSED, Pending};
 pub mod group_scenes;
 #[path = "routine_here.rs"]
 pub(crate) mod here;
+#[path = "routine_page_scenes.rs"]
+pub mod page_scenes;
 #[path = "routine_posted.rs"]
 pub(crate) mod posted;
 #[path = "routine_talk_scenes.rs"]
@@ -129,6 +131,10 @@ pub(crate) enum Act {
     /// The delete of a proposal, seen here at `revision`, whose copy another member now has.
     /// `again` after a link took the first answer with it.
     Replace { id: String, revision: i64, again: bool },
+    /// What can be watched on the page of a form.
+    PageTry,
+    /// A look at the page of this routine now.
+    PageLook(String),
     /// What was said in `group`, to tell that its run `run` ended.
     Told { group: String, run: Ended },
     /// A sentence for the teammate `by`, and whose routine it asks for.
@@ -170,6 +176,8 @@ pub(crate) struct RoutinesUi {
     pub(super) switching: BTreeMap<String, bool>,
     /// Routines whose asleep setting is on its way to the host.
     pub(super) setting: BTreeSet<String>,
+    /// Routines whose page is looked at now, by the call that asks.
+    pub(super) looks: BTreeMap<String, u64>,
     /// The last run each routine's failures were marked seen at, so one look sends one request.
     pub(super) seen: BTreeMap<String, String>,
     /// Commands on the wire, by fingerprint.
@@ -195,6 +203,10 @@ impl RoutinesUi {
         if let Some(draft) = &mut self.dialog {
             draft.event.picker.relink();
         }
+        for draft in self.dialog.iter_mut().chain(&mut self.parked) {
+            draft.page.relink();
+        }
+        self.looks.clear();
         for runs in self.runs.values_mut() {
             runs.call = None;
             runs.stale = true;
@@ -587,6 +599,19 @@ impl State {
     pub(super) fn park_routine(&mut self, draft: Option<Draft>) {
         let Some(draft) = draft else { return };
         log::info!("[crew.routines] keeping the routine that was open");
+        let words = self.goes_on(&draft);
+        let title = if draft.looks_at_page() { "Troupe goes on looking at the page" } else { "Your changes are kept" };
+        // A save on the wire needs them only if it is refused, and says so then.
+        let saving = draft.saving.is_some();
+        self.crew_ui.routines.parked.push(draft);
+        if saving {
+            return;
+        }
+        self.toasts.push(self.now, ToastKind::Info, title, Some(words.as_str()));
+    }
+
+    /// How to come back to a form that waits.
+    pub(super) fn goes_on(&self, draft: &Draft) -> String {
         let how = match &draft.routine {
             Some(_) => "Open the routine again".to_owned(),
             None => {
@@ -594,14 +619,7 @@ impl State {
                 format!("Start a new routine for {name}")
             }
         };
-        let words = format!("{how} to go on where you were.");
-        // A save on the wire needs them only if it is refused, and says so then.
-        let saving = draft.saving.is_some();
-        self.crew_ui.routines.parked.push(draft);
-        if saving {
-            return;
-        }
-        self.toasts.push(self.now, ToastKind::Info, "Your changes are kept", Some(words.as_str()));
+        format!("{how} to go on where you were.")
     }
 
     /// Open the dialog that waits, if the one asked for does.

@@ -308,6 +308,8 @@ mod crew_routine_keep_tests;
 #[cfg(test)]
 mod crew_hire_keep_tests;
 #[cfg(test)]
+mod crew_page_routines_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1952,6 +1954,28 @@ fn window_spec() -> AppSpec<State> {
             ("crew-schedule-group-asked-light", crew::routines::group_scenes::asked_light_scene),
             ("code-crew-routine-group-new", crew::routines::group_scenes::code_new_scene),
             ("code-crew-routine-group-panel", crew::routines::group_scenes::code_panel_scene),
+            ("crew-routine-page-new", crew::routines::page_scenes::new_scene),
+            ("crew-routine-page-new-light", crew::routines::page_scenes::new_light_scene),
+            ("crew-routine-page-looking", crew::routines::page_scenes::looking_scene),
+            ("crew-routine-page-price", crew::routines::page_scenes::price_scene),
+            ("crew-routine-page-prices", crew::routines::page_scenes::prices_scene),
+            ("crew-routine-page-prices-light", crew::routines::page_scenes::prices_light_scene),
+            ("crew-routine-page-changes", crew::routines::page_scenes::changes_scene),
+            ("crew-routine-page-failed", crew::routines::page_scenes::failed_scene),
+            ("crew-routine-page-low", crew::routines::page_scenes::low_scene),
+            ("crew-routine-page-suggested", crew::routines::page_scenes::suggested_scene),
+            ("crew-routine-page-suggested-found", crew::routines::page_scenes::suggested_found_scene),
+            ("crew-routine-page-edit", crew::routines::page_scenes::edit_scene),
+            ("crew-routine-page-panel", crew::routines::page_scenes::panel_scene),
+            ("crew-routine-page-panel-changes", crew::routines::page_scenes::panel_changes_scene),
+            ("crew-routine-page-panel-gone", crew::routines::page_scenes::panel_gone_scene),
+            ("crew-routine-page-panel-reached", crew::routines::page_scenes::panel_reached_scene),
+            ("crew-routine-page-panel-reached-light", crew::routines::page_scenes::panel_reached_light_scene),
+            ("crew-routines-pages", crew::routines::page_scenes::rows_scene),
+            ("crew-schedule-pages", crew::routines::page_scenes::schedule_scene),
+            ("crew-schedule-pages-light", crew::routines::page_scenes::schedule_light_scene),
+            ("crew-schedule-pages-all", crew::routines::page_scenes::schedule_all_scene),
+            ("code-automations-crew-pages", crew::routines::page_scenes::code_scene),
             ("crew-group-routines", crew::routines::talk_scenes::talk_scene),
             ("crew-group-routines-detailed", crew::routines::talk_scenes::detailed_scene),
             ("crew-group-routines-light", crew::routines::talk_scenes::light_scene),

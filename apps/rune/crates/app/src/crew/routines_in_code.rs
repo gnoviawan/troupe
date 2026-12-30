@@ -10,7 +10,7 @@ use ui::type_::sans;
 use ui::{ButtonVariant, Switch, SwitchSize};
 
 use crate::State;
-use crate::crew::routine_app::count_today;
+use crate::crew::routine_app::{stands_now, watch};
 use crate::crew::routine_parts::{read_failed, row_words};
 use crate::crew::local_time;
 use crate::crew::routines::whose::{self, Owner};
@@ -145,7 +145,11 @@ fn routine_row(s: &State, t: &'static Tokens, owner: Owner, routine: &CrewRoutin
         .radius(8.0)
         .child(owner.face(s, 24.0, c.background))
         .child(words)
-        .child(if routine.proposed { check(t, routine, phone) } else { toggle(s, t, routine, phone) });
+        .child(match routine {
+            routine if routine.proposed => check(t, routine, phone),
+            routine if routine.is_over() => watch::again_button(s, t, routine, &format!("code-routine-{}", routine.id), phone),
+            routine => toggle(s, t, routine, phone),
+        });
     pressable(out, t)
         .key(format!("code-routine-{}", routine.id))
         .label(label)
@@ -182,6 +186,9 @@ fn stands(s: &State, t: &Tokens, routine: &CrewRoutine) -> (String, Option<Color
     if routine.proposed {
         return ("Check before it's on".to_owned(), None);
     }
+    if let Some(over) = watch::over_words(routine) {
+        return (over, None);
+    }
     let over = routine.spent(now);
     if !over && !s.crew_ui.routines.switch_on(routine) {
         return ("Paused".to_owned(), None);
@@ -197,14 +204,15 @@ fn stands(s: &State, t: &Tokens, routine: &CrewRoutine) -> (String, Option<Color
     (next.map_or_else(|| went.clone(), |next| format!("{went} · {next}")), ink)
 }
 
-/// How often an app started it today, or how its last run went. None for one that never ran.
+/// How often an app started it today, how its page is, or how its last run went. None for one that never ran.
 fn went(s: &State, t: &Tokens, routine: &CrewRoutine, now: i64) -> (Option<String>, Option<Color>) {
     let c = &t.colors;
     if routine.is_failing() {
-        return (Some("Couldn't check its app".to_owned()), Some(c.warning));
+        let what = if routine.is_page() { "Couldn't look at its page" } else { "Couldn't check its app" };
+        return (Some(what.to_owned()), Some(c.warning));
     }
-    if let Some(times) = count_today(s, routine) {
-        return (Some(times), None);
+    if let Some(stands) = stands_now(s, routine) {
+        return (Some(stands), None);
     }
     let Some(last) = &routine.last_run else { return (None, None) };
     let (how, ink) = match last.status {

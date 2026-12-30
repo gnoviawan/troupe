@@ -1,11 +1,13 @@
-//! What an event routine's row and panel say of the app it checks: how often something arrived
-//! today, and why the checks fail, with the button that puts it right.
+//! What an event routine's row and panel say of the app or the page it looks at: how often something
+//! arrived today or how the page stands, and why that fails, with the button that puts it right.
 
 use model::crew_room_words::name_list;
+use model::crew_routine_page::remedy;
 use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status};
 use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use troupe_protocol::ws::CrewPageProblem;
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
@@ -14,6 +16,9 @@ use super::routine_panel;
 use super::routines::RunsOf;
 use super::routines::whose::{self, Owner};
 use crate::State;
+
+#[path = "routine_watch.rs"]
+pub(in crate::crew) mod watch;
 
 /// Said while the failed check is in none of the runs read here.
 const NO_REASON: &str = "Couldn't check its app";
@@ -34,6 +39,9 @@ impl Fix {
         if run.stop_reason.as_deref() == Some("nobody_answers") {
             return routine.and_then(|routine| Fix::pick(s, routine));
         }
+        if let Some(problem) = run.page_problem() {
+            return routine.and_then(|routine| Fix::page(s, routine, problem));
+        }
         let problem = run.app_problem()?;
         match problem.remedy() {
             Remedy::SignIn => Some(Fix::App {
@@ -44,6 +52,12 @@ impl Fix {
             Remedy::Edit => routine.filter(|_| !s.routines_locked()).map(|r| Fix::Edit(r.id.clone())),
             Remedy::Wait => None,
         }
+    }
+
+    /// The way to another address, limit or price of its page, where one helps.
+    fn page(s: &State, routine: &CrewRoutine, problem: CrewPageProblem) -> Option<Fix> {
+        let helps = remedy(problem) == Remedy::Edit && !s.routines_locked();
+        helps.then(|| Fix::Edit(routine.id.clone()))
     }
 
     /// The way to pick who answers in the group of `routine`, when nobody does.
@@ -126,6 +140,12 @@ fn counted(routine: &CrewRoutine) -> Option<u32> {
     routine.events_today.filter(|_| routine.enabled && !routine.proposed)
 }
 
+/// Its row says how it stands, and not only how its last run went.
+fn says_more(routine: &CrewRoutine) -> bool {
+    let on = routine.enabled && !routine.proposed;
+    counted(routine).is_some() || on && routine.is_page()
+}
+
 fn last_failed(routine: &CrewRoutine) -> Option<&LastRun> {
     routine.last_run.as_ref().filter(|run| run.status == RunStatus::Failed)
 }
@@ -133,13 +153,14 @@ fn last_failed(routine: &CrewRoutine) -> Option<&LastRun> {
 /// Whether its row needs one of its runs: to say why its app checks fail, or whether the last run
 /// failed over its app or over something else.
 pub(super) fn needs_run(routine: &CrewRoutine) -> bool {
-    routine.is_failing() || counted(routine).is_some() && last_failed(routine).is_some()
+    // A page says itself why it cannot be read.
+    routine.is_failing() && !routine.is_page() || says_more(routine) && last_failed(routine).is_some()
 }
 
 /// Whether `run` is the one that row needs.
 fn explains(routine: &CrewRoutine, run: &RoutineRun) -> bool {
     run.routine_id == routine.id
-        && if routine.is_failing() {
+        && if routine.is_failing() && !routine.is_page() {
             run.app_problem().is_some()
         } else {
             last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
@@ -154,15 +175,18 @@ fn times_today(n: u32) -> String {
     }
 }
 
-/// The count its row and its panel show. A failed app check has its own line, so only a run that
-/// failed for another reason keeps the count away.
-pub(super) fn count_today(s: &State, routine: &CrewRoutine) -> Option<String> {
-    let times = counted(routine)?;
+/// How it stands, as its row shows it: how often an app started it today, or how its page is. A look
+/// that failed has its own line, so only a run that failed for another reason keeps this away.
+pub(super) fn stands_now(s: &State, routine: &CrewRoutine) -> Option<String> {
+    let said = match counted(routine) {
+        _ if routine.is_page() => watch::stood(routine).filter(|_| says_more(routine))?,
+        times => times_today(times?),
+    };
     let told = last_failed(routine).is_none_or(|last| {
         routine.is_failing()
-            || runs_of(s, routine).any(|run| run.run_id == last.run_id && run.app_problem().is_some())
+            || runs_of(s, routine).any(|run| run.run_id == last.run_id && looked_in_vain(run))
     });
-    told.then(|| times_today(times))
+    told.then_some(said)
 }
 
 /// Every run of it that was read, for any page.
@@ -176,13 +200,21 @@ fn runs_of<'a>(s: &'a State, routine: &'a CrewRoutine) -> impl Iterator<Item = &
         .filter(move |run| run.routine_id == routine.id)
 }
 
-/// The host records only the first failed check in a row, so the newest one is the reason.
-fn failed_check<'a>(s: &'a State, routine: &'a CrewRoutine) -> Option<&'a RoutineRun> {
-    runs_of(s, routine).filter(|run| run.app_problem().is_some()).max_by_key(|run| run.started_at)
+/// It failed over its app or its page, and not over what the teammate did.
+fn looked_in_vain(run: &RoutineRun) -> bool {
+    run.app_problem().is_some() || run.page_problem().is_some()
 }
 
-/// What puts right that it does nothing: a teammate who answers in its group, or its app.
+/// The host records only the first failed check in a row, so the newest one is the reason.
+fn failed_check<'a>(s: &'a State, routine: &'a CrewRoutine) -> Option<&'a RoutineRun> {
+    runs_of(s, routine).filter(|run| looked_in_vain(run)).max_by_key(|run| run.started_at)
+}
+
+/// What puts right that it does nothing: a teammate who answers in its group, its app or its page.
 fn fix(s: &State, routine: &CrewRoutine) -> Option<Fix> {
+    if routine.is_page() {
+        return routine.page_problem().filter(|_| routine.is_failing()).and_then(|problem| Fix::page(s, routine, problem));
+    }
     Fix::pick(s, routine).or_else(|| failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run)))
 }
 
@@ -200,8 +232,8 @@ pub(super) fn told_by_row(s: &State, run: &RoutineRun) -> bool {
         return failed_check(s, routine).is_some_and(|told| told.run_id == run.run_id);
     }
     // A routine that is off says that it is paused, and an app's count comes before a failure.
-    let speaks = routine.enabled || routine.spent(crate::ids::now_ms() as i64);
-    speaks && count_today(s, routine).is_none() && last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
+    let speaks = routine.enabled || routine.ended(crate::ids::now_ms() as i64);
+    speaks && stands_now(s, routine).is_none() && last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
 }
 
 /// Why its app checks fail, or that nobody answers in its group, as the line over its buttons says it.
@@ -209,6 +241,9 @@ pub(super) fn told_by_row(s: &State, run: &RoutineRun) -> bool {
 pub(super) fn failing_reason(s: &State, name: &str, routine: &CrewRoutine) -> Option<String> {
     if whose::nobody(s, routine) {
         return Some(format!("Nobody answers in {name}"));
+    }
+    if routine.is_page() {
+        return routine.is_failing().then(|| watch::reason(routine));
     }
     let problem = || failed_check(s, routine).and_then(RoutineRun::app_problem);
     routine.is_failing().then(|| problem().map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(name)))

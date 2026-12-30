@@ -1,8 +1,9 @@
-//! What the routine dialog asks when an app starts the routine: what is checked, and how often to
-//! look, between which hours.
+//! What the routine dialog asks when an app starts the routine: what is checked, and for an app or a
+//! page how often to look, between which hours.
 
 use model::crew::CrewMemberView;
 use model::crew_routine_event::{CADENCES, often_words};
+use model::crew_routine_page;
 use rune::{El, TextEdit, col, row, text};
 use theme::Tokens;
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h};
@@ -14,7 +15,7 @@ use super::app_source_view::{self, Rows};
 use super::form_rows::{choices_for, error, line, note, part, picker, pressed, ringed, small_button, under};
 use super::routine_dialog::edit;
 use super::routine_draft::{Draft, Field};
-use super::routine_event::HOST;
+use super::routine_event::{HOST, Rhythm};
 use super::routine_parts::device_zone;
 use crate::State;
 
@@ -48,10 +49,19 @@ pub(super) fn source_rows(
     out
 }
 
-/// How often the app is looked at, and between which hours: one question.
+/// The rhythm of the side on screen.
+fn rhythm(draft: &Draft) -> &Rhythm {
+    if draft.is_page() { &draft.page.rhythm } else { &draft.event.rhythm }
+}
+
+fn rhythm_of(draft: &mut Draft) -> &mut Rhythm {
+    if draft.is_page() { &mut draft.page.rhythm } else { &mut draft.event.rhythm }
+}
+
+/// How often the app or the page is looked at, and between which hours: one question.
 pub(super) fn how_often(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
-    let every = draft.event.every_ms;
-    let mut offered = CADENCES.to_vec();
+    let every = rhythm(draft).every_ms;
+    let mut offered = if draft.is_page() { crew_routine_page::CADENCES.to_vec() } else { CADENCES.to_vec() };
     // A member may have set another one up. It stays until a person picks one of these.
     if !offered.contains(&every) {
         offered.push(every);
@@ -62,7 +72,7 @@ pub(super) fn how_often(s: &State, t: &'static Tokens, draft: &Draft, locked: bo
     let at = offered.iter().position(|ms| *ms == every);
     choices_for(s, t, EVERY, "crew-routine-every-pick", HOW_OFTEN, &names, at, touch, menus, move |s, n| {
         if let Some(draft) = &mut s.crew_ui.routines.dialog {
-            draft.event.every_ms = offered[n];
+            rhythm_of(draft).every_ms = offered[n];
             draft.error = None;
         }
     });
@@ -77,8 +87,8 @@ pub(super) fn how_often(s: &State, t: &'static Tokens, draft: &Draft, locked: bo
 }
 
 fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
-    let event = &draft.event;
-    let on = event.between;
+    let rhythm = rhythm(draft);
+    let on = rhythm.between;
     let switch = Switch::new(on)
         .size(if touch { SwitchSize::Default } else { SwitchSize::Sm })
         .label("Only between two times")
@@ -87,7 +97,7 @@ fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
         .key("crew-routine-between");
     let head = part(t, "Only between two times", touch).child(pressed(switch, locked, move |s| {
         if let Some(draft) = &mut s.crew_ui.routines.dialog {
-            draft.event.between = !on;
+            rhythm_of(draft).between = !on;
             draft.error = None;
         }
     }));
@@ -108,7 +118,7 @@ fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
         };
         let to = text("to").font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 16.0)).color(t.colors.muted_foreground);
         let device = device_zone();
-        let away = event.zone.as_ref().filter(|zone| **zone != device);
+        let away = rhythm.zone.as_ref().filter(|zone| **zone != device);
         out = out.child(
             row()
                 .w_full()
@@ -117,9 +127,9 @@ fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
                 .gap(8.0)
                 .items_center()
                 .flex_wrap()
-                .child(field(&event.from, "From", "crew-routine-from", |draft| &mut draft.event.from))
+                .child(field(&rhythm.from, "From", "crew-routine-from", |draft| &mut rhythm_of(draft).from))
                 .child(to)
-                .child(field(&event.to, "To", "crew-routine-to", |draft| &mut draft.event.to))
+                .child(field(&rhythm.to, "To", "crew-routine-to", |draft| &mut rhythm_of(draft).to))
                 .children(away.map(|zone| note(t, &format!("in {zone}"), touch).key("crew-routine-hours-zone"))),
         );
         if away.is_some() && !device.is_empty() {
@@ -127,7 +137,7 @@ fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
             let here = small_button(t, here, touch).key("crew-routine-hours-here");
             out = out.child(under(pressed(here, locked, move |s| {
                 if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                    draft.event.zone = Some(device.clone());
+                    rhythm_of(draft).zone = Some(device.clone());
                 }
             })));
         }

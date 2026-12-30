@@ -12,10 +12,10 @@ use ui::{Button, ButtonVariant, Switch, SwitchSize};
 
 use super::form_rows::{FADE, choices_for, removes, small_button};
 use super::local_time;
-use super::routine_app::{count_today, failing_line, failing_reason, offers_edit};
+use super::routine_app::{failing_line, failing_reason, offers_edit, stands_now, watch};
 use super::routine_commands::run_now;
 use super::routine_parts::{
-    ASLEEP, MISSED_LABELS, last_failure, missed_at, panel_when_words, paused_note, picker, runs_failed, time, waits,
+    ASLEEP, MISSED_LABELS, last_failure, missed_at, panel_when_words, paused_note, picker, runs_failed, time, waits, with_items,
 };
 use super::routines::RunsOf;
 use super::routines::whose::{self, Owner};
@@ -48,7 +48,9 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         // The design dims the page's content, not the rail or the title bar.
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(about(s, t, routine, owner, touch))
-        .child(asleep(s, t, routine, touch, menus))
+        // A page is looked at again when the computer wakes, so there is nothing to choose.
+        .children(watch::panel(s, t, routine, touch))
+        .children((!routine.is_page()).then(|| asleep(s, t, routine, touch, menus)))
         .child(recent_runs(s, t, routine, owner, touch))
         .footer(
             removes(t, "Delete routine…", s.routines_locked(), touch)
@@ -143,7 +145,8 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owner, tou
         Some(owner.name().to_owned()),
         Some(panel_when_words(s, routine)),
         answers_words(s, routine, owner),
-        count_today(s, routine),
+        // The part about the page has it.
+        stands_now(s, routine).filter(|_| !routine.is_page()),
     ];
     let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let last_failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
@@ -184,7 +187,16 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owner, tou
                 .wrap(),
         );
     // Its only moment is gone: say why nothing came of it, and offer the way to run it again.
-    let out = if routine.spent(crate::ids::now_ms() as i64) && last_failed {
+    let out = if let Some(over) = watch::over_words(routine) {
+        out.child(
+            text(over)
+                .key("crew-routine-panel-over")
+                .role("status")
+                .font(sans(if touch { 15.0 } else { 12.0 }, 500.0, if touch { 20.0 } else { 16.0 }))
+                .color(c.foreground)
+                .wrap(),
+        )
+    } else if routine.spent(crate::ids::now_ms() as i64) && last_failed {
         let why = last_failure(s, owner, routine).unwrap_or_else(|| "It failed".to_owned());
         let again = routine.id.clone();
         out.child(
@@ -216,6 +228,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owner, tou
     };
     let now = Button::new("Run now").variant(ButtonVariant::Secondary).disabled(locked || running);
     let now = small_button(t, now, touch).key("crew-routine-panel-run").on_press(move |s: &mut State| s.run_routine(&run));
+    let now = if routine.is_over() { watch::again_button(s, t, routine, "crew-routine-panel", touch) } else { now };
     // Where what is wrong is put right with an Edit, that is the one.
     let change = (!offers_edit(s, routine)).then(|| {
         small_button(t, Button::new("Edit").variant(ButtonVariant::Ghost).disabled(locked), touch)
@@ -294,7 +307,7 @@ fn run_row(s: &State, t: &'static Tokens, owner: Owner, run: &RoutineRun, told: 
         RunStatus::Cancelled => ("Stopped by you", c.muted_foreground),
         RunStatus::Running | RunStatus::Unknown => ("Ended", c.muted_foreground),
     };
-    let words = run.with_items(run.line(whose::who_ran(s, owner.name(), run), local_time::clock));
+    let words = with_items(s, run, run.line(whose::who_ran(s, owner.name(), run), local_time::clock));
     let fits = !touch && words.chars().count() <= BESIDE;
     let (beside, below) = match run.status {
         RunStatus::Succeeded if !run.late() && fits => (Some(words), None),
