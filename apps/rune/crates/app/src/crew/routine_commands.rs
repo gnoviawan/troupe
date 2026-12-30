@@ -33,6 +33,7 @@ pub(super) fn words(error: &WsError) -> String {
         "REVISION_CONFLICT" => CHANGED.to_owned(),
         "CREW_CHAT_FAILED" => "The chat didn't open. Try again.".to_owned(),
         _ if past(error) => TIME_PASSED.to_owned(),
+        "VALIDATION_ERROR" if Field::of_issue(&error.message) == Field::Who => NOBODY.to_owned(),
         "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on your computer right now.".to_owned(),
         code if error.message.is_empty() => code.to_owned(),
         _ => error.message.clone(),

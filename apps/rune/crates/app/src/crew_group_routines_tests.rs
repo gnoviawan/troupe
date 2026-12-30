@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::crew::routines::RunsOf;
 use crate::crew_rooms_tests::{rect, room_delta, says, scene, turn, update};
-use crate::crew_routines_tests::{calls, routine};
+use crate::crew_routines_tests::{answer, calls, routine};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
@@ -272,6 +272,16 @@ fn why_a_run_failed_names_who_answered_and_never_the_group() {
     s.open_crew_page(CrewPage::Activity);
     s.crew_ui.rooms.group_mut("shop-team").room = room;
     assert_eq!(text(&runtime_with(s, DESKTOP), "crew-activity-detail-g1"), "Raka isn't on the crew any more");
+}
+
+#[test]
+fn a_change_that_needs_somebody_to_answer_says_so() {
+    let mut s = live(crew::schedule_group_scene);
+    let missed = s.crew_ui.routines.list.get("beans").expect("the beans").missed;
+    s.set_routine_missed("beans", if missed == Missed::Skip { Missed::RunOnce } else { Missed::Skip });
+    answer(&mut s, "crew_routine_save", Err(("VALIDATION_ERROR", "who answers has to be in the group")));
+    let toast = s.toasts.visible().last().expect("why it is as it was").clone();
+    assert_eq!((toast.title.as_str(), toast.description.as_deref()), ("Could not change the routine", Some("Pick who answers.")));
 }
 
 #[test]
