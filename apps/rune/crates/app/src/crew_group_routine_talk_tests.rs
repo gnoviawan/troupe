@@ -238,6 +238,7 @@ fn a_run_that_ended_is_told_once_in_the_words_of_the_push() {
 #[test]
 fn a_run_that_took_too_long_is_told_with_what_came_of_it() {
     let mut s = away();
+    s.push.hide_content = false;
     s.crew_rooms_activity(&groups(Some("done"), 3));
     let mut said = conversation("failed", "");
     said["entries"][1]["reason"] = json!("still_working");
@@ -256,6 +257,7 @@ fn a_run_is_told_also_when_the_clock_was_set_back() {
     before["groups"][0]["routineEnded"]["runId"] = json!("g6");
     before["groups"][0]["routineEnded"]["at"] = json!(RUN_AT + 86_400_000);
     let mut s = away();
+    s.push.hide_content = false;
     s.crew_rooms_activity(&before);
     s.crew_rooms_activity(&groups(Some("done"), 3));
     answer(&mut s, READ, Ok(conversation("done", "Tuesday: the roast.")));
