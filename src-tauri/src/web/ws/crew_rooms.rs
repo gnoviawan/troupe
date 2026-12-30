@@ -303,7 +303,7 @@ fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 
 /// A turn with its `kind`, as in a transcript.
 fn entry(turn: Turn) -> Entry {
-    Entry::Turn(Box::new(turn))
+    Entry::Turn(Box::new(turn.as_told()))
 }
 
 fn turn_value(turn: Turn) -> Result<Value, RoomError> {

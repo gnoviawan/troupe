@@ -422,6 +422,17 @@ impl Turn {
         }
     }
 
+    /// The turn as clients read it. One that was only taken goes back to the
+    /// queue when its chat or its agent has no place for it, and no agent got
+    /// anything of it. So it is not at work yet.
+    #[must_use]
+    pub fn as_told(mut self) -> Self {
+        if self.state == TurnState::Running && self.started_at.is_none() {
+            self.state = TurnState::Queued;
+        }
+        self
+    }
+
     /// Whether a person asked for it, so it goes before what the host starts by
     /// itself (`super::who_first`). Only a round of a job is tried again by the
     /// host.
