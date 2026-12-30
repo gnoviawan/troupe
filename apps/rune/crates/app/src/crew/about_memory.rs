@@ -225,8 +225,9 @@ fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, pending: bool, pho
     let id = m.id.clone();
     let hint = format!("Tell {} something to remember", m.name);
     let field = Input::new(&s.crew_ui.memory.add)
-        .label(hint.clone())
-        .placeholder(hint)
+        // Beside "Show 57 more" a phone has no room for the whole sentence.
+        .placeholder(if phone { "Add a note".to_owned() } else { hint.clone() })
+        .label(hint)
         .coarse(phone)
         .disabled(pending)
         .build(t)
