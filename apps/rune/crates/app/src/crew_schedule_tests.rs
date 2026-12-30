@@ -484,6 +484,33 @@ fn the_foot_of_a_phones_box_is_one_line() {
     assert!((whole[0] - whole[1]).abs() < 0.5, "a small phone cuts nothing of it: {whole:?}");
 }
 
+/// "Dimas sets it up" lost its end on a small phone, where only names of six letters stood alone.
+#[test]
+fn a_phones_foot_cuts_nothing_of_who_sets_it_up() {
+    for name in ["Leo", "Dimas", "Wawan"] {
+        for width in [320.0, 340.0, 359.0, 360.0, 375.0, 390.0, 430.0] {
+            let mut s = State::default();
+            crew::schedule_scene(&mut s);
+            let id = s.schedule_ask_member().expect("somebody sets it up").id.clone();
+            s.crew.members.iter_mut().find(|m| m.id == id).expect("the teammate").name = name.to_owned();
+            let rt = runtime_with(s, (width, 844.0));
+            let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+            let whom = all.iter().find(|e| e.key.as_deref() == Some("crew-schedule-ask-member")).expect("who sets it up");
+            let said = |e: &&rune::ElementInfo| e.path.starts_with(&whom.path) && e.text.as_deref().is_some_and(|text| text.starts_with(name));
+            let said = all.iter().find(said).unwrap_or_else(|| panic!("no {name} at {width}"));
+            let words = said.text.as_deref().expect("the words");
+            let needs = rune::text::advance(words, ui::type_::sans(15.0, 400.0, 18.0));
+            assert!(said.rect[2] >= needs - 0.5, "{words:?} is {} wide at {width} and needs {needs}", said.rect[2]);
+            let sentence = format!("{name} sets it up");
+            if width == 320.0 {
+                assert_eq!(words, if name == "Leo" { sentence.as_str() } else { name });
+            } else if width >= 360.0 {
+                assert_eq!(words, sentence, "at {width}");
+            }
+        }
+    }
+}
+
 /// Beside "All day" and "6 times so far" half of what it looks for was cut.
 #[test]
 fn a_phones_row_says_all_an_app_routine_looks_for() {

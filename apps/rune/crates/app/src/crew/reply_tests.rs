@@ -85,7 +85,7 @@ fn has_no_sign(rt: &Runtime<State>) -> bool {
 fn a_reply_in_a_group_goes_to_its_author_and_wakes_nobody_else() {
     for of in [crew::group_replied_scene as Scene, crew::code_group_replied_scene] {
         let mut rt = drawn(of, DESKTOP);
-        assert!(tells(&rt, "Goes to Nina"), "who leads the group");
+        assert!(tells(&rt, "Nina picks who answers"));
         tap(&mut rt, "crew-reply-t-post");
         rt.settle_all();
         assert!(present(&rt, STRIP) && tells(&rt, "Goes to Raka"));
@@ -98,7 +98,7 @@ fn a_reply_in_a_group_goes_to_its_author_and_wakes_nobody_else() {
         assert!(present(&rt, STRIP), "not before the host has it");
         let message = json!({"kind": "message", "id": "m3", "seq": 9, "rev": 9, "at": 1, "text": text, "mentions": ["raka"]});
         update(&mut rt, |s| answer(s, SEND, Ok(json!({"entries": [message]}))));
-        assert!(!present(&rt, STRIP) && tells(&rt, "Goes to Nina"), "the next one answers nothing");
+        assert!(!present(&rt, STRIP) && tells(&rt, "Nina picks who answers"), "the next one answers nothing");
         assert!(tells(&rt, &format!("Raka: {POST}")) && has_no_sign(&rt));
     }
 }
@@ -170,6 +170,8 @@ fn escape_in_an_empty_box_takes_the_strip_away_and_words_keep_it() {
             press(&mut rt, Key::Escape);
             assert!(present(&rt, STRIP), "something is written");
             update(&mut rt, |s| s.crew_ui.rooms.group_mut(GROUP).draft.clear());
+            // That Escape left the field, as it does everywhere.
+            tap(&mut rt, &field);
         }
         press(&mut rt, Key::Escape);
         rt.settle_all();
@@ -259,8 +261,17 @@ fn a_press_on_the_quote_goes_to_the_message_and_marks_it_for_a_moment() {
         let mut s = scene(of);
         far_down(&mut s);
         let mut rt = runtime_with(s, PHONE);
-        rt.settle_all();
-        rt.frame(0.1);
+        let talk = host_of(&rt);
+        // A group opens where the person has not read it.
+        rt.update_if(|_, tx| {
+            let talk = match &talk {
+                Host::Group(group) => model::crew_rooms::scope(group),
+                _ => CHAT.to_owned(),
+            };
+            tx.scroll_to_bottom_instant(ui::chat::scroll_key(&talk));
+            true
+        });
+        rest(&mut rt);
         let in_group = matches!(host_of(&rt), Host::Group(_));
         let quote = if in_group { "crew-quote-last" } else { "crew-quote-turn:last" };
         let (id, row) = if in_group { ("t-stock", "crew-group-turn-t-stock") } else { ("a1", "crew-message-a1") };
@@ -269,7 +280,8 @@ fn a_press_on_the_quote_goes_to_the_message_and_marks_it_for_a_moment() {
             let row = rt.elements().iter().find(|e| !e.exiting && matches!(e.key.as_deref(), Some(key) if key == row || key == ui::chat::message_key(id))).map(|e| e.rect);
             row.is_some_and(|[_, y, _, h]| y + h > 60.0 && y < PHONE.1 - 120.0)
         };
-        assert!(!in_view(&rt) && present(&rt, quote), "far up");
+        assert!(!in_view(&rt), "{talk:?}: far up");
+        assert!(present(&rt, quote), "{talk:?}: at the end");
         tap(&mut rt, quote);
         rest(&mut rt);
         assert!(in_view(&rt), "{id}");
@@ -422,7 +434,8 @@ fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
     let came_back = |rt: &Runtime<State>| {
         let draft = rt.state.draft(&host).expect("a draft");
         assert_eq!((draft.edit.text.as_str(), draft.reply.as_ref().map(|reply| reply.words.as_str())), ("Nine is better.", Some(POST)));
-        assert!(present(rt, STRIP) && has_no_sign(rt));
+        assert!(present(rt, STRIP), "the strip");
+        assert!(has_no_sign(rt), "the sign");
     };
     let mut rt = drawn(crew::code_chat_reply_scene, DESKTOP);
     rt.update_if(|s, tx| {

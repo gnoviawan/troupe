@@ -172,12 +172,16 @@ fn nothing_moves_when_the_first_word_comes() {
                 rows.expect("the rows of the talk").rect[3]
             };
             let before = high(&rt);
-            rt.update(|s, _| {
-                says_next(s, json!({"id": "a9", "role": "agent", "blocks": [{"type": "text", "text": "It left"}], "streaming": true, "timestamp": 52.0}));
-            });
-            for n in 0..20 {
-                rt.frame(FRAME);
-                assert!((high(&rt) - before).abs() < 1.0, "{size:?}, steps {steps}, frame {n}: {before} {}", high(&rt));
+            // The first piece of an answer can be blank.
+            for said in ["\n", "It left"] {
+                rt.update(|s, _| {
+                    s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat").retain(|m| m.id != "a9");
+                    says_next(s, json!({"id": "a9", "role": "agent", "blocks": [{"type": "text", "text": said}], "streaming": true, "timestamp": 52.0}));
+                });
+                for n in 0..20 {
+                    rt.frame(FRAME);
+                    assert!((high(&rt) - before).abs() < 1.0, "{size:?}, steps {steps}, {said:?}, frame {n}: {before} {}", high(&rt));
+                }
             }
             assert!(present(&rt, "crew-message-a9") && present(&rt, "crew-working-crew-mia"));
         }

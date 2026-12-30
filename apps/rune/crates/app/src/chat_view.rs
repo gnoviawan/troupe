@@ -279,7 +279,8 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
         worker_waits: match session.filter(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0) {
             None => Waits::No,
-            // Its foot says who needs the person, under the card with the buttons (`apart_dock`).
+            // A request has the line that says so under its card (`apart_dock`), and the sheet of a
+            // question or a form, which takes the place of that line, names who asks.
             Some(id) if s.only_reads(id) => Waits::Beside,
             Some(_) => Waits::InRow,
         },

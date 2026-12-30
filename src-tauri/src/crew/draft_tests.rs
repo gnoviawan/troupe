@@ -46,6 +46,16 @@ fn a_text_over_the_edit_limit_has_no_draft() {
     assert_eq!(draft(&json!({"text": format!("{longest}a")})), None);
 }
 
+/// The card shows the words, and what the person makes of them is taken.
+#[test]
+fn a_word_under_a_line_about_a_password_is_no_secret() {
+    for text in ["I reset your password\nThanks", "Ganti kata sandi\nBesok", "## Change your password\n\nHello!"] {
+        assert_eq!(draft(&json!({"text": text})).as_deref(), Some(text));
+        assert!(DraftText::exact(text).is_some(), "{text}");
+    }
+    assert_eq!(draft(&json!({"text": "Your new password\nhunter"})), None);
+}
+
 #[test]
 fn a_text_with_a_secret_has_no_draft() {
     assert_eq!(draft(&json!({"text": "Hi Ana, your new password: hunter2"})), None);
