@@ -4,7 +4,7 @@
 
 use super::elsewhere::{teammate, when, who_asked};
 use super::files::with_names;
-use super::{asked_for, flat, one_line, why, written};
+use super::{apart, asked_for, flat, one_line, why};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
 use crate::crew::rooms::store::{cut, AskedBy, By, Piece};
@@ -172,13 +172,16 @@ fn line(crew: &CrewState, piece: &Piece, words: &[String], now: i64) -> String {
                 None => format!("{asked} {}", ended(piece)),
             }
         }
+        (By::User, Some(text)) if !text.trim().is_empty() => {
+            // Each in its own marks, so that no quote gets out of them.
+            let (quoted, typed) = apart(text);
+            let typed = typed.map(|typed| said(&typed));
+            let told: Vec<String> = quoted.into_iter().chain(typed).collect();
+            format!("{}: {}", speaker(&By::User), told.join(" "))
+        }
         (by, text) => {
             let text = text.as_deref().unwrap_or_default();
-            let text = match by {
-                By::User => written(text),
-                _ => text.to_string(),
-            };
-            format!("{}: {}", speaker(by), said(&text))
+            format!("{}: {}", speaker(by), said(text))
         }
     };
     format!(
