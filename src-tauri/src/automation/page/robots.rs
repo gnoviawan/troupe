@@ -47,7 +47,7 @@ impl Robots {
                     let rule = (value.to_string(), rule == "allow");
                     let groups = [
                         own.as_mut().filter(|_| for_own),
-                        Some(&mut all).filter(|_| for_all),
+                        for_all.then_some(&mut all),
                     ];
                     for group in groups.into_iter().flatten() {
                         if group.rules.len() < MAX_RULES {
