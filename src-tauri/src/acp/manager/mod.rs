@@ -425,6 +425,9 @@ enum AcpCommand {
     /// (`_session/steering`, see `steer.rs`).
     Steer {
         session_id: SessionId,
+        /// Only this turn may take it (client turn id). `None` for whichever
+        /// turn runs.
+        turn_id: Option<String>,
         content: Vec<ContentBlock>,
         reply: oneshot::Sender<Result<SteerResult, String>>,
     },
@@ -3578,10 +3581,11 @@ impl AcpManager {
                     }
                     AcpCommand::Steer {
                         session_id,
+                        turn_id,
                         content,
                         reply,
                     } => {
-                        let steered = driver.steer(&session_id.0);
+                        let steered = driver.steer(&session_id.0, turn_id.as_deref());
                         let is_in = matches!(steered, SteerResult::Injected { .. });
                         if let Some(capture) = capture.as_ref().filter(|_| is_in) {
                             capture.lock().push(content);

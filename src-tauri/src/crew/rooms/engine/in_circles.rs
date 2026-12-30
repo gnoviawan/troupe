@@ -12,6 +12,7 @@ use crate::acp::{AcpManager, AgentId, SessionId, SteerResult};
 use crate::crew::another_ai::works_beside;
 use crate::crew::circles::Again;
 use crate::crew::rooms::text::same_step;
+use crate::web::steer_turn::STEER_REPLY_TIMEOUT;
 
 impl RoomsEngine {
     /// The person wrote into the turn that `chat` runs. What the member does
@@ -38,7 +39,7 @@ impl RoomsEngine {
                 return;
             }
             match again {
-                Again::Tell => tell_same_step(&acp, &agent, chat).await,
+                Again::Tell => tell_same_step(&acp, &agent, chat, turn).await,
                 Again::Stop(times) => match acp.stop_in_circles(&agent, chat, turn, times).await {
                     Ok(true) => log::info!("[crew-rooms] the same step {times} times: stopped"),
                     Ok(false) => {}
@@ -49,12 +50,14 @@ impl RoomsEngine {
     }
 }
 
-/// Tells the member in the middle of the turn that `chat` runs, when its AI can
+/// Tells the member in the middle of `turn`, which `chat` runs, when its AI can
 /// hear it there. These are no words of the person: nothing of it is saved, and
 /// the count goes on.
-async fn tell_same_step(acp: &AcpManager, agent: &AgentId, chat: SessionId) {
+async fn tell_same_step(acp: &AcpManager, agent: &AgentId, chat: SessionId, turn: String) {
     let words = vec![ContentBlock::Text(TextContent::new(same_step()))];
-    match acp.steer_prompt(agent, chat, words).await {
+    let told = acp.steer_prompt(agent, chat, Some(turn), words);
+    let told = tokio::time::timeout(STEER_REPLY_TIMEOUT, told).await;
+    match told.unwrap_or_else(|_| Err("no reply".to_string())) {
         Ok(SteerResult::Injected { .. }) => {
             log::info!("[crew-rooms] the same step again: the member was told");
         }
