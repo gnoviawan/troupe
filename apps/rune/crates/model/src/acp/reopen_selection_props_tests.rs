@@ -493,6 +493,8 @@ proptest! {
 #[test]
 fn a_model_picked_during_the_restore_does_not_get_the_chats_values() {
     let mut world = World::new(Case { native: true, running: false, own: (1, 1), offered: 3, saved: None, resets_mode: false });
+    // The chat's log, the host's agents, then the agent.
+    world.answer(0);
     world.answer(0);
     world.answer(0);
     let answer = |world: &mut World, want: fn(&Event) -> bool| {
@@ -667,7 +669,8 @@ fn a_favorites_effort_that_is_there_already_is_saved() {
 #[test]
 fn an_effort_set_while_the_restore_sends_its_model_is_saved_for_that_model() {
     let mut world = World::new(Case { native: false, running: false, own: (2, 0), offered: 3, saved: None, resets_mode: false });
-    // The chat's log, then the agent, which opens it on m1.
+    // The chat's log, the host's agents, then the agent, which opens it on m1.
+    world.answer(0);
     world.answer(0);
     world.answer(0);
     assert_eq!((world.model.as_str(), world.state.current_model("s1").as_deref()), ("m3", Some("m1")));
