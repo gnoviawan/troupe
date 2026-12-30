@@ -19,6 +19,7 @@ struct S {
     typed: bool,
     loading: bool,
     secondary: bool,
+    long: bool,
     closed: u32,
 }
 
@@ -30,7 +31,7 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
         Shell::Dialog => Dialog::new("d", "Title").child(text("Body")).keep_typed(s.typed).open(true).on_close(close).build(t, &mut layer),
         Shell::Modal => Modal::new("d", "Title").child(text("Body")).keep_typed(s.typed).open(true).on_close(close).build(t, &mut layer),
         Shell::Confirm => {
-            let mut confirm = ConfirmDialog::new("d", "Delete it?", "This cannot be undone.").variant(ConfirmVariant::Danger).confirm_label("Delete").loading(s.loading).loading_label("Deleting…").open(true).on_cancel(close).on_confirm(|_: &mut S| {});
+            let mut confirm = ConfirmDialog::new("d", "Delete it?", if s.long { "A long path. ".repeat(200) } else { "This cannot be undone.".into() }).variant(ConfirmVariant::Danger).confirm_label("Delete").loading(s.loading).loading_label("Deleting…").open(true).on_cancel(close).on_confirm(|_: &mut S| {});
             if s.secondary {
                 confirm = confirm.secondary("Discard", |_: &mut S| {});
             }
@@ -41,7 +42,7 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
 }
 
 fn open(shell: Shell, size: (f32, f32), set: impl FnOnce(&mut S)) -> Runtime<S> {
-    let mut s = S { shell, typed: false, loading: false, secondary: false, closed: 0 };
+    let mut s = S { shell, typed: false, loading: false, secondary: false, long: false, closed: 0 };
     set(&mut s);
     let mut rt = Runtime::new(s, view, size, Env::new(true, 1.0));
     for at in [0.0, 0.5, 1.0] {
@@ -118,6 +119,32 @@ fn a_finger_on_a_phone_gets_44_point_confirm_buttons() {
     assert!(confirm[1] < secondary[1] && secondary[1] < cancel[1], "three stack, the confirm on top");
     assert!([confirm, secondary, cancel].iter().all(|r| r[3] == TOUCH_TARGET), "{confirm:?} {secondary:?} {cancel:?}");
     assert!(rect(&tablet, "cancel")[3] < TOUCH_TARGET, "a wide window keeps the desktop's card");
+}
+
+#[test]
+fn a_long_confirm_keeps_its_buttons_on_screen_and_scrolls_its_words() {
+    for (width, phone) in [(900.0, false), (390.0, true)] {
+        long_confirm(width, phone);
+    }
+}
+
+fn long_confirm(width: f32, phone: bool) {
+    sync_coarse(phone);
+    let mut rt = open(Shell::Confirm, (width, 600.0), |s| s.long = true);
+    let at = |rt: &Runtime<S>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0;
+    let (card, confirm, before) = (at(&rt, "d-dialog"), at(&rt, "confirm"), at(&rt, "title")[1]);
+    assert!(card[1] >= 16.0 && card[1] + card[3] <= 584.0, "phone {phone}: {card:?}");
+    assert!(confirm[1] + confirm[3] <= card[1] + card[3], "phone {phone}: {confirm:?}");
+    rt.wheel(width / 2.0, 300.0, -200.0);
+    for n in 1..6 {
+        rt.frame(1.0 + 0.2 * f64::from(n));
+    }
+    sync_coarse(false);
+    assert!(at(&rt, "title")[1] < before, "phone {phone}: the words scroll");
+    assert_eq!(at(&rt, "confirm"), confirm, "phone {phone}: the buttons stay");
+    if phone {
+        assert_eq!(card[0], 32.0, "32 in from the side");
+    }
 }
 
 #[test]

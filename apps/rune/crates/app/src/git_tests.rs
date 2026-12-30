@@ -909,8 +909,8 @@ fn the_apps_poll_tells_git_whether_the_window_shows() {
 #[test]
 fn a_stash_drop_asks_first_and_never_takes_another_stash() {
     let mut s = on_alpha();
-    answer_all(&mut s, |path| if path.starts_with("/git/stash-list") { json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first" }]) } else { host(path) });
-    let stash = |index: u32, message: &str| model::git::StashInfo { index, name: format!("stash@{{{index}}}"), message: message.into() };
+    answer_all(&mut s, |path| if path.starts_with("/git/stash-list") { json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first", "hash": "abc" }]) } else { host(path) });
+    let stash = |index: u32, message: &str| model::git::StashInfo { index, name: format!("stash@{{{index}}}"), message: message.into(), hash: None };
     let listed = s.session.git.cache.stashes("/w/alpha").first().cloned();
     let first = listed.expect("alpha has a stash");
     let drops = |s: &State| s.session.git.unsent.iter().filter(|(_, r)| r.path == "/git/stash-drop").count();
@@ -930,5 +930,7 @@ fn a_stash_drop_asks_first_and_never_takes_another_stash() {
     s.git_ask_drop_stash("/w/alpha".into(), first);
     s.git_confirm_drop_stash();
     assert_eq!(drops(&s), 1);
+    let sent = s.session.git.unsent.iter().find(|(_, r)| r.path == "/git/stash-drop").and_then(|(_, r)| r.body.clone()).unwrap();
+    assert_eq!(sent, json!({ "cwd": "/w/alpha", "index": 0, "expectedHash": "abc" }), "the host checks the commit too");
     assert!(!s.overlays.is_open(DROP_STASH_CONFIRM));
 }

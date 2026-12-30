@@ -512,11 +512,18 @@ impl State {
         }
     }
 
+    /// Unstages a screenshot. The ones after it move up a place, so no tick stays on a place.
+    pub(crate) fn remove_bug_shot(&mut self, index: usize) {
+        self.bug.shots.remove(index);
+        self.session.chat.copy_ticks.retain(|key, _| !key.starts_with(COPY_SHOT));
+    }
+
     /// Copies one staged screenshot as a PNG image.
     pub(crate) fn copy_bug_shot(&mut self, index: usize, tx: &mut Tx) {
         let Some(png) = self.bug.shots.get(index).map(|s| s.png.clone()) else {
             return;
         };
+        let (copied, opened) = (png.clone(), self.bug.opened);
         let Some(image) = ClipboardImage::from_png(png) else {
             self.bug_shot_rejected();
             return;
@@ -525,7 +532,10 @@ impl State {
             match result {
                 Ok(()) => {
                     log::info!("[ReportBugDialog] copied a screenshot");
-                    s.mark_copied(&copy_shot_key(index), tx);
+                    // The list can have changed while the clipboard answered.
+                    if s.bug.opened == opened && s.bug.shots.get(index).is_some_and(|shot| shot.png == copied) {
+                        s.mark_copied(&copy_shot_key(index), tx);
+                    }
                 }
                 Err(rune::CopyError::Superseded) => {}
                 Err(err) => {
@@ -788,7 +798,7 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                         .label(format!("Remove {name}"))
                         .on_press(move |s: &mut State| {
                             if !s.bug.submitting && !s.bug.drafting {
-                                s.bug.shots.remove(i);
+                                s.remove_bug_shot(i);
                             }
                         }),
                 ),
@@ -797,9 +807,11 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
     block
 }
 
+const COPY_SHOT: &str = "bug-shot-copy-";
+
 /// A staged screenshot's Copy button in [`State::mark_copied`].
 fn copy_shot_key(index: usize) -> String {
-    format!("bug-shot-copy-{index}")
+    format!("{COPY_SHOT}{index}")
 }
 
 fn caption(t: &Tokens, words: &str) -> El {

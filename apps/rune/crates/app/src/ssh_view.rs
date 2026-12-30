@@ -442,8 +442,7 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .child(Button::new("Save").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(form.saving).build(t).key("ssh-form-save").on_press(|s: &mut State| s.ssh_save_host(false)))
         .child(Button::new("Save and connect").size(ButtonSize::Sm).disabled(form.saving).build(t).key("ssh-form-connect").on_press(|s: &mut State| s.ssh_save_host(true)));
     let title = if form.id.is_some() { "Edit host" } else { "Add host" };
-    let typed = [&form.name, &form.host, &form.port, &form.username, &form.key_path, &form.password, &form.passphrase, &form.group, &form.tags];
-    Modal::new(EDITOR, title).width(520.0).child(body.child(footer)).open(true).keep_typed(ui::overlay::typed(typed)).on_close(|s: &mut State| s.close(EDITOR)).build(t, layer);
+    Modal::new(EDITOR, title).width(520.0).child(body.child(footer)).open(true).keep_typed(form.typed()).on_close(|s: &mut State| s.close(EDITOR)).build(t, layer);
 }
 
 /// A confirm with a destructive action.

@@ -1177,7 +1177,7 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
     if !matches!(flow.step, Step::Failed(_)) {
         body.insert(0, steps(t, &flow.step));
     }
-    let mut d = Dialog::new(ADD, "").keep_typed(ui::overlay::typed([&flow.name])).width(400.0).child(
+    let mut d = Dialog::new(ADD, "").keep_typed(ui::overlay::typed([&flow.name, &flow.code])).width(400.0).child(
         col()
             .key("add-flow")
             .w_full()

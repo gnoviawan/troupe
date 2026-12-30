@@ -1104,7 +1104,8 @@ impl State {
     }
 
     /// Drops the stash the confirm named. Git names a stash by its place in the list, so one that
-    /// moved while the question was open is not dropped: another would go in its place.
+    /// moved while the question was open is not dropped: another would go in its place. The list
+    /// here can be old, so the host checks the stash's commit too.
     pub(crate) fn git_confirm_drop_stash(&mut self) {
         let asked = self.session.git.drop_stash.take();
         self.close(DROP_STASH_CONFIRM);
@@ -1115,7 +1116,15 @@ impl State {
             return;
         }
         log::info!("[git] stash drop confirmed");
-        self.git_stash(cwd, StashOp::Drop, stash.index);
+        let Some(hash) = stash.hash else {
+            // An older host lists no commits: the check above is all there is.
+            return self.git_stash(cwd, StashOp::Drop, stash.index);
+        };
+        if self.session.git.generating || self.write_refused("git stash drop") {
+            return;
+        }
+        let event = Event::StashDropExact(cwd.clone(), stash.index, hash);
+        self.git_write(cwd.clone(), event, Then::Stash { cwd, ok: format!("Stash@{{{}}} dropped", stash.index), fail: "Failed to drop stash" });
     }
 
     pub(crate) fn git_stash(&mut self, cwd: String, op: StashOp, index: u32) {

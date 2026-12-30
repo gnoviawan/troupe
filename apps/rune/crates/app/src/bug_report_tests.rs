@@ -524,3 +524,16 @@ fn copying_a_screenshot_ticks_only_after_the_clipboard_accepts_it() {
     );
     assert!(copy_shot_with(Err(rune::CopyError::Superseded)).is_empty(), "a newer copy replaced it");
 }
+
+#[test]
+fn a_removed_screenshot_takes_its_copied_tick_with_it() {
+    let mut s = State::default();
+    s.open_bug_report();
+    for name in ["a.png", "b.png"] {
+        s.bug.shots.push(Shot { name: name.into(), png: name.into() });
+    }
+    s.session.chat.copy_ticks.insert("bug-shot-copy-0".into(), s.now + 9.0);
+    assert_eq!(s.copy_words("bug-shot-copy-0", "Copy").0, "Copied");
+    s.remove_bug_shot(0);
+    assert_eq!(s.copy_words("bug-shot-copy-0", "Copy").0, "Copy", "b.png was never copied");
+}

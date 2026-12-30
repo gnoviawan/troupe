@@ -296,18 +296,10 @@ pub(crate) fn window_height() -> Option<f32> {
     rune::memo::layout_size("overlay-root").map(|[_, h]| h).filter(|h| *h > 0.0)
 }
 
-/// The full-window layer a centred modal sits in, 16 px in from every edge. With the window's
-/// height `fit` known, a card taller than the window scrolls in the layer instead of running off
-/// screen (its most is the window less 32); one that fits stays centred. The layer carries the
+/// The full-window layer a centred modal sits in, 16 px in from every edge. It carries the
 /// dialog's motion ([`animate`]); its middle is the card's.
-pub(crate) fn centred_layer(t: &Tokens, key: String, card: El, fit: Option<f32>) -> El {
-    let layer = animate(rune::col().key(key).absolute(0.0, 0.0).w_full().h_full(), OverlayMotion::Dialog, t);
-    match fit {
-        Some(h) => layer
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(rune::col().key("fit").w_full().min_h(h).padding(16.0).center().child(card)),
-        None => layer.padding(16.0).center().child(card),
-    }
+pub(crate) fn centred_layer(t: &Tokens, key: String, card: El) -> El {
+    animate(rune::col().key(key).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card), OverlayMotion::Dialog, t)
 }
 
 /// The theme's popover shadow without the 1px line some themes put in it: a popover draws its edge.

@@ -60,6 +60,8 @@ pub struct ServerDialog {
     /// Save was pressed on an invalid form: its errors show from then on.
     pub show_errors: bool,
     pub saving: bool,
+    /// The user typed this in the JSON view, which filled the fields again.
+    pub carried: bool,
     /// The JSON view, while it shows instead of the form.
     pub json: Option<crate::settings_mcp_json::JsonView>,
 }
@@ -81,6 +83,7 @@ impl ServerDialog {
             advanced,
             show_errors: false,
             saving: false,
+            carried: false,
             json: None,
         }
     }
@@ -88,7 +91,7 @@ impl ServerDialog {
     /// Whether the user typed in the form or the JSON.
     pub(crate) fn typed(&self) -> bool {
         let rows = self.headers.iter().chain(&self.env).flat_map(|r| [&r.name, &r.value]);
-        ui::overlay::typed([&self.name, &self.url, &self.command].into_iter().chain(rows).chain(self.json.as_ref().map(|j| &j.text)))
+        self.carried || ui::overlay::typed([&self.name, &self.url, &self.command].into_iter().chain(rows).chain(self.json.as_ref().map(|j| &j.text)))
     }
 
     /// The form as a draft; the transport follows the URL until the user picks one (`withUrl`).

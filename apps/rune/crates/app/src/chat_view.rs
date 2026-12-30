@@ -585,6 +585,8 @@ impl State {
         let until = self.now + COPY_TICK;
         self.session.chat.copy_ticks.insert(key.to_owned(), until);
         tx.wake_at(until);
+        // The button keeps its name, so a screen reader hears the result here.
+        tx.announce("Copied", rune::LiveRegion::Polite);
     }
 
     /// The label and glyph of the copy button `key`: `idle`, or a tick and "Copied" just after.

@@ -328,9 +328,11 @@ impl State {
     }
 }
 
-/// The copy buttons' keys in [`State::mark_copied`].
-const COPY_LINK: &str = "agent-auth-link";
-const COPY_CODE: &str = "agent-auth-code";
+/// A copy button's key in [`State::mark_copied`], by what it copies: a prompt can take another's
+/// place, and its new link or code is not the one on the clipboard.
+fn copy_key(value: &str) -> String {
+    format!("agent-auth-copy {value}")
+}
 
 fn link_row(s: &State, t: &'static Tokens, url: &str, copy_label: &'static str, open: bool) -> El {
     let c = &t.colors;
@@ -348,10 +350,10 @@ fn link_row(s: &State, t: &'static Tokens, url: &str, copy_label: &'static str, 
             }
         }));
     }
-    let (label, glyph) = s.copy_words(COPY_LINK, copy_label);
+    let (label, glyph) = s.copy_words(&copy_key(url), copy_label);
     row.child(Button::new(label).icon(glyph).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
         tx.copy(copy_url.clone());
-        s.mark_copied(COPY_LINK, tx);
+        s.mark_copied(&copy_key(&copy_url), tx);
     }))
 }
 
@@ -409,7 +411,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
     let mut body = col().key("elicitation-body").w_full().gap(16.0).items_stretch();
     if let Some((text_before, code)) = split_code(message) {
         let copy_code = code.clone();
-        let (code_label, code_glyph) = s.copy_words(COPY_CODE, "Copy code");
+        let (code_label, code_glyph) = s.copy_words(&copy_key(&code), "Copy code");
         body = body
             .child(text(text_before).font(TEXT_SM).color(c.foreground).wrap())
             .child(
@@ -420,7 +422,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
                     .child(row().grow(1.0).min_w(0.0).center().px(12.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border).child(text(code).font(MONO_CODE).color(c.foreground)))
                     .child(Button::new(code_label).icon(code_glyph).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press(move |s: &mut State, tx: &mut Tx| {
                         tx.copy(copy_code.clone());
-                        s.mark_copied(COPY_CODE, tx);
+                        s.mark_copied(&copy_key(&copy_code), tx);
                     })),
             );
     } else {

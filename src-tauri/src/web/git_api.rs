@@ -128,6 +128,9 @@ pub struct GitStashSaveRequest {
 pub struct GitStashIndexRequest {
     pub cwd: String,
     pub index: usize,
+    /// The commit the caller saw at `index`. Given, the op runs only while it is still there.
+    #[serde(default)]
+    pub expected_hash: Option<String>,
 }
 
 /// `GET /git/stash-list?cwd=...` / `GET /git/branch-list?cwd=...` query.
@@ -145,16 +148,17 @@ pub struct GitBranchNameRequest {
     pub name: String,
 }
 
-/// Mirrors the shared TS `GitStashInfo` contract (`{ index, name, message }`)
-/// and the desktop `commands::GitStashInfo` struct. Local DTO so the web
+/// The shared TS `GitStashInfo` contract (`{ index, name, message }`), as the desktop
+/// `commands::GitStashInfo` struct, and the stash's commit. Local DTO so the web
 /// module does not depend on `commands.rs` (which is desktop-wired).
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-#[schemars(description = r#"One stash entry: its index, its name (`stash@{0}`), and its message."#)]
+#[schemars(description = r#"One stash entry: its index, its name (`stash@{0}`), its message, and its commit."#)]
 pub struct GitStashInfoDto {
     pub index: usize,
     pub name: String,
     pub message: String,
+    pub hash: String,
 }
 
 /// Reject when the resolved path is outside EVERY registered, non-archived
@@ -793,7 +797,7 @@ pub async fn stash_list(
     };
     let cwd_for_log = cwd.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<Vec<GitStashInfoDto>, String> {
-        let output = GitTracker::run_git_command(&cwd, &["stash", "list"])
+        let output = GitTracker::run_git_command(&cwd, &["stash", "list", "--format=%H %gd: %gs"])
             .ok_or_else(|| "Failed to run git stash list".to_string())?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
@@ -801,6 +805,7 @@ pub async fn stash_list(
         let stdout = String::from_utf8_lossy(&output.stdout);
         let mut stashes = Vec::new();
         for line in stdout.lines() {
+            let Some((hash, line)) = line.split_once(' ') else { continue };
             if let Some((stash_part, rest)) = line.split_once(':') {
                 let name = stash_part.trim().to_string();
                 if let Some(start) = name.find('{') {
@@ -810,6 +815,7 @@ pub async fn stash_list(
                                 index,
                                 name,
                                 message: rest.trim().to_string(),
+                                hash: hash.to_string(),
                             });
                         }
                     }
@@ -1044,19 +1050,31 @@ async fn run_stash_index_write(
         Ok(s) => s,
         Err((st, body)) => return (st, body),
     };
-    let (raw_cwd, req_index) = (req.cwd, req.index);
+    let (raw_cwd, req_index, expected) = (req.cwd, req.index, req.expected_hash);
     let index_text = req_index.to_string();
+    let mut fields = vec![("cwd", raw_cwd.as_str()), ("index", index_text.as_str())];
+    if let Some(hash) = &expected {
+        fields.push(("expectedHash", hash));
+    }
+    let print = fingerprint_of(kind, &fields);
     let body = run_http(
         state.relay.ledger(),
         headers,
         kind,
-        fingerprint_of(kind, &[("cwd", &raw_cwd), ("index", &index_text)]),
+        print,
         no_entity(),
         async move {
             let cwd_for_log = cwd.clone();
             let index = req_index;
             let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
                 let stash_ref = format!("stash@{{{}}}", index);
+                if let Some(expected) = &expected {
+                    let found = GitTracker::run_git_command(&cwd, &["rev-parse", "--verify", "--quiet", &stash_ref])
+                        .ok_or_else(|| "Failed to run git rev-parse".to_string())?;
+                    if String::from_utf8_lossy(&found.stdout).trim() != expected {
+                        return Err("The stash list changed. Nothing was done.".to_string());
+                    }
+                }
                 let args: [&str; 3] = ["stash", op, &stash_ref];
                 let output = GitTracker::run_git_command(&cwd, &args)
                     .ok_or_else(|| format!("Failed to run git stash {op}"))?;

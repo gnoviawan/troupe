@@ -350,3 +350,17 @@ fn the_text_field_menu_copies_nothing_from_a_secret_install_field() {
     assert!(row("Paste").focusable);
     ui::overlay::text_menu::close();
 }
+
+#[test]
+fn json_turned_back_into_the_form_still_counts_as_typed() {
+    let mut s = State::default();
+    s.open_mcp_add();
+    s.mcp_show_json();
+    let json = r#"{ "mcpServers": { "docs": { "url": "https://example.com/mcp" } } }"#;
+    s.mcp_ui.dialog.as_mut().unwrap().json.as_mut().unwrap().text.insert(json);
+    s.mcp_show_form();
+    let dialog = s.mcp_ui.dialog.as_ref().unwrap();
+    assert!(dialog.json.is_none(), "the form shows again");
+    assert_eq!(dialog.name.text, "docs");
+    assert!(dialog.typed(), "a press outside must not lose it");
+}

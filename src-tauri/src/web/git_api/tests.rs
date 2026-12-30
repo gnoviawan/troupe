@@ -870,3 +870,37 @@ async fn create_branch_from_another_start_ref_is_guarded_but_from_head_is_not() 
     let body: IpcBody<()> = body_as(resp.into_body()).await;
     assert!(body.success, "{:?}", body.error);
 }
+
+/// Two stashes with one message: only the commit tells them apart.
+#[tokio::test]
+async fn stash_drop_with_an_expected_hash_never_drops_another_stash() {
+    if git_missing() {
+        return;
+    }
+    let repo = repo_with_feature_branch("stash-expected");
+    let state = test_state(&repo);
+    let stash = |text: &str| {
+        std::fs::write(repo.join("wip.txt"), text).expect("write");
+        for args in [vec!["add", "wip.txt"], vec!["stash", "push", "-m", "wip"]] {
+            let out = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).current_dir(&repo).output().expect("git");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    };
+    let uri = format!("/git/stash-list?cwd={}", urlencoding(&repo.to_string_lossy()));
+    stash("one");
+    let first: IpcBody<Vec<GitStashInfoDto>> = body_as(get_request(state.clone(), &uri).await.into_body()).await;
+    let asked = first.data.expect("a list").remove(0);
+    assert_eq!((asked.index, asked.name.as_str()), (0, "stash@{0}"));
+    assert!(asked.message.starts_with("On ") && asked.message.ends_with(": wip"), "{}", asked.message);
+    stash("two");
+
+    let drop = |hash: String| serde_json::json!({ "cwd": repo.to_string_lossy(), "index": 0, "expectedHash": hash });
+    let refused: IpcBody<()> = body_as(post_json(state.clone(), "/git/stash-drop", &drop(asked.hash)).await.into_body()).await;
+    assert!(!refused.success, "stash@{{0}} is the newer stash now");
+    let listed: IpcBody<Vec<GitStashInfoDto>> = body_as(get_request(state.clone(), &uri).await.into_body()).await;
+    let mut rows = listed.data.expect("a list");
+    assert_eq!(rows.len(), 2, "nothing was dropped");
+
+    let dropped: IpcBody<()> = body_as(post_json(state, "/git/stash-drop", &drop(rows.remove(0).hash)).await.into_body()).await;
+    assert!(dropped.success, "{:?}", dropped.error);
+}

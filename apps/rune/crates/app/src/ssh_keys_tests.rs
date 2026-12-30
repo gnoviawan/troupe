@@ -339,3 +339,15 @@ fn a_typed_passphrase_stays_visible_after_switching_to_a_plain_key() {
     // Save still sends what is typed, so the field that holds it stays on screen.
     assert!(present(&rt, "ssh-form-passphrase"));
 }
+
+#[test]
+fn a_save_that_tidies_the_address_and_fails_keeps_the_form_guarded() {
+    let mut s = desktop();
+    s.ssh_edit_host(None);
+    assert!(!s.ssh.form.typed(), "a fresh form closes on a press outside");
+    s.ssh.form.host.insert("example.com ");
+    s.ssh_save_host(false);
+    assert!(s.ssh.form.error.is_some(), "no username");
+    assert_eq!(s.ssh.form.host.text, "example.com");
+    assert!(s.ssh.form.typed(), "the host is still the user's");
+}

@@ -10,8 +10,9 @@
 use rune::{El, Shadow, col, row, text};
 use theme::Tokens;
 
-use super::{Close, OverlayMotion, animate, centred_layer, scrim_animated, window_height};
-use crate::paint::shadows;
+use super::{Close, centred_layer, scrim_animated, window_height};
+use crate::ThinBar as _;
+use crate::paint::{pad, shadows};
 use crate::type_::{TEXT_SM, sans};
 use crate::{Button, ButtonSize, ButtonVariant};
 
@@ -97,8 +98,8 @@ impl Dialog {
         self.width = w;
         self
     }
-    /// The window's height, so a panel taller than the window (less 16 px each side) scrolls
-    /// instead of running off screen. Unset, the overlay root's last laid-out height is used.
+    /// The window's height, so the content of a panel taller than the window (less 16 px each side)
+    /// scrolls instead of running off screen. Unset, the overlay root's last laid-out height is used.
     pub fn max_height(mut self, window_h: f32) -> Self {
         self.max_h = Some(window_h);
         self
@@ -140,6 +141,10 @@ impl Dialog {
         if let Some(d) = &self.description {
             header = header.child(text(d.clone()).key("description").font(TEXT_SM).color(c.muted_foreground).wrap());
         }
+        let fit = self.max_h.or_else(window_height);
+        // A Rune border takes no room: 24 px of padding plus the 1 px border.
+        let below = if self.footer.is_empty() { 25.0 } else { 16.0 };
+        let content = pad(col(), [25.0, 25.0, below, 25.0]).key("content").gap(16.0).child(header).children(self.body);
         let mut panel = col()
             .key(format!("{}-dialog", self.key))
             .role(role)
@@ -147,16 +152,15 @@ impl Dialog {
             .description(self.description.unwrap_or_default())
             .w_full()
             .max_w(self.width)
-            // A Rune border takes no room: 24 px of padding plus the 1 px border.
-            .padding(25.0)
-            .gap(16.0)
             .radius(16.0)
             .fill(c.card)
             .border(1.0, c.border)
-            .child(header)
-            .children(self.body);
+            .child(scrolled(t, content));
+        if let Some(h) = fit {
+            panel = panel.max_h(h - 32.0);
+        }
         if !self.footer.is_empty() {
-            panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
+            panel = panel.child(pad(row(), [0.0, 25.0, 25.0, 25.0]).key("footer").w_full().justify_end().gap(8.0).children(self.footer));
         }
         if !alert {
             // A 28 px ghost ✕, its 16 px glyph 17 in from the top and the right edge. Its hit box
@@ -166,8 +170,15 @@ impl Dialog {
         }
         let panel = close.surface_outside(shadows(panel, &t.shadows.elevation_lg), !self.typed);
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(SCRIM)).backdrop_blur(4.0));
-        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.max_h.or_else(window_height)));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), panel));
     }
+}
+
+/// A dialog's content, which scrolls when the card meets the window's height: the buttons under
+/// it stay on screen. The scroll is inside the card because Rune's modal stack makes everything
+/// around the top modal inert, a scrolling layer too.
+fn scrolled(t: &Tokens, content: El) -> El {
+    content.w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
 }
 
 /// A finger on a window as narrow as a phone's, where a confirm takes the phone's card.
@@ -364,16 +375,19 @@ impl ConfirmDialog {
             .label(self.title)
             .description(self.message)
             .w_full()
-            .padding(20.0)
-            .gap(16.0)
             .radius(16.0)
             .fill(c.popover)
-            .child(words)
-            .child(footer.key("footer").w_full());
+            .child(scrolled(t, pad(words.key("content"), [20.0, 20.0, 16.0, 20.0])))
+            .child(pad(col(), [0.0, 20.0, 20.0, 20.0]).w_full().child(footer.key("footer").w_full()));
+        let card = match self.max_h.or_else(window_height) {
+            Some(h) => card.max_h(h - 32.0),
+            None => card,
+        };
         let card = shadows(card, &[Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() }, Shadow { y: 12.0, blur: 32.0, color: rune::Color::BLACK.alpha(0.6), ..Shadow::default() }]);
         let card = cancel.surface(card);
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(SCRIM)).backdrop_blur(4.0));
-        let place = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().px(32.0).center().child(card);
-        layer.push(animate(place, OverlayMotion::Dialog, t));
+        // The layer's 16 and 16 more: 32 in from the sides.
+        let card = row().w_full().px(16.0).child(card);
+        layer.push(centred_layer(t, format!("{}-layer", self.key), card));
     }
 }
