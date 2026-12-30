@@ -936,6 +936,7 @@ fn the_colours_can_be_hit_with_a_finger() {
         }
         let mut swatches: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("swatch-"))).map(|e| e.rect).collect();
         swatches.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(swatches.len(), 9);
         let side = if touch { 44.0 } else { 24.0 };
         assert!(swatches.iter().all(|r| r[2] == side && r[3] == side), "touch {touch}: {swatches:?}");
         assert!(swatches.windows(2).all(|p| p[1][0] >= p[0][0] + p[0][2] - 0.5 || p[1][1] >= p[0][1] + p[0][3] - 0.5), "touch {touch}: {swatches:?}");
