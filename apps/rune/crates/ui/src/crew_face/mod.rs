@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use model::crew_face::{Face, FaceState};
-use rune::{Color, El, Image, ImageCache, SurfaceFit, el};
+use rune::{Color, El, Image, ImageCache, SurfaceFit, Transition, el};
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -186,8 +186,10 @@ impl Frame {
     }
 }
 
+/// A part of a face. It is there, or gone, in one frame: by default the library fades what comes
+/// and what goes, and between two drawings the page would shine through both.
 fn fill() -> El {
-    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(Transition::none())
 }
 
 impl Faces {

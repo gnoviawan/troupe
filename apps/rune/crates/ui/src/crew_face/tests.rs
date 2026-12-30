@@ -197,9 +197,15 @@ fn polled(rt: &mut Runtime<S>) {
     rt.frame(0.0);
 }
 
-/// The pictures on the page, each by its place in the atlas.
-fn shown(rt: &Runtime<S>) -> Vec<[f32; 4]> {
-    rt.instances().iter().map(|i| i.uv).collect()
+/// The pictures a person sees, each by its page in the atlas and its place there. None may be
+/// half there.
+fn shown(rt: &Runtime<S>) -> Vec<[f32; 3]> {
+    let seen = rt.instances().iter().filter(|i| i.fill[3] > 0.0);
+    seen.map(|i| {
+        assert_eq!(i.fill[3], 1.0, "it does not fade");
+        [i.params[0], i.uv[0], i.uv[1]]
+    })
+    .collect()
 }
 
 const SIDE: f32 = 64.0;
@@ -251,7 +257,7 @@ fn a_face_comes_whole_or_not_at_all() {
         let ready = arrives(&faces, look(face, FaceState::Idle, SIDE, base), Some(late));
         let mut rt = page(faces, face, FaceState::Idle, motion);
         polled(&mut rt);
-        assert_eq!(shown(&rt), Vec::<[f32; 4]>::new(), "{late:?} is missing, so nothing of the face is there");
+        assert_eq!(shown(&rt), Vec::<[f32; 3]>::new(), "{late:?} is missing, so nothing of the face is there");
         ready();
         assert!(!rt.state.faces.settled(), "the page was built without it: too early for a picture of it");
         polled(&mut rt);
