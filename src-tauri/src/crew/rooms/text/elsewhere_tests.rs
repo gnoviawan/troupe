@@ -299,5 +299,6 @@ fn a_quote_is_not_what_the_user_asked() {
     );
     // Only files went with it.
     let news = done(vec![did("shop", "> Raka: The list", "Yes.")]);
-    assert!(lines(&crew, &news)[0].contains("the user asked: \"> Raka: The list\""));
+    let told = "the user asked: (quoting \"Raka: The list\") You said";
+    assert!(lines(&crew, &news)[0].contains(told));
 }

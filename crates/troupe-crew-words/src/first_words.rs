@@ -520,7 +520,9 @@ fn visible(text: &str) -> String {
     seen.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn is_unseen(c: char) -> bool {
+/// Whether nobody sees `c`, and it is no blank.
+#[must_use]
+pub fn is_unseen(c: char) -> bool {
     c.is_control() || is_hidden(c)
 }
 

@@ -308,7 +308,7 @@ pub use remembered_scenes::{
 pub(crate) use remembered_scenes::{change as remembered_change, group_silent_scene};
 pub(crate) mod reply;
 mod reply_scenes;
-pub use reply_scenes::{chat_reply_scene, code_chat_reply_scene, code_group_replied_scene, code_group_reply_scene, group_replied_scene, group_reply_scene};
+pub use reply_scenes::{chat_reply_light_scene, chat_reply_scene, chat_sheet_scene, code_chat_marked_scene, code_chat_reply_light_scene, code_chat_reply_scene, code_group_replied_scene, code_group_reply_scene, group_marked_scene, group_replied_light_scene, group_replied_scene, group_reply_scene};
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,

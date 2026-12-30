@@ -1,6 +1,8 @@
 //! Which turns of a group have the user's own words with them, the proof of
 //! what a member learns.
 
+use troupe_crew_words::quote::Reply;
+
 use super::*;
 
 const WISH: &str = "From now on put the total on top";
