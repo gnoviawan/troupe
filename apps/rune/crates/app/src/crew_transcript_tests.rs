@@ -232,20 +232,14 @@ fn turn_ends(s: &mut State) {
     s.session.chat.acp.sessions.insert("crew-mia".into(), serde_json::from_value(idle).expect("a session"));
 }
 
-/// Makes a change and looks for 20 frames whether what was said before stays where it is. The talk
-/// goes with the message box, whose line under the field can be a pixel lower or higher.
+/// Makes a change and looks for 20 frames whether what was said before stays where it is.
 fn stays(rt: &mut Runtime<State>, key: &str, what: &str, change: impl FnOnce(&mut State)) {
-    let end = |rt: &Runtime<State>| {
-        let [_, y, _, h] = place(rt, &ui::chat::scroll_key("crew-mia"));
-        y + h
-    };
-    let before = (top(rt, key), end(rt));
+    let before = top(rt, key);
     rt.update(|s, _| change(s));
     for n in 0..20 {
         rt.frame(FRAME);
-        let (moved, with) = (top(rt, key) - before.0, end(rt) - before.1);
-        let is_box = moved.abs() < 2.0 && (moved - with).abs() < 0.5;
-        assert!(moved.abs() < 1.0 || is_box, "{what}, frame {n}: from {before:?} by {moved}, the box by {with}");
+        let now = top(rt, key);
+        assert!((now - before).abs() < 1.0, "{what}, frame {n}: from {before} to {now}");
     }
 }
 

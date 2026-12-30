@@ -164,7 +164,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         reply: crate::crew::reply::strip(s, t, host, place == Place::Phone),
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
         talk: match (member, host) {
-            (Some(member), Host::Chat(id)) => Some(s.crew_talk(member, id)),
+            (Some(member), Host::Chat(id)) => Some(s.crew_talk(member, id, place == Place::Phone)),
             _ => None,
         },
     };

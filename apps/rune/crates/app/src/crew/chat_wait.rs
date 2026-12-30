@@ -135,7 +135,9 @@ pub(super) fn waiting_box(s: &State, t: &'static Tokens, m: &CrewMemberView, pho
             key: "crew-chat-waiting-for".to_owned(),
             faces: vec![super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)],
             words: words::chat(&m.name, Chat::Ready),
-            failed: false,
+            // As the line of the box that takes its place.
+            one_line: phone,
+            ..Strip::default()
         },
     };
     let boxed = message_box(t, parts).max_w(COLUMN).self_center();
