@@ -1,7 +1,8 @@
 //! What a routine that watches a web page keeps of it: one row, gone when the
 //! routine is deleted or watches something else. It belongs to the generation
-//! of [`super::events`]: turned on again, the routine begins anew. What a look
-//! found and the run that tells it are one write.
+//! of [`super::events`]: turned on again, the routine begins anew and knows only
+//! which prices a person was asked about. What a look found and the run that
+//! tells it are one write.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -147,7 +148,9 @@ impl AutomationStore {
         if !get_live(&tx, id)?.as_ref().is_some_and(is_of) || known.serial > 0 {
             return Ok(());
         }
-        write_page(&tx, id, generation, &judged.state)?;
+        let mut state = judged.state.clone();
+        state.recall(&known);
+        write_page(&tx, id, generation, &state)?;
         if let Next::At(at) = judged.next {
             plan(&tx, id, at)?;
         }
@@ -174,20 +177,26 @@ fn plan(db: &Connection, id: &AutomationId, at: i64) -> StoreResult<()> {
 
 fn read_page(db: &Connection, id: &AutomationId) -> StoreResult<(i64, PageState)> {
     let generation = read_state(db, id)?.generation;
-    let stored: Option<String> = db
+    let stored: Option<(String, i64)> = db
         .query_row(
-            "SELECT state_json FROM automation_page WHERE automation_id = ?1 AND generation = ?2",
-            params![id.as_str(), generation],
-            |r| r.get(0),
+            "SELECT state_json, generation FROM automation_page WHERE automation_id = ?1",
+            params![id.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some(stored) = stored else {
+    let Some((stored, of)) = stored else {
         return Ok((generation, PageState::default()));
     };
     let state = serde_json::from_str(&stored).unwrap_or_else(|_| {
         log::warn!("[Automation] what {id} knew of its page cannot be read; it begins anew");
         PageState::default()
     });
+    // From before it was turned on again.
+    let state = if of == generation {
+        state
+    } else {
+        state.begun_anew()
+    };
     Ok((generation, state))
 }
 

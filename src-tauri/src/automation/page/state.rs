@@ -5,15 +5,13 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use troupe_protocol::ws::{
-    CrewAmount, CrewPageOver, CrewPagePrice, CrewPageProblem, CrewRoutinePage,
-};
+use troupe_protocol::ws::{CrewPageOver, CrewPagePrice, CrewPageProblem, CrewRoutinePage};
 
 use super::compare::{changes, leave_out, steady, with_dates, with_only, Change, Restless};
 use super::dates::{day_of, Days};
 use super::fetch::{Mark, Refusal};
 use super::look::{Looked, Reading};
-use super::place::{NotFound, Place as PricePlace};
+use super::place::{Found, Memory, Place as PricePlace, MAX_KNOWN};
 use super::{address, money, PageTell, PageWatch, PriceLimit};
 use crate::automation::events::RunEvent;
 
@@ -34,8 +32,6 @@ const TOLD_AFTER_FAILURES: u32 = 2;
 const GIVES_UP_AFTER_MS: i64 = 7 * DAY_MS;
 const GIVES_UP_AFTER_FAILURES: u32 = 5;
 const SILENT_FAILURES: u32 = 3;
-/// Sets of prices a person was asked about that are remembered.
-const ASKED_KEPT: usize = 20;
 
 /// The page of a routine as the last look left it.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -70,15 +66,23 @@ pub(in crate::automation) struct PageState {
     price: Option<CrewPagePrice>,
     /// Where the price stood at the first look. One at another place never counts.
     price_at: Option<PricePlace>,
-    /// Those that may be the price now, when nobody can tell.
+    /// The price and those that may be it too, when nobody can tell.
     maybe: Vec<CrewPagePrice>,
-    /// The amounts of each set that a person was asked about.
-    asked: Vec<Vec<CrewAmount>>,
+    /// What each of those is known by that is in doubt, and in how many looks in a
+    /// row there was a new one while the price was there.
+    doubts: Vec<String>,
+    doubted: u32,
+    /// The doubts a person was told of, and when that was the last time.
+    asked: Vec<String>,
+    asked_at: Option<i64>,
+    /// What a person knew of the page before they saved the routine again.
+    before: Option<Memory>,
     /// Failed looks in a row, and those of them with an answer.
     failures: u32,
     answered: u32,
     failing_since: Option<i64>,
-    /// Told, and still so.
+    /// Whether the person was told of these failures.
+    is_told: bool,
     problem: Option<CrewPageProblem>,
     pub(in crate::automation) over: Option<CrewPageOver>,
     over_at: Option<i64>,
@@ -158,7 +162,8 @@ impl PageState {
                 state.looked_at = Some(now_ms);
                 state.note_day(now_ms);
                 (state.failures, state.answered) = (0, 0);
-                (state.failing_since, state.problem) = (None, None);
+                (state.failing_since, state.is_told) = (None, false);
+                state.problem = state.is_open().then_some(CrewPageProblem::PriceUnclear);
                 seen
             }
             Err(refusal) => state.fail(refusal, now_ms),
@@ -178,11 +183,42 @@ impl PageState {
     ) -> Option<CrewPageProblem> {
         match &watch.tell {
             PageTell::Changes => (!reading.has_words()).then_some(CrewPageProblem::NeedsBrowser),
-            PageTell::PriceUnder(limit) => match reading.prices.pick(limit, None) {
-                Ok((price, _)) if price.amount < limit.under => Some(CrewPageProblem::AlreadyUnder),
-                Ok(_) => None,
-                Err(NotFound { problem, .. }) => Some(problem),
+            PageTell::PriceUnder(limit) => match reading.prices.look(limit, None) {
+                Ok(Found { price, .. }) => match price {
+                    Some((price, _)) if price.amount < limit.under => {
+                        Some(CrewPageProblem::AlreadyUnder)
+                    }
+                    Some(_) => None,
+                    None => Some(CrewPageProblem::PriceUnclear),
+                },
+                Err(problem) => Some(problem),
             },
+        }
+    }
+
+    /// What a routine that was saved again knows of its page: only what a person was
+    /// asked about, or saw and did not pick.
+    pub(in crate::automation) fn begun_anew(self) -> Self {
+        let before = self.price_at.map(|place| place.memory(&self.asked));
+        Self {
+            asked_at: self.asked_at,
+            before: before.or(self.before),
+            ..Self::default()
+        }
+    }
+
+    /// Takes over what a person knew of the page `before` they saved.
+    pub(in crate::automation) fn recall(&mut self, before: &Self) {
+        self.asked_at = before.asked_at;
+        self.before.clone_from(&before.before);
+        self.recall_known();
+    }
+
+    fn recall_known(&mut self) {
+        if let Some(place) = self.price_at.as_mut() {
+            if let Some(before) = self.before.take() {
+                place.recall(before);
+            }
         }
     }
 
@@ -350,19 +386,23 @@ impl PageState {
     ) -> Result<(Verdict, Next), Refusal> {
         let price = match looked {
             Looked::Read(reading) => {
-                let found = reading.prices.pick(limit, self.price_at.as_ref());
-                let (price, at) = found.map_err(|not| {
-                    self.maybe = not.prices;
-                    not.problem
-                })?;
+                self.maybe.clear();
+                self.doubts.clear();
+                let found = reading.prices.look(limit, self.price_at.as_ref())?;
+                (self.maybe, self.doubts) = (found.prices, found.doubts);
+                let Some((price, at)) = found.price else {
+                    // It stands for a page that had the price.
+                    self.mark = None;
+                    return Err(CrewPageProblem::PriceUnclear.into());
+                };
                 self.price_at = Some(at);
+                self.recall_known();
                 self.found(&reading);
                 self.mark = reading.mark;
                 price
             }
             Looked::Same => self.price.clone().ok_or(CrewPageProblem::NoAnswer)?,
         };
-        self.maybe.clear();
         let before = self.price.replace(price.clone());
         if before
             .as_ref()
@@ -372,7 +412,17 @@ impl PageState {
         }
         if price.amount >= limit.under {
             self.check = None;
-            return Ok((Verdict::Quiet, Next::AsPlanned));
+            self.doubted = if self.has_new_doubt() {
+                self.doubted.saturating_add(1)
+            } else {
+                0
+            };
+            let verdict = if self.doubted >= TOLD_AFTER_FAILURES && self.may_ask(now_ms) {
+                Verdict::Fail(CrewPageProblem::PriceUnclear)
+            } else {
+                Verdict::Quiet
+            };
+            return Ok((verdict, Next::AsPlanned));
         }
         let Some(Check::Under(before)) = self.check.take() else {
             self.check = Some(Check::Under(before.map(|before| before.shown)));
@@ -415,16 +465,21 @@ impl PageState {
             self.over_at = Some(now_ms);
             return (Verdict::Fail(problem), Next::Never);
         }
-        let is_told = self.problem.is_some();
         let tells = if is_silent {
             now_ms - since >= DAY_MS && self.failures >= SILENT_FAILURES
         } else {
             self.answered >= TOLD_AFTER_FAILURES
         };
-        if tells || is_told {
+        if tells || self.is_told {
             self.problem = Some(problem);
         }
-        let verdict = if tells && !is_told && self.is_news(problem) {
+        let is_news = if problem == CrewPageProblem::PriceUnclear {
+            tells && self.has_new_doubt() && self.may_ask(now_ms)
+        } else {
+            tells && !self.is_told
+        };
+        let verdict = if is_news {
+            self.is_told = true;
             Verdict::Fail(problem)
         } else {
             Verdict::Quiet
@@ -432,20 +487,33 @@ impl PageState {
         (verdict, not_before.map_or(Next::AsPlanned, Next::NotBefore))
     }
 
-    /// Whether a person does not know of `problem` yet. The same prices are asked
-    /// about once.
-    fn is_news(&mut self, problem: CrewPageProblem) -> bool {
-        if problem != CrewPageProblem::PriceUnclear {
-            return true;
-        }
-        let mut amounts: Vec<CrewAmount> = self.maybe.iter().map(|price| price.amount).collect();
-        amounts.sort_unstable();
-        if self.asked.contains(&amounts) {
+    /// Whether a person has not said yet which amount is the price.
+    fn is_open(&self) -> bool {
+        self.doubted >= TOLD_AFTER_FAILURES
+            || self.doubts.iter().any(|doubt| self.asked.contains(doubt))
+    }
+
+    fn has_new_doubt(&self) -> bool {
+        self.doubts.iter().any(|doubt| !self.asked.contains(doubt))
+    }
+
+    /// Notes that a person is asked about all doubts now. `false` when they were
+    /// asked today: a list of products changes all the time, and what is still there
+    /// tomorrow is asked about then.
+    fn may_ask(&mut self, now_ms: i64) -> bool {
+        if self.asked_at.is_some_and(|at| now_ms - at < DAY_MS) {
             return false;
         }
-        self.asked.push(amounts);
-        let over = self.asked.len().saturating_sub(ASKED_KEPT);
+        let new = self
+            .doubts
+            .iter()
+            .filter(|doubt| !self.asked.contains(doubt));
+        let new: Vec<String> = new.cloned().collect();
+        self.asked.extend(new);
+        let over = self.asked.len().saturating_sub(MAX_KNOWN);
         self.asked.drain(..over);
+        self.asked_at = Some(now_ms);
+        self.doubted = 0;
         true
     }
 

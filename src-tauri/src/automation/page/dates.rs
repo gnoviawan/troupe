@@ -20,7 +20,7 @@ const YEARS: std::ops::RangeInclusive<i32> = 1900..=2100;
 /// Has a 29 February.
 const LEAP_YEAR: i32 = 2000;
 /// Stands for a date or a time.
-const WHEN_SIGN: &str = "\u{1}";
+pub(super) const WHEN_SIGN: &str = "\u{1}";
 
 /// A date, a time of day or "3 minutes ago", in English and Indonesian.
 static WHEN: LazyLock<Regex> = LazyLock::new(|| {

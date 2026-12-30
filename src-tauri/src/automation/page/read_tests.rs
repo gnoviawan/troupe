@@ -362,10 +362,9 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     ))
     .unwrap();
     let pick = |currency: &str, beside: Option<&str>| {
-        let picked = page.prices.pick(&limit(currency, beside), None);
-        picked
-            .map(|(price, _)| price.shown)
-            .map_err(|not| not.problem)
+        let found = page.prices.look(&limit(currency, beside), None)?;
+        let picked = found.price.map(|(price, _)| price.shown);
+        picked.ok_or(CrewPageProblem::PriceUnclear)
     };
     assert_eq!(pick("IDR", Some("paket 1 KG")), Ok("Rp 210.000".into()));
     assert_eq!(pick("IDR", Some("1 kg")), Ok("Rp 210.000".into()));
@@ -381,6 +380,6 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     );
     assert_eq!(pick("EUR", None), Err(CrewPageProblem::OtherCurrency));
     let none = read(&shop("")).unwrap().prices;
-    let none = none.pick(&limit("IDR", None), None).err();
-    assert_eq!(none.unwrap().problem, CrewPageProblem::NoPrice);
+    let none = none.look(&limit("IDR", None), None).err();
+    assert_eq!(none, Some(CrewPageProblem::NoPrice));
 }

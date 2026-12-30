@@ -6,11 +6,11 @@ use url::Url;
 use super::*;
 use crate::automation::page::fetch::Fetched;
 use crate::automation::page::look::read_page;
-use Found::{NoPrice, Price, Unclear};
+use Is::{NoPrice, Price, Unclear};
 
 /// What the watch makes of a page.
 #[derive(Debug, PartialEq)]
-enum Found {
+enum Is {
     Price(&'static str),
     /// A person is asked which of these it is.
     Unclear(&'static [&'static str]),
@@ -38,44 +38,51 @@ fn prices(lines: &str) -> Prices {
 
 fn limit(beside: Option<&str>) -> PriceLimit {
     PriceLimit {
-        under: CrewAmount::of_hundredths(100).unwrap(),
+        under: CrewAmount::of_hundredths(90_000_000).unwrap(),
         currency: "IDR".into(),
         beside: beside.map(Into::into),
     }
 }
 
+/// What `page` has of the price that stood at `place`, and its place now.
+#[track_caller]
+fn looked(page: &str, limit: &PriceLimit, place: Option<&Place>) -> (Is, Option<Place>) {
+    let (shown, place) = match prices(page).look(limit, place) {
+        Err(CrewPageProblem::NoPrice) => return (NoPrice, None),
+        Err(problem) => panic!("{page}: {problem:?}"),
+        Ok(found) if found.doubts.is_empty() => {
+            let (price, place) = found.price.unwrap();
+            (Price(price.shown.leak()), Some(place))
+        }
+        Ok(found) => {
+            let shown = found.prices.into_iter().map(|price| &*price.shown.leak());
+            let shown: Vec<&str> = shown.collect();
+            (Unclear(shown.leak()), found.price.map(|(_, place)| place))
+        }
+    };
+    (shown, place)
+}
+
 /// Picks the price of `was`, beside those words when there are several, and looks
 /// at `now`.
 #[track_caller]
-fn check(was: &str, beside: Option<&str>, now: &str, found: &Found) {
+fn check(was: &str, beside: Option<&str>, now: &str, found: &Is) {
     let limit = limit(beside);
-    let Ok((_, place)) = prices(was).pick(&limit, None) else {
+    let (Price(_), Some(place)) = looked(was, &limit, None) else {
         panic!("nothing to pick on {was}");
     };
-    let (shown, problem) = match prices(now).pick(&limit, Some(&place)) {
-        Ok((price, _)) => (vec![price.shown], None),
-        Err(not) => {
-            let prices = not.prices.into_iter().map(|price| price.shown).collect();
-            (prices, Some(not.problem))
-        }
-    };
-    let shown: Vec<String> = shown;
-    let (may_be, why): (&[&str], _) = match found {
-        Price(shown) => (std::slice::from_ref(shown), None),
-        Unclear(shown) => (shown, Some(CrewPageProblem::PriceUnclear)),
-        NoPrice => (&[], Some(CrewPageProblem::NoPrice)),
-    };
-    assert_eq!(shown, may_be, "{was} -> {now}");
-    assert_eq!(problem, why, "{was} -> {now}");
+    let (is, _) = looked(now, &limit, Some(&place));
+    assert_eq!(is, *found, "{was} -> {now}");
 }
 
 const WAS: &str = "Kopi Gayo / Rp 1.150.000";
 const OLD: &str = "Rp 1.150.000";
 const LOW: &str = "Rp 850.000";
-const BOTH: Found = Unclear(&[OLD, LOW]);
+const BOTH: Is = Unclear(&[OLD, LOW]);
+const SMALL: Is = Unclear(&["Rp 60.000"]);
 
 /// The price of `WAS` fell, and the page says so in the words of shops.
-const FELL: [(&str, Found); 31] = [
+const FELL: [(&str, Is); 47] = [
     ("Kopi Gayo / Rp 850.000", Price(LOW)),
     ("Kopi Gayo / Rp 850.000 Hemat 26%", Price(LOW)),
     ("Kopi Gayo / Hemat 26% / Rp 850.000", Price(LOW)),
@@ -88,7 +95,6 @@ const FELL: [(&str, Found); 31] = [
         "Kopi Gayo / Harga normal <del>Rp 1.150.000</del> / Harga diskon Rp 850.000",
         Price(LOW),
     ),
-    ("Kopi Gayo / Rp 850.000 Hemat Rp 300.000", Price(LOW)),
     (
         "Kopi Gayo / Rp 850.000 / Gratis ongkir mulai Rp 50.000",
         Price(LOW),
@@ -97,7 +103,6 @@ const FELL: [(&str, Found); 31] = [
         "Kopi Gayo / Rp 850.000 / Cicilan 3 x Rp 283.000",
         Price(LOW),
     ),
-    ("Kopi Gayo / Rp 850.000 (Rp 850/g)", Price(LOW)),
     ("Kopi Gayo / Rp 850.000 / Voucher Rp 20.000", Price(LOW)),
     (
         "Kopi Gayo / Flash sale / Berakhir dalam 02:13:45 / Rp 850.000",
@@ -138,6 +143,39 @@ const FELL: [(&str, Found); 31] = [
         "Kopi Gayo / Rp 1.150.000 / Harga setelah voucher Rp 850.000",
         BOTH,
     ),
+    // Words that are on no list.
+    ("Kopi Gayo / Rp 1.150.000 / Diskon jadi Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 Diskon jadi Rp 850.000", BOTH),
+    (
+        "Kopi Gayo / Rp 1.150.000 / Hemat! Sekarang Rp 850.000",
+        BOTH,
+    ),
+    ("Kopi Gayo / Rp 1.150.000 / Turun harga! / Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 / Obral / Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 / Cuci gudang Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 / Price drop / Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 / Anda bayar / Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 / Rp 850.000 saja", BOTH),
+    ("Kopi Gayo / Diskon jadi Rp 850.000", Unclear(&[LOW])),
+    ("Kopi Gayo / Rp 850.000 saja", Unclear(&[LOW])),
+    // A smaller bag, or many of them.
+    ("Kopi Gayo / Mulai dari Rp 60.000", SMALL),
+    ("Kopi Gayo / From Rp 60.000", SMALL),
+    ("Kopi Gayo / Beli 10 Rp 60.000", SMALL),
+    ("Kopi Gayo / Qty 10: Rp 60.000", SMALL),
+    // More than one amount in the line.
+    (
+        "Kopi Gayo / Rp 850.000 Hemat Rp 300.000",
+        Unclear(&[LOW, "Rp 300.000"]),
+    ),
+    (
+        "Kopi Gayo / Rp 850.000 (Rp 850/g)",
+        Unclear(&[LOW, "Rp 850"]),
+    ),
+    (
+        "Kopi Gayo / Rp 1.150.000 atau Rp 95.000/bulan / Hemat Rp 50.000",
+        Unclear(&[OLD, "Rp 95.000", "Rp 50.000"]),
+    ),
     // It may be the price, or what is saved, or that of members.
     ("Kopi Gayo / Potongan harga Rp 850.000", Unclear(&[LOW])),
     ("Kopi Gayo / Khusus member Rp 850.000", Unclear(&[LOW])),
@@ -158,21 +196,36 @@ fn a_price_that_fell_is_found_or_asked_about() {
 #[test]
 fn a_page_does_not_ask_twice() {
     for (page, _) in &FELL {
-        let on_page = prices(page);
-        for price in &on_page.list {
+        for price in prices(page).list {
             let limit = limit(price.beside.as_deref());
-            let Ok((picked, place)) = on_page.pick(&limit, None) else {
-                panic!("{page}: {} cannot be picked", price.shown);
-            };
-            let Ok((again, _)) = on_page.pick(&limit, Some(&place)) else {
-                panic!("{page}: asks again after {}", price.shown);
-            };
-            assert_eq!(
-                (&picked.shown, &again.shown),
-                (&price.shown, &price.shown),
-                "{page}"
-            );
+            let (_, place) = looked(page, &limit, None);
+            let (is, _) = looked(page, &limit, place.as_ref());
+            assert_eq!(is, Price(price.shown.clone().leak()), "{page}");
         }
+    }
+}
+
+#[test]
+fn a_question_has_the_words_of_the_page() {
+    let limit = limit(None);
+    let (_, place) = looked(WAS, &limit, None);
+    for (page, words) in [
+        ("Kopi Gayo / Mulai dari Rp 60.000", "Mulai dari"),
+        (
+            "Kopi Gayo / Rp 1.150.000 / Harga diskon: Rp 60.000",
+            "Harga diskon",
+        ),
+        ("Kopi Gayo / Rp 1.150.000 / Rp 60.000 saja", "saja"),
+        ("Kopi Gayo / Rp 1.150.000 / Obral / Rp 60.000", "Obral"),
+        ("Kopi Gayo / Rp 1.150.000 / Rp 60.000", "Kopi Gayo"),
+    ] {
+        let on_page = prices(page);
+        let asked = on_page.look(&limit, place.as_ref()).unwrap().prices;
+        let beside = asked.last().unwrap().beside.clone();
+        assert_eq!(beside.as_deref(), Some(words), "{page}");
+        // Sent back, they pick it.
+        let picked = on_page.look(&self::limit(Some(words)), None).unwrap();
+        assert_eq!(picked.price.unwrap().0.shown, "Rp 60.000", "{page}");
     }
 }
 
@@ -221,24 +274,11 @@ fn a_price_that_stayed_is_still_the_price_whatever_changes_around_it() {
             "Kopi Gayo / Nomor 15 di Kopi / Rp 1.150.000",
         ),
         (WAS, "Kopi Gayo / Pilihan redaksi / Rp 1.150.000"),
-        // Below it.
         (
-            WAS,
-            "Kopi Gayo / Rp 1.150.000 / Kopi Bali / Harga: Rp 90.000",
+            "Kopi Gayo / Enak / Mantap / Suka / Rp 1.150.000",
+            "Kopi Gayo / Harum / Cepat sampai / Lumayan / Rp 1.150.000",
         ),
-        (
-            WAS,
-            "Kopi Gayo / Rp 1.150.000 / Gratis ongkir setelah belanja Rp 50.000",
-        ),
-        (WAS, "Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 95.000"),
-        (
-            WAS,
-            "Kopi Gayo / Rp 1.150.000 / Stok habis / Produk serupa / Kopi Gayo 250 g / Rp 60.000",
-        ),
-        (
-            WAS,
-            "Kopi Gayo / Rp 1.150.000 atau Rp 95.000/bulan / Hemat Rp 50.000",
-        ),
+        // One that costs more.
         (
             WAS,
             "Kopi Gayo / Harga Rp 1.150.000 / Harga coret Rp 1.300.000",
@@ -246,6 +286,15 @@ fn a_price_that_stayed_is_still_the_price_whatever_changes_around_it() {
     ];
     for (was, now) in pages {
         check(was, None, now, &Price(OLD));
+    }
+    // What stood below it at the pick, and what is below the next product.
+    let list = "Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 95.000";
+    for now in [
+        "Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 80.000",
+        "Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 95.000 / Kopi Bali / Rp 90.000",
+        "Teh Melati / Rp 20.000 / Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 95.000",
+    ] {
+        check(list, Some("Kopi Gayo"), now, &Price(OLD));
     }
 }
 
@@ -256,23 +305,22 @@ fn another_product_is_never_the_price() {
     let large = Some("Paket 1 kg");
     let products = "Kopi Gayo / 1 kg: Rp 1.150.000 / Kopi Toraja / 1 kg: Rp 950.000";
     let tents = "Tenda 4 orang Rp 1.150.000 / Tenda 2 orang Rp 400.000";
-    let small = Unclear(&["Rp 60.000"]);
     for (was, beside, now, found) in [
         // The first one is sold out, and what is there is like it.
         (
             WAS,
             None,
             "Kopi Gayo / Stok habis / Produk serupa / Kopi Gayo 250 g / Rp 60.000",
-            &small,
+            &SMALL,
         ),
-        (WAS, None, "Kopi Gayo 250 g / Rp 60.000", &small),
-        (WAS, None, "Kopi Gayo / 250 g: Rp 60.000", &small),
-        (WAS, None, "Kopi Gayo / Mulai Rp 60.000/bulan", &small),
+        (WAS, None, "Kopi Gayo 250 g / Rp 60.000", &SMALL),
+        (WAS, None, "Kopi Gayo / 250 g: Rp 60.000", &SMALL),
+        (WAS, None, "Kopi Gayo / Mulai Rp 60.000/bulan", &SMALL),
         (
             "Tenda 4 orang / Rp 1.150.000",
             None,
             "Tenda 2 orang / Rp 60.000",
-            &small,
+            &NoPrice,
         ),
         // Nothing there may be it.
         (WAS, None, "Kopi Gayo / Stok habis", &NoPrice),
@@ -280,17 +328,35 @@ fn another_product_is_never_the_price() {
             WAS,
             None,
             "Kopi Gayo / Stok habis / Gratis ongkir mulai Rp 50.000",
-            &NoPrice,
+            &Unclear(&["Rp 50.000"]),
         ),
-        (WAS, None, "Kopi Gayo / Cicilan Rp 95.000/bulan", &NoPrice),
-        (WAS, None, "Kopi Gayo / 3 x Rp 283.000", &NoPrice),
+        (
+            WAS,
+            None,
+            "Kopi Gayo / 3 x Rp 283.000",
+            &Unclear(&["Rp 283.000"]),
+        ),
+        // The lines between are the same, and the first one is not.
+        (
+            "Kaos Merah / Katun / S-XL / Lengan pendek / Rp 1.150.000",
+            None,
+            "Kaos Biru / Katun / S-XL / Lengan pendek / Rp 60.000",
+            &SMALL,
+        ),
+        // The name stands below.
+        (
+            "Produk hari ini / Rp 1.150.000 / Kopi Gayo",
+            None,
+            "Produk hari ini / Rp 60.000 / Teh Melati",
+            &SMALL,
+        ),
         (WAS, None, "Teh Melati / Rp 60.000", &NoPrice),
         // The neighbour in a list is another one now.
         (
             "Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 95.000",
             Some("Kopi Gayo"),
             "Kopi Gayo / Rp 1.150.000 / Kopi Bali / Rp 90.000",
-            &Price(OLD),
+            &Unclear(&[OLD, "Rp 90.000"]),
         ),
         // One of several.
         (
@@ -335,6 +401,18 @@ fn another_product_is_never_the_price() {
     ] {
         check(was, beside, now, found);
     }
+}
+
+/// The shirt that was picked is sold out, and another one costs the same for a day.
+#[test]
+fn a_part_of_the_place_never_takes_over() {
+    let limit = limit(None);
+    let sold_out = "Kaos Merah / Stok 0 / Produk terkait / Kaos Biru / Rp 1.150.000";
+    let (_, picked) = looked("Kaos Merah / Rp 1.150.000", &limit, None);
+    let (is, place) = looked(sold_out, &limit, picked.as_ref());
+    assert_eq!(is, Price(OLD));
+    let cheaper = sold_out.replace("1.150.000", "850.000");
+    assert_eq!(looked(&cheaper, &limit, place.as_ref()).0, Unclear(&[LOW]));
 }
 
 /// The page writes its currency behind the amount, or a number stands in front.

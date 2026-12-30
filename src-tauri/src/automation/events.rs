@@ -65,6 +65,15 @@ impl EventTrigger {
     }
 }
 
+/// Whether what a person knew of `before` holds for `after` too.
+pub(super) fn keeps_known(before: &EventTrigger, after: &EventTrigger) -> bool {
+    let is_same_limit = match (before, after) {
+        (EventTrigger::Page(before), EventTrigger::Page(after)) => before.same_limit(after),
+        _ => false,
+    };
+    is_same_limit || before.same_source(after)
+}
+
 /// Asks an app for a list on a cadence; an item that was not on it before
 /// starts a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
