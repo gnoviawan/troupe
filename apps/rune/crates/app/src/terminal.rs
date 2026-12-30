@@ -51,7 +51,14 @@ impl TermView {
     /// Keeps the lines being read in place while output comes in below them: `scrolled` counts
     /// from the bottom, which moved (xterm.js holds its viewport the same way).
     pub(crate) fn hold_lines(&mut self) {
-        let Ok(term) = self.cells.lock() else { return };
+        let cells = self.cells.clone();
+        if let Ok(term) = cells.lock() {
+            self.hold_to(&term);
+        }
+    }
+
+    /// [`Self::hold_lines`] for a buffer already locked, which then can't move under the caller.
+    pub(crate) fn hold_to(&mut self, term: &troupe_term::Term) {
         let start = term.screen_start();
         let end = (term.alt_screen(), term.cols(), term.dropped() + start);
         let same = (end.0, end.1) == (self.end.0, self.end.1);
