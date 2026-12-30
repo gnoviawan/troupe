@@ -63,6 +63,7 @@ fn a_stored_folder_takes_the_roots_spelling_or_is_refused() {
         ("/w/p", "/w/p", false, Some("/w/p")),
         ("/w/p", "/w/p/src/", false, Some("/w/p/src")),
         ("/w/p", r"/w/p/a\b/c", false, Some(r"/w/p/a\b/c")),
+        (r"/w/p\", r"/w/p\/c", false, Some(r"/w/p\/c")),
         ("/w/p", "/w/pq", false, None),
         ("/w/p", "/w", false, None),
         ("/w/p", "/w/p/../q", false, None),
@@ -75,7 +76,7 @@ fn a_stored_folder_takes_the_roots_spelling_or_is_refused() {
 #[test]
 fn the_parent_of_a_folder_on_a_drive_is_the_drives_root() {
     use crate::explorer::parent_of;
-    for (path, parent) in [(r"C:\work", r"C:\"), ("C:/work", "C:/"), (r"C:\work\src", r"C:\work"), ("/tmp", "/"), ("/w/p", "/w"), ("ab/c", "ab")] {
+    for (path, parent) in [(r"C:\work", r"C:\"), ("C:/work", "C:/"), (r"C:\work\src", r"C:\work"), ("/tmp", "/"), ("/w/p", "/w"), ("ab/c", "ab"), ("/:/file", "/:")] {
         assert_eq!(parent_of(path), parent, "{path}");
     }
 }

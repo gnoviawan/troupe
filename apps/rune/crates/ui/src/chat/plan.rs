@@ -133,11 +133,15 @@ impl Reader {
         let fresh = self.plan_keys.get(session).is_some_and(|previous| is_new_plan_list(previous, &keys));
         if !fresh && let Some(previous) = self.plan_keys.get(session).filter(|previous| **previous != keys) {
             // A step known by its text that gets an id stays open.
-            for (entry, name) in entries.iter().zip(entry_ids(entries)) {
+            let names = entry_ids(entries);
+            for (entry, name) in entries.iter().zip(names.clone()) {
                 let (id, text) = (identity(entry), format!("content:{}", model::js_trim(entry.content())));
                 let same_text = entries.iter().filter(|e| model::js_trim(e.content()) == model::js_trim(entry.content())).count();
                 let was_one = previous.iter().filter(|key| **key == text).count() == 1;
-                if id != text && same_text == 1 && was_one && !previous.contains(&id) && self.plan_entries.remove(&(session.to_owned(), text)) {
+                if !was_one && !names.contains(&text) {
+                    // It was one of several, so nobody knows which of them stayed.
+                    self.plan_entries.remove(&(session.to_owned(), text));
+                } else if id != text && same_text == 1 && !previous.contains(&id) && self.plan_entries.remove(&(session.to_owned(), text)) {
                     self.plan_entries.insert((session.to_owned(), name));
                 }
             }

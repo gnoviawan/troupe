@@ -39,7 +39,8 @@ impl State {
         // The available toast: once per version, unless a reminder holds it back. A found
         // update the user asked for in Help > Check for Updates is answered either way.
         if let Phase::Available { version } | Phase::Manual { version, .. } = &phase {
-            let manual = matches!(phase, Phase::Manual { .. });
+            let page = if let Phase::Manual { page, .. } = &phase { Some(page.clone()) } else { None };
+            let manual = page.is_some();
             let track = &self.updater.toasts;
             let shown = track.shown_available_for.as_deref() == Some(version.as_str());
             let on_screen = track.available.as_ref().is_some_and(|(v, id)| v == version && self.toasts.contains(*id));
@@ -54,7 +55,17 @@ impl State {
                 let track = &mut self.updater.toasts;
                 track.available = Some((version.clone(), id));
                 track.shown_available_for = Some(version.clone());
+                track.page = page;
                 log::info!("[updater] update toast shown");
+                changed = true;
+            } else if on_screen
+                && self.updater.toasts.page != page
+                && let Some((_, id)) = self.updater.toasts.available
+            {
+                // The same version, but a new check found another way to install it.
+                self.toasts.update(id, copy::available_title(channel), Some(&copy::available_description(version, managed, manual)));
+                self.toasts.action(id, copy::available_action(managed, manual));
+                self.updater.toasts.page = page;
                 changed = true;
             }
             self.updater.toasts.asked = false;
@@ -138,8 +149,9 @@ impl State {
                 self.toasts.push(self.now, ToastKind::Info, copy::YAY_TITLE, Some(copy::YAY_COMMAND));
                 return;
             }
-            if matches!(self.updater.phase, Phase::Manual { .. }) {
-                self.updater_open_page();
+            // The toast's own page: a new check can be running.
+            if let Some(page) = self.updater.toasts.page.take() {
+                self.updater.open_page = Some(page);
                 return;
             }
             log::info!("[updater] Download pressed on the update toast");

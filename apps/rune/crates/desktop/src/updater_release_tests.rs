@@ -35,23 +35,26 @@ fn a_release_without_runes_archive_is_no_update_of_rune_alone() {
     assert!(on(&["troupe-rune-0.9.0-linux-x64.tar.gz"]).unwrap().is_some());
 }
 
-/// The answers of a real server on this computer: 404, and nobody there.
+/// The answers of a real server on this computer: 404, 503, and nobody there.
 #[test]
 fn only_a_stable_feed_the_server_does_not_have_asks_github() {
     use std::io::{Read as _, Write as _};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let _ = stream.read(&mut [0; 1024]);
-        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        for status in ["404 Not Found", "503 Service Unavailable"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]);
+            stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        }
     });
     let source = Source::Release(url.clone());
-    let missing = super::super::shell::read_feed(&source).unwrap_err();
+    let read = || super::super::shell::read_feed(&source).unwrap_err();
+    let (missing, busy) = (read(), read());
     server.join().unwrap();
     assert!(applies(Channel::Stable, &source, &missing));
     assert!(!applies(Channel::Nightly, &source, &missing));
     assert!(!applies(Channel::Stable, &Source::Url(url), &missing), "a feed named by hand");
-    let offline = super::super::shell::read_feed(&source).unwrap_err();
-    assert!(!applies(Channel::Stable, &source, &offline), "nobody answers");
+    assert!(!applies(Channel::Stable, &source, &busy), "it is there, but not now");
+    assert!(!applies(Channel::Stable, &source, &read()), "nobody answers");
 }
