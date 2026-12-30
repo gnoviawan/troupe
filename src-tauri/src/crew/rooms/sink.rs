@@ -43,8 +43,8 @@ pub(super) enum How {
     /// Someone stopped it.
     Cancelled,
     Failed,
-    /// The host stopped it: the member did the same step again and again.
-    InCircles,
+    /// The host stopped it: the member did the same step so many times.
+    InCircles(u32),
     /// The host cut it off to go on with another account, and did not go on.
     MoveFailed,
 }
@@ -872,8 +872,10 @@ pub(crate) fn goes_on(turn: &str) -> bool {
 
 /// How the turn ended whose `acp:prompt_complete` is `end`.
 fn how(end: &Value) -> How {
+    if let Some(times) = ended_so(end) {
+        return How::InCircles(times);
+    }
     match end["stopReason"].as_str() {
-        _ if ended_so(end) => How::InCircles,
         Some("cancelled") => How::Cancelled,
         // The host's own terminators.
         Some("error" | "timeout" | "crashed") => How::Failed,

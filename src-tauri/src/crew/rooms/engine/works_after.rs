@@ -164,7 +164,7 @@ impl RoomsEngine {
         let end = match how {
             TurnEnd::Failed | TurnEnd::CutOff { .. } => End::Failed,
             TurnEnd::AiLimit { .. } => End::AtLimit,
-            TurnEnd::InCircles => End::InCircles,
+            TurnEnd::InCircles(times) => End::InCircles(times),
             _ => End::Well,
         };
         self.push_news(chat, id, title, kind, end);

@@ -151,13 +151,18 @@ impl FakeDriver {
     }
 
     /// Mirror of the command loop's `CancelPrompt` arm.
-    pub(crate) fn cancel(&self, session_id: &str, turn_id: Option<&str>, in_circles: bool) -> bool {
+    pub(crate) fn cancel(
+        &self,
+        session_id: &str,
+        turn_id: Option<&str>,
+        in_circles: Option<u32>,
+    ) -> bool {
         let mut state = self.state.lock();
         if turn_id.is_some() && state.active_turn_id(session_id).as_deref() != turn_id {
             return false;
         }
-        if in_circles {
-            return state.stop_in_circles(session_id);
+        if let Some(times) = in_circles {
+            return state.stop_in_circles(session_id, times);
         }
         state.signal_cancel(session_id);
         true
@@ -299,14 +304,10 @@ impl FakeDriver {
             };
             let went_in_circles = state.lock().went_in_circles(&session_id.0);
             state.lock().finish_turn(&session_id.0);
-            let outcome = if went_in_circles {
-                in_circles_outcome(outcome)
-            } else {
-                outcome
-            };
+            let outcome = in_circles_outcome(outcome, went_in_circles);
             emit_turn_outcome(&sinks, &agent_id, &session_id, turn_id, &outcome);
             let _ = reply.send(outcome.map_err(|detail| {
-                if detail.in_circles {
+                if detail.in_circles.is_some() {
                     crate::acp::provider_errors::tag_provider_error(&detail)
                 } else {
                     detail.message

@@ -8,7 +8,6 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use super::{is_paused, target, RoomsEngine, Sent, ROUND};
-use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::rooms::model::{ByRoutine, Entry, RoomError, Turn, TurnState};
 use crate::crew::rooms::store::command_of_run;
 use crate::crew::routine_chat::{run_of, turn_of_run};
@@ -179,11 +178,11 @@ impl RoomsEngine {
             let (Some(by), Some(chat)) = (&turn.routine, turn.chat_id.as_deref()) else {
                 continue;
             };
-            let how = match how {
-                End::Failed if turn.reason.as_deref() == Some("host_stopped") => continue,
-                End::Failed if turn.reason.as_deref() == Some(WENT_IN_CIRCLES) => End::InCircles,
-                End::Failed if self.sink.is_limited(chat) => End::AtLimit,
-                how => how,
+            let how = match (how, turn.times) {
+                (End::Failed, Some(times)) => End::InCircles(times),
+                (End::Failed, _) if turn.reason.as_deref() == Some("host_stopped") => continue,
+                (End::Failed, _) if self.sink.is_limited(chat) => End::AtLimit,
+                (how, _) => how,
             };
             let crew = self.crew.state();
             let group = turn.group_id.as_deref().and_then(|id| crew.group(id));

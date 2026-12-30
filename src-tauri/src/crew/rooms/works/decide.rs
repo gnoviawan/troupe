@@ -26,8 +26,8 @@ pub enum TurnEnd {
     /// It is still open and waits for a yes or an answer of the person.
     NeedsYou,
     Failed,
-    /// Troupe stopped it: the member did the same step again and again.
-    InCircles,
+    /// Troupe stopped it: the member did the same step so many times.
+    InCircles(u32),
     /// The AI's limit is reached. `until` when it is known to pass, and the
     /// chat then goes on by itself.
     AiLimit {
@@ -130,8 +130,10 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
     }
     match how {
         TurnEnd::Failed if counts.failed >= MAX_FAILED => return Step::Halt(CrewWorkWhy::Failed),
-        TurnEnd::InCircles if counts.failed >= MAX_FAILED => return Step::Halt(CrewWorkWhy::Stuck),
-        TurnEnd::Failed | TurnEnd::InCircles => {
+        TurnEnd::InCircles(_) if counts.failed >= MAX_FAILED => {
+            return Step::Halt(CrewWorkWhy::Stuck)
+        }
+        TurnEnd::Failed | TurnEnd::InCircles(_) => {
             return Step::Again {
                 at: now.saturating_add(MINUTE_MS),
             }
@@ -201,7 +203,7 @@ pub fn counts_after(work: &Work, how: TurnEnd) -> Counts {
                 counts.failed = 0;
             }
         }
-        TurnEnd::Failed | TurnEnd::InCircles if is_round => counts.failed += 1,
+        TurnEnd::Failed | TurnEnd::InCircles(_) if is_round => counts.failed += 1,
         // Only errors in a row are the same round again.
         _ if is_round => counts.failed = 0,
         _ => {}

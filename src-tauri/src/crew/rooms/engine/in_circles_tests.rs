@@ -4,7 +4,7 @@
 use super::*;
 use crate::acp::work_turn::WorkTurn;
 use crate::acp::SteerResult;
-use crate::crew::circles::SAME_STEPS;
+use crate::crew::circles::{FAILED_STEPS, WORKED_STEPS};
 use crate::crew::rooms::test_install;
 use crate::web::steer_turn::{steer_turn, SteerRequest};
 
@@ -14,16 +14,26 @@ const A_MOMENT: Duration = Duration::from_millis(100);
 impl Host {
     /// The agent of `member` looks for a file that is not there, `times` times
     /// in the turn that `chat` runs.
-    pub(super) fn repeats_a_step(&self, chat: &str, member: &str, times: usize) {
+    pub(super) fn repeats_a_step(&self, chat: &str, member: &str, times: u32) {
+        let fails = json!({ "status": "failed", "rawOutput": { "error": "No such file" } });
+        self.reads(chat, member, times, &fails);
+    }
+
+    /// [`Self::repeats_a_step`] with a file that is there and stays the same.
+    pub(super) fn looks_again(&self, chat: &str, member: &str, times: u32) {
+        let works = json!({ "status": "completed", "rawOutput": { "text": "Still empty" } });
+        self.reads(chat, member, times, &works);
+    }
+
+    fn reads(&self, chat: &str, member: &str, times: u32, end: &Value) {
         for _ in 0..times {
             let id = uuid::Uuid::new_v4().to_string();
             let begins = json!({
                 "toolCallId": id, "kind": "read", "title": "Read",
                 "rawInput": { "path": "prices.txt" }
             });
-            let ends = json!({
-                "toolCallId": id, "status": "failed", "rawOutput": { "error": "No such file" }
-            });
+            let mut ends = end.clone();
+            ends["toolCallId"] = json!(id);
             for (type_, key, tool) in [
                 (events::EVENT_TOOL_CALL, "toolCall", begins),
                 (events::EVENT_TOOL_CALL_UPDATE, "update", ends),
@@ -51,16 +61,14 @@ async fn in_a_group_the_fifth_step_ends_the_turn_and_who_asked_hears_why() {
     host.runs(&asked).await;
 
     let chat = group_chat_of("ben");
-    host.repeats_a_step(&chat, "ben", SAME_STEPS - 1);
+    host.repeats_a_step(&chat, "ben", FAILED_STEPS - 1);
     tokio::time::sleep(A_MOMENT).await;
     assert!(host.is_running(&asked));
     host.repeats_a_step(&chat, "ben", 1);
     let turn = host.ended(&asked.id).await;
-    let reason = turn.reason.as_deref();
-    assert_eq!(
-        (turn.state, reason),
-        (TurnState::Failed, Some("went_in_circles"))
-    );
+    let why = (turn.reason.as_deref(), turn.times);
+    assert_eq!(turn.state, TurnState::Failed);
+    assert_eq!(why, (Some("went_in_circles"), Some(5)));
 
     host.first(Cause::Replies).await;
     host.quiet().await;
@@ -81,7 +89,11 @@ async fn the_end_in_the_members_own_chat_names_it() {
     let turn = host.own_turn("ana");
     host.wait("the turn", || host.engine.sink.is_busy(&chat))
         .await;
-    host.repeats_a_step(&chat, "ana", SAME_STEPS);
+    // Somebody who only looks whether it is ready does the same step too.
+    host.looks_again(&chat, "ana", WORKED_STEPS - 1);
+    tokio::time::sleep(A_MOMENT).await;
+    assert!(!turn.is_finished());
+    host.looks_again(&chat, "ana", 1);
     assert!(!turn.await.unwrap(), "it came to no answer");
 
     history.flush_all().await.unwrap();
@@ -94,12 +106,13 @@ async fn the_end_in_the_members_own_chat_names_it() {
     assert_eq!(ends.len(), 1);
     assert_eq!(ends[0]["stopReason"], "error");
     assert_eq!(ends[0]["error"]["providerCode"], "went_in_circles");
+    assert_eq!(ends[0]["error"]["times"], 10);
 
     // The next turn counts anew, and a person's stop is theirs.
     let turn = host.own_turn("ana");
     host.wait("the next turn", || host.engine.sink.is_busy(&chat))
         .await;
-    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS - 1);
     tokio::time::sleep(A_MOMENT).await;
     assert!(!turn.is_finished());
     let agent = agent_of("ana");
@@ -121,7 +134,7 @@ async fn what_the_person_writes_into_the_turn_begins_the_count_anew() {
     let turn = host.own_turn("ana");
     host.wait("the turn", || host.engine.sink.is_busy(&chat))
         .await;
-    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS - 1);
     let request = SteerRequest {
         agent_id: agent_of("ana"),
         session_id: SessionId(chat.clone()),
@@ -130,7 +143,7 @@ async fn what_the_person_writes_into_the_turn_begins_the_count_anew() {
     };
     let steered = steer_turn(&host.acp, &host.relay, request).await;
     assert!(matches!(steered, Ok(SteerResult::Injected { .. })));
-    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS - 1);
     tokio::time::sleep(A_MOMENT).await;
     assert!(!turn.is_finished(), "four times since then");
     host.repeats_a_step(&chat, "ana", 1);
@@ -159,7 +172,7 @@ async fn a_chat_of_no_member_goes_on() {
     let (acp, relay) = (Arc::clone(&host.acp), Arc::clone(&host.relay));
     let turn = tokio::spawn(async move { run_prompt_turn(&acp, &relay, request).await.is_ok() });
     tokio::time::sleep(A_MOMENT).await;
-    host.repeats_a_step(&chat, "free", 3 * SAME_STEPS);
+    host.repeats_a_step(&chat, "free", 3 * FAILED_STEPS);
     tokio::time::sleep(A_MOMENT).await;
     assert!(!turn.is_finished());
     release(&mut ends);
@@ -177,15 +190,15 @@ async fn while_a_sub_agent_works_the_member_may_look_as_often_as_it_wants() {
     let chat = group_chat_of("ana");
     let helper = Arc::new(WorkTurn::new(Some(chat_turn_id(&asked.id))));
     host.engine.sink.helper_works(&chat, &helper);
-    host.repeats_a_step(&chat, "ana", 3 * SAME_STEPS);
+    host.repeats_a_step(&chat, "ana", 3 * FAILED_STEPS);
     tokio::time::sleep(A_MOMENT).await;
     assert!(host.is_running(&asked));
 
     // What it was told counts for nothing either.
     drop(helper);
-    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS - 1);
     host.engine.sink.reported(&chat, "subagent-wake-1");
-    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS - 1);
     tokio::time::sleep(A_MOMENT).await;
     assert!(host.is_running(&asked));
     host.repeats_a_step(&chat, "ana", 1);

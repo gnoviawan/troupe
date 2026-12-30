@@ -99,7 +99,7 @@ pub(super) fn from_group(
                 continue;
             }
             WhyNot::AtLimit(None) => words::reached_limit(&who),
-            WhyNot::InCircles => words::went_in_circles(&who),
+            WhyNot::InCircles(times) => words::went_in_circles(&who, times),
             WhyNot::Other => words::did_not_work_in(&group),
         };
         let id = format!("end:{}", failed.turn);

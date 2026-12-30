@@ -851,6 +851,9 @@ pub struct TurnErrorSummary {
     pub code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<&'static str>,
+    /// With `went_in_circles`: how many times the same step came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
 }
 
 /// An error flattened for the manager's `Err(String)` / event boundaries while
@@ -880,8 +883,8 @@ pub struct AcpErrorDetail {
     /// terminator is `crashed`.
     pub connection_closed: bool,
     /// Typed marker for a turn of a crew member that the host stopped, because
-    /// the same step gave the same answer again and again (`crew::circles`).
-    pub in_circles: bool,
+    /// the same step gave the same answer so many times (`crew::circles`).
+    pub in_circles: Option<u32>,
 }
 
 impl From<&agent_client_protocol::Error> for AcpErrorDetail {
@@ -898,7 +901,7 @@ impl From<&agent_client_protocol::Error> for AcpErrorDetail {
             .ok(),
             timed_out: false,
             connection_closed: agent_client_protocol::is_incoming_transport_closed(error),
-            in_circles: false,
+            in_circles: None,
         }
     }
 }
@@ -918,19 +921,19 @@ impl From<String> for AcpErrorDetail {
             rpc_message_len: None,
             timed_out: false,
             connection_closed: false,
-            in_circles: false,
+            in_circles: None,
         }
     }
 }
 
 impl AcpErrorDetail {
-    /// A turn of a crew member that the host stopped at the same step.
+    /// A turn of a crew member that the host stopped, because the same step came
+    /// `times` times.
     #[must_use]
-    pub(crate) fn went_in_circles() -> Self {
-        let times = crate::crew::circles::SAME_STEPS;
+    pub(crate) fn went_in_circles(times: u32) -> Self {
         Self {
-            in_circles: true,
-            ..Self::from(format!("The same step gave the same answer {times} times."))
+            in_circles: Some(times),
+            ..Self::from(crate::acp::provider_errors::in_circles_message(times))
         }
     }
 
@@ -947,7 +950,7 @@ impl AcpErrorDetail {
             rpc_message_len,
             timed_out: false,
             connection_closed: false,
-            in_circles: false,
+            in_circles: None,
         }
     }
 
@@ -969,7 +972,7 @@ impl AcpErrorDetail {
             rpc_message_len,
             timed_out: false,
             connection_closed: false,
-            in_circles: false,
+            in_circles: None,
         }
     }
 
@@ -1035,6 +1038,7 @@ impl AcpErrorDetail {
             code: self.code,
             data: self.data.as_ref().map(client_error_data),
             provider_code,
+            times: self.in_circles,
         }
     }
 
@@ -1118,6 +1122,9 @@ pub struct AgentErrorEvent {
     /// key on this instead of parsing `message`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<&'static str>,
+    /// With `went_in_circles`: how many times the same step came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
 }
 
 /// `acp:agent_crashed` (Story 1.9 FR26)

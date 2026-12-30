@@ -64,8 +64,8 @@ fn a_turn_without_an_answer_says_what_became_of_it() {
     assert_eq!(both(&unknown("Mia")), ("Mia is done.", "Mia is done."));
     assert_eq!(both(&failed("Mia")), ("Something went wrong while Mia was working.", "Mia couldn't answer."));
     assert_eq!(both(&at_limit("Mia")), ("The AI's limit is reached.", "Mia couldn't answer."));
-    let circles = "Mia stopped. The same step gave the same answer 5 times.";
-    assert_eq!(both(&in_circles("Mia")), (circles, "Mia couldn't answer."));
+    let circles = "Mia stopped. The same step gave the same answer 10 times.";
+    assert_eq!(both(&in_circles("Mia", 10)), (circles, "Mia couldn't answer."));
 }
 
 #[test]

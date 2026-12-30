@@ -121,6 +121,9 @@ fn routine_ended(store: &RoomStore, group: &CrewGroup) -> Option<Value> {
     if turn.state == TurnState::Failed {
         ended["reason"] = json!(turn.reason);
     }
+    if let Some(times) = turn.times {
+        ended["times"] = json!(times);
+    }
     Some(ended)
 }
 

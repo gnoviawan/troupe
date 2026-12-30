@@ -55,6 +55,7 @@ use super::model::{
     chat_turn_id, ByRoutine, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Via,
     Wait, MAX_REPLY_BYTES,
 };
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::automation::model::wire_name;
 use crate::crew::rooms::works::Work;
 
@@ -277,6 +278,10 @@ CREATE TABLE unseen_by (
     r#"
 ALTER TABLE entry ADD COLUMN routine_json TEXT;
 CREATE INDEX idx_entry_routine ON entry(group_id, finished_at) WHERE routine_json IS NOT NULL;
+"#,
+    // How many times the same step came, on a turn that went in circles.
+    r#"
+ALTER TABLE entry ADD COLUMN times INTEGER;
 "#,
 ];
 
@@ -654,9 +659,14 @@ impl RoomStore {
 
     /// Ends a turn that is in `from`. `None` when it already left it.
     pub fn finish(&self, id: &str, from: TurnState, end: End, now: i64) -> Result<Option<Turn>> {
+        let times = match end {
+            End::InCircles(times) => Some(times),
+            _ => None,
+        };
         let (state, text, reason) = match end {
             End::Done(text) => (TurnState::Done, text, None),
             End::Failed(reason) => (TurnState::Failed, None, Some(reason)),
+            End::InCircles(_) => (TurnState::Failed, None, Some(WENT_IN_CIRCLES)),
             End::Stopped => (TurnState::Stopped, None, None),
         };
         let whole = text.as_deref();
@@ -664,7 +674,7 @@ impl RoomStore {
         self.change_and(
             id,
             "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason), finished_at = ?7,
-             waiting = NULL, waits_for = NULL, question_json = NULL,
+             times = ?9, waiting = NULL, waits_for = NULL, question_json = NULL,
              posted_rev = CASE WHEN ?3 IN ('done', 'failed') THEN ?2 END",
             "state = ?8",
             &[
@@ -674,6 +684,7 @@ impl RoomStore {
                 &reason,
                 &now,
                 &wire_name(&from),
+                &times,
             ],
             // A replies turn that ends before it began is not queued again.
             |tx, turn| match (from, turn.cause) {
@@ -954,6 +965,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         apps_wait: wait.as_ref().is_some_and(|wait| wait.apps_wait),
         waits_for: wait.and_then(|wait| wait.waits_for),
         reason: row.get("reason")?,
+        times: row.get("times")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,

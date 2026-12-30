@@ -10,7 +10,7 @@ fn rpc(code: i32, message: &str, data: Option<Value>) -> AcpErrorDetail {
         rpc_message_len: None,
         timed_out: false,
         connection_closed: false,
-        in_circles: false,
+        in_circles: None,
     }
 }
 
@@ -353,7 +353,7 @@ fn tag_round_trips_through_split() {
             ProviderErrorKind::QuotaExceeded => rpc(-32603, "x", Some(json!({ "status": 429 }))),
             ProviderErrorKind::SessionLimit => rpc(-32603, "session limit", None),
             ProviderErrorKind::RequestRejected => rpc(-32603, "x", Some(json!({ "status": 400 }))),
-            ProviderErrorKind::WentInCircles => AcpErrorDetail::went_in_circles(),
+            ProviderErrorKind::WentInCircles => AcpErrorDetail::went_in_circles(7),
         };
         let tagged = tag_provider_error(&detail);
         assert!(tagged.starts_with(kind.prefix()));
@@ -361,7 +361,7 @@ fn tag_round_trips_through_split() {
         assert_eq!(split_kind, kind);
         assert_eq!(message, detail.message);
         let is_it = kind == ProviderErrorKind::WentInCircles;
-        assert_eq!(is_in_circles(&tagged), is_it);
+        assert_eq!(in_circles(&tagged), is_it.then_some(7));
         assert!(!(is_it && ProviderErrorKind::is_limit(kind.code())));
     }
 }

@@ -5,7 +5,6 @@
 use super::routine::is_of_a_run;
 use super::RoomsEngine;
 use crate::acp::host_mcp::chat_reader::{talks, turn_records};
-use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::acp::session_persistence::PersistedEventRecord;
 use crate::crew::circles::ended_so;
 use crate::crew::messenger::store::ReadUpTo;
@@ -29,7 +28,7 @@ pub(crate) enum RoutineEnd {
     /// With an error, or it was cut off.
     Failed,
     /// Troupe stopped it: the member did the same step again and again.
-    InCircles,
+    InCircles(u32),
 }
 
 impl RoomsEngine {
@@ -138,9 +137,9 @@ impl RoomsEngine {
         let has_newer = self.store.ran_since(&turn).ok()?;
         Some(RoutineSaid {
             title: turn.routine.map(|by| routine_title(&by.name)),
-            end: match (turn.state, turn.reason.as_deref()) {
-                (TurnState::Failed, Some(WENT_IN_CIRCLES)) => RoutineEnd::InCircles,
-                (TurnState::Failed, _) => RoutineEnd::Failed,
+            end: match (turn.state, turn.times) {
+                (TurnState::Failed, Some(times)) => RoutineEnd::InCircles(times),
+                (TurnState::Failed, None) => RoutineEnd::Failed,
                 _ => RoutineEnd::Well,
             },
             text: turn.text.filter(|text| !text.trim().is_empty()),
@@ -152,8 +151,10 @@ impl RoomsEngine {
 /// How the turn that `records` begin with ended.
 fn end_of(records: &[PersistedEventRecord]) -> RoutineEnd {
     let end = records.iter().find(|one| one.type_ == "prompt_complete");
+    if let Some(times) = end.and_then(|end| ended_so(&end.payload)) {
+        return RoutineEnd::InCircles(times);
+    }
     match end.and_then(|end| end.payload["stopReason"].as_str()) {
-        _ if end.is_some_and(|end| ended_so(&end.payload)) => RoutineEnd::InCircles,
         Some("error" | "timeout" | "crashed" | "interrupted") => RoutineEnd::Failed,
         _ => RoutineEnd::Well,
     }

@@ -8,7 +8,6 @@
 
 use super::moves::MOVE_FAILED;
 use super::{hired, log_turn, now, target, RoomsEngine};
-use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::rooms::model::{
     is_engine_turn, turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn,
     TurnState, MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
@@ -418,7 +417,7 @@ impl RoomsEngine {
                 How::Done => End::Done(None),
                 How::Cancelled => End::Stopped,
                 How::Failed => End::Failed("turn_failed"),
-                How::InCircles => End::Failed(WENT_IN_CIRCLES),
+                How::InCircles(times) => End::InCircles(times),
                 How::MoveFailed => End::Failed(MOVE_FAILED),
             };
             let saved = self

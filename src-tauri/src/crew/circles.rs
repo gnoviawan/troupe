@@ -9,10 +9,12 @@
 //!
 //! A step that failed counts, whatever it was. One that worked counts only when
 //! it looked at something and says what it saw ([`LOOKS`]): the next page, one
-//! more row or a message sent answer "ok" each time, and that is good work.
+//! more row or a message sent answer "ok" each time, and that is good work. And
+//! it takes more of those ([`WORKED_STEPS`]): who looks whether something is
+//! ready does the same step too.
 //!
-//! An AI that does not tell the input or the answer of its steps is never
-//! stopped:
+//! An AI that does not tell the input of its steps is never stopped, and one that
+//! does not tell their answers only when they fail:
 //!
 //! - Claude, Codex, Cursor and OpenCode tell both. The answer of a command comes
 //!   from Claude and Codex in pieces, as `_meta.terminal_output_delta`.
@@ -28,13 +30,16 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-pub(crate) use troupe_crew_words::notices::SAME_STEPS;
 
 use super::rooms::works::is_hosts_own;
 use crate::acp::events;
 use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::web::sink::AcpEvent;
 
+/// So many times in a row a step may fail in the same way. Then the turn ends.
+pub(crate) const FAILED_STEPS: u32 = 5;
+/// And so many times it may work and give the same answer.
+pub(crate) const WORKED_STEPS: u32 = 10;
 /// A step that takes longer waits for something.
 const LONGEST_STEP: Duration = Duration::from_secs(10);
 /// Steps followed at once in one chat. An AI that never tells the end of its
@@ -61,10 +66,14 @@ const PRINTED_NOTHING: &str = "(no output";
 
 type Fingerprint = [u8; 32];
 
-/// Whether `end`, the payload of `acp:prompt_complete`, is of a turn that the
-/// host stopped for this.
-pub(crate) fn ended_so(end: &Value) -> bool {
-    end["error"]["providerCode"] == WENT_IN_CIRCLES
+/// How many times the member did the same step, when `end`, the payload of
+/// `acp:prompt_complete`, is of a turn that the host stopped for this.
+pub(crate) fn ended_so(end: &Value) -> Option<u32> {
+    let error = &end["error"];
+    let times = error["times"]
+        .as_u64()
+        .filter(|_| error["providerCode"] == WENT_IN_CIRCLES)?;
+    u32::try_from(times).ok()
 }
 
 /// The steps of the members' running turns.
@@ -78,7 +87,7 @@ struct Chat {
     /// The steps that go on, by the id of the call.
     open: HashMap<String, Step>,
     /// The step that ended last, and how many times in a row.
-    last: Option<(Fingerprint, usize)>,
+    last: Option<(Fingerprint, u32)>,
     /// A command of the member was left running.
     has_command: bool,
 }
@@ -119,16 +128,16 @@ struct End {
 }
 
 impl Circles {
-    /// Hears `event` of `chat`. Answers `true` once for each time the turn there
-    /// did the same step [`SAME_STEPS`] times in a row. Asks `is_members` only
-    /// about a tool's event, and `has_helper` only at the end of a step.
+    /// Hears `event` of `chat`. Answers how many times in a row the turn there did
+    /// the same step, once, when that is too often. Asks `is_members` only about a
+    /// tool's event, and `has_helper` only at the end of a step.
     pub(crate) fn hears(
         &self,
         chat: &str,
         event: &AcpEvent,
         is_members: impl FnOnce() -> bool,
         has_helper: impl FnOnce() -> bool,
-    ) -> bool {
+    ) -> Option<u32> {
         let (tool, begins) = match event.type_ {
             events::EVENT_TOOL_CALL => (&event.payload["toolCall"], true),
             events::EVENT_TOOL_CALL_UPDATE => (&event.payload["update"], false),
@@ -143,7 +152,7 @@ impl Circles {
                 } else if let Some(chat) = self.chats.lock().get_mut(chat).filter(|_| !runs) {
                     chat.has_command = false;
                 }
-                return false;
+                return None;
             }
             events::EVENT_PROMPT_COMPLETE => {
                 let mut chats = self.chats.lock();
@@ -153,16 +162,16 @@ impl Circles {
                         chats.remove(chat);
                     }
                 }
-                return false;
+                return None;
             }
             events::EVENT_SESSION_CLOSED => {
                 self.chats.lock().remove(chat);
-                return false;
+                return None;
             }
-            _ => return false,
+            _ => return None,
         };
         if !is_members() {
-            return false;
+            return None;
         }
         self.hears_tool(chat, tool, begins, Instant::now(), has_helper)
     }
@@ -182,15 +191,13 @@ impl Circles {
         begins: bool,
         now: Instant,
         has_helper: impl FnOnce() -> bool,
-    ) -> bool {
+    ) -> Option<u32> {
         // A sub-agent did it, so one works.
         if tool["_meta"]["claudeCode"]["parentToolUseId"].is_string() {
             self.begins_anew(chat);
-            return false;
+            return None;
         }
-        let Some(id) = tool["toolCallId"].as_str() else {
-            return false;
-        };
+        let id = tool["toolCallId"].as_str()?;
         // Before the lock: an answer can be a whole page.
         let heard = Heard::of(tool, id);
         let has_helper = heard.end.is_some() && has_helper();
@@ -198,10 +205,7 @@ impl Circles {
         if begins {
             chats.entry(chat.to_string()).or_default().begins(id, now);
         }
-        let Some(chat) = chats.get_mut(chat) else {
-            return false;
-        };
-        chat.hears(id, heard, now, has_helper)
+        chats.get_mut(chat)?.hears(id, heard, now, has_helper)
     }
 }
 
@@ -222,16 +226,11 @@ impl Chat {
             .insert(id.to_string(), Step::begin(now, is_beside));
     }
 
-    /// Answers whether the step that `heard` ends is the same for the last time.
-    fn hears(&mut self, id: &str, heard: Heard<'_>, now: Instant, has_helper: bool) -> bool {
+    /// Answers how many times in a row the step that `heard` ends was the same,
+    /// when it may not come again.
+    fn hears(&mut self, id: &str, heard: Heard<'_>, now: Instant, has_helper: bool) -> Option<u32> {
         // What an AI adds to a step that ended is nothing new.
-        let Some(step) = self.open.get_mut(id) else {
-            return false;
-        };
-        let end = step.hears(heard);
-        let Some(end) = end else {
-            return false;
-        };
+        let end = self.open.get_mut(id)?.hears(heard)?;
         let step = self.open.remove(id);
         let is_waiting = has_helper || self.has_command;
         let step = step
@@ -239,14 +238,19 @@ impl Chat {
             .filter(|step| now.saturating_duration_since(step.began) <= LONGEST_STEP);
         let Some(print) = step.and_then(|step| step.print(&end)) else {
             self.last = None;
-            return false;
+            return None;
         };
         let times = match self.last {
             Some((last, times)) if last == print => times + 1,
             _ => 1,
         };
-        self.last = (times < SAME_STEPS).then_some((print, times));
-        times >= SAME_STEPS
+        let most = if end.has_failed {
+            FAILED_STEPS
+        } else {
+            WORKED_STEPS
+        };
+        self.last = (times < most).then_some((print, times));
+        (times >= most).then_some(times)
     }
 }
 

@@ -3,7 +3,7 @@
 //! run that ended last.
 
 use super::*;
-use crate::crew::circles::SAME_STEPS;
+use crate::crew::circles::WORKED_STEPS;
 use crate::crew::rooms::model::ByRoutine;
 
 const PLAN: &str = "Plan for the week";
@@ -139,18 +139,18 @@ async fn a_run_that_went_in_circles_says_that() {
     let turn = room.runs("run-1").await;
     room.host.runs(&turn).await;
     room.host
-        .repeats_a_step(&group_chat_of("ana"), "ana", SAME_STEPS);
+        .looks_again(&group_chat_of("ana"), "ana", WORKED_STEPS);
     room.host.ended(&turn.id).await;
     room.has_told(1).await;
     let stopped = [
-        "Plan for the week: Member ana stopped. The same step gave the same answer 5 times.",
+        "Plan for the week: Member ana stopped. The same step gave the same answer 10 times.",
         "Member ana couldn't answer.",
     ];
     assert_eq!(room.pushes.says(&room.host, 0), stopped);
     let last = room.last_run();
     assert_eq!(
-        (&last["how"], &last["reason"]),
-        (&json!("failed"), &json!("went_in_circles"))
+        (&last["how"], &last["reason"], &last["times"]),
+        (&json!("failed"), &json!("went_in_circles"), &json!(10))
     );
 }
 

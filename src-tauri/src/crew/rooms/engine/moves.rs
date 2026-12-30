@@ -7,7 +7,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::RoomsEngine;
 use crate::acp::chat_turn::live_owner;
-use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::acp::SessionId;
 use crate::crew::rooms::model::End;
 use crate::crew::rooms::sink::{How, Over};
@@ -80,7 +79,7 @@ impl RoomsEngine {
             How::MoveFailed => End::Failed(MOVE_FAILED),
             How::Failed if self.is_shutting_down() => End::Failed("host_stopped"),
             How::Failed => End::Failed("turn_failed"),
-            How::InCircles => End::Failed(WENT_IN_CIRCLES),
+            How::InCircles(times) => End::InCircles(times),
         };
         Some((end, over.turn))
     }

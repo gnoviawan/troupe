@@ -73,14 +73,19 @@ pub(super) fn emit_turn_outcome(
     emit_turn_terminator(sinks, agent_id, session_id, turn_id, stop_reason, error);
 }
 
-/// The end of a turn that the host stopped at the same step, whatever the agent
-/// answered to the cancel. An agent that went away keeps its own end.
+/// `outcome`, or the end of a turn that the host stopped when the same step came
+/// `times` times, whatever the agent answered to the cancel. An agent that went
+/// away keeps its own end.
 pub(super) fn in_circles_outcome(
     outcome: Result<StopReason, events::AcpErrorDetail>,
+    times: Option<u32>,
 ) -> Result<StopReason, events::AcpErrorDetail> {
+    let Some(times) = times else {
+        return outcome;
+    };
     match outcome {
         Err(detail) if detail.connection_closed => Err(detail),
-        _ => Err(events::AcpErrorDetail::went_in_circles()),
+        _ => Err(events::AcpErrorDetail::went_in_circles(times)),
     }
 }
 
@@ -95,6 +100,7 @@ fn turn_error_summary(
         message: detail.client_message(),
         code: detail.code,
         provider_code,
+        times: detail.in_circles,
     }
 }
 

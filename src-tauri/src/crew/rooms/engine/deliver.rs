@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{log_turn, now, Outcome, RoomsEngine, MAX_RUN};
 use crate::acp::host_mcp::chat_reader::turn_reply;
-use crate::acp::provider_errors::{is_in_circles, WENT_IN_CIRCLES};
+use crate::acp::provider_errors::in_circles;
 use crate::acp::{AgentId, SessionId};
 use crate::crew::asking::CannotAsk;
 use crate::crew::picks;
@@ -124,8 +124,8 @@ impl RoomsEngine {
             _ if self.is_shutting_down() => End::Failed("host_stopped"),
             // Someone stopped it, here or in the chat itself.
             Ok(Ok(_)) => End::Stopped,
-            Ok(Err(error)) if is_in_circles(&error) => End::Failed(WENT_IN_CIRCLES),
-            Ok(Err(_)) | Err(_) => End::Failed("turn_failed"),
+            Ok(Err(error)) => in_circles(&error).map_or(End::Failed("turn_failed"), End::InCircles),
+            Err(_) => End::Failed("turn_failed"),
         })
     }
 

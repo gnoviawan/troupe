@@ -12,7 +12,7 @@ use troupe_protocol::ws::CrewWorkAnswer;
 use super::arriving::{Upload, MAX_PART_BYTES};
 use super::in_chat::{work_for, WorkFor};
 use super::{PhoneEnd, RoomsEngine};
-use crate::acp::provider_errors::{is_in_circles, WENT_IN_CIRCLES};
+use crate::acp::provider_errors::in_circles;
 use crate::crew::from_phone::{late_line, FromPhone};
 use crate::crew::messenger::Kind;
 use crate::crew::post::{self, StartError};
@@ -188,7 +188,7 @@ impl RoomsEngine {
                     }
                     End::Stopped => PhoneEnd::Stopped,
                     End::Failed(_) if self.is_shutting_down() => PhoneEnd::HostStopped,
-                    End::Failed(WENT_IN_CIRCLES) => PhoneEnd::InCircles,
+                    End::InCircles(times) => PhoneEnd::InCircles(times),
                     End::Failed(_) => PhoneEnd::Failed,
                 });
             }
@@ -199,8 +199,8 @@ impl RoomsEngine {
             }
             _ if self.is_shutting_down() => PhoneEnd::HostStopped,
             Ok(Ok(_)) => PhoneEnd::Stopped,
-            Ok(Err(error)) if is_in_circles(&error) => PhoneEnd::InCircles,
-            Ok(Err(_)) | Err(_) => PhoneEnd::Failed,
+            Ok(Err(error)) => in_circles(&error).map_or(PhoneEnd::Failed, PhoneEnd::InCircles),
+            Err(_) => PhoneEnd::Failed,
         })
     }
 

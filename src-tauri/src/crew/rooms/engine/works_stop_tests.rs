@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
-use crate::crew::circles::SAME_STEPS;
+use crate::crew::circles::FAILED_STEPS;
 use crate::crew::rooms::store::Works;
 
 const WAKE: &str = "subagent-wake-1";
@@ -203,9 +203,10 @@ async fn a_round_that_went_in_circles_is_done_once_more_and_then_the_job_is_stuc
     let chat = chat_of("ana");
     let told = "Troupe stopped the last round, because you did the same step again and again";
     let round = host.in_round("ana", 1).await;
-    host.repeats_a_step(&chat, "ana", SAME_STEPS);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS);
     let row = host.ended(&round.id).await;
-    assert_eq!(row.reason.as_deref(), Some("went_in_circles"));
+    let why = (row.reason.as_deref(), row.times);
+    assert_eq!(why, (Some("went_in_circles"), Some(FAILED_STEPS)));
     let waits = |job: &Work| job.counts.failed == 1 && job.next_at.is_some();
     let job = host.until_job("ana", "the second try", waits).await;
     assert_eq!((job.state, job.why), (CrewWorkState::Working, None));
@@ -224,7 +225,7 @@ async fn a_round_that_went_in_circles_is_done_once_more_and_then_the_job_is_stuc
     assert_eq!(host.job("ana").rounds, 1, "the same round");
     assert_eq!(times(&ana, told), 1);
     assert_eq!(times(&ana, "broke off with an error"), 0);
-    host.repeats_a_step(&chat, "ana", SAME_STEPS);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS);
     let halted = |job: &Work| job.state == CrewWorkState::Halted;
     let job = host.until_job("ana", "the halt", halted).await;
     assert_eq!(job.why, Some(CrewWorkWhy::Stuck));

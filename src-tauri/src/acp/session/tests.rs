@@ -105,20 +105,21 @@ fn cancel_keeps_session_active_until_finish() {
 #[test]
 fn a_turn_ends_in_circles_only_when_no_person_stopped_it() {
     let mut state = DriverState::new();
-    assert!(!state.stop_in_circles("sess-1"), "no turn");
+    assert!(!state.stop_in_circles("sess-1", 7), "no turn");
     let mut turn = state.try_begin_turn("sess-1").expect("turn starts");
-    assert!(!state.went_in_circles("sess-1"));
-    assert!(state.stop_in_circles("sess-1"));
+    assert_eq!(state.went_in_circles("sess-1"), None);
+    assert!(state.stop_in_circles("sess-1", 7));
     assert_eq!(turn.cancel_rx.try_recv(), Ok(()));
-    assert!(state.went_in_circles("sess-1"));
+    assert_eq!(state.went_in_circles("sess-1"), Some(7));
     state.signal_cancel("sess-1");
-    assert!(!state.went_in_circles("sess-1"), "the person came after it");
+    let circles = state.went_in_circles("sess-1");
+    assert_eq!(circles, None, "the person came after it");
     let _ = state.finish_turn("sess-1");
 
     let _turn = state.try_begin_turn("sess-1").expect("turn starts");
     state.signal_cancel("sess-1");
-    assert!(!state.stop_in_circles("sess-1"), "it winds down already");
-    assert!(!state.went_in_circles("sess-1"));
+    assert!(!state.stop_in_circles("sess-1", 7), "it winds down already");
+    assert_eq!(state.went_in_circles("sess-1"), None);
 }
 
 #[test]

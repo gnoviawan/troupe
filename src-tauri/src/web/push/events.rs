@@ -59,8 +59,8 @@ pub enum End {
     Failed,
     /// Its AI reached a limit.
     AtLimit,
-    /// Troupe stopped it: a crew member did the same step again and again.
-    InCircles,
+    /// Troupe stopped it: a crew member did the same step so many times.
+    InCircles(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,8 +196,8 @@ fn agent_event_lazy(
                 let code = code.and_then(serde_json::Value::as_str);
                 end = if code.is_some_and(ProviderErrorKind::is_limit) {
                     End::AtLimit
-                } else if ended_so(payload) {
-                    End::InCircles
+                } else if let Some(times) = ended_so(payload) {
+                    End::InCircles(times)
                 } else {
                     End::Failed
                 };

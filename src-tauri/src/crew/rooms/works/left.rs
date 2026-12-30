@@ -132,14 +132,15 @@ pub(in crate::crew::rooms) fn left(
         (stop, _) => stop.is_none(),
     };
     let may_have_acted = was_killed || calls.iter().any(acted) || asked.iter().any(was_let_in_it);
-    let how = match stop {
-        Some("cancelled") => TurnEnd::Stopped,
-        _ if end.is_some_and(|end| ended_so(&end.payload)) => TurnEnd::InCircles,
-        None | Some("interrupted" | "error" | "timeout" | "crashed") => {
+    let in_circles = end.and_then(|end| ended_so(&end.payload));
+    let how = match (stop, in_circles) {
+        (_, Some(times)) => TurnEnd::InCircles(times),
+        (Some("cancelled"), None) => TurnEnd::Stopped,
+        (None | Some("interrupted" | "error" | "timeout" | "crashed"), None) => {
             TurnEnd::CutOff { may_have_acted }
         }
-        Some(_) if had_helpers => TurnEnd::CutOff { may_have_acted },
-        Some(_) => TurnEnd::Finished,
+        (Some(_), None) if had_helpers => TurnEnd::CutOff { may_have_acted },
+        (Some(_), None) => TurnEnd::Finished,
     };
     Ok(Some(Left {
         is_from_host: records[prompt].payload["origin"].is_object(),

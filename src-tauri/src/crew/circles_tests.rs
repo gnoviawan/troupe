@@ -35,13 +35,18 @@ struct Turn {
     steps: usize,
     /// A sub-agent of the chat works.
     has_helper: bool,
+    /// What the host heard when it stopped the turn last.
+    times: Cell<Option<u32>>,
 }
 
 impl Turn {
     fn hears(&self, type_: &'static str, payload: Value) -> bool {
         let event = event(type_, payload);
-        self.circles
-            .hears(CHAT, &event, || true, || self.has_helper)
+        let times = self
+            .circles
+            .hears(CHAT, &event, || true, || self.has_helper);
+        self.times.set(times.or(self.times.get()));
+        times.is_some()
     }
 
     fn tool(&self, tool: Value) -> bool {
@@ -75,7 +80,7 @@ impl Turn {
 
     /// [`Self::reads`] with the same answer, `times` times. Answers which of
     /// them stop the turn.
-    fn reads_same(&mut self, times: usize) -> Vec<usize> {
+    fn reads_same(&mut self, times: u32) -> Vec<u32> {
         let steps = 1..=times;
         steps
             .filter(|_| self.reads("a.txt", "Nothing there."))
@@ -84,59 +89,65 @@ impl Turn {
 
     /// The step before counted, and the ones from here on count from one.
     fn begins_anew(&mut self, why: &str) {
-        assert_eq!(self.reads_same(SAME_STEPS), [SAME_STEPS], "{why}");
+        assert_eq!(self.reads_same(WORKED_STEPS), [WORKED_STEPS], "{why}");
     }
 }
 
-/// Five steps, each of which `begin` and `end` tell. Whether they stop the turn.
-fn stops(begin: impl Fn(usize) -> Value, end: impl Fn(usize) -> Value) -> bool {
+/// As many steps as such a one may be done, each of which `begin` and `end` tell.
+/// Whether they stop the turn.
+fn stops(begin: impl Fn(u32) -> Value, end: impl Fn(u32) -> Value) -> bool {
     let mut turn = Turn::default();
-    let stopped: Vec<usize> = (1..=SAME_STEPS)
+    let most = match end(1)["status"].as_str() {
+        Some("failed") => FAILED_STEPS,
+        _ => WORKED_STEPS,
+    };
+    let stopped: Vec<u32> = (1..=most)
         .filter(|step| turn.step(begin(*step), end(*step)))
         .collect();
-    assert!(
-        stopped.is_empty() || stopped == [SAME_STEPS],
-        "stopped at {stopped:?}"
-    );
-    !stopped.is_empty()
+    if stopped.is_empty() {
+        return false;
+    }
+    assert_eq!((stopped, turn.times.get()), (vec![most], Some(most)));
+    true
 }
 
 #[test]
-fn the_fifth_same_step_in_a_row_stops_the_turn() {
-    assert_eq!(SAME_STEPS, 5);
-    assert_eq!(Turn::default().reads_same(4), [0_usize; 0]);
-    assert_eq!(Turn::default().reads_same(5), [5]);
-    // It says so once, and then again only after five more.
-    assert_eq!(Turn::default().reads_same(9), [5]);
+fn the_same_step_ten_times_in_a_row_stops_the_turn() {
+    assert_eq!(Turn::default().reads_same(9), [0_u32; 0]);
+    assert_eq!(Turn::default().reads_same(10), [10]);
+    // It says so once, and then again only after ten more.
+    assert_eq!(Turn::default().reads_same(19), [10]);
 }
 
 #[test]
-fn a_step_that_failed_counts_too() {
+fn one_that_failed_may_come_five_times() {
+    assert_eq!((FAILED_STEPS, WORKED_STEPS), (5, 10));
     let fails = || json!({ "status": "failed", "rawOutput": { "error": "No such file" } });
     let reads = || json!({ "kind": "read", "rawInput": { "path": "a.txt" } });
     assert!(stops(|_| reads(), |_| fails()));
-    // The same words, and once it worked.
-    let ends = |step| match step {
-        3 => with(fails(), json!({ "status": "completed" })),
-        _ => fails(),
-    };
-    assert!(!stops(|_| reads(), ends));
+    // The same words, and once in between it worked.
+    let works = || with(fails(), json!({ "status": "completed" }));
+    let mut turn = Turn::default();
+    for (most, end) in [(4, fails()), (9, works()), (4, fails()), (9, works())] {
+        let stops = (1..=most).any(|_| turn.step(reads(), end.clone()));
+        assert!(!stops, "{end}");
+    }
 }
 
 #[test]
 fn another_tool_input_or_answer_is_another_step() {
     let mut turn = Turn::default();
-    turn.reads_same(4);
+    turn.reads_same(9);
     assert!(!turn.reads("b.txt", "Nothing there."), "another input");
-    turn.reads_same(4);
+    turn.reads_same(9);
     assert!(!turn.reads("a.txt", "Now there is."), "another answer");
-    turn.reads_same(4);
+    turn.reads_same(9);
     let looks = turn.step(
         json!({ "kind": "search", "title": "Read", "rawInput": { "path": "a.txt" } }),
         json!({ "status": "completed", "content": text("Nothing there.") }),
     );
     assert!(!looks, "another kind");
-    turn.reads_same(4);
+    turn.reads_same(9);
     let looks = turn.step(
         json!({ "kind": "read", "title": "Look", "rawInput": { "path": "a.txt" } }),
         json!({ "status": "completed", "content": text("Nothing there.") }),
@@ -157,7 +168,7 @@ fn the_same_search_in_another_folder_is_another_step() {
     assert!(!stops(|step| search(format!("/home/{step}")), none));
     assert!(stops(|_| search("/home".to_string()), none));
     // It may say so only at the end.
-    let ends = |step: usize| {
+    let ends = |step: u32| {
         with(
             none(step),
             json!({ "locations": [{ "path": format!("/home/{step}") }] }),
@@ -194,7 +205,7 @@ fn a_step_without_an_input_or_an_answer_never_counts() {
 
     // One without an answer in between begins anew.
     let mut turn = Turn::default();
-    turn.reads_same(4);
+    turn.reads_same(9);
     turn.step(begin.clone(), json!({ "status": "completed" }));
     turn.begins_anew("in doubt it is another step");
 }
@@ -203,20 +214,22 @@ fn a_step_without_an_input_or_an_answer_never_counts() {
 fn a_step_of_more_than_ten_seconds_waits_for_something() {
     let turn = Turn::default();
     let begin = Instant::now();
-    let read = |step: usize, end: Instant| {
+    let read = |step: u32, end: Instant| {
         let id = format!("call-{step}");
         let begins = json!({ "toolCallId": id, "kind": "read", "rawInput": { "path": "a" } });
         let ends = json!({ "toolCallId": id, "status": "completed", "content": text("No") });
         let circles = &turn.circles;
-        assert!(!circles.hears_tool(CHAT, &begins, true, begin, || false));
+        let went_on = circles.hears_tool(CHAT, &begins, true, begin, || false);
+        assert_eq!(went_on, None);
         circles.hears_tool(CHAT, &ends, false, end, || false)
     };
     let ten = begin + LONGEST_STEP;
     let more = ten + Duration::from_millis(1);
-    assert!((1..=4).all(|step| !read(step, ten)));
-    assert!(!read(5, more));
-    assert!((6..=9).all(|step| !read(step, ten)), "from one again");
-    assert!(read(10, ten));
+    assert!((1..=9).all(|step| read(step, ten).is_none()));
+    assert_eq!(read(10, more), None);
+    let again = (11..=19).all(|step| read(step, ten).is_none());
+    assert!(again, "from one again");
+    assert_eq!(read(20, ten), Some(10));
 }
 
 #[test]
@@ -225,11 +238,11 @@ fn a_member_that_waits_for_a_helper_or_a_command_is_left_alone() {
         has_helper: true,
         ..Turn::default()
     };
-    assert_eq!(turn.reads_same(6), [0_usize; 0], "a sub-agent of Troupe");
+    assert_eq!(turn.reads_same(11), [0_u32; 0], "a sub-agent of Troupe");
     turn.has_helper = false;
     turn.begins_anew("it is done");
 
-    turn.reads_same(4);
+    turn.reads_same(9);
     let theirs = json!({ "claudeCode": { "parentToolUseId": "task" } });
     turn.step(
         json!({ "kind": "read", "rawInput": { "path": "b" }, "_meta": theirs }),
@@ -238,12 +251,12 @@ fn a_member_that_waits_for_a_helper_or_a_command_is_left_alone() {
     turn.begins_anew("a step of the AI's own sub-agent");
 
     let command = |state| json!({ "commands": [{ "id": "1", "state": state }] });
-    turn.reads_same(4);
+    turn.reads_same(9);
     turn.hears(events::EVENT_BACKGROUND_COMMANDS, command("running"));
-    assert_eq!(turn.reads_same(6), [0_usize; 0], "a command runs on");
+    assert_eq!(turn.reads_same(11), [0_u32; 0], "a command runs on");
     // Into the next turn too.
     turn.hears(events::EVENT_PROMPT_COMPLETE, json!({}));
-    assert_eq!(turn.reads_same(6), [0_usize; 0], "it still runs");
+    assert_eq!(turn.reads_same(11), [0_u32; 0], "it still runs");
     turn.hears(events::EVENT_BACKGROUND_COMMANDS, command("completed"));
     turn.begins_anew("it is over");
 }
@@ -290,7 +303,7 @@ fn what_worked_counts_only_when_it_looked_at_something() {
         assert!(stops(|_| app.clone(), |_| fails()), "{app}");
     }
     let mut turn = Turn::default();
-    turn.reads_same(4);
+    turn.reads_same(9);
     turn.step(of_kind("other"), ok());
     turn.begins_anew("it came in between");
 }
@@ -298,7 +311,7 @@ fn what_worked_counts_only_when_it_looked_at_something() {
 #[test]
 fn steps_at_the_same_time_do_not_count() {
     let mut turn = Turn::default();
-    for _ in 0..3 {
+    for _ in 0..6 {
         let two = [turn.id(), turn.id()];
         for id in &two {
             let input = json!({ "path": "a.txt" });
@@ -315,33 +328,35 @@ fn steps_at_the_same_time_do_not_count() {
 #[test]
 fn what_the_member_is_told_and_the_next_turn_begin_anew() {
     let mut turn = Turn::default();
-    turn.reads_same(4);
+    turn.reads_same(9);
     turn.hears(events::EVENT_PROMPT_COMPLETE, json!({}));
     turn.begins_anew("the turn is over");
 
-    turn.reads_same(4);
+    turn.reads_same(9);
     turn.circles.begins_anew(CHAT);
     turn.begins_anew("somebody told it something");
 
     // What the member itself writes in between is no other step.
-    turn.reads_same(4);
+    turn.reads_same(9);
     let says = json!({ "role": "agent", "content": { "type": "text", "text": "Hm" } });
     turn.hears(events::EVENT_MESSAGE_CHUNK, says);
-    assert_eq!(turn.reads_same(1), [1]);
+    assert_eq!(turn.reads_same(1), [1], "the tenth");
 }
 
 /// Each chat has steps of its own.
 #[test]
 fn steps_of_two_chats_are_not_taken_together() {
     let circles = Circles::default();
-    for step in 1..=4 {
+    for step in 1..=9 {
         for chat in ["one", "two"] {
             let id = format!("{chat}-{step}");
             let begins = json!({ "toolCallId": id, "kind": "read", "rawInput": { "path": "a" } });
             let ends = json!({ "toolCallId": id, "status": "completed", "content": text("No") });
             let now = Instant::now();
-            assert!(!circles.hears_tool(chat, &begins, true, now, || false));
-            assert!(!circles.hears_tool(chat, &ends, false, now, || false));
+            for (tool, begins) in [(begins, true), (ends, false)] {
+                let times = circles.hears_tool(chat, &tool, begins, now, || false);
+                assert_eq!(times, None, "{chat}");
+            }
         }
     }
 }
@@ -362,14 +377,9 @@ fn only_a_members_chat_is_followed_and_only_a_tool_asks_whose_it_is() {
         let id = format!("call-{step}");
         let begins = json!({ "toolCallId": id, "rawInput": { "path": "a" } });
         let ends = json!({ "toolCallId": id, "status": "completed", "content": text("No") });
-        assert!(!hears(
-            events::EVENT_TOOL_CALL,
-            json!({ "toolCall": begins })
-        ));
-        assert!(!hears(
-            events::EVENT_TOOL_CALL_UPDATE,
-            json!({ "update": ends })
-        ));
+        let began = hears(events::EVENT_TOOL_CALL, json!({ "toolCall": begins }));
+        let ended = hears(events::EVENT_TOOL_CALL_UPDATE, json!({ "update": ends }));
+        assert_eq!((began, ended), (None, None));
     }
     assert_eq!(asked.replace(0), 12);
     let says = json!({ "role": "agent", "content": { "type": "text", "text": "Hm" } });
@@ -385,7 +395,7 @@ fn only_a_members_chat_is_followed_and_only_a_tool_asks_whose_it_is() {
 fn what_a_command_prints_is_its_answer_however_it_is_cut() {
     let runs = |last: &'static str| {
         let mut turn = Turn::default();
-        let mut steps = (1..=SAME_STEPS).map(|step| {
+        let mut steps = (1..=FAILED_STEPS).map(|step| {
             let id = turn.id();
             let command = json!({ "command": "ls", "description": "Lists" });
             turn.tool(json!({ "toolCallId": id, "kind": "execute", "rawInput": {} }));
@@ -417,7 +427,7 @@ fn what_a_command_prints_is_its_answer_however_it_is_cut() {
 #[test]
 fn a_command_that_worked_and_printed_nothing_never_counts() {
     let runs = json!({ "kind": "execute", "rawInput": { "command": "press Tab" } });
-    let exit = |code: usize| json!({ "terminal_exit": { "terminal_id": "t", "exit_code": code } });
+    let exit = |code: u32| json!({ "terminal_exit": { "terminal_id": "t", "exit_code": code } });
     let shows = json!([{ "type": "terminal", "terminalId": "t" }]);
     let raw = |output: Value| json!({ "status": "completed", "rawOutput": output });
     for nothing in [
@@ -433,7 +443,7 @@ fn a_command_that_worked_and_printed_nothing_never_counts() {
         assert!(!stops(|_| runs.clone(), |_| nothing.clone()), "{nothing}");
     }
     let mut turn = Turn::default();
-    turn.reads_same(4);
+    turn.reads_same(9);
     let nothing = raw(json!({ "exitCode": 0, "stdout": "", "stderr": "" }));
     turn.step(runs.clone(), nothing);
     turn.begins_anew("it came in between");
@@ -443,7 +453,7 @@ fn a_command_that_worked_and_printed_nothing_never_counts() {
     assert!(stops(|_| runs.clone(), |_| printed.clone()));
     let went_wrong = json!({ "status": "failed", "content": shows, "_meta": exit(1) });
     assert!(stops(|_| runs.clone(), |_| went_wrong.clone()));
-    let ends = |code: usize| with(went_wrong.clone(), json!({ "_meta": exit(code) }));
+    let ends = |code: u32| with(went_wrong.clone(), json!({ "_meta": exit(code) }));
     assert!(!stops(|_| runs.clone(), |step| ends(1 + step / 5)));
 }
 
@@ -452,7 +462,7 @@ fn a_command_that_worked_and_printed_nothing_never_counts() {
 fn what_is_new_each_time_is_left_out_by_its_name() {
     // Codex names the call in its own input, and Claude the terminal after it.
     let mut turn = Turn::default();
-    let mut names_itself = (1..=SAME_STEPS).map(|_| {
+    let mut names_itself = (1..=WORKED_STEPS).map(|_| {
         let id = turn.id();
         let input = json!({ "id": id, "query": "coffee" });
         let shows = json!([{ "type": "terminal", "terminalId": id }]);
@@ -468,13 +478,13 @@ fn what_is_new_each_time_is_left_out_by_its_name() {
                 "rawOutput": { "output": "a.txt", "metadata": notes } })
     };
     for name in NEW_EACH_TIME {
-        let new = |step: usize| ends(json!({ (name): format!("new-{step}"), "exit": 0 }));
+        let new = |step: u32| ends(json!({ (name): format!("new-{step}"), "exit": 0 }));
         assert!(stops(|_| runs.clone(), new), "{name}");
         // Only there. In an answer it is what the member asked for.
-        let answer = |step: usize| json!({ "status": "completed", "rawOutput": { (name): format!("new-{step}") } });
+        let answer = |step: u32| json!({ "status": "completed", "rawOutput": { (name): format!("new-{step}") } });
         assert!(!stops(|_| runs.clone(), answer), "{name}");
     }
-    let exits = |step: usize| ends(json!({ "exit": step }));
+    let exits = |step: u32| ends(json!({ "exit": step }));
     assert!(
         !stops(|_| runs.clone(), exits),
         "a note that says something"
@@ -494,18 +504,18 @@ fn a_step_counts_once_with_the_input_it_had_in_the_end() {
         assert!(!turn.update(end), "told twice");
         stops
     };
-    assert!((1..=4).all(|_| !read("a")));
+    assert!((1..=9).all(|_| !read("a")));
     assert!(!read("b"));
-    assert!((1..=4).all(|_| !read("a")));
+    assert!((1..=9).all(|_| !read("a")));
     assert!(read("a"));
 }
 
 #[test]
 fn an_end_says_that_it_was_this() {
-    let of = |code: &str| json!({ "error": { "message": "x", "providerCode": code } });
-    assert!(ended_so(&of("went_in_circles")));
-    assert!(!ended_so(&of("provider_session_limit")));
-    assert!(!ended_so(&json!({ "stopReason": "end_turn" })));
+    let of = |code: &str| json!({ "error": { "message": "x", "providerCode": code, "times": 10 } });
+    assert_eq!(ended_so(&of("went_in_circles")), Some(10));
+    assert_eq!(ended_so(&of("provider_session_limit")), None);
+    assert_eq!(ended_so(&json!({ "stopReason": "end_turn" })), None);
 }
 
 /// An AI that never tells how its steps end fills no memory.

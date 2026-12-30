@@ -133,9 +133,9 @@ pub(super) fn did_not_work_in(group: &str) -> String {
     format!("That didn't work. Look at {group} in Troupe.")
 }
 
-/// `who` did the same step again and again, and Troupe stopped it.
-pub(super) fn went_in_circles(who: &str) -> String {
-    notices::in_circles(who).shown
+/// `who` did the same step `times` times, and Troupe stopped it.
+pub(super) fn went_in_circles(who: &str, times: u32) -> String {
+    notices::in_circles(who, times).shown
 }
 
 /// The AI of `who` can't ask first, and has to in a turn from here.

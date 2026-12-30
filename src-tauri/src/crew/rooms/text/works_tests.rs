@@ -81,7 +81,7 @@ fn a_round_after_a_broken_one_looks_first_at_what_was_done() {
 #[test]
 fn a_round_after_one_in_circles_is_told_to_find_another_way() {
     let mut work = first_round();
-    work.turn_over(TurnEnd::InCircles, 0);
+    work.turn_over(TurnEnd::InCircles(5), 0);
     work.begin_round("round-2");
     assert_eq!(work.rounds, 1, "the same round again");
     assert_eq!(has(&block(work.clone())), [6]);

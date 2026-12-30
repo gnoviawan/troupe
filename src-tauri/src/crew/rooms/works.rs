@@ -363,7 +363,7 @@ impl Work {
             self.was_silent = self.wish.is_none() && how == TurnEnd::Finished;
         }
         self.was_cut_off = matches!(how, TurnEnd::CutOff { .. });
-        self.in_circles = how == TurnEnd::InCircles;
+        self.in_circles = matches!(how, TurnEnd::InCircles(_));
         self.before = self.parts.clone();
         let said = self.said.take();
         self.rest(CrewWorkState::Working, None, now);

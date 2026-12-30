@@ -125,7 +125,7 @@ fn an_error_is_tried_again_once() {
 #[test]
 fn a_member_that_goes_in_circles_gets_one_more_try() {
     let mut work = in_round();
-    let how = TurnEnd::InCircles;
+    let how = TurnEnd::InCircles(5);
     assert_eq!(after(&work, how), Step::Again { at: MINUTE });
     assert_eq!(after(&says_done(true), how), Step::Again { at: MINUTE });
     for earlier in [TurnEnd::Failed, how] {

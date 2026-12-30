@@ -217,7 +217,7 @@ pub fn classify_provider_error(detail: &AcpErrorDetail) -> Option<ProviderErrorK
     if detail.timed_out || detail.connection_closed {
         return None;
     }
-    if detail.in_circles {
+    if detail.in_circles.is_some() {
         return Some(ProviderErrorKind::WentInCircles);
     }
     let code = detail.code?;
@@ -284,10 +284,23 @@ pub fn split_provider_tag(error: &str) -> Option<(ProviderErrorKind, &str)> {
     })
 }
 
-/// Whether the error string of a turn says that the member went in circles.
+/// Before the count in the message of a turn that went in circles.
+const SAME_ANSWER: &str = "The same step gave the same answer ";
+
+/// The message of a turn that the host stopped when the same step came `times`
+/// times. [`in_circles`] reads the count back from it.
+pub(crate) fn in_circles_message(times: u32) -> String {
+    format!("{SAME_ANSWER}{times} times.")
+}
+
+/// How many times the same step came, when the error string of a turn says that
+/// the member went in circles.
 #[must_use]
-pub fn is_in_circles(error: &str) -> bool {
-    split_provider_tag(error).is_some_and(|(kind, _)| kind == ProviderErrorKind::WentInCircles)
+pub fn in_circles(error: &str) -> Option<u32> {
+    let (kind, message) = split_provider_tag(error)?;
+    let count = message.strip_prefix(SAME_ANSWER)?.split(' ').next()?;
+    let count = count.parse().ok()?;
+    (kind == ProviderErrorKind::WentInCircles).then_some(count)
 }
 
 #[cfg(test)]

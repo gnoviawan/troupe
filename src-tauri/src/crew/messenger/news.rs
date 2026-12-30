@@ -352,7 +352,7 @@ async fn routine(
         None => rooms.own_limit(whom.id),
     };
     let end = match (&ran.text, ran.end) {
-        (_, RoutineEnd::InCircles) => Some(words::went_in_circles(who)),
+        (_, RoutineEnd::InCircles(times)) => Some(words::went_in_circles(who, times)),
         (_, RoutineEnd::Failed) => Some(match limit() {
             Limit::Until(until) => words::can_go_on(who, until, at),
             Limit::Reached => words::reached_limit(who),

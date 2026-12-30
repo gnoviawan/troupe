@@ -1249,8 +1249,7 @@ pub(super) async fn run_command_loop(
                         turn_plan_server.cancel_asks_for_session(&session_id.0);
                         cancel_permissions(&turn_state, &session_id.0).await;
                     }
-                    let went_in_circles =
-                        !is_replaced && turn_state.lock().went_in_circles(&session_id.0);
+                    let went_in_circles = turn_state.lock().went_in_circles(&session_id.0);
                     let pending =
                         turn_state.lock().finish_own_turn(&session_id.0, turn_number);
                     let Some(pending) = pending else {
@@ -1324,11 +1323,7 @@ pub(super) async fn run_command_loop(
                     // What ended above was cancelled; what is told from here on is
                     // why. An agent may answer the cancel with any stop reason or
                     // with an error, and only one that went away has its own end.
-                    let outcome = if went_in_circles {
-                        in_circles_outcome(outcome)
-                    } else {
-                        outcome
-                    };
+                    let outcome = in_circles_outcome(outcome, went_in_circles);
 
                     let is_ephemeral = turn_state.lock().is_ephemeral(&session_id.0);
                     // Exactly one session-scoped terminator per accepted turn
@@ -1687,11 +1682,12 @@ pub(super) async fn run_command_loop(
                 let pending = {
                     let mut state = driver_state.lock();
                     if (turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id)
-                        || (in_circles && !state.stop_in_circles(&session_id.0))
+                        || in_circles
+                            .is_some_and(|times| !state.stop_in_circles(&session_id.0, times))
                     {
                         None
                     } else {
-                        if !in_circles {
+                        if in_circles.is_none() {
                             state.signal_cancel(&session_id.0);
                         }
                         Some(state.drain_session(&session_id.0))

@@ -156,9 +156,10 @@ fn what_nobody_can_tell_is_no_answer() {
 #[test]
 fn a_turn_that_went_in_circles_was_not_cut_off() {
     let mut stopped = end("one", "error");
-    stopped.1["error"] = json!({ "message": "x", "providerCode": "went_in_circles" });
+    let why = json!({ "message": "x", "providerCode": "went_in_circles", "times": 10 });
+    stopped.1["error"] = why;
     let events = [prompt("one"), tool("ls", "execute"), stopped];
-    assert_eq!(how(&events, &[]), TurnEnd::InCircles);
+    assert_eq!(how(&events, &[]), TurnEnd::InCircles(10));
     let mut failed = events;
     failed[2].1["error"]["providerCode"] = json!("provider_request_rejected");
     assert_eq!(how(&failed, &[]), cut_off(true));

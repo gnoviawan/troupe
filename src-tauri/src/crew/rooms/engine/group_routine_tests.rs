@@ -9,7 +9,7 @@ use crate::automation::service::AutomationService;
 use crate::automation::test_support::{
     hourly, no_history, run_settled, test_engine_with_chats, FakeChats, TestEngine,
 };
-use crate::crew::circles::SAME_STEPS;
+use crate::crew::circles::FAILED_STEPS;
 use crate::crew::group_routine;
 
 const HOUR: i64 = 3_600_000;
@@ -254,7 +254,7 @@ async fn a_run_that_went_in_circles_fails_with_that_and_is_not_tried_again() {
     let run = clock.slot();
     let turn = host.first(Cause::Message).await;
     host.runs(&turn).await;
-    host.repeats_a_step(&group_chat_of("ana"), "ana", SAME_STEPS);
+    host.repeats_a_step(&group_chat_of("ana"), "ana", FAILED_STEPS);
     let ended = clock.ended(&run).await;
     let reason = Some("went_in_circles".to_string());
     assert_eq!(

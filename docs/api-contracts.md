@@ -1037,19 +1037,19 @@ Every accepted turn ends with exactly one durable, session-scoped `acp:prompt_co
 
 #### A member that went in circles
 
-In a chat of a crew member the host ends a turn itself when the member did the same step five times in a row with the same answer. It names that end `went_in_circles`, and never `cancelled`:
+In a chat of a crew member the host ends a turn itself when the member did the same step again and again with the same answer: 5 times in a row when the step failed, 10 times when it worked. It names that end `went_in_circles`, and never `cancelled`. `times` beside that name is how many times the same step came. Read the number from there, never from a constant or from `message`:
 
 | Where | What says it |
 | --- | --- |
-| Any chat of a member | `acp:agent_error`, then `acp:prompt_complete` with `stopReason: "error"` and `error: {message, providerCode: "went_in_circles"}`. `message` is one English sentence for people |
+| Any chat of a member | `acp:agent_error`, then `acp:prompt_complete` with `stopReason: "error"` and `error: {message, providerCode: "went_in_circles", times}`. `acp:agent_error` has `providerCode` and `times` too. `message` is one English sentence for people |
 | `send_prompt` that waited for the turn | The error code `went_in_circles`, with the same sentence |
-| A chat opened again | `lastTurnError.providerCode: "went_in_circles"` |
-| A turn of a group (`CrewTurn`) | `state: "failed"`, `reason: "went_in_circles"` |
-| A run of a routine | `status: "failed"`, `stopReason: "went_in_circles"`, written as every other reason of a failed run |
-| The run of a group's routine that ended last (`routineEnded` of the `groups` scope) | `how: "failed"`, `reason: "went_in_circles"` |
+| A chat opened again | `lastTurnError` with `providerCode: "went_in_circles"` and `times` |
+| A turn of a group (`CrewTurn`) | `state: "failed"`, `reason: "went_in_circles"`, `times` |
+| A run of a routine | `status: "failed"`, `stopReason: "went_in_circles"`, written as every other reason of a failed run, without `times` |
+| The run of a group's routine that ended last (`routineEnded` of the `groups` scope) | `how: "failed"`, `reason: "went_in_circles"`, `times` |
 | A job (`CrewWork`) | `state: "halted"`, `why: "stuck"`, `inCircles: true`. The host did the round once more before that; until then the job stays `working` |
 
-A client that does not know the name shows a turn that failed. A person's own Stop in the same moment wins and stays `cancelled`.
+A client that does not know the name shows a turn that failed. `times` is left out of every other end. A person's own Stop in the same moment wins and stays `cancelled`.
 
 ### Agent and session endings
 
@@ -2533,7 +2533,7 @@ most 160 characters, with `memberId: null` for a person and for a routine. A gro
 not read its mark: say nothing about a group then. `routineEnded` is the run of a routine of
 the group that ended last, with `how` one of `done`, `failed` and `stopped`. One that failed has
 the `reason` of its turn too, so a notice of the app does not say of `went_in_circles` that
-something went wrong. A group that keeps to itself has none, and one in which no run ended yet has
+something went wrong, and with that one `times`. A group that keeps to itself has none, and one in which no run ended yet has
 none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
