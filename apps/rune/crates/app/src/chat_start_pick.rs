@@ -741,8 +741,13 @@ impl State {
         let project = self.project_of(&crate::composer::Host::Chat(session.to_owned()))?;
         let cwd = self.start_cwd(session)?;
         let worktree = match self.here(session, &project) {
+            Here::Project => None,
             Here::Worktree(id) => self.chat_worktrees(&project).into_iter().find(|w| w.id == id).map(|w| LaunchWorktree { path: w.path, branch: w.branch }),
-            _ => None,
+            // The worktrees aren't listed yet: the chat's own record names its one.
+            Here::Unknown => {
+                let recorded = |key: &str| acp.sessions.get(session)?.rest.get(key)?.as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+                recorded("worktreePath").map(|path| LaunchWorktree { path, branch: recorded("worktreeBranch").unwrap_or_default() })
+            }
         };
         log::info!("[chat-start] an empty chat starts on the agent that was picked");
         Some((cwd, worktree))
@@ -779,7 +784,7 @@ impl State {
             )
         };
         let (models, modes, options) = overlay_pending(models, modes, options, pending);
-        picks_of(models.as_ref(), modes.as_ref(), &options)
+        with_unlisted(picks_of(models.as_ref(), modes.as_ref(), &options), (models.is_some(), modes.is_some(), &options), pending)
     }
 }
 
@@ -817,6 +822,26 @@ fn overlay_pending(mut models: Option<Value>, mut modes: Option<Value>, mut opti
         }
     }
     (models, modes, options)
+}
+
+/// `shown` with the pending picks this client has no list for: an agent it never ran has none, and
+/// its picks go to the new chat as they are, as a switch sends them.
+fn with_unlisted(shown: Option<Value>, (models, modes, options): (bool, bool, &[Value]), pending: Option<&Value>) -> Option<Value> {
+    let Some(pending) = pending else { return shown };
+    let mut picks = shown.unwrap_or_else(|| json!({ "modelId": null, "modeId": null, "configValues": {} }));
+    let model_option = options.iter().any(|o| o.get("category").and_then(Value::as_str) == Some(model::selector::MODEL_CATEGORY));
+    for (key, listed) in [("modelId", models || model_option), ("modeId", modes)] {
+        if !listed && picks[key].is_null() && let Some(id) = pending.get(key).and_then(Value::as_str).filter(|id| !id.is_empty()) {
+            picks[key] = json!(id);
+        }
+    }
+    for (id, value) in pending.get("configValues").and_then(Value::as_object).into_iter().flatten() {
+        if !options.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id)) {
+            picks["configValues"][id] = value.clone();
+        }
+    }
+    let any = !picks["modelId"].is_null() || !picks["modeId"].is_null() || picks["configValues"].as_object().is_some_and(|values| !values.is_empty());
+    any.then_some(picks)
 }
 
 /// The displayed model, mode and option values as saved picks.
