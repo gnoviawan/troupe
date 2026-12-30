@@ -244,8 +244,12 @@ proptest! {
             if beyond {
                 // It is changed to one that can be repaired.
                 let lines = [1, 2, 1].map(|seq| [record(0, seq, "message_chunk", CHAT, SESSION_SCHEMA_VERSION), b"\n".to_vec()].concat());
-                fs::write(dir.join(MESSAGES_FILE), lines.concat()).expect("the log");
+                let messages = dir.join(MESSAGES_FILE);
+                fs::write(&messages, lines.concat()).expect("the log");
                 fs::write(dir.join(TOOL_CALLS_FILE), b"").expect("the log");
+                // Logs of one length, written within one tick of the clock, count as unchanged.
+                let later = SystemTime::now() + std::time::Duration::from_secs(2);
+                fs::File::options().write(true).open(&messages).and_then(|log| log.set_modified(later)).expect("its time");
                 prop_assert_eq!(seqs(&host.replay_after(CHAT, 0).expect("it is repaired")), [1, 2]);
             }
             host.shutdown().await.expect("it ends");
