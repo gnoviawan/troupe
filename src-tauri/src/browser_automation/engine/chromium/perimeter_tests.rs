@@ -6,7 +6,7 @@ use tauri::Url;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{classify, AddressClass, InternalAddresses, Perimeter};
+use super::{classify, connect_any, AddressClass, InternalAddresses, Perimeter};
 
 fn ip(text: &str) -> IpAddr {
     text.parse().unwrap()
@@ -110,6 +110,18 @@ async fn upstream() -> u16 {
         }
     });
     port
+}
+
+#[tokio::test]
+async fn a_host_is_reached_at_its_second_address_when_the_first_refuses() {
+    // A port nothing listens on: bound, then released.
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    let live = SocketAddr::from(([127, 0, 0, 1], upstream().await));
+
+    let reached = connect_any(&[closed, live]).await.unwrap();
+
+    assert_eq!(reached.peer_addr().unwrap(), live);
+    assert!(connect_any(&[closed]).await.is_err());
 }
 
 #[tokio::test]
