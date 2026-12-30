@@ -183,6 +183,33 @@ fn a_place_that_changes_at_every_look_is_told_three_times_and_then_left_out() {
 }
 
 #[test]
+fn a_list_that_grows_at_the_top_is_told_post_by_post() {
+    let page = |posts: usize| {
+        let posts: Vec<String> = (0..posts)
+            .rev()
+            .map(|n| format!("Pengumuman {n}"))
+            .collect();
+        exam(&posts.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let mut it = Watched::settled(&page(3));
+    for posts in 4..=10 {
+        it.now += 8 * HOUR;
+        let event = it.told(&page(posts));
+        let new = format!("Pengumuman {}", posts - 1);
+        assert_eq!(event.count, 1);
+        assert_eq!(event.items[0]["now"], json!([new]), "only the new one");
+        assert_eq!(it.look(&page(posts)), QUIET);
+    }
+    assert_eq!(it.state.view(&it.watch, None).leaves_out, 0);
+
+    // One came in the minute between the two first looks.
+    let mut it = Watched::new(PageTell::Changes);
+    it.look(&page(3));
+    it.look(&page(4));
+    assert_eq!(it.told(&page(5)).items[0]["now"], json!(["Pengumuman 4"]));
+}
+
+#[test]
 fn the_fifth_change_of_a_day_waits_and_comes_with_the_next() {
     // Each at another place, so that none is left out.
     let page = |changed: usize| {

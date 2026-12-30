@@ -31,6 +31,12 @@ pub(super) struct Change {
 }
 
 impl Change {
+    /// Whether something that stood there went or became something else. A list
+    /// that only grows is news each time, and not a place without rest.
+    pub(super) fn has_gone(&self) -> bool {
+        !self.was.is_empty()
+    }
+
     /// Whether `later`, found by another look, is still this one.
     pub(super) fn says(&self, later: &Self, days: &Days) -> bool {
         let same = |one: &[String], two: &[String]| {
@@ -62,9 +68,9 @@ pub(super) struct Restless {
     lines: usize,
 }
 
-/// Adds the places of `changes` to those that are left out.
+/// Adds the places of `changes` to those that are left out, where something went.
 pub(super) fn leave_out(restless: &mut Vec<Restless>, changes: &[Change]) {
-    for change in changes {
+    for change in changes.iter().filter(|change| change.has_gone()) {
         let lines = change.was.len().max(change.now.len());
         let known = restless
             .iter()

@@ -311,11 +311,12 @@ impl PageState {
     /// Notes which places changed, and leaves out those that do all the time.
     fn remember(&mut self, found: &[Change], days: &Days) {
         let place = |change: &Change| Place(change.above.clone(), change.now_digest(days));
-        let open: Vec<Place> = found.iter().map(place).collect();
         // What only waits to be told did not change again.
-        let changed = open.iter().filter(|place| !self.open.contains(place));
-        self.recent.push(changed.cloned().collect());
-        self.open = open;
+        let known = std::mem::take(&mut self.open);
+        let gone = found.iter().filter(|change| change.has_gone());
+        let changed = gone.map(place).filter(|place| !known.contains(place));
+        self.recent.push(changed.collect());
+        self.open = found.iter().map(place).collect();
         let over = self.recent.len().saturating_sub(LOOKS_KEPT);
         self.recent.drain(..over);
         let often = |change: &&Change| {

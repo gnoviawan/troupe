@@ -1884,11 +1884,12 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
   `url`. Within its site the first look may lead on, and `page.foundAt` says where.
   Every later look begins at the address that was found. If that leads to another
   site one day, it is `page_moved` again.
-- **First looks:** two looks about a minute apart. What differs between them changes
-  all the time and is left out. No run.
+- **First looks:** two looks about a minute apart. What went or changed between them
+  changes all the time and is left out. No run.
 - **A change** is looked at again after a minute, and only what stayed starts a run.
   A new order of the same lines and a new time of day are no change. A place on the
-  page that changed at three of the last five looks is left out from then on.
+  page where something went or changed at three of the last five looks is left out from
+  then on. One where lines only came, such as the top of a list of news, is not.
 - **A new date** in a line whose words stay is a change, such as that of an exam. It is
   none when it is the day of the look, the day before or the day after (UTC); when
   the date that stood there was such a day at the looks of the last seven days with
