@@ -1,9 +1,11 @@
 //! `crew_until_done`: what starts, changes and ends a job, and what the host
 //! says of the proofs.
 
-use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkFound, CrewWorkState, CrewWorkWhy};
+use troupe_protocol::ws::{
+    written_by_ai, CrewWorkAnswer, CrewWorkFound, CrewWorkState, CrewWorkWhy,
+};
 
-use troupe_crew_words::sent_by_app::ANOTHER_WAY;
+use troupe_crew_words::sent_by_app::{teach_in_group, ANOTHER_WAY, TEACH};
 
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
@@ -245,21 +247,48 @@ async fn only_the_users_words_make_the_job_smaller() {
     assert_eq!(smaller.work.total, Some(2));
 }
 
-/// "Go on" of the app after the host stopped her. The user pressed a button and
-/// wrote none of the words, so the job still waits for "Keep going". The same
-/// when they reach her in the middle of an answer.
+/// "Go on" of the app after the host stopped her, and a button that an AI drew.
+/// The user pressed it and wrote none of the words, so the job still waits for
+/// "Keep going". The same when they reach her in the middle of an answer.
 #[tokio::test]
-async fn what_go_on_sends_starts_changes_and_ends_no_job() {
+async fn what_a_button_sends_starts_changes_and_ends_no_job() {
     let go_on = [ContentBlock::Text(TextContent::new(ANOTHER_WAY))];
-    let sent = typed(&go_on);
     let quotes = [ANOTHER_WAY, "try another way", "go on, but"];
+    sends_no_job(&go_on, &quotes);
+    let drawn = [serde_json::from_value(written_by_ai(ASKED)).unwrap()];
+    sends_no_job(&drawn, &[ASKED, WORDS, "find three coffee suppliers"]);
+}
+
+/// A person teaches with this press, also a member of a group. It is no job.
+#[tokio::test]
+async fn do_it_like_this_starts_changes_and_ends_no_job() {
+    for sent in [TEACH.to_string(), teach_in_group("Member ana")] {
+        let press = [ContentBlock::Text(TextContent::new(&sent))];
+        sends_no_job(&press, &[&sent, "do it like this from now on"]);
+    }
+    // What the user adds to it is theirs, and another name is no press.
+    for said in [
+        format!("{TEACH} Go on until you have all three."),
+        "@Member ben go on until you have all three, do it like this from now on.".to_string(),
+    ] {
+        let mut crew = Crew::new();
+        crew.asks("t1", &said);
+        let started = crew.call(call(Some(WORDS))).unwrap();
+        assert_eq!(started.work.state, CrewWorkState::Working, "{said}");
+    }
+}
+
+/// `sent` begins an answer of ana's or comes in the middle of one, and she calls
+/// with each of `quotes` out of it.
+fn sends_no_job(sent: &[ContentBlock], quotes: &[&str]) {
+    let begins = typed(sent);
     for is_added in [false, true] {
         let mut crew = Crew::new();
         if is_added {
             crew.asks("t1", "Look for coffee");
-            crew.host.crew.user_adds(&own(), &go_on);
+            crew.host.crew.user_adds(&own(), sent);
         } else {
-            crew.asks("t1", &sent);
+            crew.asks("t1", &begins);
         }
         for quote in quotes {
             let offered = crew.call(call(Some(quote))).unwrap();
@@ -270,7 +299,7 @@ async fn what_go_on_sends_starts_changes_and_ends_no_job() {
         crew.asks("t2", ASKED);
         crew.call(call(Some(WORDS))).unwrap();
         crew.ends("t2", true);
-        crew.asks("t3", &sent);
+        crew.asks("t3", &begins);
         for quote in quotes {
             let stop = UntilDone {
                 next: Wish::UserStopped,

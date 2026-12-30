@@ -58,6 +58,13 @@ impl Said {
         self.0.iter().any(|message| message.is_from_phone)
     }
 
+    /// The messages but those that are `left_out`.
+    #[must_use]
+    pub fn without(mut self, left_out: impl Fn(&str) -> bool) -> Self {
+        self.0.retain(|message| !left_out(&message.text));
+        self
+    }
+
     /// Whether `quote` stands in one of the messages and says something. "OK"
     /// does not: it proves nothing.
     #[must_use]

@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use troupe_crew_words::sent_by_app::is_teach;
 use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState};
 
 use super::RoomsEngine;
@@ -193,7 +194,7 @@ impl RoomsEngine {
             Some(work) => self.is_led_to_by(work, chat, &root)?,
             None => false,
         };
-        let quote = self.quote(chat, &call, work);
+        let quote = self.quote(chat, &member, &call, work);
         let by = match quote {
             // Also in a round: the user wrote in the middle of it.
             Quote::Found => TurnBy::Person {
@@ -263,13 +264,21 @@ impl RoomsEngine {
         Ok(asker.is_some_and(|asker| is_its(&asker)))
     }
 
-    fn quote(&self, chat: &str, call: &UntilDone, work: Option<&Work>) -> Quote {
+    fn quote(
+        &self,
+        chat: &str,
+        member: &CrewMember,
+        call: &UntilDone,
+        work: Option<&Work>,
+    ) -> Quote {
         let Some(words) = &call.user_said else {
             return Quote::None;
         };
         let Some(said) = self.crew.said_in(chat) else {
             return Quote::NotFound;
         };
+        // The press that teaches says nothing of a job.
+        let said = said.without(|message| is_teach(message, &member.name));
         // "Stop" and "only 3" are too short to prove anything else.
         let message = said.message(words);
         let is_stop = call.next == Wish::UserStopped;
