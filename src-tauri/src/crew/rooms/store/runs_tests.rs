@@ -61,3 +61,23 @@ fn the_last_run_is_the_one_that_ended_last_also_when_the_clock_was_set_back() {
         assert_eq!(last(), Some(turn.id), "{run}");
     }
 }
+
+#[test]
+fn a_damaged_mark_costs_that_mark_and_not_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    let first = ran(&store, "run-1", said("Monday."), 1);
+    let second = ran(&store, "run-2", said("Tuesday."), 2);
+    ran(&store, "run-3", said("Wednesday."), 3);
+    let damaged = "UPDATE entry SET routine_json = '{\"id\":', ran_on_json = '{'
+                   WHERE request_id = ?1";
+    let changed = store.db.lock().execute(damaged, [&second.request_id]);
+    assert_eq!(changed.unwrap(), 2, "the message and its turn");
+
+    let page = store.page(GROUP, None, 10).unwrap();
+    assert_eq!(page.entries.len(), 6);
+    let read = store.turn(&second.id).unwrap().unwrap();
+    assert_eq!((read.routine, read.ran_on), (None, None));
+    assert_eq!(read.text.as_deref(), Some("Tuesday."));
+    assert!(store.ran_since(&first).unwrap());
+}

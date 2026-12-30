@@ -90,7 +90,8 @@ impl RoomStore {
             .prepare_cached(&format!(
                 "SELECT EXISTS (SELECT 1 FROM entry WHERE {ENDS_A_RUN} AND group_id = ?1 AND seq > ?2
                      AND state = 'done' AND text IS NOT NULL
-                     AND json_extract(routine_json, '$.id') = ?3)"
+                     AND CASE WHEN json_valid(routine_json)
+                         THEN json_extract(routine_json, '$.id') END = ?3)"
             ))?
             .query_row(params![turn.group_id, turn.seq, routine.id], |row| {
                 row.get(0)
