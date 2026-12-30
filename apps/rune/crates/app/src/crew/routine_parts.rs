@@ -196,6 +196,10 @@ fn last_words(s: &State, owner: Owner, routine: &CrewRoutine) -> Option<String> 
     if !routine.enabled && !over {
         return Some("Paused".to_owned());
     }
+    // Why its page cannot be read has the line under this one.
+    if routine.is_page() && routine.is_failing() {
+        return None;
+    }
     if let Some(stands) = stands_now(s, routine) {
         return Some(stands);
     }

@@ -126,7 +126,9 @@ fn draw(rt: &mut Runtime<State>) {
 }
 
 fn words(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+    let words = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text);
+    // An amount does not break at the end of a line.
+    words.map(|words| words.replace('\u{a0}', " ")).collect()
 }
 
 fn says(rt: &Runtime<State>, said: &str) -> bool {
@@ -444,7 +446,7 @@ fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
 
 #[test]
 fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
-    let named = "There are two prices now: Rp\u{a0}1.150.000 and Rp\u{a0}850.000. Pick the one to watch.";
+    let named = "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch.";
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(pages(&[on_sale(Some("Before"), Some("Today only"))]), size);
         draw(&mut rt);
@@ -460,9 +462,22 @@ fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
     let mut rt = runtime_with(s, SMALL_PHONE);
     draw(&mut rt);
     let panel = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-routine-panel"));
-    let panel: Vec<String> = panel.filter_map(|e| e.text).collect();
+    let panel: Vec<String> = panel.filter_map(|e| e.text).map(|words| words.replace('\u{a0}', " ")).collect();
     assert!(panel.iter().any(|words| words == "Failed") && panel.iter().any(|words| words == named), "{panel:?}");
     assert!(!panel.iter().any(|words| words.contains("several prices")), "the run does not say it again");
+}
+
+#[test]
+fn a_row_of_a_page_that_is_gone_says_why_once() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        page_scenes::rows_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        draw(&mut rt);
+        let line = "Changes at cafe.example, looked at every 3 hours, 08:00 to 20:00";
+        assert!(words(&rt).iter().any(|words| words == line), "{:?}", words(&rt));
+        assert!(says(&rt, "The page is gone") && !says(&rt, "Failed today"));
+    }
 }
 
 #[test]

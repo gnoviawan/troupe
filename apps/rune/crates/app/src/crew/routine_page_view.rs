@@ -1,7 +1,7 @@
 //! What the routine dialog asks for a page: its address, what to tell of it, and under them what
 //! Troupe found when it looked. That comes last, so nothing a person is typing in moves.
 
-use model::crew_routine_page::{choices, digits, money, price_words, sign, typed_amount};
+use model::crew_routine_page::{choices, digits, money, sign, typed_amount, unbroken};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -197,13 +197,13 @@ fn there(t: &'static Tokens, draft: &Draft, tried: &CrewPageTried, locked: bool,
     if page.price {
         let lower = |only: &CrewPagePrice| {
             let other = tried.prices.iter().find(|price| *price != only)?;
-            let words = format!("{} stands beside it. Troupe watches the lowest price.", price_words(other));
+            let words = format!("{} stands beside it. Troupe watches the lowest price.", unbroken(other));
             let words = text(words).key("crew-routine-lower").font(font(400.0)).color(c.muted_foreground).wrap();
             Some(col().w_full().px(12.0).pb(10.0).child(words))
         };
         return match choices(&tried.prices).as_slice() {
             [] => (strong("There is no price on the page.".to_owned()), None),
-            [only] => (strong(format!("Now {}", price_words(only))), lower(only)),
+            [only] => (strong(format!("Now {}", unbroken(only))), lower(only)),
             several => (strong("Which price?".to_owned()), Some(prices(t, draft, several, locked, touch))),
         };
     }

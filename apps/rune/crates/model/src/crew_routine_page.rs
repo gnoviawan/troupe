@@ -192,6 +192,12 @@ pub fn price_words(price: &CrewPagePrice) -> String {
     }
 }
 
+/// [`price_words`] in a sentence that may wrap: an amount stays on one line.
+#[must_use]
+pub fn unbroken(price: &CrewPagePrice) -> String {
+    price.read_as.as_ref().map_or_else(|| price.shown.replace(' ', "\u{a0}"), |_| price_words(price))
+}
+
 /// The prices a person can pick from. Of two amounts with the same words beside them, such as an old
 /// price and its sale, the host watches the lower one, so only that one is a choice.
 #[must_use]
@@ -227,8 +233,7 @@ pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
         3 => "three",
         _ => return None,
     };
-    // An amount stays on one line.
-    let shown: Vec<String> = prices.iter().map(|price| price_words(price).replace(' ', "\u{a0}")).collect();
+    let shown: Vec<String> = prices.iter().map(unbroken).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     let way = if choices(prices).len() > 1 { "Pick the one to watch." } else { "Troupe can watch the lowest one." };
     Some(format!("There are {count} prices now: {}. {way}", name_list(&shown)))

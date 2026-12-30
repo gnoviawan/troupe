@@ -117,9 +117,11 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
     } else {
         short_line(s, owner, routine)
     };
+    // Why its page cannot be read is said under the line.
+    let told = stands.is_some() || routine.is_page() && routine.is_failing();
     let ink = if routine.proposed {
         c.warning
-    } else if routine.unseen_failures > 0 && stands.is_none() && (routine.enabled || routine.spent(crate::ids::now_ms() as i64)) {
+    } else if routine.unseen_failures > 0 && !told && (routine.enabled || routine.spent(crate::ids::now_ms() as i64)) {
         c.destructive
     } else {
         c.muted_foreground
@@ -136,7 +138,7 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, 
         .child(if phone {
             // The end of it is how the routine stands, so none of it is cut.
             line.wrap()
-        } else if full && (stands.is_some() || routine.is_over()) {
+        } else if full && (stands.is_some() || routine.is_page()) {
             // How it stands comes last, after words that can fill a line or two.
             line.wrap().max_lines(3)
         } else {
