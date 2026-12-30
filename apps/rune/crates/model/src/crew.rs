@@ -698,6 +698,8 @@ pub struct MemoryView {
     pub truncated: bool,
     /// What `crew_remembered_set` takes to undo the change this answers. An older host has none.
     pub change_id: Option<String>,
+    /// Whether there is so much that the member can be asked to tidy up. An older host never says so.
+    pub can_tidy: bool,
 }
 
 /// `text` as a single memory note, or why the host would refuse it.
@@ -763,6 +765,7 @@ pub fn parse_memory(value: &Value) -> Result<MemoryView, String> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         change_id: object.get("changeId").and_then(Value::as_str).map(str::to_owned),
+        can_tidy: object.get("canTidy") == Some(&Value::Bool(true)),
     })
 }
 

@@ -211,6 +211,12 @@ fn is_check(id: &str) -> bool {
     id.strip_prefix("turn:crew-edit-").is_some_and(|request| request.contains('~'))
 }
 
+/// Whether it asks a member to tidy up the notes. The host sent it with what holds for that, which a
+/// message with the same words has not: the person presses the button in Memory again.
+fn is_tidying(id: &str) -> bool {
+    id.starts_with("turn:notes-tidy-")
+}
+
 /// The id a message had when it was written: an agent switch puts a prefix on it.
 fn own_id<'a>(id: &'a str, origin: Option<&'a SpliceOrigin>) -> &'a str {
     origin.map_or(id, |origin| &origin.original_id)
@@ -228,13 +234,13 @@ fn is_notice(id: &str) -> bool {
 }
 
 /// Whether the message with this id must not go again as the person's own words: the host's post, a
-/// check, and in a member's chat also its notice after a limit. An ordinary chat keeps Retry and ArrowUp
+/// check, what asks to tidy up, and in a member's chat also its notice after a limit. An ordinary chat keeps Retry and ArrowUp
 /// on the notice, which only asks the agent to go on.
 #[must_use]
 pub fn not_typed(id: &str, member_chat: bool) -> bool {
     let origin = splice_origin(id);
     let own = own_id(id, origin.as_ref());
-    by_host(id) || is_check(own) || member_chat && is_notice(own)
+    by_host(id) || is_check(own) || is_tidying(own) || member_chat && is_notice(own)
 }
 
 /// The host's own word that the chat went on after a limit, which can be in any chat.

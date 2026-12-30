@@ -84,6 +84,7 @@ mod seats;
 pub mod skills;
 pub mod store;
 pub(crate) mod told;
+pub mod tidy;
 pub mod turns;
 mod view;
 pub(crate) mod waiting;

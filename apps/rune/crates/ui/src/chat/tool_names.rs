@@ -70,6 +70,7 @@ fn troupe_tool(name: &str) -> Option<Named> {
         "read_chat" => Named("Reading chat", "Read chat", "chat", none),
         "crew_look_back" => Named("Looking through earlier work", "Looked through earlier work", "chat", none),
         "crew_skill_read" => Named("Looking up how to do it", "Looked up how to do it", "skill", none),
+        "crew_note_change" => Named("Updating notes", "Updated notes", "skill", none),
         "crew_skill_save" => Named("Writing down how to do it", "Wrote down how to do it", "skill", none),
         "list_started_chats" => Named("Listing chats", "Listed chats", "chat", none),
         "set_session_title" => Named("Naming chat", "Named chat", "chat", |i| text(i, "title")),

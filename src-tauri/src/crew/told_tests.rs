@@ -116,7 +116,8 @@ fn a_new_note_is_told_alone_and_as_an_addition() {
         format!(
             "<troupe-memory>\nYour notes in MEMORY.md changed since you were last told of them. \
              With this change you have them as they are now.\nAdded:\n{NEW}\n\
-             To save a note, append one line there as: {SAVE_A_NOTE}. Never store secrets.\n\
+             To save a note, append one line there as: {SAVE_A_NOTE}. Never store secrets. \
+             {CHANGE_A_NOTE}\n\
              </troupe-memory>"
         )
     );
@@ -134,6 +135,38 @@ fn a_note_that_is_gone_is_named() {
     assert!(!told.contains("Fact 3"), "{told}");
 }
 
+/// Not all the notes, however many there are.
+#[test]
+fn a_note_with_other_words_is_told_alone() {
+    let edited = OLD.replace("Friday", "Monday");
+    let before = raka("", &many(&[OLD, NEW]));
+    let told = then(&before, &raka("", &many(&[&edited, NEW])));
+    assert!(
+        told.contains(&format!(
+            "of them. With this change you have them as they are now.\nChanged:\n{edited}\nTo save"
+        )),
+        "{told}"
+    );
+    assert!(!told.contains("Fact 3") && !told.contains(NEW), "{told}");
+
+    // With one that is gone and one that is new.
+    let mut now = many(&[&edited, NEW]);
+    now.remove(2);
+    let told = then(&raka("", &many(&[OLD])), &raka("", &now));
+    let lists = format!("Added:\n{NEW}\nChanged:\n{edited}\nRemoved, so");
+    assert!(told.contains(&lists), "{told}");
+
+    // It is kept from this chat by now, so its new words are not told.
+    let mut kept = raka("", &many(&[]));
+    kept.notes.as_mut().unwrap().left_out = vec![edited.clone()];
+    let told = then(&raka("", &many(&[OLD])), &kept);
+    assert!(
+        told.contains("no longer count:\n- crew-note:a1\n"),
+        "{told}"
+    );
+    assert!(!told.contains("Monday"), "{told}");
+}
+
 /// A change nobody could follow from two lists, or one that is no shorter.
 #[test]
 fn every_other_change_tells_all_notes() {
@@ -144,7 +177,8 @@ fn every_other_change_tells_all_notes() {
         told.contains("your notes as they are now") && told.contains("Fact 19")
     };
     let edited = OLD.replace("Friday", "Monday");
-    assert!(is_whole(&raka("", &many(&[&edited]))), "the same note");
+    let twice = raka("", &many(&[&edited, OLD]));
+    assert!(is_whole(&twice), "one id for two lines");
     let mut in_between = all.clone();
     in_between.insert(3, NEW.to_string());
     assert!(is_whole(&raka("", &in_between)));

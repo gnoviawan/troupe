@@ -116,6 +116,9 @@ crew-about-memory-from 1440x900 390x844 320x640
 crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
 crew-about-memory-menu 1440x1100 390x1400
+crew-about-memory-tidy 1440x900 390x844 320x640
+crew-about-memory-tidy-busy 1440x900 390x844 320x640
+crew-about-memory-tidy-light 1440x900 390x844 320x640
 crew-about-older
 crew-about-routines 390x844
 crew-about-skills 1440x1100 390x1500
@@ -256,6 +259,8 @@ crew-chat-skill-kept
 crew-chat-skill-offer
 crew-chat-skill-offer-light
 crew-chat-teach
+crew-chat-tidied 1440x900 390x844 320x640
+crew-chat-tidied-light 1440x900 390x844 320x640
 crew-chat-via 1440x900 390x844 320x640
 crew-chat-via-light
 crew-check-account

@@ -103,6 +103,7 @@ mod words;
 
 pub(super) use again::{Again, OPENS as CHECK_OPENS};
 pub(super) use alike::sounds_like_troupe;
+pub(super) use amounts::is_currency;
 pub(crate) use amounts::{money_in, Money, Stands};
 pub(super) use around::Around;
 pub(super) use known::Known;

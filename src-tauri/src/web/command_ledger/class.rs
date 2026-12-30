@@ -163,6 +163,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
     ("crew_member_memory_everywhere", CommandClass::idempotent()),
     ("crew_member_memory_remove", CommandClass::command(Replay::Payload)),
+    ("crew_member_memory_tidy", CommandClass::command(Replay::Payload)),
     ("crew_remembered_set", CommandClass::idempotent()),
     ("crew_member_upsert", CommandClass::idempotent()),
     // The first run moves the home folder; a resend of the same commandId

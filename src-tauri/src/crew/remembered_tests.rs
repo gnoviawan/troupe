@@ -5,6 +5,8 @@ use crate::crew::memory::MemoryChange;
 use crate::crew::test_member;
 use troupe_protocol::ws::CrewRememberedKind;
 
+#[path = "remembered/change_tests.rs"]
+mod change_tests;
 #[path = "remembered/learned_tests.rs"]
 mod learned_tests;
 

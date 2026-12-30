@@ -7,6 +7,9 @@
 
 /// What "Go on" sends to a teammate whom the host stopped, because they went in circles.
 pub const ANOTHER_WAY: &str = "Go on, but try another way.";
+/// What "Ask Mia to tidy up" puts in the chat. The host sends it with what the teammate has to hold to.
+/// Alone it lets them change no note of the person.
+pub const TIDY_UP: &str = "Tidy up your notes.";
 /// What the first message to a new teammate begins with, before their job.
 pub const HIRED: &str = "Hired · ";
 
@@ -40,7 +43,7 @@ pub fn moved(provider: &str, from: &str, to: &str, window: &str) -> String {
 #[must_use]
 pub fn is_sent_by_app(text: &str) -> bool {
     let text = text.trim();
-    text == ANOTHER_WAY
+    [ANOTHER_WAY, TIDY_UP].contains(&text)
         || text.starts_with(HIRED) && !text.contains('\n')
         || text.starts_with(MOVED) && text.ends_with(MOVED_ON)
 }

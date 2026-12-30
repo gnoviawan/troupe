@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
 
-use super::lines::{digest, lines, names, words};
+use super::lines::{digest, lines, names, words, Line};
 use super::row::Row;
 use super::{Held, Hire, Remembered, Watch, MAX_SENT};
 use crate::crew::home::RoleText;
@@ -191,6 +191,53 @@ impl Held {
             work.learn(&mut known, text);
         }
         known
+    }
+
+    /// The line `after` will be `before` in other words, written in the group
+    /// `written_in`, and stays where that was. Answers whether any group has it.
+    pub(super) fn stays_with(
+        &mut self,
+        hire: &Hire,
+        before: &Line,
+        after: &Line,
+        written_in: Option<String>,
+    ) -> bool {
+        let all = self.saved.learned.get_or_insert_with(Vec::new);
+        let known = &mut put(all, hire).lines;
+        let mut learned_in = known.get(&before.digest).cloned().unwrap_or_default();
+        learned_in.extend(written_in);
+        let is_kept = !learned_in.is_empty();
+        add(known, after.digest.clone(), learned_in);
+        is_kept
+    }
+
+    /// Whether the member may be told `line`, which is or was one of its notes,
+    /// in `place`.
+    pub(super) fn may_tell(&self, hire: &Hire, line: &Line, place: &Place) -> bool {
+        let ids = self.learned_in(hire, line);
+        ids.is_empty() || self.saved.groups.may_tell(ids, place)
+    }
+
+    /// The groups in which `line` was learned, which is or was a note.
+    pub(super) fn learned_in(&self, hire: &Hire, line: &Line) -> &[String] {
+        let mut all = self.saved.learned.iter().flatten();
+        let known = all.find(|learned| learned.is_of(hire));
+        let ids = known.and_then(|known| {
+            let now = known.lines.get(&line.digest);
+            now.or_else(|| known.removed.get(&line.digest))
+        });
+        ids.map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether something that `hire` learned is of a group that `line` is not of.
+    pub(super) fn has_beyond(&self, hire: &Hire, line: &Line) -> bool {
+        let of_line = self.learned_in(hire, line);
+        let mut all = self.saved.learned.iter().flatten();
+        let known = all.find(|learned| learned.is_of(hire));
+        known.is_some_and(|known| {
+            let mut groups = known.lines.values().chain(known.removed.values()).flatten();
+            groups.any(|id| !of_line.contains(id))
+        })
     }
 
     /// The host wrote `text` as the notes of `hire`.

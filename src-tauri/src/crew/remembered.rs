@@ -31,7 +31,7 @@
 //! the member's, the home of a member who leaves moves away meanwhile, and a
 //! watcher would get two deltas in the wrong order.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -53,11 +53,15 @@ use crate::acp::session::UNPROMPTED_STALE;
 use crate::web::sink::AcpEvent;
 
 mod at_work;
+mod change;
+mod facts;
 mod file;
 mod learned;
 mod lines;
 mod row;
+mod tidying;
 use at_work::AtWork;
+pub use change::NoteDone;
 use file::{load, Found};
 use learned::{group_of, Learned};
 use lines::{changes, digest, swapped, Change, Line};
@@ -100,6 +104,9 @@ struct Saved {
     groups: Groups,
     #[serde(default)]
     at_work: Vec<AtWork>,
+    /// Those who did not come to the end of it: see [`tidying`].
+    #[serde(default)]
+    tidying: BTreeSet<Hire>,
 }
 
 /// One chat a member works in now.
@@ -386,6 +393,8 @@ impl Remembered {
             held.saved
                 .at_work
                 .retain(|work| is_there(&work.member_id, work.hire));
+            let tidying = &mut held.saved.tidying;
+            tidying.retain(|(member, hire)| is_there(member, *hire));
             let dropped = held.saved.changes.len() != before;
             let anew = held.follow_groups(crew);
             (dropped || anew.is_some(), anew.unwrap_or_default())
@@ -691,7 +700,8 @@ impl CrewStore {
         }
     }
 
-    /// Takes the change `id` back, or puts it in place again. Refused with
+    /// Takes the change `id` back, with the later ones that the member made of
+    /// the same note, or puts it in place again. Refused with
     /// [`CrewError::NoteChanged`], changing nothing, when the note is not as
     /// that change left it.
     pub fn set_remembered(&self, id: &str, undone: bool) -> Result<CrewRemembered, CrewError> {
@@ -710,9 +720,19 @@ impl CrewStore {
         if self.hire_of(&member).as_ref() != Some(&hire) || !row.view().can_undo {
             return Err(CrewError::NoteChanged);
         }
-        let (from, to) = row.swap();
+        let rows = if undone {
+            self.with_later(&member, &hire, row)
+        } else {
+            vec![row]
+        };
+        let (Some(row), Some(last)) = (rows.first(), rows.last()) else {
+            return Err(CrewError::NoteChanged);
+        };
+        // What the last of them left makes room for what was before the first.
+        let ((from, _), (_, to)) = (last.swap(), row.swap());
+        let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
         let raw = to.and_then(|to| to.raw.as_deref());
-        let below = row.below.as_deref();
+        let below = last.below.as_deref();
         let Rewritten { text, .. } = self.rewrite_memory(
             &member,
             || {},
@@ -724,11 +744,12 @@ impl CrewStore {
         self.keep_out(&hire, from, to, below);
         {
             let mut held = self.remembered.held.lock();
-            held.saved.rev += 1;
-            let rev = held.saved.rev;
-            if let Some(row) = held.saved.changes.iter_mut().find(|row| row.id == id) {
+            let saved = &mut held.saved;
+            let changes = saved.changes.iter_mut();
+            for row in changes.filter(|row| ids.contains(&row.id)) {
+                saved.rev += 1;
                 row.undone = undone;
-                row.rev = rev;
+                row.rev = saved.rev;
                 row.taken_out_at = to.is_none().then(now_ms);
             }
             held.reads(&hire, &text);
@@ -741,7 +762,7 @@ impl CrewStore {
                 "put in place again"
             }
         );
-        self.remembered.publish(&[id.to_string()]);
+        self.remembered.publish(&ids);
         self.announce();
         let views = self.remembered.held.lock().views(&[id.to_string()]);
         views.into_iter().next().ok_or(CrewError::NoteChanged)

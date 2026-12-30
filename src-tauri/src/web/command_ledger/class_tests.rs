@@ -177,6 +177,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "crew_member_let_go",
             "crew_member_memory_add",
             "crew_member_memory_remove",
+            "crew_member_memory_tidy",
             "crew_request_edit",
             "crew_request_check",
             "crew_rule_set_enabled",

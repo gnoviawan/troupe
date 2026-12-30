@@ -245,7 +245,8 @@ pub enum FrameKind {
     CrewUntilDone,
     /// `crew_look_back`: a crew member looks up its own earlier work.
     CrewLookBack,
-    /// `crew_skill_read` or `crew_skill_save`: a crew member and its skills.
+    /// `crew_skill_read`, `crew_skill_save` or `crew_note_change`: a crew member
+    /// and what it knows.
     CrewSkill,
     /// A `subagent_*` tool call, answered by the host orchestrator engine
     /// for the calling chat.

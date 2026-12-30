@@ -3295,6 +3295,7 @@ export type WsRequestType =
   | 'crew_member_memory_add'
   | 'crew_member_memory_everywhere'
   | 'crew_member_memory_remove'
+  | 'crew_member_memory_tidy'
   | 'crew_remembered_set'
   | 'list_claude_accounts'
   | 'list_claude_usage'
@@ -3524,6 +3525,7 @@ export const WsRequestTypeValues = [
   'crew_member_memory_add',
   'crew_member_memory_everywhere',
   'crew_member_memory_remove',
+  'crew_member_memory_tidy',
   'crew_remembered_set',
   'list_claude_accounts',
   'list_claude_usage',

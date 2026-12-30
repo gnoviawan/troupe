@@ -18,6 +18,7 @@ fn a_call_that_runs_reads_as_a_colleague_would_say_it() {
         (json!({"title": "Something new", "kind": "of a newer host"}), "working"),
         (json!({"title": "mcp__troupe__crew_look_back", "kind": "other"}), "looking through earlier work"),
         (json!({"title": "mcp__troupe__crew_skill_save", "kind": "other"}), "writing down how to do it"),
+        (json!({"title": "mcp__troupe__crew_note_change", "kind": "other"}), "updating notes"),
         // An AI can call the same thing a file.
         (json!({"title": "mcp__troupe__crew_skill_read", "kind": "read"}), "looking up how to do it"),
         (json!({}), "working"),
@@ -33,6 +34,7 @@ fn a_step_never_shows_the_name_a_machine_gave_it() {
         (json!({"title": "Label 3 emails as Customers", "status": "completed"}), "Label 3 emails as Customers"),
         (json!({"title": "mcp__troupe__crew_skill_read", "status": "completed"}), "Looked up how to do it"),
         (json!({"title": "mcp__troupe__crew_skill_save", "status": "completed"}), "Wrote down how to do it"),
+        (json!({"title": "mcp__troupe__crew_note_change", "status": "completed"}), "Updated notes"),
         (json!({"title": "mcp__troupe__subagent_wait", "status": "completed"}), "Waited for helper"),
         (json!({"title": "mcp__troupe__subagent_start", "rawInput": {"title": "Test my sub-agent"}, "status": "completed"}), "Started helper Test my sub-agent"),
         (json!({"status": "completed"}), "Used a tool"),

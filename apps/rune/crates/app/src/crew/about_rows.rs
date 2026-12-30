@@ -15,10 +15,15 @@ use crate::State;
 /// A part of the page: its title and note beside its card, over it where there is no room. A
 /// phone reads them at 15 px. `meta` is a quiet count after the title.
 pub(in crate::crew) fn part(t: &Tokens, phone: bool, key: &str, title: &str, meta: &str, note: &str, content: Vec<El>) -> El {
+    part_with(t, phone, key, Heading { title, meta, description: note }, None, content)
+}
+
+/// [`part`] with a button under its note.
+pub(super) fn part_with(t: &Tokens, phone: bool, key: &str, heading: Heading<'_>, action: Option<El>, content: Vec<El>) -> El {
     if !phone {
-        let heading = Heading { title, meta, description: note };
-        return settings::section(t, key, heading, Layout::Split, vec![], content);
+        return settings::section(t, key, heading, Layout::Split, action.into_iter().collect(), content);
     }
+    let Heading { title, meta, description: note } = heading;
     let c = &t.colors;
     let title_line = row()
         .key("title")
@@ -31,6 +36,7 @@ pub(in crate::crew) fn part(t: &Tokens, phone: bool, key: &str, title: &str, met
         (!note.is_empty())
             .then(|| text(note.to_owned()).key("description").font(sans(15.0, 400.0, 22.0)).color(c.muted_foreground).wrap()),
     );
+    let head = head.children(action.map(|action| row().key("action").w_full().pt(8.0).child(action)));
     col().key(key.to_owned()).role("group").label(title.to_owned()).w_full().gap(12.0).items_stretch().child(head).children(content)
 }
 

@@ -75,6 +75,7 @@ impl Remembered {
                 learned: held.saved.learned.clone(),
                 groups: held.saved.groups.clone(),
                 at_work: held.saved.at_work.clone(),
+                tidying: held.saved.tidying.clone(),
             })
         };
         let written = bytes

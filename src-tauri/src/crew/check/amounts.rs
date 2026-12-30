@@ -679,7 +679,7 @@ fn money_word(after: &str, has_currency: bool) -> (&'static [u64], usize) {
     (times, space + word.len())
 }
 
-fn is_currency(word: &str) -> bool {
+pub(in crate::crew) fn is_currency(word: &str) -> bool {
     CURRENCIES.contains(&&*word.to_lowercase())
 }
 
