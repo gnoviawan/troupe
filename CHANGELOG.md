@@ -54,7 +54,7 @@ If you already chose the classic app, it stays your choice. [Rune and the classi
 
 - **Anonymous ping: on from the first start.** Once a day, it sends the app version, OS, architecture, release channel, and whether it is the desktop app or the server. (#3204)
 - **Usage stats: on after a one-time notice.** They carry a random install ID and count things such as active days, chats, turns and tokens per agent and model, and how long chats take to open. Custom agents, models and MCP servers are sent only as `custom`. (#3264, #3344, #3357)
-- **Error reports: off until you turn them on.** They cover the classic app and Rune. Troupe replaces paths, email addresses and tokens with placeholders first, but an error message can still contain other text. (#3357)
+- **Error reports: off until you turn them on.** They cover the classic app and Rune. Troupe first replaces your home folder, project paths, email addresses and tokens with placeholders. An error message can still contain other text, such as a relative path. (#3357)
 - **To turn it off:** use the switches in **Settings > Privacy**. To turn off all three at once, set `DO_NOT_TRACK=1` or `TROUPE_TELEMETRY=off`, or put `"telemetry": {"enabled": false}` in `server-config.json`. All three are also off in CI.
 
 ### Fixes
