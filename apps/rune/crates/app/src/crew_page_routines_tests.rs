@@ -464,7 +464,7 @@ fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
     let panel = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-routine-panel"));
     let panel: Vec<String> = panel.filter_map(|e| e.text).map(|words| words.replace('\u{a0}', " ")).collect();
     assert!(panel.iter().any(|words| words == "Failed") && panel.iter().any(|words| words == named), "{panel:?}");
-    assert!(!panel.iter().any(|words| words.contains("several prices")), "the run does not say it again");
+    assert!(!panel.iter().any(|words| words.contains("not clear")), "the run does not say it again");
 }
 
 #[test]

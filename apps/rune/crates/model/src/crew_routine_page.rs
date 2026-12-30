@@ -224,10 +224,13 @@ pub fn same_price<'a>(prices: &'a [CrewPagePrice], currency: &str, beside: Optio
 }
 
 /// "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch." When the same words
-/// stand beside all of them, there is nothing to pick. None where the host named no prices, or too
-/// many to read in a line.
+/// stand beside all of them, there is nothing to pick. One alone stands where the price was, but not
+/// with all of its words. None where the host named no prices, or too many to read in a line.
 #[must_use]
 pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
+    if let [one] = prices {
+        return Some(format!("The price may be {} now. Check that it is the one to watch.", unbroken(one)));
+    }
     let count = match prices.len() {
         2 => "two",
         3 => "three",
@@ -273,7 +276,7 @@ pub fn problem_words(problem: CrewPageProblem) -> &'static str {
 pub fn stopped_words(problem: CrewPageProblem) -> &'static str {
     match problem {
         CrewPageProblem::NoPrice => "There is no price on the page any more",
-        CrewPageProblem::PriceUnclear => "There are several prices on the page now",
+        CrewPageProblem::PriceUnclear => "The price on the page is not clear any more",
         other => problem_words(other),
     }
 }

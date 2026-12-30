@@ -84,7 +84,7 @@ pub(in crate::crew) fn beside_name(routine: &CrewRoutine) -> Option<String> {
 pub(super) fn reason(routine: &CrewRoutine) -> String {
     let prices = routine.page.as_ref().map_or(&[][..], |page| page.prices.as_slice());
     match routine.page_problem() {
-        Some(CrewPageProblem::PriceUnclear) if prices.len() > 1 => {
+        Some(CrewPageProblem::PriceUnclear) => {
             unclear_words(prices).unwrap_or_else(|| stopped_words(CrewPageProblem::PriceUnclear).to_owned())
         }
         problem => problem.map_or(COULD_NOT_LOOK, stopped_words).to_owned(),
@@ -96,7 +96,7 @@ pub(in crate::crew) fn cannot(routine: &CrewRoutine) -> &'static str {
     match routine.page_problem() {
         Some(CrewPageProblem::Moved) => "The page moved",
         Some(CrewPageProblem::NoPrice) => "No price there",
-        Some(CrewPageProblem::PriceUnclear) => "Several prices now",
+        Some(CrewPageProblem::PriceUnclear) => "Check the price",
         _ => "Can't look there",
     }
 }
