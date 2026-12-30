@@ -156,7 +156,7 @@ impl State {
     pub(super) fn split_group_reply<'a>(&self, group: &str, words: &'a str) -> (Option<ToOne>, &'a str) {
         let (quote, typed) = split(words);
         let quote = quote.map(|quote| {
-            let people = self.shown_group(group).map(|group| self.group_people(&group).into_iter().find(|m| m.name == quote.name).map(|m| m.id.clone()));
+            let people = self.shown_group(group).map(|group| self.group_people(&group).into_iter().find(|m| quote.is_of(&m.name)).map(|m| m.id.clone()));
             ToOne { member: people.flatten().unwrap_or_default(), quote }
         });
         (quote, typed)
@@ -215,8 +215,12 @@ impl State {
             None => id.to_owned(),
         };
         tx.scroll_center_in(ui::chat::scroll_key(talk), row);
-        self.crew_ui.talk.quotes.marked = Some((id.to_owned(), self.now + MARKED));
+        self.mark_message(id, self.now + MARKED);
         tx.wake_after(Duration::from_secs_f64(MARKED));
+    }
+
+    pub(super) fn mark_message(&mut self, id: &str, until: f64) {
+        self.crew_ui.talk.quotes.marked = Some((id.to_owned(), until));
     }
 
     /// The message that a quote led to a moment ago.

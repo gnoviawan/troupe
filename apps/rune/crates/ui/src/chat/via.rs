@@ -12,7 +12,7 @@ use crate::base::bubble::{BUBBLE_TEXT, bubble_around};
 use crate::type_::{TEXT_XS, sans};
 
 /// Between two parts, and the line at the side of a quote with its room, as in the Markdown of an
-/// answer.
+/// answer. The line stands on the bubble, where the ink of a border does not show.
 const GAP: f32 = 12.0;
 const SIDE: f32 = 4.0;
 const INSIDE: f32 = 16.0;
@@ -57,13 +57,16 @@ pub fn all_words(t: &Tokens, words: &str, plain: impl Fn(&str) -> El) -> El {
 /// Somebody else's words, beside the line of a quote.
 fn at_side(t: &Tokens, words: El) -> El {
     let words = words.color(t.colors.muted_foreground).shrink().min_w(0.0);
-    row().items_stretch().gap(INSIDE).child(el().w(SIDE).shrink_by(0.0).fill(t.colors.border)).child(words)
+    row().items_stretch().gap(INSIDE).child(el().w(SIDE).shrink_by(0.0).fill(t.colors.muted_foreground.alpha(0.5))).child(words)
 }
+
+/// How many lines of a message stand over the one that answers it. A press leads to the rest.
+const LINES: usize = 3;
 
 /// What a message answers: whose words, and how they begin.
 pub fn answered(t: &Tokens, font: TextStyle, reply: &Reply) -> El {
     let name = Span::new(0, reply.name.len()).weight(600.0);
-    at_side(t, text(format!("{}: {}", reply.name, reply.words)).font(font).wrap_anywhere().spans(vec![name]))
+    at_side(t, text(format!("{}: {}", reply.name, reply.words)).font(font).wrap_anywhere().max_lines(LINES).spans(vec![name]))
 }
 
 /// A quote over what was typed under it.

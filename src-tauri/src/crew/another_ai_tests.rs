@@ -469,3 +469,22 @@ async fn a_new_topic_waits_for_work_and_not_for_a_command_that_was_left() {
     assert!(went.changed && went.stopped, "{went:?}");
     kill_all(&host).await;
 }
+
+#[test]
+fn a_quote_begins_its_line() {
+    let talk = Talk {
+        seq: 1,
+        turn: None,
+        origin: None,
+        at: 0,
+        asked: "> Ana: The list is ready.\n\nSend it.".into(),
+        said: Some("Sent.".into()),
+    };
+    assert_eq!(
+        lines(&talk),
+        [
+            "You: Sent.",
+            "The user:\n> Ana: The list is ready.\n\nSend it."
+        ]
+    );
+}

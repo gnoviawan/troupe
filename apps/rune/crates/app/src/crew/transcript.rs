@@ -260,7 +260,7 @@ pub fn view(
         }
         // The first piece of an answer can be blank. It has the height of the line that comes.
         let line = if message.streaming { look.prose().line_height } else { 0.0 };
-        let prose = super::reply::marked(s, look, &message.id, col().w_full().min_h(line).child(prose).children(media));
+        let prose = col().w_full().min_h(line).child(prose).children(media);
         let words = talk::held(look, prose.key(key), own, true);
         let parts = tool_steps(s, look, member, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
         // The steps are here before the words: the row keeps its name when they come.
@@ -273,7 +273,8 @@ pub fn view(
         };
         let after = is_newest.then(|| runs_on(s, member, session)).flatten();
         let over = Over { at: message.timestamp, after, copy };
-        content = content.child(said(s, look, member, session, over, parts.collect()).key(format!("crew-said-{id}")));
+        let whole = said(s, look, member, session, over, parts.collect()).key(format!("crew-said-{id}"));
+        content = content.child(super::reply::marked(s, look, &message.id, whole));
     }
     let now_in = runs.values().next_back().filter(|run| folded == Some(run.last)).map(|run| run.group.name.as_str());
     let mut later = Vec::new();

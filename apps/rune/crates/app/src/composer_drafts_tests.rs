@@ -788,6 +788,8 @@ fn which_message_a_draft_answers_and_whether_it_begins_a_topic_is_there_after_a_
         s.now += DEBOUNCE + 0.1;
         s.composer_drafts_tick();
         let (_, _, saved) = calls(&s, WsRequestType::StoreWrite).pop().expect("one write");
+        // An older app sends it as it is, and the sign of the quote counts only where a line begins.
+        assert!(saved.as_str().is_some_and(|saved| saved.starts_with("> Mia: ")));
 
         let (mut s, host) = chat();
         show(&s, &host);
