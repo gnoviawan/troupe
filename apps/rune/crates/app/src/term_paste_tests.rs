@@ -16,7 +16,7 @@ fn the_browser_keeps_only_the_keys_it_pastes_on() {
         (WebKey { key: "c", ctrl: true, ..v }, false, false),
         (v, false, false),
     ] {
-        assert_eq!((pastes(key, true), pastes(key, false)), (mac, other), "{key:?}");
+        assert_eq!((pastes(key, true, [false; 2]), pastes(key, false, [false; 2])), (mac, other), "{key:?}");
     }
 }
 
@@ -54,4 +54,21 @@ fn the_browsers_paste_reaches_the_program_as_ctrl_v_does() {
         _ => None,
     }).collect();
     assert_eq!(sent, [("pty-1".into(), "\x1b[200~one\rtwo\x1b[201~".into())]);
+}
+
+/// The user's own shortcut wins over the paste, as it does where Rune reads the clipboard.
+#[test]
+fn a_shortcut_on_the_paste_key_keeps_it() {
+    use model::shortcuts::Event;
+    let mut s = showing_alpha();
+    assert_eq!(s.paste_keys_held(), [false, false]);
+    let id = s.shortcuts.shortcuts.0[0].0.clone();
+    for (bound, held) in [("ctrl+v", [true, false]), ("ctrl+shift+v", [false, true])] {
+        model::shortcuts::step(&mut s.shortcuts, Event::UpdateShortcut(id.clone(), bound.into()));
+        assert_eq!(s.paste_keys_held(), held, "{bound}");
+        let v = |shift| WebKey { key: if shift { "V" } else { "v" }, ctrl: true, shift, ..WebKey::default() };
+        assert_eq!([false, true].map(|shift| pastes(v(shift), false, held)), held.map(|h| !h), "{bound}");
+    }
+    let insert = WebKey { key: "Insert", shift: true, ..WebKey::default() };
+    assert!(pastes(insert, false, [true, true]));
 }
