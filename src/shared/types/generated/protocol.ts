@@ -755,7 +755,8 @@ export type CrewPagePrice = {
  * `page_needs_browser` (it has almost no text until its own programs run),
  * `page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it
  * leads to another site; watch the page there), `page_no_price`,
- * `page_price_unclear` (it has several prices and none was picked),
+ * `page_price_unclear` (it has several prices and none was picked, or another
+ * one appeared at the place of the one that is watched),
  * `page_other_currency`, `page_already_under` (only when turning it on: the price
  * is under the limit now) and `page_no_answer`.
  */
@@ -938,6 +939,12 @@ export type CrewRoutinePage = {
   overAt?: number
   /** The price now, of a routine that watches one. */
   price?: CrewPagePrice
+  /**
+   * With the problem `page_price_unclear`: the prices that may be the one that
+   * is watched, `price` among them when it is still there. A person picks again,
+   * and any save of the routine then begins anew.
+   */
+  prices?: Array<CrewPagePrice>
   /** Why the page cannot be read, from when it is told until a look works. */
   problem?: CrewPageProblem
   /**

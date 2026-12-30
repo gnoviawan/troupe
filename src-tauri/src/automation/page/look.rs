@@ -7,7 +7,7 @@ use troupe_protocol::ws::{CrewPageProblem, CrewPageTried};
 use url::Url;
 
 use super::fetch::{Ask, Fetched, Got, Mark, Refusal};
-use super::price::Prices;
+use super::place::Prices;
 use super::{address, html, price, Fetcher, PageState, PageWatch};
 
 /// Lines of a page that a person sees before it is watched.

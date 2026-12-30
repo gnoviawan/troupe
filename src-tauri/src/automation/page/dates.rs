@@ -17,6 +17,8 @@ const UNITS: &str = "seconds?|minutes?|mins?|hours?|days?|weeks?|months?|years?|
     detik|menit|jam|hari|minggu|bulan|tahun";
 /// A year outside these is some other number behind a month.
 const YEARS: std::ops::RangeInclusive<i32> = 1900..=2100;
+/// Has a 29 February.
+const LEAP_YEAR: i32 = 2000;
 /// Stands for a date or a time.
 const WHEN_SIGN: &str = "\u{1}";
 
@@ -28,20 +30,36 @@ static WHEN: LazyLock<Regex> = LazyLock::new(|| {
     let hour = r"\d{1,2}\s*(?:am|pm)";
     let iso = r"(?P<iso>\d{4}-\d{2}-\d{2})(?:t[\d:.]+(?:z|[+-]\d{2}:?\d{2})?)?";
     let numbers = r"(?P<numbers>\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\.\d{1,2}\.\d{4})";
+    // "30/12", when it is a day: see `is_a_time`.
+    let short = r"(?P<short>\d{1,2}/\d{2})";
     let named = format!(
         r"(?P<named>\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{MONTHS})\b\.?(?:\s+\d{{4}})?|(?:{MONTHS})\b\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s+\d{{4}})?)"
     );
     let ago = format!(r"(?:\d+|an?|se)\s*(?:{UNITS})\s+(?:ago|(?:yang\s+)?lalu)");
     let words = "just now|baru saja|today|yesterday|hari ini|kemarin";
     let all = format!(
-        r"(?i)\b(?:{iso}|{clock}|{dotted}|{hour}|{numbers}|{named}|{ago}|{words}|{DAYS})\b"
+        r"(?i)\b(?:{iso}|{clock}|{dotted}|{hour}|{numbers}|{short}|{named}|{ago}|{words}|{DAYS})\b"
     );
     Regex::new(&all).expect("a fixed pattern")
 });
 
 /// `line` with one sign for every date and time, in lower case.
 pub(super) fn without(line: &str) -> String {
-    WHEN.replace_all(line, WHEN_SIGN).to_lowercase()
+    let text = WHEN.replace_all(line, |found: &Captures| {
+        if is_a_time(found) {
+            WHEN_SIGN.to_string()
+        } else {
+            found[0].to_string()
+        }
+    });
+    text.to_lowercase()
+}
+
+/// "15/20" is no day, but a mark or a part of something. "1/2" is not even looked
+/// at.
+fn is_a_time(found: &Captures) -> bool {
+    let short = found.name("short");
+    short.is_none_or(|short| !in_short(short.as_str()).is_empty())
 }
 
 /// The day of `at_ms` in UTC. Anywhere else it is that day or one next to it.
@@ -64,10 +82,8 @@ impl Dated {
     /// The same for two lines whose words and dates are the same.
     pub(super) fn key(&self) -> String {
         let mut key = self.text.clone();
-        for dates in &self.dates {
-            if let [date] = dates[..] {
-                key.push_str(&format!("{WHEN_SIGN}{date}"));
-            }
+        for date in self.dates.iter().flatten() {
+            key.push_str(&format!("{WHEN_SIGN}{date}"));
         }
         key
     }
@@ -91,8 +107,11 @@ impl Days {
     pub(super) fn read(&self, line: &str) -> Dated {
         let mut dates = Vec::new();
         let text = WHEN.replace_all(line, |found: &Captures| {
+            if !is_a_time(found) {
+                return found[0].to_string();
+            }
             dates.push(self.dates_in(found));
-            WHEN_SIGN
+            WHEN_SIGN.to_string()
         });
         let text = text.to_lowercase();
         Dated { text, dates }
@@ -104,6 +123,10 @@ impl Days {
             date.filter(is_likely).into_iter().collect()
         } else if let Some(numbers) = found.name("numbers") {
             in_numbers(numbers.as_str())
+        } else if let Some(short) = found.name("short") {
+            let days = in_short(short.as_str()).into_iter();
+            days.filter_map(|(month, day)| self.nearest(month, day))
+                .collect()
         } else if let Some(named) = found.name("named") {
             self.in_words(named.as_str()).into_iter().collect()
         } else {
@@ -127,26 +150,31 @@ impl Days {
         if let Some(year) = year {
             return date(year, month, day);
         }
+        self.nearest(month, day)
+    }
+
+    fn nearest(&self, month: u32, day: u32) -> Option<NaiveDate> {
         let this = self.today.year();
         let near = (this - 1..=this + 1).filter_map(|year| date(year, month, day));
         near.min_by_key(|date| (*date - self.today).abs())
     }
 
     /// Whether a date in `now` is news to one who knows `was`, a line with the
-    /// same words. It is not when it is the day of this look, when `was` had the
-    /// day of a look before, as it then moves along with the days, and when
-    /// nobody can say for sure which day it is.
+    /// same words. It is not when it is the day of this look and `was` had none
+    /// ahead: an update is never dated ahead, and an exam is. Nor when `was` had
+    /// the day of a look before, as it then moves along with the days. A date that
+    /// may be two days is news when it is so whichever it is.
     pub(super) fn is_news(&self, was: &Dated, now: &Dated) -> bool {
         let mut both = was.dates.iter().zip(&now.dates);
         both.any(|(was, now)| {
-            let [now] = now[..] else {
-                return false;
-            };
             let moves_along = was
                 .iter()
                 .any(|was| self.looked.iter().any(|look| is_same_day(*was, *look)));
-            let is_other = !was.is_empty() && !was.contains(&now);
-            is_other && !moves_along && !is_same_day(now, self.today)
+            let is_known = was.is_empty() || now.is_empty();
+            let is_known = is_known || now.iter().any(|now| was.contains(now));
+            let was_ahead = was.iter().all(|was| (*was - self.today).num_days() > 1);
+            let is_today = now.iter().any(|now| is_same_day(*now, self.today));
+            !is_known && !moves_along && (was_ahead || !is_today)
         })
     }
 }
@@ -182,6 +210,19 @@ fn in_numbers(text: &str) -> Vec<NaiveDate> {
     dates.extend(month_first);
     dates.dedup();
     dates
+}
+
+/// The month and the day of "30/12", and of "03/04" both ways.
+fn in_short(text: &str) -> Vec<(u32, u32)> {
+    let numbers = text.split_once('/');
+    let numbers = numbers.and_then(|(one, two)| Some((one.parse().ok()?, two.parse().ok()?)));
+    let mut days: Vec<(u32, u32)> = numbers
+        .into_iter()
+        .flat_map(|(one, two)| [(two, one), (one, two)])
+        .filter(|(month, day)| date(LEAP_YEAR, *month, *day).is_some())
+        .collect();
+    days.dedup();
+    days
 }
 
 /// By its first letters, in English and Indonesian.

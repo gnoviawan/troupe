@@ -435,6 +435,54 @@ fn a_price_that_went_from_its_place_is_picked_again() {
     }
 }
 
+/// One whose price got a second amount beside it, both with the same words or each with its own.
+fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
+    let mut out = stopped("page_price_unclear");
+    out["page"]["prices"] = found(&[(1_150_000, "Rp 1.150.000", old), (850_000, "Rp 850.000", new)])["prices"].clone();
+    out
+}
+
+#[test]
+fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
+    let named = "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch.";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(pages(&[on_sale(Some("Before"), Some("Today only"))]), size);
+        draw(&mut rt);
+        assert!(says(&rt, named), "{size:?}");
+        tap_settled(&mut rt, "crew-routine-failing-a-fix");
+        let both = &[(1_150_000, "Rp 1.150.000", Some("Before")), (850_000, "Rp 850.000", Some("Today only"))];
+        answer(&mut rt.state, "crew_page_try", Ok(found(both)));
+        draw(&mut rt);
+        assert!(says(&rt, "Which price?"));
+    }
+}
+
+#[test]
+fn of_two_prices_with_the_same_words_the_form_shows_the_lower_one_and_save_begins_anew() {
+    let mut rt = runtime_with(pages(&[on_sale(None, None)]), PHONE);
+    draw(&mut rt);
+    assert!(says(&rt, "Troupe can watch the lowest one."));
+    tap_settled(&mut rt, "crew-routine-failing-a-fix");
+    let both = &[(1_150_000, "Rp 1.150.000", None), (850_000, "Rp 850.000", None)];
+    answer(&mut rt.state, "crew_page_try", Ok(found(both)));
+    draw(&mut rt);
+    assert!(says(&rt, "Now Rp 850.000") && says(&rt, "Rp 1.150.000 stands beside it. Troupe watches the lowest price."));
+    rt.state.submit_routine(Then::Close);
+    // The trigger is the same, and still the host has to hear that somebody chose.
+    let approve = calls(&rt.state, "crew_routine_approve").pop().expect("a yes").1;
+    assert_eq!(approve["enabled"], true);
+    assert_eq!(saves(&rt.state), 0);
+}
+
+#[test]
+fn two_prices_are_not_accepted_unseen() {
+    let mut s = pages(&[on_sale(None, None)]);
+    s.edit_routine("a");
+    s.submit_routine(Then::Close);
+    assert_eq!(looks(&s), 1);
+    assert!(calls(&s, "crew_routine_approve").is_empty());
+}
+
 #[test]
 fn one_that_cannot_be_turned_on_from_its_row_opens_where_the_way_on_is() {
     for problem in ["page_moved", "page_no_price", "page_price_unclear", "page_other_currency"] {

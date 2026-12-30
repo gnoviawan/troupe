@@ -1,7 +1,7 @@
 //! What the routine dialog asks for a page: its address, what to tell of it, and under them what
 //! Troupe found when it looked. That comes last, so nothing a person is typing in moves.
 
-use model::crew_routine_page::{digits, money, price_words, sign, typed_amount};
+use model::crew_routine_page::{choices, digits, money, price_words, sign, typed_amount};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -194,9 +194,15 @@ fn there(t: &'static Tokens, draft: &Draft, tried: &CrewPageTried, locked: bool,
     let font = |weight: f32| sans(if touch { 15.0 } else { 12.0 }, weight, if touch { 20.0 } else { 16.0 });
     let strong = |words: String| text(words).font(font(500.0)).color(c.foreground).wrap();
     if page.price {
-        return match tried.prices.as_slice() {
+        let lower = |only: &CrewPagePrice| {
+            let other = tried.prices.iter().find(|price| *price != only)?;
+            let words = format!("{} stands beside it. Troupe watches the lowest price.", price_words(other));
+            let words = text(words).key("crew-routine-lower").font(font(400.0)).color(c.muted_foreground).wrap();
+            Some(col().w_full().px(12.0).pb(10.0).child(words))
+        };
+        return match choices(&tried.prices).as_slice() {
             [] => (strong("There is no price on the page.".to_owned()), None),
-            [only] => (strong(format!("Now {}", price_words(only))), None),
+            [only] => (strong(format!("Now {}", price_words(only))), lower(only)),
             several => (strong("Which price?".to_owned()), Some(prices(t, draft, several, locked, touch))),
         };
     }
@@ -218,14 +224,14 @@ fn there(t: &'static Tokens, draft: &Draft, tried: &CrewPageTried, locked: bool,
 }
 
 /// Several prices, each with the words beside it on the page, to pick one.
-fn prices(t: &'static Tokens, draft: &Draft, prices: &[CrewPagePrice], locked: bool, touch: bool) -> El {
+fn prices(t: &'static Tokens, draft: &Draft, prices: &[&CrewPagePrice], locked: bool, touch: bool) -> El {
     let c = &t.colors;
     let font = |weight: f32| sans(if touch { 15.0 } else { 12.0 }, weight, if touch { 20.0 } else { 16.0 });
     let picked = draft.page.picked_price();
     // The words beside them begin under one another.
     let amounts = if touch { 104.0 } else { 84.0 };
     let rows = prices.iter().enumerate().map(|(n, price)| {
-        let on = picked.is_some_and(|picked| picked == price);
+        let on = picked.is_some_and(|picked| picked == *price);
         let read = price.read_as.as_ref().map(|read| format!("read as {read}"));
         let beside: Vec<String> = read.into_iter().chain(price.beside.clone()).collect();
         let beside = beside.join(" · ");
@@ -250,7 +256,7 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[CrewPagePrice], locked: b
         if locked {
             return row.disabled(true).opacity(0.6);
         }
-        let price = price.clone();
+        let price = (*price).clone();
         row.focusable(true).focus_ring(2.0, -2.0, c.focus_ring).hover(c.row_hover).on_press(move |s: &mut State| {
             if let Some(draft) = &mut s.crew_ui.routines.dialog {
                 draft.page.pick(&price);

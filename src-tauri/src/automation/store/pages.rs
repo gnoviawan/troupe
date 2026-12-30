@@ -205,6 +205,12 @@ fn write_page(
     Ok(())
 }
 
+/// Whether a person has to pick the price of `routine` again.
+pub(super) fn waits_for_pick(db: &Connection, routine: &Automation) -> bool {
+    matches!(routine.event(), Some(EventTrigger::Page(_)))
+        && read_page(db, &routine.id).is_ok_and(|(_, state)| state.waits_for_pick())
+}
+
 /// The routine watches something else now, or nothing.
 pub(super) fn forget(db: &Connection, id: &AutomationId) -> StoreResult<()> {
     db.execute(

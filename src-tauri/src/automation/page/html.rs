@@ -192,8 +192,17 @@ fn is_hidden(node: &NodeRef<'_>) -> bool {
                 "visibility: hidden",
             ],
         )
+        || is_crossed_out(node)
         // The page itself may be named after the notice on it.
         || ((has("id", &COOKIES) || has("class", &COOKIES)) && is_short(node))
+}
+
+/// By its own style, as `del` is by its name. What a style sheet says is not read.
+fn is_crossed_out(node: &NodeRef<'_>) -> bool {
+    let style = node.attr("style");
+    let class = node.attr("class");
+    style.is_some_and(|style| style.to_ascii_lowercase().contains("line-through"))
+        || class.is_some_and(|class| class.split_whitespace().any(|name| name == "line-through"))
 }
 
 fn is_short(node: &NodeRef<'_>) -> bool {

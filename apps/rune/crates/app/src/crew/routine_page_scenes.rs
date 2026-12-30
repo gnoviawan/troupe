@@ -276,6 +276,31 @@ pub fn panel_gone_scene(s: &mut State) {
     panel(s, menu, vec![stopped]);
 }
 
+/// A sale: a second price stands where one was.
+pub fn panel_unclear_scene(s: &mut State) {
+    let mut out = ticket(0, "");
+    out["failing"] = json!(true);
+    out["page"].as_object_mut().expect("a page").remove("price");
+    out["page"]["problem"] = json!("page_price_unclear");
+    out["page"]["prices"] = json!([price(1_150_000, "Rp 1.150.000", Some("Before")), price(850_000, "Rp 850.000", Some("Today only"))]);
+    let mut stopped = run("ticket-failed", ("ticket", "Ticket to Bali"), "mia", "failed", today(MINUTE), Value::Null);
+    stopped["trigger"] = json!("event");
+    stopped["stopReason"] = json!("page_price_unclear");
+    stopped.as_object_mut().expect("a run").remove("chatId");
+    out["lastRun"] = json!({"runId": "ticket-failed", "status": "failed", "finishedAt": today(MINUTE)});
+    panel(s, out, vec![stopped]);
+}
+
+/// The form after its **Pick again**: the same words stand beside both, so there is one to watch.
+pub fn lower_scene(s: &mut State) {
+    panel_unclear_scene(s);
+    s.crew_ui.routines.panel = None;
+    s.look_from_form("ticket");
+    let Look::Asking(call) = dialog(s).page.look else { return };
+    let prices = [price(1_150_000, "Rp 1.150.000", None), price(950_000, "Rp 950.000", None)];
+    s.page_tried(call, Ok(Some(json!({"changes": true, "preview": [], "prices": prices}))));
+}
+
 pub fn panel_reached_scene(s: &mut State) {
     panel(s, reached(), vec![told()]);
 }

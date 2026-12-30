@@ -3960,7 +3960,7 @@
             "nextRunAt": 1766020200000,
             "upcoming": [],
             "eventsToday": 1,
-            "failing": false,
+            "failing": true,
             "consecutiveErrors": 0,
             "unseenFailures": 0,
             "createdAt": 1766000000000,
@@ -4495,7 +4495,22 @@
               "currency": "IDR",
               "shown": "Rp 1.150.000",
               "beside": "Paket 1 kg"
-            }
+            },
+            "prices": [
+              {
+                "amount": 1150000,
+                "currency": "IDR",
+                "shown": "Rp 1.150.000",
+                "beside": "Paket 1 kg"
+              },
+              {
+                "amount": 850000,
+                "currency": "IDR",
+                "shown": "Rp 850.000",
+                "beside": "Paket 1 kg"
+              }
+            ],
+            "problem": "page_price_unclear"
           }
         }
       }

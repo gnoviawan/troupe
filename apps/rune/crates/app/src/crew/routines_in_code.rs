@@ -204,7 +204,7 @@ fn stands(s: &State, t: &Tokens, routine: &CrewRoutine) -> (String, Option<Color
 fn went(s: &State, t: &Tokens, routine: &CrewRoutine, now: i64) -> (Option<String>, Option<Color>) {
     let c = &t.colors;
     if routine.is_failing() {
-        let what = if routine.is_page() { "Couldn't look at its page" } else { "Couldn't check its app" };
+        let what = if routine.is_page() { watch::cannot(routine) } else { "Couldn't check its app" };
         return (Some(what.to_owned()), Some(c.warning));
     }
     if let Some(stands) = stands_now(s, routine) {

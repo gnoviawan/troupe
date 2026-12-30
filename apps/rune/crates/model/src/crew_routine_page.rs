@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 
+use crate::crew_room_words::name_list;
 use crate::crew_routine_event::{active_hours, every_ms, often_words};
 use crate::crew_routines::Remedy;
 
@@ -191,13 +192,45 @@ pub fn price_words(price: &CrewPagePrice) -> String {
     }
 }
 
+/// The prices a person can pick from. Of two amounts with the same words beside them, such as an old
+/// price and its sale, the host watches the lower one, so only that one is a choice.
+#[must_use]
+pub fn choices(prices: &[CrewPagePrice]) -> Vec<&CrewPagePrice> {
+    let mut out: Vec<&CrewPagePrice> = Vec::new();
+    for price in prices {
+        match out.iter_mut().find(|kept| kept.beside == price.beside && kept.currency == price.currency) {
+            Some(kept) if price.amount < kept.amount => *kept = price,
+            Some(_) => {}
+            None => out.push(price),
+        }
+    }
+    out
+}
+
 /// Which of `prices` is the one of `beside` and `currency`. One alone is the price of its page.
 #[must_use]
 pub fn same_price<'a>(prices: &'a [CrewPagePrice], currency: &str, beside: Option<&str>) -> Option<&'a CrewPagePrice> {
-    match prices {
-        [one] => Some(one),
-        _ => prices.iter().find(|price| price.beside.as_deref() == beside && price.currency == currency),
+    let choices = choices(prices);
+    match choices.as_slice() {
+        [one] => Some(*one),
+        _ => choices.into_iter().find(|price| price.beside.as_deref() == beside && price.currency == currency),
     }
+}
+
+/// "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch." When the same words
+/// stand beside all of them, there is nothing to pick. None where the host named no prices, or too
+/// many to read in a line.
+#[must_use]
+pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
+    let count = match prices.len() {
+        2 => "two",
+        3 => "three",
+        _ => return None,
+    };
+    let shown: Vec<String> = prices.iter().map(price_words).collect();
+    let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+    let way = if choices(prices).len() > 1 { "Pick the one to watch." } else { "Troupe can watch the lowest one." };
+    Some(format!("There are {count} prices now: {}. {way}", name_list(&shown)))
 }
 
 /// The reason with this code. None for one that is not about a page.

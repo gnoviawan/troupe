@@ -9,7 +9,7 @@ use crate::automation::routines::RoutineDraft;
 use crate::automation::scope::Missed;
 use crate::automation::store::AutomationStore;
 use crate::automation::test_support::{
-    no_history, test_engine_with_pages, test_install, FakeChats,
+    no_history, test_engine_with_pages, test_install, FakeChats, FakeClock,
 };
 use crate::crew::MemberId;
 use crate::web::capabilities::{ws_requirement, Requirement};
@@ -20,6 +20,7 @@ struct Host {
     site: TestSite,
     env: HandlerEnv,
     out: OutboundReceiver,
+    clock: Arc<FakeClock>,
     _installed: test_install::Installed,
 }
 
@@ -34,12 +35,11 @@ async fn host(member: &str) -> Host {
     let page = "<h1>Kopi Gayo 5 kg</h1><p>Rp 1.150.000</p><p>Disangrai setiap Selasa dan dikirim \
                 ke seluruh Indonesia.</p>";
     site.has("toko.example/kopi", Reply::html(page));
-    let engine = test_engine_with_pages(
+    let te = test_engine_with_pages(
         Arc::new(AutomationStore::open_in_memory().unwrap()),
         FakeChats::delivering(),
         site.door(),
-    )
-    .engine;
+    );
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
     let (tx, out) = test_outbound();
@@ -51,7 +51,11 @@ async fn host(member: &str) -> Host {
             &tx,
             &Arc::new(Subscriptions::default()),
         ),
-        _installed: test_install::install(Arc::new(AutomationService::new(engine, no_history()))),
+        _installed: test_install::install(Arc::new(AutomationService::new(
+            te.engine,
+            no_history(),
+        ))),
+        clock: te.clock,
         out,
         site,
     }
@@ -207,6 +211,40 @@ async fn an_address_that_leads_to_another_site_is_shown_before_it_is_turned_on()
     let saved = ok(&host.env, "crew_routine_save", link).await;
     assert_eq!(saved["routine"]["armed"], true);
     assert_eq!(saved["routine"]["page"]["price"]["amount"], 1_150_000);
+}
+
+/// Two prices with the same words: what the person saves is the same as before,
+/// and begins anew all the same.
+#[tokio::test]
+async fn a_price_that_was_to_be_picked_again_begins_anew_with_any_save() {
+    let host = host("pg-pick").await;
+    host.clock.set(1_800_000_000_000);
+    let saved = ok(&host.env, "crew_routine_save", under("pg-pick", 100_000)).await;
+    let page = "<h1>Kopi Gayo 5 kg</h1><p>Rp 1.150.000</p><p>Rp 850.000</p><p>Disangrai setiap \
+                Selasa dan dikirim ke seluruh Indonesia.</p>";
+    host.site.has("toko.example/kopi", Reply::html(page));
+    let id = json!({ "routineId": saved["routine"]["id"] });
+    for hour in 1..3 {
+        host.clock.set(1_800_000_000_000 + hour * 3_600_000);
+        ok(&host.env, "crew_page_look", id.clone()).await;
+    }
+    let looked = ok(&host.env, "crew_page_look", id).await;
+    let page = &looked["routine"]["page"];
+    assert_eq!(page["problem"], "page_price_unclear");
+    assert_eq!(page["prices"][0]["shown"], "Rp 1.150.000");
+    assert_eq!(page["prices"][1]["shown"], "Rp 850.000");
+
+    let mut again = under("pg-pick", 100_000);
+    again["routineId"] = saved["routine"]["id"].clone();
+    again["baseRevision"] = saved["routine"]["revision"].clone();
+    let saved = ok(&host.env, "crew_routine_save", again).await;
+    let page = &saved["routine"]["page"];
+    assert_eq!(page["price"]["shown"], "Rp 850.000");
+    assert_eq!(
+        (&page["problem"], &page["prices"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(saved["routine"]["failing"], false);
 }
 
 #[tokio::test]

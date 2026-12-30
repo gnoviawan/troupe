@@ -62,6 +62,9 @@ pub(crate) struct PageForm {
     kept: Value,
     /// A person turned that on, so they know the page.
     known: bool,
+    /// It is on, and waits for a person to say which price it is now. The host looks anew at any
+    /// save of it.
+    pub mends: bool,
     touched: bool,
 }
 
@@ -81,6 +84,7 @@ impl Default for PageForm {
             shows: false,
             kept: Value::Null,
             known: false,
+            mends: false,
             touched: false,
         }
     }
@@ -95,7 +99,8 @@ impl PageForm {
     pub fn load(&mut self, when: &Value, routine: &CrewRoutine) {
         let watch = Watch::parse(when);
         let url = when.get("url").and_then(Value::as_str).unwrap_or_default();
-        *self = Self { kept: when.clone(), known: !routine.proposed, ..Self::default() };
+        let mends = routine.enabled && routine.page_problem() == Some(CrewPageProblem::PriceUnclear);
+        *self = Self { kept: when.clone(), known: !routine.proposed, mends, ..Self::default() };
         self.url.replace_text(url);
         self.rhythm.load(when);
         self.now = routine.page.as_ref().and_then(|page| page.price.as_ref()).map(pages::price_words);
@@ -201,7 +206,7 @@ impl PageForm {
         let Some(here) = self.address() else { return false };
         match &self.look {
             Look::Found { address, .. } => *address == here,
-            _ => self.known && self.stored_url() == Some(here.as_str()) && (!self.price || self.picked.is_some()),
+            _ => self.known && !self.mends && self.stored_url() == Some(here.as_str()) && (!self.price || self.picked.is_some()),
         }
     }
 
@@ -215,7 +220,7 @@ impl PageForm {
         {
             self.picked = None;
         }
-        if let [only] = tried.prices.as_slice() {
+        if let [only] = pages::choices(&tried.prices).as_slice() {
             self.picked = Some(Pick { currency: only.currency.clone(), beside: only.beside.clone() });
         }
         let address = match &tried.found_at {

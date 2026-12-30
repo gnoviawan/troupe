@@ -659,7 +659,7 @@ fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: boo
 
 /// How the page of an all-day row is at the last look, or that it cannot be read. The panel says why.
 fn page_words(s: &State, routine: &CrewRoutine) -> Option<String> {
-    if routine.is_failing() { Some("Can't look there".to_owned()) } else { stands_now(s, routine) }
+    if routine.is_failing() { Some(watch::cannot(routine).to_owned()) } else { stands_now(s, routine) }
 }
 
 /// A watch that turned itself off, with the way to begin it again.

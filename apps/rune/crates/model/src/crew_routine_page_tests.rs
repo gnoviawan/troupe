@@ -129,6 +129,28 @@ fn a_picked_price_is_found_again_and_a_lone_one_needs_no_words() {
 }
 
 #[test]
+fn of_two_amounts_with_the_same_words_the_lower_one_is_the_choice() {
+    let price = |shown: &str, whole: u64, beside: &str| CrewPagePrice {
+        amount: amount(whole),
+        currency: "IDR".to_owned(),
+        shown: shown.to_owned(),
+        read_as: None,
+        beside: Some(beside.to_owned()),
+    };
+    let sale = [price("Rp 1.150.000", 1_150_000, "1 kg"), price("Rp 850.000", 850_000, "1 kg")];
+    let shown = |prices: &[CrewPagePrice]| choices(prices).into_iter().map(|price| price.shown.clone()).collect::<Vec<_>>();
+    assert_eq!(shown(&sale), ["Rp 850.000"]);
+    assert_eq!(same_price(&sale, "IDR", Some("1 kg")).map(|price| price.shown.as_str()), Some("Rp 850.000"));
+    let words = "There are two prices now: Rp 1.150.000 and Rp 850.000. Troupe can watch the lowest one.";
+    assert_eq!(unclear_words(&sale).as_deref(), Some(words));
+    assert_eq!(unclear_words(&sale[..1]), None);
+    let apart = [sale[0].clone(), price("Rp 300.000", 300_000, "250 g")];
+    assert_eq!(shown(&apart).len(), 2);
+    let words = "There are two prices now: Rp 1.150.000 and Rp 300.000. Pick the one to watch.";
+    assert_eq!(unclear_words(&apart).as_deref(), Some(words));
+}
+
+#[test]
 fn a_routine_that_reached_its_price_is_over_and_not_paused() {
     let mut reached = routine("reached", &price_under());
     reached["enabled"] = json!(false);

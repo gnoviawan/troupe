@@ -26,6 +26,16 @@ fn a_date_that_moves_is_news() {
         ("Ujian: 28 Agustus", "Ujian: 1 Oktober"),
         ("Ujian: 13/03/2026", "Ujian: 14/03/2026"),
         ("Ujian: 12.03.2026", "Ujian: 10.03.2026"),
+        // Another day whichever way it is read.
+        ("Ujian: 12/03/2026", "Ujian: 10/03/2026"),
+        ("Exam: 02/04/2026", "Exam: 03/04/2026"),
+        ("Ujian: 14-03-2026", "Ujian: 03-04-2026"),
+        ("Ujian: 12/03", "Ujian: 10/03"),
+        // It is tomorrow now, or today: an update is never dated ahead.
+        ("Exam: 12 March 2026", "Exam: 31 December 2025"),
+        ("Ujian: 12 Maret", "Ujian: 30 Desember"),
+        ("Ujian: 14/03/2026", "Ujian: 31/12/2025"),
+        ("Exam: 1 January 2026", "Exam: 31 December 2025"),
         // What it was may be two days, and is neither of them now.
         ("Ujian: 12-03-2026", "Ujian: 14-03-2026"),
         ("Exam: 2026-03-12T08:00", "Exam: 2026-03-14T08:00"),
@@ -53,6 +63,10 @@ fn the_day_of_the_look_and_those_next_to_it_are_no_news() {
         ("Updated Dec 3, 2026", "Updated Dec 29, 2026"),
         ("Diperbarui 3 Desember 2026", "Diperbarui 31 Desember 2026"),
         ("Diperbarui 03/12/2026", "Diperbarui 30/12/2026"),
+        ("Diperbarui 03/12", "Diperbarui 30/12"),
+        ("Diperbarui 30/12", "Diperbarui 31/12"),
+        // Tomorrow, where the site is.
+        ("Updated 31 December 2026", "Updated 30 December 2026"),
         ("As of 2026-12-03T10:00:00Z", "As of 2026-12-30T09:15:10Z"),
     ] {
         assert!(
@@ -108,8 +122,8 @@ fn a_date_without_a_year_is_the_nearest_one() {
 fn a_date_that_nobody_can_read_for_sure_is_no_news() {
     for (was, now) in [
         // 3 April or 4 March.
-        ("Exam: 02/04/2026", "Exam: 03/04/2026"),
-        ("Ujian: 14-03-2026", "Ujian: 03-04-2026"),
+        ("Exam: 4 March 2026", "Exam: 03/04/2026"),
+        ("Ujian: 03-04-2026", "Ujian: 3 April 2026"),
         ("Exam: 12 March", "Exam: 31 February"),
         ("Ujian: 12 Maret", "Ujian: 31 Februari"),
         ("Exam on Thursday", "Exam on Saturday"),
@@ -143,4 +157,13 @@ fn a_date_that_moves_along_with_the_days_is_no_news() {
             "{was} / {now}"
         );
     }
+}
+
+#[test]
+fn two_numbers_that_are_no_day_are_words() {
+    for text in ["Nilai 15/20", "Lapangan 3/4", "Halaman 31/02"] {
+        assert_eq!(without(text), text.to_lowercase());
+    }
+    assert_eq!(without("Diperbarui 30/12"), without("Diperbarui 31/12"));
+    assert_eq!(without("Diperbarui 29/02"), without("Diperbarui 31/12"));
 }

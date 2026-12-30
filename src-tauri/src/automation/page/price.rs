@@ -4,18 +4,18 @@
 //! the words beside it.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use dom_query::{Document, NodeRef};
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
+use troupe_protocol::ws::{CrewAmount, CrewPagePrice};
 
 use super::look::Patience;
-use super::PriceLimit;
+use super::place::{
+    is_part, without_free_shipping, words_of, Around, Prices, Spot, Words, MAX_PRICES,
+};
 use crate::crew::check::money_in;
 
-/// The most prices a person is given to pick from.
-const MAX_PRICES: usize = 20;
 /// Marked prices looked at on one page.
 const MAX_MARKED: usize = 50;
 pub(super) const MAX_BESIDE_CHARS: usize = 80;
@@ -90,136 +90,44 @@ const CURRENCIES: [(&str, &str); 58] = [
 /// Has no cents, so "3.500" is three and a half thousand.
 const WHOLE: [&str; 4] = ["IDR", "VND", "KRW", "JPY"];
 
-/// The prices of one page. All of them come from the same place on it.
-#[derive(Clone)]
-pub(super) struct Prices {
-    pub list: Vec<CrewPagePrice>,
-    /// From the data of the shop, and not from the text.
-    by_shop: bool,
-}
-
-/// Where the price stood that is watched. An amount at another place is another
-/// price, such as from when on the shipping is free.
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Place {
-    by_shop: bool,
-    /// The words beside it, as [`plain`] has them.
-    beside: String,
-}
-
 /// The prices of `page`, whose text is `lines`. Empty also when all that is for
 /// sale there is sold out.
 pub(super) fn prices(page: &Document, lines: &[String], patience: &Patience) -> Prices {
-    let by_shop = |list| Prices {
-        list,
+    let mut found = Prices {
+        list: Vec::new(),
         by_shop: true,
+        shop: Vec::new(),
+        text: Vec::new(),
     };
     let mut lowest = None;
     for read in [from_data, from_marks, from_meta] {
         let offers = read(page, patience);
         if offers.prices.is_empty() {
             if offers.sold_out {
-                return by_shop(Vec::new());
+                return found;
             }
             continue;
         }
+        let shop = offers.prices.iter().map(Spot::of_shop).collect();
         match settled(offers.prices) {
-            Ok(prices) => return by_shop(prices),
-            Err(least) => lowest = lowest.or(Some(least)),
+            Ok(list) => {
+                (found.list, found.shop) = (list, shop);
+                break;
+            }
+            Err(least) if lowest.is_none() => (lowest, found.shop) = (Some(least), shop),
+            Err(_) => {}
         }
     }
-    let in_text = from_text(lines, patience);
-    if in_text.is_empty() {
-        by_shop(lowest.into_iter().collect())
-    } else {
-        Prices {
-            list: in_text,
-            by_shop: false,
+    found.text = from_text(lines, patience);
+    if found.list.is_empty() {
+        let in_text = found.text.iter().map(|spot| spot.price.clone());
+        found.list = settled(in_text.collect()).unwrap_or_else(|least| vec![least]);
+        found.by_shop = found.list.is_empty();
+        if found.by_shop {
+            found.list.extend(lowest);
         }
     }
-}
-
-impl Prices {
-    /// The price that `limit` is about, and its place: the one at `known`, else,
-    /// at the first look, the one that a person can tell.
-    pub(super) fn pick(
-        &self,
-        limit: &PriceLimit,
-        known: Option<&Place>,
-    ) -> Result<(&CrewPagePrice, Place), CrewPageProblem> {
-        let same = self.list.iter();
-        let same: Vec<&CrewPagePrice> = same
-            .filter(|price| price.currency == limit.currency)
-            .collect();
-        if same.is_empty() {
-            return Err(if self.list.is_empty() {
-                CrewPageProblem::NoPrice
-            } else {
-                CrewPageProblem::OtherCurrency
-            });
-        }
-        let found = match known {
-            Some(place) => self.at(place, &same, limit)?,
-            None => chosen(&same, limit).ok_or(CrewPageProblem::PriceUnclear)?,
-        };
-        let place = Place {
-            by_shop: self.by_shop,
-            beside: words_of(found),
-        };
-        Ok((found, place))
-    }
-
-    /// The price at `place` again. The shop's own data has it whatever it is
-    /// called now, unless a person picked one of several there.
-    fn at<'a>(
-        &self,
-        place: &Place,
-        same: &[&'a CrewPagePrice],
-        limit: &PriceLimit,
-    ) -> Result<&'a CrewPagePrice, CrewPageProblem> {
-        if place.by_shop != self.by_shop {
-            return Err(CrewPageProblem::NoPrice);
-        }
-        let mut each = same.iter().copied();
-        let there = each.find(|price| words_of(price) == place.beside);
-        let has_any_name = self.by_shop && limit.beside.is_none();
-        match (there, same.len()) {
-            (Some(there), _) => Ok(there),
-            (None, 1) if has_any_name => Ok(same[0]),
-            (None, _) if has_any_name => Err(CrewPageProblem::PriceUnclear),
-            (None, _) => Err(CrewPageProblem::NoPrice),
-        }
-    }
-}
-
-/// The only one of `same`, or the one beside the words of `limit`.
-fn chosen<'a>(same: &[&'a CrewPagePrice], limit: &PriceLimit) -> Option<&'a CrewPagePrice> {
-    let Some(words) = &limit.beside else {
-        return match same {
-            [only] => Some(*only),
-            _ => None,
-        };
-    };
-    let words = plain(words);
-    let exact = same.iter().find(|price| words_of(price) == words);
-    let mut near = same.iter().filter(|price| {
-        let own = words_of(price);
-        !own.is_empty() && (own.contains(&words) || words.contains(&own))
-    });
-    let near = near.next().filter(|_| near.next().is_none());
-    exact.or(near).copied()
-}
-
-fn words_of(price: &CrewPagePrice) -> String {
-    price.beside.as_deref().map(plain).unwrap_or_default()
-}
-
-/// Letters and digits, in lower case, a space between the words.
-fn plain(text: &str) -> String {
-    let words = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty());
-    words.map(str::to_lowercase).collect::<Vec<_>>().join(" ")
+    found
 }
 
 #[derive(Default)]
@@ -242,7 +150,7 @@ fn settled(prices: Vec<CrewPagePrice>) -> Result<Vec<CrewPagePrice>, CrewPagePri
     }
     let mut told: Vec<(String, CrewPagePrice)> = Vec::new();
     for price in &different {
-        let words = words_of(price);
+        let words = words_of(price).into_said();
         if words.is_empty() {
             continue;
         }
@@ -431,7 +339,7 @@ struct Line<'a> {
     /// Its amounts, and each way to read them.
     money: Vec<(String, Vec<u64>)>,
     /// Its words, when it may say what an amount below it is for.
-    says: Option<&'a str>,
+    says: Option<Words>,
 }
 
 impl<'a> Line<'a> {
@@ -441,15 +349,45 @@ impl<'a> Line<'a> {
         let is_words = is_short && money.is_empty() && has_letters(text);
         Self {
             text,
-            says: is_words.then_some(text),
+            says: is_words.then(|| Words::of(text)),
             money,
         }
     }
+
+    /// Its amounts, each with what stands before it and behind it.
+    fn amounts(&self) -> Vec<Amount<'_>> {
+        let mut found: Vec<Amount> = Vec::new();
+        let mut from = 0;
+        for (shown, readings) in &self.money {
+            let Some(start) = self.text[from..].find(shown).map(|start| from + start) else {
+                continue;
+            };
+            let before = &self.text[from..start];
+            if let Some(last) = found.last_mut() {
+                last.after = before;
+            }
+            from = start + shown.len();
+            found.push(Amount {
+                shown,
+                readings,
+                before,
+                after: &self.text[from..],
+            });
+        }
+        found
+    }
 }
 
-/// The amounts in the text, each with the words in front of it, behind it or in
-/// a line above.
-fn from_text(lines: &[String], patience: &Patience) -> Vec<CrewPagePrice> {
+struct Amount<'a> {
+    shown: &'a str,
+    readings: &'a [u64],
+    before: &'a str,
+    after: &'a str,
+}
+
+/// The amounts in the text, each with the words that say what it is for: in front
+/// of it, behind it, in front of the one before it, or in a line above.
+fn from_text(lines: &[String], patience: &Patience) -> Vec<Spot> {
     let lines: Vec<Line> = lines
         .iter()
         .map(|line| Line::read(line, patience))
@@ -459,38 +397,77 @@ fn from_text(lines: &[String], patience: &Patience) -> Vec<CrewPagePrice> {
         if patience.is_over() {
             break;
         }
-        let mut from = 0;
-        for (nth, (shown, readings)) in line.money.iter().enumerate() {
-            let Some(start) = line.text[from..].find(shown).map(|start| from + start) else {
+        let amounts = line.amounts();
+        let (Some(first), Some(last)) = (amounts.first(), amounts.last()) else {
+            continue;
+        };
+        let near = &lines[at.saturating_sub(LINES_ABOVE)..at];
+        // "Rp 60.000 250 g" and not "250 g Rp 60.000".
+        let is_behind = Words::of(first.before).tell_nothing()
+            && !Words::of(&without_free_shipping(last.after)).tell_nothing();
+        let mut above = near.iter().rev().filter(|line| line.says.is_some());
+        let names = |line: &&Line| line.says.as_ref().is_some_and(|says| !says.tell_nothing());
+        let above = above.clone().find(names).or_else(|| above.next());
+        let above = above.and_then(|line| Some((line.text, line.says.clone()?)));
+        let around = Arc::new(Around {
+            line: Words::of(line.text),
+            above: above
+                .as_ref()
+                .map(|(_, words)| words.clone())
+                .unwrap_or_default(),
+            near: near.iter().filter_map(|line| line.says.clone()).collect(),
+        });
+        let mut known = above;
+        for amount in &amounts {
+            let Some(currency) = in_words(amount.shown) else {
                 continue;
             };
-            let before = &line.text[from..start];
-            from = start + shown.len();
-            let Some(currency) = in_words(shown) else {
+            let Some(money) = as_meant(amount.shown, amount.readings, &currency) else {
                 continue;
             };
-            let Some(amount) = as_meant(shown, readings, &currency) else {
-                continue;
+            let own = if is_behind {
+                (
+                    amount.after,
+                    Words::of(&without_free_shipping(amount.after)),
+                )
+            } else {
+                (amount.before, Words::of(amount.before))
             };
-            let after = &line.text[from..];
-            let next = line.money.get(nth + 1);
-            let after = next
-                .and_then(|(next, _)| after.find(next.as_str()))
-                .map_or(after, |end| &after[..end]);
-            let mut above = lines[at.saturating_sub(LINES_ABOVE)..at].iter().rev();
-            let above = above.find_map(|line| line.says);
-            let beside = [before, after].into_iter().find(|words| has_letters(words));
-            let beside = beside.or(above);
-            let price = price(amount, currency, beside);
-            let is_unsure = readings.len() > 1 && !is_same_text(shown, &price.shown);
-            found.push(CrewPagePrice {
-                read_as: is_unsure.then_some(price.shown),
-                shown: shown.clone(),
-                ..price
+            let is_part = is_part(amount.after);
+            let is_free = !is_part
+                && if is_behind {
+                    !own.1.are_of_no_price()
+                } else {
+                    own.1.tell_nothing()
+                };
+            let label = if !own.1.tell_nothing() {
+                Some(own)
+            } else if is_part {
+                Some((amount.after, Words::of(amount.after)))
+            } else {
+                let said = [amount.before, amount.after].into_iter();
+                let mut said = said.filter(|words| has_letters(words));
+                known.or_else(|| said.next().map(|words| (words, Words::of(words))))
+            };
+            let price = price(money, currency, label.as_ref().map(|(text, _)| *text));
+            let is_unsure = amount.readings.len() > 1 && !is_same_text(amount.shown, &price.shown);
+            found.push(Spot {
+                price: CrewPagePrice {
+                    read_as: is_unsure.then_some(price.shown),
+                    shown: amount.shown.to_string(),
+                    ..price
+                },
+                label: label
+                    .as_ref()
+                    .map(|(_, words)| words.clone())
+                    .unwrap_or_default(),
+                is_free,
+                around: Arc::clone(&around),
             });
+            known = label;
         }
     }
-    settled(found).unwrap_or_else(|lowest| vec![lowest])
+    found
 }
 
 fn is_same_text(one: &str, other: &str) -> bool {

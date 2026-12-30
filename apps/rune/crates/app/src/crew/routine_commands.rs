@@ -96,7 +96,8 @@ impl State {
         // it stays off, unless another device has turned it on meanwhile.
         let tries_proposal = then == Then::Try && draft.proposed;
         if let Some(id) = draft.routine.clone().filter(|_| !tries_proposal && draft.untouched()) {
-            let (revision, turns_on) = (draft.revision, draft.turns_on);
+            // The host begins anew when the person says yes to the price that is there now.
+            let (revision, turns_on) = (draft.revision, draft.turns_on || draft.is_page() && draft.page.mends);
             if then == Then::Close && turns_on && draft.is_page_unseen() {
                 return self.look_at_page(Some(then));
             }

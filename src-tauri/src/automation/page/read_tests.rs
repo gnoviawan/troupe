@@ -282,6 +282,10 @@ fn a_price_in_the_text_is_read_as_a_person_reads_it() {
         ("<p>$<b>12</b><sup>99</sup></p>", "$12.99 USD"),
         // The crossed out one was last week.
         ("<p><del>Rp 200.000</del> Rp 150.000</p>", "Rp 150.000 IDR"),
+        (
+            "<p><span class='text-sm line-through'>Rp 200.000</span> Rp 150.000</p>",
+            "Rp 150.000 IDR",
+        ),
         // A form holds what is bought, and its fields are no text.
         (
             "<form><p>Rp 60.000</p><input value='Rp 5'><select><option>Rp 9</select></form>",
@@ -327,6 +331,9 @@ fn several_prices_come_with_the_words_beside_each() {
             ["Rp 190.000 IDR", "Langganan"],
         ]
     );
+    // What any price may have beside it does not tell which one it is.
+    let sale = shop("<p>Harga normal Rp 80.000</p><p>Rp 60.000 Hemat 25%</p>");
+    assert_eq!(prices(&sale), [["Rp 60.000 IDR", "Kopi Gayo"]]);
 }
 
 #[test]
@@ -356,7 +363,9 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     .unwrap();
     let pick = |currency: &str, beside: Option<&str>| {
         let picked = page.prices.pick(&limit(currency, beside), None);
-        picked.map(|(price, _)| price.shown.clone())
+        picked
+            .map(|(price, _)| price.shown)
+            .map_err(|not| not.problem)
     };
     assert_eq!(pick("IDR", Some("paket 1 KG")), Ok("Rp 210.000".into()));
     assert_eq!(pick("IDR", Some("1 kg")), Ok("Rp 210.000".into()));
@@ -373,5 +382,5 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     assert_eq!(pick("EUR", None), Err(CrewPageProblem::OtherCurrency));
     let none = read(&shop("")).unwrap().prices;
     let none = none.pick(&limit("IDR", None), None).err();
-    assert_eq!(none, Some(CrewPageProblem::NoPrice));
+    assert_eq!(none.unwrap().problem, CrewPageProblem::NoPrice);
 }

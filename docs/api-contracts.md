@@ -1856,10 +1856,22 @@ is no run.
 | `changedAt?` | when something last changed that counts |
 | `nextLookAt?` | the next look, while the routine is on |
 | `price?` | `{amount, currency, shown, readAs?, beside?}` now, for `price_under` |
+| `prices?` | with the problem `page_price_unclear`: the prices that may be the watched one now, `price` among them when it is still there |
 | `leavesOut?` | how many lines are left out because they change all the time |
 | `waits?` | `true` while a change is held back, because four were told in 24 hours |
 | `problem?` | why the page cannot be read, from when that is told until a look works |
 | `over?`, `overAt?` | it turned itself off: `reached` or `gave_up` |
+
+**Which price it is.** A price is the watched one while the words that it was picked by
+are still in front of it, on its line or above it, whatever else a shop adds ("Hemat
+26%", "Gratis ongkir"). An amount without those words never counts, nor does what a
+shop crosses out (`del`, `s`, or `line-through` in the element's own `style` or
+`class`), what is saved, or what the shipping costs. When a second amount is there, the
+host picks none: the second look in a row records a failed run with `stopReason`
+`page_price_unclear`, and `page.prices` has the amounts. Offer them with **Edit**. Any save
+or `set_enabled: true` of the routine then looks again and begins anew, also with the
+same `when`. Of two amounts with the same words the lower one is the price from then on.
+A client that does not know `prices` shows the reason alone.
 
 **Why a page cannot be watched.** The words below are the issue code of a refused
 save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
@@ -1875,7 +1887,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 | `page_unreadable` | over 2 MB, made to be slow to read, or a picture or a PDF file and not a page |
 | `page_moved` | the address leads to another site |
 | `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
-| `page_price_unclear` | there are several, and `beside` does not pick one |
+| `page_price_unclear` | there are several, and `beside` does not pick one; on a routine: another amount appeared where the watched price stands |
 | `page_other_currency` | the price is in another currency than `currency` |
 | `page_already_under` | only on turning on: the price is under the limit now |
 | `page_no_answer` | the site did not answer |

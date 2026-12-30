@@ -1,13 +1,13 @@
 //! How a routine stands that watches a page: the words of its rows, its part of the panel, looking
 //! now and watching again. The host looks; nothing here does.
 
-use model::crew_routine_page::{Tell, Watch, stopped_words};
+use model::crew_routine_page::{Tell, Watch, stopped_words, unclear_words};
 use model::crew_routines::CrewRoutine;
 use rune::{El, Tx, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewPageOver, WsError};
+use troupe_protocol::ws::{CrewPageOver, CrewPageProblem, WsError};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
@@ -82,7 +82,23 @@ pub(in crate::crew) fn beside_name(routine: &CrewRoutine) -> Option<String> {
 
 /// Why its page cannot be read, as the line over the buttons says it.
 pub(super) fn reason(routine: &CrewRoutine) -> String {
-    routine.page_problem().map_or(COULD_NOT_LOOK, stopped_words).to_owned()
+    let prices = routine.page.as_ref().map_or(&[][..], |page| page.prices.as_slice());
+    match routine.page_problem() {
+        Some(CrewPageProblem::PriceUnclear) if prices.len() > 1 => {
+            unclear_words(prices).unwrap_or_else(|| stopped_words(CrewPageProblem::PriceUnclear).to_owned())
+        }
+        problem => problem.map_or(COULD_NOT_LOOK, stopped_words).to_owned(),
+    }
+}
+
+/// The same in a few words, where a row has no room for more.
+pub(in crate::crew) fn cannot(routine: &CrewRoutine) -> &'static str {
+    match routine.page_problem() {
+        Some(CrewPageProblem::Moved) => "The page moved",
+        Some(CrewPageProblem::NoPrice) => "No price there",
+        Some(CrewPageProblem::PriceUnclear) => "Several prices now",
+        _ => "Can't look there",
+    }
 }
 
 /// **Watch again**: one press, and Troupe looks first.

@@ -284,6 +284,24 @@ fn an_update_is_not_told_later_when_something_else_was_told_that_day() {
     assert_eq!(event.items[0]["now"], json!(["Fisika: 9"]));
 }
 
+/// Hourly looks see such a line change once in 24, which is not all the time.
+#[test]
+fn a_short_date_of_today_is_not_told_every_day_and_an_exam_tomorrow_is() {
+    let page = |day: u32, exam_on: &str| {
+        exam(&[
+            &format!("Aljabar: {exam_on}"),
+            &format!("Diperbarui {day}/01"),
+        ])
+    };
+    let mut it = Watched::settled(&page(15, "12/03/2027"));
+    for days in 1..8 {
+        it.now = T0 + i64::from(days) * DAY_MS;
+        assert_eq!(it.look(&page(15 + days, "12/03/2027")), QUIET);
+    }
+    let event = it.told(&page(22, "23/01/2027"));
+    assert_eq!(event.items[0]["now"], json!(["Aljabar: 23/01/2027"]));
+}
+
 #[test]
 fn an_exam_that_moves_while_the_computer_was_off_is_told_on_its_old_day() {
     let page = |day: u32| exam(&[&format!("Algebra: {day} January 2027")]);
@@ -331,11 +349,11 @@ fn a_price_that_is_low_for_a_minute_is_not_told() {
     );
 }
 
-/// A page with the price in the data of the shop, beside another one in its text.
-fn shop(name: &str, amount: &str, text: &str) -> String {
-    let data = json!({
-        "@type": "Product", "name": name, "offers": { "price": amount, "priceCurrency": "IDR" }
-    });
+/// A page with prices in the data of the shop, beside another one in its text.
+fn shop(name: &str, amounts: &[&str], text: &str) -> String {
+    let offer = |amount: &&str| json!({ "price": amount, "priceCurrency": "IDR" });
+    let offers: Vec<Value> = amounts.iter().map(offer).collect();
+    let data = json!({ "@type": "Product", "name": name, "offers": offers });
     let text = price(text);
     format!(r#"<script type="application/ld+json">{data}</script>{text}"#)
 }
@@ -343,7 +361,7 @@ fn shop(name: &str, amount: &str, text: &str) -> String {
 #[test]
 fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
     let shipping = "Gratis ongkir mulai Rp 50.000";
-    let by_shop = |name: &str, amount: &str| shop(name, amount, shipping);
+    let by_shop = |name: &str, amount: &str| shop(name, &[amount], shipping);
     let gone = ("fail", Next::AsPlanned);
     // The price was in the text, or in the data of the shop.
     for before in [price("Rp 1.150.000"), by_shop("Kopi", "1150000")] {
@@ -369,6 +387,91 @@ fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
     it.told(&by_shop("Kopi, promo akhir tahun", "850000"));
 }
 
+/// Shops add words and a second amount just when a price falls.
+#[test]
+fn a_price_on_sale_is_told_whatever_stands_beside_it() {
+    for sale in [
+        "Rp 850.000 <span>Hemat 26%</span>",
+        "<span>Hemat 26%</span> Rp 850.000",
+        "<b>Diskon s.d. 26%</b> <b>Rp 850.000</b>",
+        "-26%</p><p>Rp 850.000",
+        "Harga promo: Rp 850.000 Gratis ongkir",
+        "Rp 850.000 Hanya sampai Minggu",
+        "Terjual 1rb+</p><p>Rp 850.000",
+        "<del>Rp 1.150.000</del> Rp 850.000 Hemat 26%",
+        "<span style='text-decoration: line-through'>Rp 1.150.000</span> Rp 850.000",
+        // Amounts that are no price of it.
+        "Rp 850.000 Hemat Rp 300.000",
+        "Rp 850.000 Gratis ongkir mulai Rp 50.000",
+        "Rp 850.000</p><p>Gratis ongkir mulai Rp 50.000",
+        "Rp 850.000</p><p>Cicilan 3 x Rp 283.000",
+    ] {
+        let mut it = Watched::under(900_000);
+        assert_eq!(it.look(&price("Rp 1.150.000")), QUIET);
+        let soon = Next::At(it.now + MINUTE_MS);
+        assert_eq!(it.look(&price(sale)), ("quiet", soon), "{sale}");
+        let event = it.judge(Ok(read(&price(sale)))).0;
+        let Verdict::Tell(event) = event else {
+            panic!("{sale}")
+        };
+        assert_eq!(event.items[0]["price"], "Rp 850.000", "{sale}");
+    }
+}
+
+/// Nobody can tell from the page alone which one is paid.
+#[test]
+fn a_second_amount_beside_the_price_is_for_a_person_to_pick() {
+    let gone = ("fail", Next::AsPlanned);
+    let both = "<span class='harga-lama'>Rp 1.150.000</span> Rp 850.000 Hemat 26%";
+    for (sale, may_be) in [
+        (both, ["Rp 1.150.000", "Rp 850.000"]),
+        (
+            "Rp 1.150.000</p><p>Rp 850.000",
+            ["Rp 1.150.000", "Rp 850.000"],
+        ),
+        (
+            "Harga normal Rp 1.150.000 Harga promo Rp 850.000",
+            ["Rp 1.150.000", "Rp 850.000"],
+        ),
+        (
+            "Rp 1.150.000 Khusus member Rp 850.000",
+            ["Rp 1.150.000", "Rp 850.000"],
+        ),
+        // Sizes that were not there before.
+        (
+            "250 g: Rp 300.000</p><p>1 kg: Rp 1.150.000",
+            ["Rp 300.000", "Rp 1.150.000"],
+        ),
+    ] {
+        let mut it = Watched::under(900_000);
+        it.look(&price("Rp 1.150.000"));
+        assert_eq!(it.look(&price(sale)), QUIET, "{sale}");
+        assert_eq!(it.look(&price(sale)), gone, "{sale}");
+        let view = it.state.view(&it.watch, None);
+        assert_eq!(view.problem, Some(CrewPageProblem::PriceUnclear));
+        let shown: Vec<String> = view.prices.into_iter().map(|price| price.shown).collect();
+        assert_eq!(shown, may_be);
+        assert!(it.state.waits_for_pick());
+        // The sale is over.
+        assert_eq!(it.look(&price("Rp 1.150.000")), QUIET);
+        assert!(it.state.view(&it.watch, None).prices.is_empty());
+    }
+    // Picked again, the lower one is the price, and both are known.
+    let mut it = Watched::under(800_000);
+    for _ in 0..3 {
+        assert_eq!(it.look(&price(both)), QUIET);
+    }
+    assert_eq!(it.state.price.as_ref().unwrap().shown, "Rp 850.000");
+    it.told(&price(&both.replace("850.000", "790.000")));
+
+    // The shop's own data has two now.
+    let mut it = Watched::under(900_000);
+    it.look(&shop("Kopi", &["1150000"], ""));
+    let two = shop("Kopi", &["1150000", "850000"], "");
+    assert_eq!([it.look(&two), it.look(&two)], [QUIET, gone]);
+    assert!(it.state.waits_for_pick());
+}
+
 #[test]
 fn another_size_is_not_the_one_that_was_picked() {
     let sizes = |small: &str, large: &str| {
@@ -387,7 +490,14 @@ fn another_size_is_not_the_one_that_was_picked() {
     // Only the small one is left, then one that says nothing.
     assert_eq!(it.look(&sizes("Rp 60.000", "")), QUIET);
     assert_eq!(it.look(&price("Rp 60.000")).0, "fail");
-    it.told(&sizes("Rp 60.000", "Rp 880.000"));
+    // The small one is on sale, and that is another price.
+    for small in ["Rp 40.000", "Rp 60.000 Rp 40.000 Hemat 33%"] {
+        assert_eq!(it.look(&sizes(small, "Rp 950.000")), QUIET, "{small}");
+    }
+    let both = sizes("Rp 60.000", "Rp 950.000 Rp 880.000 Hemat 7%");
+    assert_eq!([it.look(&both).0, it.look(&both).0], ["quiet", "fail"]);
+    it.look(&sizes("Rp 60.000", "Rp 950.000"));
+    it.told(&sizes("Rp 60.000", "Rp 880.000 Hemat 7%"));
 }
 
 #[test]
