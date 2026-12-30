@@ -704,6 +704,8 @@ pub(crate) struct ReapRecord {
     /// When `Some(n)`, a turn begins as the n-th probe is answered (that
     /// answer already reports it), modelling activity landing mid-sweep.
     pub turn_begins_at_probe: parking_lot::Mutex<Option<usize>>,
+    /// The fake driver refuses to dispose a session, as the real one does when a prompt came.
+    pub refuses_disposal: parking_lot::Mutex<bool>,
 }
 
 /// Registry entry for a live agent.
@@ -3484,6 +3486,7 @@ impl AcpManager {
             }),
             probes: Mutex::new(0),
             turn_begins_at_probe: Mutex::new(None),
+            refuses_disposal: Mutex::new(false),
         });
         let record_for_task = record.clone();
         let (command_tx, mut command_rx) = mpsc::unbounded_channel();
@@ -3516,7 +3519,9 @@ impl AcpManager {
                     AcpCommand::DisposeEphemeralSession { session_id, reply } => {
                         // Mirrors the real command loop: only an ephemeral
                         // session owned by this driver can be disposed.
-                        if !(ephemeral && sessions.contains(&session_id.0)) {
+                        if *record_for_task.refuses_disposal.lock()
+                            || !(ephemeral && sessions.contains(&session_id.0))
+                        {
                             let _ = reply.send(Err("session is not ephemeral".to_string()));
                             continue;
                         }
