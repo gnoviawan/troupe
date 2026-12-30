@@ -20,36 +20,31 @@ const START: &str = "Start a new topic";
 /// For how long nobody wrote.
 const QUIET_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
-/// A talk, and the topic it is at as far as this window knows. A message in a group began the topic, and
-/// in a teammate's chat it is the chat.
+/// A talk, and the topic it is at. In a group that is the message it began with, empty before the first
+/// one, and in a teammate's chat it is the chat.
 struct At {
     talk: String,
-    topic: Option<String>,
+    topic: String,
 }
 
 impl State {
     fn talk_at(&self, host: &Host) -> Option<At> {
         match host {
-            Host::Chat(chat) => Some(At { talk: self.crew_home_member(chat)?.id.clone(), topic: Some(chat.clone()) }),
-            Host::Group(id) => {
-                let topic = self.crew_ui.rooms.group(id)?.room.topic();
-                Some(At { talk: scope(id), topic: topic.map(|message| message.id.clone()) })
-            }
+            Host::Chat(chat) => Some(At { talk: self.crew_home_member(chat)?.id.clone(), topic: chat.clone() }),
+            Host::Group(id) => Some(At { talk: scope(id), topic: self.crew_ui.rooms.topic(id).unwrap_or_default().to_owned() }),
             Host::Launcher(_) | Host::Today => None,
         }
     }
 
-    /// Whether the offer was put away in this topic. While its first message is not read again, nobody
-    /// knows that it is another one.
+    /// Whether the offer was put away in this topic.
     fn long_talk_put_away(&self, host: &Host) -> bool {
         let Some(At { talk, topic }) = self.talk_at(host) else { return true };
-        let was = self.crew.long_talks_put_away.get(&talk);
-        was.is_some_and(|was| topic.is_none_or(|topic| topic == *was))
+        self.crew.long_talks_put_away.get(&talk) == Some(&topic)
     }
 
     fn put_long_talk_away(&mut self, host: &Host) {
         let Some(At { talk, topic }) = self.talk_at(host) else { return };
-        self.crew.long_talks_put_away.insert(talk, topic.unwrap_or_default());
+        self.crew.long_talks_put_away.insert(talk, topic);
         self.persist_crew();
     }
 

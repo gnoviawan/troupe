@@ -518,20 +518,21 @@ fn a_message_says_which_routine_posted_it() {
 }
 
 #[test]
-fn a_room_knows_its_topics_and_whether_it_takes_one() {
+fn a_room_says_where_topics_begin_and_whether_it_takes_one() {
     let begins = |id: &str, seq: i64| {
         let mut message = message(id, seq);
         message["newTopic"] = json!(true);
         message
     };
+    let topics = |room: &Room| -> Vec<String> { room.messages().iter().filter(|m| m.new_topic).map(|m| m.id.clone()).collect() };
     let mut room = Room::default();
     room.newest(&json!({"entries": [message("m1", 1), begins("m2", 2), message("m3", 3)], "hasMore": false, "takesNewTopic": true}));
     assert!(room.takes_new_topic);
-    assert_eq!(room.topic().map(|message| message.id.as_str()), Some("m2"));
+    assert_eq!(topics(&room), ["m2"]);
     room.changed(&json!({"entries": [begins("m4", 4)]}));
-    assert_eq!(room.topic().map(|message| message.id.as_str()), Some("m4"), "the newest one counts");
+    assert_eq!(topics(&room), ["m2", "m4"]);
 
     room.newest(&json!({"entries": [message("m1", 1)], "hasMore": false}));
     assert!(!room.takes_new_topic, "an older computer does not say so");
-    assert_eq!(room.topic(), None);
+    assert!(topics(&room).is_empty());
 }

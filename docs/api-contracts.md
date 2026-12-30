@@ -1102,7 +1102,7 @@ Refusals, after which nothing has changed: `CREW_MEMBER_BUSY` (a turn runs in th
 
 #### A new topic
 
-The talk goes on in the same place, and the member's AI begins without what was said before. A topic begins with the first message in it, never by itself, and has no name and no id.
+The talk goes on in the same place, and the member's AI begins without what was said before. A topic begins with the first message in it, never by itself, and has no name. In a group it is known by the message that began it.
 
 | Where | What | Says |
 | --- | --- | --- |
@@ -1113,6 +1113,7 @@ The talk goes on in the same place, and the member's AI begins without what was 
 | A `message` entry of a group | `newTopic: true` | The line stands over this message |
 | A turn entry of a group | `commandsStopped: true` | The member began its new chat with this turn, and a command it had left running in the old one was stopped, then or by the press that ended what the topic waited for. Said once, on this turn, whatever becomes of it |
 | Scope `groups`, a group in `groups[]` | `isLong: true` | The talk in this group is long since its newest topic |
+| Scope `groups`, a group in `groups[]` | `topic: <message id>` | The message that began the newest topic. Left out before the first one. A client that closed the offer of a new topic keeps this id with it |
 
 Each `true` is left out when it is not so, and by older hosts. Long means that half of what the AI can hold is in use or that the AI cut the talk down once; where the AI does not say that, 60 messages of people. In a group it goes by the member with the most in use. It does not get short again before a new topic, unless it was counted by messages and an AI says then that it has less in use. After a start the host reads the saved chats again, about 20 seconds later. Until then it does not count the messages of a group, because it does not know whether an AI there says how much it has in use. The view and the list of groups are sent with each change, both ways. The host says no more than that: whether a day has passed, whether something works or waits, and whether the offer was closed on this device is for the client.
 

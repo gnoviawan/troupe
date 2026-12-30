@@ -67,7 +67,8 @@ fn is_long(
 /// has `lastAt` 0 and no `last`. A `last` that a routine posted has `routine: true`,
 /// so nobody reads it as the person's own words. `unread`, `readRev` and `saidRev` are how far
 /// it was read, and are left out when that is not known. `isLong` is there when the
-/// talk is long since its newest topic. `routineEnded` is the run
+/// talk is long since its newest topic. `topic` is the message that began this
+/// one, and is left out before the first. `routineEnded` is the run
 /// that ended last ([`routine_ended`]). `handoffsRev` changes
 /// when a hand-off is stored or ends. `unseen` are the talks with words from the
 /// messenger that nobody looked at in Troupe, each with the ids of these
@@ -109,6 +110,16 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
                 Err(error) => {
                     log::warn!(
                         "[crew-rooms] whether the talk in {} is long is not known: {error}",
+                        group.id
+                    );
+                }
+            }
+            match store.newest_topic(&group.id) {
+                Ok(Some(message)) => value["topic"] = json!(message),
+                Ok(None) => {}
+                Err(error) => {
+                    log::warn!(
+                        "[crew-rooms] the topic of {} is not known: {error}",
                         group.id
                     );
                 }

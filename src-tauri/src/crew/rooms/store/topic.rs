@@ -44,6 +44,17 @@ impl RoomStore {
         self.change(id, "commands_stopped = 1", "state = 'running'", &[])
     }
 
+    /// The message that began the group's newest topic.
+    pub fn newest_topic(&self, group: &str) -> Result<Option<String>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(
+            "SELECT id FROM entry
+             WHERE group_id = ?1 AND new_topic AND posted_rev IS NOT NULL
+             ORDER BY seq DESC LIMIT 1",
+        )?;
+        query.query_row([group], |row| row.get(0)).optional()
+    }
+
     /// Whether `chat` has a turn of the group's newest topic.
     pub fn is_in_newest_topic(&self, group: &str, chat: &str) -> Result<bool> {
         let sql = format!(

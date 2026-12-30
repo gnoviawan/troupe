@@ -43,6 +43,11 @@ fn told(s: &mut State, last_at: f64, is_long: bool) {
     s.crew_rooms_activity(&json!({"groups": [{"groupId": GROUP, "running": 0, "lastAt": last_at as i64, "isLong": is_long}], "handoffsRev": 1}));
 }
 
+/// The talk is long since the message `topic`.
+fn long_since(s: &mut State, topic: Option<&str>) {
+    s.crew_rooms_activity(&json!({"groups": [{"groupId": GROUP, "running": 0, "lastAt": 1, "isLong": true, "topic": topic}], "handoffsRev": 1}));
+}
+
 #[test]
 fn the_offer_only_puts_the_strip_of_a_new_topic_over_the_words() {
     for of in LONG {
@@ -149,21 +154,38 @@ fn a_teammates_talk_opens_with_the_offer_in_crew_and_in_code() {
     }
 }
 
+/// A page has 50 messages, and a talk is long after 60: the message its topic began with is mostly not
+/// read yet.
 #[test]
-fn the_cross_puts_it_away_until_the_next_topic() {
+fn in_a_group_the_cross_counts_for_the_topic_of_now_and_no_other() {
+    let begins = |id: &str, seq: i64| json!({"kind": "message", "id": id, "seq": seq, "rev": seq, "at": 3, "text": "Rain?", "mentions": [], "newTopic": true});
     let mut rt = drawn(scenes::group_long_scene, DESKTOP);
+    update(&mut rt, |s| long_since(s, Some("m0")));
     tap(&mut rt, "crew-long-talk-leave");
     rt.settle_all();
     assert!(!present(&rt, OFFER) && !present(&rt, "crew-topic-strip"));
-    update(&mut rt, |s| s.apply(room_delta(&json!([{"kind": "message", "id": "m1b", "seq": 8, "rev": 8, "at": 2, "text": "Thanks.", "mentions": []}]))));
-    assert!(!present(&rt, OFFER), "it is the same topic");
-    let began = json!({"kind": "message", "id": "m2", "seq": 9, "rev": 9, "at": 3, "text": "Rain?", "mentions": [], "newTopic": true});
-    update(&mut rt, |s| s.apply(room_delta(&json!([began]))));
-    assert!(present(&rt, OFFER), "another topic got long");
+    update(&mut rt, |s| s.apply(room_delta(&json!([begins("m0", 1)]))));
+    assert!(!present(&rt, OFFER), "it does not come back with the message that is read later");
+    update(&mut rt, |s| long_since(s, Some("m2")));
+    assert!(present(&rt, OFFER), "another topic got long, and nobody read where it began");
+}
 
+#[test]
+fn the_cross_in_a_group_without_topics_counts_until_the_first_one() {
+    let mut rt = drawn(scenes::group_long_scene, DESKTOP);
+    tap(&mut rt, "crew-long-talk-leave");
+    rt.settle_all();
+    update(&mut rt, |s| long_since(s, None));
+    assert!(!present(&rt, OFFER));
+    update(&mut rt, |s| long_since(s, Some("m2")));
+    assert!(present(&rt, OFFER));
+}
+
+#[test]
+fn in_a_teammates_chat_the_cross_puts_it_away_on_this_device() {
     let mut rt = drawn(scenes::long_scene, PHONE);
     tap(&mut rt, "crew-long-talk-leave");
     rt.settle_all();
     assert!(!present(&rt, OFFER));
-    assert_eq!(rt.state.crew.record().long_talks_put_away.get("raka").map(String::as_str), Some(CHAT), "this device remembers it");
+    assert_eq!(rt.state.crew.record().long_talks_put_away.get("raka").map(String::as_str), Some(CHAT));
 }

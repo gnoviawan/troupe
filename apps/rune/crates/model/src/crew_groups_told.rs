@@ -1,5 +1,5 @@
 //! What the host tells of every group at once (the `groups` scope): how busy it is, when somebody
-//! last wrote in it, and whether its talk is long.
+//! last wrote in it, whether its talk is long, and which message began its topic.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -17,6 +17,9 @@ pub struct Told {
     /// The talk is long enough that answers can get slower.
     #[serde(default)]
     pub is_long: bool,
+    /// The message that began the newest topic. None before the first one.
+    #[serde(default)]
+    pub topic: Option<String>,
 }
 
 /// The groups in a `groups` frame. It replaces the one before.
@@ -33,8 +36,8 @@ mod tests {
 
     #[test]
     fn what_a_group_does_not_say_is_off() {
-        let rows = read(&json!({"groups": [{"groupId": "shop-team", "running": 2, "lastAt": 9, "isLong": true}, {"groupId": "month-end"}]}));
+        let rows = read(&json!({"groups": [{"groupId": "shop-team", "running": 2, "lastAt": 9, "isLong": true, "topic": "m2"}, {"groupId": "month-end"}]}));
         let quiet = Told { group_id: "month-end".into(), ..Told::default() };
-        assert_eq!(rows, [Told { group_id: "shop-team".into(), running: 2, last_at: 9, is_long: true }, quiet]);
+        assert_eq!(rows, [Told { group_id: "shop-team".into(), running: 2, last_at: 9, is_long: true, topic: Some("m2".into()) }, quiet]);
     }
 }

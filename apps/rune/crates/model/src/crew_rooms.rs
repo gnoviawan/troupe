@@ -659,16 +659,6 @@ impl Room {
         }
     }
 
-    /// The message the newest topic began with, among those read so far.
-    #[must_use]
-    pub fn topic(&self) -> Option<&Message> {
-        let messages = self.entries.values().filter_map(|entry| match entry {
-            Entry::Message(message) if message.new_topic => Some(message),
-            _ => None,
-        });
-        messages.max_by_key(|message| message.seq)
-    }
-
     #[must_use]
     pub fn message(&self, id: &str) -> Option<&Message> {
         match self.entries.get(id)? {

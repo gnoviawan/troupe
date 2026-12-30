@@ -514,7 +514,7 @@ fn a_message_that_is_taken_back_takes_its_topic_along() {
         write(&mut s, typed);
         let last = json!({"kind": "message", "id": "m9", "seq": 40, "rev": 41, "at": 2, "text": ORDER, "mentions": ["bima"], "newTopic": true});
         s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [last]}), true);
-        let topic = |s: &State| s.crew_ui.rooms.group(GROUP).expect("the room").room.topic().map(|message| message.id.clone());
+        let topic = |s: &State| s.crew_ui.rooms.group(GROUP).expect("the room").room.messages().iter().find(|message| message.new_topic).map(|message| message.id.clone());
         assert_eq!(topic(&s).as_deref(), Some("m9"));
         s.press_last_message(GROUP, &LastMessage::TakeBack);
         s.take_back_answered(GROUP, "m9", Ok(Some(json!({"takenBack": true}))));

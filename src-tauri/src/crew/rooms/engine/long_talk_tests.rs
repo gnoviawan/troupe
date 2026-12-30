@@ -36,6 +36,12 @@ impl Host {
         list["groups"][0]["isLong"] == true
     }
 
+    /// The message that began the topic of now, as the list of groups says it.
+    fn topic_in_list(&self) -> Option<String> {
+        let list = watch::groups_value(&self.crew, &self.engine.store);
+        list["groups"][0]["topic"].as_str().map(str::to_string)
+    }
+
     /// People post `times` more messages, which nobody answers.
     fn people_post(&self, times: usize) {
         let store = &self.engine.store;
@@ -169,6 +175,20 @@ async fn a_group_is_long_after_sixty_messages_of_people_since_its_newest_topic()
     assert!(!host.is_group_long());
     host.people_post(MESSAGES - 1);
     assert!(host.is_group_long(), "with the one that began it");
+}
+
+/// A client that put the offer of a new topic away has to know the topic of now
+/// without having read back to where it began.
+#[tokio::test]
+async fn the_list_names_the_message_that_began_the_newest_topic() {
+    let host = host(&["ana"], Some("ana"));
+    host.people_post(1);
+    assert_eq!(host.topic_in_list(), None);
+    for text in ["The new flyer", "The beans"] {
+        let (message, _) = host.topic(text, &["ana"]);
+        host.people_post(1);
+        assert_eq!(host.topic_in_list(), Some(message.id));
+    }
 }
 
 #[tokio::test]

@@ -314,6 +314,11 @@ impl RoomsUi {
         self.told.get(group).is_some_and(|told| told.is_long)
     }
 
+    /// The message that began the newest topic of a group.
+    pub(super) fn topic(&self, group: &str) -> Option<&str> {
+        self.told.get(group)?.topic.as_deref()
+    }
+
     pub(super) fn busy(&self, kind: &str, payload: &Value) -> bool {
         self.busy.contains(&fingerprint(kind, payload))
     }
