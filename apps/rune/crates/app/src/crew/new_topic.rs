@@ -24,10 +24,20 @@ use crate::composer::Host;
 
 const BEGINS: &str = "Begins with your next message.";
 const COMING: &str = "Beginning the new topic…";
+/// The room beside the strip's words on a phone: before them, under the cross, and after that.
+const START: f32 = 16.0;
+const END: f32 = 4.0;
+const BESIDE_CROSS: f32 = 12.0;
 
 /// Why a new topic has to wait, in the words of the button that helps.
 pub(super) fn still_at_work(name: &str) -> String {
     format!("{name} is still at work here. Press Stop or wait.")
+}
+
+/// Whether the second line of the strip holds `words` in one row, once the window was laid out.
+fn fits_on_phone(words: &str) -> bool {
+    let room = super::message_box::phone_width().map(|width| width - START - END - BESIDE_CROSS);
+    room.is_none_or(|room| rune::text::advance(words, TEXT_TOUCH).ceil() < room)
 }
 
 impl State {
@@ -182,12 +192,14 @@ fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, phone: bool)
         Host::Chat(chat) => {
             let name = &s.crew_home_member(chat)?.name;
             let refused = s.new_topic_refused(chat).filter(|_| !coming).map(str::to_owned);
-            (format!("{LINE} with {name}"), refused, s.works_in(chat).then(|| still_at_work(name)))
+            (format!("{LINE} with {name}"), refused, s.works_in(chat).then(|| (still_at_work(name), format!("Press Stop, or wait for {name}."))))
         }
         Host::Group(id) => (format!("{LINE} in {}", s.group_named(id)?.name), None, None),
         Host::Launcher(_) | Host::Today => return None,
     };
     let failed = refused.is_some();
+    // Work begins and ends while this stands, so on a phone it keeps to one row as the line under the box.
+    let waits = waits.map(|(long, short)| if phone && !fits_on_phone(&long) { short } else { long });
     let says = if coming { COMING.to_owned() } else { refused.or(waits).unwrap_or_else(|| BEGINS.to_owned()) };
     let (title_font, font) = if phone { (TEXT_TOUCH_MEDIUM, TEXT_TOUCH) } else { (TEXT_XS_MEDIUM, TEXT_XS) };
     let label = format!("{with}. {says}");
@@ -208,11 +220,11 @@ fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, phone: bool)
     });
     let head = row().w_full().gap(6.0).items_center().child(glyph).child(title);
     let (head, under) = if stacked {
-        (head.child(row().grow(1.0)).child(cross), Some(row().w_full().pr(if phone { 12.0 } else { 8.0 }).child(says.wrap().grow(1.0))))
+        (head.child(row().grow(1.0)).child(cross), Some(row().w_full().pr(if phone { BESIDE_CROSS } else { 8.0 }).child(says.wrap().grow(1.0))))
     } else {
         (head.child(says.single_line().truncate().grow(1.0)).child(cross), None)
     };
-    let strip = col().key("crew-topic-strip").label(label).w_full().pl(16.0).pr(if phone { 4.0 } else { 8.0 }).pt(6.0);
+    let strip = col().key("crew-topic-strip").label(label).w_full().pl(START).pr(if phone { END } else { 8.0 }).pt(6.0);
     // It comes with the press and goes with the message: nothing over the box may glide.
     Some(strip.transition(Transition::none()).child(head).children(under))
 }

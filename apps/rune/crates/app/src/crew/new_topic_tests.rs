@@ -271,12 +271,28 @@ fn a_chat_in_which_nothing_was_said_takes_the_words_itself() {
 fn while_the_teammate_works_nothing_goes_out_and_the_strip_says_what_helps() {
     for size in [DESKTOP, PHONE] {
         let mut rt = drawn(scenes::waits_scene, size);
-        assert!(says(&rt, BUSY), "{size:?}: before anything is pressed");
+        assert!(says(&rt, BUSY) || size == PHONE && says(&rt, "Press Stop, or wait for Raka."), "{size:?}: before anything is pressed");
         update(&mut rt, |s| s.composer_send(&raka()));
         settle(&mut rt);
         assert!(rt.state.new_topic_refused(FROM) == Some(BUSY) && says(&rt, BUSY), "{size:?}: in red");
         assert!(calls(&rt.state, OPEN).is_empty() && sent(&rt).is_empty());
         assert_eq!(typed(&rt.state, &raka()), NEXT);
+    }
+}
+
+/// Both lines keep to one row, so the box stays as high when Raka's turn begins or ends.
+#[test]
+fn on_a_phone_the_box_is_as_high_while_the_teammate_works() {
+    for size in [PHONE, SMALL] {
+        let mut rt = drawn(scenes::chat_scene, size);
+        let height = |rt: &Runtime<State>| (rect(rt, STRIP)[3], rect(rt, "crew-topic-says")[3], rect(rt, "crew-member-goes-to")[3]);
+        let before = height(&rt);
+        update(&mut rt, |s| {
+            let works = json!({"id": FROM, "agentId": "other", "status": "active", "title": null, "activeTurn": true, "openTurnId": "turn:u9"});
+            s.session.chat.acp.sessions.insert(FROM.into(), serde_json::from_value(works).expect("a session"));
+        });
+        assert!(!says(&rt, BEGINS), "{size:?}: Raka works");
+        assert_eq!(height(&rt), before, "{size:?}");
     }
 }
 
