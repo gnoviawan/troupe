@@ -223,7 +223,7 @@ pub(crate) fn show_hits(ix: &RailIndex, show: Show) -> Option<BTreeMap<String, V
         return None;
     }
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
+    let open = s.rail_open_chat();
     let mut hits = BTreeMap::new();
     for project in s.session.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
         let chats = ix.project_chats(project);

@@ -20,7 +20,7 @@ mod project_row;
 
 pub(crate) use chat_row::{chat_list, hidden_count, open_row, row_shown};
 pub(crate) use project_row::fold_motion;
-use project_row::fold_transition;
+pub(crate) use project_row::fold_transition;
 use project_row::{group_row, project_rows};
 
 /// How many chats a list shows before its "Show N more" row (`RAIL_CHAT_LIMIT`).
@@ -134,7 +134,7 @@ pub fn body(
         .child(nav)
         .child(cached);
     if !collapsed {
-        body = body.children(crate::ssh_view::rail_section(s, t));
+        body = body.children(crate::ssh_view::rail_section(s, t, still));
     }
     let footer_items = [
         shell::rail_button(t, &i::SLIDERS, "Settings", 28.0, 14.0, false)
@@ -188,19 +188,9 @@ pub fn body(
         .w_full()
         .h_full()
         .child(shell::rail_header(t, collapsed, toggle, lights))
-        // The collapsed rail is icons in a narrow column: it scrolls with no bar, as in React.
-        .child(rail_bar(body, t, collapsed))
+        // The rail scrolls with no bar, open or collapsed.
+        .child(body.key("rail-scroll").no_bar())
         .child(footer)
-}
-
-/// How wide `shell::resize_handle` is.
-const RESIZE_HANDLE: f32 = 4.0;
-
-/// The rail's scroll bar, clear of the handle that resizes the rail from the same edge. One call site for both states, which keys the viewport the same in
-/// each: collapsing the rail keeps its rows mounted.
-fn rail_bar(body: El, t: &Tokens, collapsed: bool) -> El {
-    let body = body.key("rail-scroll");
-    if collapsed { body.no_bar() } else { body.thin_bar_inset(t, RESIZE_HANDLE) }
 }
 
 /// The region key of the rail's cached lists.

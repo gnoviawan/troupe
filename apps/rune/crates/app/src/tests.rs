@@ -339,17 +339,17 @@ fn the_rail_collapses_to_its_icon_column_and_expands_again() {
 }
 
 #[test]
-fn the_rails_scroll_thumb_is_clear_of_its_resize_handle() {
+fn the_rail_scrolls_with_no_bar() {
     let mut rt = runtime_at((1280.0, 360.0));
     settle_from(&mut rt, 2.0);
-    let elements = rt.elements();
-    let handle = elements.iter().find(|e| e.key.as_deref() == Some("rail-resize")).expect("the handle").rect;
-    let thumb = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("thumb") && e.rect[0] < handle[0] + handle[2] && e.rect[3] > 0.0)
-        .expect("the rail overflows, so it shows its thumb")
-        .rect;
-    assert!(thumb[0] + thumb[2] <= handle[0], "thumb {thumb:?} under handle {handle:?}");
+    let rail = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-scroll")).expect("the rail").rect;
+    let bars = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("thumb") && e.rect[0] < rail[0] + rail[2]);
+    assert!(bars.into_iter().all(|e| e.fill.a == 0.0), "nothing drawn at the edge");
+    let top = |rt: &Runtime<State>| rt.find("rail-new-chat").map(|(_, y)| y);
+    let before = top(&rt);
+    rt.wheel(100.0, 200.0, -80.0);
+    settle_from(&mut rt, 4.0);
+    assert_ne!(top(&rt), before, "it still scrolls");
 }
 
 #[test]

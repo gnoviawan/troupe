@@ -555,7 +555,7 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .thin_bar(t),
+                .no_bar(),
         ))
         .child(swipe_region(footer))
         // The drawer is modal, so the toasts (and THIS device's "View only
