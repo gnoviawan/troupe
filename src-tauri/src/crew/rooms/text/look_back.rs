@@ -4,7 +4,7 @@
 
 use super::elsewhere::{teammate, when, who_asked};
 use super::files::with_names;
-use super::{flat, one_line, why, without_quotes, written};
+use super::{asked_for, flat, one_line, why, written};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
 use crate::crew::rooms::store::{cut, AskedBy, By, Piece};
@@ -163,8 +163,8 @@ fn line(crew: &CrewState, piece: &Piece, words: &[String], now: i64) -> String {
         (By::Itself, text) => {
             let request = piece.asked.request().or(piece.ask.as_deref());
             let request = request.map(|request| {
-                let typed = excerpt(&without_quotes(request), words, MAX_ASKED);
-                with_names(typed, &piece.files)
+                let asked = asked_for(request, |text| excerpt(text, words, MAX_ASKED));
+                with_names(asked, &piece.files)
             });
             let asked = who_asked(&piece.asked, request);
             match text {

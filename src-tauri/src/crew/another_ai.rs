@@ -359,7 +359,9 @@ fn lines(talk: &Talk) -> Vec<String> {
             } else {
                 ""
             };
-            format!("{who}: {told}{cut}")
+            // The sign of a quote is one only where a line begins.
+            let gap = if told.starts_with('>') { "\n" } else { " " };
+            format!("{who}:{gap}{told}{cut}")
         })
         .collect()
 }
