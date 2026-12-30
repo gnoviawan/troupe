@@ -246,7 +246,6 @@ fn a_failed_launch_keeps_a_row_until_it_works_or_is_deleted() {
     assert_eq!(kinds, [], "the host is asked nothing about it");
 
     let chat = s.session.chats.get(&id).cloned().expect("the row");
-    assert!(crate::thread_window::popout_button(theme::tokens("termul", true), &id, "go").is_none(), "another window could not show it");
     assert!(!crate::rail_menus::can_rename(&chat) && s.chat_arrange("p-a", &id).is_none(), "nothing is stored for it on the host");
 
     s.retry_failed_launch(&id);

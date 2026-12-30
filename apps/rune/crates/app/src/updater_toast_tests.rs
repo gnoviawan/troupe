@@ -303,3 +303,68 @@ fn try_again_after_a_failed_install_asks_first() {
     s.updater_install_declined();
     assert!(!s.overlays.is_open(INSTALL_CONFIRM) && !s.updater.toasts.install_confirmed, "Not now installs nothing");
 }
+
+/// A release without an update feed: the toast and the card open its page, and nothing counts as
+/// downloaded.
+#[test]
+fn a_manual_update_opens_its_release_page() {
+    let page = "https://github.com/gnoviawan/troupe/releases/tag/v0.9.0";
+    let manual = Phase::Manual { version: "0.9.0".into(), page: page.into() };
+    let mut s = state();
+    s.updater.phase = Phase::Checking;
+    s.updater.from_menu = true;
+    s.updater.toasts.reminded_at = Some(1.0e12);
+    s.updater_report(manual.clone());
+    assert!(s.updater.last_checked.is_some());
+    assert!(s.updater_toast_step(1.0e12 + 1000.0), "the menu's check is answered in spite of a reminder");
+    let toast = last(&s);
+    assert_eq!(toast.description.as_deref(), Some("Version 0.9.0. Open the download page to install it manually."));
+    assert_eq!(toast.action.as_deref(), Some("Open download page"));
+    assert!(!s.updater_toast_step(1.0e12 + 2000.0), "it stays on screen");
+    let mut rt = runtime_with(s, (900.0, 600.0));
+    let open = |rt: &mut rune::Runtime<State>| {
+        rt.update_if(|s, tx| {
+            s.updater_install_tick(tx);
+            true
+        });
+        rt.take_url_requests()
+    };
+    rt.update_if(|s, _| {
+        s.updater_toast_action(toast.id);
+        true
+    });
+    assert_eq!(open(&mut rt), [page]);
+    assert!(open(&mut rt).is_empty(), "once");
+    rt.update_if(|s, _| {
+        s.updater_open_page();
+        true
+    });
+    assert_eq!(open(&mut rt), [page], "the card's button");
+    assert_eq!(rt.state.updater.phase, manual);
+    let button = crate::updater_view::card_model(&rt.state).button.expect("a button");
+    assert_eq!(button.label, "Open download page");
+    crate::updater_view::action_button(theme::tokens("termul", true), &button);
+}
+
+/// The update file appeared after the first check: the toast says and does what the last one
+/// found. While a check runs, its button still opens the page it names.
+#[test]
+fn the_toast_follows_the_way_an_update_installs() {
+    let page = "https://github.com/gnoviawan/troupe/releases/tag/v0.9.0";
+    let manual = Phase::Manual { version: "0.9.0".into(), page: page.into() };
+    let mut s = state();
+    let shown = |s: &State| (s.toasts.visible().len(), last(s).id, last(s).action.unwrap(), last(s).description.unwrap());
+    s.updater.phase = manual.clone();
+    s.updater_toast_step(1.0e12);
+    let (count, id, ..) = shown(&s);
+    available(&mut s, "0.9.0");
+    assert!(s.updater_toast_step(1.0e12 + 1.0));
+    assert_eq!(shown(&s), (count, id, "Download".into(), "Version 0.9.0 is ready to download.".into()));
+    s.updater.phase = manual;
+    s.updater_toast_step(1.0e12 + 2.0);
+    assert_eq!(shown(&s), (count, id, "Open download page".into(), "Version 0.9.0. Open the download page to install it manually.".into()));
+    s.updater.phase = Phase::Checking;
+    s.updater_toast_step(1.0e12 + 3.0);
+    s.updater_toast_action(id);
+    assert_eq!(s.updater.open_page.as_deref(), Some(page));
+}

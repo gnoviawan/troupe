@@ -279,6 +279,8 @@ pub fn parent_of(path: &str) -> &str {
     let trimmed = path.trim_end_matches(['/', '\\']);
     match trimmed.rfind(['/', '\\']) {
         Some(0) => "/",
+        // A drive's root keeps its separator: `C:` alone is the drive's current folder.
+        Some(2) if trimmed.as_bytes()[1] == b':' && trimmed.as_bytes()[0].is_ascii_alphabetic() => &trimmed[..3],
         Some(i) => &trimmed[..i],
         None => "",
     }
