@@ -54,10 +54,7 @@ fn jump<S: 'static>(lens: Lens<S>, path: String, line: usize) -> impl Fn(&mut S,
         let editors = lens(s);
         editors.focused = Some(path.clone());
         editors.reveal_line(&path, line + 1);
-        if let Some(doc) = editors.docs.docs.get(&path) {
-            let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
-            tx.scroll_into_view(super::view::caret_key(&path, caret));
-        }
+        editors.show_revealed(&path, tx);
     }
 }
 
