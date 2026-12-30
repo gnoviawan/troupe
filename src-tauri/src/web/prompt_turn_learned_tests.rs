@@ -73,7 +73,7 @@ async fn a_button_that_an_ai_drew_is_known_to_be_sent() {
     request.record_content = vec![drawn];
     let turn = running(accept_typed_turn(&env.acp, &env.relay, request).await);
     let words = crew.said_in(&env.chat.0).expect("the member answers");
-    assert!(words.was_pressed("put the total on top"));
+    assert!(words.pressed_sentence("put the total on top").is_some());
     assert!(!words.proves("put the total on top"));
     complete_prompt_turn(&env.acp, turn).await.unwrap();
 }
