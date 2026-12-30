@@ -15,7 +15,7 @@ use std::time::Duration;
 use super::clean_up::stop_all_in;
 use super::{Outcome, RoomsEngine, Scope};
 use crate::acp::config::SessionId;
-use crate::crew::another_ai::{has_work_left, is_busy};
+use crate::crew::another_ai::{has_command_left, is_busy};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::{Turn, Wait, Waiting};
 use crate::crew::rooms::text::{topic_block, Topic};
@@ -27,7 +27,8 @@ const LOOKS_EVERY: Duration = Duration::from_millis(100);
 /// The chat of a member that its first turn of a topic leaves behind.
 pub(super) struct BeforeTopic {
     pub(super) chat: SessionId,
-    /// A command that was left running there is stopped with it.
+    /// A command that was left running there is stopped with it, or was when a
+    /// person ended what the topic waited for.
     pub(super) runs_command: bool,
 }
 
@@ -53,8 +54,9 @@ impl RoomsEngine {
         if self.sink.open_root(&chat).is_some() || is_busy(&self.acp, &chat).await {
             return Err(Outcome::Wait(Wait::for_place(Some(place.clone()))));
         }
+        let was_stopped = self.commands_ended.lock().contains(&chat);
         Ok(Some(BeforeTopic {
-            runs_command: has_work_left(&self.acp, &chat).await,
+            runs_command: was_stopped || has_command_left(&self.acp, &chat).await,
             chat: SessionId(chat),
         }))
     }
@@ -136,6 +138,10 @@ impl RoomsEngine {
         if tokio::time::timeout(ENDS_WITHIN, ends).await.is_err() {
             log::info!("[crew-rooms] a new topic still waits for a turn before it");
             return;
+        }
+        // The first turn of the topic says so. Nothing of it is left by then.
+        if has_command_left(&self.acp, chat).await {
+            self.commands_ended.lock().insert(chat.to_string());
         }
         self.stop_late(chat);
         stop_all_in(&self.acp, chat).await;

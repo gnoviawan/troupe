@@ -220,6 +220,10 @@ type Still = fn(&mut AgentActivity);
 const A_HELPER: Still = |now| now.running_subagents = 1;
 const A_QUESTION: Still = |now| now.pending_questions = 1;
 const A_COMMAND: Still = |now| now.running_background_commands = 1;
+const BOTH: Still = |now| {
+    A_HELPER(now);
+    A_COMMAND(now);
+};
 
 impl Host {
     /// Ana's agent for her old chat, on which `still` goes on without an end.
@@ -361,8 +365,7 @@ async fn a_command_that_the_topic_stopped_is_told_once() {
     let topic = host.topic("mode", &[]).1.remove(0);
     let told = host.begins_the_topic(&topic).await;
     host.is_quit(&old).await;
-    let value = |turn: &Turn| serde_json::to_value(turn).unwrap();
-    assert_eq!(value(&told)["commandsStopped"], true);
+    assert!(says_commands_stopped(&told));
 
     for later in [
         host.send("mode", &[]).remove(0),
@@ -370,7 +373,35 @@ async fn a_command_that_the_topic_stopped_is_told_once() {
     ] {
         let later = host.ended(&later.id).await;
         assert_eq!(later.state, TurnState::Done);
-        assert_eq!(value(&later).get("commandsStopped"), None);
+        assert!(!says_commands_stopped(&later));
     }
     host.quit_all().await;
+}
+
+fn says_commands_stopped(turn: &Turn) -> bool {
+    let turn = serde_json::to_value(turn).unwrap();
+    turn.get("commandsStopped").is_some_and(|said| said == true)
+}
+
+/// The press ends the command with the helper, before the topic begins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_that_ended_with_a_press_is_told_too() {
+    let Some(real) = RealHost::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    for (still, told) in [(BOTH, true), (A_HELPER, false)] {
+        let (host, _) = answered_once(&real).await;
+        let old = host.never_ends(still);
+        let topic = host.topic("mode", &[]).1.remove(0);
+        host.waits_here(&topic).await;
+        host.engine.stop_turn(&topic.id).unwrap();
+        host.is_quit(&old).await;
+
+        let again = host.engine.retry(&topic.id, None).unwrap();
+        let first = host.begins_the_topic(&again).await;
+        assert_eq!(says_commands_stopped(&first), told);
+        let later = host.send("mode", &[]).remove(0);
+        assert!(!says_commands_stopped(&host.ended(&later.id).await));
+        host.quit_all().await;
+    }
 }
