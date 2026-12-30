@@ -361,9 +361,13 @@ fn face(s: &State, t: &'static Tokens, entry: &Row) -> El {
         .center()
         .radius(8.0)
         .fill(c.background)
-        .pin(None, None, Some(-5.0), Some(-4.0))
         .a11y_hidden()
         .child(icon(glyph, 12.0).color(ink));
+    // A group's second face stands in that corner, and the one over it is free.
+    let kind = match owner {
+        Owner::Member(_) => kind.pin(None, None, Some(-5.0), Some(-4.0)),
+        Owner::Group(_) => kind.pin(None, Some(-6.0), Some(-6.0), None),
+    };
     row()
         .size(FACE, FACE)
         .min_w(FACE)

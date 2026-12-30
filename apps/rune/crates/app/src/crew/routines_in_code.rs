@@ -130,7 +130,7 @@ fn routine_row(s: &State, t: &'static Tokens, owner: Owner, routine: &CrewRoutin
         .min_w(0.0)
         .gap(2.0)
         .child(name.wrap().max_lines(2))
-        .child(row_words(who, phone).color(c.muted_foreground).wrap().max_lines(2))
+        .child(row_words(who, phone).color(c.muted_foreground).wrap().max_lines(3))
         .child(row().w_full().gap(6.0).items_start().children(mark).child(line))
         .children(pick.map(|pick| row().w_full().pt(4.0).child(pick)));
 

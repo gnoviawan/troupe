@@ -3,7 +3,7 @@
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-automations-crew 1440x900 390x844 320x1400
 code-automations-crew-first
-code-automations-crew-groups
+code-automations-crew-groups 1440x1400 390x1700
 code-automations-crew-light
 code-automations-crew-only
 code-automations-none
@@ -107,7 +107,7 @@ crew-about-skills-unreadable
 crew-about-skills-view-only
 crew-activity
 crew-activity-failed
-crew-activity-group
+crew-activity-group 1440x900 390x1700
 crew-activity-handoffs
 crew-activity-light
 crew-activity-needs-you
@@ -486,8 +486,8 @@ crew-schedule
 crew-schedule-all
 crew-schedule-empty
 crew-schedule-failed 1440x900 390x844 320x1200
-crew-schedule-group
-crew-schedule-group-all
+crew-schedule-group 1440x900 390x1700
+crew-schedule-group-all 1440x1300 390x1900
 crew-schedule-group-light
 crew-schedule-light
 crew-settings-addresses
