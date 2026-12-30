@@ -100,6 +100,21 @@ impl State {
             .collect()
     }
 
+    /// The chat whose row the rail marks open: the quick chat shown over the workspace, none
+    /// under its launcher, else the active pane's chat. The panes keep their chats under a quick
+    /// chat, so [`crate::view::active_chat_session`] alone would mark one that is not on screen.
+    /// None under the SSH workspace, whose host is the marked row.
+    pub(crate) fn rail_open_chat(&self) -> Option<String> {
+        if self.ssh.model.workspace_open && self.ssh_available() {
+            return None;
+        }
+        match &self.new_chat.quick {
+            Some(crate::new_chat::QuickView::Chat(id)) => Some(id.clone()),
+            Some(_) => None,
+            None => crate::view::active_chat_session(self),
+        }
+    }
+
     /// A turn is open (`turnBusy`): the host's record says busy, or this client's live session
     /// does. Warm-pool sessions are never busy.
     pub(crate) fn chat_turn_busy(&self, session_id: &str) -> bool {

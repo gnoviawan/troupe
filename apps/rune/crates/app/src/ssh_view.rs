@@ -40,53 +40,66 @@ pub(crate) fn host_status(s: &State, profile_id: &str) -> Option<Status> {
     s.ssh.model.sessions_of(profile_id).last().map(|session| session.status)
 }
 
-/// The rail's SSH section (`ssh-section`): the hosts, a `+` that adds one, and a press that
-/// opens a host's latest session or its row in the Hosts tab.
-pub fn rail_section(s: &State, t: &'static Tokens) -> Option<El> {
+/// The rail's SSH section (`ssh-section`), built as Quick chats is: a header that folds its list,
+/// with a `+` that adds a host, then a row per saved host. With no host yet it is its header
+/// alone. A press on a row opens the host's latest session or its row in the Hosts tab.
+pub fn rail_section(s: &State, t: &'static Tokens, still: bool) -> Option<El> {
+    use crate::rail_sections::{Marks, SSH, header};
     if !s.ssh_available() {
         return None;
     }
-    let c = &t.colors;
     let add = ui::shell::rail_button(t, glyph("Plus"), "Add SSH host", 20.0, 12.0, false)
         .key("rail-ssh-add")
         .on_press(|s: &mut State| s.ssh_edit_host(None));
-    let mut list = col().w_full().px(8.0).gap(1.0).role("list").label("SSH hosts");
     let mut profiles: Vec<&Profile> = s.ssh.model.profiles.iter().collect();
     profiles.sort_by_key(|p| !p.favorite);
-    for profile in profiles {
-        let id = profile.id.clone();
-        let menu_id = id.clone();
-        let active = s.ssh.model.active_profile_id() == Some(profile.id.as_str());
-        let mut line = row()
-            .key(format!("rail-ssh-{}", profile.id))
-            .role("button")
-            .label(format!("SSH host: {}", profile.name))
+    let open = s.rail_section_open(SSH, false);
+    let marks = || Marks {
+        activity: profiles.iter().any(|p| matches!(host_status(s, &p.id), Some(Status::Connecting | Status::AwaitingInput))),
+        ..Marks::default()
+    };
+    let header = header(t, SSH, "SSH", open, profiles.len(), marks, Some(add));
+    let list = (open && !profiles.is_empty()).then(|| {
+        col()
+            .key("rail-section-ssh-list")
             .w_full()
-            .h(28.0)
             .px(8.0)
-            .gap(8.0)
-            .items_center()
-            .radius(6.0)
-            .hover(c.row_hover)
-            .press(c.foreground.alpha(0.06))
-            .focusable(true)
-            .focus_ring(2.0, 0.0, c.focus_ring)
-            .child(icon(glyph("Server"), 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(profile.name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
-            .on_press(move |s: &mut State| s.ssh.model.select_profile(Some(&id)))
-            .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.ssh_open_host_menu(&menu_id, Some(at), true));
-        if active {
-            line = line.fill(c.row_hover);
-        }
-        if let Some(status) = host_status(s, &profile.id) {
-            line = line.child(dot(status_color(t, status)));
-        }
-        list = list.child(line);
-    }
-    if s.ssh.model.profiles.is_empty() && s.ssh.model.is_loaded {
-        list = list.child(text("No hosts yet").font(TEXT_XS).color(c.muted_foreground).px(8.0).py(4.0));
-    }
-    Some(col().w_full().child(el().h(12.0)).child(ui::shell::section_header(t, "SSH", Some(add))).child(el().h(2.0)).child(list))
+            .gap(1.0)
+            .role("list")
+            .label("SSH hosts")
+            .transition(crate::rail_view::fold_transition(still))
+            .children(profiles.iter().map(|p| rail_host(s, t, p)))
+    });
+    Some(col().w_full().pb(8.0).child(el().h(12.0)).child(header).children(list))
+}
+
+/// A host in the rail, on a chat row's measures (`chat_row`): the glyph on the icon column, the
+/// name on the title column, its newest session's status at the end.
+fn rail_host(s: &State, t: &'static Tokens, profile: &Profile) -> El {
+    let c = &t.colors;
+    let (id, menu_id) = (profile.id.clone(), profile.id.clone());
+    let active = s.ssh.model.active_profile_id() == Some(profile.id.as_str());
+    let line = row()
+        .key(format!("rail-ssh-{}", profile.id))
+        .role("button")
+        .label(format!("SSH host: {}", profile.name))
+        .w_full()
+        .h(30.0)
+        .pl(13.0)
+        .pr(12.0)
+        .gap(9.0)
+        .items_center()
+        .radius(8.0)
+        .fill(if active { c.rail_keycap_fill } else { rune::Color::TRANSPARENT })
+        .hover(if active { c.rail_keycap_fill } else { c.row_hover })
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(icon(glyph("Server"), 14.0).color(c.muted_foreground).a11y_hidden())
+        .child(text(profile.name.clone()).font(TEXT_XS).color(c.secondary_foreground).single_line().truncate_fade_width(2.0).min_w(0.0).grow(1.0))
+        .children(host_status(s, &profile.id).map(|status| dot(status_color(t, status))))
+        .on_press(move |s: &mut State| s.ssh.model.select_profile(Some(&id)))
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.ssh_open_host_menu(&menu_id, Some(at), true));
+    if active { ui::paint::shadows(line, &t.shadows.rail_keycap_shadow) } else { line }
 }
 
 /// The SSH workspace, in place of the main area while it is open. Its header ends clear of

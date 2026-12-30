@@ -1,5 +1,5 @@
 //! Folding rail sections (`useRailSectionFold`, `RailSectionHeader` with `fold`): the Groups,
-//! Projects and Quick chats headers fold their whole list. The fold is kept in the shared
+//! Projects, Quick chats and SSH headers fold their whole list. The fold is kept in the shared
 //! sidebar layout's `sections` under the section's id (`SetCollapsed` on a section), and on
 //! this device until the record is read. The collapsed rail shows every section (its headers
 //! are dividers), and while the filter is open every section shows its matches and a press
@@ -24,6 +24,7 @@ use crate::rail_live::RailIndex;
 pub(crate) const GROUPS: &str = "groups";
 pub(crate) const PROJECTS: &str = "projects";
 pub(crate) const QUICK_CHATS: &str = "quick-chats";
+pub(crate) const SSH: &str = "ssh";
 
 impl State {
     /// Whether the user folded the section: the shared layout's fold, else this device's.
