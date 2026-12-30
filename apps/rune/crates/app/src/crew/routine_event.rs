@@ -17,7 +17,7 @@ pub(crate) use rhythm::Rhythm;
 const SHOWN: usize = 120;
 
 /// Where the interval and the hours are on the form.
-const HOW_OFTEN: &str = "under “How often to look”";
+pub(super) const HOW_OFTEN: &str = "under “How often to look”";
 
 /// The dialog's picker, for the handlers and answers that look for it.
 pub(super) const HOST: Host = Host {

@@ -1,7 +1,7 @@
-//! What the routine dialog asks for a page: its address, what to tell of it, and under them what
-//! Troupe found when it looked. That comes last, so nothing a person is typing in moves.
+//! What the routine dialog asks for a page: its address and what to tell of it. What Troupe found when it
+//! looked is a row of its own under every field of the form, so nothing a person is typing in moves.
 
-use model::crew_routine_page::{choices, digits, money, sign, typed_amount, unbroken};
+use model::crew_routine_page::{choices, sign, unbroken};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -15,13 +15,14 @@ use super::edit;
 use crate::State;
 use crate::crew::form_rows::{FADE, error, line, note, part, pressed, ringed, small_button, under};
 use crate::crew::page::is_small_phone;
+use crate::crew::routine_app::watch::LOOKING;
 use crate::crew::routine_draft::page::Look;
 use crate::crew::routine_draft::{Draft, Field, PagePart};
 
 /// How many of the lines Troupe reads there are shown.
 const LINES: usize = 3;
 
-pub(super) fn rows(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> Vec<El> {
+pub(super) fn rows(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> Vec<El> {
     if draft.page.unread() {
         return Vec::new();
     }
@@ -30,31 +31,21 @@ pub(super) fn rows(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, t
         out.push(limit_row(t, draft, locked, touch));
     }
     out.extend(fault(t, draft, PagePart::Tell, touch));
-    out.push(found(s, t, draft, locked, touch));
     out
 }
 
-/// The same while When is folded: the whole address, because a person who says yes says it to that,
-/// and what is there.
-pub(super) fn folded(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> Vec<El> {
+/// The same while When is folded: the whole address, because a person who says yes says it to that.
+pub(super) fn folded(t: &'static Tokens, draft: &Draft, touch: bool) -> Option<El> {
     let url = draft.page.url.text.trim();
-    let mut out = Vec::new();
-    if !url.is_empty() {
-        out.push(under(note(t, url, touch).key("crew-routine-address-when").wrap_anywhere()));
-    }
-    if !draft.page.unread() && (draft.proposed || !matches!(draft.page.look, Look::Not)) {
-        out.push(found(s, t, draft, locked, touch));
-    }
-    out
+    (!url.is_empty()).then(|| under(note(t, url, touch).key("crew-routine-address-when").wrap_anywhere()))
 }
 
 fn fault(t: &'static Tokens, draft: &Draft, at: PagePart, touch: bool) -> Option<El> {
-    match &draft.error {
-        Some((Field::Page(part), why)) if *part == at => {
-            Some(under(error(t, why, touch)).key(format!("crew-routine-page-fault-{at:?}").to_lowercase()))
-        }
-        _ => None,
-    }
+    let why = match &draft.error {
+        Some((Field::Page(part), why)) if *part == at => why.clone(),
+        _ => draft.page.asks_again().filter(|_| at == PagePart::Tell)?,
+    };
+    Some(under(error(t, &why, touch)).key(format!("crew-routine-page-fault-{at:?}").to_lowercase()))
 }
 
 fn address_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
@@ -87,11 +78,6 @@ fn address_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> 
         .w_full()
         .child(col().w_full().px(14.0).pt(4.0).pb(if touch { 16.0 } else { 10.0 }).gap(6.0).child(title).child(field.key("crew-routine-address").w_full()))
         .children(why)
-        .children(page.led.then(|| {
-            let words = format!("That address leads to {}, so Troupe watches that page.", page.url.text);
-            let words = note(t, &words, touch).wrap_anywhere().key("crew-routine-led").role("status");
-            under(words).pb(if touch { 16.0 } else { 10.0 })
-        }))
 }
 
 fn tell_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
@@ -127,27 +113,35 @@ fn limit_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
     } else {
         ringed(t, field).on_edit_menu(|s: &mut State| edit(s, |draft| &mut draft.page.under)).on_input_change(|s: &mut State, _| {
             if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                draft.page.check_first = false;
+                draft.page.limit_changed();
                 draft.error = None;
             }
         })
     };
-    // "900000" is easy to misread by a zero, so it is read back with its thousands.
-    // A small phone has no room for that.
-    let read = page.currency().zip(typed_amount(&page.under.text)).filter(|(currency, under)| {
-        digits(*under, currency) != page.under.text.trim() && !(touch && is_small_phone())
-    });
-    let before = match (read, page.currency()) {
-        (Some((currency, under)), _) => Some(quiet(money(under, currency)).key("crew-routine-limit-read")),
-        (None, sign_of) => sign_of.map(|currency| quiet(sign(currency).to_owned()).key("crew-routine-limit-sign")),
+    let before = match page.limit_written_out() {
+        Some(whole) => Some(quiet(whole).key("crew-routine-limit-read")),
+        None => page.currency().map(|currency| quiet(sign(currency).to_owned()).key("crew-routine-limit-sign")),
     };
-    line(t, "Under", touch)
-        .key("crew-routine-limit-row")
-        .children(before)
-        .child(field.key("crew-routine-under").w(if touch { 128.0 } else { 120.0 }).shrink_by(0.0))
+    let field = field.key("crew-routine-under").w(if touch { 128.0 } else { 120.0 }).shrink_by(0.0);
+    if touch && is_small_phone() {
+        // No room beside the field, but its height has two lines.
+        let title = text("Under").font(sans(15.0, 500.0, 20.0)).color(t.colors.foreground).single_line();
+        let words = col().grow(1.0).shrink().min_w(0.0).child(title).children(before);
+        return row().key("crew-routine-limit-row").w_full().min_h(52.0).px(14.0).py(8.0).gap(8.0).items_center().child(words).child(field);
+    }
+    line(t, "Under", touch).key("crew-routine-limit-row").children(before).child(field)
 }
 
-/// What is there: before the first look what a press does, then how far it is, then what was found.
+/// The row about what is there, under the fields. A saved routine has none while When is folded and nobody
+/// looked, and neither has a trigger that only the host can read.
+pub(super) fn found_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> Option<El> {
+    let page = &draft.page;
+    let asks = draft.when_open || draft.proposed || !matches!(page.look, Look::Not);
+    (draft.is_page() && !page.unread() && asks).then(|| found(s, t, draft, locked, touch))
+}
+
+/// What is there: before the first look what a press does, then how far it is, then what was found. Its
+/// head has the same height from the press to the answer, so the end of the form does not move either.
 fn found(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
     let c = &t.colors;
     let page = &draft.page;
@@ -158,34 +152,40 @@ fn found(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool
         Look::Asking(_) => "Looking…",
         Look::Found { .. } | Look::Failed(_) => "Look again",
     };
-    let off = locked || asking || !live;
-    let press = small_button(t, Button::new(button).variant(ButtonVariant::Secondary).disabled(off), touch);
+    let off = locked || !live;
+    let press = small_button(t, Button::new(button).variant(ButtonVariant::Secondary).disabled(off).settling(asking), touch);
     let press = pressed(press.key("crew-routine-look").shrink_by(0.0), off, |s| s.look_at_page(None));
     let font = |weight: f32| sans(if touch { 15.0 } else { 12.0 }, weight, if touch { 20.0 } else { 16.0 });
     let say = |words: &str| text(words.to_owned()).font(font(400.0)).color(c.muted_foreground).wrap();
     let strong = |words: String| text(words).font(font(500.0)).color(c.foreground).wrap();
     let (words, more) = match &page.look {
-        _ if asking => (say("Looking at the page. This can take a minute, and goes on when you close this."), None),
+        _ if asking => (say(LOOKING), None),
         Look::Failed(why) => (text(why.clone()).font(font(400.0)).color(c.destructive).wrap(), None),
         Look::Found { tried, .. } => there(t, draft, tried, locked, touch),
         _ => match page.price_now().filter(|_| page.price) {
             Some(price) => (strong(format!("{price} at the last look")), None),
             None if !live => (say("Not connected. You can look once the connection is back."), None),
-            None => (say("Troupe looks once, so you see what is there before you turn it on."), None),
+            None => (say("Troupe looks once, so you see what is there first."), None),
         },
     };
     let words = words.key("crew-routine-found").role("status").grow(1.0).shrink().min_w(0.0);
     let spinner = asking.then(|| Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
-    // What was found is short, and the button for more of it is beside it.
-    let head = if touch && page.tried().is_none() {
-        let words = row().w_full().gap(10.0).items_center().children(spinner).child(words);
-        col().w_full().px(12.0).py(10.0).gap(8.0).child(words).child(row().child(press))
+    // A phone has the button under all of it, so that it does not stand between a question and its answers.
+    let (head, foot) = if touch {
+        let head = row().w_full().min_h(56.0).px(12.0).py(8.0).gap(10.0).items_center().children(spinner).child(words);
+        (head, Some(row().w_full().px(12.0).pb(10.0).child(press)))
     } else {
-        row().w_full().min_h(52.0).px(12.0).py(8.0).gap(12.0).items_center().child(words).children(spinner).child(press)
+        let head = row().w_full().min_h(52.0).px(12.0).py(8.0).gap(12.0).items_center();
+        (head.child(words).children(spinner).child(press), None)
     };
-    let card = col().key("crew-routine-there").w_full().radius(8.0).border(1.0, c.border).child(head).children(more);
+    let led = page.led.then(|| {
+        let words = format!("That address leads to {}, so Troupe watches that page.", page.url.text);
+        let words = note(t, &words, touch).wrap_anywhere().key("crew-routine-led").role("status");
+        row().w_full().px(12.0).pb(10.0).child(words.w_full())
+    });
+    let card = col().key("crew-routine-there").w_full().radius(8.0).border(1.0, c.border).child(head).children(more).children(led).children(foot);
     let why = page.tried().and_then(|_| fault(t, draft, PagePart::Address, touch));
-    col().key("crew-routine-found-row").w_full().child(row().w_full().px(14.0).pb(12.0).child(card)).children(why)
+    col().key("crew-routine-found-row").w_full().child(row().w_full().px(14.0).py(12.0).child(card)).children(why)
 }
 
 /// The words of a look that worked, and what stands under them.
@@ -238,11 +238,12 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[&CrewPagePrice], locked: 
         let words = text(beside.clone()).font(font(400.0)).color(c.muted_foreground);
         let amount = text(price.shown.clone()).font(font(500.0)).color(c.foreground).single_line();
         // On a phone the words have the whole width, under the amount. Beside it they begin under one another.
+        // They are never cut, because the end can say what the amount is: "(from)".
         let named = if touch {
-            let words = (!beside.is_empty()).then(|| words.wrap().max_lines(3));
+            let words = (!beside.is_empty()).then(|| words.wrap());
             col().grow(1.0).shrink().min_w(0.0).child(amount).children(words)
         } else {
-            let words = words.single_line().truncate_fade_width(FADE).grow(1.0).shrink().min_w(0.0);
+            let words = words.wrap().grow(1.0).shrink().min_w(0.0);
             row().grow(1.0).shrink().min_w(0.0).gap(10.0).items_center().child(amount.min_w(84.0).shrink_by(0.0)).child(words)
         };
         let row = row()

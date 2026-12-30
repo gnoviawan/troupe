@@ -539,6 +539,7 @@ crew-routine-new
 crew-routine-off
 crew-routine-once-failed
 crew-routine-page-changes 1440x900 390x1100
+crew-routine-page-currency 1440x900 390x1200 320x1200
 crew-routine-page-edit 1440x900 390x1100
 crew-routine-page-failed 1440x900 390x1100
 crew-routine-page-looking
@@ -549,6 +550,7 @@ crew-routine-page-new-light
 crew-routine-page-panel 1440x900 390x844 320x900
 crew-routine-page-panel-changes
 crew-routine-page-panel-gone
+crew-routine-page-panel-looked 1440x900 390x844 320x900
 crew-routine-page-panel-reached
 crew-routine-page-panel-reached-light
 crew-routine-page-panel-unclear 1440x900 390x844 320x900

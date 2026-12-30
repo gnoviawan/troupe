@@ -331,9 +331,24 @@ fn several_prices_come_with_the_words_beside_each() {
             ["Rp 190.000 IDR", "Langganan"],
         ]
     );
-    // What any price may have beside it does not tell which one it is.
+    // With their own words a person can tell the two apart.
     let sale = shop("<p>Harga normal Rp 80.000</p><p>Rp 60.000 Hemat 25%</p>");
-    assert_eq!(prices(&sale), [["Rp 60.000 IDR", "Kopi Gayo"]]);
+    assert_eq!(
+        prices(&sale),
+        [
+            ["Rp 80.000 IDR", "Harga normal"],
+            ["Rp 60.000 IDR", "Hemat 25%"],
+        ]
+    );
+    // Two that say the same get the line above in front.
+    let list = shop("<h3>Gayo</h3><p>Harga: Rp 80.000</p><h3>Bali</h3><p>Harga: Rp 60.000</p>");
+    assert_eq!(
+        prices(&list),
+        [
+            ["Rp 80.000 IDR", "Gayo: Harga"],
+            ["Rp 60.000 IDR", "Bali: Harga"],
+        ]
+    );
 }
 
 #[test]
@@ -362,10 +377,9 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     ))
     .unwrap();
     let pick = |currency: &str, beside: Option<&str>| {
-        let picked = page.prices.pick(&limit(currency, beside), None);
-        picked
-            .map(|(price, _)| price.shown)
-            .map_err(|not| not.problem)
+        let found = page.prices.look(&limit(currency, beside), None)?;
+        let picked = found.price.map(|(price, _)| price.shown);
+        picked.ok_or(CrewPageProblem::PriceUnclear)
     };
     assert_eq!(pick("IDR", Some("paket 1 KG")), Ok("Rp 210.000".into()));
     assert_eq!(pick("IDR", Some("1 kg")), Ok("Rp 210.000".into()));
@@ -381,6 +395,47 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     );
     assert_eq!(pick("EUR", None), Err(CrewPageProblem::OtherCurrency));
     let none = read(&shop("")).unwrap().prices;
-    let none = none.pick(&limit("IDR", None), None).err();
-    assert_eq!(none.unwrap().problem, CrewPageProblem::NoPrice);
+    let none = none.look(&limit("IDR", None), None).err();
+    assert_eq!(none, Some(CrewPageProblem::NoPrice));
+}
+
+/// Two sizes that a shop tells apart, or does not.
+#[test]
+fn an_offer_without_a_name_of_its_own_is_never_the_price_for_sure() {
+    // What is left of the page: the small one, the large one, or both.
+    let page = |ids: [&str; 2], small: Option<&str>, large: Option<&str>| {
+        let offer = |id: &str, stock: &str, amount: &str| {
+            format!(r#"{{{id}"price":"{amount}","priceCurrency":"IDR","availability":"{stock}"}}"#)
+        };
+        let offers = [(ids[0], small), (ids[1], large)].map(|(id, amount)| match amount {
+            Some(amount) => offer(id, "InStock", amount),
+            None => offer(id, "OutOfStock", "1"),
+        });
+        read(&shop(&format!(
+            r#"<script type="application/ld+json">{{"@type":"Product","name":"Kopi Gayo",
+            "offers":[{}]}}</script>"#,
+            offers.join(",")
+        )))
+        .unwrap()
+        .prices
+    };
+    let limit = PriceLimit {
+        under: CrewAmount::of_hundredths(90_000_000).unwrap(),
+        ..limit("IDR", None)
+    };
+    let own = [r#""sku":"KG-250","#, r#""sku":"KG-1000","#];
+    for (ids, small, large, is_sure) in [
+        (["", ""], Some("60000"), None, false),
+        ([own[0], own[0]], Some("60000"), None, false),
+        (own, Some("60000"), None, false),
+        (["", ""], None, Some("850000"), false),
+        (own, None, Some("850000"), true),
+    ] {
+        let first = page(ids, None, Some("1150000")).look(&limit, None);
+        let (_, place) = first.unwrap().price.unwrap();
+        let now = page(ids, small, large).look(&limit, Some(&place)).unwrap();
+        let led = (now.price.is_some(), now.prices.len());
+        let wanted = if is_sure { (true, 0) } else { (false, 1) };
+        assert_eq!(led, wanted, "{ids:?} {small:?}");
+    }
 }

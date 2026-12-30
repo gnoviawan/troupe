@@ -1901,20 +1901,29 @@ is no run.
 | `problem?` | why the page cannot be read, from when that is told until a look works |
 | `over?`, `overAt?` | it turned itself off: `reached` or `gave_up` |
 
-**Which price it is.** Every amount has a name: the words in front of it and behind it, and
-the nearest lines above. Dates, counts ("12 ulasan", "Dilihat 230 kali"), "Hemat 26%" and
-words that any price may have ("harga", "promo") are no part of it. An amount is the
-watched price only when its own words and the lines above it both are those that were
-picked. When only some of them are, or when a new and lower amount stands in the same line
-or says that it is on sale, it is in doubt. What a shop crosses out (`del`, `s`, or
-`line-through` in the element's own `style` or `class`), what is saved, a rate and what the
-shipping costs are no price. With an amount in doubt the host picks none: the second look
-in a row records a failed run with `stopReason` `page_price_unclear`, and `page.prices` has
-the amounts. The same amounts record that once. While the price stays as it was, new words
-around it change nothing. Offer the amounts with **Edit**. Any save
-or `set_enabled: true` of the routine then looks again and begins anew, also with the
-same `when`. Of two amounts with the same words the lower one is the price from then on.
-A client that does not know `prices` shows the reason alone.
+**Which price it is.** An amount is the watched price for sure only when all around it is
+the same text as when a person picked it: everything above it, the rest of its line, and
+what is below it up to the next amount, eight lines at least. A count, a date or a word that
+changed there is enough to be unsure. In the data that a shop puts into its page it has to be
+the only offer with the same name or number of its own (`name`, `sku`, `mpn`, `gtin`), sold
+out ones included; an offer that has only the name of the product is never sure, and neither
+is the lowest of several prices (`lowPrice`), which gets " (from)" behind its name. An amount
+that did not change stays the price, whatever is said around it now. What a shop crosses out
+(`del`, `s`, or `line-through` in the element's own `style` or `class`) is not read.
+
+Only a price for sure is ever told as reached. Any other amount under the limit in the
+product's own part of the page is in doubt. That part goes from the product's name to the
+next product that was there at the pick. A doubt still there at the second look in a row
+records a failed run with `stopReason` `page_price_unclear`, once for each amount, again when
+it costs less, and at most once in 24 hours for a routine. `page.prices` has the price and
+the amounts in doubt, and `beside` of each has the words as they stand on the page. Offer
+them with **Edit** while `page.problem` says so. An amount that is not under the limit is
+never asked about: when the price is gone and only such amounts are there, `page.problem` and
+`page.prices` show them without a run, and the watch goes on. Any save or
+`set_enabled: true` of the routine then looks again and begins anew, also with the same
+`when`; with the same `url`, `under` and `currency`, nothing that was asked or stood there is
+asked about again. Of two amounts with the same words the lower one is the price from then
+on. A client that does not know `prices` shows the reason alone.
 
 **Why a page cannot be watched.** The words below are the issue code of a refused
 save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
@@ -1930,7 +1939,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 | `page_unreadable` | over 2 MB, made to be slow to read, or a picture or a PDF file and not a page |
 | `page_moved` | the address leads to another site |
 | `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
-| `page_price_unclear` | there are several, and `beside` does not pick one; on a routine: another amount may be the watched price now |
+| `page_price_unclear` | there are several, and `beside` does not pick one; on a routine: another amount may be the watched price now, or the price is gone and others are there |
 | `page_other_currency` | the price is in another currency than `currency` |
 | `page_already_under` | only on turning on: the price is under the limit now |
 | `page_no_answer` | the site did not answer |
@@ -1957,8 +1966,8 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
   "03/04/2026", a weekday, "yesterday". A date without a year is the nearest one.
   Read in English and Indonesian.
 - **A price** is known by its place: the data a shop puts on the page for search
-  engines, or the words beside it in the text. An amount at another place is another
-  price and is never told. Without one at its place it is `page_no_price`.
+  engines, or the text around it. An amount at another place is another price and is
+  never told. Without one at its place it is `page_no_price`.
 - **It is told** once, when it is under the limit in two looks a minute apart. The
   routine then turns itself off with `over: "reached"`, in the write that records the
   run. `set_enabled` with `true` watches it again.

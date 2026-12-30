@@ -73,11 +73,12 @@ pub(super) fn leave(s: &mut State) {
     }
 }
 
-/// The page under the dialog went. What was filled in waits for the next time it opens.
+/// The page under the dialog went. What was filled in waits for the next time it opens, and so does a
+/// form whose page is looked at, because the person was told that the look goes on.
 pub(super) fn put_aside(s: &mut State) {
-    let filled = s.crew_ui.routines.dialog.take().filter(Draft::filled);
+    let kept = s.crew_ui.routines.dialog.take().filter(|draft| draft.filled() || draft.looks_at_page());
     close(s);
-    s.park_routine(filled);
+    s.park_routine(kept);
 }
 
 /// Close the dialog and every menu it can open. A save on the wire still lands.
@@ -114,6 +115,9 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .child(head)
                 .children(body)
                 .thin_bar(t);
+            // What a look finds would push up the fields of a sheet that is only as tall as its form.
+            let steady = draft.is_page();
+            let form = if steady { form.grow(1.0) } else { form };
             // Under the form, not in it: a long one scrolls and these stay in reach. The sheet's
             // own ✕ is the way out.
             let foot = col()
@@ -126,13 +130,10 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .child(row().w_full().gap(8.0).items_center().child(try_it).child(save.grow(1.0)))
                 .children(no.map(El::w_full));
             let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
-            MobileSheet::new("crew-routine", title)
-                .open(true)
-                .fill()
-                .close_button()
-                .child(col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot))
-                .on_close(leave)
-                .build(t, window, layer);
+            let inside = col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot);
+            let sheet = MobileSheet::new("crew-routine", title).open(true).fill().close_button();
+            let sheet = if steady { sheet.height(window.1 * 0.85).child(inside.grow(1.0)) } else { sheet.child(inside) };
+            sheet.on_close(leave).build(t, window, layer);
         }
         None => {
             // It may be taller than the window: it scrolls between the title and the buttons.
@@ -305,6 +306,7 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, owner: Owner, touch: bool,
     if draft.start != Start::Clock {
         rows.push(routine_event_view::how_often(s, t, draft, locked, touch, menus));
     }
+    rows.extend(page_view::found_row(s, t, draft, locked, touch));
     let answer = line(t, "Where the answer goes", touch).child(value(t, &place, touch));
     let open = draft.event.picker.more;
     if draft.is_page() {

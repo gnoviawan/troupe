@@ -2,26 +2,27 @@
 //! Troupe found when it looked, and its round trip to the host's `when`. Nothing is looked at before
 //! somebody presses.
 
-use model::crew_routine_page::{self as pages, DEFAULT_CADENCE, Limit, Tell, Watch, address, digits, money, same_price, typed_amount};
+use model::crew_routine_page::{self as pages, DEFAULT_CADENCE, Limit, Tell, Watch, address, digits, money, same_price, sign, typed_amount};
 use model::crew_routines::CrewRoutine;
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
-use troupe_protocol::ws::{CrewPagePrice, CrewPageProblem, CrewPageTried, WsError};
+use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem, CrewPageTried, WsError};
 use ui::overlay::ToastKind;
 
-use super::{ABOVE, Draft, Field, PagePart};
+use super::{ABOVE, Draft, Field, PagePart, UNDER_WHEN};
 use crate::State;
 use crate::crew::app_source::issues;
 use crate::crew::members::Call;
 use crate::crew::routine_commands::words;
-use crate::crew::routine_event::Rhythm;
+use crate::crew::routine_event::{HOW_OFTEN, Rhythm};
 use crate::crew::routines::{Act, Then};
 use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
 const ENTER_ADDRESS: &str = "Enter the address of a page, like toko.example/kopi.";
 const ENTER_LIMIT: &str = "Enter an amount, like 900.000.";
-const DROPPED: &str = "The connection dropped before the page answered. Try again.";
+const ONLY_NUMBERS: &str = "Enter the amount in numbers, like 900.000.";
+pub(in crate::crew) const DROPPED: &str = "The connection dropped before the page answered. Try again.";
 const UNREADABLE: &str = "Troupe couldn't read what it found there.";
 
 /// How far a look at the page is.
@@ -48,6 +49,10 @@ pub(crate) struct PageForm {
     pub rhythm: Rhythm,
     pub look: Look,
     picked: Option<Pick>,
+    /// The currency the amount was typed for, once a price of the page said which.
+    limit_in: Option<String>,
+    /// The page has another currency now, so its amount was emptied.
+    asks_again: bool,
     /// The price of a stored routine, as its last look found it.
     now: Option<String>,
     /// The address typed led to the one that is there now.
@@ -77,6 +82,8 @@ impl Default for PageForm {
             rhythm: Rhythm::new(DEFAULT_CADENCE),
             look: Look::Not,
             picked: None,
+            limit_in: None,
+            asks_again: false,
             now: None,
             led: false,
             wanted: None,
@@ -95,25 +102,44 @@ fn said(part: PagePart, why: &str) -> (Field, String) {
 }
 
 impl PageForm {
-    /// Take the stored routine's page.
+    /// Take the stored routine's page. What was found there stays, so nobody turns on what is no longer
+    /// on screen.
     pub fn load(&mut self, when: &Value, routine: &CrewRoutine) {
         let watch = Watch::parse(when);
         let url = when.get("url").and_then(Value::as_str).unwrap_or_default();
         let mends = routine.enabled && routine.page_problem() == Some(CrewPageProblem::PriceUnclear);
-        *self = Self { kept: when.clone(), known: !routine.proposed, mends, ..Self::default() };
+        let mut look = Look::Not;
+        let mut led = false;
+        if matches!(&self.look, Look::Found { address, .. } if address == url) {
+            look = std::mem::replace(&mut self.look, Look::Not);
+            led = self.led;
+        }
+        *self = Self { look, led, kept: when.clone(), known: !routine.proposed, mends, ..Self::default() };
         self.url.replace_text(url);
         self.rhythm.load(when);
         self.now = routine.page.as_ref().and_then(|page| page.price.as_ref()).map(pages::price_words);
         if let Some(Watch { tell: Tell::Under(limit), .. }) = watch {
             self.price = true;
             self.under.replace_text(digits(limit.under, &limit.currency));
+            self.limit_in = Some(limit.currency.clone());
             self.picked = Some(Pick { currency: limit.currency, beside: limit.beside });
         }
     }
 
-    /// The host has a newer trigger. What is on screen was changed here, and stays.
-    pub fn rebase(&mut self, when: &Value) {
-        self.kept = when.clone();
+    /// The host has a newer trigger. What was changed here stays, and how often it looks is taken where
+    /// nobody changed that here. The places of what changed there too.
+    pub fn rebase(&mut self, when: &Value, zone: &str) -> Vec<&'static str> {
+        let old = std::mem::replace(&mut self.kept, when.clone());
+        let what = |when: &Value| Watch::parse(when).map(|watch| (watch.url, watch.tell));
+        let mut both = Vec::new();
+        let mine = self.when(zone).ok();
+        if what(&old) != what(when) && mine.as_ref().and_then(what) != what(when) {
+            both.push(UNDER_WHEN);
+        }
+        if self.rhythm.rebase(&old, when, zone) {
+            both.push(HOW_OFTEN);
+        }
+        both
     }
 
     /// Nobody has put anything in it.
@@ -173,6 +199,52 @@ impl PageForm {
     pub fn pick(&mut self, price: &CrewPagePrice) {
         self.picked = Some(Pick { currency: price.currency.clone(), beside: price.beside.clone() });
         self.touched = true;
+        self.settle_money();
+    }
+
+    /// A person typed in the amount.
+    pub fn limit_changed(&mut self) {
+        self.check_first = false;
+        self.asks_again = false;
+        self.limit_in = self.currency().map(str::to_owned);
+    }
+
+    /// An amount is meant in one currency. For a price in another it is emptied and asked for again,
+    /// because the same number would be another limit.
+    fn settle_money(&mut self) {
+        let Some(currency) = self.currency().map(str::to_owned) else { return };
+        let typed = self.under.text.trim();
+        let other = self.limit_in.as_ref().is_some_and(|was| *was != currency) || pages::typed_in_another(typed, &currency);
+        if other && !typed.is_empty() {
+            self.under.replace_text("");
+            self.asks_again = true;
+        }
+        self.limit_in = Some(currency);
+    }
+
+    /// "The price is in Rp now. Enter your limit again.", until somebody does.
+    pub fn asks_again(&self) -> Option<String> {
+        let currency = self.currency().filter(|_| self.price && self.asks_again && self.under.text.trim().is_empty())?;
+        Some(format!("The price is in {} now. Enter your limit again.", sign(currency)))
+    }
+
+    /// The amount on screen, or what is wrong with it.
+    fn limit(&self) -> Result<CrewAmount, String> {
+        let typed = self.under.text.trim();
+        if let Some(currency) = self.currency().filter(|currency| pages::typed_in_another(typed, currency)) {
+            return Err(format!("The price is in {0}. Enter your limit in {0} too.", sign(currency)));
+        }
+        typed_amount(typed).ok_or_else(|| match self.asks_again() {
+            Some(words) => words,
+            None if typed.contains(char::is_alphabetic) => ONLY_NUMBERS.to_owned(),
+            None => ENTER_LIMIT.to_owned(),
+        })
+    }
+
+    /// The whole amount of one that was typed short, for a person to check.
+    pub fn limit_written_out(&self) -> Option<String> {
+        self.limit().ok()?;
+        pages::written_out(&self.under.text, self.currency())
     }
 
     /// The price that is watched, among those the last look found.
@@ -193,7 +265,7 @@ impl PageForm {
     /// "Under Rp 900.000", as far as it is filled in.
     pub fn short_words(&self) -> String {
         let site = self.address().map_or_else(|| "a page".to_owned(), |url| pages::site(&url).to_owned());
-        let limit = self.currency().filter(|_| self.price).zip(typed_amount(&self.under.text));
+        let limit = self.currency().filter(|_| self.price).zip(self.limit().ok());
         match limit {
             Some((currency, under)) => format!("Under {}", money(under, currency)),
             None if self.price => format!("A lower price at {site}"),
@@ -223,6 +295,7 @@ impl PageForm {
         if let [only] = pages::choices(&tried.prices).as_slice() {
             self.picked = Some(Pick { currency: only.currency.clone(), beside: only.beside.clone() });
         }
+        self.settle_money();
         let address = match &tried.found_at {
             Some(there) if *there != address => {
                 self.url.replace_text(there);
@@ -242,7 +315,7 @@ impl PageForm {
         let address = self.address().ok_or_else(|| said(PagePart::Address, ENTER_ADDRESS))?;
         let hours = self.rhythm.hours(zone).map_err(|why| (Field::When, why))?;
         let tell = if self.price {
-            let under = typed_amount(&self.under.text).ok_or_else(|| said(PagePart::Tell, ENTER_LIMIT))?;
+            let under = self.limit().map_err(|why| (Field::Page(PagePart::Tell), why))?;
             let pick = self.picked.clone().ok_or_else(|| self.no_pick())?;
             Tell::Under(Limit { under, currency: pick.currency, beside: pick.beside })
         } else {
@@ -292,7 +365,7 @@ impl PageForm {
             return Err((Field::Page(PagePart::Look), String::new()));
         }
         if self.price {
-            let limit = typed_amount(&self.under.text);
+            let limit = self.limit().ok();
             let low = self.picked_price().zip(limit).is_some_and(|(price, limit)| price.amount < limit);
             return if turns_on && low { Err(Field::of_page(CrewPageProblem::AlreadyUnder)) } else { Ok(()) };
         }
@@ -302,12 +375,15 @@ impl PageForm {
         }
     }
 
-    /// The link is new, and the look that was asked over the old one gets no answer.
-    pub(in crate::crew) fn relink(&mut self) {
-        if self.asking() {
+    /// The link is new, and the look that was asked over the old one gets no answer. Whether there was
+    /// one.
+    pub(in crate::crew) fn relink(&mut self) -> bool {
+        let lost = self.asking();
+        if lost {
             self.wanted = None;
             self.look = Look::Failed(DROPPED.to_owned());
         }
+        lost
     }
 
     /// The host said no to this page.
@@ -329,6 +405,10 @@ impl State {
             return;
         }
         let Some(draft) = self.crew_ui.routines.dialog.as_mut().filter(|draft| draft.saving.is_none()) else { return };
+        // The button keeps the focus while it says "Looking…", and a press on it then does nothing.
+        if draft.page.asking() && wanted.is_none() {
+            return;
+        }
         draft.error = None;
         draft.tried = false;
         draft.page.check_first = false;
@@ -370,12 +450,14 @@ impl State {
                 }
             }
         }
+        let looked = form.tried().is_some();
         if let Some(at) = aside {
-            let how = self.goes_on(&self.crew_ui.routines.parked[at]);
-            self.toasts.push(self.now, ToastKind::Info, "Troupe looked at the page", Some(how.as_str()));
-            return;
+            return self.say_page_looked(at, looked);
         }
-        let Some((draft, then)) = self.crew_ui.routines.dialog.as_mut().zip(wanted) else { return };
+        let Some(draft) = &mut self.crew_ui.routines.dialog else { return };
+        // The amount is asked for again there.
+        draft.when_open |= draft.page.asks_again().is_some();
+        let Some(then) = wanted else { return };
         draft.page.shows = true;
         if draft.page.tried().is_none() {
             draft.error = Some((Field::Form, ABOVE.to_owned()));
@@ -383,12 +465,27 @@ impl State {
         }
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
             Err((field, why)) => draft.refuse(field, why),
-            Ok(_) if then == Then::Try => {
+            // One that is on would go on with a page nobody saw.
+            Ok(_) if then == Then::Try && !(draft.enabled && !draft.proposed) => {
                 draft.page.shows = false;
                 self.submit_routine(then);
             }
             // The person sees what is there before anything is turned on.
             Ok(_) => draft.page.check_first = true,
+        }
+    }
+
+    /// A look for the form that was put aside at `at` ended, while nobody could see it.
+    fn say_page_looked(&mut self, at: usize, looked: bool) {
+        let how = self.goes_on(&self.crew_ui.routines.parked[at]);
+        let title = if looked { "Troupe looked at the page" } else { "Troupe couldn't look at the page" };
+        self.toasts.push(self.now, ToastKind::Info, title, Some(how.as_str()));
+    }
+
+    /// The link was replaced, and the looks for the forms at `lost` that were put aside get no answer.
+    pub(crate) fn say_looks_lost(&mut self, lost: Vec<usize>) {
+        for at in lost {
+            self.say_page_looked(at, false);
         }
     }
 
@@ -405,9 +502,17 @@ impl State {
     }
 
     /// A page could not be turned on from its row, and its form has the way on: a price that was
-    /// reached is still that low and needs another limit, or a look shows what is there now. Not over
-    /// a form that is open.
-    pub(in crate::crew) fn page_not_on(&mut self, id: &str, problem: CrewPageProblem) -> bool {
+    /// reached is still that low and needs another limit, or a look shows what is there now. The answer
+    /// can take a minute, so a person who has moved on only hears why.
+    pub(in crate::crew) fn page_not_on(&mut self, id: &str, problem: CrewPageProblem) {
+        if !self.routine_in_sight(id) || !self.page_form_with_way_on(id, problem) {
+            let name = self.crew_ui.routines.list.get(id).map_or("The routine", |routine| routine.name.as_str());
+            let title = format!("{name} is still off");
+            self.toast_error(&title, &format!("{}.", pages::problem_words(problem)));
+        }
+    }
+
+    fn page_form_with_way_on(&mut self, id: &str, problem: CrewPageProblem) -> bool {
         let opened = if pages::looks_again(problem) {
             self.look_from_form(id)
         } else {

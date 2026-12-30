@@ -155,22 +155,65 @@ pub fn money(amount: CrewAmount, currency: &str) -> String {
     }
 }
 
-/// An amount a person typed: "900.000", "Rp 900,000", "12.50", "12,5". Three digits behind a mark are
-/// thousands and one or two are hundredths, in every currency. None for anything else and for nothing.
-#[must_use]
-pub fn typed_amount(typed: &str) -> Option<CrewAmount> {
-    // The sign or the code of the currency may stand before or behind it, as in "Rp. 900.000,-".
-    let is_sign = |c: char| c.is_alphabetic() || c.is_whitespace() || matches!(c, '$' | '€' | '£' | '¥' | '₹' | '-');
-    let bare = typed.trim_matches(is_sign).trim_end_matches(['.', ',']);
-    let bare = if typed.contains(char::is_alphabetic) { bare.trim_start_matches('.') } else { bare };
-    let bare: String = bare.chars().filter(|c| !c.is_whitespace() && *c != '\'').collect();
+/// The signs people write beside an amount, each with the currencies it can stand for, the usual one first.
+const SIGNS: [(&str, &[&str]); 9] = [
+    ("Rp", &["IDR"]),
+    ("$", &["USD", "SGD", "AUD", "CAD", "HKD", "NZD"]),
+    ("US$", &["USD"]),
+    ("S$", &["SGD"]),
+    ("€", &["EUR"]),
+    ("£", &["GBP"]),
+    ("RM", &["MYR"]),
+    ("¥", &["JPY", "CNY"]),
+    ("₹", &["INR"]),
+];
+
+/// The code of the money that `word` names: "Rp", "idr" and "IDR" are IDR. One this client does not know
+/// counts only in capitals, because "ribu" cut short has three letters too.
+fn code(word: &str) -> Option<&str> {
+    let by_sign = SIGNS.iter().find(|(sign, _)| sign.eq_ignore_ascii_case(word)).map(|(_, codes)| codes[0]);
+    let by_code = || SIGNS.iter().flat_map(|(_, codes)| *codes).find(|code| code.eq_ignore_ascii_case(word)).copied();
+    let unknown = || (word.len() == 3 && word.bytes().all(|b| b.is_ascii_uppercase())).then_some(word);
+    by_sign.or_else(by_code).or_else(unknown)
+}
+
+/// How many times the number a short word behind it stands for, and what comes after that word. A capital
+/// "M" is a thousand times more in Indonesian than in English, so it is not read.
+fn times(after: &str) -> Option<(u64, &str)> {
+    if after.is_empty() || code(after).is_some() {
+        return Some((1, after));
+    }
+    let words = [("ribu", 1_000), ("rb", 1_000), ("k", 1_000), ("juta", 1_000_000), ("jt", 1_000_000)];
+    let short = words.into_iter().find_map(|(word, times)| {
+        let head = after.get(..word.len())?;
+        head.eq_ignore_ascii_case(word).then(|| (times, &after[word.len()..]))
+    });
+    let (times, rest) = short.or_else(|| after.strip_prefix('m').map(|rest| (1_000_000, rest)))?;
+    let rest = rest.trim_start_matches('.').trim();
+    (rest.is_empty() || code(rest).is_some()).then_some((times, rest))
+}
+
+/// The amount a person typed, and the money named before and behind it.
+fn read_typed(typed: &str) -> Option<(CrewAmount, [&str; 2])> {
+    let first = typed.find(|c: char| c.is_ascii_digit())?;
+    let end = typed.rfind(|c: char| c.is_ascii_digit())? + 1;
+    let before = typed[..first].trim();
+    let before = before.strip_suffix('.').filter(|word| !word.is_empty()).unwrap_or(before);
+    if !before.is_empty() && code(before).is_none() {
+        return None;
+    }
+    // "Rp. 900.000,-" ends in a mark and a dash.
+    let after = typed[end..].trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | '-' | '–'));
+    let (times, after) = times(after)?;
+    let bare: String = typed[first..end].chars().filter(|c| !c.is_whitespace() && *c != '\'').collect();
     let (whole, part) = match bare.rfind(['.', ',']) {
-        Some(at) if bare.len() - at != 4 => (&bare[..at], Some(&bare[at + 1..])),
+        // "1.500rb" can be read in two ways, so three digits behind a mark are nothing there.
+        Some(at) if times > 1 || bare.len() - at != 4 => (&bare[..at], Some(&bare[at + 1..])),
         _ => (bare.as_str(), None),
     };
     let is_number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let groups: Vec<&str> = whole.split(['.', ',']).collect();
-    let first_fits = groups.len() == 1 || (groups[0].len() <= 3 && !groups[0].starts_with('0'));
+    let first_fits = groups.len() == 1 || (groups[0].len() <= 3 && !groups[0].starts_with('0') && times == 1);
     let in_threes = groups.iter().skip(1).all(|group| group.len() == 3);
     let part_fits = part.is_none_or(|part| is_number(part) && part.len() <= 2);
     if !(first_fits && in_threes && part_fits && groups.iter().all(|group| is_number(group))) {
@@ -178,8 +221,39 @@ pub fn typed_amount(typed: &str) -> Option<CrewAmount> {
     }
     let whole: u64 = groups.concat().parse().ok()?;
     let part: u64 = format!("{:0<2}", part.unwrap_or("")).parse().ok()?;
-    let hundredths = whole.checked_mul(100)?.checked_add(part)?;
-    CrewAmount::of_hundredths(hundredths).filter(|amount| amount.hundredths() > 0)
+    let hundredths = whole.checked_mul(100)?.checked_add(part)?.checked_mul(times)?;
+    let amount = CrewAmount::of_hundredths(hundredths).filter(|amount| amount.hundredths() > 0)?;
+    Some((amount, [before, after]))
+}
+
+/// An amount a person typed: "900.000", "Rp 900,000", "12.50", "12,5", "900rb", "1,5 jt". Three digits
+/// behind a mark are thousands and one or two are hundredths, in every currency. None for nothing, and
+/// for any other letters: a wrong guess would wait for a price that never comes.
+#[must_use]
+pub fn typed_amount(typed: &str) -> Option<CrewAmount> {
+    read_typed(typed).map(|(amount, _)| amount)
+}
+
+/// Whether a person named another money than `currency` with the amount, as in "$50" for a price in rupiah.
+#[must_use]
+pub fn typed_in_another(typed: &str, currency: &str) -> bool {
+    let may_mean = |word: &str| {
+        let signs = |(sign, codes): &(&str, &[&str])| sign.eq_ignore_ascii_case(word) && codes.contains(&currency);
+        word.is_empty() || word.eq_ignore_ascii_case(currency) || SIGNS.iter().any(signs)
+    };
+    read_typed(typed).is_some_and(|(_, named)| !named.into_iter().all(may_mean))
+}
+
+/// The whole amount of what was typed, "Rp 900.000" for "900rb" and "900000", because a zero is easily
+/// missed. None where it stands there like that already. Without the page's `currency` it is in the money
+/// that was typed.
+#[must_use]
+pub fn written_out(typed: &str, currency: Option<&str>) -> Option<String> {
+    let (amount, named) = read_typed(typed)?;
+    let Some(currency) = currency.or_else(|| named.into_iter().find_map(code)) else {
+        return typed.contains(char::is_alphabetic).then(|| digits(amount, "IDR"));
+    };
+    (digits(amount, currency) != typed.trim()).then(|| money(amount, currency))
 }
 
 /// A price in the page's own words, and how Troupe read it where that can be read in two ways:
@@ -223,9 +297,27 @@ pub fn same_price<'a>(prices: &'a [CrewPagePrice], currency: &str, beside: Optio
     }
 }
 
-/// "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch." When the same words
-/// stand beside all of them, there is nothing to pick. One alone stands where the price was, but not
-/// with all of its words. None where the host named no prices, or too many to read in a line.
+/// What the page says beside each amount of a question, for the lines under [`unclear_words`], whole: "Rp
+/// 850.000 · Mulai dari". A person knows by them which price it is. None where they are all the same.
+#[must_use]
+pub fn unclear_lines(prices: &[CrewPagePrice]) -> Vec<String> {
+    if let [one] = prices {
+        return one.beside.iter().map(|words| format!("Beside it on the page: {words}")).collect();
+    }
+    if !matches!(prices.len(), 2 | 3) || choices(prices).len() < 2 {
+        return Vec::new();
+    }
+    let line = |price: &CrewPagePrice| match &price.beside {
+        Some(words) => format!("{} · {words}", unbroken(price)),
+        None => unbroken(price),
+    };
+    prices.iter().map(line).collect()
+}
+
+/// "There are two prices now. Pick the one to watch.", with [`unclear_lines`] under it. When the same
+/// words stand beside all of them, there is nothing to pick, and the amounts are in the sentence. One
+/// alone stands where the price was, but not with all of its words. None where the host named no prices,
+/// or too many to read in a few lines.
 #[must_use]
 pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
     if let [one] = prices {
@@ -236,10 +328,12 @@ pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
         3 => "three",
         _ => return None,
     };
+    if choices(prices).len() > 1 {
+        return Some(format!("There are {count} prices now. Pick the one to watch."));
+    }
     let shown: Vec<String> = prices.iter().map(unbroken).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
-    let way = if choices(prices).len() > 1 { "Pick the one to watch." } else { "Troupe can watch the lowest one." };
-    Some(format!("There are {count} prices now: {}. {way}", name_list(&shown)))
+    Some(format!("There are {count} prices now: {}. Troupe can watch the lowest one.", name_list(&shown)))
 }
 
 /// The reason with this code. None for one that is not about a page.

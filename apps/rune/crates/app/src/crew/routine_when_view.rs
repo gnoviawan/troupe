@@ -131,7 +131,7 @@ pub(super) fn when_part(
             out = out.child(row().w_full().px(14.0).pb(10.0).child(start_switch(s, t, draft, touch)));
         }
         if draft.is_page() {
-            out = out.children(page_view::rows(s, t, draft, locked, touch));
+            out = out.children(page_view::rows(t, draft, locked, touch));
         } else if draft.is_app() && let Owner::Member(m) = owner {
             let rows = routine_event_view::source_rows(s, t, draft, m, locked, touch, menus);
             out = out.children(rows.first);
@@ -140,7 +140,7 @@ pub(super) fn when_part(
             out = out.child(when_picker(s, t, draft, locked, touch, menus));
         }
     } else if draft.is_page() {
-        out = out.children(page_view::folded(s, t, draft, locked, touch));
+        out = out.children(page_view::folded(t, draft, touch));
     } else if draft.is_app() {
         let event = &draft.event;
         let looks = app_source_view::looks_for_words(&event.picker);

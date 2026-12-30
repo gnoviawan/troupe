@@ -14,6 +14,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::whose::{self, Still};
 use crate::State;
 use crate::crew::about::part;
+use crate::crew::routine_app::watch;
 use crate::crew::routine_parts::{FADE, device_zone, when_words};
 use crate::ids::now_ms;
 
@@ -47,6 +48,10 @@ fn line(s: &State, t: &Tokens, routine: &CrewRoutine) -> (String, Color) {
     let c = &t.colors;
     if routine.proposed {
         return ("Check before it's on".to_owned(), c.warning);
+    }
+    // It asks something or cannot look, which is no failed run. Alone it has room beside the talk.
+    if routine.is_page() && routine.is_failing() && !whose::nobody(s, routine) {
+        return (watch::cannot(routine).to_owned(), c.warning);
     }
     let now = now_ms() as i64;
     let quiet = c.muted_foreground;
