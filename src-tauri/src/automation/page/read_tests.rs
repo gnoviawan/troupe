@@ -6,7 +6,7 @@ use url::Url;
 
 use super::fetch::Fetched;
 use super::look::{read_page, Reading};
-use super::{price, PriceLimit};
+use super::PriceLimit;
 
 fn read(html: &str) -> Result<Reading, CrewPageProblem> {
     read_page(Fetched {
@@ -32,7 +32,7 @@ fn prices(html: &str) -> Vec<[String; 2]> {
         let beside = price.beside.unwrap_or_default();
         [format!("{} {}", price.shown, price.currency), beside]
     };
-    page.prices.into_iter().map(read).collect()
+    page.prices.list.into_iter().map(read).collect()
 }
 
 fn one_price(html: &str) -> String {
@@ -301,7 +301,8 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     ))
     .unwrap();
     let pick = |currency: &str, beside: Option<&str>| {
-        price::pick(&page.prices, &limit(currency, beside)).map(|price| price.shown.clone())
+        let picked = page.prices.pick(&limit(currency, beside), None);
+        picked.map(|(price, _)| price.shown.clone())
     };
     assert_eq!(pick("IDR", Some("paket 1 KG")), Ok("Rp 210.000".into()));
     assert_eq!(pick("IDR", Some("1 kg")), Ok("Rp 210.000".into()));
@@ -316,6 +317,7 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
         Err(CrewPageProblem::PriceUnclear)
     );
     assert_eq!(pick("EUR", None), Err(CrewPageProblem::OtherCurrency));
-    let none = price::pick(&[], &limit("IDR", None)).err();
+    let none = read(&shop("")).unwrap().prices;
+    let none = none.pick(&limit("IDR", None), None).err();
     assert_eq!(none, Some(CrewPageProblem::NoPrice));
 }

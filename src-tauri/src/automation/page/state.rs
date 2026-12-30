@@ -11,7 +11,8 @@ use super::compare::{changes, leave_out, steady, with_dates, with_only, Change, 
 use super::dates::{day_of, Days};
 use super::fetch::{Mark, Refusal};
 use super::look::{Looked, Reading};
-use super::{address, money, price, PageTell, PageWatch, PriceLimit};
+use super::price::Place as PricePlace;
+use super::{address, money, PageTell, PageWatch, PriceLimit};
 use crate::automation::events::RunEvent;
 
 const MINUTE_MS: i64 = 60 * 1000;
@@ -63,6 +64,8 @@ pub(in crate::automation) struct PageState {
     told: Vec<i64>,
     waits: bool,
     price: Option<CrewPagePrice>,
+    /// Where the price stood at the first look. One at another place never counts.
+    price_at: Option<PricePlace>,
     /// Failed looks in a row, and those of them with an answer.
     failures: u32,
     answered: u32,
@@ -167,8 +170,8 @@ impl PageState {
     ) -> Option<CrewPageProblem> {
         match &watch.tell {
             PageTell::Changes => (!reading.has_words()).then_some(CrewPageProblem::NeedsBrowser),
-            PageTell::PriceUnder(limit) => match price::pick(&reading.prices, limit) {
-                Ok(price) if price.amount < limit.under => Some(CrewPageProblem::AlreadyUnder),
+            PageTell::PriceUnder(limit) => match reading.prices.pick(limit, None) {
+                Ok((price, _)) if price.amount < limit.under => Some(CrewPageProblem::AlreadyUnder),
                 Ok(_) => None,
                 Err(problem) => Some(problem),
             },
@@ -332,7 +335,9 @@ impl PageState {
     ) -> Result<(Verdict, Next), Refusal> {
         let price = match looked {
             Looked::Read(reading) => {
-                let price = price::pick(&reading.prices, limit)?.clone();
+                let (price, at) = reading.prices.pick(limit, self.price_at.as_ref())?;
+                let price = price.clone();
+                self.price_at.get_or_insert(at);
                 self.found(&reading);
                 self.mark = reading.mark;
                 price

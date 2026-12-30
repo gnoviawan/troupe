@@ -1869,7 +1869,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 | `page_needs_browser` | it has almost no text until its own programs run |
 | `page_unreadable` | over 2 MB, or a picture or a PDF file and not a page |
 | `page_moved` | the address leads to another site |
-| `page_no_price` | there is no price Troupe can read |
+| `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
 | `page_price_unclear` | there are several, and `beside` does not pick one |
 | `page_other_currency` | the price is in another currency than `currency` |
 | `page_already_under` | only on turning on: the price is under the limit now |
@@ -1895,7 +1895,10 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
   one, as it then moves along with the days; and when it cannot be read for sure:
   "03/04/2026", a weekday, "yesterday". A date without a year is the nearest one.
   Read in English and Indonesian.
-- **A price** is told once, when it is under the limit in two looks a minute apart. The
+- **A price** is known by its place: the data a shop puts on the page for search
+  engines, or the words beside it in the text. An amount at another place is another
+  price and is never told. Without one at its place it is `page_no_price`.
+- **It is told** once, when it is under the limit in two looks a minute apart. The
   routine then turns itself off with `over: "reached"`, in the write that records the
   run. `set_enabled` with `true` watches it again.
 - **At most four** runs of a routine for changes in 24 hours. What changes after that

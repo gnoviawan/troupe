@@ -304,6 +304,65 @@ fn a_price_that_is_low_for_a_minute_is_not_told() {
     );
 }
 
+/// A page with the price in the data of the shop, beside another one in its text.
+fn shop(name: &str, amount: &str, text: &str) -> String {
+    let data = json!({
+        "@type": "Product", "name": name, "offers": { "price": amount, "priceCurrency": "IDR" }
+    });
+    let text = price(text);
+    format!(r#"<script type="application/ld+json">{data}</script>{text}"#)
+}
+
+#[test]
+fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
+    let shipping = "Gratis ongkir mulai Rp 50.000";
+    let by_shop = |name: &str, amount: &str| shop(name, amount, shipping);
+    let gone = ("fail", Next::AsPlanned);
+    // The price was in the text, or in the data of the shop.
+    for before in [price("Rp 1.150.000"), by_shop("Kopi", "1150000")] {
+        let mut it = Watched::under(900_000);
+        assert_eq!(it.look(&before), QUIET);
+        for led in [QUIET, gone, QUIET] {
+            assert_eq!(it.look(&price(shipping)), led);
+        }
+        let view = it.state.view(&it.watch, None);
+        assert_eq!(view.problem, Some(CrewPageProblem::NoPrice));
+        assert_eq!(view.over, None);
+        // It is for sale again.
+        assert_eq!(it.look(&before), QUIET);
+        it.told(
+            &before
+                .replace("1.150.000", "850.000")
+                .replace("1150000", "850000"),
+        );
+    }
+    // The shop's own data is the price under any name.
+    let mut it = Watched::under(900_000);
+    it.look(&by_shop("Kopi", "1150000"));
+    it.told(&by_shop("Kopi, promo akhir tahun", "850000"));
+}
+
+#[test]
+fn another_size_is_not_the_one_that_was_picked() {
+    let sizes = |small: &str, large: &str| {
+        let row = |size: &str, amount: &str| match amount {
+            "" => String::new(),
+            amount => format!("<p>Paket {size}: {amount}</p>"),
+        };
+        price(&format!("{}{}", row("250 g", small), row("1 kg", large)))
+    };
+    let mut it = Watched::under(900_000);
+    let PageTell::PriceUnder(limit) = &mut it.watch.tell else {
+        unreachable!()
+    };
+    limit.beside = Some("Paket 1 kg".into());
+    assert_eq!(it.look(&sizes("Rp 60.000", "Rp 950.000")), QUIET);
+    // Only the small one is left, then one that says nothing.
+    assert_eq!(it.look(&sizes("Rp 60.000", "")), QUIET);
+    assert_eq!(it.look(&price("Rp 60.000")).0, "fail");
+    it.told(&sizes("Rp 60.000", "Rp 880.000"));
+}
+
 #[test]
 fn a_price_that_cannot_be_watched_is_refused_when_it_is_turned_on() {
     use CrewPageProblem::{AlreadyUnder, NoPrice, OtherCurrency, PriceUnclear};

@@ -1,9 +1,10 @@
 //! One look at a page: fetched, and read into lines and prices.
 
-use troupe_protocol::ws::{CrewPagePrice, CrewPageProblem, CrewPageTried};
+use troupe_protocol::ws::{CrewPageProblem, CrewPageTried};
 use url::Url;
 
 use super::fetch::{Ask, Fetched, Got, Mark, Refusal};
+use super::price::Prices;
 use super::{address, html, price, Fetcher, PageState, PageWatch};
 
 /// Lines of a page that a person sees before it is watched.
@@ -25,7 +26,7 @@ pub(in crate::automation) struct Reading {
     pub(super) url: Url,
     pub(super) mark: Option<Mark>,
     pub(super) lines: Vec<String>,
-    pub(super) prices: Vec<CrewPagePrice>,
+    pub(super) prices: Prices,
 }
 
 impl Fetcher {
@@ -72,7 +73,7 @@ impl Fetcher {
             changes: page.has_words(),
             preview: page.lines.iter().take(PREVIEW_LINES).map(cut).collect(),
             found_at: (page.url != url).then(|| page.url.to_string()),
-            prices: page.prices,
+            prices: page.prices.list,
         })
     }
 }
@@ -100,7 +101,7 @@ pub(super) fn read_page(page: Fetched) -> Result<Reading, Refusal> {
         return Err(CrewPageProblem::SignInNeeded.into());
     }
     let prices = price::prices(&page, &lines);
-    if letters < html::LITTLE && prices.is_empty() {
+    if letters < html::LITTLE && prices.list.is_empty() {
         return Err(CrewPageProblem::NeedsBrowser.into());
     }
     Ok(Reading {

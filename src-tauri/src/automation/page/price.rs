@@ -4,6 +4,7 @@
 //! the words beside it.
 
 use dom_query::{Document, NodeRef};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 
@@ -86,65 +87,128 @@ const CURRENCIES: [(&str, &str); 58] = [
 /// Has no cents, so "3.500" is three and a half thousand.
 const WHOLE: [&str; 4] = ["IDR", "VND", "KRW", "JPY"];
 
+/// The prices of one page. All of them come from the same place on it.
+#[derive(Clone)]
+pub(super) struct Prices {
+    pub list: Vec<CrewPagePrice>,
+    /// From the data of the shop, and not from the text.
+    by_shop: bool,
+}
+
+/// Where the price stood that is watched. An amount at another place is another
+/// price, such as from when on the shipping is free.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Place {
+    by_shop: bool,
+    /// The words beside it, as [`plain`] has them.
+    beside: String,
+}
+
 /// The prices of `page`, whose text is `lines`. Empty also when all that is for
 /// sale there is sold out.
-pub(super) fn prices(page: &Document, lines: &[String]) -> Vec<CrewPagePrice> {
+pub(super) fn prices(page: &Document, lines: &[String]) -> Prices {
+    let by_shop = |list| Prices {
+        list,
+        by_shop: true,
+    };
     let mut lowest = None;
     for read in [from_data, from_marks, from_meta] {
         let offers = read(page);
         if offers.prices.is_empty() {
             if offers.sold_out {
-                return Vec::new();
+                return by_shop(Vec::new());
             }
             continue;
         }
         match settled(offers.prices) {
-            Ok(prices) => return prices,
+            Ok(prices) => return by_shop(prices),
             Err(least) => lowest = lowest.or(Some(least)),
         }
     }
     let in_text = from_text(lines);
     if in_text.is_empty() {
-        lowest.into_iter().collect()
+        by_shop(lowest.into_iter().collect())
     } else {
-        in_text
+        Prices {
+            list: in_text,
+            by_shop: false,
+        }
     }
 }
 
-/// The price that `limit` is about.
-pub(super) fn pick<'a>(
-    prices: &'a [CrewPagePrice],
-    limit: &PriceLimit,
-) -> Result<&'a CrewPagePrice, CrewPageProblem> {
-    let same: Vec<&CrewPagePrice> = prices
-        .iter()
-        .filter(|price| price.currency == limit.currency)
-        .collect();
-    if same.is_empty() {
-        return Err(if prices.is_empty() {
-            CrewPageProblem::NoPrice
-        } else {
-            CrewPageProblem::OtherCurrency
-        });
-    }
-    let found = match (&limit.beside, &same[..]) {
-        (None, [only]) => Some(*only),
-        (None, _) => None,
-        (Some(_), [only]) if only.beside.is_none() => Some(*only),
-        (Some(words), _) => {
-            let words = plain(words);
-            let beside = |price: &&CrewPagePrice| price.beside.as_deref().map(plain);
-            let exact = same
-                .iter()
-                .find(|price| beside(price).as_ref() == Some(&words));
-            let mut near = same.iter().filter(|price| {
-                beside(price).is_some_and(|own| own.contains(&words) || words.contains(&own))
+impl Prices {
+    /// The price that `limit` is about, and its place: the one at `known`, else,
+    /// at the first look, the one that a person can tell.
+    pub(super) fn pick(
+        &self,
+        limit: &PriceLimit,
+        known: Option<&Place>,
+    ) -> Result<(&CrewPagePrice, Place), CrewPageProblem> {
+        let same = self.list.iter();
+        let same: Vec<&CrewPagePrice> = same
+            .filter(|price| price.currency == limit.currency)
+            .collect();
+        if same.is_empty() {
+            return Err(if self.list.is_empty() {
+                CrewPageProblem::NoPrice
+            } else {
+                CrewPageProblem::OtherCurrency
             });
-            let near = near.next().filter(|_| near.next().is_none());
-            exact.or(near).copied()
         }
+        let found = match known {
+            Some(place) => self.at(place, &same, limit)?,
+            None => chosen(&same, limit).ok_or(CrewPageProblem::PriceUnclear)?,
+        };
+        let place = Place {
+            by_shop: self.by_shop,
+            beside: words_of(found),
+        };
+        Ok((found, place))
+    }
+
+    /// The price at `place` again. The shop's own data has it whatever it is
+    /// called now, unless a person picked one of several there.
+    fn at<'a>(
+        &self,
+        place: &Place,
+        same: &[&'a CrewPagePrice],
+        limit: &PriceLimit,
+    ) -> Result<&'a CrewPagePrice, CrewPageProblem> {
+        if place.by_shop != self.by_shop {
+            return Err(CrewPageProblem::NoPrice);
+        }
+        let mut each = same.iter().copied();
+        let there = each.find(|price| words_of(price) == place.beside);
+        let has_any_name = self.by_shop && limit.beside.is_none();
+        match (there, same.len()) {
+            (Some(there), _) => Ok(there),
+            (None, 1) if has_any_name => Ok(same[0]),
+            (None, _) if has_any_name => Err(CrewPageProblem::PriceUnclear),
+            (None, _) => Err(CrewPageProblem::NoPrice),
+        }
+    }
+}
+
+/// The only one of `same`, or the one beside the words of `limit`.
+fn chosen<'a>(same: &[&'a CrewPagePrice], limit: &PriceLimit) -> Option<&'a CrewPagePrice> {
+    let Some(words) = &limit.beside else {
+        return match same {
+            [only] => Some(*only),
+            _ => None,
+        };
     };
-    found.ok_or(CrewPageProblem::PriceUnclear)
+    let words = plain(words);
+    let exact = same.iter().find(|price| words_of(price) == words);
+    let mut near = same.iter().filter(|price| {
+        let own = words_of(price);
+        !own.is_empty() && (own.contains(&words) || words.contains(&own))
+    });
+    let near = near.next().filter(|_| near.next().is_none());
+    exact.or(near).copied()
+}
+
+fn words_of(price: &CrewPagePrice) -> String {
+    price.beside.as_deref().map(plain).unwrap_or_default()
 }
 
 /// Letters and digits, in lower case, a space between the words.
@@ -179,7 +243,7 @@ fn settled(prices: Vec<CrewPagePrice>) -> Result<Vec<CrewPagePrice>, CrewPagePri
     }
     let mut told: Vec<(String, CrewPagePrice)> = Vec::new();
     for price in &different {
-        let words = price.beside.as_deref().map(plain).unwrap_or_default();
+        let words = words_of(price);
         if words.is_empty() {
             continue;
         }
