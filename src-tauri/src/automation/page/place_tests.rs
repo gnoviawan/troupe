@@ -75,7 +75,7 @@ const LOW: &str = "Rp 850.000";
 const BOTH: Found = Unclear(&[OLD, LOW]);
 
 /// The price of `WAS` fell, and the page says so in the words of shops.
-const FELL: [(&str, Found); 28] = [
+const FELL: [(&str, Found); 31] = [
     ("Kopi Gayo / Rp 850.000", Price(LOW)),
     ("Kopi Gayo / Rp 850.000 Hemat 26%", Price(LOW)),
     ("Kopi Gayo / Hemat 26% / Rp 850.000", Price(LOW)),
@@ -132,6 +132,12 @@ const FELL: [(&str, Found); 28] = [
         BOTH,
     ),
     ("Kopi Gayo / Rp 1.150.000 / Promo diskon Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 / Bayar cuma Rp 850.000", BOTH),
+    ("Kopi Gayo / Rp 1.150.000 / Setelah kupon Rp 850.000", BOTH),
+    (
+        "Kopi Gayo / Rp 1.150.000 / Harga setelah voucher Rp 850.000",
+        BOTH,
+    ),
     // It may be the price, or what is saved, or that of members.
     ("Kopi Gayo / Potongan harga Rp 850.000", Unclear(&[LOW])),
     ("Kopi Gayo / Khusus member Rp 850.000", Unclear(&[LOW])),
@@ -216,6 +222,14 @@ fn a_price_that_stayed_is_still_the_price_whatever_changes_around_it() {
         ),
         (WAS, "Kopi Gayo / Pilihan redaksi / Rp 1.150.000"),
         // Below it.
+        (
+            WAS,
+            "Kopi Gayo / Rp 1.150.000 / Kopi Bali / Harga: Rp 90.000",
+        ),
+        (
+            WAS,
+            "Kopi Gayo / Rp 1.150.000 / Gratis ongkir setelah belanja Rp 50.000",
+        ),
         (WAS, "Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 95.000"),
         (
             WAS,
@@ -271,6 +285,13 @@ fn another_product_is_never_the_price() {
         (WAS, None, "Kopi Gayo / Cicilan Rp 95.000/bulan", &NoPrice),
         (WAS, None, "Kopi Gayo / 3 x Rp 283.000", &NoPrice),
         (WAS, None, "Teh Melati / Rp 60.000", &NoPrice),
+        // The neighbour in a list is another one now.
+        (
+            "Kopi Gayo / Rp 1.150.000 / Kopi Toraja / Rp 95.000",
+            Some("Kopi Gayo"),
+            "Kopi Gayo / Rp 1.150.000 / Kopi Bali / Rp 90.000",
+            &Price(OLD),
+        ),
         // One of several.
         (
             sizes,

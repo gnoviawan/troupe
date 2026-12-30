@@ -160,6 +160,14 @@ const OF_A_SALE: [&str; 12] = [
     "khusus", "member", "jadi",
 ];
 
+/// May be said of any price, so it counts only right below the watched one.
+const OF_WHAT_IS_PAID: [&str; 11] = [
+    "harga", "price", "bayar", "pay", "hanya", "cuma", "only", "sekarang", "now", "setelah",
+    "after",
+];
+/// "Setelah kupon" is what is paid.
+const COUPONS: [&str; 5] = ["kupon", "voucher", "coupon", "cashback", "potongan"];
+
 /// Letters and digits, in lower case, a space between the words.
 pub(super) fn plain(text: &str) -> String {
     let words = text
@@ -261,6 +269,10 @@ impl Words {
     pub(super) fn are_of_a_sale(&self) -> bool {
         has(&self.said, &OF_A_SALE)
     }
+
+    pub(super) fn are_of_what_is_paid(&self) -> bool {
+        has(&self.said, &OF_WHAT_IS_PAID)
+    }
 }
 
 fn has(said: &str, words: &[&str]) -> bool {
@@ -271,7 +283,9 @@ fn has(said: &str, words: &[&str]) -> bool {
 /// "potongan harga" may be either.
 fn kind_of(said: &str) -> Kind {
     let words: Vec<&str> = said.split(' ').collect();
-    let is_named = has(said, &PRICE) || has(said, &["promo"]);
+    let is_after =
+        |pair: &[&str]| matches!(pair, ["setelah" | "after", coupon] if COUPONS.contains(coupon));
+    let is_named = has(said, &PRICE) || has(said, &["promo"]) || words.windows(2).any(is_after);
     let doubt = if is_named {
         Kind::Unsure
     } else {

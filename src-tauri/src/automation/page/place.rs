@@ -7,7 +7,7 @@
 //! 2. It is the watched price only when its own words and the lines above both are
 //!    those that were picked.
 //! 3. When only a part of them is, it is in doubt. So is a new and lower amount in
-//!    the same line, or one that says it is on sale.
+//!    the same line, or one that says it is on sale or what is paid.
 //! 4. One amount that is the price, and none in doubt: that is it. None of either:
 //!    there is no price. All else is for a person to pick, never silence and never
 //!    "reached".
@@ -96,6 +96,16 @@ impl Name {
         } else {
             Fit::No
         }
+    }
+
+    /// Whether no other name stands between them.
+    fn stands_under_those_of(&self, other: &Self) -> bool {
+        self.above.len() == other.above.len()
+            && self
+                .above
+                .iter()
+                .zip(&other.above)
+                .all(|(own, other)| own.are(other))
     }
 
     fn is_of_a_sale(&self) -> bool {
@@ -197,7 +207,9 @@ impl Place {
         }
         match price {
             Some(price) => {
-                let is_beside = spot.line == price.line;
+                let (own, of_price) = (&spot.name, &price.name);
+                let is_beside = spot.line == price.line
+                    || (own.stands_under_those_of(of_price) && own.front.are_of_what_is_paid());
                 let is_whole = !spot.name.is_part || self.name.is_part;
                 is_whole
                     && spot.amount() < price.amount()
