@@ -669,7 +669,7 @@ impl State {
 
     /// `queuedFileUris`: the files that the prompts still waiting in a session link to: held
     /// steers, then its queue.
-    pub(crate) fn queued_file_uris(&self, session_id: &str) -> Vec<String> {
+    pub fn queued_file_uris(&self, session_id: &str) -> Vec<String> {
         let held = self.book.parked_steers.get(session_id);
         let queue = self.prompt_queues.get(session_id);
         held.into_iter()

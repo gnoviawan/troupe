@@ -8,13 +8,20 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { phoneWidth } = vi.hoisted(() => ({ phoneWidth: { value: false } }))
+const { phoneWidth, serverAddress } = vi.hoisted(() => ({
+  phoneWidth: { value: false },
+  serverAddress: { value: '' }
+}))
 
 vi.mock('@/hooks/use-mobile-web-shell', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/hooks/use-mobile-web-shell')>()
   return { ...actual, useMobileWebShell: () => phoneWidth.value }
 })
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
+vi.mock('@/lib/ipc/http', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/ipc/http')>()
+  return { ...actual, serverBase: () => serverAddress.value }
+})
 
 import type { CanvasOpenInfo } from '@shared/types/canvas.types'
 import { COLOR_THEME_CHANGED_EVENT } from '@/lib/themes'
@@ -91,6 +98,7 @@ const setCanvasVisible = vi.fn().mockResolvedValue(undefined)
 
 beforeEach(() => {
   phoneWidth.value = false
+  serverAddress.value = window.location.origin
   setCanvasVisible.mockClear()
   useCanvasStore.setState({ ...original, setCanvasVisible }, true)
 })
@@ -111,6 +119,24 @@ describe('CanvasPanel', () => {
     )
     expect(iframe.dataset.canvasMountSeq).toBe('4')
     expect(screen.getByText('Loading editor…')).toBeTruthy()
+  })
+
+  it('loads the editor from the connected computer when another host served the page (#3129)', () => {
+    serverAddress.value = 'https://home.example'
+    setPhase({ kind: 'loading', mount: { mountSeq: 4, info: { ...INFO, baseUrl: '' } } })
+    renderPanel()
+
+    const iframe = screen.getByTitle('Canvas — design.figcraft') as HTMLIFrameElement
+    expect(new URL(iframe.src).origin).toBe('https://home.example')
+  })
+
+  it('says why the editor cannot open over a Troupe Connect relay (#3129)', () => {
+    serverAddress.value = 'https://connect.example/v1/relay/host-1'
+    setPhase({ kind: 'loading', mount: { mountSeq: 4, info: { ...INFO, baseUrl: '' } } })
+    renderPanel()
+
+    expect(screen.queryByTitle('Canvas — design.figcraft')).toBeNull()
+    expect(screen.getByText(/reaches the computer through Troupe Connect/)).toBeTruthy()
   })
 
   it('lays the iframe over the visible panel', async () => {

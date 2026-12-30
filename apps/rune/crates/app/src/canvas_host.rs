@@ -85,6 +85,17 @@ pub(crate) fn theme_tokens(t: &Tokens) -> Value {
     })
 }
 
+/// Where the browser loads the editor page from: the address `/canvas/open` named, else the
+/// computer at `address`, which need not be the one that served this page. `None` over a Troupe
+/// Connect relay: it needs a header on every request, which an `<iframe>` cannot send.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn editor_base(open_base: &str, address: &str) -> Option<String> {
+    if !open_base.is_empty() {
+        return Some(open_base.to_owned());
+    }
+    client::host_pin::relay_host_id(address).is_none().then(|| address.trim_end_matches('/').to_owned())
+}
+
 /// Splits `text` starting at `start` on a UTF-8 char boundary, at most `max_bytes` long.
 pub(crate) fn slice_end_utf8(text: &str, start: usize, max_bytes: usize) -> usize {
     let mut end = (start + max_bytes).min(text.len());
@@ -679,6 +690,13 @@ impl State {
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let address = self.session.host.as_ref().map(|h| h.address()).unwrap_or_default();
+            let Some(base_url) = editor_base(&info.base_url, address) else {
+                self.session.canvases.editor_unreachable(project_id, info.mount_seq);
+                wake();
+                return;
+            };
+            let info = OpenInfo { base_url, ..info };
             let name = self
                 .session.canvases
                 .session(project_id)
