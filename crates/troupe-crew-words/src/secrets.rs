@@ -242,13 +242,19 @@ fn is_label_of(line: &str, next: &str) -> bool {
     let Some(value) = below.next() else { return false; };
     match named {
         Some(Label::Password) => {
-            let is_alone = words.len() <= 4 && !is_item && below.next().is_none();
+            let is_alone = words.len() <= 4 && !is_item && !is_greeting(value) && below.next().is_none();
             mixed_word(value) || (is_alone && !STATES.contains(&plain(value).as_str()))
         }
         Some(Label::Secret | Label::Name) => mixed_word(value),
         Some(Label::Code) => is_code(value),
         Some(Label::Weak) | None => false,
     }
+}
+
+/// Whether `word` is written as an ordinary one that begins a line: "Thanks", "Hello!".
+fn is_greeting(word: &str) -> bool {
+    let mut letters = word.trim_matches(|c: char| !c.is_alphanumeric()).chars();
+    letters.next().is_some_and(char::is_uppercase) && letters.all(char::is_lowercase)
 }
 
 fn ends_sentence(word: &str) -> bool {
@@ -332,9 +338,11 @@ fn assigned(label: Label, mark: Option<char>, gap: &[String], rest: &[Piece<'_>]
         Label::Password if mark.is_none() => !STATES.contains(&plain(value).as_str()) && (named || mixed_word(value)),
         Label::Secret if mark.is_none() => mixed_word(value),
         Label::Password | Label::Secret => named || mixed_word(value),
-        // "Sandi: kopisusu" is one, and "Sandi: sudah bayar" is what he says.
+        // "Sandi: kopisusu" is one, "Sandi: sudah bayar" is what he says, and "Sandi: 081234567890" is how
+        // to reach him.
         Label::Name => mixed_word(value)
-            || (mark.is_some() && (owned || (gap.is_empty() && !matches!(rest.get(at + 1), Some(Piece::Word(_)))))),
+            || (mark.is_some() && value.chars().any(char::is_alphabetic)
+                && (owned || (gap.is_empty() && !matches!(rest.get(at + 1), Some(Piece::Word(_)))))),
         Label::Code => gap.len() <= 3 && is_code(value),
         Label::Weak => gap.is_empty() && mark.is_some_and(|mark| mark == '=' || (value.len() >= 6 && mixed_word(value))),
     }

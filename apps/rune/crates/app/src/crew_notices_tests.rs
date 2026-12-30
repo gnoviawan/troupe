@@ -74,6 +74,8 @@ fn a_chat_that_loads_later_does_not_ping_again() {
         leo_asks(&mut s, id);
         s.notify_tick(at, true);
     }
+    assert_eq!(bodies(&s), [ASKS], "the list can still bring what the second is about");
+    s.notify_tick(5.0, true);
     assert_eq!(bodies(&s), [ASKS, "Leo needs you."], "one for each request, and the list does not have the second");
 }
 
