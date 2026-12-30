@@ -7,7 +7,7 @@ use troupe_crew_words::talks::Talk;
 use super::live::Live;
 use super::model::{Entry, Turn, DEFAULT_PAGE};
 use super::store::{Page, RoomStore};
-use crate::crew::model::validate_slug;
+use crate::crew::model::{validate_slug, CrewGroup};
 use crate::crew::routine_chat::summary_line;
 use crate::crew::CrewStore;
 use crate::web::watch::WatchKind;
@@ -33,8 +33,10 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 }
 
 /// The state and every delta of the `groups` scope. A group nobody wrote in
-/// has `lastAt` 0 and no `last`. `unread`, `readRev` and `saidRev` are how far
-/// it was read, and are left out when that is not known. `handoffsRev` changes
+/// has `lastAt` 0 and no `last`. A `last` that a routine posted has `routine: true`,
+/// so nobody reads it as the person's own words. `unread`, `readRev` and `saidRev` are how far
+/// it was read, and are left out when that is not known. `routineEnded` is the run
+/// that ended last ([`routine_ended`]). `handoffsRev` changes
 /// when a hand-off is stored or ends. `unseen` are the talks with words from the
 /// messenger that nobody looked at in Troupe, each with the ids of these
 /// messages; a client names the talk and its `rev` in `crew_talk_seen` once each
@@ -56,10 +58,18 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
                 "lastAt": summary.last.as_ref().map_or(0, |last| last.at),
             });
             if let Some(last) = summary.last {
+                // The answer to a routine is by the member, and not marked.
+                let is_routines = last.by_routine && last.member.is_none();
                 value["last"] = json!({
                     "memberId": last.member.map(|by| by.id),
                     "line": summary_line(&last.text).unwrap_or_default(),
                 });
+                if is_routines {
+                    value["last"]["routine"] = json!(true);
+                }
+            }
+            if let Some(ended) = routine_ended(store, group) {
+                value["routineEnded"] = ended;
             }
             match store.read_mark(&group.id) {
                 Ok(mark) => {
@@ -91,6 +101,29 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
         Err(error) => log::warn!("[crew-rooms] unseen words could not be read: {error}"),
     }
     value
+}
+
+/// The run of a routine in `group` that ended last, for the notice of the app. A
+/// group that keeps to itself tells nobody outside of it.
+fn routine_ended(store: &RoomStore, group: &CrewGroup) -> Option<Value> {
+    if group.keeps_to_itself {
+        return None;
+    }
+    let turn = store.last_run(&group.id).unwrap_or_else(|error| {
+        log::warn!(
+            "[crew-rooms] the last run in {} is not known: {error}",
+            group.id
+        );
+        None
+    })?;
+    let by = turn.routine?;
+    Some(json!({
+        "runId": by.run_id,
+        "id": by.id,
+        "name": by.name,
+        "at": turn.finished_at,
+        "how": turn.state,
+    }))
 }
 
 /// The newest entries of a `group:<id>` scope, and that this host takes a

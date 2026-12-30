@@ -418,6 +418,11 @@ pub enum NodeSpec {
         message: Template,
         #[serde(default = "default_chat_timeout_ms")]
         timeout_ms: u64,
+        /// The member who answers in a group's routine. Left out when the group
+        /// decides, and in a member's; no schema offers it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        answers: Option<String>,
     },
     /// Thinks about what is new in a crew member's app and leaves ideas.
     /// Only in a look, which the host makes itself; no schema offers it.

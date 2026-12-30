@@ -20,6 +20,7 @@ use crate::crew::made::TurnsOf;
 use crate::crew::messenger::{self, store::ReadUpTo};
 use crate::crew::rooms::model::{Entry, RoomError};
 use crate::crew::rooms::sink::{Later, SaidLater};
+use crate::crew::rooms::store::STILL_WORKING;
 
 /// So long an answer waits until it is known what the turn made. The app waits
 /// as long before it says that somebody is done.
@@ -223,7 +224,8 @@ impl RoomsEngine {
         chat.map_or(Limit::No, |chat| self.limit_of(chat))
     }
 
-    fn limit_of(&self, chat: &str) -> Limit {
+    /// Whether `chat` waits for the limit of its AI.
+    pub(crate) fn limit_of(&self, chat: &str) -> Limit {
         match self.sink.resumes_at(chat) {
             Some(at) => Limit::Until(at),
             None if self.sink.is_limited(chat) => Limit::Reached,
@@ -340,7 +342,7 @@ impl RoomsEngine {
     fn why_not(&self, turn: &Turn) -> WhyNot {
         match turn.reason.as_deref().unwrap_or_default() {
             "host_stopped" => return WhyNot::HostStopped,
-            super::deliver::STILL_WORKING => return WhyNot::StillWorks,
+            STILL_WORKING => return WhyNot::StillWorks,
             CannotAsk::REASON => return WhyNot::CannotAsk,
             "member_gone" | "not_in_group" => return WhyNot::Gone,
             "waited_too_long" | "no_free_place" => return WhyNot::WaitedTooLong,
@@ -394,7 +396,7 @@ impl RoomsEngine {
 }
 
 /// The turn of the member's chat that `turn` is there.
-fn said_in(turn: &Turn) -> TurnsOf {
+pub(super) fn said_in(turn: &Turn) -> TurnsOf {
     TurnsOf {
         chat: turn.chat_id.clone().unwrap_or_default(),
         turns: turn.chat_turn_id.iter().cloned().collect(),

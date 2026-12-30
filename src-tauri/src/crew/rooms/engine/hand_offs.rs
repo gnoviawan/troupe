@@ -540,7 +540,10 @@ impl RoomsEngine {
                     Some(name) => text::message_text(name, &message),
                     None => message,
                 };
-                (text::hand_offs_block(&[&may_ask]), record)
+                let by_routine = text::by_routine(turn);
+                let mut lines: Vec<&str> = by_routine.as_deref().into_iter().collect();
+                lines.push(&may_ask);
+                (text::hand_offs_block(&lines), record)
             }
             Cause::Handoff => (
                 text::hand_offs_block(&[&text::asked_by(turn), &may_ask]),

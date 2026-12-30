@@ -36,6 +36,7 @@ fn send(store: &RoomStore, files: &[RoomFile], command: Option<&str>) -> Result<
         only_files: true,
         command,
         via: None,
+        routine: None,
     };
     store.post_message(sent, Vec::<Target>::new(), 10)
 }
@@ -84,6 +85,7 @@ fn the_texts_that_somebody_typed_come_out_the_newest_first() {
             only_files: false,
             command: None,
             via: None,
+            routine: None,
         };
         store.post_message(sent, Vec::<Target>::new(), at).unwrap();
     }
@@ -98,6 +100,7 @@ fn the_texts_that_somebody_typed_come_out_the_newest_first() {
             messenger: "telegram",
             written_at: 23,
         }),
+        routine: None,
     };
     let nobody = Vec::<Target>::new();
     store.post_message(from_phone, nobody, 23).unwrap();

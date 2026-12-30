@@ -5,6 +5,7 @@
 use troupe_protocol::ws::CrewWorkState;
 
 use super::*;
+use crate::crew::rooms::model::ByRoutine;
 use crate::crew::rooms::works::tests::{by_words, part, seen, told};
 use crate::crew::rooms::works::{TurnBy, Wish};
 use crate::web::push::events::{register, Event, Listener};
@@ -272,6 +273,37 @@ async fn of_many_routines_one_rings_every_ten_minutes() {
         }
     }
     assert_eq!(rang, [true, false, false, true]);
+}
+
+/// The answer stands in the group, so an answer to it goes there.
+#[tokio::test]
+async fn what_a_routine_brings_in_a_group_comes_once_from_there() {
+    let (shop, mut held) = Shop::talks(2).await;
+    let pushes = shop.pushes();
+    let chat = group_chat_of("mia");
+    for (run, text) in [("run-1", "Monday: the window."), ("run-2", "Nothing new.")] {
+        let by = ByRoutine {
+            id: "plan".to_string(),
+            name: "Plan for the week".to_string(),
+            run_id: run.to_string(),
+        };
+        let engine = &shop.host.engine;
+        until(|| engine.is_open()).await;
+        engine
+            .post_routine(GROUP, None, "Post the plan.", &by)
+            .unwrap();
+        shop.answers_in(&chat, &mut held, text).await;
+        let shown = shop.dina.sees().await;
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].who.as_deref(), Some("Mia in Launch"));
+        let told = format!("Routine · Plan for the week\n\n{text}");
+        assert_eq!(shown[0].text, told);
+    }
+    shop.is_quiet().await;
+    // The ends of the turns are pushes too where no crew is installed.
+    let ids = pushes.ids.lock();
+    let runs: Vec<_> = ids.iter().filter(|id| id.starts_with("routine-")).collect();
+    assert_eq!(runs, ["routine-run-1", "routine-run-2"]);
 }
 
 #[tokio::test]

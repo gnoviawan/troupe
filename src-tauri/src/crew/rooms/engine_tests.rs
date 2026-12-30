@@ -41,6 +41,8 @@ mod opening_tests;
 mod queue_tests;
 #[path = "engine/ran_on_tests.rs"]
 mod ran_on_tests;
+#[path = "engine/routine_tests.rs"]
+mod routine_tests;
 #[path = "engine/take_back_tests.rs"]
 mod take_back_tests;
 #[path = "engine/until_done_tests.rs"]

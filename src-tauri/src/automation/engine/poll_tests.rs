@@ -93,6 +93,7 @@ fn draft(message: &str, source: AppItems) -> RoutineDraft {
         message: message.into(),
         when: RoutineWhen::Event(EventTrigger::AppItems(source)),
         missed: Missed::RunOnce,
+        answers: None,
     }
 }
 

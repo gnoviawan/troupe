@@ -16,6 +16,9 @@ use crate::web::capabilities::{ws_requirement, Requirement};
 use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound};
 
+#[path = "crew_group_routines_tests.rs"]
+mod group_tests;
+
 struct Host {
     service: Arc<AutomationService>,
     crew: Arc<CrewStore>,
@@ -556,6 +559,7 @@ async fn an_app_that_is_down_blocks_only_a_change_of_what_is_watched() {
                 message: "Sum up my inbox.".into(),
                 when: serde_json::from_value(mail["when"].clone()).unwrap(),
                 missed: crate::automation::scope::Missed::RunOnce,
+                answers: None,
             },
             Some(true),
         )

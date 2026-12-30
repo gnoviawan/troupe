@@ -393,12 +393,13 @@ impl CrewStore {
     }
 
     /// The user wrote `text` where no chat is: a role or a routine. What stood
-    /// in it `before` may be the words of a member.
-    pub(crate) fn user_wrote(&self, text: &str, before: &str) {
+    /// in it `before` may be the words of a member. With a `group` it is for
+    /// that group alone.
+    pub(crate) fn user_wrote(&self, group: Option<&str>, text: &str, before: &str) {
         let before: HashSet<&str> = before.lines().collect();
         let new = text.lines().filter(|line| !before.contains(line));
         let new = new.collect::<Vec<_>>().join("\n");
-        self.known.wrote(None, &own_words(&new));
+        self.known.wrote(group, &own_words(&new));
     }
 }
 

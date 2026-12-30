@@ -664,9 +664,9 @@ pub async fn forward_changes(
 ) {
     loop {
         match changes.recv().await {
-            // A crew member's routine: the `crew` watch carries it, and no
+            // A routine of the crew: the `crew` watch carries it, and no
             // client lists it by project.
-            Ok(change) if Scope::member(&change.project_id).is_some() => {}
+            Ok(change) if Scope::is_crews(&change.project_id) => {}
             Ok(change) => match serde_json::to_value(&change) {
                 Ok(payload) => publish_agent_event(&relay, EVENT_AUTOMATION_CHANGED, &payload),
                 Err(error) => {

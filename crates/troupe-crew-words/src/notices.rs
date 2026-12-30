@@ -17,7 +17,7 @@ use crate::requests::ApprovalRequest;
 use crate::secrets::contains_secret;
 use crate::work_words::{About, capital, line, wants};
 
-/// The most letters of the name of a job, so that there is room for what it needs.
+/// The most letters of the name of a job or a routine, so that there is room for the rest.
 const GOAL: usize = 60;
 /// The most letters of a request. It has more room than an answer, because a yes from a notification
 /// is only offered for what stands there in full.
@@ -138,6 +138,14 @@ pub fn failed(name: &str) -> Says {
 #[must_use]
 pub fn at_limit(name: &str) -> Says {
     Says::new("The AI's limit is reached.", no_answer(name))
+}
+
+/// What `says` tells of the turn in which the group's routine called `routine` ran. A device that hides
+/// the contents hears nothing of the routine.
+#[must_use]
+pub fn routine(routine: &str, says: Says) -> Says {
+    let shown = format!("{}: {}", one_line(routine, GOAL), says.shown);
+    Says::careful(one_line(&shown, MOST), says.hidden)
 }
 
 fn no_answer(name: &str) -> String {

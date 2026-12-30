@@ -2,12 +2,14 @@
 //! member may have another one since, and then an old answer still says what
 //! gave it.
 
+use serde::Serialize;
+
 use super::{Result, RoomStore};
 use crate::crew::rooms::model::RanOn;
 
-/// How the column `ran_on_json` holds it.
-pub(super) fn json(ran_on: Option<&RanOn>) -> Option<String> {
-    ran_on.and_then(|ran_on| serde_json::to_string(ran_on).ok())
+/// How a column that may be empty holds it, such as `ran_on_json`.
+pub(super) fn json<T: Serialize>(kept: Option<&T>) -> Option<String> {
+    kept.and_then(|kept| serde_json::to_string(kept).ok())
 }
 
 impl RoomStore {

@@ -36,12 +36,10 @@ use crate::crew::picks;
 use crate::crew::place::Place;
 use crate::crew::post::{self, StartError, Started};
 use crate::crew::rooms::model::{chat_turn_id, Cause, End, Turn, Wait, Waiting};
+use crate::crew::rooms::store::STILL_WORKING;
 use crate::crew::skills::own_words;
 use crate::crew::MemberId;
 use crate::web::prompt_turn::complete_prompt_turn;
-
-/// Why a turn failed whose member is not done after [`MAX_RUN`].
-pub(super) const STILL_WORKING: &str = "still_working";
 
 impl RoomsEngine {
     pub(super) async fn deliver(
@@ -168,7 +166,7 @@ impl RoomsEngine {
             &member,
             &place,
             self.resolve.as_ref(),
-            turn.cause.origin(),
+            turn.origin(),
         )
         .await
         .map_err(refused)?;
@@ -210,7 +208,7 @@ impl RoomsEngine {
             pictures: files.pictures,
             record,
             turn_id: chat_turn_id(&turn.id),
-            origin: turn.cause.origin(),
+            origin: turn.origin(),
             sent_for: Some(turn.sent_for()),
             said: self.said(turn),
             max_wait: Duration::ZERO,
