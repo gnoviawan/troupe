@@ -128,7 +128,8 @@ pub struct TerminalUi {
     /// The tab name a spawn's terminal takes, by the spawn call: a respawned restored tab's
     /// saved name, a profile's name or a launched agent's.
     pub restored_names: BTreeMap<CallId, String>,
-    /// What a respawned restored tab printed before, by the spawn call and then by its new id.
+    /// What a respawned restored tab printed before, by the spawn call and then by its new id:
+    /// the host doesn't have it when the terminal is attached again.
     pub(crate) restored_text: BTreeMap<CallId, Vec<String>>,
     pub(crate) starts_with: BTreeMap<String, Vec<String>>,
     /// The failure toast a spawn shows in place of "Couldn't open a terminal", by the spawn
@@ -510,7 +511,7 @@ impl State {
     pub(crate) fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
         let scrollback = terminal_scrollback(&self.settings);
         let screen_reader = self.settings.bool("terminalScreenReaderMode");
-        let history = self.session.terms.starts_with.remove(id).unwrap_or_default();
+        let history = self.session.terms.starts_with.get(id).cloned().unwrap_or_default();
         let cells = {
             let Some(host) = &mut self.session.terms.host else { return };
             host.open(id, cols, rows, scrollback, history)

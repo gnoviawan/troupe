@@ -22,7 +22,7 @@ fn a_terminals_text_is_its_lines_without_the_width_of_the_pane() {
 #[test]
 fn a_full_screen_program_is_no_history() {
     let mut term = printed(20, 3, b"$ vim\r\n\x1b[?1049h~ ~ ~");
-    assert_eq!(text_of(&term), None);
+    assert_eq!(text_of(&term), Some(lines(&["$ vim"])), "what it covers is");
     term.advance(b"\x1b[?1049l");
     assert_eq!(text_of(&term), Some(lines(&["$ vim"])));
 }

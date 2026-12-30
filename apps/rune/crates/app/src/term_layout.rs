@@ -50,6 +50,13 @@ pub(crate) struct LayoutSync {
     output: bool,
 }
 
+impl LayoutSync {
+    /// What the project showed last.
+    fn last_seen(&self) -> Option<Snapshot> {
+        self.seen.as_ref().map(|(seen, _)| seen.clone()).or_else(|| self.saved.clone())
+    }
+}
+
 /// How many times a layout whose read failed is read again.
 const MAX_REREADS: u32 = 5;
 
@@ -116,11 +123,11 @@ impl State {
         (self.shown_terminals(), self.layout_active_terminal(), removed)
     }
 
-    /// Whether a terminal shows other text than its saved entry holds.
-    fn unsaved_output(&self, project: &str) -> bool {
+    /// Whether one of `project`'s terminals `tabs` shows other text than its saved entry holds.
+    fn unsaved_output(&self, project: &str, tabs: &[Shown]) -> bool {
         let saved = self.session.terms.layouts.get(project).map(Vec::as_slice).unwrap_or_default();
         let texts = self.terminal_texts();
-        self.shown_terminals().iter().any(|tab| {
+        tabs.iter().any(|tab| {
             let stored = terminal_layout::saved_output(saved, &tab.id);
             texts.get(&tab.id).is_some_and(|lines| stored != Some(terminal_layout::Printed::Lines(lines.clone())))
         })
@@ -132,7 +139,7 @@ impl State {
         // Sees what changed since the last frame.
         self.terminal_layout_tick();
         let Some(project) = self.session.workspace.project().map(str::to_owned) else { return };
-        let output = self.unsaved_output(&project);
+        let output = self.unsaved_output(&project, &self.shown_terminals());
         if let Some(sync) = self.session.terms.layout_sync.get_mut(&project) {
             sync.output |= output;
             if let Some((_, since)) = &mut sync.seen {
@@ -145,10 +152,68 @@ impl State {
         self.terminal_layout_tick();
     }
 
-    /// Each frame: starts saving the visible project's layout once a change has settled for
+    /// The app is quitting: what the terminals of the other projects printed since their project
+    /// was left is saved too, as their shells may end with it.
+    pub(crate) fn flush_hidden_terminal_layouts(&mut self) {
+        for project in self.hidden_layouts() {
+            let Some(tabs) = self.session.terms.layout_sync.get(&project).and_then(LayoutSync::last_seen).map(|seen| seen.0) else { continue };
+            let output = self.unsaved_output(&project, &tabs);
+            if let Some(sync) = self.session.terms.layout_sync.get_mut(&project) {
+                sync.output |= output;
+                if let Some((at, _)) = &mut sync.retry {
+                    *at = f64::NEG_INFINITY;
+                }
+            }
+        }
+        self.hidden_layouts_tick();
+    }
+
+    /// The projects that were shown here and aren't now.
+    fn hidden_layouts(&self) -> Vec<String> {
+        let visible = self.session.workspace.project();
+        let known = |id: &String| self.session.terms.layouts.contains_key(id) && self.project_by_id(id).is_some();
+        self.session.terms.layout_sync.keys().filter(|id| Some(id.as_str()) != visible && known(id)).cloned().collect()
+    }
+
+    /// Goes on with the saves of projects that were left before theirs was through. Their tabs
+    /// are the ones they had then.
+    fn hidden_layouts_tick(&mut self) -> Option<f64> {
+        if self.session.status != client::link::Status::Live {
+            return None;
+        }
+        let mut next: Option<f64> = None;
+        for project in self.hidden_layouts() {
+            let now = self.now;
+            let Some(sync) = self.session.terms.layout_sync.get_mut(&project) else { continue };
+            let Some(tabs) = sync.last_seen().filter(|_| sync.in_flight.is_none()) else { continue };
+            let due = match sync.retry {
+                Some((at, _)) => at,
+                None if sync.output || sync.saved.as_ref() != Some(&tabs) => now,
+                None => continue,
+            };
+            if now < due {
+                next = Some(next.map_or(due, |at| at.min(due)));
+                continue;
+            }
+            sync.in_flight = Some(tabs);
+            sync.output = false;
+            let key = self.device_key(&terminal_layout::key(&project));
+            self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::RefreshTerminalLayout(project));
+        }
+        next
+    }
+
+    /// Each frame: saves what is due. Returns when it wants to run next.
+    pub(crate) fn terminal_layout_tick(&mut self) -> Option<f64> {
+        let hidden = self.hidden_layouts_tick();
+        let shown = self.shown_layout_tick();
+        [hidden, shown].into_iter().flatten().reduce(f64::min)
+    }
+
+    /// Starts saving the visible project's layout once a change has settled for
     /// [`DEBOUNCE_SECS`], or a failed save's pause is over. Nothing is saved before the layout
     /// was read. Returns when it wants to run next.
-    pub(crate) fn terminal_layout_tick(&mut self) -> Option<f64> {
+    fn shown_layout_tick(&mut self) -> Option<f64> {
         let project = self.session.workspace.project().map(str::to_owned)?;
         if self.session.status != client::link::Status::Live {
             return None;

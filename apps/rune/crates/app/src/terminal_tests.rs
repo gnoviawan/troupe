@@ -1225,3 +1225,77 @@ fn a_project_switch_saves_what_the_terminals_show() {
     s.apply(crate::tests::read_reply(calls[before].0, serde_json::Value::Null));
     assert_eq!(layout_writes(&s).pop().expect("a write")["terminals"][0]["scrollback"], json!(["$ one", "two"]));
 }
+
+/// Alpha with a terminal that shows `$ one` and is saved, then beta on screen.
+fn beta_shown_after_alpha() -> crate::State {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    showing(&mut s, "pty-1", "$ one");
+    save(&mut s, serde_json::Value::Null).expect("the new terminal");
+    answer_write(&mut s, Ok(None));
+    s.select_project("p-b");
+    finish_switch(&mut s);
+    assert_eq!(s.session.workspace.project(), Some("p-b"));
+    s
+}
+
+/// The project is left, its program prints on, and the app quits with another project on screen.
+#[test]
+fn quitting_saves_what_a_hidden_projects_terminals_printed() {
+    let mut s = beta_shown_after_alpha();
+    let before = layout_calls(&s).len();
+    s.flush_saves();
+    assert_eq!(layout_calls(&s).len(), before, "nothing new");
+    showing(&mut s, "pty-1", "$ one\r\nlater");
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), before, "output alone waits");
+    s.flush_saves();
+    let calls = layout_calls(&s);
+    assert_eq!(calls.len(), before + 1);
+    s.apply(crate::tests::read_reply(calls[before].0, serde_json::Value::Null));
+    let written = layout_writes(&s).pop().expect("a write");
+    assert_eq!((&written["terminals"][0]["id"], &written["terminals"][0]["scrollback"]), (&json!("pty-1"), &json!(["$ one", "later"])));
+    assert_eq!(written["terminals"].as_array().map(Vec::len), Some(1), "alpha's terminals only");
+    answer_write(&mut s, Ok(None));
+    let after = layout_calls(&s).len();
+    s.flush_saves();
+    assert_eq!(layout_calls(&s).len(), after, "saved once");
+}
+
+/// The write that leaving a project started fails for the moment: it is tried again although
+/// another project is on screen.
+#[test]
+fn a_failed_save_of_a_project_that_was_left_goes_again() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    showing(&mut s, "pty-1", "$ one");
+    save(&mut s, serde_json::Value::Null).expect("a write is out when the project is left");
+    showing(&mut s, "pty-1", "$ one\r\ntwo");
+    s.select_project("p-b");
+    finish_switch(&mut s);
+    let failed = troupe_protocol::ws::WsError { code: "STORE_UNAVAILABLE".into(), message: String::new(), details: None };
+    answer_write(&mut s, Err(failed));
+    let before = layout_calls(&s).len();
+    let due = s.terminal_layout_tick().expect("a retry");
+    assert_eq!(layout_calls(&s).len(), before, "not at once");
+    s.now = due;
+    s.terminal_layout_tick();
+    let calls = layout_calls(&s);
+    assert_eq!(calls.len(), before + 1);
+    s.apply(crate::tests::read_reply(calls[before].0, serde_json::Value::Null));
+    assert_eq!(layout_writes(&s).pop().expect("a write")["terminals"][0]["scrollback"], json!(["$ one", "two"]));
+}
+
+/// The host refuses to close a restored terminal: it comes back with what it showed.
+#[test]
+fn a_terminal_attached_again_keeps_the_text_of_the_shell_before() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    quiet_link(&mut s);
+    s.session.terms.starts_with.insert("pty-1".into(), vec!["ready".into()]);
+    for _ in 0..2 {
+        s.terminal_attach("pty-1", "c", 40, 20);
+        assert_eq!(s.terminal_texts()["pty-1"], ["ready"]);
+        s.session.terms.views.remove("pty-1");
+        s.session.terms.host.as_mut().expect("a link").forget("pty-1");
+    }
+}

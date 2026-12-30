@@ -10,13 +10,11 @@ use troupe_term::selection::Selection;
 
 use crate::State;
 
-/// The text `term` shows, one entry per line however wide the pane is. None for an empty one,
-/// and while a full-screen program covers it: that program's screen is no history.
+/// The text of `term`, one entry per line however wide the pane is. None for an empty one. The
+/// screen of a full-screen program is no part of it, only what it covers.
 pub fn text_of(term: &Term) -> Option<Vec<String>> {
-    if term.alt_screen() {
-        return None;
-    }
-    let text = Selection::all(term.lines()).text(term.lines());
+    let lines = term.normal_lines();
+    let text = Selection::all(lines).text(lines);
     let text = text.trim_end();
     (!text.is_empty()).then(|| text.split('\n').map(|line| line.trim_end().to_owned()).collect())
 }
