@@ -1865,6 +1865,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-circles", crew::failures::circle_scenes::panel_scene),
             ("crew-schedule-circles", crew::failures::circle_scenes::schedule_scene),
             ("crew-schedule-circles-all", crew::failures::circle_scenes::schedule_all_scene),
+            ("crew-schedule-long-all", crew::failures::circle_scenes::schedule_long_scene),
             ("crew-activity-circles", crew::failures::circle_scenes::activity_scene),
             ("code-crew-rail", crew::code_rail_scene),
             ("code-crew-rail-folded", crew::code_rail_folded_scene),

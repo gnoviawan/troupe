@@ -97,6 +97,11 @@ fn go_on_is_offered_only_where_it_can_be_sent() {
     };
     assert_eq!(offered(|_| {}), (true, true));
     assert_eq!(offered(|s| session(s).active_turn = true), (true, false), "they work");
+    let waits = |s: &mut State| {
+        let message = json!({"id": "q1", "blocks": [{"type": "text", "text": "And the invoice"}]});
+        s.session.chat.acp.prompt_queues.insert(CHAT.into(), vec![message]);
+    };
+    assert_eq!(offered(waits), (true, false), "a message waits");
     assert_eq!(offered(|s| s.crew.read_only = true), (true, false));
     assert_eq!(offered(|s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly)), (true, false));
     assert!(!present(&drawn(scenes::chat_reads_scene, SIZES[1]), GO_ON));
@@ -251,5 +256,20 @@ fn a_run_says_it_wherever_it_is_listed() {
             assert!(tells(&rt, raka) && (!both || tells(&rt, leo)), "{size:?}");
             assert!(!tells(&rt, "Shop team went"), "{size:?}");
         }
+    }
+}
+
+/// On a phone the reason takes the lines it needs.
+#[test]
+fn a_long_reason_is_whole_in_all_routines_on_a_phone() {
+    for size in [(390.0, 2400.0), (320.0, 2800.0)] {
+        let rt = drawn(scenes::schedule_long_scene, size);
+        for who in ["Leo", "Raka"] {
+            assert!(tells(&rt, &format!("{who} couldn't go on after an account change")), "{who} at {size:?}");
+        }
+        let all = rt.elements();
+        let lines: Vec<_> = all.iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-routine-line-"))).collect();
+        let cut: Vec<_> = lines.iter().filter(|line| line.text_cut).map(|line| (line.key.as_deref(), line.rect)).collect();
+        assert!(!lines.is_empty() && cut.is_empty(), "{cut:?} at {size:?}");
     }
 }

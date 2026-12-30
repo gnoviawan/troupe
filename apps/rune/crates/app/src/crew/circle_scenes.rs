@@ -90,6 +90,10 @@ fn in_circles(mut run: Value) -> Value {
 
 /// Leo's daily routine and the plan of Shop team, for which Raka answered.
 fn routines(s: &mut State) {
+    failed_for(s, CIRCLES);
+}
+
+fn failed_for(s: &mut State, reason: &str) {
     schedule_group_scene(s);
     let (sweep, plan) = (today(6), today(9 * MINUTE));
     let with = |id: &str, run: &str, at: i64, all: Vec<Value>| -> Vec<Value> {
@@ -99,6 +103,9 @@ fn routines(s: &mut State) {
     let mut all: Vec<Value> = runs().into_iter().filter(|run| run["runId"] != "r1").collect();
     all.push(in_circles(run("c1", ("sweep", "Morning inbox sweep"), "leo", "failed", sweep, Value::Null)));
     all.push(of_plan("c2", "failed", plan, Value::Null));
+    for run in all.iter_mut().filter(|run| run["stopReason"] == CIRCLES) {
+        run["stopReason"] = json!(reason);
+    }
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
 }
 
@@ -115,6 +122,12 @@ pub fn schedule_scene(s: &mut State) {
 /// `--scene crew-schedule-circles-all`: both in "All routines".
 pub fn schedule_all_scene(s: &mut State) {
     routines(s);
+    s.crew_ui.feeds.all_routines = true;
+}
+
+/// `--scene crew-schedule-long-all`: the same with the longest reason there is.
+pub fn schedule_long_scene(s: &mut State) {
+    failed_for(s, "account_move_failed");
     s.crew_ui.feeds.all_routines = true;
 }
 
