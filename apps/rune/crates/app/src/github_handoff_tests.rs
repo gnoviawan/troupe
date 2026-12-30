@@ -182,10 +182,28 @@ fn hydrated_links_count_only_chats_that_still_exist_and_a_failed_read_stops_the_
             worktree_progress: None,
             worktree: None,
             handoff: None, replaces: None,
+            saved: None,
         },
     );
     let linked = s.github_linked_chats("p-a", "github.com/acme/app#15");
     assert_eq!(linked.iter().map(|l| l.link.session_id.as_str()).collect::<Vec<_>>(), ["chat-1"], "a deleted chat drops out");
+
+    // The row says what the chat's tab and its rail row say.
+    let mut said = |busy: bool, needs_you: bool, unread: bool| {
+        let record = json!({ "busy": busy, "needsYou": needs_you, "unread": unread, "turnEnd": null, "projectId": "p-a" });
+        s.apply(Output::WatchState { watch: troupe_protocol::ws::WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": { "chat-1": record } }) });
+        let chats = s.github_linked_chats("p-a", "github.com/acme/app#15");
+        fn view(state: &model::chat_activity::LiveState, _: &mut rune::Cx<model::chat_activity::LiveState>) -> rune::El {
+            rune::col().w(600.0).children(crate::github_handoff_view::linked_state(theme::tokens("termul", true), *state))
+        }
+        let mut rt = rune::Runtime::new(chats[0].state, view, (600.0, 200.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join("|")
+    };
+    assert_eq!(said(true, false, false), "Running");
+    assert_eq!(said(true, true, false), "Needs you", "also in the middle of a turn");
+    assert_eq!(said(false, false, true), "New activity");
+    assert_eq!(said(false, false, false), "");
     assert!(s.session.chat.acp.book.read_only_guards.contains_key("chat-1"));
 }
 

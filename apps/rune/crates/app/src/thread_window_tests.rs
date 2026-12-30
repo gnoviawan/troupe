@@ -203,3 +203,24 @@ fn a_right_click_on_the_composer_opens_the_text_field_menu() {
     assert!(present(&rt, &menu), "the thread window draws the menu");
     ui::overlay::text_menu::close();
 }
+
+#[test]
+fn enter_adds_no_line_in_a_native_thread_window_of_the_default_size() {
+    let mut s = booted();
+    s.apply(listed("s1", "Fix login", "p-a"));
+    s.route = Route::ThreadWindow("s1".into());
+    s.session.chat.loaded.insert("s1".into());
+    s.session.host = Some(crate::host::Host::quiet());
+    let mut rt = runtime_with(s, (720.0, 860.0));
+    let field = rt.elements().iter().filter_map(|e| e.key.clone()).find(|k| k.ends_with("-field")).expect("the field");
+    tap(&mut rt, &field);
+    rt.key(rune::KeyEvent { key: rune::Key::Text("h".into()), mods: rune::Mods::default() });
+    rt.frame(0.1);
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    rt.frame(0.2);
+    let host = crate::composer::Host::Chat("s1".into());
+    let text = rt.state.draft(&host).map(|d| d.edit.text.clone()).unwrap_or_default();
+    // The phone layout, which this width takes in a browser, would add a line. This chat has no
+    // agent to send to, so the draft stays.
+    assert_eq!(text, "h");
+}

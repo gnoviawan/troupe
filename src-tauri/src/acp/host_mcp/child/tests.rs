@@ -101,6 +101,7 @@ pub(super) fn handshake_config() -> ChildConfig {
         token: "tok".to_string(),
         session_id: "sess".to_string(),
         agent_id: "agent".to_string(),
+        cards: false,
     }
 }
 
@@ -147,7 +148,7 @@ async fn server_discover_without_meta_lists_tools() {
         // `initialize` — pin the instructions delivery on this path too.
         assert_eq!(
             discover["result"]["instructions"].as_str(),
-            Some(crate::acp::host_mcp::session_instructions().as_str()),
+            Some(crate::acp::host_mcp::session_instructions(false).as_str()),
             "discover result must carry the chat-output instructions verbatim"
         );
 
@@ -295,15 +296,17 @@ async fn initialize_advertises_the_chat_and_canvas_instructions() {
 /// that cut; only figcraft's guide, last, may be clipped.
 #[test]
 fn termul_instructions_fit_claude_codes_budget() {
-    let instructions = crate::acp::host_mcp::session_instructions();
-    let termul_owned = instructions
-        .strip_suffix(figcraft_mcp::INSTRUCTIONS)
-        .expect("figcraft's guide closes the instructions");
-    let units = termul_owned.encode_utf16().count();
-    assert!(
-        units <= crate::acp::host_mcp::CLAUDE_INSTRUCTIONS_BUDGET,
-        "Troupe-owned instructions are {units} UTF-16 code units, over the budget"
-    );
+    for cards in [false, true] {
+        let instructions = crate::acp::host_mcp::session_instructions(cards);
+        let termul_owned = instructions
+            .strip_suffix(figcraft_mcp::INSTRUCTIONS)
+            .expect("figcraft's guide closes the instructions");
+        let units = termul_owned.encode_utf16().count();
+        assert!(
+            units <= crate::acp::host_mcp::CLAUDE_INSTRUCTIONS_BUDGET,
+            "Troupe-owned instructions are {units} UTF-16 code units, over the budget"
+        );
+    }
 }
 
 /// `plan` and `set_session_title` carry `_meta` `anthropic/alwaysLoad`, so
@@ -449,6 +452,7 @@ async fn a_client_cancelled_ask_user_ends_the_parked_call_in_the_parent() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
 
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
@@ -548,6 +552,7 @@ fn the_browser_tool_is_served_from_the_parents_describe_reply() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     }));
     let browser = tools
         .iter()
@@ -619,6 +624,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -1086,6 +1092,7 @@ async fn canvas_tools_answer_canvas_closed_with_the_way_to_open_it() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
     with_mcp_session(config, |mut writer, mut reader| async move {
         send_line(
@@ -1143,6 +1150,7 @@ async fn mcp_install_lists_and_a_declined_call_returns_declined() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
     let parent_for_call = std::sync::Arc::clone(&parent);
     with_mcp_session(config, move |mut writer, mut reader| async move {
@@ -1344,4 +1352,17 @@ fn the_caller_waits_longer_than_the_host_may_save_a_proposal() {
     let waits = super::automation::round_trip(AutomationTool::ProposeRoutine);
     assert!(LISTING_DEADLINE < PROPOSAL_SAVED_WITHIN);
     assert!(PROPOSAL_SAVED_WITHIN < waits);
+}
+
+/// Cards are taught only to a chat that may write them.
+#[tokio::test]
+async fn the_cards_guide_is_served_only_with_cards_on() {
+    let served = |tools: Vec<serde_json::Value>| {
+        tools.iter().any(|tool| tool["name"] == "read_cards_guide")
+    };
+    assert!(!served(list_tools(handshake_config()).await));
+    let config = ChildConfig { cards: true, ..handshake_config() };
+    assert!(served(list_tools(config).await));
+    assert!(!crate::acp::host_mcp::session_instructions(false).contains("read_cards_guide"));
+    assert!(crate::acp::host_mcp::session_instructions(true).contains("read_cards_guide"));
 }

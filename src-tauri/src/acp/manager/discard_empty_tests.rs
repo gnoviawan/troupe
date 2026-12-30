@@ -83,3 +83,23 @@ async fn an_absent_chat_is_not_found() {
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The host crashed after the message was in the log and before its count was saved.
+#[tokio::test]
+async fn a_chat_whose_messages_were_not_counted_before_a_crash_is_kept() {
+    let (root, persistence) = registered("uncounted").await;
+    let folder = root.join("sessions").join(persistence.metadata("s-1").unwrap().storage_key);
+    let saved = std::fs::read(folder.join("metadata.json")).unwrap();
+    queue_user_prompt(&persistence);
+    persistence.flush_session("s-1").await.unwrap();
+    persistence.shutdown().await.unwrap();
+    std::fs::write(folder.join("metadata.json"), saved).unwrap();
+
+    let restarted = SessionPersistence::open(root.join("sessions")).await.unwrap();
+    assert_eq!(restarted.metadata("s-1").unwrap().message_count, 0, "the count is of before the message");
+    let acp = AcpManager::new(vec![]);
+    let outcome = acp.delete_persisted_session_if_empty(&restarted, "s-1").await.unwrap();
+    assert_eq!(outcome, EmptyChatDiscard::Kept);
+    assert!(folder.join("messages.jsonl").is_file());
+    let _ = std::fs::remove_dir_all(root);
+}

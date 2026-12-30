@@ -29,6 +29,16 @@ fn a_match_across_a_wrapped_row_ends_on_the_next_row() {
 }
 
 #[test]
+fn a_row_edge_is_a_space_only_where_one_was_left() {
+    // "中" doesn't fit after "abc" and leaves a cell that is no text; an erased cell is one.
+    let mut t = Term::new(4, 4);
+    t.advance("abc中\r\nabcdef\x1b[3;4H\x1b[X".as_bytes());
+    assert_eq!(matches(&t, plain("c中")), [(0, 2, 1, 2)]);
+    assert_eq!(matches(&t, plain("c ef")), [(2, 2, 3, 2)]);
+    assert_eq!(matches(&t, plain("cef")), []);
+}
+
+#[test]
 fn case_whole_word_and_wide_characters() {
     let mut t = Term::new(20, 2);
     t.advance("中文 Cat cat catalog".as_bytes());

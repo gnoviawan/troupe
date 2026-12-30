@@ -139,6 +139,8 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         }),
         chips: Some(crate::chat_chips::hooks(s, session)),
         diagrams: Some(crate::chat_diagrams::hooks(s, session, pane.as_deref())),
+        cards: crate::chat_cards::hooks(s, session),
+        formulas: false,
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(copied(s)),
         on_table_download_menu: Some(Rc::new({
@@ -295,7 +297,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
-    if start {
+    // Decoration: a native thread window goes without it (it has no compositor to paint it).
+    let glow = cfg!(target_arch = "wasm32") || !matches!(s.route, crate::Route::ThreadWindow(_));
+    if start && glow {
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
     if let Some(banner) = crate::chat_notices::pending_restart_banner(s, t, session_id, phone) {
@@ -352,7 +356,7 @@ fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> O
     let entries = s.session.chat.acp.plans.get(session_id).filter(|e| !e.is_empty())?;
     let reader = &s.session.chat.reader;
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
-    let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
+    let opened = |id: &str| reader.is_plan_entry_open(session_id, id);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))
 }
 
@@ -396,6 +400,9 @@ impl State {
     /// dismissal reset.
     pub(crate) fn seed_composer(&mut self, session_id: &str, typed: &str, tx: &mut rune::Tx) {
         let host = crate::composer::Host::Chat(session_id.to_owned());
+        if self.composer_locked(&host) {
+            return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
+        }
         self.composer_draft_seeded(&host);
         let draft = self.draft_mut(&host);
         draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(typed));
@@ -445,7 +452,7 @@ impl State {
             self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
         }
         log::info!("[chat] retry the last turn of {session_id}");
-        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display) })));
+        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display), ..Default::default() })));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
             messages.iter_mut().rev().find(|m| model::acp::queries::opens_turn(m))
@@ -664,6 +671,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         ui::markdown::table_zoom(t, table, true, &hooks(s, s.session.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
     }
     crate::chat_diagrams::layer(s, t, layer);
+    crate::chat_cards::layer(s, t, layer);
     crate::chat_lightbox::layer(s, t, phone, layer);
     table_download_menu(s, t, layer);
     mermaid_download_menu(s, t, layer);

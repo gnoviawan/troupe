@@ -6,7 +6,7 @@
 //! each random or missing: text with or without a final newline, CRLF, empty, or binary. Some
 //! repositories have no commit yet, and the stat is asked for from the root or a subdirectory.
 //! `git_get_diff_stat` must match git's own count of the commit against everything on disk. The
-//! test gets that by staging it all in a copy of the index.
+//! test gets that by staging it all in an index of its own.
 //!
 //! Left out: a file dropped from the index but kept on disk, which git itself reports twice (a
 //! deletion and an untracked file), and renames, which the example tests cover.
@@ -86,17 +86,15 @@ fn put(root: &Path, path: &str, version: &Version) {
 /// Path to added and removed lines.
 type Counts = BTreeMap<String, (u64, u64)>;
 
-/// Git's own counts of `base` against everything on disk, from a copy of the index. A binary
-/// file counts nothing, and has a row only when git tracks it.
+/// Git's own counts of `base` against everything on disk, from an index made for it. A binary
+/// file counts nothing, and has a row only when git tracks it. Not from a copy of the index: git
+/// takes a file edited in the second it was staged as unchanged in one that is newer (#3661).
 fn truth(root: &Path, base: &str, untracked: &dyn Fn(&str) -> bool) -> Counts {
-    let copy = root.join(".git/props-index");
-    if root.join(".git/index").exists() {
-        fs::copy(root.join(".git/index"), &copy).expect("a copy of the index");
-    }
+    let index = root.join(".git/props-index");
     let run = |args: &[&str]| {
         let out = Command::new("git")
             .args(args)
-            .env("GIT_INDEX_FILE", &copy)
+            .env("GIT_INDEX_FILE", &index)
             .current_dir(root)
             .output()
             .expect("run git");
@@ -109,7 +107,7 @@ fn truth(root: &Path, base: &str, untracked: &dyn Fn(&str) -> bool) -> Counts {
     };
     run(&["add", "-A"]);
     let rows = run(&["diff", "--cached", "--numstat", "-z", base]);
-    let _ = fs::remove_file(&copy);
+    let _ = fs::remove_file(&index);
     rows.split('\0')
         .filter(|row| !row.is_empty())
         .filter_map(|row| {

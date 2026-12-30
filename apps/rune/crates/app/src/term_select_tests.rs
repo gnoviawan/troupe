@@ -112,11 +112,15 @@ fn a_drag_on_the_screen_selects_and_the_modifier_c_copies() {
         view.selection.and_then(|h| h.current(&term)).map(|s| s.text(term.lines()))
     };
     assert_eq!(selected(&rt).as_deref(), Some("hello world\nsecond"));
-    // Ctrl+C off macOS arrives as a command key with `cmd` set: it copies and keeps the selection.
-    let mods = rune::Mods { cmd: true, ctrl: true, ..rune::Mods::default() };
+    // ⌘C on macOS and Ctrl+C elsewhere, as a window sends them: it copies and keeps the selection.
+    let mac = cfg!(target_os = "macos");
+    let mods = rune::Mods { cmd: true, ctrl: !mac, logo: mac, ..rune::Mods::default() };
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
     rt.key(rune::KeyEvent { key: rune::Key::Command('c'), mods });
     rt.frame(0.064);
     assert_eq!(selected(&rt).as_deref(), Some("hello world\nsecond"), "a copy is not input");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("hello world\nsecond"));
 }
 
 fn click_url(rt: &mut rune::Runtime<crate::State>, x: f32, y: f32, mods: Option<rune::Mods>) {
@@ -201,4 +205,25 @@ fn output_under_an_open_find_bar_is_searched_again_once_it_settles() {
     assert!(!s.refresh_terminal_finds(&[], 2.3));
     assert!(s.refresh_terminal_finds(&[], 2.36), "200 ms after the last output it reads again");
     assert_eq!((count(&s), s.next_find_refresh()), (3, None));
+}
+
+#[test]
+fn a_new_width_drops_the_selection_and_searches_again() {
+    let mut s = crate::State::default();
+    let mut term = Term::new(80, 5);
+    term.advance(b"some words and then a needle\r\n$");
+    s.session.terms.views.insert("pty-1".into(), view(term));
+    s.terminal_select_all("pty-1");
+    s.session.terms.views.get_mut("pty-1").unwrap().find = Some(Find { edit: rune::TextEdit::new("needle"), ..Find::default() });
+    s.refresh_terminal_finds(&[], 1.0);
+    let found = |s: &crate::State| s.session.terms.views["pty-1"].find.as_ref().unwrap().matches[0].start;
+    assert_eq!(found(&s).line, 0);
+    s.session.terms.sessions.spawn(1, "p-a", None);
+    let pty = model::terminal::Spawned { id: "pty-1".into(), shell: "bash".into(), cwd: "/a".into(), pid: 1, cols: 80, rows: 5, claim: "claim".into() };
+    s.session.terms.sessions.spawned(1, pty);
+    let (width, height) = (10.0 * s.session.terms.metrics().cell_w + 40.0, 200.0);
+    s.terminal_measured("pty-1", width, height, &mut rune::Tx::default());
+    assert!(s.session.terms.views["pty-1"].selection.is_none());
+    assert!(s.refresh_terminal_finds(&[], 1.1));
+    assert!(found(&s).line > 0, "the needle is on a later line now");
 }

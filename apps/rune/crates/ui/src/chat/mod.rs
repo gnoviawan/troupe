@@ -20,7 +20,7 @@ pub mod page;
 pub mod playable;
 pub mod prompt_card;
 pub mod question;
-mod question_card;
+pub(crate) mod question_card;
 pub mod background;
 mod cache;
 pub mod comu_consent;
@@ -214,8 +214,8 @@ pub struct Reader {
     plan_folds: BTreeMap<String, (bool, bool)>,
     /// Per session, the keys of the last plan shown (`previousList`): a list sharing none is new.
     plan_keys: BTreeMap<String, Vec<String>>,
-    /// Plan entries showing their detail.
-    plan_entries: BTreeSet<(String, usize)>,
+    /// Plan entries showing their detail, by session and [`plan::entry_ids`].
+    plan_entries: BTreeSet<(String, String)>,
     /// Per session, the error the reader dismissed (`dismissedError`).
     pub dismissed_error: BTreeMap<String, String>,
     /// Sessions whose error notice shows its details.
@@ -545,12 +545,12 @@ impl Reader {
         self.plan_folds.insert(session.to_owned(), (!collapsed, settled));
     }
 
-    pub fn is_plan_entry_open(&self, session: &str, n: usize) -> bool {
-        self.plan_entries.contains(&(session.to_owned(), n))
+    pub fn is_plan_entry_open(&self, session: &str, id: &str) -> bool {
+        self.plan_entries.contains(&(session.to_owned(), id.to_owned()))
     }
 
-    pub fn toggle_plan_entry(&mut self, session: &str, n: usize) {
-        let key = (session.to_owned(), n);
+    pub fn toggle_plan_entry(&mut self, session: &str, id: &str) {
+        let key = (session.to_owned(), id.to_owned());
         if !self.plan_entries.remove(&key) {
             self.plan_entries.insert(key);
         }

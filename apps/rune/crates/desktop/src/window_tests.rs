@@ -1,6 +1,6 @@
 use rune::WindowPlacement;
 
-use super::{Frame, MIN_SIZE, load, off_screen, options};
+use super::{Frame, MIN_SIZE, fitted, load, off_screen, options};
 
 fn placement(maximized: bool, restore: Option<((i32, i32), (u32, u32))>) -> WindowPlacement {
     WindowPlacement {
@@ -77,4 +77,29 @@ fn a_frame_on_a_gone_monitor_is_off_screen() {
     assert!(off_screen(&on((-1550, 100), laptop)), "only 50 px left of it");
     assert!(!off_screen(&on((2600, 100), Some(((1600, 0), (2560, 1440))))), "that monitor is back");
     assert!(!off_screen(&on((99_000, 0), None)), "no display reported: leave it");
+}
+
+/// The title bar, with the buttons that move and close the window, has to be in reach.
+#[test]
+fn a_restored_window_fits_inside_its_screens_work_area() {
+    // 1920 x 1080 with a taskbar of 40 at the bottom, and a frame without a border.
+    let on = |position: (i32, i32), content_size| WindowPlacement {
+        position,
+        content_position: position,
+        content_size,
+        display: Some(((0, 0), (1920, 1080))),
+        work_area: Some(((0, 0), (1920, 1040))),
+        ..placement(false, None)
+    };
+    assert_eq!(fitted(&on((200, 100), (1200, 800))), None, "it fits");
+    assert_eq!(fitted(&on((200, -700), (1200, 800))), Some(((200, 0), (1200, 800))), "saved on a monitor above");
+    assert_eq!(fitted(&on((1500, 900), (1200, 800))), Some(((720, 240), (1200, 800))), "the corner that showed");
+    assert_eq!(fitted(&on((-300, 0), (2560, 1400))), Some(((0, 0), (1920, 1040))), "saved on a larger monitor");
+
+    let titled = WindowPlacement { content_position: (208, 1060), ..on((200, 1030), (1200, 800)) };
+    assert_eq!(fitted(&titled), Some(((200, 210), (1200, 800))), "the title bar counts");
+    let snapped = WindowPlacement { content_position: (0, 0), ..on((-8, 0), (960, 1040)) };
+    assert_eq!(fitted(&snapped), None, "the unseen border of a snapped window may stick out");
+    assert_eq!(fitted(&WindowPlacement { maximized: true, ..on((-8, -8), (1936, 1056)) }), None);
+    assert_eq!(fitted(&WindowPlacement { display: None, work_area: None, ..on((99_000, 0), (1200, 800)) }), None, "no display reported");
 }

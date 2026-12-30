@@ -154,10 +154,8 @@ impl State {
                 cloned: model::connect::is_repo_registered(&r.full_name, &project_paths),
             })
             .collect();
-        let current_computer_label = cm
-            .host_status
-            .as_ref()
-            .map_or_else(|| "This computer".to_owned(), |h| h.display_name.clone());
+        let current_computer_label = self.shown_computer_label();
+        let current_computer = self.shown_host_id();
         let saved = self.session.worktrees.picks.get(project).cloned().unwrap_or_default();
         let p = self.project_by_id(project);
         let current_project_label = p.map(|proj| proj.name.clone());
@@ -172,6 +170,7 @@ impl State {
                 computers,
                 computer: cm.composer_target_host_id.clone(),
                 current_computer_label,
+                current_computer,
                 repos,
                 repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
                 current_project_label,
@@ -188,6 +187,7 @@ impl State {
             computers,
             computer: cm.composer_target_host_id.clone(),
             current_computer_label,
+            current_computer,
             repos,
             repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
             current_project_label,

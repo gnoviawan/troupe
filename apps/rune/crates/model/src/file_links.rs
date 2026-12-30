@@ -103,6 +103,102 @@ pub fn extract_candidate(raw: &str) -> &str {
     strip_line_position(trim_wrapped(raw))
 }
 
+/// `parseLinePosition`: the line a raw link asks for (`a.rs:12:3`, `a.rs#L12-L20`).
+#[must_use]
+pub fn line(raw: &str) -> Option<usize> {
+    let value = trim_wrapped(raw);
+    let suffix = value[strip_line_position(value).len()..].trim_start_matches([':', '#', 'L', 'l']);
+    let digits = suffix.bytes().take_while(u8::is_ascii_digit).count();
+    suffix[..digits].parse().ok().filter(|line| *line > 0)
+}
+
+/// `localLinkPath`: the local path the target of a Markdown link names, with the line of an
+/// `#L12` fragment as `:12`. None for what stays an ordinary link: another scheme (`tel:123`
+/// too), an `#anchor`, a remote share, and escapes that don't decode.
+#[must_use]
+pub fn local_link_path(url: &str) -> Option<String> {
+    let url = crate::js_trim(url);
+    let (target, fragment) = url.split_once('#').unwrap_or((url, ""));
+    let target = target.split('?').next().unwrap_or(target);
+    let path = if target.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:")) {
+        file_url_path(&target[5..])?
+    } else {
+        let path = percent_decode(target)?;
+        let drive = path.len() > 2 && is_drive(&path.replace('\\', "/"));
+        if is_share(&path) || (!drive && !is_file_and_line(&path) && has_scheme(&path)) {
+            return None;
+        }
+        path
+    };
+    if path.is_empty() || path.contains(|c: char| c.is_ascii_control()) {
+        return None;
+    }
+    // A line in the path itself wins.
+    let colon = path.rfind(':').is_some_and(|at| all_digits(&path[at + 1..]));
+    if colon || !is_line_fragment(fragment) {
+        return Some(path);
+    }
+    let digits: String = fragment[1..].chars().take_while(char::is_ascii_digit).collect();
+    Some(format!("{path}:{digits}"))
+}
+
+/// The path of a `file:` URL on this machine (`fileUrlPath`); `rest` follows the scheme.
+fn file_url_path(rest: &str) -> Option<String> {
+    let rest = match rest.strip_prefix("//") {
+        Some(after) => {
+            let at = after.find('/').unwrap_or(after.len());
+            if at > 0 && !after[..at].eq_ignore_ascii_case("localhost") {
+                return None;
+            }
+            &after[at..]
+        }
+        None => rest,
+    };
+    let path = percent_decode(rest)?;
+    if !path.starts_with('/') || path == "/" || is_share(&path) {
+        return None;
+    }
+    let drive = path.as_bytes()[1].is_ascii_alphabetic() && path.as_bytes().get(2) == Some(&b':');
+    Some(if drive { path[1..].to_owned() } else { path })
+}
+
+fn is_share(path: &str) -> bool {
+    let mut chars = path.chars();
+    let mut slash = || chars.next().is_some_and(|c| matches!(c, '/' | '\\'));
+    slash() && slash()
+}
+
+/// `name.ext:42[:7]`. Without the extension it is a scheme and its number, like `tel:123`.
+fn is_file_and_line(path: &str) -> bool {
+    let name = strip_line_position(path);
+    name.len() < path.len()
+        && !name.contains([':', '/', '\\'])
+        && name.rsplit_once('.').is_some_and(|(_, extension)| !extension.is_empty())
+}
+
+fn has_scheme(path: &str) -> bool {
+    path.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    })
+}
+
+/// `decodeURIComponent`; None where it throws.
+fn percent_decode(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            out.push(byte);
+            continue;
+        }
+        let mut hex = || bytes.next().and_then(|b| char::from(b).to_digit(16));
+        let (high, low) = (hex()?, hex()?);
+        out.push((high * 16 + low) as u8);
+    }
+    String::from_utf8(out).ok()
+}
+
 fn normalize(value: &str) -> String {
     let value = value.replace('\\', "/");
     let collapse = |s: &str| {

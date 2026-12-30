@@ -182,7 +182,7 @@ fn with_no_ready_agent_the_step_offers_set_up_later() {
 
 /// The saved agent list read back empty, so the step may write it.
 fn agents_read_empty(s: &mut State) {
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     let read = s
         .session.sync
         .sent

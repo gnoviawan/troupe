@@ -28,9 +28,9 @@ impl AcpManager {
             Err(error) => return Err(error),
         }
         let metadata = persistence.metadata(session_id)?;
-        if metadata.message_count > 0 {
+        if metadata.may_have_messages() {
             log::info!(
-                "[acp-history] empty-chat discard kept session_id={}: it has {} message(s)",
+                "[acp-history] empty-chat discard kept session_id={}: it has {} counted message(s)",
                 crate::logging::redact_session_id(session_id),
                 metadata.message_count
             );

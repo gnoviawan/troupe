@@ -178,6 +178,11 @@ impl McpTools {
         find_server(&self.servers(project_id), server_id).cloned()
     }
 
+    /// The project's folder, where its stdio servers start.
+    pub fn root(&self, project_id: &str) -> Option<std::path::PathBuf> {
+        (self.roots)(project_id)
+    }
+
     pub fn client(&self) -> &Arc<dyn McpClient> {
         &self.client
     }

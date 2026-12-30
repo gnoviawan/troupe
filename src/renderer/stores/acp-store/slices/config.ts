@@ -15,6 +15,7 @@ import {
   normalizeAuthMethodMemory
 } from '@/lib/acp-auth-method-memory'
 import { migrateRetiredCodexConfig } from '@/lib/agents/supported-acp-agents'
+import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { syncSharedKey } from '@/lib/shared-key-sync'
 import { configIdFromReuseKey, parseReuseKey } from '../../acp-reuse-keys'
@@ -66,9 +67,9 @@ function startSharedConfigSync(set: AcpSet, get: AcpGet): void {
   sharedConfigSyncStarted = true
   syncSharedKey<unknown>(PersistenceKeys.acpAgents, (change) => {
     const previous = get().agentConfigs
-    const next = (change.exists ? normalizeAgentConfigs(change.data) : []).map(
-      (config) => migrateRetiredCodexConfig(config) ?? config
-    )
+    const loaded = change.exists ? normalizeAgentConfigs(change.data) : []
+    persistenceApi.loadedAs?.(PersistenceKeys.acpAgents, loaded)
+    const next = loaded.map((config) => migrateRetiredCodexConfig(config) ?? config)
     set(() => ({ agentConfigs: next }))
     for (const config of next) {
       const before = previous.find((c) => c.id === config.id)
@@ -86,6 +87,28 @@ function startSharedConfigSync(set: AcpSet, get: AcpGet): void {
       if (!forgottenAuthMethodConfigs.has(configId)) rememberedAuthMethods.set(configId, methodId)
     }
   })
+}
+
+/**
+ * After a failed save: show what the host holds. The rollback before it is only
+ * the best guess, as another save may have failed or landed too. The read waits
+ * for the saves on their way; a change made meanwhile stays.
+ */
+async function showStoredConfigs(set: AcpSet, get: AcpGet): Promise<void> {
+  const shown = get().agentConfigs
+  try {
+    const stored = await loadAgentConfigsFromDisk()
+    if (get().agentConfigs !== shown) return
+    set(() => ({
+      agentConfigs: stored.map((config) => migrateRetiredCodexConfig(config) ?? config)
+    }))
+  } catch {
+    void logFrontendError({
+      level: 'warn',
+      source: 'acp.showStoredConfigs',
+      message: 'could not read the agent configs after a failed save; the rollback stays'
+    })
+  }
 }
 
 type ConfigSliceState = Pick<
@@ -198,8 +221,11 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
     try {
       await saveAgentConfigsToDisk(next)
     } catch (err) {
-      // roll back the in-memory change on persistence failure
-      set({ agentConfigs: list })
+      // Roll back this change only: another device's may have arrived since.
+      set((s) => ({
+        agentConfigs: s.agentConfigs.flatMap((c) => (c === config ? (prev ? [prev] : []) : [c]))
+      }))
+      void showStoredConfigs(set, get)
       throw err
     }
     // Invalidate options cache only on identity-changing fields (cmd/args/env).
@@ -221,7 +247,14 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
     try {
       await saveAgentConfigsToDisk(next)
     } catch (err) {
-      set({ agentConfigs: list })
+      const removed = list.find((c) => c.id === id)
+      set((s) => {
+        if (s.agentConfigs === next) return { agentConfigs: list }
+        // Another device's change arrived since: it stands, with this agent back in it.
+        const back = removed && !s.agentConfigs.some((c) => c.id === id)
+        return back ? { agentConfigs: [...s.agentConfigs, removed] } : {}
+      })
+      void showStoredConfigs(set, get)
       throw err
     }
     // Tear down every per-project warmed process for this config so none can be

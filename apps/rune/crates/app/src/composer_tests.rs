@@ -153,9 +153,12 @@ fn return_in_the_launcher_starts_a_chat() {
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
-    rt.state
-        .agents_loaded(Some(json!([{ "id": "cfg", "name": "Chat Scenario Agent" }])));
-    rt.state.last_agent_loaded(Some(json!({ "agentId": "cli-tool", "mode": "cli" })));
+    // Through an update, as the app loads them: the field draws again, now editable.
+    rt.update_if(|s, _| {
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "Chat Scenario Agent" }])));
+        s.last_agent_loaded(Some(json!({ "agentId": "cli-tool", "mode": "cli" })));
+        true
+    });
     rt.frame(0.05);
     let root = rt
         .state
@@ -602,6 +605,7 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
         cwd: "/w".into(),
         config_id: "cfg-b".into(),
         send: ui::composer::Send::Text { text: "go".into() },
+        saved: None,
     });
     s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     let launcher = Host::Launcher("p-a".into());
@@ -624,7 +628,7 @@ fn agent_reads_a_dropped_socket_lost_are_asked_again() {
     let error = |code: &str| troupe_protocol::ws::WsError { code: code.into(), message: String::new(), details: None };
     let mut s = loaded();
     s.session.composer.agents_asked = true;
-    let agents = read_call(&mut s, Pending::ReadAgents);
+    let agents = read_call(&mut s, Pending::ReadAgents(None));
     let last = read_call(&mut s, Pending::ReadLastAgent);
     s.apply(client::ws::Output::Reply { call: agents, result: Err(error("closed")) });
     s.apply(client::ws::Output::Reply { call: last, result: Err(error("closed")) });
@@ -704,6 +708,7 @@ fn launching_in_alpha(s: &mut crate::State) {
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },
+        saved: None,
     });
 }
 
@@ -863,6 +868,7 @@ fn a_launched_worktree_chat_foot_names_its_worktree_before_the_chat_list() {
         config_id: "claude".into(),
         cwd: WT.into(),
         send: ui::composer::Send::Text { text: String::new() },
+        saved: None,
     };
     s.install_launched_chat("chat-w", "agent-1", &launch);
     assert_eq!(s.foot(&Host::Chat("chat-w".into())), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });

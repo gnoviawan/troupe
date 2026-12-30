@@ -103,7 +103,7 @@ import { getAgentChatSessionIdsInAllTrees, useWorkspaceStore } from '@/stores/wo
 import type { QueuedPrompt } from '../prompt-queue-orchestration'
 import { usePromptSuggestionStore } from '../prompt-suggestion-store'
 import { attachAgentRosterWatch } from './agent-roster-watch'
-import { persistComposerOptions } from './composer-options'
+import { noteOwnPick, persistComposerOptions } from './composer-options'
 import {
   dropHiddenToolCalls,
   dropPlanForSession,
@@ -119,10 +119,15 @@ import {
   writeOptionsCacheFromSession
 } from './helpers'
 import { setLaunchPlaceholderNotedListener, setLiveLaunchSessionLookup } from './live-turn'
+import { syncPendingConsents } from './pending-consent-sync'
 import { syncPendingPrompts } from './pending-permission-sync'
 import {
+  activeWirePromptTurns,
   historySeqWatermarks,
   isCurrentRecoveryGeneration,
+  noteOtherPromptTurn,
+  otherOpenTurn,
+  otherPromptTurns,
   rebaseSeqCounter,
   sessionReopenGenerations
 } from './shared-state'
@@ -150,6 +155,7 @@ import type {
   ConfigWarmState,
   MessageRole
 } from './types'
+import { endsWithRefusedPrompt, withUnheardPrompts } from './unheard-prompts'
 
 export {
   agentReuseKey,
@@ -259,6 +265,21 @@ let listenersInitialized = false
 
 let teardown: Array<() => void> = []
 
+/** The turn a snapshot's log leaves open, if any. */
+function snapshotOpenTurn(events: readonly { type: string; payload: unknown }[]): string | null {
+  let open: string | null = null
+  for (const { type, payload } of events) {
+    if (type !== 'user_prompt' && type !== 'prompt_complete') continue
+    const { turnId } = payload as { turnId?: unknown }
+    open = type === 'user_prompt' && typeof turnId === 'string' ? turnId : null
+  }
+  return open
+}
+
+/** The note of a live-only recovery; Rune has the same copy. */
+const DEGRADED_RECOVERY =
+  'This session could not be fully re-synced; events emitted while disconnected may be missing.'
+
 /**
  * Subscribe the store to all ACP backend events. Idempotent: a second call is a
  * no-op until the returned teardown runs. Returns a teardown that detaches all
@@ -290,9 +311,7 @@ async function installTransportRecovery(
               ...state.sessions,
               [recovery.sessionId]: {
                 ...session,
-                ...plainLastError(
-                  'This session could not be fully re-synced; events emitted while disconnected may be missing.'
-                )
+                ...plainLastError(DEGRADED_RECOVERY)
               }
             }
           : state.sessions
@@ -523,6 +542,16 @@ async function installTransportRecovery(
   // session may have been torn down or replaced while the snapshot was in
   // flight (captured generation no longer matches).
   if (!recoveryIsCurrent()) return
+  const loggedTurns = new Set(
+    recovery.events.flatMap((event) => {
+      const turnId = (event.payload as { turnId?: unknown }).turnId
+      const named = event.type === 'user_prompt' || event.type === 'prompt_complete'
+      return named && typeof turnId === 'string' ? [turnId] : []
+    })
+  )
+  const openTurn = snapshotOpenTurn(recovery.events)
+  otherPromptTurns.delete(recovery.sessionId)
+  if (openTurn) noteOtherPromptTurn(recovery.sessionId, openTurn)
   historySeqWatermarks.set(recovery.sessionId, recovery.watermark)
   rebaseSeqCounter(recovery.watermark)
   useAcpStore.setState((current) => {
@@ -545,12 +574,19 @@ async function installTransportRecovery(
       session && recoveredModels
         ? alignSessionModelProjection({ ...session, models: recoveredModels })
         : session
+    const followed = session?.status === 'closed' ? null : otherOpenTurn(recovery.sessionId)
+    const shown = current.messages[recovery.sessionId] ?? []
+    const messages = replacing
+      ? [
+          ...splicedMessages,
+          ...withUnheardPrompts(recovery.sessionId, shown, installedMessages, loggedTurns)
+        ]
+      : shown
+    // A degraded recovery put its own warning there: this one succeeded.
+    const keepsError = endsWithRefusedPrompt(messages) && session?.lastError !== DEGRADED_RECOVERY
     return {
       messages: replacing
-        ? {
-            ...current.messages,
-            [recovery.sessionId]: [...splicedMessages, ...installedMessages]
-          }
+        ? { ...current.messages, [recovery.sessionId]: messages }
         : current.messages,
       toolCalls: replacing
         ? {
@@ -587,7 +623,14 @@ async function installTransportRecovery(
       sessions: recoveredSession
         ? {
             ...current.sessions,
-            [recovery.sessionId]: { ...recoveredSession, ...plainLastError(null) }
+            [recovery.sessionId]: {
+              ...recoveredSession,
+              // Busy as soon as the log shows another device's turn, not only live.
+              ...(followed && !activeWirePromptTurns.has(recovery.sessionId)
+                ? { activeTurn: true, openTurnId: followed }
+                : {}),
+              ...(keepsError ? {} : plainLastError(null))
+            }
           }
         : current.sessions
     }
@@ -600,6 +643,7 @@ async function installTransportRecovery(
       useAcpStore.getState,
       recovery.sessionId
     )
+    noteOwnPick(recovery.sessionId, { modelId: recoveredModels.currentModelId })
     if (configId) {
       persistComposerOptions(
         configId,
@@ -686,6 +730,9 @@ export function initAcpEventListeners(): () => void {
       }),
     installPendingPrompts: (sessionId, prompts) => {
       syncPendingPrompts(useAcpStore.getState, useAcpStore.setState, sessionId, prompts)
+      if (prompts.consents) {
+        syncPendingConsents(useAcpStore.getState, useAcpStore.setState, sessionId, prompts.consents)
+      }
       if (prompts.comuState) {
         useComuControlStore.getState().installSessionState(sessionId, prompts.comuState)
       }

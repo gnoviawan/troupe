@@ -99,6 +99,47 @@ fn partition(
     (visible, hidden)
 }
 
+impl State {
+    /// The events of `session_id`'s log follow, up to [`Self::drop_hidden_turns`].
+    pub fn begin_log_fold(&mut self, session_id: &str) {
+        self.book.folding = Some(session_id.to_owned());
+    }
+
+    /// A hand-off with nothing but its summary shows no bubble, but its turn is no hidden one:
+    /// while a log is read in, a row marks where it starts.
+    pub(super) fn mark_handoff(&mut self, session_id: &str) {
+        if self.book.folding.as_deref() != Some(session_id) {
+            return;
+        }
+        let seq = self.book.next_seq();
+        let row = json!({ "id": format!("handoff-{seq}"), "role": "user", "blocks": [], "streaming": false, "timestamp": 0.0, "seq": seq, "handoffBoundary": true });
+        if let Ok(row) = serde_json::from_value(row) {
+            self.messages.entry(session_id.to_owned()).or_default().push(row);
+        }
+    }
+
+    /// Takes the hidden turns and their tool cards out of a transcript that was built from the
+    /// log's events. Rows and cards that `kept` names by id are not of that log.
+    pub fn drop_hidden_turns(&mut self, session_id: &str, kept: impl Fn(&str) -> bool) {
+        self.book.folding = None;
+        let Some(messages) = self.messages.get_mut(session_id) else { return };
+        let (mut rows, own): (Vec<_>, Vec<_>) =
+            std::mem::take(messages).into_iter().partition(|message| kept(&message.id));
+        let (visible, hidden) = partition(own, true);
+        rows.extend(visible);
+        *messages = rows;
+        if let Some(calls) = self.tool_calls.get_mut(session_id) {
+            calls.retain(|call| {
+                call.get("toolCallId").and_then(Value::as_str).is_some_and(&kept) || !in_hidden_turn(call, &hidden)
+            });
+        }
+    }
+}
+
+fn in_hidden_turn(call: &Object, hidden: &[(f64, f64)]) -> bool {
+    js::finite(call.get("seq")).is_some_and(|seq| hidden.iter().any(|(start, end)| seq >= *start && seq < *end))
+}
+
 /// `renderableRows`: the payload's messages without the hidden turns, the
 /// user bubbles normalized.
 pub(crate) fn renderable_rows(payload: &Value) -> Vec<ChatMessage> {
@@ -253,6 +294,11 @@ pub(crate) fn project_transcript(state: &mut State, payload: &Value) -> Option<B
     project_payload(state, payload, true)
 }
 
+/// The tool calls of an older page, without those of its hidden turns.
+pub(super) fn project_page_calls(state: &mut State, payload: &Value) -> Vec<Object> {
+    project_payload(state, payload, false).map(|band| band.tool_calls).unwrap_or_default()
+}
+
 /// `projectTranscript`. A tail window may start mid-turn (not `head_anchored`): its
 /// leading agent rows belong to a turn whose prompt lies before the window and stay.
 fn project_payload(state: &mut State, payload: &Value, head_anchored: bool) -> Option<Band> {
@@ -286,13 +332,7 @@ fn project_payload(state: &mut State, payload: &Value, head_anchored: bool) -> O
     if head_anchored && visible.is_empty() {
         calls.clear();
     } else {
-        calls.retain(|call| {
-            js::finite(call.get("seq")).is_none_or(|seq| {
-                !hidden
-                    .iter()
-                    .any(|(start, end)| seq >= *start && seq < *end)
-            })
-        });
+        calls.retain(|call| !in_hidden_turn(call, &hidden));
     }
     let switches = payload
         .get("switches")
@@ -642,6 +682,15 @@ impl State {
                 self.resolve_create(create, session_id, env, fx);
             }
             for session_id in std::mem::take(&mut self.book.history.flush) {
+                // Still in error: the open failed before the chat got a new agent, so it
+                // names its dead one and the prompt waits for the next open.
+                if self
+                    .sessions
+                    .get(&session_id)
+                    .is_some_and(|s| s.status == SessionStatus::Error)
+                {
+                    continue;
+                }
                 self.flush_next_queued_prompt(&session_id, env, fx);
             }
             let redirected = std::mem::take(&mut self.book.history.redirected);

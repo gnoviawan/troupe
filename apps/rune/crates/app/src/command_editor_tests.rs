@@ -294,3 +294,22 @@ fn an_input_method_composes_at_the_caret_and_commits_into_the_draft() {
     assert!(!rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("ni")), "and leaves");
     assert_eq!(crate::command_editor::field_terminal(&crate::command_editor::field_key("pty-1")), Some("pty-1"));
 }
+
+#[test]
+fn a_double_click_selects_a_word() {
+    let mut rt = shown();
+    at_prompt(&mut rt, 1);
+    typed(&mut rt, "echo one two");
+    step(&mut rt);
+    let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("command-editor-pty-1")).map(|e| e.rect).expect("the editor");
+    let cell = rt.state.session.terms.metrics().cell_w;
+    let (x, y) = (field[0] + crate::command_editor_view::PAD + 6.1 * cell, field[1] + field[3] / 2.0);
+    let mut click = || {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+        rt.state.session.terms.editor.lines["pty-1"].editor.selection().range()
+    };
+    assert_eq!(click(), 6..6);
+    assert_eq!(click(), 5..8);
+}

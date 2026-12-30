@@ -301,6 +301,7 @@ impl State {
         }
         for id in ended {
             self.forget_prompt_turn(&id);
+            self.set_other_turn(&id, None);
         }
     }
 
@@ -452,7 +453,6 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         let agent_id = event.agent_id.as_str();
-        self.note_history_owner_disconnected(agent_id);
         for session_id in self.oneshot_sessions_of(agent_id) {
             let gone = Err("Error: The ACP agent disconnected".to_owned());
             self.settle_collector(&session_id, gone);

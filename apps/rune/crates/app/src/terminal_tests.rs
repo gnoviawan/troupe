@@ -151,6 +151,27 @@ fn terminal_names_are_saved_in_the_projects_terminal_layout() {
 }
 
 #[test]
+fn a_terminal_layout_is_still_saved_after_the_link_was_replaced() {
+    for lost_write in [false, true] {
+        let mut s = alpha_with_layout(serde_json::Value::Null);
+        s.session.host = Some(crate::host::Host::quiet());
+        spawned(&mut s, 41, "pty-1");
+        if lost_write {
+            save(&mut s, serde_json::Value::Null).expect("a write is out");
+        } else {
+            s.now = s.terminal_layout_tick().expect("a debounced save");
+            s.terminal_layout_tick();
+        }
+        let before = layout_calls(&s).len();
+        s.connect(crate::host::Host::quiet());
+        s.apply(client::ws::Output::Status(client::link::Status::Live));
+        s.now = s.terminal_layout_tick().expect("the save is tried again");
+        s.terminal_layout_tick();
+        assert_eq!(layout_calls(&s).len(), before + 1, "lost_write {lost_write}");
+    }
+}
+
+#[test]
 fn an_entry_react_added_after_runes_read_survives_runes_write() {
     let mut s = alpha_with_layout(serde_json::Value::Null);
     spawned(&mut s, 41, "pty-1");
@@ -309,6 +330,26 @@ fn a_failed_layout_read_is_read_again_before_any_save() {
     assert!(value.is_none());
     s.apply(crate::tests::read_reply(call, json!({ "terminals": [{ "id": "react-1", "name": "x", "shell": "" }] })));
     assert!(s.session.terms.layouts.contains_key("p-a"), "the layout is known now, so saves can run");
+}
+
+#[test]
+fn a_layout_being_read_again_is_asked_for_after_the_link_was_replaced() {
+    let mut s = crate::tests::showing_alpha();
+    s.session.host = Some(crate::host::Host::quiet());
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    let err = troupe_protocol::ws::WsError { code: "closed".into(), message: String::new(), details: None };
+    s.apply(client::ws::Output::Reply { call: 9, result: Err(err) });
+    s.now = s.terminal_layout_tick().expect("a read again is due");
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), 1, "it is on the wire");
+
+    s.connect(crate::host::Host::quiet());
+    s.apply(client::ws::Output::Status(client::link::Status::Live));
+    let due = s.terminal_layout_tick().expect("due again");
+    assert!(due < s.now + 60.0, "soon, not at the end of time: {due}");
+    s.now = due;
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), 2);
 }
 
 fn spawn_calls(s: &crate::State) -> Vec<(u64, serde_json::Value)> {
@@ -851,4 +892,178 @@ fn each_terminal_keeps_its_own_write_failure_episode() {
     s.session.terms.writes.insert(903, "pty-1".into());
     write_failed(&mut s, 903, "WRITE_FAILED", "Terminal A is not connected");
     assert_eq!(toast_titles(&s).len(), 2, "A's episode is still open");
+}
+
+#[test]
+fn a_terminal_name_changed_right_before_quitting_is_saved_without_the_pause() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.names.insert("pty-1".into(), "api".into());
+    s.flush_saves();
+    let (read, value) = layout_calls(&s).pop().expect("the key is read again first");
+    assert!(value.is_none());
+    s.apply(crate::tests::read_reply(read, serde_json::Value::Null));
+    assert_eq!(layout_writes(&s).pop().expect("and written")["terminals"][0]["name"], "api");
+}
+
+/// The first write is on its way when the name changes again, on a computer in the background.
+#[test]
+fn a_terminal_name_changed_during_the_last_save_is_saved_after_it() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.names.insert("pty-1".into(), "api".into());
+    let mut window = crate::State::default();
+    window.fleet.parked.insert("host-b".into(), Box::new(s));
+    window.flush_saves();
+    let parked = window.fleet.parked.get_mut("host-b").expect("a computer");
+    parked.session.terms.names.insert("pty-1".into(), "web".into());
+    for _ in 0..4 {
+        window.now += 0.3;
+        let now = window.now;
+        window.continue_saves(now);
+        let parked = window.fleet.parked.get_mut("host-b").expect("a computer");
+        let calls: Vec<_> = parked.session.sync.pending.keys().copied().collect();
+        for call in calls {
+            parked.apply(crate::tests::read_reply(call, serde_json::Value::Null));
+        }
+    }
+    let names: Vec<_> = layout_writes(&window.fleet.parked["host-b"]).iter().map(|w| w["terminals"][0]["name"].clone()).collect();
+    assert_eq!(names, ["api", "web"]);
+}
+
+#[test]
+fn a_new_terminal_behind_another_tab_leaves_focus_where_it_is() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, _| {
+        s.session.terms.views.insert("pty-2".into(), crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(80, 24)))));
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddTerminalTab("pty-2".into(), Some(pane)));
+        let (pane, first) = tab_of(s, "pty-1");
+        s.session.workspace.select(&pane, &first);
+        s.session.terms.focused = Some("pty-1".into());
+        s.session.terms.focus_new = Some("pty-2".into());
+        true
+    });
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.terms.focus_new, None, "asked once");
+    assert_eq!(rt.state.session.terms.focused.as_deref(), Some("pty-1"));
+}
+
+#[test]
+fn the_apps_poll_hands_focus_on_when_a_terminal_closes() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, _| {
+        s.session.terms.views.insert("pty-2".into(), crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(80, 24)))));
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddTerminalTab("pty-2".into(), Some(pane.clone())));
+        let (_, tab) = tab_of(s, "pty-2");
+        s.session.workspace.step(model::workspace::Event::MoveTabToNewSplit(tab, pane.clone(), pane, model::workspace::Position::Right));
+        true
+    });
+    rt.update_if(|s, _| s.reap_closed_tabs());
+    crate::tests::polled(&mut rt);
+    rt.update_if(|_, tx| {
+        tx.focus("terminal-surface-pty-2", false);
+        true
+    });
+    rt.frame(rt.state.now + 0.05);
+    crate::tests::polled(&mut rt);
+    assert_eq!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-2"));
+    rt.update_if(|s, _| {
+        let (pane, tab) = tab_of(s, "pty-2");
+        s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+        true
+    });
+    // The close's own frame moves focus off the surface that went, before the poll runs. The
+    // poll finds closed tabs only with a terminal link, which a test has not.
+    rt.frame(rt.state.now + 0.05);
+    rt.update_if(|s, _| s.reap_closed_tabs());
+    crate::tests::polled(&mut rt);
+    assert_eq!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-1"));
+}
+
+fn last_request(s: &crate::State, wanted: troupe_protocol::terminal::WebTerminalRequestType) -> Option<u64> {
+    s.session.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { call, kind, .. } if *kind == wanted => Some(*call),
+        _ => None,
+    })
+}
+
+/// Closes the tab of `pty-1`, which the host refuses to kill. Returns the call that asks whether
+/// it still runs.
+fn refused_close(s: &mut crate::State) -> u64 {
+    use troupe_protocol::terminal::WebTerminalRequestType::{Kill, ListPreserved};
+    // Its tab came from a saved layout once, which is asked about only once.
+    s.session.terms.sessions.restore(40, "p-a", "pty-1");
+    s.session.terms.sessions.restored(40, None);
+    spawned(s, 41, "pty-1");
+    s.session.terms.names.insert("pty-1".into(), "api".into());
+    s.reap_closed_tabs();
+    let (pane, tab) = tab_of(s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert!(!s.shows_terminal("pty-1"), "it goes at once");
+    let call = last_request(s, Kill).expect("a kill");
+    let refused = client::terminal::TermError { code: "UNAUTHORIZED".into(), message: "Not authorized for terminal".into() };
+    s.terminal_output(client::terminal::Output::Reply { call, result: Err(refused) });
+    last_request(s, ListPreserved).expect("the host is asked for it")
+}
+
+#[test]
+fn a_terminal_the_host_did_not_kill_comes_back_and_one_that_is_gone_does_not() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    let running = json!({ "terminals": [{ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 40, "rows": 20, "claim": "c2" }] });
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(running.clone()) });
+    assert!(s.shows_terminal("pty-1"));
+    let toasts: Vec<_> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(toasts, ["Not authorized for terminal"]);
+    assert_eq!(s.session.terms.names.get("pty-1").map(String::as_str), Some("api"));
+    assert!(s.session.terms.layout_sync["p-a"].removed.is_empty(), "the saved layout keeps it");
+    assert!(s.session.terms.sessions.sessions.contains_key("pty-1"), "it is this client's again");
+    assert!(last_request(&s, troupe_protocol::terminal::WebTerminalRequestType::ListPreserved).is_none_or(|asked| asked == call), "with what the answer said");
+    s.reap_closed_tabs();
+    assert!(last_request(&s, troupe_protocol::terminal::WebTerminalRequestType::ListPreserved).is_none_or(|asked| asked == call), "nothing more is asked");
+    let (pane, tab) = tab_of(&s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert_eq!(s.session.terms.closing.len(), 1, "and can be closed again");
+
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(json!({ "terminals": [] })) });
+    assert!(!s.shows_terminal("pty-1"));
+    assert!(s.toasts.visible().is_empty() && s.session.terms.closing.is_empty());
+
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    let lost = client::terminal::TermError { code: "NETWORK_ERROR".into(), message: "closed".into() };
+    s.terminal_output(client::terminal::Output::Reply { call, result: Err(lost) });
+    assert!(!s.shows_terminal("pty-1"), "a tab could end up with a new shell");
+    assert_eq!(s.toasts.visible()[0].title, "Not authorized for terminal", "it may run on");
+}
+
+#[test]
+fn closing_a_terminal_that_ended_by_itself_asks_nothing_more() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.sessions.exited("pty-1", Some(0));
+    s.reap_closed_tabs();
+    let (pane, tab) = tab_of(&s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert!(s.session.terms.closing.is_empty());
+}
+
+#[test]
+fn a_pane_too_small_for_a_terminal_leaves_its_size_alone() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    let mut tx = rune::Tx::default();
+    for (width, height) in [(600.0, 39.0), (39.0, 600.0), (0.0, 0.0)] {
+        s.terminal_measured("pty-1", width, height, &mut tx);
+    }
+    assert!(resize_payloads(&s).is_empty(), "a program would redraw for one row");
+    s.terminal_measured("pty-1", 600.0, 40.0, &mut tx);
+    assert_eq!(resize_payloads(&s).len(), 1);
 }

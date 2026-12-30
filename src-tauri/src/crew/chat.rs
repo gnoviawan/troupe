@@ -19,6 +19,7 @@
 
 use agent_client_protocol::schema::v1::SessionConfigOption;
 
+use super::asking::opening_ask_rules;
 use super::model::{CrewError, CrewMember, MemberId};
 use super::store::CrewStore;
 use crate::acp::chat_turn::{live_owner, open_host_chat_resolving, OpenChatError, OpenedChat};
@@ -128,6 +129,7 @@ pub async fn open_member_chat(
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
+            ask_rules: opening_ask_rules(&member),
             ..SessionCreationContext::default()
         },
         "crew",
@@ -243,9 +245,7 @@ async fn resumable(acp: &AcpManager, chat: &str) -> bool {
 /// Whether a saved chat holds a message or tool call. A log recovered past
 /// its saved counts is not counted yet and counts as used.
 pub(super) fn used(metadata: &SessionMetadata) -> bool {
-    metadata.message_count > 0
-        || metadata.tool_count > 0
-        || (!metadata.fold_counted && metadata.last_seq > 0)
+    metadata.may_have_messages() || metadata.tool_count > 0
 }
 
 /// The member's model, mode and config options, each best-effort, the way a

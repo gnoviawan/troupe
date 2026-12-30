@@ -115,6 +115,23 @@ fn the_strip_starts_where_the_chat_runs() {
 }
 
 #[test]
+fn the_strip_names_the_computer_shown() {
+    let mut s = empty_chat("/w/alpha");
+    crate::settings_troupe_connect_tests::with_remote_fleet_target(&mut s);
+    let host = troupe_protocol::ws::AuthHost {
+        id: "host-remote-3".into(),
+        display_name: "Cloud Box".into(),
+        public_spki: "spki".into(),
+        generation: 1,
+    };
+    s.remote_hosts.upsert_host(&host, &[], 1).unwrap();
+    assert_eq!(strip(&s).current_computer_label, "This computer");
+
+    s.host_switcher.active_host_id = "host-remote-3".into();
+    assert_eq!(strip(&s).current_computer_label, "Cloud Box");
+}
+
+#[test]
 fn picking_where_the_chat_already_runs_sends_in_place() {
     let mut s = empty_chat("/w/alpha");
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
@@ -678,4 +695,29 @@ fn an_empty_chat_starting_again_elsewhere_says_so_in_its_field() {
     rt.frame(0.0);
     let shown: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     assert!(shown.iter().any(|t| t == crate::launch::STARTING), "{shown:?}");
+}
+
+/// The picks of an armed switch are what the empty chat shows; the restart keeps them.
+#[test]
+fn a_restart_keeps_the_model_that_was_picked_for_an_armed_switch() {
+    let mut s = empty_chat("/w/alpha");
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+    let listed = json!({ "currentModelId": "opus", "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }] });
+    s.session.chat.acp.agent_options_cache.insert("cfg-b".into(), json!({ "models": listed }));
+    let rest = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+    let mut switching = rest["switching"].clone();
+    switching["pendingOptions"] = json!({ "modelId": "fast" });
+    rest.insert("switching".into(), switching);
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    let advertised = json!({ "sessionId": "chat-9", "models": {
+        "currentModelId": "opus",
+        "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+    } });
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(advertised)));
+    s.flush_chat();
+    let model = calls_with_id(&s, WsRequestType::SetModel);
+    assert_eq!(model.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-9"), json!("fast"))));
 }

@@ -36,6 +36,9 @@ enum Step {
     Answer { which: Index, outcome: Outcome },
     /// Tenths of a second pass.
     Wait(u8),
+    /// The link is replaced (Reconnect on an offline computer) and never answers again; what
+    /// was on the wire is carried out first, or lost.
+    ReplaceLink { carried_out: bool },
     /// The app starts again; the calls on the wire are carried out first, or lost.
     Restart { carried_out: bool },
 }
@@ -58,6 +61,7 @@ fn step() -> impl Strategy<Value = Step> {
         3 => composer().prop_map(Step::Toggle),
         8 => (any::<Index>(), outcome).prop_map(|(which, outcome)| Step::Answer { which, outcome }),
         6 => (0..25u8).prop_map(Step::Wait),
+        1 => any::<bool>().prop_map(|carried_out| Step::ReplaceLink { carried_out }),
         1 => any::<bool>().prop_map(|carried_out| Step::Restart { carried_out }),
     ]
 }
@@ -121,6 +125,7 @@ impl World {
 
     fn app() -> State {
         let mut s = crate::tests::loaded();
+        s.session.host = Some(crate::host::Host::quiet());
         s.install_new_chat("chat-1", "agent-1");
         s
     }
@@ -185,6 +190,15 @@ impl World {
         Ok(())
     }
 
+    /// Nothing on the wire is answered any more.
+    fn hang_up(&mut self, carried_out: bool) {
+        for call in std::mem::take(&mut self.wire) {
+            if carried_out && call.kind != WsRequestType::StoreRead {
+                self.store[call.at] = call.value;
+            }
+        }
+    }
+
     fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
         match step {
             Step::Type(at) if self.open[*at] => self.type_letter(*at),
@@ -232,12 +246,12 @@ impl World {
                 self.answer(call, *outcome)?;
             }
             Step::Wait(tenths) => self.s.now += f64::from(*tenths) / 10.0,
+            Step::ReplaceLink { carried_out } => {
+                self.hang_up(*carried_out);
+                self.s.connect(crate::host::Host::quiet());
+            }
             Step::Restart { carried_out } => {
-                for call in std::mem::take(&mut self.wire) {
-                    if *carried_out && call.kind != WsRequestType::StoreRead {
-                        self.store[call.at] = call.value;
-                    }
-                }
+                self.hang_up(*carried_out);
                 let now = self.s.now;
                 self.s = Self::app();
                 self.s.now = now;

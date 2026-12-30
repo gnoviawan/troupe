@@ -574,21 +574,52 @@ fn a_watch_refused_for_a_passing_reason_is_asked_again_and_a_final_refusal_is_no
 }
 
 #[test]
-fn a_watch_retry_gives_up_after_a_few_tries() {
+fn a_refused_watch_is_asked_for_again_while_it_is_wanted() {
     let mut host = Host::new();
     host.connect();
     host.command(watch_projects());
 
-    for _ in 0..10 {
-        host.refuse("watch", "rate_limited");
-        host.now += 60.0;
+    let delays = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0];
+    for (asked, delay) in delays.into_iter().enumerate() {
+        host.refuse("watch", "CREW_INITIATIVE_FAILED");
+        host.now += delay - 0.5;
         host.step(Event::Tick);
+        assert_eq!(host.requests("watch").len(), asked + 1, "{delay} s");
+        host.now += 0.5;
+        host.step(Event::Tick);
+        assert_eq!(host.requests("watch").len(), asked + 2, "{delay} s");
     }
 
-    assert_eq!(
-        host.requests("watch").len(),
-        1 + crate::ws::WATCH_RETRIES as usize
-    );
+    host.refuse("watch", "CREW_INITIATIVE_FAILED");
+    host.command(Command::Unwatch {
+        watch: WsWatchName::Projects,
+        scope: String::new(),
+    });
+    host.now += 60.0;
+    host.step(Event::Tick);
+    assert_eq!(host.requests("watch").len(), delays.len() + 1);
+}
+
+#[test]
+fn a_new_link_asks_for_a_refused_watch_once_and_forgets_the_old_retry() {
+    let mut host = Host::new();
+    host.connect();
+    host.command(watch_projects());
+    for delay in [1.0, 2.0, 4.0, 8.0] {
+        host.refuse("watch", "rate_limited");
+        host.now += delay;
+        host.step(Event::Tick);
+    }
+    host.refuse("watch", "rate_limited");
+    let old_due = host.now + 16.0;
+    assert_eq!(host.requests("watch").len(), 5);
+
+    host.reconnect();
+    assert!(host.now < old_due);
+    assert_eq!(host.requests("watch").len(), 6);
+    host.now = old_due;
+    host.step(Event::Tick);
+    assert_eq!(host.requests("watch").len(), 6);
 }
 
 #[test]

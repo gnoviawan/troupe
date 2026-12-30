@@ -206,7 +206,7 @@ pub(super) fn project_rows(
             // chevron (`fold_lead`). The collapsed rail keeps the plain icon.
             let lead = if !collapsed && has_rows { fold_lead(t, project, icon, !hidden, forced, still) } else { icon };
             let folded_count = (!collapsed && has_rows && hidden).then_some(chats.len());
-            let status = crate::rail_live_view::row_status(ix, project, &rows, hidden);
+            let status = crate::rail_live_view::row_status(ix, project, &rows, &archived, forced, hidden);
             let marks = crate::rail_live_view::status_marks(t, project, &status);
             let row_label = crate::rail_live_view::project_label(project, is_active, status.crashed);
             let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks, folded_count));

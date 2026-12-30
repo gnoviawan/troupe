@@ -39,7 +39,8 @@ impl State {
         if let Some(hold) = self.session.composer.launch_holds.values_mut().find(|h| h.session_id == session_id && h.send.is_none()) {
             log::info!("[launch] the first prompt waits for the launcher's picks");
             hold.send = Some(send);
-            return;
+            // What the user sends meanwhile waits behind it.
+            return self.acp_step(Event::HoldForLaunch(session_id));
         }
         self.dispatch_launch(session_id, send);
     }
@@ -69,13 +70,16 @@ impl State {
     /// never do, its prompt goes at the next timeout. With nothing held, the prompt goes at once.
     fn launch_hold_timed_out(&mut self, request: u64, now: f64) {
         let Some(awaiting) = self.session.composer.launch_holds.get_mut(&request).and_then(|h| h.awaiting.take()) else {
+            // The prompt goes now: a model set after it would change the chat that runs.
+            self.acp_step(Event::AbandonLauncherPicks(request));
             return self.launch_hold_released(request);
         };
         if let Some(hold) = self.session.composer.launch_holds.get_mut(&request) {
             hold.since = now;
         }
         log::warn!("[launch] the agent's saved picks did not land; the launcher's own picks apply");
-        self.apply_launch_picks(request, &awaiting.config_id, awaiting.pending);
+        let saved = self.saved_picks_of(&awaiting.config_id, awaiting.queued);
+        self.apply_launch_picks(request, saved.as_ref(), awaiting.pending);
     }
 
     /// Whether `request` is a launch hold's.
@@ -84,16 +88,10 @@ impl State {
     }
 
     fn dispatch_launch(&mut self, session_id: String, send: Send) {
-        let event = match send {
-            Send::Text { text } => Event::SendPrompt(session_id, text),
-            Send::Blocks { wire, display } => Event::SendPromptBlocks(
-                session_id,
-                wire,
-                Some(SendOptions {
-                    display_blocks: display,
-                }),
-            ),
+        let (wire, display_blocks) = match send {
+            Send::Text { text } => (vec![serde_json::json!({ "type": "text", "text": text })], None),
+            Send::Blocks { wire, display } => (wire, display),
         };
-        self.acp_step(event);
+        self.acp_step(Event::SendPromptBlocks(session_id, wire, Some(SendOptions { display_blocks, leads_queue: true })));
     }
 }

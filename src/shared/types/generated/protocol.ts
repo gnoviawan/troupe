@@ -858,6 +858,11 @@ export type SessionSnapshotEvent = {
   events: Array<WsEvent>
   headSeq: number
   logEpoch: string
+  /**
+   * The host's own browser and Computer Use requests still waiting. A host
+   * that leaves this out doesn't list them.
+   */
+  pendingConsents?: Array<unknown>
   pendingElicitations?: Array<unknown>
   /** MCP install approvals still waiting. The hand-written type lacks it. */
   pendingMcpInstalls?: Array<unknown>
@@ -876,6 +881,11 @@ export type SessionSubscribeReply = {
   comuState?: unknown
   headSeq: number
   logEpoch: string
+  /**
+   * The host's own browser and Computer Use requests still waiting. A host
+   * that leaves this out doesn't list them.
+   */
+  pendingConsents?: Array<unknown>
   pendingElicitations?: Array<unknown>
   /** MCP install approvals still waiting. The hand-written type lacks it. */
   pendingMcpInstalls?: Array<unknown>

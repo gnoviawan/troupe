@@ -19,9 +19,11 @@ mod launcher;
 mod logs;
 mod menu;
 mod paths;
+mod quit;
 mod refusal;
 mod services;
 mod switch_back;
+mod thread_window;
 mod whats_new;
 mod updater;
 mod window;
@@ -170,6 +172,7 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
     troupe_app::set_panic_recovered_hook(logs::recovered_panic);
     troupe_app::set_explorer_openers(troupe_app::ExplorerOpeners { open_external: services::open_external, reveal: services::reveal_path });
     troupe_app::install_remote_hosts_dir(&paths.launcher_dir);
+    thread_window::install(&paths.thread_window_file());
     let mut spec = troupe_app::spec(launch);
     spec.size = window::DEFAULT_SIZE;
     spec.min_size = Some(window::MIN_SIZE);
@@ -185,8 +188,24 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
             log::info!("[window] first frame ready; shown");
             services::tray_on_ready();
         })
-        .on_close(|_, _| window::save())
+        .on_close(|_, _| {
+            window::save();
+            // Closing the main window ends the app on Windows; a thread window left open would
+            // keep it running with no way back to the workspace.
+            if cfg!(target_os = "windows") {
+                troupe_app::thread_window::native::close_all();
+            }
+        })
         .on_quit(|_, _| window::save())
+        .on_quit_request_with_reason(|s, reason, tx| {
+            if reason == rune::QuitReason::SessionEnd {
+                // The system does not wait: what can still go out goes out.
+                s.flush_saves();
+                return rune::QuitResponse::Quit;
+            }
+            quit::requested(s, tx);
+            rune::QuitResponse::Defer
+        })
         // Rune shows a hidden window on a second launch but leaves a showing one where it is;
         // the Tauri app shows, unminimizes and focuses it either way.
         .on_reopen(|_, _, _| {
@@ -199,7 +218,13 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
         });
     // Close hides the window on Linux and macOS, as the Tauri app hides to its tray there;
     // the tray's Quit, or the app menu's on macOS, ends the app. Windows closes for good.
-    if !cfg!(target_os = "windows") {
+    if cfg!(target_os = "windows") {
+        // Before `on_close`, which closes the thread windows too.
+        app = app.on_close_request(|s, tx| {
+            quit::requested(s, tx);
+            rune::CloseResponse::Defer
+        });
+    } else {
         app = app.keep_running();
     }
     if paths::Os::CURRENT == paths::Os::Mac {
@@ -220,6 +245,7 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
     }
     services::route_clicks(app.handle());
     updater::attach(app.handle());
+    quit::attach(app.handle());
     if let Some(control) = control {
         let handle = app.handle();
         control.on_notice(move |notice| {

@@ -62,6 +62,7 @@ fn subscribed(permissions: Option<Vec<Value>>) -> Output {
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: None,
         comu_state: None,
     })
 }
@@ -197,6 +198,14 @@ fn another_computer_is_not_asked_for_the_chats_of_the_one_left() {
     assert!(relink(&mut s, Host::quiet_for("host-b", "https://b.example")).is_empty(), "host-b has no such chat");
     assert!(relink(&mut s, Host::quiet_for("host-b", "https://relay.example/b")).is_empty(), "nor on its other route");
     assert_eq!(relink(&mut s, Host::quiet_for("host-a", "https://relay.example/a")), at(3), "back on host-a it goes on");
+}
+
+#[test]
+fn a_computer_whose_link_moved_to_another_route_is_the_same_one_after_a_reconnect() {
+    let mut s = idle_chat();
+    hear(&mut s, signed_in("host-a"));
+    s.session.host.as_mut().expect("host").move_to("host-a", "https://a.example");
+    assert_eq!(relink(&mut s, Host::quiet()), at(3), "a page dials its launch address again, with no id");
 }
 
 #[test]

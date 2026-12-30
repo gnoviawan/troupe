@@ -87,3 +87,15 @@ fn a_sheet_rows_words_wrap_whole_on_the_smallest_phone() {
     assert!(!title.text_cut && !subtitle.text_cut, "nothing is cut");
     assert!(subtitle.rect[3] > title.rect[3], "the subtitle takes a second line");
 }
+
+#[test]
+fn a_new_connection_asks_again_for_a_registry_the_old_one_never_answered() {
+    let (mut s, _) = chat();
+    assert!(s.session.chat.acp.mcp_read_pending && !s.session.chat.acp.mcp_servers_loaded);
+    s.session.sync.sent.clear();
+    s.begin();
+    let reads = s.session.sync.sent.iter().filter(|command| {
+        matches!(command, Command::Call { kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == model::settings::mcp::KEY)
+    });
+    assert_eq!(reads.count(), 1);
+}

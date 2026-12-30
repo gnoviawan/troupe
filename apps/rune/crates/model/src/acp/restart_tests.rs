@@ -197,38 +197,33 @@ fn a_failed_retry_says_so_and_sends_nothing() {
 
 #[test]
 fn a_retry_of_a_chat_another_device_runs_opens_it_there_and_sends_nothing() {
-    for (still_running, pressed_late) in [(true, false), (false, false), (true, true), (false, true)] {
+    for pressed_late in [false, true] {
         let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));
         s.agent_configs.push(serde_json::from_value(json!({ "id": "config", "name": "Agent", "command": "agent", "args": [] })).expect("a config"));
         let take = |fx: Vec<Effect>, wanted: fn(&Effect) -> bool| fx.into_iter().find(wanted).expect("the next call of the open");
         let read = |e: &Effect| matches!(e, Effect::ReadSessionPayload { .. });
-        let payload = |turn_live: bool| {
-            json!({
-                "metadata": { "id": "s1", "agentId": "agent-1", "agentConfigId": "config", "cwd": "/work", "lastSeq": 3, "turnActive": turn_live },
-                "messages": [{ "id": "m1", "role": "user", "seq": 3, "timestamp": 1, "streaming": false, "blocks": [{ "type": "text", "text": "from the phone" }] }],
-                "toolCalls": []
-            })
-        };
+        let payload = json!({
+            "metadata": { "id": "s1", "agentId": "agent-1", "agentConfigId": "config", "cwd": "/work", "lastSeq": 1 },
+            "messages": [{ "id": "turn:t0", "role": "user", "seq": 1, "timestamp": 1, "streaming": false, "blocks": [{ "type": "text", "text": "hello" }] }],
+            "toolCalls": []
+        });
+        s.agent_status.insert("phone".into(), json!("connected"));
         let retry = || Event::RetryCrashedSession("s1".into(), None);
         let forced = OpenHistoryOptions { force_new_agent: true, mcp_servers: None };
         let open = Event::OpenHistorySession(OpenHistoryRequest("s1".into(), Some(forced), 7));
         let fx = run(&mut s, if pressed_late { open } else { retry() });
-        let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload(false)))));
+        let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload))));
         let started = json!({ "agentId": "fresh", "capabilities": { "sessionCapabilities": { "resume": {} } } });
         let fx = run(&mut s, Event::AgentCommandDone(take(fx, |e| matches!(e, Effect::SpawnAgent { .. })), started));
         let resume = take(fx, |e| matches!(e, Effect::ResumeSession { .. }));
         let refusal = "ACP_SESSION_OWNED_BY_OTHER: session s1 is owned by live agent phone with a turn in flight";
-        let fx = run(&mut s, Event::AgentCommandFailed(resume, refusal.into(), Some("session_owned_by_other".into())));
         if pressed_late {
             run(&mut s, retry());
         }
-        let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload(still_running)))));
-        let owners = json!([{ "id": "phone", "configId": "config", "ownsSession": ["s1"] }]);
-        let fx = run(&mut s, Event::AgentCommandDone(take(fx, |e| matches!(e, Effect::ListHostAgents { .. })), owners));
+        let fx = run(&mut s, Event::AgentCommandFailed(resume, refusal.into(), Some("session_owned_by_other".into())));
 
         assert_eq!(s.sessions["s1"].agent_id, "phone");
         assert_eq!(s.sessions["s1"].status, SessionStatus::Active);
-        assert_eq!(s.sessions["s1"].active_turn, still_running);
         assert!(dispatched(&fx).is_none(), "the phone's prompt does not run again: {fx:?}");
         assert_eq!(toast(&fx), Some("Could not retry. Try again."));
         assert!(!s.is_retrying_crashed("s1"));

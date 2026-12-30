@@ -58,7 +58,7 @@ fn saved() -> Value {
 /// Settings → Agents with the configs read and the catalog in.
 fn opened() -> Runtime<State> {
     let mut s = crate::tests::loaded();
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     let read = s
         .session.sync
         .sent

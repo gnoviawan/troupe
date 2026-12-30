@@ -225,6 +225,7 @@ fn a_placement_rejects_chats_of_no_or_another_project_and_a_gone_pane_opens_in_p
     let mut rt = desktop();
     let before = rt.state.session.workspace.root().clone();
     let pane = first_pane(&rt);
+    rt.state.ssh.model.workspace_open = true;
     rt.update_if(|s, _| {
         s.open_chat_placed("chat-q", &first_pane_of(s), Position::Right, "pane-dnd");
         s.open_chat_placed("chat-b", &first_pane_of(s), Position::Right, "pane-dnd");
@@ -235,6 +236,7 @@ fn a_placement_rejects_chats_of_no_or_another_project_and_a_gone_pane_opens_in_p
     let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert!(toasts.iter().any(|t| t == "A chat with no project cannot open in a pane."), "{toasts:?}");
     assert!(toasts.iter().any(|t| t == "That chat belongs to another project."), "{toasts:?}");
+    assert!(rt.state.ssh.model.workspace_open, "what is turned down leaves the SSH workspace open");
 
     rt.update_if(|s, _| {
         s.open_chat_placed("chat-1", "gone", Position::Left, "pane-dnd");
@@ -242,7 +244,21 @@ fn a_placement_rejects_chats_of_no_or_another_project_and_a_gone_pane_opens_in_p
     });
     settle(&mut rt);
     assert_eq!(chat_pane(&rt, "chat-1"), Some(pane), "a gone target pane opens the chat in place");
+    assert!(!rt.state.ssh.model.workspace_open, "and what opens is on screen");
     assert!(split_of(&rt).is_none());
+}
+
+#[test]
+fn a_stopped_chat_placed_in_a_pane_reopens_from_its_history() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        s.install_new_chat("chat-1", "agent-1");
+        let chat = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        chat.status = model::acp::types::SessionStatus::Closed;
+        s.open_chat_placed("chat-1", &first_pane_of(s), Position::Center, "pane-dnd");
+        true
+    });
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"), "as a press on its row does");
 }
 
 #[test]

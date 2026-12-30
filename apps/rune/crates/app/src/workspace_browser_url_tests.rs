@@ -200,3 +200,14 @@ fn a_restored_tab_not_shown_yet_keeps_its_saved_page_when_the_record_is_written(
     let saved = tabs.iter().find(|(id, _)| id == USER).expect("the restored tab is saved");
     assert_eq!(saved.1.as_deref(), Some("https://example.com/saved"));
 }
+
+#[test]
+fn a_page_opened_right_before_quitting_is_saved_without_the_pause() {
+    let mut s = fresh();
+    s.open_browser_tab(None, Some("https://example.com/".into()));
+    s.persist_workspace();
+    let label = saved_tabs(&writes(&s).pop().unwrap())[0].0.clone();
+    s.browser_navigate(&label, "https://example.com/last");
+    s.flush_saves();
+    assert_eq!(saved_tabs(&writes(&s).pop().unwrap())[0].1.as_deref(), Some("https://example.com/last"));
+}

@@ -65,10 +65,13 @@ mod canvas_host;
 #[cfg(test)]
 mod canvas_host_tests;
 mod canvas_web;
+mod card_calls;
+mod card_pages;
 #[cfg(test)]
 mod cards_tests;
 mod chat;
 mod chat_chips;
+mod chat_cards;
 mod chat_diagrams;
 mod chat_docks;
 #[cfg(test)]
@@ -103,6 +106,8 @@ mod chat_route;
 mod chat_route_tests;
 mod chat_select;
 mod chat_snapshot;
+#[cfg(test)]
+mod chat_snapshot_props_tests;
 #[cfg(test)]
 mod chat_snapshot_tests;
 mod chat_start;
@@ -186,6 +191,8 @@ mod composer_view;
 mod consent_host;
 #[cfg(test)]
 mod consent_host_tests;
+#[cfg(test)]
+mod consent_props_tests;
 mod controls;
 #[cfg(test)]
 mod controls_tests;
@@ -311,12 +318,11 @@ mod handlers_tests;
 mod history_host;
 #[cfg(test)]
 mod history_host_tests;
-#[cfg(test)]
-mod history_relink_tests;
 mod host;
 mod host_motion;
 mod host_fetch;
 mod host_plaintext;
+mod host_route;
 mod host_session_backstop;
 mod host_session_wait;
 mod host_socket_http;
@@ -341,6 +347,10 @@ mod launch_holds;
 mod launch_claim_tests;
 #[cfg(test)]
 mod launch_saved_picks_tests;
+#[cfg(test)]
+mod launch_model_props_tests;
+#[cfg(test)]
+mod rail_rows_props_tests;
 #[cfg(test)]
 mod launch_tests;
 mod launcher_saved_picks;
@@ -381,6 +391,8 @@ mod offline_chat_cache;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod offline_chat_cache_tests;
 mod push;
+mod quit;
+pub use quit::{FLUSH_SECS as QUIT_FLUSH_SECS, QuitStep};
 mod push_deep_link;
 mod push_move;
 mod push_platform;
@@ -409,6 +421,9 @@ mod poll_idle_tests;
 mod pointer_cursor_tests;
 mod privacy;
 mod privacy_notice;
+mod prefs_save;
+#[cfg(test)]
+mod prefs_save_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -443,7 +458,7 @@ mod rail_read;
 mod rail_stamp;
 mod rail_view;
 mod rail_view_options;
-mod thread_window;
+pub mod thread_window;
 mod relay_pairing;
 mod remote_hosts;
 mod remote_policy;
@@ -564,6 +579,13 @@ mod sync;
 mod sync_legacy;
 #[cfg(test)]
 mod sync_legacy_tests;
+#[cfg(test)]
+mod sync_replaced_tests;
+mod sync_lost_write;
+#[cfg(test)]
+mod sync_lost_write_props_tests;
+#[cfg(test)]
+mod sync_agents_props_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
@@ -573,6 +595,7 @@ mod term_close;
 mod term_host;
 mod term_input;
 mod term_keys;
+mod term_kill;
 mod term_layout;
 mod term_menu;
 mod term_select;
@@ -721,6 +744,8 @@ pub struct State {
     pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
+    /// Whether the app is quitting (`quit`).
+    pub(crate) quit: quit::Quit,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
     pub now: f64,
     pub rail: rail::RailUi,
@@ -794,6 +819,8 @@ pub struct State {
     pub updater: model::updater::Updater,
     /// The window's waker, kept for `reload`.
     pub(crate) waker: Option<Waker>,
+    /// This window's part in the formulas its cards draw.
+    pub(crate) formulas: ui::markdown::Formulas,
     /// The other computers this window has shown, parked with their links.
     pub(crate) fleet: fleet::Fleet,
 }
@@ -872,6 +899,7 @@ impl Default for State {
                 worktrees: worktrees::WorktreesUi::default(),
                 busy: project_busy::BusyUi::default(),
                 secrets: project_secrets::Gate::default(),
+                prefs_save: prefs_save::PrefsSave::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
@@ -898,6 +926,7 @@ impl Default for State {
             popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
+            quit: quit::Quit::default(),
             now: 0.0,
             rail: rail::RailUi::default(),
             new_project: new_project::NewProjectUi::default(),
@@ -937,6 +966,7 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
+            formulas: ui::markdown::Formulas::default(),
             fleet: fleet::Fleet::default(),
         };
         // The Rune client draws the server's browser pane on desktop and on the
@@ -1047,6 +1077,11 @@ pub fn reload(state: &mut State) {
         return;
     };
     log::info!("[app] reload");
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Route::ThreadWindow(session) = state.route.clone() {
+        thread_window::native::reload(state, &session, wake);
+        return;
+    }
     *state = State::default();
     setup(state, wake);
 }
@@ -1107,6 +1142,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
+    state.formulas.set_waker(wake.clone());
     #[cfg(target_arch = "wasm32")]
     composer_attach_web::install_drop(wake.clone());
     if let Some(config) = config {
@@ -1135,15 +1171,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
 pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id: Option<&str>, terminals: bool) {
     setup_host_caches(state, &wake);
     state.remember_launch_config(&config);
-    if terminals {
-        state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-    }
     let race = state.route_race_config_for(host_id, &config);
-    #[cfg(test)]
-    {
-        state.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-    }
-    state.connect(Host::connect_with_race(config, wake, race));
+    state.connect_links(config, wake, race, terminals);
 }
 
 fn setup_host_caches(state: &mut State, wake: &Waker) {
@@ -1164,6 +1193,11 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
 }
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    ui::window::enter(tx.window_key());
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.thread_window_ended() {
+        return false;
+    }
     state.now = now;
     // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
     state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);
@@ -1180,6 +1214,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_worktrees = state.worktree_reconcile_tick(now);
     let next_prefs = state.sidebar_prefs_tick(now);
     let next_import = state.sidebar_import_tick(now);
+    let next_prefs_save = state.prefs_save_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1267,16 +1302,24 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.sync_drafts(now);
     // A tab closed this frame (Discard, Don't Save) drops its file before auto save looks.
     state.sync_editors();
+    changed |= state.revealed_line_tick(tx);
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
+    state.session.git.hidden = !tx.window_visible();
     let next_git = state.git_tick();
-    let (tables_changed, _) = state.selection_tick();
+    // After `pump`, which hands over the answers whose next steps run here.
+    let next_card_call = state.card_calls_tick(now, tx);
+    if let Some(at) = next_card_call {
+        tx.wake_at(at);
+    }
+    let (tables_changed, next_card) = state.selection_tick();
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
+    state.mcp_open_sign_in(tx);
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
@@ -1341,6 +1384,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= live_changed;
     let waits = [
         next_saved_draft,
+        next_card,
         next_terminal_layout,
         next_live,
         next_drag_lift,
@@ -1351,6 +1395,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_worktrees,
         next_prefs,
         next_import,
+        next_prefs_save,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),
@@ -1412,12 +1457,20 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(due) = state.pages_wake() {
         tx.wake_at(due);
     }
+    // After every save of this poll.
+    let (quit_changed, next_quit) = state.quit_tick(now, tx);
+    changed |= quit_changed;
+    if let Some(due) = next_quit {
+        tx.wake_at(due);
+    }
     // Last among the host work: requests held for the `/ws` sign-in this poll start their clock.
     if let Some(due) = state.session.host.as_mut().and_then(|host| host.session_wait_due(now)) {
         tx.wake_at(due);
     }
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();
+    #[cfg(not(target_arch = "wasm32"))]
+    state.thread_window_tick(tx);
     changed
 }
 
@@ -1439,6 +1492,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
     if LAUNCH.set(launch).is_err() {
         log::warn!("[app] launched twice; keeping the first launch");
     }
+    window_spec()
+}
+
+/// The spec every window of the app has in common: the shell's, and each chat popped out of it.
+fn window_spec() -> AppSpec<State> {
     AppSpec {
         fonts: theme::FONTS,
         families: theme::FAMILIES,

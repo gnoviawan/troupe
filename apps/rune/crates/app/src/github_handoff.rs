@@ -101,7 +101,7 @@ pub struct LinkedChat {
     pub link: ChatLink,
     /// The chat's title; empty when it has none yet.
     pub title: String,
-    pub running: bool,
+    pub state: model::chat_activity::LiveState,
 }
 
 impl State {
@@ -123,7 +123,7 @@ impl State {
             .map(|l| LinkedChat {
                 link: l.clone(),
                 title: self.session.chats.get(&l.session_id).map(|c| c.label().to_owned()).unwrap_or_default(),
-                running: ui::chat::turn_active(&self.session.chat.acp, &l.session_id),
+                state: self.chat_live_state(&l.session_id),
             })
             .collect()
     }
@@ -374,6 +374,7 @@ impl State {
             worktree: None,
             handoff: Some(Box::new(handoff)),
             replaces: None,
+            saved: None,
         };
         self.session.composer.launch_chats = None;
         self.session.composer.launching = Some(launch);

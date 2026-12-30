@@ -41,7 +41,13 @@ pub struct HttpRequest {
 }
 
 /// Paths whose request bodies carry secret values.
-const SECRET_PATHS: &[&str] = &["/api/automation-secrets", "/host/project-secrets"];
+const SECRET_PATHS: &[&str] = &["/api/automation-secrets", "/host/project-secrets", MCP_CALL, FACTORY_KEY];
+
+/// Saves the Factory API key the user typed.
+const FACTORY_KEY: &str = "/acp/factory-key";
+
+/// One MCP tool call for a chat card. Its arguments can hold what the user typed.
+const MCP_CALL: &str = "/mcp-servers/call";
 
 impl std::fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,6 +71,9 @@ pub const HTTP_BUDGET_MS: u64 = 30_000;
 /// clone 180 s: its reply gets the same 240 s React gives `projects.ensure_repo`.
 pub const ENSURE_REPO_BUDGET_MS: u64 = 240_000;
 
+/// The host gives an MCP tool 60 s, and then says so itself.
+pub const MCP_CALL_BUDGET_MS: u64 = 70_000;
+
 impl HttpRequest {
     #[must_use]
     pub fn get(path: &str) -> Self {
@@ -81,9 +90,25 @@ impl HttpRequest {
     pub fn budget_ms(&self) -> u64 {
         if self.method == Method::Post && self.path == "/projects/ensure-repo" {
             ENSURE_REPO_BUDGET_MS
+        } else if self.path == MCP_CALL {
+            MCP_CALL_BUDGET_MS
         } else {
             HTTP_BUDGET_MS
         }
+    }
+
+    /// Refuses to send a typed Factory API key to `base_url` over plain `http:`, except to this
+    /// machine (React's `requireSecureTransport`).
+    pub(crate) fn check_transport(&self, base_url: &str) -> Result<(), HttpError> {
+        let secure = crate::relay_bearer::issuer_origin(base_url).is_some();
+        if secure || self.path != FACTORY_KEY || self.body.is_none() {
+            return Ok(());
+        }
+        Err(HttpError::Refused {
+            status: 0,
+            code: "INSECURE_TRANSPORT".to_owned(),
+            message: "Connect to Troupe over HTTPS to send a Factory API key.".to_owned(),
+        })
     }
 }
 

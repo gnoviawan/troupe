@@ -38,6 +38,9 @@ pub(crate) struct Saved {
     pub(crate) read_seq: u64,
     /// A message Edit seeded this chat's composer: its draft is not saved.
     pub(crate) seeded: bool,
+    /// The seeded message was sent and came back from a failed switch: closing the chat keeps
+    /// it until it is sent or cleared.
+    pub(crate) returned: bool,
     /// The read failed: it is asked again at `retry_at` (keeping `seeded` and `touched`).
     pub(crate) unread: bool,
     pub(crate) retry_at: f64,
@@ -140,7 +143,7 @@ impl State {
 
     /// The host's list, else the session index (a launched chat's own row), says `session`
     /// is a quick chat.
-    fn is_quick_chat(&self, session: &str) -> bool {
+    pub(crate) fn is_quick_chat(&self, session: &str) -> bool {
         self.session.chats.get(session).is_some_and(model::chats::Chat::is_quick)
             || self
                 .session.chat
@@ -156,6 +159,31 @@ impl State {
     /// The draft's text as React's composer value holds it: typed text, each pill as its token.
     fn draft_text(&self, host: &Host) -> Option<String> {
         self.draft(host).map(|d| field::doc_of(&d.edit).display_text())
+    }
+
+    /// Writes each changed draft now rather than after its pause (the app is quitting).
+    pub(crate) fn flush_composer_drafts(&mut self) {
+        let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
+        for host in hosts {
+            let Some(text) = self.draft_text(&host) else { continue };
+            let now = self.now;
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host)
+                && saved.key.is_some()
+                // The text of a message that is edited is never saved.
+                && !saved.seeded
+                && saved.stored.as_deref() != Some(&text)
+            {
+                saved.waiting = Some((text, now));
+            }
+        }
+        self.composer_drafts_tick();
+    }
+
+    /// How many drafts still wait to be written: for their turn, or for the read of the stored copy,
+    /// which goes first.
+    pub(crate) fn composer_drafts_unsaved(&self) -> usize {
+        let saved = self.session.composer.saved.by_host.values();
+        saved.filter(|saved| saved.key.is_some() && saved.waiting.is_some()).count()
     }
 
     /// Reads the saved draft of every composer on screen once, then writes each change.
@@ -357,7 +385,7 @@ impl State {
         // A skill pill's path comes from the project's skills list, which is otherwise only
         // listed when `/` is typed: list it now so the restored draft can be sent.
         if value.contains(ui::composer::doc::SKILL_START) {
-            self.fetch_skills_for(self.root_of(host).unwrap_or_default());
+            self.fetch_skills_for(self.skills_root(host));
         }
         true
     }
@@ -375,6 +403,7 @@ impl State {
     pub(crate) fn composer_draft_seeded(&mut self, host: &Host) {
         let saved = self.session.composer.saved.by_host.entry(host.clone()).or_default();
         saved.seeded = true;
+        saved.returned = false;
         saved.waiting = None;
         if matches!(host, Host::Chat(_)) {
             self.session.composer.saved.mounted.insert(host.clone());
@@ -385,6 +414,15 @@ impl State {
     /// suppression and any unsent edit seed in memory so reopening the chat saves new drafts
     /// again without leaking the edited message into storage.
     pub(crate) fn composer_unmount_seeded(&mut self, host: &Host) {
+        // The message in it can come back: `switch_send_arrived` comes here again if it doesn't.
+        if matches!(host, Host::Chat(session) if self.session.composer.switch_sends.contains_key(session)) {
+            return;
+        }
+        let holds_message = self.draft(host).is_some_and(|d| !d.edit.text.is_empty() || !d.attachments.is_empty());
+        if holds_message && self.session.composer.saved.by_host.get(host).is_some_and(|s| s.returned) {
+            log::info!("[composer] {} closes with a message that came back", host.key());
+            return;
+        }
         if self
             .session.composer
             .saved
@@ -410,7 +448,7 @@ impl State {
         if !token_text.contains(ui::composer::doc::SKILL_START) {
             return true;
         }
-        let root = self.root_of(host).unwrap_or_default();
+        let root = self.skills_root(host);
         let listed = self.session.composer.skills.contains_key(&root) && !self.session.composer.skills_loading.contains(&root);
         if listed {
             return true;

@@ -9,9 +9,17 @@
 use proptest::prelude::*;
 use proptest::sample::select;
 
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::{Method, StatusCode};
+use axum::middleware::from_fn;
+use axum::Router;
+use tower::ServiceExt as _;
+
 use super::{
-    cache_control, if_none_match_names, is_vite_hashed_asset_path, opaque_tags, HeaderMap,
-    HeaderValue,
+    cache_control, header, if_none_match_names, immutable_asset_cache_headers,
+    is_vite_hashed_asset_path, opaque_tags, shell_no_cache_headers, static_compression_layer,
+    static_service_from, HeaderMap, HeaderValue,
 };
 
 /// The opaque part of a tag, quoted: `etagc` characters (no `"`, no space), commas, `W/` and
@@ -54,7 +62,7 @@ fn headers(values: &[String]) -> HeaderMap {
     let mut map = HeaderMap::new();
     for value in values {
         map.append(
-            super::header::IF_NONE_MATCH,
+            header::IF_NONE_MATCH,
             HeaderValue::from_str(value).expect("a header value"),
         );
     }
@@ -107,5 +115,80 @@ proptest! {
         let relative = path.trim_start_matches('/');
         let pinned = cache_control(relative) == HeaderValue::from_static("public, max-age=31536000, immutable");
         prop_assert_eq!(pinned, relative.starts_with("assets/"), "{:?}", relative);
+    }
+}
+
+const PINNED: &str = "public, max-age=31536000, immutable";
+const REVALIDATED: &str = "no-cache, must-revalidate";
+
+/// Files a web bundle can have, and requests for them, for files that are gone and for routes.
+const PATHS: [&str; 12] = [
+    "index.html",
+    "sw.js",
+    "manifest.webmanifest",
+    "icons/icon.png",
+    "assets/index-AB12.js",
+    "assets/style-CD34.css",
+    "assets/font-EF56.woff2",
+    "assets/page-0A1B.html",
+    "assets/deep/chunk-9F.js",
+    "assets/noext",
+    "chat/v1.2",
+    "assets",
+];
+
+proptest! {
+    /// The bundle served from disk, through every layer (#857): what a browser may keep for a
+    /// year is the very file the address names. The page that stands in for a missing one, an
+    /// error or a part of a file is not, and neither is any page.
+    #[test]
+    fn only_the_file_itself_is_kept_for_a_year(
+        there in proptest::sample::subsequence(PATHS[1..10].to_vec(), 0..9),
+        at in select(&PATHS[..]),
+        written in select(&["", "/", "?v=1"][..]),
+        method in select(&[Method::GET, Method::HEAD, Method::POST][..]),
+        range in select(&[None, Some("bytes=0-3"), Some("bytes=999999-")][..]),
+        gzip in any::<bool>(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let text = |path: &str| format!("{path} ").repeat(40);
+        for path in there.iter().chain([&"index.html"]) {
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text(path)).unwrap();
+        }
+        let router = Router::new()
+            .fallback_service(static_service_from(dir.path()))
+            .layer(from_fn(shell_no_cache_headers))
+            .layer(from_fn(immutable_asset_cache_headers))
+            .layer(static_compression_layer());
+        let mut request = Request::builder().method(method.clone()).uri(format!("/{at}{written}"));
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range);
+        }
+        if gzip {
+            request = request.header(header::ACCEPT_ENCODING, "gzip");
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (response, body) = runtime.block_on(async {
+            let response = router.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+            let (parts, body) = response.into_parts();
+            (parts, axum::body::to_bytes(body, usize::MAX).await.unwrap())
+        });
+        let header = |name| response.headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or_default();
+        let pinned = header(header::CACHE_CONTROL) == PINNED;
+        let itself = there.contains(&at) && written != "/";
+        let page = header(header::CONTENT_TYPE).starts_with("text/html");
+        prop_assert!(!pinned || (itself && !page && response.status == StatusCode::OK), "{:?} is kept", response);
+        if page {
+            prop_assert_eq!(header(header::CACHE_CONTROL), REVALIDATED);
+        }
+        if pinned && !gzip && method == Method::GET {
+            prop_assert_eq!(body, text(at));
+        }
+        let whole = itself && method != Method::POST && range.is_none();
+        if whole && at.starts_with("assets/") && at.contains('.') && !at.ends_with(".html") {
+            prop_assert!(pinned, "{:?} is not kept", response);
+        }
     }
 }

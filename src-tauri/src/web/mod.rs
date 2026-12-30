@@ -57,6 +57,7 @@ pub mod html_preview_api;
 pub mod install_api;
 pub mod keepalive;
 pub mod log_api;
+pub mod mcp_call_api;
 pub mod mcp_catalog_api;
 #[cfg(test)]
 pub(crate) mod log_capture;

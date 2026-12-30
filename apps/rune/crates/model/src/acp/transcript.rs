@@ -407,6 +407,7 @@ impl State {
         if let Some(turn_id) = event.turn_id.as_deref()
             && self.book.handoff_only_turns.remove(turn_id)
         {
+            self.mark_handoff(&session_id);
             return;
         }
         let (guard, blocks) = split_read_only_guard(event.content.unwrap_or_default());
@@ -422,6 +423,7 @@ impl State {
             match strip_handoff_preamble(&text) {
                 None => {
                     if content.len() <= 1 {
+                        self.mark_handoff(&session_id);
                         return;
                     }
                     content.remove(0);
@@ -460,10 +462,9 @@ impl State {
                     .is_some_and(|id| user.id.starts_with("turn:") && user.id != *id);
                 !other_turn && user.blocks == content
             });
-        let mark_turn_active = !duplicate
-            && !session.turn_busy()
-            && session.replaying().is_none()
-            && session.status != SessionStatus::Closed;
+        // Replayed echoes are history, no proof that a turn runs.
+        let live = session.replaying().is_none() && session.status != SessionStatus::Closed;
+        let mark_turn_active = !duplicate && !session.turn_busy() && live;
         let stopped = matches!(session.status, SessionStatus::Error | SessionStatus::Closed)
             || self.agent_status.get(&session.agent_id).and_then(Value::as_str) == Some("error");
         // A subagent's report comes from the host: nobody went on with the chat.
@@ -486,6 +487,12 @@ impl State {
             rest: Object::new(),
         };
         super::turn::keep_wire_skills(&mut message.rest, wire_skills);
+        if let Some(turn_id) = turn_id.as_deref() {
+            if live {
+                self.note_other_turn(&session_id, turn_id);
+            }
+            self.book.history.turn_began(&session_id, turn_id);
+        }
         if duplicate {
             return;
         }

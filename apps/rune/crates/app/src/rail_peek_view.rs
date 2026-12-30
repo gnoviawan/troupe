@@ -121,7 +121,7 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
     };
     let mut boxed = el()
         .size(14.0, 14.0)
-        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, surface, 12.0, true));
+        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, surface, 14.0, true));
     if let Some(dot) = shell::chat_status_dot(t, facts.state, still) {
         boxed = boxed.child(dot);
     }
@@ -306,4 +306,4 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 
 #[cfg(test)]
 #[path = "rail_peek_view_tests.rs"]
-mod tests;
+pub(crate) mod tests;

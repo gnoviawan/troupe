@@ -118,7 +118,8 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
         "Configure Troupe Comu allowed apps, cursor, and system permissions",
         &["comu", "computer use", "desktop", "permissions", "accessibility"],
     ));
-    for (index, p) in s.session.projects.store.projects.iter().enumerate() {
+    // An archived project can't be switched to (`switchTo` ignores it), so it isn't offered.
+    for (index, p) in s.session.projects.store.projects.iter().enumerate().filter(|(_, p)| p.is_archived != Some(true)) {
         let mut keywords = vec!["project".to_owned(), "switch".to_owned(), p.name.clone()];
         keywords.extend(p.path.clone().filter(|path| !path.is_empty()));
         out.push(Row {
@@ -200,7 +201,6 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         .map(|p| {
             s.session.chats
                 .of_project(&p.id)
-                .filter(|c| !c.discovered)
                 .map(|c| ChatCard {
                     id: c.session_id.clone(),
                     title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },

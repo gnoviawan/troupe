@@ -185,6 +185,7 @@ fn a_request_raised_while_away_shows_on_resubscribe() {
             pending_questions: None,
             pending_elicitations: None,
             pending_mcp_installs: Some(vec![request(json!({})), request(json!({ "requestId": "other", "sessionId": "chat-2" }))]),
+            pending_consents: None,
             comu_state: None,
         }));
         true

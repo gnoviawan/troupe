@@ -45,6 +45,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: error.to_owned(),
             agent_dead: false,
+            code: None,
         }
     } else if let Some(code) = outcome.get("uncertain").and_then(Value::as_str) {
         DispatchOutcome::Uncertain {
@@ -55,6 +56,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: "agent thread is no longer running".into(),
             agent_dead: true,
+            code: None,
         }
     } else {
         DispatchOutcome::Answered(outcome)
@@ -161,14 +163,25 @@ fn replay(vector: &Value) -> Result<usize, String> {
                 effects.extend(acp::step(&mut state, Event::SessionPayloadRead(tail, Ok(None)), &mut env));
                 continue;
             }
+            // Its transport cannot list the host's agents.
+            if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ListHostAgents { .. })) {
+                let list = effects.remove(index);
+                effects.extend(acp::step(&mut state, Event::AgentCommandDone(list, json!([])), &mut env));
+                continue;
+            }
+            // Its `loadAgentConfigs` answers an empty list.
+            if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ReadAgentConfigs { .. })) {
+                let Effect::ReadAgentConfigs { open } = effects.remove(index) else { unreachable!() };
+                effects.extend(acp::step(&mut state, Event::AgentConfigsRead(open), &mut env));
+                continue;
+            }
             // A set command is acknowledged and a saved-picks read answered
             // at once, in the order they were sent; the recorder's mocks
             // resolve each before the action goes on.
             if let Some(offset) = effects[acknowledged..].iter().position(|effect| {
                 matches!(
                     effect,
-                    Effect::ListHostAgents { .. }
-                        | Effect::SetMode { .. }
+                    Effect::SetMode { .. }
                         | Effect::SetModel { .. }
                         | Effect::SetConfigOption { .. }
                         | Effect::ReadComposerOptions { .. }
@@ -205,12 +218,6 @@ fn replay(vector: &Value) -> Result<usize, String> {
                 let command = effects[acknowledged + offset].clone();
                 acknowledged += offset + 1;
                 let event = match command {
-                    // The TS recorder has no live host listing. Model that unavailable
-                    // read without consuming an unrelated scripted agent reply. Dedicated
-                    // history_owner_tests cover authoritative listings and races.
-                    Effect::ListHostAgents { .. } => Event::AgentCommandFailed(
-                        command, "Host listing unavailable in recorded context".into(), None,
-                    ),
                     Effect::ReadComposerOptions { .. } => {
                         Event::ComposerOptionsRead(command, saved.clone())
                     }
@@ -367,9 +374,6 @@ fn replay(vector: &Value) -> Result<usize, String> {
             }
             break;
         }
-        // Owner discovery is an internal read absent from the desktop recorder.
-        effects.retain(|effect| !matches!(effect, Effect::ListHostAgents { .. })
-            && !matches!(effect, Effect::Log { source, .. } if source == "acp.openHistorySession.hostOwner"));
         // The recorder cannot see the busy-retry timer (`setTimeout`), the
         // one-shots' timeouts or the prompt resend ladder.
         effects.retain(|effect| {

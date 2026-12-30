@@ -430,6 +430,9 @@ fn the_shortcuts_act_on_a_chat_in_a_pane_that_is_not_the_active_one() {
     let mut rt = drag_selected_chat_with(split_beside);
     assert!(selection_key(&mut rt, true), "Cmd/Ctrl+Shift+L is taken");
     assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"], "and saved the selection");
+    settle(&mut rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane is the active one now");
+    assert!(present(&rt, &format!("notes-list-{CHAT}")), "so its notes show");
     let mut rt = drag_selected_chat_with(split_beside);
     assert!(selection_key(&mut rt, false), "Cmd/Ctrl+L is taken");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "and added the selection");

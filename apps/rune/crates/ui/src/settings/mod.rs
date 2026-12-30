@@ -261,6 +261,18 @@ pub enum Tone {
     Success,
 }
 
+/// A tone's glyph, its ink, and the edge and wash of a notice in it.
+pub(crate) fn tone_look(t: &Tokens, tone: Tone) -> (&'static rune::Icon, rune::Color, rune::Color, rune::Color) {
+    let c = &t.colors;
+    let (glyph, ink, edge, wash) = match tone {
+        Tone::Info => ("Info", c.muted_foreground, c.border, c.foreground.alpha(0.03)),
+        Tone::Warning => ("AlertTriangle", c.warning, c.warning.alpha(0.2), c.warning.alpha(0.1)),
+        Tone::Danger => ("AlertCircle", c.destructive, c.destructive.alpha(0.2), c.destructive.alpha(0.1)),
+        Tone::Success => ("CheckCircle2", c.success, c.success.alpha(0.2), c.success.alpha(0.1)),
+    };
+    (theme::icons::named(glyph).expect("bundled icon"), ink, edge, wash)
+}
+
 /// `SettingsNotice` in `tone`: the tone's edge, wash and glyph.
 pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
     toned_notice_with(t, key, tone, body, None)
@@ -269,13 +281,7 @@ pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
 /// [`toned_notice`] with its `action`, a button that resolves it, centred at the right.
 pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
     let c = &t.colors;
-    let (glyph, ink, edge, wash) = match tone {
-        Tone::Info => ("Info", c.muted_foreground, c.border, c.foreground.alpha(0.03)),
-        Tone::Warning => ("AlertTriangle", c.warning, c.warning.alpha(0.2), c.warning.alpha(0.1)),
-        Tone::Danger => ("AlertCircle", c.destructive, c.destructive.alpha(0.2), c.destructive.alpha(0.1)),
-        Tone::Success => ("CheckCircle2", c.success, c.success.alpha(0.2), c.success.alpha(0.1)),
-    };
-    let g = theme::icons::named(glyph).expect("bundled icon");
+    let (g, ink, edge, wash) = tone_look(t, tone);
     row()
         .key(key.to_owned())
         .role(if tone == Tone::Danger { "alert" } else { "status" })

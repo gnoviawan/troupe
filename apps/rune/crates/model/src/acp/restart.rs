@@ -272,7 +272,7 @@ impl State {
     fn release(&mut self, session_id: String, agent_id: String, siblings: usize, kind: Kind, env: &Env<'_>, fx: &mut Vec<Effect>) {
         let id = self.begin_restart(&session_id, kind, env);
         if siblings == 0 {
-            fx.push(Effect::KillAgent { agent_id, by: Killer::Restart(id) });
+            self.kill_agent(agent_id, Killer::Restart(id), fx);
         } else {
             fx.push(Effect::CloseAgentSession { agent_id, session_id });
         }

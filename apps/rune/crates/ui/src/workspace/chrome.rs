@@ -324,17 +324,23 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .min_w(0.0)
                 .items_center()
                 .gap(8.0)
-                .child(supplied_glyph.unwrap_or_else(|| icon(glyph, 12.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()))
+                // A fixed box: a long title fades, it never squeezes the icon.
+                .child(row().key(format!("tab-glyph-{}", tab.id())).size(14.0, 14.0).center().child(
+                    supplied_glyph.unwrap_or_else(|| icon(glyph, 14.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()),
+                ))
                 .child(label_view)
                 .children(chat_status(ctx, tab))
                 .children(tab_badge(ctx, tab))
                 .children(super::browser_mark::marks(ctx, tab)),
         )
         .child(close_slot);
+    // Dark themes give the open tab the open chat row's fill, a quieter step than the shared
+    // keycap. A hovered tab takes the 3% wash there: `secondary` would come too close to it.
+    let (open_fill, hover_fill) = if t.dark { (c.rail_keycap_fill, c.row_hover) } else { (c.keycap_fill, c.secondary) };
     chrome = if active {
-        shadows(chrome.fill(c.keycap_fill), &t.shadows.keycap_shadow)
+        shadows(chrome.fill(open_fill), &t.shadows.keycap_shadow)
     } else {
-        chrome.hover(c.secondary).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        chrome.hover(hover_fill).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
     };
     if matches!(tab, Tab::AgentChat { .. }) && chat.busy {
         let edge = el().key(format!("tab-live-{}", tab.id()))
@@ -426,7 +432,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
 
 /// `TabContextMenu`: every kind has Close, kind-scoped Close Other/Close All, pane-scoped
 /// Close Other Tabs/Close All Tabs, plus Rename/Kill on terminals, Copy Path on editors and
-/// Reload this chat on agent chats. Items carry no shortcut labels.
+/// Reload this chat and Open in new window on agent chats. Items carry no shortcut labels.
 fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome: El, layer: &mut Vec<El>) -> El {
     let lens = ctx.lens;
     let at = ctx.ws.tab_menu.as_ref().filter(|menu| menu.tab == tab.id() && menu.pane == leaf.id).map(|menu| menu.at);
@@ -457,6 +463,14 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
             item = item.help(reason);
         }
         menu = menu.item(item);
+        if ctx.pop_out {
+            let session = session_id.clone();
+            menu = menu.item(MenuItem::new("Open in new window").icon(&i::POP_OUT).on_select(move |s: &mut S| {
+                let ws = lens(s);
+                ws.tab_menu = None;
+                ws.requests.push(Request::PopOutChat { session_id: session.clone() });
+            }));
+        }
     }
 
     let close_tab = tab.id().to_owned();

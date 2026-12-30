@@ -128,7 +128,13 @@ impl State {
     }
 
     pub(crate) fn kill_agent(&mut self, agent_id: String, by: Killer, fx: &mut Vec<Effect>) {
+        self.book.stopping_agents.insert(agent_id.clone());
         fx.push(Effect::KillAgent { agent_id, by });
+    }
+
+    /// The agent runs, and will: one that is being stopped (#3721) gets nothing new.
+    pub(crate) fn agent_ready(&self, agent_id: &str) -> bool {
+        self.agent_status.get(agent_id) == Some(&json!("connected")) && !self.book.stopping_agents.contains(agent_id)
     }
 
     pub(crate) fn authenticate_agent(
@@ -248,7 +254,7 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         match command {
-            Effect::ListHostAgents { open } => self.on_history_owners(open, Ok(reply), fx),
+            Effect::ListHostAgents { open } => self.on_host_agents(open, Ok(reply), fx),
             Effect::ListSessions { ref list, .. } => {
                 super::auth_retry::note_retry_succeeded(&command, fx);
                 match list {
@@ -332,12 +338,14 @@ impl State {
         code: Option<String>,
         fx: &mut Vec<Effect>,
     ) {
+        if let Effect::KillAgent { agent_id, .. } = &command {
+            // It may run on.
+            self.book.stopping_agents.remove(agent_id);
+        }
         let mut waiters = 0;
         let mut message = message;
         match command {
-            Effect::ListHostAgents { open } => {
-                return self.on_history_owners(open, Err(message), fx);
-            }
+            Effect::ListHostAgents { open } => return self.on_host_agents(open, Err(message), fx),
             Effect::AnswerBrowserConsent { .. } => {
                 return self.on_browser_consent_answered(command, None, fx);
             }
@@ -487,7 +495,7 @@ impl State {
     /// `killAgent` after the host confirmed: the agent, its reuse keys and
     /// warm slots go, its chats close, and its prompts and sign-in drop.
     fn on_agent_killed(&mut self, agent_id: &str) {
-        self.note_history_owner_disconnected(agent_id);
+        self.book.stopping_agents.remove(agent_id);
         self.forget_agent_auth(agent_id);
         self.agents.remove(agent_id);
         self.agent_status.remove(agent_id);

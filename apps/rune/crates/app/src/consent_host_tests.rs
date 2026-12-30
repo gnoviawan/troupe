@@ -66,6 +66,95 @@ fn the_chat_on_screen_hosts_its_comu_card_until_an_overlay_covers_it() {
     assert!(!present(&rt, "comu-consent-card-host"), "the overlay closed: the chat hosts it again");
 }
 
+fn browser_ticket(rt: &mut Runtime<State>, session: &str, request: &str) {
+    let event = json!({ "_onPermissionRequest": [{
+        "agentId": "agent-1", "sessionId": session, "requestId": request,
+        "options": [{ "optionId": "allow_session" }, { "optionId": "deny" }],
+        "_meta": { "termul": { "origin_kind": "browser", "browser": {
+            "origin": "https://example.com", "targetUrl": "https://example.com/login", "action": "navigate", "profile": "ephemeral",
+        } } },
+    }, 9] });
+    set(rt, |s| {
+        s.acp_step(serde_json::from_value::<Event>(event).expect("an event"));
+    });
+}
+
+#[test]
+fn a_browser_request_of_a_chat_that_is_not_on_screen_is_answered_in_the_corner() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
+    });
+    browser_ticket(&mut rt, "chat-2", "host:web-1");
+    assert!(present(&rt, "browser-consent-corner-host:web-1"));
+    tap(&mut rt, "browser-consent-corner-allow_session");
+    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "it only just appeared");
+    arm_consents(&mut rt);
+    tap(&mut rt, "browser-consent-corner-allow_session");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:web-1", "optionId": "allow_session" })]
+    );
+    assert!(!present(&rt, "comu-consent-card-host"), "answered: the corner is empty");
+}
+
+#[test]
+fn a_dialog_moves_a_chats_browser_request_to_the_corner_and_back() {
+    let mut rt = chat();
+    browser_ticket(&mut rt, "chat-1", "host:web-2");
+    let places = |rt: &Runtime<State>| (present(rt, "browser-consent-host:web-2"), present(rt, "browser-consent-corner-host:web-2"));
+    assert_eq!(places(&rt), (true, false), "the chat on screen asks");
+    new_project_open(&mut rt);
+    arm_poll(&mut rt);
+    assert_eq!(places(&rt), (false, true), "above the dialog, and not twice");
+    arm_consents(&mut rt);
+    comu_ticket(&mut rt, "chat-1", "host:comu-3");
+    assert!(present(&rt, "comu-consent-corner-host:comu-3") && places(&rt).1, "both kinds share the stack");
+    set(&mut rt, |s| {
+        s.close(NEW_PROJECT);
+    });
+    arm_poll(&mut rt);
+    assert_eq!(places(&rt), (true, false));
+}
+
+/// The chats are drawn before the corner knows of the dialog, so the window has to draw again.
+#[test]
+fn a_dialog_that_closes_wakes_the_window_so_the_chat_takes_its_browser_request_back() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let woken = std::sync::Arc::new(AtomicUsize::new(0));
+    let mut rt = chat();
+    browser_ticket(&mut rt, "chat-1", "host:web-6");
+    new_project_open(&mut rt);
+    arm_poll(&mut rt);
+    let count = woken.clone();
+    rt.state.waker = Some(std::sync::Arc::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    set(&mut rt, |s| {
+        s.close(NEW_PROJECT);
+    });
+    assert!(woken.load(Ordering::Relaxed) > 0);
+}
+
+/// The strip of the browser pane asks for one ticket only.
+#[test]
+fn while_the_strip_asks_the_corner_has_the_other_requests_only() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        for id in ["chat-2", "chat-3"] {
+            s.install_chat(id, json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
+        }
+    });
+    browser_ticket(&mut rt, "chat-2", "host:web-4");
+    browser_ticket(&mut rt, "chat-3", "host:web-5");
+    let corner = |s: &State, overlay: bool| -> Vec<String> {
+        s.session.strips.consent_shown.borrow_mut().insert(Surface::Strip.key("host:web-4"));
+        s.unhosted_browser_consents(overlay).iter().map(|t| t["requestId"].as_str().expect("an id").to_owned()).collect()
+    };
+    assert_eq!(corner(&rt.state, false), ["host:web-5"]);
+    assert_eq!(corner(&rt.state, true), ["host:web-4", "host:web-5"], "a dialog covers the strip too");
+}
+
 #[test]
 fn a_comu_answer_pressed_before_the_card_armed_sends_nothing() {
     let mut rt = chat();
@@ -423,7 +512,17 @@ fn approval(session: &str, request: &str) -> Value {
     })
 }
 
-fn subscribed(session: &str, permissions: Option<Vec<Value>>) -> SessionSubscribeReply {
+/// The host's two lists of `requests`: the agent's approvals, and the host's own consents. Without
+/// a consent the second is absent, as an older host has it.
+fn lists(requests: Option<Vec<Value>>) -> (Option<Vec<Value>>, Option<Vec<Value>>) {
+    let Some(requests) = requests else { return (None, None) };
+    let own = |request: &Value| request["requestId"].as_str().is_some_and(|id| id.starts_with("host:"));
+    let (consents, approvals): (Vec<Value>, Vec<Value>) = requests.into_iter().partition(own);
+    (Some(approvals), Some(consents).filter(|consents| !consents.is_empty()))
+}
+
+fn subscribed(session: &str, requests: Option<Vec<Value>>) -> SessionSubscribeReply {
+    let (permissions, consents) = lists(requests);
     SessionSubscribeReply {
         session_id: session.into(),
         replayed: 0,
@@ -433,11 +532,13 @@ fn subscribed(session: &str, permissions: Option<Vec<Value>>) -> SessionSubscrib
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: consents,
         comu_state: None,
     }
 }
 
-fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEvent {
+fn snapshot(session: &str, requests: Option<Vec<Value>>) -> SessionSnapshotEvent {
+    let (permissions, consents) = lists(requests);
     SessionSnapshotEvent {
         session_id: session.into(),
         watermark: 40,
@@ -448,6 +549,7 @@ fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEv
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: consents,
         comu_state: None,
     }
 }
@@ -480,21 +582,26 @@ fn a_snapshot_restores_a_computer_use_consent_into_the_corner_when_its_chat_is_h
     assert!(!present(&rt, "comu-consent-host:comu-7"), "no in-chat copy");
 }
 
+/// An older host lists agent approvals only.
 #[test]
-fn a_resubscribe_drops_a_consent_the_host_no_longer_holds_and_keeps_another_chat() {
+fn a_resubscribe_keeps_open_consents_and_drops_an_approval_the_host_no_longer_holds() {
     let mut rt = chat();
     set(&mut rt, |s| {
         s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
-        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-1")]))));
-        s.apply(Output::Subscribed(subscribed("chat-2", Some(vec![comu_permission("chat-2", "host:comu-2")]))));
-    });
-    assert!(present(&rt, "comu-consent-host:comu-1"));
-    assert!(present(&rt, "comu-consent-corner-host:comu-2"));
-    set(&mut rt, |s| {
+        for request in [
+            comu_permission("chat-1", "host:comu-1"),
+            browser_permission("chat-1", "host:ticket-1"),
+            approval("chat-1", "perm-1"),
+            approval("chat-2", "perm-2"),
+        ] {
+            s.acp_step(serde_json::from_value::<Event>(json!({ "_onPermissionRequest": [request, null] })).expect("an event"));
+        }
         s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![]))));
     });
-    assert!(!present(&rt, "comu-consent-host:comu-1"), "the host dropped chat-1's ticket");
-    assert!(present(&rt, "comu-consent-corner-host:comu-2"), "chat-2's ticket stays");
+    assert!(present(&rt, "comu-consent-host:comu-1"), "the host still waits for the Computer Use answer");
+    let acp = &rt.state.session.chat.acp;
+    assert!(acp.pending_browser_consents.contains_key("host:ticket-1"), "and for the browser one");
+    assert_eq!(acp.pending_permissions.keys().collect::<Vec<_>>(), ["perm-2"], "the answered approval went, the other chat's stays");
 }
 
 #[test]

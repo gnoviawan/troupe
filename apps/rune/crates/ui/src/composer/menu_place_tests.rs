@@ -40,7 +40,6 @@ fn hooks() -> Hooks<S> {
         key: Rc::new(|_, _, _| false),
         history: Rc::new(|_, _, _| false),
         measured: Rc::new(|_, _, _| {}),
-        field_width: Rc::new(|_, _, _| {}),
         paste: Rc::new(|_, _, _| false),
         pick: Rc::new(|s: &mut S, item, _| s.picked.push(item.label.clone())),
         hover: Rc::new(|_, _| {}),

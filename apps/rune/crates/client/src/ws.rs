@@ -28,7 +28,7 @@ use crate::machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine
 
 #[path = "ws_watch.rs"]
 mod watch;
-pub use watch::{WATCH_RETRIES, WATCH_RETRY_S};
+pub use watch::{WATCH_RETRY_MAX_S, WATCH_RETRY_S};
 #[path = "ws_snapshot.rs"]
 mod snapshot;
 use snapshot::{raw_event, read_snapshot};
@@ -107,6 +107,10 @@ pub struct AuthenticatedReply {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     Status(Status),
+    /// The socket the session moved to is at `base_url`, where the computer
+    /// `host_id` proved who it is. It comes before the
+    /// [`Output::Authenticated`] and the [`Status::Live`] of that socket.
+    Route { host_id: String, base_url: String },
     Authenticated(AuthenticatedReply),
     /// Device enrollment is pending host approval; polling continues.
     /// `approval_code` is the six-digit human comparison code when returned at

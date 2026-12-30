@@ -89,10 +89,6 @@ impl State {
                 }
                 return None;
             }
-            Effect::ListHostAgents { .. } => {
-                self.call(WsRequestType::ListAgents, json!({}), Pending::Agent(Box::new(effect)));
-                return None;
-            }
             // `acpListSessions`: a read, outside the ledger.
             Effect::ListSessions { agent_id, cwd, cursor, project_id, .. } => {
                 let payload = json!({ "agentId": agent_id, "cwd": cwd, "cursor": cursor, "projectId": project_id });
@@ -135,8 +131,8 @@ impl State {
                 self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
                 return None;
             }
-            Effect::DeleteSessionTempFiles { session_id } => {
-                self.delete_session_temps(session_id);
+            Effect::DeleteSessionTempFiles { session_id, deleted, queued } => {
+                self.delete_session_temps(session_id, *deleted, queued);
                 // The chat closed: its worktree card and finished progress go with it.
                 self.forget_session_card(session_id);
                 return None;
@@ -186,6 +182,8 @@ impl State {
                     && self.settle_delete(session_id)
                 {
                     self.session.chats.remove(session_id);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    crate::thread_window::native::end_chat(self, session_id);
                     self.remove_offline_cached_chat(session_id);
                     self.github_unlink_chat(session_id);
                 }
@@ -208,7 +206,6 @@ impl State {
         if let Effect::DisposeEphemeralSession { session_id, .. } = &effect {
             self.forget_oneshot_session(session_id);
         }
-        let owner_lookup = matches!(effect, Effect::ListHostAgents { .. });
         let authenticate = matches!(effect, Effect::Authenticate { .. });
         let sign_in_response = match &effect {
             Effect::RespondElicitation { agent_id, request_id, action } => Some((agent_id.clone(), request_id.clone(), action.clone())),
@@ -254,9 +251,6 @@ impl State {
                 self.accounts_ui.auth_rejection = false;
                 self.agent_auth.response_rejection = false;
             }
-        }
-        if owner_lookup {
-            self.settle_deferred_history_follows();
         }
     }
 

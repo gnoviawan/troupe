@@ -145,6 +145,10 @@ pub struct SessionSubscribeReply {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
     /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comu_state: Option<Value>,
@@ -168,6 +172,10 @@ pub struct SessionSnapshotEvent {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
     /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comu_state: Option<Value>,

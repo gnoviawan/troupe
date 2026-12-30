@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::picks_on_the_way::PickSeq;
 use super::answer::Answer;
 use super::auth_retry::{AuthRetryId, OnDemand};
 use super::create::CreateId;
@@ -95,6 +96,9 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
         mode_id: String,
+        /// The user picked it: it is saved for the agent and is the chat's own.
+        #[serde(skip_serializing)]
+        pick: Option<PickSeq>,
         /// The run that sent it, which its outcome moves on.
         #[serde(skip_serializing)]
         run: Option<RunId>,
@@ -107,8 +111,9 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
         model_id: String,
+        /// The user picked it: it is saved for the agent and is the chat's own.
         #[serde(skip_serializing)]
-        persist: bool,
+        pick: Option<PickSeq>,
         /// The id of the session's model-category option when it was sent.
         #[serde(skip_serializing)]
         model_option: Option<Value>,
@@ -126,15 +131,19 @@ pub enum Effect {
         session_id: String,
         config_id: String,
         value: Value,
+        /// The user picked it: it is saved for the agent and is the chat's own.
         #[serde(skip_serializing)]
-        persist: bool,
-        /// The model the session ran when the value was sent.
+        pick: Option<PickSeq>,
+        /// The models the session may run when the agent takes the value (`models_to_be`).
         #[serde(skip_serializing)]
-        model_at_request: Option<String>,
+        models_at_request: Vec<String>,
         #[serde(skip_serializing)]
         is_model: bool,
         #[serde(skip_serializing)]
         run: Option<RunId>,
+        /// Sent again after an authenticate on demand (`withAuthRetry`).
+        #[serde(skip_serializing)]
+        retried: bool,
     },
     /// Free the session's transcript once the `PersistSession` before this
     /// effect has read it: send `Event::DropSessionTranscript` before the
@@ -184,12 +193,6 @@ pub enum Effect {
         config_id: String,
         #[serde(skip_serializing)]
         run: RunId,
-    },
-    /// Read live host ownership before reopening history; answered through
-    /// `AgentCommandDone` / `AgentCommandFailed`. This is a read, not a command.
-    ListHostAgents {
-        #[serde(skip_serializing)]
-        open: OpenId,
     },
     /// Start an agent process for the config; then `Event::AgentCommandDone`
     /// with the spawn reply, or `AgentCommandFailed`.
@@ -273,8 +276,16 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
     },
-    /// Delete the files the app staged for the session (pasted images).
-    DeleteSessionTempFiles { session_id: String },
+    /// Delete the files the app staged for the session (pasted images), except
+    /// the ones a prompt that still waits links (`queued`, as `file://` URIs).
+    /// `deleted` when the chat itself is gone, not only closed.
+    DeleteSessionTempFiles {
+        session_id: String,
+        #[serde(default, skip_serializing)]
+        deleted: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        queued: Vec<String>,
+    },
     /// Send the user's answer to a prompt; hand a refusal back as
     /// `Event::AnswerFailed`.
     Answer(Answer),
@@ -370,6 +381,17 @@ pub enum Effect {
         session_id: String,
         #[serde(skip_serializing)]
         read: PayloadRead,
+    },
+    /// Read which agents run on the host and which chats each one has, then send
+    /// `Event::AgentCommandDone` with the list, or `AgentCommandFailed`.
+    ListHostAgents {
+        #[serde(skip_serializing)]
+        open: super::history::OpenId,
+    },
+    /// Read the agent configs again, send them with `Event::AgentConfigsChanged`, then
+    /// `Event::AgentConfigsRead` with `open`, also when the read failed.
+    ReadAgentConfigs {
+        open: super::history::OpenId,
     },
     /// Read the session's payload again from the host
     /// (`reloadSessionPayloadFromHost`), then send `Event::SessionPayloadRead`
@@ -542,6 +564,7 @@ impl Effect {
             self,
             Self::SetMode { retried: true, .. }
                 | Self::SetModel { retried: true, .. }
+                | Self::SetConfigOption { retried: true, .. }
                 | Self::ListSessions { retried: true, .. }
                 | Self::ImportAgentSession { retried: true, .. }
                 | Self::NewSession { retried: true, .. }
