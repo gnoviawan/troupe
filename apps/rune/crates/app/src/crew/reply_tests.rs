@@ -258,20 +258,9 @@ fn far_down(s: &mut State) {
 #[test]
 fn a_press_on_the_quote_goes_to_the_message_and_marks_it_for_a_moment() {
     for of in REPLIED {
-        let mut s = scene(of);
-        far_down(&mut s);
-        let mut rt = runtime_with(s, PHONE);
-        let talk = host_of(&rt);
-        // A group opens where the person has not read it.
-        rt.update_if(|_, tx| {
-            let talk = match &talk {
-                Host::Group(group) => model::crew_rooms::scope(group),
-                _ => CHAT.to_owned(),
-            };
-            tx.scroll_to_bottom_instant(ui::chat::scroll_key(&talk));
-            true
-        });
-        rest(&mut rt);
+        let mut rt = drawn(of, PHONE);
+        // The talk is at its end and goes on with it.
+        update_in_place(&mut rt, far_down);
         let in_group = matches!(host_of(&rt), Host::Group(_));
         let quote = if in_group { "crew-quote-last" } else { "crew-quote-turn:last" };
         let (id, row) = if in_group { ("t-stock", "crew-group-turn-t-stock") } else { ("a1", "crew-message-a1") };
@@ -280,8 +269,8 @@ fn a_press_on_the_quote_goes_to_the_message_and_marks_it_for_a_moment() {
             let row = rt.elements().iter().find(|e| !e.exiting && matches!(e.key.as_deref(), Some(key) if key == row || key == ui::chat::message_key(id))).map(|e| e.rect);
             row.is_some_and(|[_, y, _, h]| y + h > 60.0 && y < PHONE.1 - 120.0)
         };
-        assert!(!in_view(&rt), "{talk:?}: far up");
-        assert!(present(&rt, quote), "{talk:?}: at the end");
+        let rows = || rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-group-turn-") || key.starts_with("crew-m") || key.starts_with("crew-quote-"))).map(|e| format!("{:?} {:?}", e.key, e.rect)).collect::<Vec<_>>();
+        assert!(!in_view(&rt) && present(&rt, quote), "{id} is far up: {:?}", rows());
         tap(&mut rt, quote);
         rest(&mut rt);
         assert!(in_view(&rt), "{id}");
@@ -431,10 +420,11 @@ fn a_reply_that_is_taken_back_is_a_strip_and_words_again() {
 fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
     let whole = Reply::to("Raka", POST).expect("a quote").over("Nine is better.");
     let host = Host::Chat(CHAT.into());
-    let came_back = |rt: &Runtime<State>| {
+    let came_back = |rt: &Runtime<State>, part: &str| {
         let draft = rt.state.draft(&host).expect("a draft");
         assert_eq!((draft.edit.text.as_str(), draft.reply.as_ref().map(|reply| reply.words.as_str())), ("Nine is better.", Some(POST)));
-        assert!(present(rt, STRIP), "the strip");
+        let keys: Vec<_> = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|key| key.contains("reply") || key.contains("crew-raka"))).map(|e| (e.key.clone(), e.exiting)).collect();
+        assert!(present(rt, STRIP), "{part}: {keys:?}");
         assert!(has_no_sign(rt), "the sign");
     };
     let mut rt = drawn(crew::code_chat_reply_scene, DESKTOP);
@@ -443,7 +433,7 @@ fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
         true
     });
     rt.settle_all();
-    came_back(&rt);
+    came_back(&rt, "edited");
 
     let mut rt = drawn(crew::code_chat_reply_scene, DESKTOP);
     let waits: Value = json!({"id": "q1", "blocks": [{"type": "text", "text": whole}]});
@@ -457,5 +447,5 @@ fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
         true
     });
     rt.settle_all();
-    came_back(&rt);
+    came_back(&rt, "waited");
 }
