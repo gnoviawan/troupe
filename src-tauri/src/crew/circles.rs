@@ -134,11 +134,6 @@ impl Circles {
                 }
                 return false;
             }
-            // The person added something while the turn goes on.
-            events::EVENT_MESSAGE_CHUNK if event.payload["role"] == "user" => {
-                self.begins_anew(chat);
-                return false;
-            }
             events::EVENT_PROMPT_COMPLETE => {
                 let mut chats = self.chats.lock();
                 if let Some(of) = chats.get_mut(chat) {
@@ -161,7 +156,8 @@ impl Circles {
         self.hears_tool(chat, tool, begins, Instant::now(), has_helper)
     }
 
-    /// The next step of `chat` is the first of its kind.
+    /// The next step of `chat` is the first of its kind: the person or a
+    /// sub-agent told it something in the middle of its turn.
     pub(crate) fn begins_anew(&self, chat: &str) {
         if let Some(chat) = self.chats.lock().get_mut(chat) {
             chat.last = None;

@@ -3574,6 +3574,11 @@ impl AcpManager {
                         let cancelled = driver.cancel(&session_id.0, turn_id, in_circles);
                         let _ = reply.send(Ok(cancelled));
                     }
+                    AcpCommand::Steer {
+                        session_id, reply, ..
+                    } => {
+                        let _ = reply.send(Ok(driver.steer(&session_id.0)));
+                    }
                     AcpCommand::Authenticate { reply, .. } => driver.authenticate(reply),
                     AcpCommand::RespondElicitation { reply, .. } => {
                         let _ = reply.send(Ok(()));

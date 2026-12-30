@@ -163,6 +163,17 @@ impl FakeDriver {
         true
     }
 
+    /// Takes input into the turn that `session_id` runs, as `run_steer` does.
+    pub(crate) fn steer(&self, session_id: &str) -> SteerResult {
+        let state = self.state.lock();
+        if !state.is_turn_steerable(session_id) {
+            let reason = Some("noRunningTurn".to_string());
+            return SteerResult::PromptRequired { reason };
+        }
+        let turn_id = state.active_turn_id(session_id);
+        SteerResult::Injected { turn_id }
+    }
+
     /// Mirror of the command loop's `SendPrompt` arm.
     pub(crate) fn send_prompt(
         &self,

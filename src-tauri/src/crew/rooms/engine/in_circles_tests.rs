@@ -3,7 +3,10 @@
 
 use super::*;
 use crate::acp::work_turn::WorkTurn;
+use crate::acp::SteerResult;
 use crate::crew::circles::SAME_STEPS;
+use crate::crew::rooms::test_install;
+use crate::web::steer_turn::{steer_turn, SteerRequest};
 
 /// Longer than a stop needs.
 const A_MOMENT: Duration = Duration::from_millis(100);
@@ -103,6 +106,35 @@ async fn the_end_in_the_members_own_chat_names_it() {
     let stop = host.acp.cancel_prompt(&agent, SessionId(chat));
     stop.await.unwrap();
     assert!(turn.await.unwrap(), "stopped, and no error");
+}
+
+/// The person sees that the member is stuck and writes to it in the middle of
+/// the turn. What it does then has nothing to do with what it did before.
+#[tokio::test]
+async fn what_the_person_writes_into_the_turn_begins_the_count_anew() {
+    let host = host(&["ana"], None);
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let (turns, _ends) = holds(1);
+    host.agent("ana", turns);
+    host.acp.let_agent_be_steered(&agent_of("ana"));
+    let chat = chat_of("ana");
+    let turn = host.own_turn("ana");
+    host.wait("the turn", || host.engine.sink.is_busy(&chat))
+        .await;
+    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    let request = SteerRequest {
+        agent_id: agent_of("ana"),
+        session_id: SessionId(chat.clone()),
+        content: vec![ContentBlock::Text(TextContent::new("I put it there"))],
+        steer_id: None,
+    };
+    let steered = steer_turn(&host.acp, &host.relay, request).await;
+    assert!(matches!(steered, Ok(SteerResult::Injected { .. })));
+    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    tokio::time::sleep(A_MOMENT).await;
+    assert!(!turn.is_finished(), "four times since then");
+    host.repeats_a_step(&chat, "ana", 1);
+    assert!(!turn.await.unwrap(), "and that was the fifth");
 }
 
 /// Troupe says nothing to a chat of the person's own, whatever happens there.

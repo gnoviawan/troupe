@@ -7,6 +7,12 @@ use crate::crew::another_ai::works_beside;
 use crate::crew::circles::SAME_STEPS;
 
 impl RoomsEngine {
+    /// The person wrote into the turn that `chat` runs. What the member does
+    /// from here on is an answer to that, and no longer the same again.
+    pub(crate) fn person_adds(&self, chat: &str) {
+        self.sink.begins_anew(chat);
+    }
+
     /// Ends the turn that `chat` runs now, unless something else works there
     /// too. Its end says why, and everyone reads it from that.
     pub(in crate::crew::rooms) fn stop_in_circles(&self, chat: &str) {

@@ -281,13 +281,8 @@ fn steps_at_the_same_time_do_not_count() {
 }
 
 #[test]
-fn what_the_person_writes_and_the_next_turn_begin_anew() {
+fn what_the_member_is_told_and_the_next_turn_begin_anew() {
     let mut turn = Turn::default();
-    let says = |role: &str| json!({ "role": role, "content": { "type": "text", "text": "Hm" } });
-    turn.reads_same(4);
-    turn.hears(events::EVENT_MESSAGE_CHUNK, says("user"));
-    turn.begins_anew("the person wrote into the turn");
-
     turn.reads_same(4);
     turn.hears(events::EVENT_PROMPT_COMPLETE, json!({}));
     turn.begins_anew("the turn is over");
@@ -298,7 +293,8 @@ fn what_the_person_writes_and_the_next_turn_begin_anew() {
 
     // What the member itself writes in between is no other step.
     turn.reads_same(4);
-    turn.hears(events::EVENT_MESSAGE_CHUNK, says("agent"));
+    let says = json!({ "role": "agent", "content": { "type": "text", "text": "Hm" } });
+    turn.hears(events::EVENT_MESSAGE_CHUNK, says);
     assert_eq!(turn.reads_same(1), [1]);
 }
 
