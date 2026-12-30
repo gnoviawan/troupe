@@ -54,8 +54,9 @@ export async function measure(dir) {
 // opt-level s. Raise it in the PR that grows the bundle. The raw one went up from 52,500,000 B when
 // chat cards (1.9 MB) and Crew (3.0 MB) met in one bundle, the Brotli one from 13,400,000 B when
 // Crew with a chat for each place came to 13,392,459 B. Both went up when Crew with skills, jobs that
-// go on until they are done and the check of an address came to 55,075,068 B and 13,659,706 B.
-export const BUDGET = { name: 'app_bg.wasm', raw: 56_000_000, br: 14_000_000 }
+// go on until they are done and the check of an address came to 55,075,068 B and 13,659,706 B. The raw
+// one went up again when Crew with a group's routines and replies came to 56,088,518 B.
+export const BUDGET = { name: 'app_bg.wasm', raw: 57_000_000, br: 14_000_000 }
 
 export function overBudget(rows, budget = BUDGET) {
   const row = rows.find((r) => r.name === budget.name)

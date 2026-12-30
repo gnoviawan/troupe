@@ -232,13 +232,20 @@ fn turn_ends(s: &mut State) {
     s.session.chat.acp.sessions.insert("crew-mia".into(), serde_json::from_value(idle).expect("a session"));
 }
 
-/// Makes a change and looks for 20 frames whether what was said before stays where it is.
+/// Makes a change and looks for 20 frames whether what was said before stays where it is. The talk
+/// goes with the message box, whose line under the field can be a pixel lower or higher.
 fn stays(rt: &mut Runtime<State>, key: &str, what: &str, change: impl FnOnce(&mut State)) {
-    let before = top(rt, key);
+    let end = |rt: &Runtime<State>| {
+        let [_, y, _, h] = place(rt, &ui::chat::scroll_key("crew-mia"));
+        y + h
+    };
+    let before = (top(rt, key), end(rt));
     rt.update(|s, _| change(s));
     for n in 0..20 {
         rt.frame(FRAME);
-        assert!((top(rt, key) - before).abs() < 1.0, "{what}, frame {n}: {before} {}", top(rt, key));
+        let (moved, with) = (top(rt, key) - before.0, end(rt) - before.1);
+        let is_box = moved.abs() < 2.0 && (moved - with).abs() < 0.5;
+        assert!(moved.abs() < 1.0 || is_box, "{what}, frame {n}: from {before:?} by {moved}, the box by {with}");
     }
 }
 
@@ -272,6 +279,9 @@ fn answered(rt: &mut Runtime<State>, size: (f32, f32)) {
         rt.frame(FRAME);
         result_shows(rt, "crew-mia", "perm-mia", "crew-now-room", &format!("{size:?}, frame {n}"));
     }
+    let [_, _, _, view] = place(rt, &ui::chat::scroll_key("crew-mia"));
+    let room = under(rt, "crew-now-room");
+    assert!(room > (view - 360.0) * 0.6, "{size:?}: {room} in {view}, the words that come have room");
 }
 
 /// The card went and all that was said before dropped by its height.
