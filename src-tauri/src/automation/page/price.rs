@@ -534,8 +534,8 @@ fn from_text(lines: &[String], patience: &Patience) -> (Vec<String>, Vec<Spot>) 
             let line = [&text[..amount.at.start], &text[amount.at.end..]];
             name.around = Some(digest(&[&*all_above, line[0], line[1], &below].join("\n")));
             let is_last = nth + 1 == amounts.len();
-            let before = Some(amount.before).filter(|_| !is_behind || nth == 0);
-            let after = Some(amount.after).filter(|_| is_behind || is_last);
+            let before = (!is_behind || nth == 0).then_some(amount.before);
+            let after = (is_behind || is_last).then_some(amount.after);
             let mut says = [before, after].into_iter().flatten();
             label = says.find(|text| has_letters(text)).or(label);
             let Some(money) = as_meant(amount.shown, amount.readings, &amount.currency) else {
