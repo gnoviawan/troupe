@@ -266,7 +266,7 @@ fn is_at_work(now: &AgentActivity) -> bool {
 
 /// Whether something works for `chat` beside its turn: a helper, or a command
 /// that was left running.
-async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
+pub(in crate::crew) async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
     let Some(agent) = live_owner(acp, &SessionId(chat.to_string())).await else {
         return false;
     };

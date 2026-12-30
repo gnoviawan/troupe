@@ -364,6 +364,10 @@ pub struct Turn {
     /// With `reason` `went_in_circles`: how many times the same step came.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub times: Option<u32>,
+    /// A command that the member had left running in the group stopped when this
+    /// turn began a new topic. The person is told once, here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub commands_stopped: bool,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,

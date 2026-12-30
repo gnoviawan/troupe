@@ -15,7 +15,7 @@ use std::time::Duration;
 use super::clean_up::stop_all_in;
 use super::{Outcome, RoomsEngine, Scope};
 use crate::acp::config::SessionId;
-use crate::crew::another_ai::is_busy;
+use crate::crew::another_ai::{has_work_left, is_busy};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::{Turn, Wait, Waiting};
 use crate::crew::rooms::text::{topic_block, Topic};
@@ -23,6 +23,13 @@ use crate::crew::rooms::text::{topic_block, Topic};
 /// How long a stopped turn has to end before the chat it runs in is left alone.
 const ENDS_WITHIN: Duration = Duration::from_secs(10);
 const LOOKS_EVERY: Duration = Duration::from_millis(100);
+
+/// The chat of a member that its first turn of a topic leaves behind.
+pub(super) struct BeforeTopic {
+    pub(super) chat: SessionId,
+    /// A command that was left running there is stopped with it.
+    pub(super) runs_command: bool,
+}
 
 impl RoomsEngine {
     /// The chat of the member of `turn` in `place` when it is from before the
@@ -32,7 +39,7 @@ impl RoomsEngine {
         &self,
         turn: &Turn,
         place: &Place,
-    ) -> Result<Option<SessionId>, Outcome> {
+    ) -> Result<Option<BeforeTopic>, Outcome> {
         let chat = self.chat_before_topic(turn).map_err(|error| {
             log::warn!(
                 "[crew-rooms] the topic of turn {} is not known: {error}",
@@ -46,7 +53,10 @@ impl RoomsEngine {
         if self.sink.open_root(&chat).is_some() || is_busy(&self.acp, &chat).await {
             return Err(Outcome::Wait(Wait::for_place(Some(place.clone()))));
         }
-        Ok(Some(SessionId(chat)))
+        Ok(Some(BeforeTopic {
+            runs_command: has_work_left(&self.acp, &chat).await,
+            chat: SessionId(chat),
+        }))
     }
 
     /// The chat its member has where `turn` runs, when that is from before the

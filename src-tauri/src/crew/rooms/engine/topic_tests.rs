@@ -219,6 +219,7 @@ async fn each_topic_gets_one_chat_and_late_work_takes_none() {
 type Still = fn(&mut AgentActivity);
 const A_HELPER: Still = |now| now.running_subagents = 1;
 const A_QUESTION: Still = |now| now.pending_questions = 1;
+const A_COMMAND: Still = |now| now.running_background_commands = 1;
 
 impl Host {
     /// Ana's agent for her old chat, on which `still` goes on without an end.
@@ -346,4 +347,30 @@ async fn a_stop_on_the_topic_leaves_the_turn_before_it() {
     assert_eq!(host.turn(&runs.id).state, TurnState::Running);
     release(&mut ends);
     assert_eq!(host.ended(&runs.id).await.state, TurnState::Done);
+}
+
+/// Nobody waits for a command. Nobody hears of it any more either, so the turn
+/// that stopped it says so, and only that one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_that_the_topic_stopped_is_told_once() {
+    let Some(real) = RealHost::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let (host, _) = answered_once(&real).await;
+    let old = host.never_ends(A_COMMAND);
+    let topic = host.topic("mode", &[]).1.remove(0);
+    let told = host.begins_the_topic(&topic).await;
+    host.is_quit(&old).await;
+    let value = |turn: &Turn| serde_json::to_value(turn).unwrap();
+    assert_eq!(value(&told)["commandsStopped"], true);
+
+    for later in [
+        host.send("mode", &[]).remove(0),
+        host.topic("mode", &[]).1.remove(0),
+    ] {
+        let later = host.ended(&later.id).await;
+        assert_eq!(later.state, TurnState::Done);
+        assert_eq!(value(&later).get("commandsStopped"), None);
+    }
+    host.quit_all().await;
 }

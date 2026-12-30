@@ -170,7 +170,7 @@ impl RoomsEngine {
             &place,
             self.resolve.as_ref(),
             turn.origin(),
-            before_topic.as_ref(),
+            before_topic.as_ref().map(|before| &before.chat),
         )
         .await
         .map_err(refused)?;
@@ -178,6 +178,15 @@ impl RoomsEngine {
             log::info!("[crew-rooms] turn {} begins a new chat", turn.id);
             // The member's job goes on there, and it may report at once.
             self.end_works_left();
+            if before_topic.is_some_and(|before| before.runs_command) {
+                match self.store.stopped_commands(&turn.id) {
+                    Ok(changed) => self.send_changes(changed.as_slice()),
+                    Err(error) => log::warn!(
+                        "[crew-rooms] that turn {} stopped a command was not saved: {error}",
+                        turn.id
+                    ),
+                }
+            }
         }
         if opened.replaces_lost {
             match self.store.began_new_chat(&turn.id) {
