@@ -7,6 +7,11 @@ use model::crew_trouble::{trouble, Trouble};
 use serde_json::Value;
 use ui::chat::notice::{format_agent_error, RATE_LIMIT_MESSAGE, STREAM_INTERRUPT_MESSAGE};
 
+#[path = "in_circles.rs"]
+pub(crate) mod in_circles;
+#[path = "circle_scenes.rs"]
+pub(crate) mod circle_scenes;
+
 use super::about::brain_agent;
 use super::works_card::when;
 use crate::State;

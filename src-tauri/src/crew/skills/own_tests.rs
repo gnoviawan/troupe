@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
+use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use serde_json::json;
+use troupe_crew_words::sent_by_app::ANOTHER_WAY;
 use troupe_protocol::ws::{
     CrewMemberSkills, CrewPlace, CrewSkillFields, CrewSkillOfferState, CrewSkillPayload,
     CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWhy, CrewSkills,
@@ -13,6 +15,7 @@ use super::*;
 use crate::crew::model::MemberId;
 use crate::crew::remembered::WAY_BACK_MS;
 use crate::crew::skills::proof::Answering;
+use crate::crew::skills::typed;
 use crate::crew::store::now_ms;
 use crate::crew::{test_member, CrewGroupEdit};
 
@@ -148,9 +151,9 @@ fn one_message_makes_one_skill_and_a_refusal_does_not_count() {
     let mut other = wish("Stock on Friday");
     other.fields.when = "the week begins".to_string();
     assert_eq!(ana.learns(OWN, &other), Err("one_per_message"));
-    let more = vec![agent_client_protocol::schema::v1::ContentBlock::Text(
-        agent_client_protocol::schema::v1::TextContent::new("Count the stock like this too"),
-    )];
+    let more = [ContentBlock::Text(TextContent::new(
+        "Count the stock like this too",
+    ))];
     ana.store.user_adds(OWN, &more);
     assert_eq!(ana.learns(OWN, &other), Ok(Learned::Waits));
 }
@@ -170,6 +173,29 @@ fn an_idea_of_her_own_waits_for_the_user() {
     let _answering = ana.answers(OWN);
     assert_eq!(ana.learns(OWN, &wish(NAME)), Ok(Learned::Saved));
     assert_eq!(ana.skills().offers[0].state, CrewSkillOfferState::Gone);
+}
+
+/// "Go on" after the host stopped her: the user pressed a button, and wrote
+/// none of the words. The same when it reaches her in the middle of an answer.
+#[test]
+fn what_go_on_sends_is_nobodys_wish_to_learn() {
+    let go_on = [ContentBlock::Text(TextContent::new(ANOTHER_WAY))];
+    for quote in [ANOTHER_WAY, "try another way", "go on, but"] {
+        for is_added in [false, true] {
+            let ana = ana();
+            let said = (!is_added).then(|| typed(&go_on));
+            let _answering = ana.store.answers(OWN, Some("t1"), None, said.as_deref());
+            if is_added {
+                ana.store.user_adds(OWN, &go_on);
+            }
+            let mut wish = wish(NAME);
+            wish.because = Some(quote.to_string());
+            assert_eq!(ana.learns(OWN, &wish), Ok(Learned::Waits), "{quote}");
+            let skills = ana.skills();
+            assert!(skills.skills.is_empty());
+            assert_eq!(skills.offers[0].why, CrewSkillWhy::OwnIdea);
+        }
+    }
 }
 
 #[test]

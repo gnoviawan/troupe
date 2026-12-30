@@ -107,6 +107,15 @@ fn a_failed_turn_says_so_and_only_a_teammates_does() {
         let limit = both(|s| fails(s, "error", Some(code)));
         assert_eq!(limit, [one("Bima", "The AI's limit is reached."), one("Troupe", "Bima couldn't answer.")]);
     }
+    for (times, often) in [(json!(5), "5 times"), (json!(null), "again and again")] {
+        let circles = both(|s| {
+            let error = json!({ "message": "It stopped", "providerCode": "went_in_circles", "times": times });
+            let end = json!({ "agentId": "assistant", "sessionId": CHAT, "turnId": "u2", "stopReason": "error", "error": error });
+            says(s, json!({ "_onPromptComplete": [end, null] }));
+        });
+        let shown = format!("Bima stopped. The same step gave the same answer {often}.");
+        assert_eq!(circles, [one("Bima", &shown), one("Troupe", "Bima couldn't answer.")]);
+    }
     assert_eq!(both(|s| ends(s, "cancelled")), [Told::new(), Told::new()], "the person stopped it");
 
     // The person looks at his chat, and leaves it later.

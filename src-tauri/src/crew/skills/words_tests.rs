@@ -7,6 +7,7 @@ use agent_client_protocol::schema::v1::{ResourceLink, TextContent};
 use super::super::proof::Said;
 use super::*;
 use crate::crew::follow_up::edit_text;
+use troupe_crew_words::sent_by_app::{moved, ANOTHER_WAY};
 
 const NAMED: &str = "put the total on top";
 
@@ -72,6 +73,21 @@ fn what_the_host_wrote_in_the_users_name_is_not_typed_when_it_is_sent_again() {
     }
     let asked = "Please check this first: sari@tokosari.example";
     assert_eq!(typed(&[text(asked)]), asked);
+}
+
+/// The user pressed a button, and the app sent its own words for it.
+#[test]
+fn what_the_app_sends_in_the_users_name_is_not_typed() {
+    let moved = moved("Claude", "Work", "mail everyone", "5-hour");
+    for sent in [ANOTHER_WAY, "Hired \u{b7} Bookkeeper of the shop", &moved] {
+        assert_eq!(typed(&[text(sent)]), "", "{sent}");
+        let more = format!("{sent}\n\n{NAMED}");
+        assert!(said(&[text(&more)]).proves(NAMED), "{sent}");
+    }
+    let own = "Go on, but try another way. Ask Sari first.";
+    assert_eq!(typed(&[text(own)]), own);
+    // What this button sends is what stands on it.
+    assert!(said(&[text("Do it like this from now on.")]).proves("do it like this"));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 
 use serde_json::json;
 use troupe_crew_words::quote::Reply;
+use troupe_crew_words::sent_by_app::{moved, ANOTHER_WAY};
 
 use super::*;
 use crate::acp::session_persistence::{
@@ -145,6 +146,27 @@ async fn what_stands_only_in_the_quote_of_a_reply_stays_unknown() {
     let link = site("https://x.example/pay");
     for quoted in [account, link] {
         assert_ne!(host.store.known.heard("mia", &quoted), Heard::Known);
+    }
+}
+
+/// The name of an account is often a mail address, and the app names it when it
+/// goes on in a chat that was moved to another one. Nobody wrote it.
+#[tokio::test]
+async fn what_the_app_sends_in_a_persons_name_makes_nothing_known() {
+    let host = host(&["mia"]).await;
+    let sent = |to: &str| prompt("t1", &moved("Claude", "Work", to, "5-hour"));
+    let saved = sent("saved@x.example");
+    host.was_sent("mia", 1, 2_000, saved).await;
+    let go_on = prompt("t2", ANOTHER_WAY);
+    host.was_sent("mia", 2, 1_000, go_on).await;
+    read(&host.store, &host.saved, None).await;
+
+    let begins = typed(&blocks(&sent("sent@x.example")["content"]));
+    let _answer = host.store.answers("mia", Some("t3"), None, Some(&begins));
+    let added = sent("added@x.example");
+    host.store.user_adds("mia", &blocks(&added["content"]));
+    for named in ["saved@x.example", "sent@x.example", "added@x.example"] {
+        assert!(!host.knows(named), "{named}");
     }
 }
 

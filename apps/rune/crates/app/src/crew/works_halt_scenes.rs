@@ -60,7 +60,7 @@ pub(crate) fn still(fields: &Value) -> Value {
 }
 
 /// Bima's chat with his three rounds, and the job as `fields` have it.
-fn stands(s: &mut State, fields: &Value) {
+pub(super) fn stands(s: &mut State, fields: &Value) {
     talk(s, false);
     said(s);
     works(s, &[still(fields)]);

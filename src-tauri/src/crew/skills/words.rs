@@ -5,6 +5,7 @@
 
 use agent_client_protocol::schema::v1::ContentBlock;
 use troupe_crew_words::first_words::is_unseen;
+use troupe_crew_words::sent_by_app::is_sent_by_app;
 
 use crate::crew::check::CHECK_OPENS;
 use crate::crew::follow_up::EDIT_OPENS;
@@ -45,7 +46,7 @@ pub fn typed(content: &[ContentBlock]) -> String {
 #[must_use]
 pub fn own_words(text: &str) -> String {
     let start = text.trim_start();
-    if BY_HOST.iter().any(|opening| start.starts_with(opening)) {
+    if is_sent_by_app(text) || BY_HOST.iter().any(|opening| start.starts_with(opening)) {
         return String::new();
     }
     let text = without_pills(&without_skills(text));
