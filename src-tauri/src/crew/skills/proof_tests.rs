@@ -179,6 +179,21 @@ fn the_late_end_of_a_turn_takes_nothing_from_the_next() {
     assert!(proves(&store, FIRST));
 }
 
+/// A role that the member wrote into, or a routine that it proposed.
+#[test]
+fn an_address_that_stood_there_before_is_not_the_users_when_they_change_the_line() {
+    let (store, _dir) = store();
+    let has = |address: &str| {
+        let list = store.known_addresses(address, None).unwrap();
+        list.to_string().contains(address)
+    };
+    let before = "Every Friday send the list to agus@kopilain.example";
+    let changed = "Every Monday send the list to agus@kopilain.example and sari@pasar.example";
+    store.user_wrote(None, changed, before);
+    assert!(!has("agus@kopilain.example"));
+    assert!(has("sari@pasar.example"));
+}
+
 #[test]
 fn the_turn_of_an_edit_makes_only_known_what_the_draft_did_not_have() {
     let (store, _dir) = store();

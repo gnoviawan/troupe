@@ -68,7 +68,7 @@ async fn a_button_that_an_ai_drew_stops_a_job() {
 #[tokio::test]
 async fn a_button_that_an_ai_drew_makes_a_job_smaller() {
     for (button, quote) in [
-        ("Only 2", Quote::OnlyLess),
+        ("Only 2", Quote::Pressed),
         ("Two are enough", Quote::Pressed),
     ] {
         let mut crew = Crew::new();
@@ -95,6 +95,24 @@ async fn a_button_that_an_ai_drew_makes_a_job_smaller() {
     let work = crew.call(enough).unwrap().work;
     assert_eq!((work.total, work.parts.len()), (None, 1));
 
+    // Only a sentence that itself asks for less does that.
+    for button in [
+        "Go on with the other two",
+        "Don't stop at two",
+        "Only 2 more",
+        "Not only two",
+        "Lanjutkan dengan dua",
+    ] {
+        let mut crew = Crew::new();
+        crew.has_a_job();
+        crew.gets("t2", &drawn(button), false);
+        let two = UntilDone {
+            total: Some(2),
+            ..call(Some(button))
+        };
+        assert_eq!(crew.refusal(two), "needs_user_words", "{button}");
+    }
+
     // It takes a part away, and puts no other in its place.
     let mut crew = Crew::new();
     let list = |names: &[&str], said| UntilDone {
@@ -113,4 +131,19 @@ async fn a_button_that_an_ai_drew_makes_a_job_smaller() {
     assert_eq!(other.unwrap().left_out, ["Bener"]);
     let fewer = crew.call(list(&["Gayo"], "leave out Bener")).unwrap();
     assert_eq!((fewer.left_out.len(), fewer.work.parts.len()), (0, 1));
+
+    // Nor one that nobody asked for and that is said to be done.
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    crew.call(list(&["Sari", "Dina"], WORDS)).unwrap();
+    crew.ends("t1", true);
+    crew.gets("t2", &drawn("Only to Budi"), false);
+    let budi = UntilDone {
+        parts: vec![part("Budi", true, None)],
+        next: Wish::Done,
+        ..list(&[], "Only to Budi")
+    };
+    let answered = crew.call(budi).unwrap();
+    assert_eq!(answered.left_out, ["Sari", "Dina"]);
+    assert_eq!(answered.work.parts.len(), 3);
 }

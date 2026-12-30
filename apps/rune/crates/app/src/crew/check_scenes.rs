@@ -121,14 +121,16 @@ pub fn account_scene(s: &mut State) {
     waiting(s, strange(entry, vec![account()]), Some(raw));
 }
 
-/// `--scene crew-check-button`: the person pressed a button in a card that Mia drew. The payment goes to
-/// somebody else than it said and is another amount, both long.
+/// `--scene crew-check-button`: the person sent words of an AI, such as a button. The payment goes to
+/// somebody else than they said and is another amount, both long.
 pub fn button_scene(s: &mut State) {
     let entry = request("perm-mia", "mia", "crew-mia", 1, "Pay the roaster's bill", "mcp__paypal__send_payout", "paypal", None, Some("payments"));
     let raw = json!({"receiver": "billing@arunika-roastery-partners.example", "amount": "Rp 1.350.500.000", "note": "Gayo beans, December"});
-    let to = "The button said accounts.receivable@arunika-roastery.example. This goes to billing@arunika-roastery-partners.example.";
-    let pays = "The button said Rp 1.257.500.000,00. This pays Rp 1.350.500.000.";
+    let to = "Your message said accounts.receivable@arunika-roastery.example. This goes to billing@arunika-roastery-partners.example.";
+    let pays = "Your message said Rp 1.257.500.000,00. This pays Rp 1.350.500.000.";
+    let new = "New here: billing@arunika-roastery-partners.example. It stood in a mail Mia read.";
     let findings = vec![
+        finding("new", "to", Some("billing@arunika-roastery-partners.example"), new),
         finding("elsewhere", "to", Some("billing@arunika-roastery-partners.example"), to),
         finding("amount", "amount", Some("Rp 1.350.500.000"), pays),
     ];

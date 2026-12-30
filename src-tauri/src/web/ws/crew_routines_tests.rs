@@ -214,6 +214,44 @@ async fn a_delete_of_a_routine_approved_meanwhile_is_a_conflict() {
     assert_eq!(listed["routines"], json!([]));
 }
 
+/// To turn a proposal on for somebody else is a yes to the routine. It is no
+/// proof for the addresses that the member wrote into it.
+#[tokio::test]
+async fn an_address_in_a_proposal_is_not_known_when_a_person_moves_or_changes_it() {
+    let host = host(&["rt-idea", "rt-moved"]);
+    let env = &host.env;
+    let has = |address: &str| {
+        let list = host.crew.known_addresses(address, None).unwrap();
+        list.to_string().contains(address)
+    };
+    let agus = "agus@idea-of-a-member.example";
+    let sari = "sari@typed-by-a-person.example";
+    let message = format!("Every Friday send the stock list to {agus}");
+    let member = MemberId::parse("rt-idea").unwrap();
+    let proposed = host
+        .service
+        .create_routine(&member, hourly("Digest", &message))
+        .unwrap();
+
+    let mut moved = digest("rt-moved");
+    moved["message"] = json!(message);
+    ok(env, "crew_routine_save", Some("idea-1"), moved).await;
+    assert!(!has(agus), "moved as it is");
+
+    let mut moved = digest("rt-moved");
+    moved["message"] = json!(format!("Every Monday send it to {agus} and {sari}"));
+    ok(env, "crew_routine_save", Some("idea-2"), moved).await;
+    assert!(!has(agus), "moved and changed");
+    assert!(has(sari), "the person typed that one");
+
+    let mut changed = digest("rt-idea");
+    changed["message"] = json!(message.replace("Friday", "Tuesday"));
+    changed["routineId"] = json!(proposed.id);
+    changed["baseRevision"] = json!(proposed.revision);
+    ok(env, "crew_routine_save", Some("idea-3"), changed).await;
+    assert!(!has(agus), "one word changed");
+}
+
 #[tokio::test]
 async fn a_proposal_is_listed_and_waits_for_its_approval() {
     let host = host(&["rt-first", "rt-second"]);
@@ -277,7 +315,10 @@ async fn letting_a_member_go_deletes_their_routines() {
         } else {
             digest("rt-gone")
         };
-        assert_eq!(code(env, request, Some(command), payload).await, "not_found");
+        assert_eq!(
+            code(env, request, Some(command), payload).await,
+            "not_found"
+        );
     }
 }
 
@@ -404,7 +445,9 @@ async fn a_crew_record_that_did_not_load_whole_deletes_nothing_at_start() {
             std::fs::write(dir.join("crew.json"), "{ not json").unwrap();
         }),
         ("an invalid entry", |dir| {
-            edit_record(dir, |record| record["members"][0]["id"] = json!("Not An Id"));
+            edit_record(dir, |record| {
+                record["members"][0]["id"] = json!("Not An Id")
+            });
         }),
         ("a newer version", |dir| {
             edit_record(dir, |record| record["version"] = json!(9_999));
