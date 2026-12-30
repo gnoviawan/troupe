@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 use super::{Faces, Layer, Look, Motion, SCALE, Size, size_for, svg};
 use crate::base::shimmer_text::sync_reduced_motion;
 use crate::markdown::{Hooks, probe};
-use crate::test_image::{late_png, png};
+use crate::test_image::{late_png, png, png_sized};
 
 /// `portraitFace(face, state, mini)` from the design file (`crew-faces-v2.html`), run in Node
 /// with its clip-path counter at zero: `kind.tone.mood.mark.gear state mini length sha1`.
@@ -197,13 +197,13 @@ fn polled(rt: &mut Runtime<S>) {
     rt.frame(0.0);
 }
 
-/// The pictures a person sees, each by its page in the atlas and its place there. None may be
-/// half there.
-fn shown(rt: &Runtime<S>) -> Vec<[f32; 3]> {
+/// The pictures a person sees, and of each whether it is one of [`was_there`]. None may be half
+/// there.
+fn shown(rt: &Runtime<S>) -> Vec<bool> {
     let seen = rt.instances().iter().filter(|i| i.fill[3] > 0.0);
     seen.map(|i| {
         assert_eq!(i.fill[3], 1.0, "it does not fade");
-        [i.params[0], i.uv[0], i.uv[1]]
+        i.rect[2] > i.rect[3] * 1.5
     })
     .collect()
 }
@@ -235,6 +235,14 @@ fn arrives(faces: &Faces, look: Look, late: Option<Layer>) -> impl FnOnce() + us
     }
 }
 
+/// Gives `faces` every picture of `look`, ready and wider than high, so that a test knows them
+/// from the square ones of [`arrives`].
+fn was_there(faces: &Faces, look: Look) {
+    for layer in look.layers() {
+        faces.images.borrow_mut().insert(look.key(layer), png_sized(2, 1));
+    }
+}
+
 fn page(faces: Faces, face: Face, state: FaceState, motion: Motion) -> Runtime<S> {
     let s = S { face, state, side: SIDE, motion, reduced: false, faces };
     let mut rt = Runtime::new(s, view, (300.0, 300.0), Env::new(true, 1.0));
@@ -257,7 +265,7 @@ fn a_face_comes_whole_or_not_at_all() {
         let ready = arrives(&faces, look(face, FaceState::Idle, SIDE, base), Some(late));
         let mut rt = page(faces, face, FaceState::Idle, motion);
         polled(&mut rt);
-        assert_eq!(shown(&rt), Vec::<[f32; 3]>::new(), "{late:?} is missing, so nothing of the face is there");
+        assert_eq!(shown(&rt), Vec::<bool>::new(), "{late:?} is missing, so nothing of the face is there");
         ready();
         assert!(!rt.state.faces.settled(), "the page was built without it: too early for a picture of it");
         polled(&mut rt);
@@ -280,18 +288,18 @@ fn a_face_stays_until_its_next_one_is_whole() {
     ];
     for (state, side, motion, base) in cases {
         let faces = faces();
-        arrives(&faces, look(face, FaceState::Idle, SIDE, Layer::Body), None)();
+        was_there(&faces, look(face, FaceState::Idle, SIDE, Layer::Body));
         let ready = arrives(&faces, look(face, state, side, base), Some(base));
         let mut rt = page(faces, face, FaceState::Idle, Motion::Ambient);
         let before = shown(&rt);
-        assert!(!before.is_empty());
+        assert_eq!(before, [true, true], "the body and its eyes");
         rt.update(move |s, _| (s.state, s.side, s.motion) = (state, side, motion));
         rt.frame(0.0);
         assert_eq!(shown(&rt), before, "{state:?} {side} {motion:?}: the face that was there");
         ready();
         polled(&mut rt);
         assert!(!shown(&rt).is_empty());
-        assert!(shown(&rt).iter().all(|picture| !before.contains(picture)), "{state:?} {side} {motion:?}: all of the new one");
+        assert!(!shown(&rt).contains(&true), "{state:?} {side} {motion:?}: all of the new one");
     }
 }
 
