@@ -498,3 +498,46 @@ async fn a_page_is_checked_as_far_as_it_can_be_without_a_look() {
         "When the price at toko.example is under Rp 900.000, looked at every hour"
     );
 }
+
+/// Looks of every kind, with all that Troupe logs at its finest. A library that
+/// it uses says where it connects, but only at a level that is off.
+#[tokio::test]
+async fn logs_say_nothing_about_a_page() {
+    let _ = crate::web::log_capture::logged_lines();
+    let host = host().await;
+    let page = "zebra-71.example/okapi-73";
+    host.site.has(page, kopi("Wombat Rp 1.150.000"));
+    let mut when = kopi_under(900_000);
+    when["url"] = json!(format!("https://{page}"));
+    let routine = host.turn_on(&when).await;
+    for reply in [
+        Reply::status(404),
+        Reply::status(500),
+        Reply::to("https://lynx-74.example/"),
+        Reply::to("https://192.168.1.1/lynx-74"),
+        kopi("Wombat Rp 871.300"),
+        kopi("Wombat Rp 871.300"),
+    ] {
+        host.site.has(page, reply);
+        host.next_look(&routine).await;
+    }
+    assert_eq!(host.turns(), 1);
+    let refused = host
+        .service
+        .try_page("https://ana:lynx-74@zebra-71.example/");
+    assert!(refused.await.is_err());
+
+    let lines = crate::web::log_capture::logged_lines();
+    let own = || {
+        let own = lines.iter();
+        own.filter(|line| line.starts_with("termul_manager_lib"))
+    };
+    let id = routine.id.as_str();
+    assert!(own().any(|line| line.contains(id) && line.contains("page_gone")));
+    for said in [
+        "zebra-71", "okapi-73", "Wombat", "lynx-74", "871.300", "900.000",
+    ] {
+        let told = own().find(|line| line.contains(said));
+        assert_eq!(told, None, "{said}");
+    }
+}
