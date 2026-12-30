@@ -27,6 +27,8 @@ pub enum Target {
     Chat(String),
     /// A terminal, by terminal id: its project shows and its tab is selected.
     Terminal(String),
+    /// A group of the crew, by its id: its conversation opens.
+    Group(String),
 }
 
 impl Target {
@@ -35,6 +37,7 @@ impl Target {
         match self {
             Target::Chat(id) => format!("chat:{id}"),
             Target::Terminal(id) => format!("terminal:{id}"),
+            Target::Group(id) => format!("group:{id}"),
         }
     }
 
@@ -47,6 +50,7 @@ impl Target {
         match kind {
             "chat" => Some(Target::Chat(id.to_owned())),
             "terminal" => Some(Target::Terminal(id.to_owned())),
+            "group" => Some(Target::Group(id.to_owned())),
             _ => None,
         }
     }

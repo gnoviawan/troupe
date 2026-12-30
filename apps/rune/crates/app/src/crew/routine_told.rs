@@ -5,7 +5,7 @@
 use model::crew_notice_words::{self as words, Says};
 use model::crew_rooms::{Room, Turn};
 use model::crew_routines_ended::{Ended, How, LastRuns};
-use model::notify::Notice;
+use model::notify::{Notice, Target};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 
@@ -17,6 +17,8 @@ use crate::sync::Pending;
 
 /// How many entries of the conversation are read to find the answer.
 const READ: usize = 50;
+/// Who ran it, when the answer is not among those.
+const SOMEBODY: &str = "A teammate";
 /// The computer calls its push `routine-<run>`, and so does this app.
 const PUSH: &str = "routine-";
 /// Why a turn failed that ended with the computer. It sends no push for that.
@@ -59,16 +61,23 @@ impl State {
         room.newest(&value);
         let Some(turn) = answer_of(&room, &run.run_id).and_then(|id| room.turn(id)) else {
             log::info!("[crew.routines] a run ended whose answer is not among the newest");
-            return;
+            let says = words::routine(&run.name, ended_somehow(run.how));
+            return self.tell_run(group, run, Target::Group(group.to_owned()), &says);
         };
         // As the computer does: nothing of a run that no teammate began, or that went with the computer.
         if turn.chat_id.is_none() || (run.how == How::Failed && turn.reason.as_deref() == Some(WITH_THE_HOST)) {
             return;
         }
         let says = words::routine(&run.name, self.group_run_says(run, turn));
+        let chat = turn.chat_id.clone().unwrap_or_default();
+        self.tell_run(group, run, Target::Chat(chat), &says);
+    }
+
+    fn tell_run(&mut self, group: &str, run: &Ended, target: Target, says: &Says) {
         let title = self.group_named(group).map(|group| group.name.clone()).unwrap_or_default();
-        let notice = self.notice_saying(&title, turn.chat_id.as_deref().unwrap_or_default(), &says);
-        self.post_notice(Notice { id: Some(format!("{PUSH}{}", run.run_id)), ..notice });
+        let id = Some(format!("{PUSH}{}", run.run_id));
+        let notice = Notice { id, ..self.notice_saying(&title, target, says) };
+        self.post_notice(notice);
     }
 
     fn group_run_says(&self, run: &Ended, turn: &Turn) -> Says {
@@ -79,5 +88,14 @@ impl State {
             return if failure.is_some_and(|failed| failed.at_limit) { words::at_limit(name) } else { words::failed(name) };
         }
         self.answer_says(name, turn.said().unwrap_or_default(), chat.zip(turn.chat_turn_id.as_deref()))
+    }
+}
+
+/// How a run ended that nobody here knows more of. A device that hides the contents hears no name.
+fn ended_somehow(how: How) -> Says {
+    if how == How::Failed {
+        Says::new("Didn't finish.", words::failed(SOMEBODY).hidden)
+    } else {
+        Says::new("Is done.", words::unknown(SOMEBODY).hidden)
     }
 }

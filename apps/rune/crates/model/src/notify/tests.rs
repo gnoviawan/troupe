@@ -352,7 +352,7 @@ fn sanitize_joins_lines_trims_and_cuts_with_an_ellipsis() {
 
 #[test]
 fn targets_round_trip() {
-    for target in [Target::Chat("s:1".into()), Target::Terminal("t1".into())] {
+    for target in [Target::Chat("s:1".into()), Target::Terminal("t1".into()), Target::Group("shop".into())] {
         assert_eq!(Target::decode(&target.encode()), Some(target));
     }
     assert_eq!(Target::decode("chat:"), None);
