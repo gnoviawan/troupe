@@ -144,6 +144,19 @@ fn ui_call_returns_canvas_hidden_when_off_screen() {
     assert_eq!(reply["error"]["code"], "CANVAS_HIDDEN");
 }
 
+/// These tests never look for installed fonts, so this is a machine that has none (#2881).
+#[test]
+fn document_text_is_laid_out_without_installed_fonts() {
+    let _engine = boot(21);
+    let sample = figcraft_format::load_bytes_with_versions(SAMPLE).expect("the sample decodes");
+    let texts: Vec<_> = sample.doc.nodes().filter_map(|n| Some((&n.name, figcraft_text::layout_node(n)?.0))).collect();
+    assert_eq!(texts.len(), 2);
+    for (name, text) in texts {
+        assert!(text.width > 0.0 && !text.glyphs.is_empty(), "{name} has no glyphs");
+        assert!(text.glyphs.iter().all(|g| g.face.family == "Inter" && g.gid != 0), "{name} is not drawn in Inter");
+    }
+}
+
 #[test]
 fn malformed_document_is_answered_without_unwinding() {
     let mut engine = boot(17);

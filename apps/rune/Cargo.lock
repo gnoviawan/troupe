@@ -5286,6 +5286,7 @@ dependencies = [
  "rune",
  "rune-gpu",
  "serde_json",
+ "theme",
  "toml",
 ]
 
