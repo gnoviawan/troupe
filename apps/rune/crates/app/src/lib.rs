@@ -2104,6 +2104,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-apps", crew::apps_scene),
             ("crew-apps-all", crew::apps_all_scene),
             ("crew-apps-all-light", crew::apps_all_light_scene),
+            ("crew-apps-away", crew::apps_away_scene),
             ("crew-apps-searching", crew::apps_searching_scene),
             ("crew-apps-empty", crew::apps_empty_scene),
             ("crew-apps-failed", crew::apps_failed_scene),

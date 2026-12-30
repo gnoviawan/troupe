@@ -176,6 +176,7 @@ crew-approval-unseen
 crew-apps
 crew-apps-all
 crew-apps-all-light
+crew-apps-away
 crew-apps-connect 1440x900 390x844 320x640
 crew-apps-connect-details
 crew-apps-empty

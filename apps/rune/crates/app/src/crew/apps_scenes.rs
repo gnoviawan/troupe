@@ -257,6 +257,15 @@ pub fn who_scene(s: &mut State) {
     s.overlays.open(INSTALL);
 }
 
+/// The computer went away before it could ask the new app anything.
+pub fn away_scene(s: &mut State) {
+    who_scene(s);
+    if let Flow::Done { probe, .. } = &mut s.mcp_ui.install.flow {
+        *probe = Probe::Disconnected(Some("network error: failed to fetch".into()));
+    }
+    s.mcp_ui.unasked.insert("stripe".into());
+}
+
 /// The same with two on "Without asking": Bima, who is on, and Leo, who is not.
 pub fn who_free_scene(s: &mut State) {
     who_scene(s);
