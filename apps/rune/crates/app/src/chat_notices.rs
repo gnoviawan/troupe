@@ -5,7 +5,7 @@ use rune::{El, col, row};
 use theme::Tokens;
 
 use crate::State;
-use crate::crew::failures::Failure;
+use crate::crew::failures::{Failure, in_circles};
 
 /// The error the chat shows (`activeError`): its last error, unless dismissed or the
 /// signed-out Codex note the stopped dock words itself. A teammate's chat has no such dock.
@@ -13,7 +13,8 @@ fn active_error(s: &State, session_id: &str) -> Option<String> {
     let session = s.session.chat.acp.sessions.get(session_id)?;
     let raw = session.last_error.clone().flatten().filter(|e| !e.is_empty())?;
     let docked = raw == crate::chat_lifecycle::CODEX_SIGNED_OUT && s.crew_member_for_chat(session_id).is_none();
-    (!docked && s.session.chat.reader.dismissed_error.get(session_id) != Some(&raw)).then_some(raw)
+    let dismissed = || s.session.chat.reader.dismissed_error.get(session_id).is_some_and(|old| *old == s.error_mark(session_id, raw.clone()));
+    (!docked && !dismissed()).then_some(raw)
 }
 
 /// Whether the chat shows an error that nobody dismissed.
@@ -68,6 +69,9 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     }
     use model::acp::types::SessionStatus;
     let other_ai = s.goes_on_with(session_id);
+    if other_ai.is_none() && let Some(circles) = s.chat_in_circles(session_id) {
+        return in_circles::notice(s, t, session_id, circles, s.error_mark(session_id, raw), phone);
+    }
     let closed = session.status == SessionStatus::Closed && other_ai.is_none();
     // A failed launch has no agent to resume: its Retry starts the launch again
     // (`isFailedLaunch`, and `retryLabel` reading `Retry` when `launchConfigId` is set).

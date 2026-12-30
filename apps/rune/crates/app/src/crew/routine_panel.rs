@@ -294,7 +294,7 @@ fn run_row(s: &State, t: &'static Tokens, owner: Owner, run: &RoutineRun, told: 
         RunStatus::Cancelled => ("Stopped by you", c.muted_foreground),
         RunStatus::Running | RunStatus::Unknown => ("Ended", c.muted_foreground),
     };
-    let words = run.with_items(run.line(owner.name(), local_time::clock));
+    let words = run.with_items(run.line(whose::named_in(s, owner, run), local_time::clock));
     let fits = !touch && words.chars().count() <= BESIDE;
     let (beside, below) = match run.status {
         RunStatus::Succeeded if !run.late() && fits => (Some(words), None),

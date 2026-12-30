@@ -299,6 +299,12 @@ impl RoutineRun {
             && self.started_at - self.scheduled_for > LATE_MS
     }
 
+    /// The host stopped it, because its teammate did the same step again and again.
+    #[must_use]
+    pub fn went_in_circles(&self) -> bool {
+        self.status == RunStatus::Failed && self.stop_reason.as_deref() == Some(WENT_IN_CIRCLES)
+    }
+
     /// What was wrong with the app it needed, when that is why it failed.
     #[must_use]
     pub fn app_problem(&self) -> Option<AppProblem<'_>> {

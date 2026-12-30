@@ -403,21 +403,23 @@ pub(super) fn word(t: &Tokens, words: String, mark: Option<El>, phone: bool) -> 
     row().shrink_by(0.0).gap(6.0).items_center().children(mark).child(words)
 }
 
-pub(super) fn run_words(t: &Tokens, run: &RoutineRun) -> (&'static str, Option<El>) {
+/// How a run went, in a word or two. `name` is who the line about it names.
+pub(super) fn run_words(t: &Tokens, run: &RoutineRun, name: &str) -> (String, Option<El>) {
     let c = &t.colors;
     let (words, ink) = match run.status {
         RunStatus::Running => {
             let spinner = ui::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false);
-            return ("Working on it", Some(spinner));
+            return ("Working on it".to_owned(), Some(spinner));
         }
         RunStatus::Succeeded => ("Done", c.success),
         // The person did this: nothing went wrong.
         RunStatus::Cancelled => ("Stopped by you", c.muted_foreground),
+        RunStatus::Failed if run.went_in_circles() => return (run.line(name, local_time::clock), Some(dot(c.destructive))),
         RunStatus::Failed => ("Failed", c.destructive),
         RunStatus::Skipped => ("Skipped", c.muted_foreground),
         RunStatus::Unknown => ("Ended", c.muted_foreground),
     };
-    (words, Some(dot(ink)))
+    (words.to_owned(), Some(dot(ink)))
 }
 
 pub(super) fn dot(ink: rune::Color) -> El {
@@ -512,9 +514,9 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     let mut mark = None;
     let words = match slot.went {
         Went::Run(run) => {
-            let (words, dot) = run_words(t, run);
+            let (words, dot) = run_words(t, run, whose::named_in(s, owner, run));
             mark = dot;
-            words.to_owned()
+            words
         }
         Went::Held | Went::AllDay { held: true, done: 0 } | Went::Often { held: true, done: 0 } => still().to_owned(),
         // Today's rows say it is still ahead; a later day's say how often it comes.

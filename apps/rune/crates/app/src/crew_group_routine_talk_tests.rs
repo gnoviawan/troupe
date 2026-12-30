@@ -234,6 +234,28 @@ fn a_run_that_ended_is_told_once_in_the_words_of_the_push() {
     assert_eq!(told(&ends("failed", "", false)), [("Shop team", "Plan for the week: Something went wrong while Nina was working.")]);
 }
 
+/// The list of groups names the reason. An older computer has it only at the turn, or nowhere.
+#[test]
+fn a_run_that_went_in_circles_is_told_as_the_push_tells_it() {
+    let told_with = |run: Value, turn: Value| {
+        let mut s = away();
+        let mut frame = groups(Some("failed"), 3);
+        let mut said = conversation("failed", "");
+        for (into, fields) in [(&mut frame["groups"][0]["routineEnded"], run), (&mut said["entries"][1], turn)] {
+            into.as_object_mut().expect("an entry").extend(fields.as_object().expect("fields").clone());
+        }
+        s.crew_rooms_activity(&frame);
+        answer(&mut s, READ, Ok(said));
+        s.notify.sent[0].body.clone()
+    };
+    let circles = || json!({"reason": "went_in_circles", "times": 5});
+    let words = "Plan for the week: Nina stopped. The same step gave the same answer 5 times.";
+    assert_eq!(told_with(circles(), json!({})), words);
+    assert_eq!(told_with(json!({}), circles()), words);
+    let other = "Plan for the week: Something went wrong while Nina was working.";
+    assert_eq!(told_with(json!({"reason": "turn_failed"}), json!({"reason": "turn_failed"})), other);
+}
+
 #[test]
 fn a_run_is_not_told_to_who_has_seen_it_or_stopped_it() {
     let asks = |s: &State| calls(s, READ).len();

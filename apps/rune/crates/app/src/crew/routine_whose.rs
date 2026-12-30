@@ -3,7 +3,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_groups::CrewGroupView;
-use model::crew_routines::{CrewRoutine, Whose};
+use model::crew_routines::{CrewRoutine, RoutineRun, Whose};
 use rune::{Color, El};
 use theme::Tokens;
 use ui::ButtonVariant;
@@ -80,6 +80,14 @@ impl<'a> Owner<'a> {
             Owner::Group(group) => RunsOf::Group(group.id.clone()),
         }
     }
+}
+
+/// Who the line about `run` names: whose the routine is, but the teammate where one went in circles, as
+/// a group does not.
+pub(crate) fn named_in<'a>(s: &'a State, owner: Owner<'a>, run: &RoutineRun) -> &'a str {
+    let alone = || s.crew_chat_member(run.chat_id.as_deref()?);
+    let teammate = (owner.group().is_some() && run.went_in_circles()).then(alone).flatten();
+    teammate.map_or_else(|| owner.name(), |member| member.name.as_str())
 }
 
 /// The teammate who answers: the member it belongs to, or in a group the one picked for it, else the

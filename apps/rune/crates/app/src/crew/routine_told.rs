@@ -2,6 +2,7 @@
 //! words are those of the computer's push: the group's name, and "Plan for the week: " with how the
 //! answer begins. No log gets them.
 
+use model::crew_circles::Circles;
 use model::crew_notice_words::{self as words, Says};
 use model::crew_rooms::{Room, Turn};
 use model::crew_routines_ended::{Ended, How, LastRuns};
@@ -75,6 +76,10 @@ impl State {
         let name = turn.member_name.as_str();
         let chat = turn.chat_id.as_deref();
         if run.how == How::Failed {
+            let of_turn = || Circles::named(turn.reason.as_deref(), turn.times);
+            if let Some(circles) = Circles::named(run.reason.as_deref(), run.times).or_else(of_turn) {
+                return circles.notice(name);
+            }
             let failure = chat.and_then(|chat| self.session.chat.acp.last_failure(chat));
             return if failure.is_some_and(|failed| failed.at_limit) { words::at_limit(name) } else { words::failed(name) };
         }
