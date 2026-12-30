@@ -16,6 +16,7 @@ fn the_choice_round_trips_and_defaults_to_no_choice() {
         rune_version: Some("9.9.1".into()),
         failed_starts: 1,
         remote_default: Some(Client::React),
+        ..UiChoice::default()
     };
     write_choice(dir.path(), &choice).unwrap();
     let text = fs::read_to_string(choice_path(dir.path())).unwrap();
@@ -360,32 +361,46 @@ fn the_channel_comes_from_the_shells_updater_preferences() {
 }
 
 #[test]
-fn a_stable_shell_follows_its_setting_and_a_nightly_build_reads_nightly() {
+fn a_build_reads_its_own_manifest_whatever_the_channel_setting_says() {
+    let stable = install::Source::Release(
+        "https://github.com/gnoviawan/troupe/releases/download/v0.8.0/rune-stable.json".into(),
+    );
+    let nightly_manifest = install::Source::Release(
+        "https://github.com/gnoviawan/troupe/releases/download/nightly/rune-nightly.json".into(),
+    );
+    let source = |shell: &Shell| install::Source::release(shell, handoff_channel(shell));
+    assert_eq!(source(&shell("0.8.0")), stable);
+    assert_eq!(source(&nightly("0.8.3")), nightly_manifest);
+}
+
+/// A folder in the file's place: a read fails, and not because nothing is there.
+#[test]
+fn a_choice_that_cannot_be_read_is_not_written_over() {
     let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(choice_path(dir.path())).unwrap();
+    assert!(cache_remote_default(dir.path(), Some("react")).is_err());
+    assert!(choice_path(dir.path()).is_dir());
+    assert_eq!(read_choice(dir.path()), UiChoice::default());
+}
+
+#[test]
+fn a_write_keeps_the_fields_of_a_newer_build() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        choice_path(dir.path()),
+        r#"{"client":"react","theme":{"density":"compact"}}"#,
+    )
+    .unwrap();
+    cache_remote_default(dir.path(), Some("rune")).unwrap();
     assert_eq!(
-        install::Source::release(
-            &shell("0.8.0"),
-            handoff_channel(dir.path(), &shell("0.8.0"))
-        ),
-        install::Source::Release(
-            "https://github.com/gnoviawan/troupe/releases/download/v0.8.0/rune-stable.json".into()
-        )
-    );
-    // A nightly version has no stable release, whatever the setting says.
-    assert_eq!(
-        handoff_channel(dir.path(), &nightly("0.8.3")),
-        install::Channel::Nightly
-    );
-    write_prefs(dir.path(), r#"{"updater.updateChannel":"nightly"}"#);
-    assert_eq!(
-        install::Source::release(
-            &shell("0.8.0"),
-            handoff_channel(dir.path(), &shell("0.8.0"))
-        ),
-        install::Source::Release(
-            "https://github.com/gnoviawan/troupe/releases/download/nightly/rune-nightly.json"
-                .into()
-        )
+        serde_json::from_slice::<serde_json::Value>(&fs::read(choice_path(dir.path())).unwrap())
+            .unwrap(),
+        serde_json::json!({
+            "client": "react",
+            "failedStarts": 0,
+            "remoteDefault": "rune",
+            "theme": {"density": "compact"},
+        })
     );
 }
 
