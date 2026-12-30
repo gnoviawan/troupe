@@ -378,7 +378,9 @@ fn a_build_reads_its_own_manifest_whatever_the_channel_setting_says() {
 fn a_choice_that_cannot_be_read_is_not_written_over() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(choice_path(dir.path())).unwrap();
-    assert!(cache_remote_default(dir.path(), Some("react")).is_err());
+    let mut changed = false;
+    assert!(update_choice(dir.path(), |_| changed = true).is_err());
+    assert!(!changed, "nothing changes a choice that was not read");
     assert!(choice_path(dir.path()).is_dir());
     assert_eq!(read_choice(dir.path()), UiChoice::default());
 }
