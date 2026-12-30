@@ -1958,6 +1958,7 @@ impl State {
         self.flush_drafts();
         self.note_open_folders();
         self.flush_pages();
+        self.flush_terminal_layout();
         if self.session.workspace.has_tree(&project_id) {
             self.activate_workspace(&project_id, None);
             return;

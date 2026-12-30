@@ -1140,3 +1140,193 @@ fn output_does_not_move_the_lines_being_read() {
     let view = &s.session.terms.views["pty-1"];
     assert_eq!(view.scrolled, cells.lock().unwrap().screen_start(), "lines that are gone leave the oldest on top");
 }
+
+/// Terminal `id`'s view, showing `text`.
+fn showing(s: &mut crate::State, id: &str, text: &str) {
+    let mut term = troupe_term::Term::with_scrollback(40, 20, 100);
+    term.advance(text.as_bytes());
+    s.session.terms.views.insert(id.into(), super::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(term))));
+}
+
+fn quiet_link(s: &mut crate::State) {
+    let config = crate::host::Host::quiet().http().clone();
+    s.session.terms.host = Some(crate::term_host::TermHost::connect(config, std::sync::Arc::new(|| {}), true));
+}
+
+/// The host restarted and took the shells along (90cdd0fe6): the tab's new shell stands under
+/// what the old one printed.
+#[test]
+fn a_restored_tab_shows_what_its_old_shell_printed() {
+    let saved = json!({ "terminals": [{ "id": "pty-1", "name": "server", "cwd": "/a", "scrollback": ["$ make", "ready"] }] });
+    let mut s = alpha_with_layout(saved);
+    quiet_link(&mut s);
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    s.session.workspace.step(model::workspace::Event::AddTerminalTab("pty-1".into(), Some(pane)));
+    // As each frame does: it sees the tab.
+    s.reap_closed_tabs();
+    s.session.terms.sessions.restore(90, "p-a", "pty-1");
+    s.terminal_restored(90, Ok(json!({ "projectId": "p-a", "terminals": [] })));
+    let call = spawn_calls(&s).last().expect("a fresh shell").0;
+    s.terminal_output(client::terminal::Output::Reply {
+        call,
+        result: Ok(json!({ "id": "pty-9", "shell": "zsh", "cwd": "/a", "pid": 11, "cols": 40, "rows": 20, "claim": "c9" })),
+    });
+    assert_eq!(s.terminal_texts()["pty-9"], ["$ make", "ready"]);
+    // The next save has it under the new id, and the old entry is gone.
+    s.reap_closed_tabs();
+    let written = save(&mut s, json!({ "terminals": [{ "id": "pty-1", "name": "server", "scrollback": ["$ make", "ready"] }] })).expect("a save");
+    let entries = written["terminals"].as_array().expect("terminals");
+    assert_eq!(entries.len(), 1);
+    assert_eq!((&entries[0]["id"], &entries[0]["scrollback"]), (&json!("pty-9"), &json!(["$ make", "ready"])));
+}
+
+/// Quitting takes the shells along on the desktop: what they printed since the last save goes
+/// first. Unchanged text isn't written again.
+#[test]
+fn leaving_saves_what_the_terminals_show() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.names.insert("pty-1".into(), "Terminal 1".into());
+    showing(&mut s, "pty-1", "$ one");
+    let written = save(&mut s, serde_json::Value::Null).expect("the new terminal");
+    assert_eq!(written["terminals"][0]["scrollback"], json!(["$ one"]));
+    answer_write(&mut s, Ok(None));
+    let before = layout_calls(&s).len();
+    s.flush_terminal_layout();
+    assert_eq!(layout_calls(&s).len(), before, "nothing new");
+    showing(&mut s, "pty-1", "$ one\r\ntwo\r\n$ ");
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), before, "output alone waits");
+    s.flush_terminal_layout();
+    let read = layout_calls(&s).last().expect("the re-read").0;
+    // Another client saved a newer name and an older transcript.
+    let mut entry = written["terminals"][0].clone();
+    entry["name"] = json!("theirs");
+    entry["transcript"] = json!("old");
+    s.apply(crate::tests::read_reply(read, json!({ "terminals": [entry] })));
+    let last = layout_writes(&s).pop().expect("a write");
+    let entry = &last["terminals"][0];
+    assert_eq!((&entry["scrollback"], &entry["name"], entry.get("transcript")), (&json!(["$ one", "two", "$"]), &json!("theirs"), None));
+}
+
+/// Another project is opened: the one being left is saved with its output.
+#[test]
+fn a_project_switch_saves_what_the_terminals_show() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    showing(&mut s, "pty-1", "$ one");
+    save(&mut s, serde_json::Value::Null).expect("the new terminal");
+    answer_write(&mut s, Ok(None));
+    showing(&mut s, "pty-1", "$ one\r\ntwo");
+    let before = layout_calls(&s).len();
+    s.select_project("p-b");
+    let calls = layout_calls(&s);
+    assert_eq!(calls.len(), before + 1, "alpha's layout is read again to merge into");
+    s.apply(crate::tests::read_reply(calls[before].0, serde_json::Value::Null));
+    assert_eq!(layout_writes(&s).pop().expect("a write")["terminals"][0]["scrollback"], json!(["$ one", "two"]));
+}
+
+/// Alpha with a terminal that shows `$ one` and is saved, then beta on screen.
+fn beta_shown_after_alpha() -> crate::State {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    showing(&mut s, "pty-1", "$ one");
+    save(&mut s, serde_json::Value::Null).expect("the new terminal");
+    answer_write(&mut s, Ok(None));
+    s.select_project("p-b");
+    finish_switch(&mut s);
+    assert_eq!(s.session.workspace.project(), Some("p-b"));
+    s
+}
+
+/// The project is left, its program prints on, and the app quits with another project on screen.
+#[test]
+fn quitting_saves_what_a_hidden_projects_terminals_printed() {
+    let mut s = beta_shown_after_alpha();
+    let before = layout_calls(&s).len();
+    s.flush_saves();
+    assert_eq!(layout_calls(&s).len(), before, "nothing new");
+    showing(&mut s, "pty-1", "$ one\r\nlater");
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), before, "output alone waits");
+    s.flush_saves();
+    let calls = layout_calls(&s);
+    assert_eq!(calls.len(), before + 1);
+    s.apply(crate::tests::read_reply(calls[before].0, serde_json::Value::Null));
+    let written = layout_writes(&s).pop().expect("a write");
+    assert_eq!((&written["terminals"][0]["id"], &written["terminals"][0]["scrollback"]), (&json!("pty-1"), &json!(["$ one", "later"])));
+    assert_eq!(written["terminals"].as_array().map(Vec::len), Some(1), "alpha's terminals only");
+    answer_write(&mut s, Ok(None));
+    let after = layout_calls(&s).len();
+    s.flush_saves();
+    assert_eq!(layout_calls(&s).len(), after, "saved once");
+}
+
+/// The write that leaving a project started fails for the moment: it is tried again although
+/// another project is on screen.
+#[test]
+fn a_failed_save_of_a_project_that_was_left_goes_again() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    showing(&mut s, "pty-1", "$ one");
+    save(&mut s, serde_json::Value::Null).expect("a write is out when the project is left");
+    showing(&mut s, "pty-1", "$ one\r\ntwo");
+    s.select_project("p-b");
+    finish_switch(&mut s);
+    let failed = troupe_protocol::ws::WsError { code: "STORE_UNAVAILABLE".into(), message: String::new(), details: None };
+    answer_write(&mut s, Err(failed));
+    let before = layout_calls(&s).len();
+    let due = s.terminal_layout_tick().expect("a retry");
+    assert_eq!(layout_calls(&s).len(), before, "not at once");
+    s.now = due;
+    s.terminal_layout_tick();
+    let calls = layout_calls(&s);
+    assert_eq!(calls.len(), before + 1);
+    s.apply(crate::tests::read_reply(calls[before].0, serde_json::Value::Null));
+    assert_eq!(layout_writes(&s).pop().expect("a write")["terminals"][0]["scrollback"], json!(["$ one", "two"]));
+}
+
+/// The host refuses to close a restored terminal: it comes back with what it showed.
+#[test]
+fn a_terminal_attached_again_keeps_the_text_of_the_shell_before() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    quiet_link(&mut s);
+    s.session.terms.starts_with.insert("pty-1".into(), vec!["ready".into()]);
+    for _ in 0..2 {
+        s.terminal_attach("pty-1", "c", 40, 20);
+        assert_eq!(s.terminal_texts()["pty-1"], ["ready"]);
+        s.session.terms.views.remove("pty-1");
+        s.session.terms.host.as_mut().expect("a link").forget("pty-1");
+    }
+}
+
+/// A terminal is closed and its project left before that is saved: one save, not one after the
+/// other for as long as the project isn't shown.
+#[test]
+fn a_project_left_after_closing_a_terminal_is_saved_once() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    for (call, id) in [(41, "pty-1"), (42, "pty-2")] {
+        spawned(&mut s, call, id);
+        showing(&mut s, id, "$ one");
+    }
+    s.reap_closed_tabs();
+    let written = save(&mut s, serde_json::Value::Null).expect("both terminals");
+    answer_write(&mut s, Ok(None));
+    let (pane, tab) = tab_of(&s, "pty-2");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    let before = layout_calls(&s).len();
+    s.select_project("p-b");
+    let read = layout_calls(&s)[before].0;
+    finish_switch(&mut s);
+    s.apply(crate::tests::read_reply(read, written));
+    let last = layout_writes(&s).pop().expect("a write");
+    assert_eq!(last["terminals"].as_array().map(Vec::len), Some(1), "the closed one is gone");
+    answer_write(&mut s, Ok(None));
+    let after = layout_calls(&s).len();
+    for _ in 0..3 {
+        s.now += 60.0;
+        assert_eq!(s.terminal_layout_tick(), None);
+    }
+    assert_eq!(layout_calls(&s).len(), after, "nothing is left to save");
+}

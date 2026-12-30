@@ -89,7 +89,10 @@ impl State {
     pub(crate) fn terminal_close_answered(&mut self, call: CallId, result: Result<Value, TermError>) {
         let Some(mut closing) = self.session.terms.closing.remove(&call) else { return };
         let (refusal, found) = match (closing.refusal.take(), result) {
-            (None, Ok(_)) => return,
+            (None, Ok(_)) => {
+                self.session.terms.starts_with.remove(&closing.id);
+                return;
+            }
             (None, Err(e)) => {
                 log::warn!("[term] killing {} failed: {} {}", closing.id, e.code, e.message);
                 closing.refusal = Some(e.message);

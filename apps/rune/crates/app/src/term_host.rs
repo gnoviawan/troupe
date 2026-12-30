@@ -17,7 +17,14 @@ use troupe_protocol::terminal::WebTerminalRequestType;
 use troupe_term::Term;
 
 pub type Cells = Arc<Mutex<Term>>;
-type Shared = Arc<Mutex<BTreeMap<String, Cells>>>;
+type Shared = Arc<Mutex<BTreeMap<String, Slot>>>;
+
+/// One open terminal: its cells, and the text it starts with (a restored tab's history), which
+/// a replay from the start keeps.
+struct Slot {
+    cells: Cells,
+    history: Vec<String>,
+}
 
 /// What the link reports to the app.
 #[derive(Debug)]
@@ -47,7 +54,11 @@ impl Feed {
     }
 
     fn cells(&self, id: &str) -> Option<Cells> {
-        self.shared.lock().ok()?.get(id).cloned()
+        self.shared.lock().ok()?.get(id).map(|slot| slot.cells.clone())
+    }
+
+    fn history(&self, id: &str) -> Vec<String> {
+        self.shared.lock().ok().and_then(|map| map.get(id).map(|slot| slot.history.clone())).unwrap_or_default()
     }
 
     /// Parses `bytes` into the terminal's cells in slices, so the view never waits long for the
@@ -55,9 +66,11 @@ impl Feed {
     fn absorb(&mut self, id: &str, reset: bool, bytes: &[u8]) -> Option<Command> {
         let cells = self.cells(id)?;
         let mut replies = Vec::new();
+        let history = if reset { self.history(id) } else { Vec::new() };
         if reset && let Ok(mut term) = cells.lock() {
             let (cols, rows, scrollback) = (term.cols() as u16, term.rows() as u16, term.scrollback());
             *term = Term::with_scrollback(cols, rows, scrollback);
+            crate::term_history::fill(&mut term, &history);
         }
         for slice in bytes.chunks(16 * 1024) {
             let Ok(mut term) = cells.lock() else { return None };
@@ -182,8 +195,8 @@ mod imp {
             self.events.try_iter().collect()
         }
 
-        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
-            open(&self.shared, id, cols, rows, scrollback)
+        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize, history: Vec<String>) -> Cells {
+            open(&self.shared, id, cols, rows, scrollback, history)
         }
 
         pub fn forget(&mut self, id: &str) {
@@ -329,8 +342,8 @@ mod imp {
             events
         }
 
-        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
-            open(&self.shared, id, cols, rows, scrollback)
+        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize, history: Vec<String>) -> Cells {
+            open(&self.shared, id, cols, rows, scrollback, history)
         }
 
         pub fn forget(&mut self, id: &str) {
@@ -361,9 +374,14 @@ mod imp {
 
 /// The cells of terminal `id`, made at `cols` x `rows` with `scrollback` lines the first time.
 /// A later open keeps the buffer the terminal already has.
-fn open(shared: &Shared, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
+fn open(shared: &Shared, id: &str, cols: u16, rows: u16, scrollback: usize, history: Vec<String>) -> Cells {
     let mut map = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    map.entry(id.to_owned()).or_insert_with(|| Arc::new(Mutex::new(Term::with_scrollback(cols, rows, scrollback)))).clone()
+    let slot = map.entry(id.to_owned()).or_insert_with(|| {
+        let mut term = Term::with_scrollback(cols, rows, scrollback);
+        crate::term_history::fill(&mut term, &history);
+        Slot { cells: Arc::new(Mutex::new(term)), history }
+    });
+    slot.cells.clone()
 }
 
 #[cfg(test)]

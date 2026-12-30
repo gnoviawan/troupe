@@ -5,7 +5,7 @@ use super::{Feed, Shared, open};
 #[test]
 fn open_uses_the_scrollback_and_a_reset_keeps_it() {
     let shared = Shared::default();
-    let cells = open(&shared, "t", 4, 2, 3);
+    let cells = open(&shared, "t", 4, 2, 3, Vec::new());
     assert_eq!(cells.lock().expect("cells").scrollback(), 3);
     cells
         .lock()
@@ -21,4 +21,18 @@ fn open_uses_the_scrollback_and_a_reset_keeps_it() {
     let term = cells.lock().expect("cells");
     assert_eq!(term.scrollback(), 3, "a replay reset keeps the limit");
     assert_eq!(term.dropped(), 0);
+}
+
+/// The host sends a new shell's output from the start, which clears the cells first.
+#[test]
+fn a_replay_from_the_start_keeps_what_the_terminal_starts_with() {
+    let shared = Shared::default();
+    let cells = open(&shared, "t", 20, 5, 100, vec!["before".into()]);
+    let text = || crate::term_history::text_of(&cells.lock().expect("cells")).expect("text");
+    assert_eq!(text(), ["before"]);
+    let mut feed = Feed::new(shared);
+    feed.absorb("t", true, b"$ one");
+    assert_eq!(text(), ["before", "$ one"]);
+    feed.absorb("t", true, b"$ one two");
+    assert_eq!(text(), ["before", "$ one two"], "and once only");
 }

@@ -114,3 +114,27 @@ fn a_react_rename_kept_once_is_not_overwritten_by_runes_old_name_later() {
     let list = merge(&fresh, &known, &prior, &[shown("t1", Some("api"))], &none());
     assert_eq!(list[0]["name"], "api", "a real Rune rename still wins");
 }
+
+#[test]
+fn saved_output_is_the_transcript_else_the_lines() {
+    let saved = json!([
+        { "id": "a", "scrollback": ["one", "two"], "transcript": "raw" },
+        { "id": "b", "scrollback": ["one", "two"], "transcript": "" },
+        { "id": "c", "scrollback": [] },
+        { "id": "d" },
+    ]);
+    let of = |id: &str| saved_output(saved.as_array().unwrap(), id);
+    assert_eq!(of("a"), Some(Printed::Raw("raw".into())));
+    assert_eq!(of("b"), Some(Printed::Lines(vec!["one".into(), "two".into()])));
+    assert_eq!((of("c"), of("d"), of("gone")), (None, None, None));
+}
+
+#[test]
+fn only_the_newest_lines_of_a_shown_terminal_are_saved() {
+    let list = vec![json!({ "id": "a", "scrollback": ["old"], "modes": { "altScreen": true } }), json!({ "id": "b", "transcript": "theirs" })];
+    let lines: Vec<String> = (0..MAX_LINES + 2).map(|n| n.to_string()).collect();
+    let out = with_output(list.clone(), &[("a".to_owned(), lines)].into());
+    let kept = out[0]["scrollback"].as_array().unwrap();
+    assert_eq!((kept.len(), &kept[0], out[0].get("modes")), (MAX_LINES, &json!("2"), None));
+    assert_eq!(out[1], list[1], "a terminal this client doesn't show");
+}
