@@ -272,6 +272,13 @@ wire_enum! {
         // Errors as `crew_routine_save`.
         CrewAppChecks = "crew_app_checks",
         CrewAppSample = "crew_app_sample",
+        // What a routine can watch on a web page, and a look at it now:
+        // [`super::CrewPageTryPayload`] → [`super::CrewPageTried`],
+        // [`super::CrewPageLookPayload`] → `{ routine }`. Both fetch the page, so
+        // they need Write access. A host that knows them says `watchesPages` in
+        // `crew_routines` and in the `routines` scope of the `crew` watch.
+        CrewPageTry = "crew_page_try",
+        CrewPageLook = "crew_page_look",
         // What members suggest by themselves: `crew_initiative` `{ memberId? }`
         // → `{ members, ideas, offers? }`, `set` `{ memberId, baseRevision, level?,
         // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,

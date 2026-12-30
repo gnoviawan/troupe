@@ -188,6 +188,10 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewSkillFilePayload>(g);
     add::<ws::CrewSkillGivePayload>(g);
     add::<ws::CrewSkillGiven>(g);
+    add::<ws::CrewPageTryPayload>(g);
+    add::<ws::CrewPageTried>(g);
+    add::<ws::CrewPageLookPayload>(g);
+    add::<ws::CrewRoutinePage>(g);
     add::<ws::CrewFolderAddPayload>(g);
     add::<ws::CrewFolderRemovePayload>(g);
     add::<ws::CrewFolders>(g);

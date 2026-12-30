@@ -149,6 +149,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // They change nothing here, but start the member's apps: Write access.
     ("crew_app_checks", CommandClass::read()),
     ("crew_app_sample", CommandClass::read()),
+    ("crew_page_try", CommandClass::read()),
+    ("crew_page_look", CommandClass::read()),
     ("crew_initiative", CommandClass::read()),
     ("crew_initiative_set", CommandClass::command(Replay::Payload)),
     ("crew_look_save", CommandClass::command(Replay::Payload)),

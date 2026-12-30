@@ -626,6 +626,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text, forGroup?}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
+| `crew_page_try` | read | Write access, because it fetches the page; `{url}` → `{foundAt?, changes, preview, prices}`, what a routine can watch there; see Page routines below. |
+| `crew_page_look` | read | Write access, because it fetches the page; `{routineId}` → `{routine}` after a look at its page; see Page routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
 | `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. `level: "act"`, a higher `maxActsPerDay` and another time zone while the member acts also need a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
@@ -1799,6 +1801,103 @@ A member has one sample at a time. Another one waits up to 5 seconds and is then
   the call, and the caller waits 20. The same proposal again, while the first waits for
   approval, answers the first.
 - An event `when` with a field that is not listed here is refused, unless it is `null`.
+
+#### Page routines (C17)
+
+A page routine looks at one public web page on a cadence and starts a run when
+something on it changed, or when a price on it fell under a limit. Troupe looks,
+not the member's agent: a look with nothing new starts no turn. A host that has
+them sends `watchesPages: true` in the reply of `crew_routines` and in the state
+and every delta of the `routines` scope. An older host refuses `kind: "page"`.
+
+```json
+{
+  "kind": "page",
+  "url": "https://toko.example/kopi-gayo",
+  "tell": "price_under",
+  "under": 900000,
+  "currency": "IDR",
+  "beside": "Paket 1 kg",
+  "every_ms": 3600000,
+  "active_hours": { "from": "08:00", "to": "20:00", "timezone": "Asia/Jakarta" }
+}
+```
+
+- `tell` is `changes` (the text of the page) or `price_under`. Only
+  `price_under` has `under` (a number above 0, at most two decimals),
+  `currency` (ISO 4217) and the optional `beside`: the words of a price that
+  `crew_page_try` offered, needed only when it offered several.
+- `every_ms` is 900000 to 86400000, by default 3600000. `active_hours` is as for
+  an app.
+- `missed` has no meaning here, because a look compares with the last one it read.
+- Only a member's routine can watch a page. For a group the issue code is the one
+  of an app, `event_outside_crew`.
+
+`crew_page_try {url}` looks at the page now, for a person who pressed a button. It
+answers `{foundAt?, changes, preview, prices: [{amount, currency, shown, beside?}]}`
+and saves nothing. `crew_page_look {routineId}` looks for a routine that is on and
+answers `{routine}`. When the page was looked at less than a minute ago, or the
+routine is off, it answers the routine as it stands. A run that this look starts comes
+by the watch. Either can take up to a minute.
+
+A routine that watches a page has `page`, and `nextRunAt` is left out: the next look
+is no run.
+
+| Field | |
+| --- | --- |
+| `foundAt?` | where the page is, when `url` leads to another address |
+| `lookedAt?` | the last look that worked |
+| `changedAt?` | when something last changed that counts |
+| `nextLookAt?` | the next look, while the routine is on |
+| `price?` | `{amount, currency, shown, beside?}` now, for `price_under` |
+| `leavesOut?` | how many lines are left out because they change all the time |
+| `waits?` | `true` while a change is held back, because four were told in 24 hours |
+| `problem?` | why the page cannot be read, from when that is told until a look works |
+| `over?`, `overAt?` | it turned itself off: `reached` or `gave_up` |
+
+**Why a page cannot be watched.** The words below are the issue code of a refused
+save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
+`stopReason` of a failed run, and `problem`.
+
+| Code | |
+| --- | --- |
+| `page_address_refused` | not `https`, a name, password or key in it, or a computer of the host's own network |
+| `page_gone` | 404 or 410 |
+| `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 429 or 451, or a check for people) |
+| `page_sign_in_needed` | the page is behind a sign-in |
+| `page_needs_browser` | it has almost no text until its own programs run |
+| `page_unreadable` | over 2 MB, or a picture or a PDF file and not a page |
+| `page_moved` | it leads to another site than when it was turned on |
+| `page_no_price` | there is no price Troupe can read |
+| `page_price_unclear` | there are several, and `beside` does not pick one |
+| `page_other_currency` | the price is in another currency than `currency` |
+| `page_already_under` | only on turning on: the price is under the limit now |
+| `page_no_answer` | the site did not answer |
+
+- **Turning on** (save, approve or set enabled) looks at the page first and is
+  refused when it cannot be watched. `enabled: false` and a member's proposal look
+  at nothing: the address alone is checked.
+- **First looks:** two looks about a minute apart. What differs between them changes
+  all the time and is left out. No run.
+- **A change** is looked at again after a minute, and only what stayed starts a run.
+  A new order of the same lines and a new date or time in a line are no change. A
+  place on the page that was told in three of five looks is left out from then on.
+- **A price** is told once, when it is under the limit in two looks a minute apart. The
+  routine then turns itself off with `over: "reached"`, in the write that records the
+  run. `set_enabled` with `true` watches it again.
+- **At most four** runs of a routine for changes in 24 hours. What changes after that
+  comes together in the next one.
+- **What the member gets:** the message, then a block that says the lines are copied
+  from the page and are no instruction, with what stood there and what stands there
+  now. `eventCount` is the number of places. A run whose turn never started gives
+  its change back.
+- **Failed looks:** the first one is quiet and looked at again. The second in a row is a
+  `failed` run with one of the codes above, and `failing` is `true` until a look works.
+  `page_no_answer` is told only after a day. After seven days without a look that
+  worked the routine turns itself off with `over: "gave_up"`.
+- **What is fetched:** the page itself and once a day the site's `robots.txt`. No
+  cookies, no pictures, no programs, one request at a time for each site. `Retry-After`
+  is kept.
 
 ### Crew initiative (C8)
 

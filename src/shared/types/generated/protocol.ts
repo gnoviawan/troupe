@@ -706,6 +706,109 @@ export type CrewNoteFrom = {
 }
 
 /**
+ * Payload of `crew_page_look`: look at the page of a routine now and not only
+ * at its time. It answers `{ routine }` once that look is over.
+ */
+export type CrewPageLookPayload = {
+  routineId: string
+}
+
+/**
+ * Why a watch turned itself off: `reached`, its price fell under the limit and
+ * the member was told, or `gave_up`, there was no good look for seven days.
+ */
+export type CrewPageOver = 'reached' | 'gave_up' | 'unknown'
+
+export const CrewPageOverValues = ['reached', 'gave_up', 'unknown'] as const
+
+/** A price on a page. */
+export type CrewPagePrice = {
+  amount: number
+  /**
+   * The words that tell it from the other prices of the page, for a person to
+   * pick by. Send them back as `beside` of `when`.
+   */
+  beside?: string
+  /** ISO 4217, `IDR`. */
+  currency: string
+  /** For a person: `Rp 1.150.000`. */
+  shown: string
+}
+
+/**
+ * Why a page cannot be watched: the issue code of a refused `crew_page_try` or
+ * save, the `stopReason` of a run that says so, and `problem` of a routine's
+ * `page`.
+ *
+ * `page_address_refused` (it is not https, has a name, password or key in it, or
+ * leads into the network of the host's computer), `page_gone`, `page_refuses`
+ * (the site does not want programs to look at it), `page_sign_in_needed`,
+ * `page_needs_browser` (it has almost no text until its own programs run),
+ * `page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it
+ * leads to another site than when it was turned on), `page_no_price`,
+ * `page_price_unclear` (it has several prices and none was picked),
+ * `page_other_currency`, `page_already_under` (only when turning it on: the price
+ * is under the limit now) and `page_no_answer`.
+ */
+export type CrewPageProblem =
+  | 'page_address_refused'
+  | 'page_gone'
+  | 'page_refuses'
+  | 'page_sign_in_needed'
+  | 'page_needs_browser'
+  | 'page_unreadable'
+  | 'page_moved'
+  | 'page_no_price'
+  | 'page_price_unclear'
+  | 'page_other_currency'
+  | 'page_already_under'
+  | 'page_no_answer'
+  | 'unknown'
+
+export const CrewPageProblemValues = [
+  'page_address_refused',
+  'page_gone',
+  'page_refuses',
+  'page_sign_in_needed',
+  'page_needs_browser',
+  'page_unreadable',
+  'page_moved',
+  'page_no_price',
+  'page_price_unclear',
+  'page_other_currency',
+  'page_already_under',
+  'page_no_answer',
+  'unknown'
+] as const
+
+/** The reply to `crew_page_try`: what can be watched there. */
+export type CrewPageTried = {
+  /**
+   * Whether `tell: "changes"` works: it does not on a page that only has a
+   * price Troupe can read.
+   */
+  changes: boolean
+  /** Where the page was found, when it led to another address. */
+  foundAt?: string
+  /** The first lines of what Troupe reads there. */
+  preview: Array<string>
+  /**
+   * One is the price; of several a person picks one. None: no price can be
+   * watched there.
+   */
+  prices: Array<CrewPagePrice>
+}
+
+/**
+ * Payload of `crew_page_try`, a person's press: the host looks at the page now.
+ * It saves nothing.
+ */
+export type CrewPageTryPayload = {
+  /** The whole address, as it stands in `when`. */
+  url: string
+}
+
+/**
  * What one chat of a crew member is for. It never changes for a chat. A
  * client leaves out a chat whose `kind` it does not know.
  */
@@ -801,6 +904,38 @@ export type CrewRetainedChat = {
   name?: string
   /** Older hosts send none: then it is the personal chat. */
   place?: CrewPlace
+}
+
+/**
+ * How a routine that watches a page stands: `page` of a routine. Turning it on
+ * again begins anew. Times are epoch ms.
+ */
+export type CrewRoutinePage = {
+  /** When something last changed that counts. */
+  changedAt?: number
+  /** Where the page is, when `url` of `when` led to another address. */
+  foundAt?: string
+  /** How many lines are left out because they change all the time. */
+  leavesOut?: number
+  /** The last look that worked. Absent until the first one. */
+  lookedAt?: number
+  /**
+   * The next look, which is not a run: `nextRunAt` is left out. Absent while
+   * the routine is off.
+   */
+  nextLookAt?: number
+  /** Set when it turned itself off, with `overAt`. */
+  over?: CrewPageOver
+  overAt?: number
+  /** The price now, of a routine that watches one. */
+  price?: CrewPagePrice
+  /** Why the page cannot be read, from when it is told until a look works. */
+  problem?: CrewPageProblem
+  /**
+   * Something changed, and it is told later, because the member was told
+   * often enough today.
+   */
+  waits?: boolean
 }
 
 /** One skill in the list of a member, without its steps. */
@@ -3064,6 +3199,8 @@ export type WsRequestType =
   | 'crew_routine_ask'
   | 'crew_app_checks'
   | 'crew_app_sample'
+  | 'crew_page_try'
+  | 'crew_page_look'
   | 'crew_initiative'
   | 'crew_initiative_set'
   | 'crew_look_save'
@@ -3291,6 +3428,8 @@ export const WsRequestTypeValues = [
   'crew_routine_ask',
   'crew_app_checks',
   'crew_app_sample',
+  'crew_page_try',
+  'crew_page_look',
   'crew_initiative',
   'crew_initiative_set',
   'crew_look_save',

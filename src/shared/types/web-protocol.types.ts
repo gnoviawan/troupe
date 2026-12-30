@@ -364,6 +364,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_routine_ask: ['command', 'payload'],
   crew_app_checks: ['read', null],
   crew_app_sample: ['read', null],
+  crew_page_try: ['read', null],
+  crew_page_look: ['read', null],
   crew_initiative: ['read', null],
   crew_initiative_set: ['command', 'payload'],
   crew_look_save: ['command', 'payload'],
