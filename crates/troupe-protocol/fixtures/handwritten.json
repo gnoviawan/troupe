@@ -3712,7 +3712,8 @@
             "createdAt": 1766000000000,
             "updatedAt": 1766000000000
           }
-        ]
+        ],
+        "groupRoutines": []
       }
     }
   },
@@ -3748,6 +3749,52 @@
             "unseenFailures": 0,
             "createdAt": 1766000000000,
             "updatedAt": 1766000000000
+          }
+        ],
+        "groupRoutines": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routines.group",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routines",
+      "ok": true,
+      "payload": {
+        "routines": [],
+        "groupRoutines": [
+          {
+            "id": "routine-5",
+            "groupId": "shop",
+            "answers": "ben",
+            "name": "Plan for the week",
+            "message": "Post the plan for the week.",
+            "when": {
+              "kind": "cron",
+              "expr": "0 8 * * 1",
+              "timezone": "Asia/Jakarta"
+            },
+            "whenLabel": "cron \"0 8 * * 1\" in Asia/Jakarta",
+            "missed": "run_once",
+            "enabled": true,
+            "armed": true,
+            "proposed": false,
+            "revision": 1,
+            "approvedRevision": 1,
+            "nextRunAt": 1766365200000,
+            "upcoming": [1766365200000],
+            "lastRun": {
+              "runId": "run-9",
+              "status": "succeeded",
+              "finishedAt": 1765760700000
+            },
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1765700000000,
+            "updatedAt": 1765700000000
           }
         ]
       }
@@ -3893,7 +3940,8 @@
             "createdAt": 1766000000000,
             "updatedAt": 1766000000000
           }
-        ]
+        ],
+        "groupRoutines": []
       }
     }
   },
@@ -4256,7 +4304,8 @@
             "createdAt": 1766000000000,
             "updatedAt": 1766000000000
           }
-        ]
+        ],
+        "groupRoutines": []
       }
     }
   },
@@ -4303,7 +4352,8 @@
             "createdAt": 1766000000000,
             "updatedAt": 1766000000000
           }
-        ]
+        ],
+        "groupRoutines": []
       }
     }
   },
@@ -5216,7 +5266,14 @@
             },
             "unread": true,
             "readRev": 1,
-            "saidRev": 5
+            "saidRev": 5,
+            "routineEnded": {
+              "runId": "run-7",
+              "id": "plan",
+              "name": "Plan for the week",
+              "at": 1766102460000,
+              "how": "done"
+            }
           },
           {
             "groupId": "support",

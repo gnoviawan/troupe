@@ -122,6 +122,10 @@ impl RoomsEngine {
                 how: How::Cancelled,
                 ..
             }) => End::Stopped,
+            Some(Over {
+                how: How::InCircles(times),
+                ..
+            }) => End::InCircles(times),
             _ if self.is_shutting_down() => End::Failed("host_stopped"),
             _ => End::Failed("turn_failed"),
         };
@@ -171,7 +175,7 @@ pub(crate) fn own_work_in(
         match how? {
             How::Done => Some(false),
             How::Cancelled => Some(true),
-            How::Failed | How::MoveFailed => None,
+            How::Failed | How::InCircles(_) | How::MoveFailed => None,
         }
     }
 }

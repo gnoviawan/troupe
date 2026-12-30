@@ -34,6 +34,14 @@ impl AcpManager {
         agents.get_mut(agent).unwrap().capabilities.prompt_capabilities.image = true;
     }
 
+    /// `agent` says from here on that it takes input while it works.
+    pub(crate) fn let_agent_be_steered(&self, agent: &AgentId) {
+        let mut agents = self.agents.lock();
+        let capabilities = &mut agents.get_mut(agent).unwrap().capabilities;
+        let says = serde_json::json!({ "steering": { "supported": true } });
+        capabilities.meta = says.as_object().cloned();
+    }
+
     /// An agent that holds `sessions` and takes no prompts. It can close one
     /// when `closes`. Answers the sessions it was told to cancel.
     pub(crate) fn install_agent_with_chats(

@@ -64,6 +64,8 @@ fn a_turn_without_an_answer_says_what_became_of_it() {
     assert_eq!(both(&unknown("Mia")), ("Mia is done.", "Mia is done."));
     assert_eq!(both(&failed("Mia")), ("Something went wrong while Mia was working.", "Mia couldn't answer."));
     assert_eq!(both(&at_limit("Mia")), ("The AI's limit is reached.", "Mia couldn't answer."));
+    let circles = "Mia stopped. The same step gave the same answer 10 times.";
+    assert_eq!(both(&in_circles("Mia", 10)), (circles, "Mia couldn't answer."));
 }
 
 #[test]
@@ -78,6 +80,12 @@ fn a_job_says_how_it_stands() {
         (json!({ "state": "halted", "why": "asks" }), format!("Has a question about {goal}"), needs),
         (json!({ "state": "halted", "why": "limit", "rounds": 10 }), format!("Needs your answer on {goal}: 10 rounds used."), needs),
         (json!({ "state": "halted", "why": "ai_limit" }), format!("Needs your answer on {goal}: The AI's limit is reached."), needs),
+        (json!({ "state": "halted", "why": "stuck" }), format!("Is stuck on {goal}: 3 rounds brought nothing new."), needs),
+        (
+            json!({ "state": "halted", "why": "stuck", "inCircles": true }),
+            format!("Is stuck on {goal}: The same step gave the same answer again and again."),
+            needs,
+        ),
         (json!({ "phase": "needs_you" }), format!("Needs your answer on {goal}"), needs),
         (json!({}), format!("Is working on {goal}"), "Bima works on a job."),
     ] {

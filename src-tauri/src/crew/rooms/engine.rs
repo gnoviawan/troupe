@@ -30,6 +30,7 @@ mod elsewhere;
 pub(crate) use elsewhere::{news_for, news_of_cut_off, News};
 mod files;
 mod for_news;
+pub(crate) use for_news::RoutineEnd;
 mod for_phone;
 pub(crate) use for_phone::{InGroup, Limit, PhoneEnd, Said, WhyNot};
 mod from_phone;
@@ -43,6 +44,7 @@ pub(crate) use in_chat::{
     must_ask, open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn,
     AsksFor, WorkFor,
 };
+mod in_circles;
 mod late;
 pub(crate) use late::shown_in;
 mod look_back;
@@ -55,6 +57,9 @@ mod places;
 pub(crate) use places::{place_for, place_for_turn_in, Taken};
 mod read_mark;
 mod rounds;
+pub(super) mod routine;
+mod seats;
+use seats::{hire, hired, seat, target};
 mod take_back;
 mod unseen;
 pub(crate) use unseen::{
@@ -80,7 +85,7 @@ use crate::acp::AcpManager;
 use crate::crew::post::{is_paused, OwnedResolver};
 use crate::crew::seats::ended_chats;
 use crate::crew::store::now_ms;
-use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView};
+use crate::crew::{CrewError, CrewState, CrewStore, CrewView};
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::WsRelaySink;
 
@@ -140,6 +145,8 @@ pub struct RoomsEngine {
     due: Arc<Notify>,
     /// The list of groups changed since it was last sent.
     groups_due: Arc<Notify>,
+    /// A turn may have changed, for who waits for one.
+    changed: Notify,
     runtime: OnceLock<tokio::runtime::Handle>,
     /// By turn id.
     active: Mutex<HashMap<String, Active>>,
@@ -196,6 +203,7 @@ impl RoomsEngine {
             open: AtomicBool::new(false),
             due: Arc::default(),
             groups_due: Arc::default(),
+            changed: Notify::new(),
             runtime: OnceLock::new(),
             active: Mutex::default(),
             places: places::Places::default(),
@@ -374,7 +382,14 @@ impl RoomsEngine {
             only_files,
             command,
             via,
+            routine: None,
         };
+        self.put_in(sent, targets)
+    }
+
+    /// Stores `sent` with a queued turn for each of `targets`.
+    fn put_in(&self, sent: Sent<'_>, targets: Vec<Target>) -> Result<Vec<Entry>, RoomError> {
+        let group_id = sent.group;
         let entries = self.store.post_message(sent, targets, now())?;
         self.keep_only_in_a_group(group_id)?;
         for entry in &entries {
@@ -571,7 +586,7 @@ impl RoomsEngine {
                 },
             );
         }
-        if turn.cause.origin() == TurnOrigin::Host && is_paused(crew, &member.id) {
+        if turn.origin() == TurnOrigin::Host && is_paused(crew, &member.id) {
             return self.store.set_waiting(&turn.id, Waiting::Paused);
         }
         let place = self.place_for(turn)?;
@@ -730,50 +745,19 @@ impl RoomsEngine {
             watch::send_entries(&self.relay, &self.store, group, &ids);
         }
         self.groups_changed();
+        self.tell_runs(turns);
     }
 
     /// The list of groups shows something new. While the queue is closed no
     /// task sends it.
     pub(super) fn groups_changed(&self) {
+        self.changed.notify_waiters();
         if self.runtime.get().is_some() {
             self.groups_due.notify_one();
         } else {
             watch::send_groups(&self.relay, &self.crew, &self.store);
         }
     }
-}
-
-/// The member `turn` was made for, unless that hire was let go.
-fn hired<'a>(crew: &'a CrewState, turn: &Turn) -> Option<&'a CrewMember> {
-    crew.member(&turn.member_id)
-        .filter(|member| hire(member) == turn.hire)
-}
-
-/// The member `turn` was made for, or why it can no longer take it.
-fn seat<'a>(crew: &'a CrewState, turn: &Turn) -> Result<&'a CrewMember, &'static str> {
-    let member = hired(crew, turn).ok_or("member_gone")?;
-    if let Some(id) = &turn.group_id {
-        let group = crew.group(id).ok_or("group_deleted")?;
-        if !group.members.contains(&member.id) {
-            return Err("not_in_group");
-        }
-    }
-    Ok(member)
-}
-
-fn hire(member: &CrewMember) -> i64 {
-    i64::try_from(member.created_at).unwrap_or(i64::MAX)
-}
-
-fn target(crew: &CrewState, id: &str) -> Result<Target, RoomError> {
-    let member = crew
-        .member(id)
-        .ok_or_else(|| CrewError::UnknownMember(id.to_string()))?;
-    Ok(Target {
-        member_id: member.id.clone(),
-        name: member.name.clone(),
-        hire: hire(member),
-    })
 }
 
 fn group_ids(crew: &CrewState) -> HashSet<String> {

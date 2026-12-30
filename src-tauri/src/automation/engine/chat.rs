@@ -1,5 +1,6 @@
-//! The `chat` node: one turn in a crew member's own home chat. The engine
-//! knows only [`MemberChats`]; `crew::routine_chat` is the host's.
+//! The `chat` node: one turn in a crew member's own home chat, or one message in
+//! a group and the turn that answers it. The engine knows only [`MemberChats`];
+//! `crew::routine_chat` is the host's.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,12 +19,16 @@ use crate::automation::initiative::{Hire, KeptIdea, PlanReading, StartOutcome};
 use crate::automation::model::{
     AutomationChanged, AutomationId, Node, NodeId, NodeKind, Run, RunId, Template,
 };
-use crate::automation::scope::Scope;
+use crate::automation::scope::Owner;
 use crate::crew::model::MemberId;
 
 pub(super) const UNAVAILABLE: &str = "routines_unavailable";
 pub(super) const MEMBER_GONE: &str = "member_gone";
 const PAUSED: &str = "paused";
+/// The group takes no messages until somebody brings it back.
+const ARCHIVED: &str = "archived";
+/// Nobody leads the group, or who should answer is not in it any more.
+const NOBODY_ANSWERS: &str = "nobody_answers";
 const MEMBER_BUSY: &str = "member_busy";
 const STILL_WORKING: &str = "still_working";
 
@@ -74,6 +79,31 @@ pub trait MemberChats: Send + Sync {
         started: TurnStarted,
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>>;
+
+    /// The folder all homes are in; `None` when this host has no crew.
+    fn crew_folder(&self) -> Option<PathBuf>;
+
+    /// [`Self::post`] for a group: puts the text in its conversation once for
+    /// the run and waits until the turn that answers it is over. The group's
+    /// queue says how long that may take, so `post.timeout` is not looked at.
+    fn post_in_group(
+        &self,
+        to: GroupPost,
+        post: RoutinePost,
+        started: TurnStarted,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>>;
+}
+
+/// Where a group's routine posts.
+#[derive(Debug, Clone)]
+pub struct GroupPost {
+    pub group_id: String,
+    /// The member who answers; `None` for who leads the group.
+    pub answers: Option<String>,
+    /// Cancelled before the run is when the host goes down: the turn is not
+    /// stopped then.
+    pub host_stops: CancellationToken,
 }
 
 /// The member a look thinks for.
@@ -124,9 +154,14 @@ pub enum RoutinePostError {
     Paused,
     /// The chat never became free.
     Busy,
+    /// The group is archived.
+    Archived,
+    NobodyAnswers,
     MemberGone,
     /// The chat could not take the turn; the reason is safe to show.
     Unavailable(&'static str),
+    /// The turn in the group ended without an answer; safe to show as well.
+    Failed(String),
     /// The turn still runs; it is left alone.
     TimedOut,
     /// The run was cancelled, and the turn with it if one had started.
@@ -157,6 +192,7 @@ pub(super) async fn run(
     scope: &NodeScope<'_>,
     message: &Template,
     timeout_ms: u64,
+    answers: Option<&str>,
 ) -> Result<Value, NodeError> {
     let engine = scope.run.engine;
     let run = scope.run.run;
@@ -165,7 +201,7 @@ pub(super) async fn run(
     };
     // Validation keeps chat nodes out of projects; a graph that got past it
     // must still never reach a chat.
-    let Some(member) = Scope::member(scope.run.project_id) else {
+    let Some(owner) = Owner::of(scope.run.project_id) else {
         return Err(NodeError::failed("chat_outside_crew"));
     };
     let mut text = render_text(message, &scope.render_context(None))?;
@@ -191,10 +227,24 @@ pub(super) async fn run(
     };
     let started = record_start(engine, run, scope.run.project_id);
     let cancel = scope.run.cancel.clone();
-    match chats.post(&member, post, started, cancel).await {
+    let posted = match owner {
+        Owner::Member(member) => chats.post(&member, post, started, cancel),
+        Owner::Group(group_id) => {
+            let to = GroupPost {
+                group_id,
+                answers: answers.map(str::to_string),
+                host_stops: engine.shutdown.clone(),
+            };
+            chats.post_in_group(to, post, started, cancel)
+        }
+    };
+    match posted.await {
         Ok(turn) => Ok(json!({ "chat_id": turn.chat_id, "summary": turn.summary })),
         Err(RoutinePostError::Paused) => Err(NodeError::Skipped(PAUSED)),
         Err(RoutinePostError::Busy) => Err(NodeError::Skipped(MEMBER_BUSY)),
+        Err(RoutinePostError::Archived) => Err(NodeError::Skipped(ARCHIVED)),
+        Err(RoutinePostError::NobodyAnswers) => Err(NodeError::failed(NOBODY_ANSWERS)),
+        Err(RoutinePostError::Failed(reason)) => Err(NodeError::failed(reason)),
         Err(RoutinePostError::MemberGone) => Err(NodeError::failed(MEMBER_GONE)),
         Err(RoutinePostError::Unavailable(reason)) => Err(NodeError::failed(reason)),
         Err(RoutinePostError::TimedOut) => Err(NodeError::failed(STILL_WORKING)),

@@ -101,6 +101,27 @@ fn cancel_keeps_session_active_until_finish() {
     assert!(state.try_begin_turn("sess-1").is_some());
 }
 
+/// Whoever stopped the turn first says why it ended, and a person always does.
+#[test]
+fn a_turn_ends_in_circles_only_when_no_person_stopped_it() {
+    let mut state = DriverState::new();
+    assert!(!state.stop_in_circles("sess-1", 7), "no turn");
+    let mut turn = state.try_begin_turn("sess-1").expect("turn starts");
+    assert_eq!(state.went_in_circles("sess-1"), None);
+    assert!(state.stop_in_circles("sess-1", 7));
+    assert_eq!(turn.cancel_rx.try_recv(), Ok(()));
+    assert_eq!(state.went_in_circles("sess-1"), Some(7));
+    state.signal_cancel("sess-1");
+    let circles = state.went_in_circles("sess-1");
+    assert_eq!(circles, None, "the person came after it");
+    let _ = state.finish_turn("sess-1");
+
+    let _turn = state.try_begin_turn("sess-1").expect("turn starts");
+    state.signal_cancel("sess-1");
+    assert!(!state.stop_in_circles("sess-1", 7), "it winds down already");
+    assert_eq!(state.went_in_circles("sess-1"), None);
+}
+
 #[test]
 fn a_turn_ends_only_itself() {
     let mut state = DriverState::new();

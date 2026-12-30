@@ -28,6 +28,7 @@ impl RoomStore {
         let new = NewTurn {
             hop: late.follows.map_or(0, |turn| turn.hop),
             hop_cap: late.follows.map_or(0, |turn| turn.hop_cap),
+            routine: late.follows.and_then(|turn| turn.routine.clone()),
             ..NewTurn::on_message(late.group, request, late.member)
         };
         let id = insert_turn(&tx, &new, now)?;

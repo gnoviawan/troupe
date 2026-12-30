@@ -41,6 +41,7 @@ fn posted(by: Option<&str>, text: &str) -> Posted {
             id: name.to_lowercase(),
             name: name.to_string(),
         }),
+        by_routine: false,
         text: text.to_string(),
         is_own: false,
     }
@@ -240,6 +241,7 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
         waits_for: None,
         working: None,
         apps_wait: false,
+        times: None,
         reason: None,
         question: None,
         can_continue: false,
@@ -257,6 +259,7 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
         finished_at: Some(2),
         hire: 0,
         start_rev: 0,
+        routine: None,
     }
 }
 

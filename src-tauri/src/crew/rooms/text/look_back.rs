@@ -199,6 +199,7 @@ fn speaker(by: &By) -> String {
     match by {
         By::Itself => "You said".to_string(),
         By::User => "The user wrote".to_string(),
+        By::Routine => "A routine wrote".to_string(),
         By::Teammate(name) => format!("{} said", one_line(name)),
     }
 }

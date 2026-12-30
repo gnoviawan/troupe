@@ -4,8 +4,8 @@ use super::*;
 use crate::crew::rooms::works::tests::{by_words, new_work, told};
 use crate::crew::rooms::works::{TurnEnd, Wish};
 
-const LINES: [&str; 6] = [
-    USER_WROTE, CUT_OFF, NO_REPORT, LAST_LOOK, LAST_ROUND, BROKE_OFF,
+const LINES: [&str; 7] = [
+    USER_WROTE, CUT_OFF, NO_REPORT, LAST_LOOK, LAST_ROUND, BROKE_OFF, IN_CIRCLES,
 ];
 
 /// Three suppliers, one of them found, in the first round.
@@ -75,6 +75,20 @@ fn a_round_after_a_broken_one_looks_first_at_what_was_done() {
     assert_eq!(has(&block(work.clone())), [5]);
     let was_cut_off = true;
     assert_eq!(has(&round_block(&Round { work, was_cut_off })), [1]);
+}
+
+/// Another way, and not only once more. A round after that is told nothing of it.
+#[test]
+fn a_round_after_one_in_circles_is_told_to_find_another_way() {
+    let mut work = first_round();
+    work.turn_over(TurnEnd::InCircles(5), 0);
+    work.begin_round("round-2");
+    assert_eq!(work.rounds, 1, "the same round again");
+    assert_eq!(has(&block(work.clone())), [6]);
+    work.wish = Some(Wish::GoOn);
+    work.turn_over(TurnEnd::Finished, 0);
+    work.begin_round("round-3");
+    assert_eq!(has(&block(work)), [0; 0]);
 }
 
 #[test]

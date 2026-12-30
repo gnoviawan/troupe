@@ -415,6 +415,10 @@ enum AcpCommand {
         /// Cancel only this turn: with another turn active, or none, nothing
         /// happens and the reply is `false`.
         turn_id: Option<String>,
+        /// The host stops it itself, because the member did the same step so
+        /// many times. With a turn that winds down already nothing happens, as
+        /// above.
+        in_circles: Option<u32>,
         reply: oneshot::Sender<Result<bool, String>>,
     },
     /// Send user input into the session's running turn
@@ -2724,6 +2728,7 @@ impl AcpManager {
         let result = send_command(&tx, |reply| AcpCommand::CancelPrompt {
             session_id,
             turn_id: None,
+            in_circles: None,
             reply,
         })
         .await;
@@ -2749,10 +2754,30 @@ impl AcpManager {
         let was_active = send_command(&tx, |reply| AcpCommand::CancelPrompt {
             session_id,
             turn_id: Some(turn_id),
+            in_circles: None,
             reply,
         })
         .await?;
         Ok(was_active || was_starting)
+    }
+
+    /// Stop turn `turn_id` of a member that did the same step `times` times. The
+    /// turn ends with that reason and not as cancelled, unless a person stopped it too.
+    pub(crate) async fn stop_in_circles(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        turn_id: String,
+        times: u32,
+    ) -> Result<bool, String> {
+        let tx = self.command_tx(agent_id)?;
+        send_command(&tx, |reply| AcpCommand::CancelPrompt {
+            session_id,
+            turn_id: Some(turn_id),
+            in_circles: Some(times),
+            reply,
+        })
+        .await
     }
 
     /// Stop subagent `subagent_id` of chat `root_session_id`. Converges: a
@@ -3544,10 +3569,17 @@ impl AcpManager {
                     AcpCommand::CancelPrompt {
                         session_id,
                         turn_id,
+                        in_circles,
                         reply,
                     } => {
-                        let cancelled = driver.cancel(&session_id.0, turn_id.as_deref());
+                        let turn_id = turn_id.as_deref();
+                        let cancelled = driver.cancel(&session_id.0, turn_id, in_circles);
                         let _ = reply.send(Ok(cancelled));
+                    }
+                    AcpCommand::Steer {
+                        session_id, reply, ..
+                    } => {
+                        let _ = reply.send(Ok(driver.steer(&session_id.0)));
                     }
                     AcpCommand::Authenticate { reply, .. } => driver.authenticate(reply),
                     AcpCommand::RespondElicitation { reply, .. } => {
@@ -3949,9 +3981,11 @@ impl AcpManager {
                     AcpCommand::CancelPrompt {
                         session_id,
                         turn_id,
+                        in_circles,
                         reply,
                     } => {
-                        let cancelled = driver.cancel(&session_id.0, turn_id.as_deref());
+                        let turn_id = turn_id.as_deref();
+                        let cancelled = driver.cancel(&session_id.0, turn_id, in_circles);
                         let _ = reply.send(Ok(cancelled));
                     }
                     _ => {}

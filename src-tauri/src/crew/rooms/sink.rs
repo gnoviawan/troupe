@@ -19,6 +19,7 @@ use tokio::sync::oneshot;
 
 mod for_jobs;
 mod for_phone;
+mod in_circles;
 
 pub(super) use for_phone::{Later, SaidLater};
 
@@ -30,6 +31,7 @@ use crate::acp::events;
 use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::acp::work_turn::WorkTurn;
+use crate::crew::circles::{ended_so, Circles};
 use crate::crew::store::now_ms;
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::sink::{AcpEvent, EventSink};
@@ -41,6 +43,8 @@ pub(super) enum How {
     /// Someone stopped it.
     Cancelled,
     Failed,
+    /// The host stopped it: the member did the same step so many times.
+    InCircles(u32),
     /// The host cut it off to go on with another account, and did not go on.
     MoveFailed,
 }
@@ -330,6 +334,7 @@ pub struct RoomsSink {
     pub(super) live: Live,
     /// The addresses that the members' tools opened.
     pub(super) opened: Opened,
+    circles: Circles,
 }
 
 impl RoomsSink {
@@ -505,6 +510,7 @@ impl RoomsSink {
         }
         let reports = chats.reports.entry(chat.to_string()).or_default();
         reports.retain(|report| report.turn != turn);
+        self.circles.begins_anew(chat);
         let turn = turn.to_string();
         reports.push(Report {
             turn,
@@ -864,8 +870,12 @@ pub(crate) fn goes_on(turn: &str) -> bool {
     turn.starts_with(WAKE_TURN_PREFIX) || is_notice_turn(turn)
 }
 
-fn how(stop_reason: Option<&str>) -> How {
-    match stop_reason {
+/// How the turn ended whose `acp:prompt_complete` is `end`.
+fn how(end: &Value) -> How {
+    if let Some(times) = ended_so(end) {
+        return How::InCircles(times);
+    }
+    match end["stopReason"].as_str() {
         Some("cancelled") => How::Cancelled,
         // The host's own terminators.
         Some("error" | "timeout" | "crashed") => How::Failed,
@@ -897,6 +907,7 @@ impl EventSink for RoomsSink {
             let engine = self.engine();
             engine.is_some_and(|engine| engine.is_member_chat(chat))
         });
+        self.hears_steps(chat, event);
         if let Some(engine) = self.engine() {
             crate::crew::requests::look_after(engine.crew(), chat, event);
             let known = &engine.crew().known;
@@ -909,7 +920,7 @@ impl EventSink for RoomsSink {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);
                 let turn = text("turnId").filter(|id| !id.is_empty());
                 self.note_limit(chat, turn, &event.payload);
-                self.ended(chat, turn, how(text("stopReason")));
+                self.ended(chat, turn, how(&event.payload));
             }
             events::EVENT_CLAUDE_LIMIT_ACTION
             | events::EVENT_CODEX_LIMIT_ACTION

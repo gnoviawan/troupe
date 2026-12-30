@@ -238,6 +238,7 @@ pub(super) fn hear(
         counts: Counts::default(),
         last_look: LastLook::No,
         was_cut_off: false,
+        in_circles: false,
         was_silent: false,
         is_held: false,
         next_at: None,

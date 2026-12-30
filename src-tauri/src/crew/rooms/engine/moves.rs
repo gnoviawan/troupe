@@ -79,6 +79,7 @@ impl RoomsEngine {
             How::MoveFailed => End::Failed(MOVE_FAILED),
             How::Failed if self.is_shutting_down() => End::Failed("host_stopped"),
             How::Failed => End::Failed("turn_failed"),
+            How::InCircles(times) => End::InCircles(times),
         };
         Some((end, over.turn))
     }

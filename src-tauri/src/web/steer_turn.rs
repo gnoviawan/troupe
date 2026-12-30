@@ -107,6 +107,9 @@ pub async fn steer_turn(
     if let Some(crew) = crate::crew::installed() {
         crew.user_adds(&session_id.0, &content);
     }
+    if let Some(rooms) = crate::crew::rooms::installed() {
+        rooms.person_adds(&session_id.0);
+    }
     let Some(hold) = hold else {
         return Ok(result);
     };

@@ -3,11 +3,13 @@
 
 use std::sync::atomic::Ordering;
 
+use super::routine::is_of_a_run;
 use super::{log_turn, now, End, RoomsEngine, Scope, TurnState, Wait};
 
 impl RoomsEngine {
     /// Ends the turns a stopped host left running, which opens the queue. One
     /// that only waited for a place waits again: no agent got anything of it.
+    /// That of a routine ends too, because its run did.
     /// Nothing starts before that, so none of them is this host's.
     pub(super) fn open(&self) -> bool {
         if self.is_open() {
@@ -15,9 +17,10 @@ impl RoomsEngine {
         }
         let cut_off = self.end_open(Scope::All, |turn| {
             let began = turn.state == TurnState::Running && turn.started_at.is_some();
-            began.then_some(End::Failed("host_stopped"))
+            (began || is_of_a_run(turn)).then_some(End::Failed("host_stopped"))
         });
-        let queued = cut_off.and_then(|_| self.queue_again());
+        let cut_off = cut_off.and_then(|_| self.end_outlived_runs());
+        let queued = cut_off.and_then(|()| self.queue_again());
         match queued.and_then(|()| self.note_what_was_left()) {
             Ok(()) => {
                 self.clear_lost_groups();

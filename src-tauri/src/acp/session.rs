@@ -122,6 +122,9 @@ struct ActiveTurn {
     cancel: Option<(oneshot::Sender<()>, CancellationToken)>,
     /// The texts of its prompt (`own_prompt`).
     prompt: Vec<String>,
+    /// The host stopped it when the same step came so many times
+    /// (`stop_in_circles`).
+    in_circles: Option<u32>,
 }
 
 /// Mutable state shared across a single agent's driver thread.
@@ -996,6 +999,7 @@ impl DriverState {
             number: self.last_turn,
             cancel: Some((cancel_tx, cancel_token.clone())),
             prompt: Vec::new(),
+            in_circles: None,
         };
         self.active_turns.insert(session_id.to_string(), turn);
         self.idle_resets.insert(session_id.to_string(), idle_tx);
@@ -1083,14 +1087,37 @@ impl DriverState {
 
     /// Signal the active turn for a session to wind down (a cancel was
     /// requested). Keeps the session marked active (so no concurrent turn can
-    /// start during the grace window). No-op if there is no active turn.
+    /// start during the grace window). No-op if there is no active turn. A
+    /// person's stop that comes after the host's own ends the turn as theirs.
     pub(crate) fn signal_cancel(&mut self, session_id: &str) {
         if let Some(turn) = self.active_turns.get_mut(session_id) {
+            turn.in_circles = None;
             if let Some((tx, token)) = turn.cancel.take() {
                 token.cancel();
                 let _ = tx.send(());
             }
         }
+    }
+
+    /// [`Self::signal_cancel`] by the host itself, because the member did the
+    /// same step `times` times. `false` when the turn winds down already:
+    /// whoever stopped it first says why it ended.
+    pub(crate) fn stop_in_circles(&mut self, session_id: &str, times: u32) -> bool {
+        if !self.is_turn_steerable(session_id) {
+            return false;
+        }
+        self.signal_cancel(session_id);
+        if let Some(turn) = self.active_turns.get_mut(session_id) {
+            turn.in_circles = Some(times);
+        }
+        true
+    }
+
+    /// How many times the same step came, when [`Self::stop_in_circles`] ended
+    /// the session's active turn.
+    #[must_use]
+    pub(crate) fn went_in_circles(&self, session_id: &str) -> Option<u32> {
+        self.active_turns.get(session_id)?.in_circles
     }
 
     /// Nudge the active turn's idle deadline — the agent produced activity (a

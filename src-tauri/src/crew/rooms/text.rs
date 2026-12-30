@@ -17,6 +17,7 @@ pub use works::{job_block, round_block, round_text, Round};
 
 use super::model::{Turn, TurnState};
 use super::store::{cut, Asked, Missed, Posted, Read};
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::automation::model::wire_name;
 use crate::crew::turns::escape_troupe_tags;
 use crate::crew::{CrewGroup, CrewMember, CrewState};
@@ -40,6 +41,8 @@ const HAND_OFFS: &str = "troupe-hand-offs";
 const TEAMMATE: &str = "troupe-teammate";
 /// How a person's message is signed.
 const USER: &str = "User";
+/// How a routine's message is signed.
+const ROUTINE: &str = "Routine";
 /// How a member's own reply is signed in a chat that does not have it.
 const YOU: &str = "You";
 /// Goes after messages with such a reply.
@@ -263,6 +266,18 @@ pub fn may_ask(left: u32, members: &[&CrewMember]) -> String {
     )
 }
 
+/// Tells that a routine posted the message `turn` answers. `None` when a person
+/// did.
+#[must_use]
+pub fn by_routine(turn: &Turn) -> Option<String> {
+    let routine = turn.routine.as_ref()?;
+    Some(format!(
+        "The user's routine \"{}\" posted the message below at its time. The user may not be \
+         here now.",
+        one_line(&routine.name)
+    ))
+}
+
 /// Tells who the text of a hand-off is from.
 #[must_use]
 pub fn asked_by(turn: &Turn) -> String {
@@ -364,6 +379,9 @@ fn why(reason: &str) -> &'static str {
         "host_stopped" => "Troupe stopped in the middle of it",
         "account_move_failed" => "the work could not go on after an account change",
         "turn_failed" => "the work ended with an error",
+        WENT_IN_CIRCLES => {
+            "the same step gave the same answer again and again, so Troupe stopped it"
+        }
         _ => "the chat could not be used",
     }
 }
@@ -490,6 +508,7 @@ fn recent_lines(recent: &[Posted]) -> Vec<String> {
     let mut held = 0;
     for posted in recent.iter().rev().take(MAX_RECENT) {
         let name = match &posted.member {
+            None if posted.by_routine => ROUTINE.to_string(),
             None => USER.to_string(),
             Some(_) if posted.is_own => YOU.to_string(),
             Some(by) => one_line(&by.name),

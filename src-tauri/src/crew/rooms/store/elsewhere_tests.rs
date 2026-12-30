@@ -413,6 +413,8 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
             // It has a default.
             "entry.only_files INTEGER 1",
             "entry.ran_on_json TEXT 0",
+            "entry.routine_json TEXT 0",
+            "entry.times INTEGER 0",
             "entry.via TEXT 0",
             "entry.waits_for TEXT 0",
             "entry.waits_in_json TEXT 0",

@@ -844,7 +844,7 @@ fn a_row_this_build_cannot_read_is_left_out_and_left_as_it_is() {
     assert_eq!(ids(&store.list(None).unwrap()), ["good"]);
     assert_eq!(ids(&store.list(Some("crew:ana")).unwrap()), ["good"]);
     assert_eq!(store.count("crew:ana", None).unwrap(), 2);
-    assert_eq!(ids(&store.list_member_scopes().unwrap()), ["good"]);
+    assert_eq!(ids(&store.list_crew_scopes().unwrap()), ["good"]);
     assert!(matches!(
         store.claim_due(&"newer".to_string().into(), due, due),
         Err(StoreError::Json(_))
@@ -894,14 +894,14 @@ fn a_run_this_build_cannot_read_stops_no_other_run() {
     assert_eq!(parked[0].0.id.as_str(), "parked");
     let of_automation: Vec<Run> = store.list_runs(&a.id, 50).unwrap();
     assert_eq!(of_automation.len(), 2);
-    let of_members = store.list_member_runs(&RunFilter::default(), 50).unwrap();
+    let of_members = store.list_crew_runs(&RunFilter::default(), 50).unwrap();
     assert_eq!(of_members.len(), 2);
     // Those left out take no place on a page, wherever they stand.
     for limit in 0..4 {
         let page = store.list_runs(&a.id, limit).unwrap();
         assert_eq!(page, of_automation[..limit.min(2)]);
         let page = store
-            .list_member_runs(&RunFilter::default(), limit)
+            .list_crew_runs(&RunFilter::default(), limit)
             .unwrap();
         assert_eq!(page, of_members[..limit.min(2)]);
     }

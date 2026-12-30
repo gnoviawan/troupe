@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::McpServerConfig;
-use crate::automation::scope::Scope;
+use crate::automation::scope::{Owner, Scope};
 use crate::web::mcp_registry::{ALIASES_KEY, STORE_KEY};
 use crate::web::store::WebStore;
 
@@ -219,8 +219,8 @@ pub fn store_servers(store: Arc<WebStore>) -> ProjectMcpServers {
                 log::warn!("[Automation] MCP server aliases unreadable from the store: {error}");
             }
         }
-        match Scope::member(project_id) {
-            Some(member) => {
+        match Scope::parse(project_id) {
+            Scope::Crew(Owner::Member(member)) => {
                 let given = crate::crew::installed()
                     .and_then(|crew| {
                         Some(crew.state().member(member.as_str())?.mcp_servers.clone())
@@ -231,7 +231,9 @@ pub fn store_servers(store: Arc<WebStore>) -> ProjectMcpServers {
                     .cloned()
                     .collect()
             }
-            None => entries,
+            // An app is given to a member, never to a group.
+            Scope::Crew(Owner::Group(_)) => Vec::new(),
+            Scope::Project(_) => entries,
         }
     })
 }
