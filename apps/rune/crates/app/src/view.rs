@@ -536,10 +536,8 @@ pub(crate) fn workspace_chat_tab(s: &State, session_id: &str) -> ui::workspace::
     use ui::workspace::ChatTabStatus;
 
     let session = s.session.chat.acp.sessions.get(session_id);
-    let needs_you = !s.session.chat.acp.is_ephemeral_session(session_id) && s.chat_needs_you(session_id, true);
     let status = match s.chat_live_state(session_id) {
-        _ if needs_you => ChatTabStatus::NeedsYou,
-        LiveState::NeedsYou => ChatTabStatus::NeedsYou, // covered by `needs_you`; kept for exhaustiveness
+        LiveState::NeedsYou => ChatTabStatus::NeedsYou,
         LiveState::Running => ChatTabStatus::Working,
         LiveState::Done => ChatTabStatus::NewActivity,
         LiveState::Idle => ChatTabStatus::Idle,
