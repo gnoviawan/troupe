@@ -48,7 +48,8 @@ fn a_command_stays_the_first_word_and_the_quote_stands_under_it() {
 fn a_name_ends_at_its_colon() {
     let message = Reply::to("Stock: Bima", "20 kg: left").expect("words").over("yes");
     assert_eq!(message, "> Stock Bima: 20 kg: left\n\nyes");
-    assert_eq!(split(&message).0.map(|reply| reply.name).as_deref(), Some("Stock Bima"));
+    let reply = split(&message).0.expect("a reply");
+    assert!(reply.is_of("Stock: Bima") && !reply.is_of("Stock") && !reply.is_of("Bima"));
 }
 
 #[test]

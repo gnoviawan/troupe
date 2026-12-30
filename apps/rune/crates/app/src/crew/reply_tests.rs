@@ -470,6 +470,17 @@ fn a_reply_that_is_taken_back_is_a_strip_and_words_again() {
     assert_eq!((words, to.map(|to| to.member.as_str())), ("Bima then order 20 kg.", Some("raka")));
 }
 
+/// The quote writes a name with another ": " in it without that sign.
+#[test]
+fn the_author_of_a_reply_that_is_taken_back_is_known_by_any_name() {
+    let mut s = scene(crew::group_reply_scene);
+    let bima = s.crew.members.iter_mut().find(|m| m.id == "bima").expect("Bima");
+    bima.name = "Stock: Bima".into();
+    let sent = Reply::to("Stock: Bima", "I'd cap the promo at 80.").expect("a quote").over("Then order 20 kg.");
+    let (to, words) = s.split_group_reply(GROUP, &sent);
+    assert_eq!((to.map(|to| to.member).as_deref(), words), (Some("bima"), "Then order 20 kg."));
+}
+
 #[test]
 fn a_reply_that_is_edited_or_waited_is_a_strip_and_words_again() {
     let whole = Reply::to("Raka", POST).expect("a quote").over("Nine is better.");

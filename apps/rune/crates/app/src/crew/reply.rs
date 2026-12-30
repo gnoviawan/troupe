@@ -147,7 +147,7 @@ impl State {
     pub(super) fn split_group_reply<'a>(&self, group: &str, words: &'a str) -> (Option<ToOne>, &'a str) {
         let (quote, typed) = split(words);
         let quote = quote.map(|quote| {
-            let people = self.shown_group(group).map(|group| self.group_people(&group).into_iter().find(|m| m.name == quote.name).map(|m| m.id.clone()));
+            let people = self.shown_group(group).map(|group| self.group_people(&group).into_iter().find(|m| quote.is_of(&m.name)).map(|m| m.id.clone()));
             ToOne { member: people.flatten().unwrap_or_default(), quote }
         });
         (quote, typed)
