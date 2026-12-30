@@ -122,6 +122,12 @@ pub fn code_refused_scene(s: &mut State) {
     s.stays_here(CHAT, "Claude did not start. Try again.".to_owned(), true);
 }
 
+/// `--scene code-crew-topic-away`: the link was made anew, and the crew is not read again yet.
+pub fn code_away_scene(s: &mut State) {
+    code_chat_scene(s);
+    s.crew.relink("this computer");
+}
+
 /// `--scene crew-topic-reply`: the words begin a new topic and answer a message of the old one.
 pub fn reply_scene(s: &mut State) {
     chat_scene(s);

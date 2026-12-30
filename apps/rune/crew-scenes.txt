@@ -73,6 +73,7 @@ code-crew-settings
 code-crew-skill-give
 code-crew-topic 1440x900 390x844 320x640
 code-crew-topic-add
+code-crew-topic-away
 code-crew-topic-refused
 code-crew-topic-reply 1440x900 390x844 320x640
 code-crew-topics

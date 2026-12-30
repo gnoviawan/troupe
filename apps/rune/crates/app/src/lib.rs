@@ -1788,6 +1788,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-topic-waits", crew::new_topic_scenes::waits_scene),
             ("crew-topic-refused", crew::new_topic_scenes::refused_scene),
             ("code-crew-topic-refused", crew::new_topic_scenes::code_refused_scene),
+            ("code-crew-topic-away", crew::new_topic_scenes::code_away_scene),
             ("crew-topic-reply", crew::new_topic_scenes::reply_scene),
             ("code-crew-topic-reply", crew::new_topic_scenes::code_reply_scene),
             ("crew-topic-add", crew::new_topic_scenes::add_scene),
