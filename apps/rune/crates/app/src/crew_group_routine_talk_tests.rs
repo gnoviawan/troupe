@@ -263,7 +263,7 @@ fn a_run_that_went_in_circles_is_told_as_the_push_tells_it() {
     frame["groups"][0]["routineEnded"].as_object_mut().expect("a run").extend(circles().as_object().expect("fields").clone());
     s.crew_rooms_activity(&frame);
     answer(&mut s, READ, Ok(json!({"groupId": "shop-team", "entries": [], "hasMore": true})));
-    let words = "Plan for the week: Didn't finish. The same step gave the same answer 5\u{a0}times.";
+    let words = "Plan for the week: Didn't finish. The same step gave the same answer 5 times.";
     assert_eq!(told(&s), [("Shop team", words)]);
 }
 
