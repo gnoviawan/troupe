@@ -12,13 +12,16 @@ use crate::term_paste::{WebKey, pastes};
 
 thread_local! {
     static TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The paste keys a shortcut holds ([`crate::State::paste_keys_held`]).
+    static HELD: Cell<[bool; 2]> = const { Cell::new([false; 2]) };
     static PASTED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static WAKE: RefCell<Option<Waker>> = const { RefCell::new(None) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The terminal that has the keyboard now.
-pub fn set_target(id: Option<&str>) {
+/// The terminal that has the keyboard now, and the paste keys a shortcut holds.
+pub fn set_target(id: Option<&str>, held: [bool; 2]) {
+    HELD.set(held);
     TARGET.with(|t| {
         if t.borrow().as_deref() != id {
             *t.borrow_mut() = id.map(str::to_owned);
@@ -39,7 +42,7 @@ fn target() -> Option<String> {
 /// state's.
 pub fn install(wake: Waker) {
     WAKE.with(|w| *w.borrow_mut() = Some(wake));
-    set_target(None);
+    set_target(None, [false; 2]);
     let Some(window) = web_sys::window() else { return };
     let readable = js_sys::Reflect::get(&window.navigator(), &"clipboard".into()).is_ok_and(|c| !c.is_undefined());
     if readable || INSTALLED.with(|i| i.replace(true)) {
@@ -50,7 +53,7 @@ pub fn install(wake: Waker) {
     let on_key = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
         let name = e.key();
         let key = WebKey { key: &name, ctrl: e.ctrl_key(), meta: e.meta_key(), shift: e.shift_key(), alt: e.alt_key() };
-        if target().is_some() && pastes(key, rune::KeyPlatform::current() == rune::KeyPlatform::Mac) {
+        if target().is_some() && pastes(key, rune::KeyPlatform::current() == rune::KeyPlatform::Mac, HELD.get()) {
             e.stop_immediate_propagation();
         }
     });

@@ -76,7 +76,8 @@ impl State {
     /// The stored folder came: the sheet goes there, now or when it opens next, unless the user
     /// moved on or it lies outside the project now.
     pub(crate) fn phone_folder_read(&mut self, project: &str, result: Result<Option<Value>, WsError>) {
-        if self.phone.folder.project != project {
+        // Left and opened again, a project's folder is read once more: the first answer counts.
+        if self.phone.folder.project != project || !self.phone.folder.asked {
             return;
         }
         self.phone.folder.asked = false;
