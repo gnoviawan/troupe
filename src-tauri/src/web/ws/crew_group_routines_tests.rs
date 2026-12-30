@@ -267,6 +267,45 @@ async fn an_address_in_the_sentence_of_a_group_that_keeps_to_itself_stays_there(
     assert_eq!(row(private).await, None);
 }
 
+/// What a run brought is judged when it is told, not when the run ended.
+#[tokio::test]
+async fn what_a_run_brought_is_left_out_once_its_group_keeps_to_itself_or_is_gone() {
+    let host = host(&["gr-said"]);
+    *host.chats.reply.lock() = Some(Ok(crate::automation::engine::RoutineTurn {
+        chat_id: "gr-said-in-team".to_string(),
+        summary: Some("The shop window.".to_string()),
+    }));
+    let team = |keeps_to_itself| group("gr-said-team", &["gr-said"], keeps_to_itself);
+    host.crew.upsert_group(team(false)).unwrap();
+    let env = &host.env;
+    let draft = plan("gr-said-team");
+    let saved = ok(env, "crew_routine_save", Some("said-1"), draft).await;
+    let run = json!({ "routineId": saved["routine"]["id"] });
+    let ran = ok(env, "crew_routine_run_now", Some("said-2"), run.clone()).await;
+    let id = RunId::from(ran["run"]["runId"].as_str().unwrap().to_string());
+    let ended = run_settled(host.service.engine().store(), &id).await;
+    assert_eq!(ended.summary.as_deref(), Some("The shop window."));
+
+    let summary = || async {
+        let mut runs = ok(env, "crew_routine_runs", None, run.clone()).await;
+        let mut run = runs["runs"][0].take();
+        assert_eq!(run["runId"], ran["run"]["runId"]);
+        run["summary"].take()
+    };
+    assert_eq!(summary().await, "The shop window.");
+    host.crew.upsert_group(team(true)).unwrap();
+    assert_eq!(summary().await, Value::Null);
+    host.crew.upsert_group(team(false)).unwrap();
+    assert_eq!(summary().await, "The shop window.");
+
+    host.crew.delete_group("gr-said-team").unwrap();
+    assert_eq!(summary().await, Value::Null);
+    // A later group with its id gets the runs, and none of the words.
+    let team = json!({ "group": team(false) });
+    ok(env, "crew_group_upsert", Some("said-3"), team).await;
+    assert_eq!(summary().await, Value::Null);
+}
+
 /// The sentence stands in the member's own chat, so nothing of a group that keeps
 /// to itself goes there.
 #[tokio::test]

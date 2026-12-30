@@ -1590,7 +1590,8 @@ a message a person typed there without a mention.
   only a member has apps, so `app_items` is `VALIDATION_ERROR` with the issue
   `event_outside_crew`.
 - **The run** ends with the turn that answers. It has `chatId` once that turn started,
-  and the `summary` of what it said, unless the group keeps to itself. A slot that
+  and the `summary` of what it said. `crew_routine_runs` leaves that out while the group
+  keeps to itself, and once it is gone, also for a later group with its id. A slot that
   comes meanwhile is skipped with `overlap`. The turn waits its turn like any other of
   the group, up to 24 hours; after that the run fails with `member_busy`. **Stop** on the
   turn cancels the run, and `crew_routine_cancel_run` stops the turn and what it led to.

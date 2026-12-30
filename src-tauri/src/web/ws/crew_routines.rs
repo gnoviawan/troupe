@@ -17,7 +17,7 @@ use crate::crew::asking::CannotAsk;
 use crate::crew::model::validate_slug;
 use crate::crew::post::{host_agent, StartError};
 use crate::crew::routine_chat;
-use crate::crew::routine_watch::{group_routines, routine_view, routines};
+use crate::crew::routine_watch::{group_routines, routine_view, routines, without_private_words};
 use crate::crew::{CrewGroup, CrewStore, MemberId};
 use crate::web::prompt_turn::PromptTurnError;
 
@@ -423,7 +423,7 @@ fn answer(
                 asked.before.map(|at| (at, before_run.as_ref())),
                 asked.limit.unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS_PAGE),
             )?;
-            Ok(json!({ "runs": runs }))
+            Ok(json!({ "runs": without_private_words(&crew.state(), runs) }))
         }
         "crew_routine_save" => routine(save(parse(payload)?, service, crew)?),
         "crew_routine_approve" => {

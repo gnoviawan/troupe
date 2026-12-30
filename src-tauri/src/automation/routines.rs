@@ -750,6 +750,13 @@ impl AutomationService {
         }
         let mut deleted = 0;
         let mut failed = None;
+        // What was said in a group goes with it: a later one may have its id.
+        if matches!(owner, Owner::Group(_)) {
+            if let Err(error) = store.forget_summaries(&scope) {
+                log::error!("[Automation] the words of {scope}, who is gone, are kept: {error}");
+                failed = Some(error.into());
+            }
+        }
         let ended = |routine: &&Automation| {
             u64::try_from(routine.created_at).is_ok_and(|made| made < made_before)
         };

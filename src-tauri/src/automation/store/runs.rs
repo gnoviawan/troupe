@@ -185,6 +185,16 @@ impl AutomationStore {
         )
     }
 
+    /// Forgets what the runs of `scope` brought. That they ran stays.
+    pub fn forget_summaries(&self, scope: &str) -> StoreResult<()> {
+        self.conn()?.execute(
+            "UPDATE automation_run SET summary = NULL WHERE summary IS NOT NULL
+             AND automation_id IN (SELECT id FROM automation WHERE project_id = ?1)",
+            params![scope],
+        )?;
+        Ok(())
+    }
+
     /// Records the chat a run's turn went to.
     pub fn set_conversation(&self, run_id: &RunId, chat_id: &str) -> StoreResult<()> {
         self.conn()?.execute(
