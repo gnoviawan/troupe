@@ -52,9 +52,13 @@ pub(crate) fn same_directory_path(left: &str, right: &str) -> bool {
         return true;
     }
     match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
-        // `worktree_path_key` strips the verbatim prefix itself.
+        // The key folds case and trims spaces. Only Windows paths may be
+        // compared that way: elsewhere `wt` and `wt ` are two directories.
         (Ok(left), Ok(right)) => {
-            worktree_path_key(&left.to_string_lossy()) == worktree_path_key(&right.to_string_lossy())
+            left == right
+                || (cfg!(windows)
+                    && worktree_path_key(&left.to_string_lossy())
+                        == worktree_path_key(&right.to_string_lossy()))
         }
         _ => false,
     }
