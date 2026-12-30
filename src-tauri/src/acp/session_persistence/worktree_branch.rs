@@ -7,7 +7,7 @@
 //! rewrites every session that lives on a worktree after a rename.
 
 use super::*;
-use crate::worktree::worktree_path_key;
+use crate::worktree::same_directory_path;
 
 /// Why the auto rename is not allowed for a session. The caller logs ONE
 /// warning with this stable code (never branch names).
@@ -78,7 +78,8 @@ impl SessionPersistence {
 
     /// Record a worktree branch rename: set `worktree_branch = new_branch` on
     /// EVERY session (active, closed, discovered) whose worktree path matches
-    /// `worktree_path` by canonical path key, persist each `metadata.json`,
+    /// `worktree_path` on disk (a session can hold a symlinked or short
+    /// spelling while the web route sends the canonical one), persist each `metadata.json`,
     /// then the index. A rename by hand (`user_initiated`) also flips
     /// `worktree_branch_source` to `user` on matching sessions that carry a
     /// source; an auto rename leaves it `auto` (the launch-branch guard blocks
@@ -89,20 +90,16 @@ impl SessionPersistence {
         new_branch: &str,
         user_initiated: bool,
     ) -> Result<usize> {
-        let key = worktree_path_key(worktree_path);
-        let matching: Vec<Arc<Mutex<SessionMetadata>>> = self
-            .inner
-            .catalog
-            .lock()
-            .values()
+        // The path comparison can read the disk, so it runs after the catalog
+        // lock is released.
+        let entries: Vec<Arc<Mutex<SessionMetadata>>> =
+            self.inner.catalog.lock().values().cloned().collect();
+        let matching: Vec<Arc<Mutex<SessionMetadata>>> = entries
+            .into_iter()
             .filter(|entry| {
-                entry
-                    .lock()
-                    .worktree_path
-                    .as_deref()
-                    .is_some_and(|path| worktree_path_key(path) == key)
+                let path = entry.lock().worktree_path.clone();
+                path.is_some_and(|path| same_directory_path(&path, worktree_path))
             })
-            .cloned()
             .collect();
 
         let mut first_error: Option<SessionPersistenceError> = None;

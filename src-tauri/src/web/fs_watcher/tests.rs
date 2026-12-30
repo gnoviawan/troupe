@@ -224,6 +224,17 @@ async fn next_fs_changed(
     next_fs_delta_with(rx, wait, "paths").await.map(|(delta, _)| delta)
 }
 
+/// Drop the batches about files made just before the watch. macOS reports them
+/// after the watcher is armed. Ends once `rx` is quiet for longer than a batch.
+async fn drain_earlier_changes(rx: &mut OutboundReceiver) {
+    for _ in 0..10 {
+        if next_fs_changed(rx, Duration::from_secs(1)).await.is_none() {
+            return;
+        }
+    }
+    panic!("the watch never went quiet");
+}
+
 #[tokio::test]
 async fn subscribe_rejects_unknown_and_archived_projects() {
     let dir = temp_project_dir("reject");
@@ -312,6 +323,10 @@ async fn fs_deltas_reach_only_connections_subscribed_to_that_project() {
     subscribe_fs(&hub, &watches, &registry, "p-2", &watching_p2).unwrap();
     assert!(hub.wait_armed("p-1", ARM_WAIT).await, "p-1 watcher armed");
     assert!(hub.wait_armed("p-2", ARM_WAIT).await, "p-2 watcher armed");
+    tokio::join!(
+        drain_earlier_changes(&mut rx1),
+        drain_earlier_changes(&mut rx2)
+    );
 
     std::fs::write(d1.join("hello.txt"), "x").expect("write file");
 
@@ -359,6 +374,7 @@ async fn reading_a_file_or_listing_a_dir_publishes_no_delta() {
     let (watching, mut rx) = conn();
     subscribe_fs(&hub, &watches, &registry, "p-1", &watching).unwrap();
     assert!(hub.wait_armed("p-1", ARM_WAIT).await, "watcher armed");
+    drain_earlier_changes(&mut rx).await;
 
     for _ in 0..3 {
         std::fs::read_to_string(&file).expect("read file");

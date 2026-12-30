@@ -272,23 +272,6 @@ fn has_directory_mismatch_context(lower: &str) -> bool {
         || lower.contains("mismatch")
 }
 
-fn same_directory_path(left: &str, right: &str) -> bool {
-    if crate::worktree::worktree_path_key(left) == crate::worktree::worktree_path_key(right) {
-        return true;
-    }
-    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
-        (Ok(canon_left), Ok(canon_right)) => {
-            let left_lossy = canon_left.to_string_lossy();
-            let left_plain = crate::path_validation::strip_verbatim_prefix(&left_lossy);
-            let right_lossy = canon_right.to_string_lossy();
-            let right_plain = crate::path_validation::strip_verbatim_prefix(&right_lossy);
-            crate::worktree::worktree_path_key(&left_plain)
-                == crate::worktree::worktree_path_key(&right_plain)
-        }
-        _ => false,
-    }
-}
-
 fn canonical_git_common_dir(dir: &str) -> Option<String> {
     let raw = crate::worktree::git::run_git_env_success(
         &["rev-parse", "--git-common-dir"],
@@ -333,7 +316,7 @@ pub(super) async fn validate_recovered_cwd(
     {
         return RecoveredCwdDecision::Rejected("quick_chat_reserved");
     }
-    if same_directory_path(original_cwd, &candidate) {
+    if crate::worktree::same_directory_path(original_cwd, &candidate) {
         return RecoveredCwdDecision::Rejected("same_directory");
     }
 
@@ -380,7 +363,7 @@ fn recompute_additional_directories(
 ) -> Vec<PathBuf> {
     additional_directories
         .iter()
-        .filter(|dir| !same_directory_path(&dir.to_string_lossy(), new_cwd))
+        .filter(|dir| !crate::worktree::same_directory_path(&dir.to_string_lossy(), new_cwd))
         .cloned()
         .collect()
 }

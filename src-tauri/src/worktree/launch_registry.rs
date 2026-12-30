@@ -45,6 +45,21 @@ pub fn worktree_path_key(path: &str) -> String {
     }
 }
 
+/// Whether two paths name the same directory: equal keys, or the same real path
+/// on disk (a symlink such as macOS `/var`, or a Windows 8.3 short name).
+pub(crate) fn same_directory_path(left: &str, right: &str) -> bool {
+    if worktree_path_key(left) == worktree_path_key(right) {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        // `worktree_path_key` strips the verbatim prefix itself.
+        (Ok(left), Ok(right)) => {
+            worktree_path_key(&left.to_string_lossy()) == worktree_path_key(&right.to_string_lossy())
+        }
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct LaunchRegistry {
     notes: HashMap<String, (String, Instant)>,

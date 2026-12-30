@@ -158,3 +158,56 @@ async fn a_killed_terminal_leaves_the_hang_up_to_its_teardown() {
             .expect("join");
     assert_eq!(hung_up, 0);
 }
+
+/// #2683: the reader reaps a shell whose PTY closed before the watcher ran. It
+/// hangs up the shell's jobs first, and does not reap a shell that still runs.
+#[test]
+fn the_reader_hangs_up_a_shell_s_jobs_before_it_reaps_the_shell() {
+    use std::os::unix::process::CommandExt;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (pid_file, go) = (dir.path().join("job.pid"), dir.path().join("go"));
+    let script = format!(
+        "set -m; sleep 1000 & echo $! > '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; exit 0",
+        pid_file.display(),
+        go.display()
+    );
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", &script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: `setsid` is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut shell = command.spawn().expect("spawn");
+    let sid = libc::pid_t::try_from(shell.id()).expect("pid");
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("runtime");
+    let job = runtime.block_on(read_pid(&pid_file));
+    assert!(!super::exit_watch::hang_up_before_reap(sid), "still running");
+    assert!(!is_gone(job), "a running shell's job is left alone");
+
+    std::fs::write(&go, "").expect("let the shell exit");
+    let reapable = (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(25));
+        super::exit_watch::hang_up_before_reap(sid)
+    });
+    let gone = runtime.block_on(wait_gone(job));
+    if !gone {
+        // SAFETY: `kill` has no memory-safety preconditions.
+        unsafe { libc::kill(job, libc::SIGKILL) };
+    }
+    let _ = shell.wait();
+    assert!(reapable, "the shell never exited");
+    assert!(gone, "the background job outlived its shell");
+}
