@@ -17,6 +17,22 @@ export function persistedIsolationMode(mode: LaunchIsolationMode): 'current' | '
   return mode === 'worktree' ? 'worktree' : 'current'
 }
 
+/**
+ * The isolation a launch uses once its project is known. An Existing-worktree
+ * pick names a worktree of the project the launcher opened on; when the launch
+ * moves to another project (a Troupe Connect repository the composer just
+ * provisioned), that pick does not apply and the launch runs in the target
+ * project's checkout instead.
+ */
+export function launchIsolationForProject(
+  mode: LaunchIsolationMode,
+  pickedForProjectId: string | null,
+  launchProjectId: string
+): LaunchIsolationMode {
+  if (mode === 'existing' && pickedForProjectId !== launchProjectId) return 'current'
+  return mode
+}
+
 export interface PrepareLaunchWorktreeInput {
   isolationMode: LaunchIsolationMode
   /** Needed for `'worktree'`; an `'existing'` launch is a read and ignores it. */

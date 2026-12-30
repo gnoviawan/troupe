@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, label, see, step, txt } from './dsl'
+import { click, css, DASHBOARD, id, label, press, see, step, txt, type } from './dsl'
 
 const openChanges = click(label('Changes'))
 const CHANGES = step('b-changes', [openChanges], see('README.md', 'notes.txt'))
@@ -11,6 +11,11 @@ const HISTORY = step(
   see('Any author', 'initial commit')
 )
 
+/** The History tab's newest commit row, at 1280x800 in both clients. */
+const NEWEST_ROW = { point: { x: 300, y: 135 } }
+/** The detail pane's first Parent hash, at 1280x800 in both clients. */
+const PARENT_LINK = { point: { x: 603, y: 271 } }
+
 export const GIT: Surface[] = [
   {
     id: 'git.changes',
@@ -20,7 +25,13 @@ export const GIT: Surface[] = [
     prepare: resetAlpha,
     steps: [
       DASHBOARD,
-      step('b-changes', [openChanges], see('app.ts', 'README.md', 'notes.txt', 'link the guide'))
+      step('b-changes', [openChanges], see('app.ts', 'README.md', 'notes.txt', 'link the guide')),
+      // `use-git-selection`: a Ctrl/Cmd click adds a row, and the header counts the selection.
+      step(
+        'c-select',
+        [click(txt('README.md')), { do: 'click', target: txt('notes.txt'), modifiers: 'ctrl' }],
+        see('2 selected')
+      )
     ]
   },
   {
@@ -53,7 +64,11 @@ export const GIT: Surface[] = [
       DASHBOARD,
       CHANGES,
       step('c-menu', [branchMenu], see('Create new branch...')),
-      step('d-dialog', [click(txt('Create new branch...'))], see('Create New Branch'))
+      step(
+        'd-dialog',
+        [click(txt('Create new branch...'))],
+        see('Create new branch', 'Branch name')
+      )
     ]
   },
   {
@@ -69,7 +84,7 @@ export const GIT: Surface[] = [
       step(
         'd-dialog',
         [click(label('feature/login', 'menuitem'))],
-        see('Uncommitted Changes', 'Bring Changes:')
+        see('Uncommitted changes', 'Bring changes:')
       )
     ]
   },
@@ -122,7 +137,7 @@ export const GIT: Surface[] = [
       step(
         'd-dialog',
         [click(label('Stash changes', 'menuitem'))],
-        see('Stash Changes', 'WIP on current branch...')
+        see('Stash changes', 'WIP on current branch...')
       )
     ]
   },
@@ -132,7 +147,46 @@ export const GIT: Surface[] = [
     title: 'Git history in the main panel',
     source: { screen: 'pane', name: 'git-history' },
     prepare: resetAlpha,
-    steps: [DASHBOARD, CHANGES, HISTORY]
+    steps: [
+      DASHBOARD,
+      CHANGES,
+      HISTORY,
+      // The seeded hashes differ per run, so these press points both clients share: the
+      // newest commit's row (left of the floating detail pane), then the Parent link.
+      step('d-arrows', [click(NEWEST_ROW), press('ArrowDown')], see('add utils', 'Parent')),
+      step('e-parent', [click(PARENT_LINK)], see('initial commit', '3 files changed')),
+      step('f-copy', [click(txt('Copy hash'))], see('Copied'))
+    ]
+  },
+  {
+    id: 'git.history-filter',
+    area: 'git',
+    title: 'History filter matches a ref name',
+    source: { journey: 'git-history' },
+    prepare: resetAlpha,
+    steps: [
+      DASHBOARD,
+      CHANGES,
+      HISTORY,
+      // `/` focuses the filter. `login` is only on the feature/login ref of `add utils`.
+      step('d-filter', [click(NEWEST_ROW), press('/'), type('login')], see('add utils', '1 of 3'))
+    ]
+  },
+  {
+    id: 'git.history-empty',
+    area: 'git',
+    title: 'Empty history copy',
+    source: { journey: 'git-history' },
+    steps: [
+      DASHBOARD,
+      step('b-beta', [click(id('project-item-matrix-beta'))], see('What should we do in beta?')),
+      step('c-changes', [click(label('Changes'))], see('No commits yet')),
+      step(
+        'd-empty',
+        [click(label('Open History in the main panel'))],
+        see('No commit history', 'Make your first commit to see it here.')
+      )
+    ]
   },
   {
     id: 'git.history-scope',

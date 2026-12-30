@@ -717,6 +717,58 @@ describe('failed session lifecycle (story 5)', () => {
     ])
   })
 
+  it('retrying a launch whose painted message is display-only re-sends the full wire turn', async () => {
+    // A cross-computer hand-off paints the display text but sends the text
+    // plus its conversation context.
+    await useAcpStore
+      .getState()
+      .saveAgentConfig({ id: 'cfg-1', name: 'Gemini', command: 'gemini', args: [], env: {} })
+    const display = [{ type: 'text' as const, text: 'continue this' }]
+    const wire = [
+      { type: 'text' as const, text: 'continue this' },
+      { type: 'text' as const, text: '<conversation>earlier turns</conversation>' }
+    ]
+    const placeholderId = useAcpStore.getState().createLaunchPlaceholder({
+      configId: 'cfg-1',
+      cwd: '/work',
+      projectId: 'p1',
+      initialUserBlocks: display
+    })
+    ;(invoke as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('spawn boom'))
+    await expect(
+      useAcpStore.getState().finalizeChatLaunch({
+        placeholderId,
+        configId: 'cfg-1',
+        cwd: '/work',
+        projectId: 'p1',
+        initialBlocks: wire
+      })
+    ).rejects.toBeTruthy()
+
+    const sentBlocks: unknown[] = []
+    ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(
+      async (command: string, args?: { content?: unknown; text?: string }) => {
+        if (command === 'acp_spawn_agent')
+          return { agentId: 'agent-retry', capabilities: {}, authMethods: [] }
+        if (command === 'acp_new_session') return { sessionId: 'sess-wire-retry' }
+        if (command === 'acp_send_prompt_blocks' || command === 'acp_send_prompt') {
+          sentBlocks.push(args?.content ?? args?.text)
+          return 'end_turn'
+        }
+        throw new Error(`unexpected invoke command: ${command}`)
+      }
+    )
+    await useAcpStore.getState().retryFailedLaunch(placeholderId)
+
+    expect(sentBlocks).toEqual([wire])
+    expect(
+      useAcpStore
+        .getState()
+        .messages['sess-wire-retry'].filter((m) => m.role === 'user')
+        .map((m) => m.blocks)
+    ).toEqual([display])
+  })
+
   it('gh-1741: deleting a failed hand-off launch drops its saved first turn', async () => {
     await useAcpStore
       .getState()

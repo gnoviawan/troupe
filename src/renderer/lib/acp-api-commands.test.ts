@@ -10,7 +10,8 @@ import {
   acpLoadSession,
   acpNewSession,
   acpRespondPermission,
-  acpSpawnAgent
+  acpSpawnAgent,
+  acpSteerPrompt
 } from './acp-api'
 import {
   _resetAcpTransportForTests,
@@ -46,6 +47,8 @@ const recordingTransport = {
     record('respond_permission', options),
   answerQuestion: (_a: unknown, _q: unknown, _v: unknown, options?: CommandCallOptions) =>
     record('answer_question', options),
+  steerPrompt: (_a: unknown, _s: unknown, _c: unknown, _i: unknown, options?: CommandCallOptions) =>
+    record('steer_prompt', options),
   dispose: () => {}
 }
 const commandIds = (type: string): string[] =>
@@ -171,6 +174,18 @@ describe('acp-api ledgered commands', () => {
     // A different answer is a different command.
     await exhaustLadder(acpRespondPermission('a1', 'req-1', 'deny'))
     expect(new Set(commandIds('respond_permission')).size).toBe(2)
+  })
+
+  it('a steer carries a commandId and a lost reply is resent under the same one', async () => {
+    sent
+      .mockRejectedValueOnce(new AcpTransportError('closed', 'socket dropped'))
+      .mockResolvedValueOnce({ outcome: 'injected' })
+    const steered = acpSteerPrompt('a1', 's1', [{ type: 'text', text: 'use staging' }], 'q-1')
+    await vi.advanceTimersByTimeAsync(AWAITED_RESEND_DELAYS_MS[0])
+    expect(await steered).toEqual({ outcome: 'injected' })
+    const ids = commandIds('steer_prompt')
+    expect(ids).toHaveLength(2)
+    expect(ids[1]).toBe(ids[0])
   })
 
   it('approvals and answers claim and journal a command id on every carrier', async () => {

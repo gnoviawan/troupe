@@ -36,6 +36,9 @@ export function ShortcutRecorder({
   const activeKey = shortcut.customKey ?? shortcut.defaultKey
   const isCustomized = shortcut.customKey !== undefined
   const displayKey = pendingKey ?? activeKey
+  // A row with no binding (the web build's Command history) shows "Not set" text rather
+  // than an empty keycap.
+  const hasBinding = formatKeyParts(displayKey).length > 0
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -258,11 +261,18 @@ export function ShortcutRecorder({
             onBlur={handleBlur}
             onKeyDown={handleKeyboardActivate}
             className={`
-              min-w-[88px] shrink-0 rounded-md border px-2 py-1 text-center font-mono text-2xs transition-[color,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer
+              shrink-0 text-center text-2xs transition-[color,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer
+              ${
+                hasBinding || isRecording
+                  ? 'min-w-[88px] rounded-md border px-2 py-1 font-mono'
+                  : 'px-1 py-1'
+              }
               ${
                 isRecording
                   ? 'border-primary bg-primary/10 ring-2 ring-primary/30'
-                  : 'border-border bg-secondary/50 hover:bg-secondary'
+                  : hasBinding
+                    ? 'border-border bg-secondary/50 hover:bg-secondary'
+                    : ''
               }
               ${conflict ? 'border-destructive' : ''}
               ${isCustomized ? 'text-primary' : 'text-foreground'}
@@ -270,8 +280,10 @@ export function ShortcutRecorder({
           >
             {isRecording && !pendingKey ? (
               <span className="text-muted-foreground">Press keys…</span>
-            ) : (
+            ) : hasBinding ? (
               formatKeyForDisplay(displayKey)
+            ) : (
+              <span className="text-muted-foreground">Not set</span>
             )}
           </div>
         </div>

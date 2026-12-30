@@ -60,6 +60,15 @@ pub fn logical_bounds(lines: &VecDeque<Line>, i: usize) -> (usize, usize) {
     (first, last)
 }
 
+/// The column after the text of line `i` when the line goes on with the next one: its last cell is
+/// left out when it is blank because a wide character did not fit there.
+pub fn text_end(lines: &VecDeque<Line>, i: usize) -> usize {
+    let Some(line) = lines.get(i) else { return 0 };
+    let gap = line.cells.last().is_some_and(|c| !c.has_content() && c.width == 1);
+    let before_wide = lines.get(i + 1).is_some_and(|next| next.wrapped && next.cells.first().is_some_and(|c| c.width == 2));
+    line.cells.len() - usize::from(gap && before_wide)
+}
+
 /// Lines `first..=last` as one string, with the cell each character starts at: `cells[k]` is
 /// the cell of the character starting at byte `offsets[k]`. A trailing entry maps the end of
 /// the string to the cell after the text.
@@ -75,7 +84,7 @@ impl Logical {
         let mut end = Point::new(first, 0);
         for i in first..=last {
             let Some(line) = lines.get(i) else { break };
-            let stop = if i == last { trimmed_len(line) } else { line.cells.len() };
+            let stop = if i == last { trimmed_len(line) } else { text_end(lines, i) };
             let mut col = 0;
             while col < stop {
                 let cell = &line.cells[col];

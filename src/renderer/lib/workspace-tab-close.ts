@@ -18,20 +18,26 @@ export interface GuardedTabClose {
 
 type TabCloser<K extends WorkspaceTabKind> = (
   tab: TabOfKind<K>,
-  guarded: GuardedTabClose
+  guarded: GuardedTabClose,
+  paneId?: string
 ) => OpenedConfirm
 
-function removeTab(tab: WorkspaceTab): OpenedConfirm {
-  useWorkspaceStore.getState().removeTab(tab.id)
+function removeTab(tab: WorkspaceTab, _guarded?: GuardedTabClose, paneId?: string): OpenedConfirm {
+  const workspace = useWorkspaceStore.getState()
+  if (paneId && typeof workspace.closeTab === 'function') {
+    workspace.closeTab(paneId, tab.id)
+  } else {
+    workspace.removeTab(tab.id)
+  }
   return false
 }
 
 const TAB_CLOSE: { [K in WorkspaceTabKind]: TabCloser<K> } = {
   terminal: (tab, guarded) => guarded.terminal(tab),
   editor: (tab, guarded) => guarded.editor(tab),
-  browser: (tab) => {
+  browser: (tab, guarded, paneId) => {
     useBrowserSessionStore.getState().removeTab(tab.browserTabId)
-    return removeTab(tab)
+    return removeTab(tab, guarded, paneId)
   },
   git: removeTab,
   'git-history': removeTab,
@@ -39,9 +45,9 @@ const TAB_CLOSE: { [K in WorkspaceTabKind]: TabCloser<K> } = {
   diff: removeTab,
   'commit-diff': removeTab,
   automations: removeTab,
-  'agent-chat': (tab) => {
+  'agent-chat': (tab, guarded, paneId) => {
     closeAgentChat(tab.sessionId, () => {
-      useWorkspaceStore.getState().removeTab(tab.id)
+      removeTab(tab, guarded, paneId)
     })
     return false
   },
@@ -53,12 +59,13 @@ const TAB_CLOSE: { [K in WorkspaceTabKind]: TabCloser<K> } = {
 export function closeWorkspaceTab(
   tab: WorkspaceTab,
   guarded: GuardedTabClose,
-  logSource: string
+  logSource: string,
+  paneId?: string
 ): OpenedConfirm {
   if (!isWorkspaceTabKind(tab.type)) {
     reportUnknownTabKind(tab as never, logSource, 'closed without teardown')
-    return removeTab(tab)
+    return removeTab(tab, guarded, paneId)
   }
   const close = TAB_CLOSE[tab.type] as TabCloser<WorkspaceTabKind>
-  return close(tab, guarded)
+  return close(tab, guarded, paneId)
 }

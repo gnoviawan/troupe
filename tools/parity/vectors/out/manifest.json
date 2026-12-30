@@ -2,11 +2,11 @@
   "stores": {
     "workspace": {
       "sources": {
-        "src/renderer/stores/workspace-store/tree.ts": "f9b68ef60a19be48a31612c7fbb44ceea805187a",
-        "src/renderer/stores/workspace-store/slices/pane.ts": "e05bd7c274370dca74f6202593de29436027c0c8",
+        "src/renderer/stores/workspace-store/tree.ts": "9bc407e6894af5401efcc1b913e77e6fd93f43e3",
+        "src/renderer/stores/workspace-store/slices/pane.ts": "f2daf5316c44371e8e175b955efa2e133fe9a6b8",
         "src/renderer/stores/workspace-store/slices/projects.ts": "e1bfbf9a8bd00e4f0ab182d7c993ef25a9c97215",
-        "src/renderer/stores/workspace-store/slices/sync.ts": "ad3c4538050c7c608965243b9aed175eb5929b7f",
-        "src/renderer/stores/workspace-store/slices/tabs.ts": "790028e4d72b22870fc23a94110202fe4aa74cd2",
+        "src/renderer/stores/workspace-store/slices/sync.ts": "12a374844a2220726c2d7629841e7c161f7fffa8",
+        "src/renderer/stores/workspace-store/slices/tabs.ts": "8bbb39a1610902154155dbd71926e176b7f3fad8",
         "src/renderer/lib/diff-tab-identity.ts": "0747a66f3e793b31939459bd57f2870ded43dff9",
         "src/renderer/lib/working-copy.ts": "8082eeb15148d033bd421c2e360de8937438ab4e"
       },
@@ -19,6 +19,7 @@
         "move_tab_between_panes",
         "move_tab_to_new_split",
         "move_tab_to_stale_pane",
+        "move_only_tab_to_own_edge",
         "move_tab_to_new_split_same_direction",
         "close_tab_collapses_empty_pane",
         "close_active_middle_tab",
@@ -30,6 +31,8 @@
         "reorder_tabs",
         "terminal_tabs",
         "editor_tabs",
+        "rename_editor_tab_in_every_pane",
+        "rename_editor_tab_drops_destination_in_every_pane",
         "browser_and_agent_browser_tabs",
         "agent_browser_tab_fallback_to_first_leaf",
         "agent_chat_tabs",
@@ -41,8 +44,11 @@
         "sync_terminal_tabs",
         "clear_pane_and_reset",
         "load_project_workspace_normalizes",
+        "load_project_workspace_flattens_an_unwrapped_split",
         "sync_editor_tabs",
+        "sync_editor_tabs_with_stale_focus",
         "remap_terminal_tabs",
+        "remap_terminal_tabs_overlapping",
         "next_tab_and_active_tab_queries",
         "project_trees"
       ]
@@ -50,7 +56,7 @@
     "shortcuts": {
       "sources": {
         "src/renderer/stores/keyboard-shortcuts-store.ts": "5950ca70d442e27b357a98e274c283b936c51f02",
-        "src/renderer/types/settings.ts": "14f1da6819bae1619f530a723f4ea95704017ede",
+        "src/renderer/types/settings.ts": "be7413ff34fd91dbbcd3033b045f8a99e723fe80",
         "src/renderer/lib/platform.ts": "17a189bf41b26507ad845fa1605e303018dd3d67"
       },
       "vectors": [
@@ -74,9 +80,9 @@
     },
     "projects": {
       "sources": {
-        "src/renderer/stores/project-store.ts": "d0435cf8d23d84fde360d7b169e539f278fd7f92",
+        "src/renderer/stores/project-store.ts": "4955cb4cd5c39628d882c5451007653856aae51e",
         "src/renderer/stores/project-registry-feed.ts": "902f5b3a3b44b0b2ab6545a5eefa4d084007db2d",
-        "src/renderer/lib/project-prefs.ts": "cf89f1c53afc6438ac5325b130df3db941582acf"
+        "src/renderer/lib/project-prefs.ts": "2aaf8786414dc3adb4234a705f5bf4858c1486e1"
       },
       "vectors": [
         "first_list_uses_saved_layout_and_selection",
@@ -128,7 +134,7 @@
     },
     "git-status": {
       "sources": {
-        "src/renderer/stores/git-status-store.ts": "bef0766c3cc0ec8de0add3846d74efce8c1dc0fd"
+        "src/renderer/stores/git-status-store.ts": "14a87c7e69408fdd1e0485da42fcce3668174e8f"
       },
       "vectors": [
         "fetch_commit_context_stores_it_with_its_head",
@@ -164,8 +170,8 @@
     "git-routes": {
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
-        "src/renderer/lib/web-server-api.ts": "e9ec35c56f2a1ccae507cf78f2774d0d491d7d04",
-        "src/renderer/lib/ipc/http.ts": "b565af78afbf93a5f85e2f180fa891fda0da6e33"
+        "src/renderer/lib/web-server-api.ts": "c86562bd8fc104aed22b6cab5e2ea9cbbd9eafad",
+        "src/renderer/lib/ipc/http.ts": "86eb89f1a0d984c5e71c6ca1ac46b17b088b1e3c"
       },
       "vectors": [
         "reads",
@@ -174,9 +180,9 @@
     },
     "app-settings": {
       "sources": {
-        "src/renderer/stores/app-settings-store.ts": "b17bda9779bd0c4b63b24d68c48bc20ba3f50eee",
-        "src/renderer/hooks/use-app-settings.ts": "b2eb71771b3f47852dc0b7c4ff4e54fe74471318",
-        "src/renderer/types/settings.ts": "14f1da6819bae1619f530a723f4ea95704017ede",
+        "src/renderer/stores/app-settings-store.ts": "740ca5a68af723f184d38a6b5e14c9a776c87455",
+        "src/renderer/hooks/use-app-settings.ts": "42465dc2291da4f8b7091973bda63cc46402c7d2",
+        "src/renderer/types/settings.ts": "be7413ff34fd91dbbcd3033b045f8a99e723fe80",
         "src/renderer/lib/terminal-profiles.ts": "1cec5dfe62d3e4be0c3c7174ff19b98559567799",
         "src/renderer/lib/themes/theme-appearance.ts": "e5cc2d761062a7a057a2e0847aef9797c9ea83cf"
       },
@@ -195,21 +201,22 @@
     },
     "settings-routes": {
       "sources": {
-        "src/renderer/lib/acp-transport/ws-transport.ts": "bef46bbc6badde5381477f1bddf4dc32b78a52d5",
-        "src/renderer/lib/ipc/http.ts": "b565af78afbf93a5f85e2f180fa891fda0da6e33"
+        "src/renderer/lib/acp-transport/ws-transport.ts": "654c691313522d7b2e24ef17a9b33415953bd6d4",
+        "src/renderer/lib/ipc/http.ts": "86eb89f1a0d984c5e71c6ca1ac46b17b088b1e3c"
       },
       "vectors": [
-        "idle_window"
+        "idle_window",
+        "acp_time_limits"
       ]
     },
     "palette": {
       "sources": {
         "src/renderer/stores/recent-commands-store.ts": "8cb3a560de957bd4eab9ed77aa764fdbefc3c49f",
         "src/renderer/stores/pinned-commands-store.ts": "ee65cf14413418dd352e14a4f39a6fc8baf4f763",
-        "src/renderer/components/CommandPalette.tsx": "73cb0190853b838aca83bfa89be3b91fe68cbc37",
-        "src/renderer/components/CommandPaletteChats.tsx": "eeaa880ed8adb4b900e539e3ac002c68ef1deb85",
-        "src/renderer/components/CommandPaletteQuickChats.tsx": "ec72d6b31d2162d9a558068bc85b361c874cd80e",
-        "src/renderer/components/shell/chat-cards.ts": "8b689bf01b05b6b7bd6e8014f78d4cd402137532"
+        "src/renderer/components/CommandPalette.tsx": "53b80cbe7bd756a36f99a22035179a12c0761797",
+        "src/renderer/components/CommandPaletteChats.tsx": "b9540dcbd37b5ce74f5b848f9304a3a4bb9605b9",
+        "src/renderer/components/CommandPaletteQuickChats.tsx": "b4042eb74883fe407379a5e2e85491789092de01",
+        "src/renderer/components/shell/chat-cards.ts": "ed06f4a1aeb10580de0fb63e3f0d5310b4472e6b"
       },
       "vectors": [
         "recent_keeps_five_newest_first",
@@ -245,7 +252,7 @@
         "src/renderer/lib/acp-mcp-persistence.ts": "bed8fcce03497836ea8c5d4ad6bfcb815fe70ec0",
         "src/renderer/lib/mcp-server-draft.ts": "2aa122699a92f39b69b4823481d8972177d7f6ce",
         "src/renderer/components/settings/mcp-server-view.ts": "ec9facf5f655b71f2b8a9e6c2af42d1af7c311d9",
-        "src/renderer/lib/mcp-catalog-copy.ts": "6b08decdad83daa9a080f337ee749dfe44ef8d35",
+        "src/renderer/lib/mcp-catalog-copy.ts": "b3bdaa970f405b2d0087d573b46e6d9bcea3d40d",
         "src/renderer/lib/mcp-json-import.ts": "56003bee079e54465084e2d799cac3df38c6b075",
         "src/renderer/components/settings/McpInstallForm.tsx": "88478a57885ef71bd11f0b7322b86cc70e066c11",
         "src/renderer/hooks/use-mcp-catalog-install.ts": "7eb3c6c4c97999e5d566edd0cfc56d2753b6850d"
@@ -295,8 +302,8 @@
     },
     "setup": {
       "sources": {
-        "src/renderer/components/setup/ServerSetupWizard.tsx": "70db4869e3fe4445c8258ccd36f04424e155c530",
-        "src/renderer/components/setup/RestartingScreen.tsx": "c29ea8d317062a740a68918ada4172b3b9221258",
+        "src/renderer/components/setup/ServerSetupWizard.tsx": "e76d9c20a65171143f01b6b9bd6cd46f9b34242c",
+        "src/renderer/components/setup/RestartingScreen.tsx": "f362a6376b52771b5dcd26f7cdcaee1dd9ebc081",
         "src/renderer/components/onboarding/onboarding-gate.ts": "7440f31af72b763d5e4de10e8cdec6aa4d297ba9",
         "src/renderer/components/onboarding/land-onboarding.ts": "c85cf73b73c42056b73daaaebc30f7bce1fea5b9"
       },
@@ -362,7 +369,7 @@
       "sources": {
         "src/renderer/components/automations/canvas/run/run-overlay.ts": "bf0154c60f85338d779d65a91e5d15405ef26282",
         "src/renderer/components/automations/canvas/inspector/template-scope.ts": "4ebf1a09cdae69ba7a130db7fa4d7167af52124b",
-        "src/renderer/components/automations/automation-format.ts": "8c6b83a0cd67520bff43a132b056cc7a6d423bbb"
+        "src/renderer/components/automations/automation-format.ts": "84a7703f01259d2a79969928656add978892f1be"
       },
       "vectors": [
         "the fixture runs on their own graphs",
@@ -373,7 +380,7 @@
     "automation-routes": {
       "sources": {
         "src/renderer/lib/automation-api.ts": "3eabd5fbed55e434697c4f559fa6b7439bb431bb",
-        "src/renderer/lib/ipc/http.ts": "b565af78afbf93a5f85e2f180fa891fda0da6e33"
+        "src/renderer/lib/ipc/http.ts": "86eb89f1a0d984c5e71c6ca1ac46b17b088b1e3c"
       },
       "vectors": [
         "every route the Rune client calls"
@@ -422,7 +429,7 @@
     "selector": {
       "sources": {
         "src/renderer/components/chat/agent-model-selector/selector-model.ts": "8db12afbbee65c1a8c6f93e88ada02aeb3848e42",
-        "src/renderer/components/chat/agent-model-selector/favorite-models.ts": "9f815c56c05a8cd93c0ad659e34b496542954306",
+        "src/renderer/components/chat/agent-model-selector/favorite-models.ts": "31fa5755c877cc2bdb505456b2856625a578a2f5",
         "src/renderer/components/chat/agent-model-selector/provider-setup.ts": "b15fa687b14b1cab42215a401b4b5aa0b09a2295",
         "src/renderer/components/chat/chat-input-bar-config.ts": "59774f5aa55f2b02b967f069902679af61beda1d",
         "src/renderer/components/chat/agent-model-selector/SelectorFooter.tsx": "e6123514b3f92227331c1041745b7cf78c778158"
@@ -432,6 +439,30 @@
         "catalogs_and_option_controls",
         "agent_tabs_groups_and_capacity",
         "favorites_and_setup_phase"
+      ]
+    },
+    "sidebar-layout": {
+      "sources": {
+        "src/renderer/lib/sidebar-layout/filter.ts": "91be2bff936d68970661a7ae55e9528b97a9d718",
+        "src/renderer/lib/sidebar-layout/ops.ts": "37b2cf0ae71cf9cdcdb7b2354bf530adb54757aa",
+        "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
+        "src/renderer/lib/sidebar-layout/parse.ts": "1760b5947988f46525a93d3b0972c2c0f6200381",
+        "src/renderer/lib/sidebar-layout/view.ts": "f5229afd7c4aebc7e8a79df2b80d30fa860981bb",
+        "src/renderer/lib/sidebar-layout/view-options.ts": "6b8528f2d080fa3a522fe9f15418950b4da871f2"
+      },
+      "vectors": [
+        "order_keys",
+        "groups_and_projects",
+        "folds_and_focus",
+        "chats_pins_moves_folders_archive",
+        "project_arrangement",
+        "chat_pins_and_moves",
+        "chat_folders",
+        "rail_filter",
+        "chat_drops_between_tied_rows",
+        "parse_prune_and_import",
+        "view_options",
+        "reserved_and_odd_ids"
       ]
     }
   }

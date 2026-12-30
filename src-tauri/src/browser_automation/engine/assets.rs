@@ -71,6 +71,7 @@ pub const CONSOLE_PULL: Helper = helper!("console_pull");
 pub const SENSITIVITY: Helper = helper!("sensitivity");
 pub const CARD_FIELDS: Helper = helper!("card_fields");
 pub const OVERLAY_VISIBILITY: Helper = helper!("overlay_visibility");
+pub const OVERLAY_ACTIVE: Helper = helper!("overlay_active");
 pub const DRAIN_ANNOTATION_OUTBOX: Helper = helper!("drain_annotation_outbox");
 pub const ANNOTATION_COMMAND: Helper = helper!("annotation_command");
 /// The annotation overlay bundle, mounted in the isolated world so its
@@ -112,8 +113,10 @@ pub const CONSOLE_SHIM: &str = include_str!("assets/console_shim.js");
 
 /// Main-world script every agent tab's main frame runs at document start:
 /// the "Iris" agent-control overlay, a pointer-transparent pixel grid on a
-/// closed shadow root under `<html>`. Page script can find or tamper with
-/// it (accepted); the trusted agent indicators live outside the page.
+/// closed shadow root under `<html>`. It starts dormant and draws only
+/// while the host switches it on ([`overlay_active`]). Page script can find
+/// or tamper with it (accepted); the trusted agent indicators live outside
+/// the page.
 pub const AGENT_OVERLAY: &str = include_str!("assets/agent_overlay.js");
 
 /// The tag of the overlay's host element, which [`overlay_visibility`]
@@ -145,6 +148,14 @@ pub fn overlay_visibility(visible: bool) -> Script {
         OVERLAY_VISIBILITY,
         json!({ "visible": visible, "restoreMs": restore_ms }),
     )
+}
+
+/// Switch the agent overlay on (`true`: mount and animate) or off (detach
+/// and stop drawing). Reports how many overlays hang off `<html>` after the
+/// switch: 0 after an "on" means the document's overlay is not listening
+/// yet (or the page removed it), so the host tries again later.
+pub fn overlay_active(active: bool) -> Script {
+    Script::new(OVERLAY_ACTIVE, json!({ "active": active }))
 }
 
 /// Take every envelope the annotation overlay queued for the host. The

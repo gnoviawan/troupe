@@ -259,6 +259,93 @@ fn timeout_and_closed_transport_are_never_provider_failures() {
 }
 
 #[test]
+fn oauth_refresh_lock_error_is_recognized() {
+    let claude_lock = rpc(
+        -32603,
+        "Internal error: Failed to refresh OAuth token: another Claude Code process is \
+         refreshing it or exited mid-refresh. This is usually transient; retry in a minute, \
+         and if it persists close other Claude Code processes or sign in again",
+        Some(json!({ "errorKind": "server_error" })),
+    );
+    assert!(is_oauth_refresh_lock_error(&claude_lock));
+    // Budget exhaustion keeps the agent's own wording untagged.
+    assert_eq!(classify_provider_error(&claude_lock), None);
+
+    // Redacted copy (secret masking can turn `token: another` into `token: [redacted]`).
+    assert!(is_oauth_refresh_lock_error(&rpc(
+        -32603,
+        "Internal error: Failed to refresh OAuth token: [redacted] Claude Code process is \
+         refreshing it or exited mid-refresh",
+        Some(json!({ "errorKind": "server_error" })),
+    )));
+
+    // Wording fragments that can stand alone.
+    assert!(is_oauth_refresh_lock_error(&rpc(
+        -32603,
+        "exited mid-refresh",
+        None
+    )));
+    assert!(is_oauth_refresh_lock_error(&rpc(
+        -32000,
+        "Failed to refresh OAuth token: another Claude Code process is refreshing it",
+        None
+    )));
+    assert!(is_oauth_refresh_lock_error(&rpc(
+        -32603,
+        "EPERM mkdir ~/.claude/.oauth_refresh.lock",
+        None
+    )));
+    assert!(is_oauth_refresh_lock_error(&rpc(
+        -32603,
+        "Failed to refresh OAuth token while token is refreshing",
+        None
+    )));
+
+    // Real JSON-RPC error whose lock wording arrives in `data` (Display merges data into message).
+    let rpc_with_data = agent_client_protocol::Error::internal_error().data(json!({
+        "errorKind": "server_error",
+        "details": "Failed to refresh OAuth token: another Claude Code process is refreshing it"
+    }));
+    assert!(is_oauth_refresh_lock_error(&AcpErrorDetail::from(
+        &rpc_with_data
+    )));
+}
+
+#[test]
+fn oauth_refresh_lock_error_rejects_non_rpc_and_unrelated_errors() {
+    let matched = rpc(-32603, "another Claude Code process is refreshing it", None);
+    let mut timed_out = matched.clone();
+    timed_out.timed_out = true;
+    assert!(!is_oauth_refresh_lock_error(&timed_out));
+
+    let mut closed = matched.clone();
+    closed.connection_closed = true;
+    assert!(!is_oauth_refresh_lock_error(&closed));
+
+    let mut no_code = matched;
+    no_code.code = None;
+    assert!(!is_oauth_refresh_lock_error(&no_code));
+
+    assert!(!is_oauth_refresh_lock_error(&AcpErrorDetail::from(
+        "another Claude Code process is refreshing it".to_string()
+    )));
+
+    // Unrelated -32603 errors (revoked token, invalid_grant, provider limits, generic error).
+    for message in [
+        "OAuth refresh token is no longer valid; run /login",
+        "Failed to refresh OAuth token: invalid_grant",
+        "Failed to refresh OAuth token: 401 Unauthorized",
+        "Internal error",
+        "You've hit your session limit",
+    ] {
+        assert!(
+            !is_oauth_refresh_lock_error(&rpc(-32603, message, None)),
+            "should not match: {message}"
+        );
+    }
+}
+
+#[test]
 fn tag_round_trips_through_split() {
     for kind in ProviderErrorKind::ALL {
         let detail = match kind {

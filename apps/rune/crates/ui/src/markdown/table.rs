@@ -5,6 +5,7 @@ use rune::{El, col, row};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::rendered::{CELL_BREAK, CELL_ROW, CELL_SPLIT, rendered_table_text};
 use super::{Download, Hooks, TableDownload, markdown};
 use crate::overlay::Close;
@@ -111,7 +112,7 @@ fn download_button<S: 'static>(t: &'static Tokens, size: IconActionSize, drawn: 
         title: "Save table".to_owned(),
         error: "Failed to download table".to_owned(),
     };
-    button.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+    button.on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
 }
 
 /// The table's card: `my-1 rounded-md border border-border/40`, the toolbar band, then the
@@ -202,7 +203,8 @@ pub fn table_zoom<S: 'static>(
                         .w_full()
                         .border(1.0, c.border)
                         .child(markdown(t, table.drawn.clone(), false, hooks).render(&super::markdown_style(t))),
-                ),
+                )
+                .thin_bar(t),
         );
-    layer.push(shut.modal(body));
+    layer.push(shut.surface(body));
 }

@@ -29,20 +29,22 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::warn;
 
-use crate::acp::session_persistence::{
-    PersistedEventRecord, SessionPersistence, SessionPersistenceError,
-};
+use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
+use crate::web::prompt_turn::TurnOrigin;
 
 mod activity;
 mod fanout;
+mod ring_replay;
 mod session_log;
+mod steer_hold;
+pub use steer_hold::SteerHold;
 mod tickets;
 mod watch_bridge;
 
 pub use fanout::{ClientId, EventStream, StreamItem};
 
 use fanout::ClientSub;
-use session_log::{RelaySeqAuthority, SessionState};
+use session_log::{RelaySeqAuthority, SessionState, Waiting};
 
 // Global lock order for WsRelaySink (never invert — avoids deadlock):
 // 0. the session's persistence send lock (`with_ordered_sender`, durable
@@ -90,9 +92,10 @@ pub trait EventSink: Send + Sync {
     }
 
     /// Notification that a durable prompt turn was accepted on `session_id`
-    /// (with its optional `turn_id`), invoked on the driver thread from the
-    /// prompt's accept hook. Default no-op.
-    fn note_prompt_accepted(&self, _session_id: &str, _turn_id: Option<&str>) {}
+    /// (with its optional `turn_id` and who started it), invoked on the driver
+    /// thread from the prompt's accept hook. Default no-op.
+    fn note_prompt_accepted(&self, _session_id: &str, _turn_id: Option<&str>, _origin: TurnOrigin) {
+    }
 
     /// Notification that a turnless prompt claim was released for `session_id`
     /// after its turn completed. Default no-op.
@@ -186,7 +189,7 @@ pub struct WsRelaySink {
     /// and flush on registration. Bounded: a session that never registers
     /// (ephemeral, or registration failed) drops its buffer at the cap — the
     /// live fan-out is unaffected either way.
-    pre_registration_events: Mutex<HashMap<String, VecDeque<PersistedEventRecord>>>,
+    pre_registration_events: Mutex<HashMap<String, VecDeque<Waiting>>>,
     /// Issue #836: per-session bound on the pre-registration buffer.
     pre_registration_capacity: usize,
     /// Standalone durable history. Desktop/shared-live leave this disabled.
@@ -225,6 +228,10 @@ pub struct WsRelaySink {
     /// shared-live lifecycle is owned by `remote::RemoteServerState`, not by
     /// the standalone listeners API.
     pairing_route_provider: Mutex<Option<Arc<dyn PairingRouteProvider>>>,
+    /// Host state directory used to scope push events emitted through this relay.
+    push_state_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Sessions whose agent events wait behind an in-flight steer.
+    steer_holds: steer_hold::SteerHolds,
 }
 
 /// Where a session's log stands at a point under the seq lock: the identity
@@ -303,7 +310,23 @@ impl WsRelaySink {
             ssh: Mutex::new(None),
             listeners: Mutex::new(None),
             pairing_route_provider: Mutex::new(None),
+            push_state_dir: Mutex::new(None),
+            steer_holds: steer_hold::SteerHolds::default(),
         }
+    }
+
+    /// Record the host state directory so push events emitted through this
+    /// relay only reach the dispatcher bound to the same host.
+    pub fn set_push_state_dir(&self, dir: std::path::PathBuf) {
+        if !dir.as_os_str().is_empty() {
+            *self.push_state_dir.lock() = Some(dir);
+        }
+    }
+
+    /// The host state directory attached for push event scoping, if any.
+    #[must_use]
+    pub fn push_state_dir(&self) -> Option<std::path::PathBuf> {
+        self.push_state_dir.lock().clone()
     }
 
     /// Attach (`Some`) or detach (`None`) the live share-route source used by
@@ -612,6 +635,20 @@ pub fn fan_out<P: Serialize>(
             return;
         }
     };
+    if crate::web::push::events::is_push_agent_event(type_)
+        && crate::web::push::events::has_listeners()
+    {
+        let relay = sinks.iter().find_map(|sink| sink.as_ws_relay());
+        let state_dir = relay.and_then(WsRelaySink::push_state_dir);
+        crate::web::push::events::agent(sid, type_, &payload, state_dir, || {
+            sid.and_then(|session_id| {
+                relay
+                    .and_then(WsRelaySink::persistence)
+                    .and_then(|persistence| persistence.metadata(session_id).ok())
+                    .and_then(|metadata| metadata.title)
+            })
+        });
+    }
     let event = AcpEvent {
         sid: sid.map(str::to_string),
         type_,
@@ -706,5 +743,9 @@ impl std::error::Error for HostRecordError {}
 mod epoch_tests;
 #[cfg(test)]
 mod log_integrity_tests;
+#[cfg(test)]
+mod relay_log_props_tests;
+#[cfg(test)]
+mod ring_replay_tests;
 #[cfg(test)]
 mod tests;

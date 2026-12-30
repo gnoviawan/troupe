@@ -12,10 +12,13 @@ import { useClaudeLimitActions } from '@/components/chat/claude-account/limit-ac
 import { useCodexLimitActions } from '@/components/chat/codex-account/limit-actions'
 import { useCodexLimitProbe } from '@/components/chat/codex-account/limit-probe'
 import { ComuConsentCardHost } from '@/components/comu/ComuConsentCardHost'
+import { DeviceChangesBanner } from '@/components/DeviceChangesBanner'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
 import { GlobalContextMenu } from '@/components/GlobalContextMenu'
+import { useRuneReadyToast } from '@/components/rune-ready-toast'
 import { McpOAuthPasteDialogHost } from '@/components/settings/McpOAuthPasteDialog'
+import { RemoteAccessSetupHost } from '@/components/settings/remote-access/SetupRemoteAccessDialog'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useAcpUpdateChecks } from '@/hooks/use-acp-update-checks'
@@ -27,6 +30,7 @@ import { useWindowState } from '@/hooks/use-window-state'
 import { primeServerCapability } from '@/lib/tauri-runtime'
 import { getCurrentWindow } from '@/lib/tauri-window'
 import { ensureClientIdentity } from '@/lib/web-client-identity'
+import { useRuneFallbackNotice } from '@/pages/app-preferences/rune-fallback-notice'
 import { useUpdateToast } from './components/UpdateAvailableToast'
 import { WhatsNewModal } from './components/WhatsNewModal'
 import { useAcpAgents } from './hooks/use-acp-agents'
@@ -40,12 +44,14 @@ import { useChatNotifications } from './hooks/use-chat-notifications'
 import { useAppliedColorThemeSync } from './hooks/use-color-theme'
 import { useCrashRecovery } from './hooks/use-crash-recovery'
 import { useCwd } from './hooks/use-cwd'
+import { useDeviceTrustEvents } from './hooks/use-device-trust'
 import { useExitCode } from './hooks/use-exit-code'
 import { useGitBranch } from './hooks/use-git-branch'
 import { useGitStatus } from './hooks/use-git-status'
 import { useGitStatusRefresh } from './hooks/use-git-status-refresh'
 import { useKeyboardShortcutsLoader } from './hooks/use-keyboard-shortcuts'
 import { useMenuUpdaterListener } from './hooks/use-menu-updater-listener'
+import { useNewDeviceNotice } from './hooks/use-new-device-notice'
 import { usePersistenceErrorToasts } from './hooks/use-persistence-error-toasts'
 import { usePreventFileDropNavigation } from './hooks/use-prevent-file-drop-navigation'
 import { useProjectGitBranch } from './hooks/use-project-git-branch'
@@ -53,7 +59,9 @@ import { useProjectIcon } from './hooks/use-project-icon'
 import { useProjectRegistry } from './hooks/use-project-registry'
 import { useRemoteProjects } from './hooks/use-remote-projects'
 import { useRenameNotice } from './hooks/use-rename-notice'
+import { useRuneBootFallbackNotice } from './hooks/use-rune-boot-fallback-notice'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
+import { useSidebarLayoutSync } from './hooks/use-sidebar-layout-sync'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useSSHSessionEvents } from './hooks/use-ssh-session-events'
 import { useTerminalDetachedOutput } from './hooks/use-terminal-detached-output'
@@ -61,6 +69,7 @@ import { useTerminalExitNotification } from './hooks/use-terminal-exit-notificat
 import { useTerminalIdleNotification } from './hooks/use-terminal-idle-notification'
 import { useTerminalRestore } from './hooks/use-terminal-restore'
 import { useTranslucentRailSync } from './hooks/use-translucent-rail'
+import { useTroupeConnectBoot } from './hooks/use-troupe-connect-boot'
 import { useAppliedUiZoomSync } from './hooks/use-ui-zoom'
 import { useUpdateCheck } from './hooks/use-updater'
 import { useVisibilityState } from './hooks/use-visibility-state'
@@ -105,11 +114,17 @@ function AppEffects(): null {
   useTranslucentRailSync()
   useKeyboardShortcutsLoader()
   useProjectRegistry()
+  useSidebarLayoutSync()
   useShellLayoutHydration()
   useMenuUpdaterListener()
   useUpdateCheck()
   useUpdateToast()
   useRenameNotice()
+  // Desktop classic window only: the first start after install/upgrade fetches
+  // Rune in the background and offers "Restart into Rune" once it is ready.
+  useRuneReadyToast()
+  useRuneFallbackNotice()
+  useRuneBootFallbackNotice()
   useVisibilityState()
   useTerminalExitNotification()
   useTerminalIdleNotification()
@@ -137,6 +152,9 @@ function AppEffects(): null {
   useAntigravityLimitProbe()
   // A chat agent's proposed automation opens for review. Both roots.
   useAutomationProposals()
+  // Live device-trust events (device.paired approval codes, approvals, revocations). Both roots.
+  useDeviceTrustEvents()
+  useNewDeviceNotice()
   useAcpMcp()
   usePreventFileDropNavigation()
   // Suppress the native webview context menu app-wide (BUBBLE phase) so
@@ -153,6 +171,7 @@ function AppEffects(): null {
   // inert under prefers-reduced-motion. Wheel input only — touch, keyboard,
   // and scrollbar drags stay native. Mounted on both roots for parity.
   useSmoothWheelScroll()
+  useTroupeConnectBoot()
   // Desktop-only: block devtools/view-source shortcuts (F12, Ctrl+Shift+I/J/C,
   // Ctrl+U) in production. Web/remote (App.tsx) must never mount this hook.
   usePreventDevToolsShortcuts()
@@ -227,12 +246,16 @@ export default function TauriApp(): React.JSX.Element {
           <GlobalContextMenu>
             <ErrorBoundary context="App Root">
               <AppEffects />
+              <DeviceChangesBanner />
               <Toaster />
               <ExternalLinkConfirmHost />
               {/* Headless ACP auth: global host for the browser-open paste-back
                 dialog (spec-acp-terminal-auth) — auth can be triggered from a
                 chat panel or warm pool, not just the launcher. */}
               <BrowserAuthDialogHost />
+              {/* "Set up remote access" (#2840): opened from the Remote access
+                status card, the tool-strip popover or first run. */}
+              <RemoteAccessSetupHost />
               {/* MCP OAuth paste-back: only the web flow sets its state, so this
                 renders nothing on desktop. Mounted on both roots for parity. */}
               <McpOAuthPasteDialogHost />

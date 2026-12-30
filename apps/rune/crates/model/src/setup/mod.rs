@@ -5,6 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod agents;
+pub mod policy_off;
+pub mod sign_in;
 pub mod share;
 
 /// The two bind hosts the server accepts.
@@ -153,6 +156,9 @@ pub enum AuthGate {
     Ok,
     Unauthorized,
     NetworkError,
+    /// Administrator policy turned remote access off (`REMOTE_POLICY_OFF`): the full-screen
+    /// "Turned off by your administrator" gate with its Try again.
+    PolicyOff,
 }
 
 /// How a boot probe of a gated route ended: the host's refusal code, if any.
@@ -161,6 +167,7 @@ pub fn auth_verdict(result: Result<(), Option<&str>>) -> AuthGate {
     match result {
         Ok(()) => AuthGate::Ok,
         Err(Some("UNAUTHORIZED")) => AuthGate::Unauthorized,
+        Err(Some(policy_off::CODE)) => AuthGate::PolicyOff,
         Err(_) => AuthGate::NetworkError,
     }
 }
@@ -267,10 +274,15 @@ pub fn landing(agent: Option<&str>, project_id: Option<&str>) -> Landing {
 }
 
 /// `ONBOARDING_STEPS`.
-pub const STEPS: [&str; 3] = ["welcome", "agents", "project"];
+pub const STEPS: [&str; 4] = ["welcome", "agents", "privacy", "project"];
+
+pub const AGENTS_STEP: usize = 1;
+pub const PRIVACY_STEP: usize = 2;
+pub const PROJECT_STEP: usize = 3;
 
 /// The welcome step's outline.
-pub const OUTLINE: [&str; 3] = ["Check the agents on this computer", "Pick a project folder", "Send your first message"];
+pub const OUTLINE: [&str; 4] =
+    ["Check the agents on this computer", "Choose what Troupe shares", "Pick a project folder", "Send your first message"];
 
 #[cfg(test)]
 mod tests;

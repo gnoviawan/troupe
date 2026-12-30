@@ -58,7 +58,8 @@ describe('RailNav / RailNavRow', () => {
     fireEvent.focus(button)
     const tooltip = await screen.findByRole('tooltip')
     expect(tooltip).toHaveTextContent('Search')
-    expect(tooltip.querySelector('kbd')).toHaveTextContent('Ctrl+K')
+    // Kbd draws one keycap per key and reads the chord aloud ("Control K").
+    expect(tooltip.querySelector('kbd')).toHaveTextContent('Control K')
   })
 
   it('disables the row and keeps the hint in the tooltip', async () => {
@@ -260,7 +261,7 @@ describe('icon-only density (collapsed Rail)', () => {
       'shadow-rail-hover-panel'
     )
     expect(surface.querySelector(':scope > kbd')).toHaveClass('keycap')
-    expect(surface.querySelector(':scope > kbd')).toHaveTextContent('Ctrl+K')
+    expect(surface.querySelector(':scope > kbd')).toHaveTextContent('Control K')
   })
 
   it('keeps the 30px chat row with only the icon, and the open chat raised', () => {

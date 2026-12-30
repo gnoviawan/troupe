@@ -303,7 +303,7 @@ fn note_pills_parse_label_and_send_the_react_wire_shape() {
         ..model::notes::ThreadNote::default()
     };
     let display = vec![json!({ "type": "text", "text": doc.display_text() })];
-    let wire = super::retry_wire_blocks_with_notes(&display, &[], &[note]);
+    let wire = super::retry_wire_blocks_with_notes(&display, &[], &[note], None);
     // `formatPromptWithSkills` trims the wire text.
     assert_eq!(wire[0]["text"], "see (note: Retry backs off [troupe-note:note-1])");
     let envelope = wire[1]["text"].as_str().unwrap_or_default();
@@ -312,12 +312,12 @@ fn note_pills_parse_label_and_send_the_react_wire_shape() {
     assert!(envelope.contains("User note:\nmind the backoff"), "{envelope}");
     assert!(envelope.ends_with("</troupe-note>"), "{envelope}");
     // A deleted note's pill is dropped from a retry's wire, with no envelope.
-    let wire = super::retry_wire_blocks_with_notes(&display, &[], &[]);
+    let wire = super::retry_wire_blocks_with_notes(&display, &[], &[], None);
     assert_eq!(wire.len(), 1, "{wire:?}");
     assert_eq!(wire[0]["text"].as_str().map(str::trim), Some("see"));
     // A prompt that was only that pill leaves nothing to send.
     let only = vec![json!({ "type": "text", "text": token.clone() })];
-    assert!(super::retry_wire_blocks_with_notes(&only, &[], &[]).is_empty());
+    assert!(super::retry_wire_blocks_with_notes(&only, &[], &[], None).is_empty());
 }
 
 #[test]

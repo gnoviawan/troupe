@@ -29,6 +29,7 @@ pub(crate) enum AppOpWire {
     SetGlobalProfile { enabled: bool },
     SetAskBeforePasswordSubmit { enabled: bool },
     SetAskBeforeOpeningSites { enabled: bool },
+    SetShowAgentOverlay { enabled: bool },
     AddPreapproval { action: ActionClass, origin: String },
     RemovePreapproval { action: ActionClass, origin: String },
     ClearGlobalProfile,
@@ -85,6 +86,9 @@ pub fn parse_app_op(value: &Value, owned_ports: &[u16]) -> Result<AppOperation, 
             }
             AppOpWire::SetAskBeforeOpeningSites { enabled } => {
                 AppOperation::Edit(AppPolicyOp::SetAskBeforeOpeningSites(enabled))
+            }
+            AppOpWire::SetShowAgentOverlay { enabled } => {
+                AppOperation::Edit(AppPolicyOp::SetShowAgentOverlay(enabled))
             }
             AppOpWire::AddPreapproval { action, origin } => {
                 AppOperation::Edit(AppPolicyOp::AddPreapproval(AppPreapproval::new(
@@ -162,6 +166,8 @@ pub struct AppPolicyView {
     pub effective_global_profile: bool,
     pub ask_before_password_submit: bool,
     pub ask_before_opening_sites: bool,
+    /// Show the pixel effect over an agent's browser tab while it works.
+    pub show_agent_overlay: bool,
     pub preapprovals: Vec<PreapprovalView>,
     /// What clearing the global profile would close right now.
     pub clear_impact: ClearImpact,
@@ -176,6 +182,7 @@ impl AppPolicyView {
             effective_global_profile: policy.global_profile_enabled && engine_keeps_global,
             ask_before_password_submit: policy.ask_before_password_submit,
             ask_before_opening_sites: policy.ask_before_opening_sites,
+            show_agent_overlay: policy.show_agent_overlay,
             preapprovals: preapproval_views(&policy.preapprovals),
             clear_impact,
         }

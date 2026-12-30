@@ -33,6 +33,25 @@ impl State {
         true
     }
 
+    /// On the collapsed rail, shows the chat peek of `session_id`'s project at once, so a rename
+    /// started from its icon (F2 or the row menu) draws its field in the peek.
+    pub(crate) fn open_peek_for_chat(&mut self, session_id: &str) {
+        if !self.rail.collapsed_drawn.get() {
+            return;
+        }
+        let project = self
+            .session.projects
+            .store
+            .projects
+            .iter()
+            .find(|p| self.rail_project_chats(p).iter().any(|c| c.session_id == session_id))
+            .map(|p| p.id.clone());
+        if let Some(project) = project {
+            log::debug!("[rail] chat peek opened for a rename");
+            self.rail.peek.open_now(Target::Chats(project));
+        }
+    }
+
     /// The collapsed-rail trigger the focused element (by key) belongs to: a project icon opens
     /// its card, a chat icon or the "···" its project's chat peek.
     fn focused_trigger(&self, key: &str) -> Option<Target> {
@@ -44,7 +63,7 @@ impl State {
         }
         let sid = key.strip_prefix("rail-chat-")?;
         let project = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -90,25 +109,33 @@ impl State {
     /// card and other projects' menus hold nothing.
     fn peek_held(&self) -> bool {
         let Some(Target::Chats(id)) = self.rail.peek.shown() else { return false };
-        if !self.overlays.is_open(crate::rail::CHAT_MENU) {
-            return false;
-        }
-        let Some(sid) = self.rail.chat.as_deref() else { return false };
-        let Some(project) = self.projects.store.projects.iter().find(|p| p.id == *id) else { return false };
+        // A rename field open on one of its rows holds it too (`open={… || editingId !== null}`).
+        let renaming = match self.rail.rename.as_ref().map(|r| &r.target) {
+            Some(crate::rail::Paint::Chat(sid)) => Some(sid.as_str()),
+            _ => None,
+        };
+        let sid = if self.overlays.is_open(crate::rail::CHAT_MENU) {
+            self.rail.chat.as_deref()
+        } else {
+            renaming
+        };
+        let Some(sid) = sid else { return false };
+        let Some(project) = self.session.projects.store.projects.iter().find(|p| p.id == *id) else { return false };
         self.rail_project_chats(project).iter().any(|c| c.session_id == sid)
     }
 
-    /// Whether `target`'s panel can still draw: its project is drawn on the rail (present and
-    /// not archived) and, for the chat peek, it has chats shown (`RailProjectChats` unmounts
+    /// Whether `target`'s panel can still draw: its project is drawn on the rail (present, not
+    /// archived and not in a folded group) and, for the chat peek, it has chats shown (`RailProjectChats` unmounts
     /// with no cards or a hidden list).
     fn peek_target_drawable(&self, target: &Target) -> bool {
         let (Target::Chats(id) | Target::Card(id)) = target;
-        let drawn = self.projects.store.projects.iter().find(|p| p.id == *id && p.is_archived != Some(true));
+        // Drawn on the collapsed rail: open, and not in a folded group.
+        let drawn = crate::rail_view::drawn_projects(self, true).into_iter().find(|p| p.id == *id);
         let Some(project) = drawn else { return false };
         match target {
             Target::Card(_) => true,
             Target::Chats(_) => {
-                self.layout.record.chats_hidden_by_project.get(id) != Some(&true) && !self.rail_project_chats(project).is_empty()
+                self.project_chats_expanded(id) && !self.rail_project_chats(project).is_empty()
             }
         }
     }
@@ -116,7 +143,7 @@ impl State {
     /// The working copies the collapsed rail's project cards read their diff stat from: every
     /// open project with a path that is not known to be outside git.
     fn stat_cwds(&self) -> BTreeSet<String> {
-        let (groups, ungrouped) = crate::rail_view::layout(&self.projects.store.projects, &self.projects.store.groups);
+        let (groups, ungrouped) = crate::rail_view::layout(&self.session.projects.store.projects, &self.session.projects.store.groups);
         groups
             .into_iter()
             .flat_map(|(_, members)| members)
@@ -127,7 +154,7 @@ impl State {
     }
 
     fn sync_stat_watches(&mut self, collapsed: bool) {
-        if self.status != client::link::Status::Live && collapsed {
+        if self.session.status != client::link::Status::Live && collapsed {
             return;
         }
         let want = if collapsed { self.stat_cwds() } else { BTreeSet::new() };

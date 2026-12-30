@@ -34,6 +34,7 @@ mod ask;
 mod automation;
 mod canvas;
 mod comu;
+mod crew;
 mod mcp_install;
 mod read_chat;
 mod routes;
@@ -138,6 +139,14 @@ pub struct HostPlanServer {
     automation: std::sync::OnceLock<Arc<crate::automation::service::AutomationService>>,
     /// Answers `StartChat` and `SendToChat` frames.
     worker_chats: std::sync::OnceLock<Arc<crate::acp::worker_chats::WorkerChats>>,
+    /// Ends the accept-loop thread when the server is dropped.
+    shutdown: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for HostPlanServer {
+    fn drop(&mut self) {
+        self.shutdown.notify_one();
+    }
 }
 
 impl HostPlanServer {
@@ -176,8 +185,12 @@ impl HostPlanServer {
             exports: Arc::default(),
             automation: std::sync::OnceLock::new(),
             worker_chats: std::sync::OnceLock::new(),
+            shutdown: Arc::new(tokio::sync::Notify::new()),
         });
-        let server_for_thread = Arc::clone(&server);
+        // Weak, so dropping the last server handle stops the thread instead
+        // of leaking it (each AcpManager in the test suite starts one).
+        let server_for_thread = Arc::downgrade(&server);
+        let shutdown = Arc::clone(&server.shutdown);
         let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
 
         // Detached dedicated thread: own current-thread tokio runtime so the
@@ -207,15 +220,26 @@ impl HostPlanServer {
                         }
                     };
                     let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(0);
-                    crate::host_perimeter::claim_for_process(port);
-                    let _ = server_for_thread.port.set(port);
+                    let _owned = crate::host_perimeter::OwnedPort::claim(port);
+                    let Some(server) = server_for_thread.upgrade() else {
+                        let _ = port_tx.send(0);
+                        return;
+                    };
+                    let _ = server.port.set(port);
+                    drop(server);
                     let _ = port_tx.send(port);
                     log::info!("[host-mcp] listening on 127.0.0.1:{port}");
 
                     loop {
-                        match listener.accept().await {
+                        let accepted = tokio::select! {
+                            () = shutdown.notified() => return,
+                            accepted = listener.accept() => accepted,
+                        };
+                        match accepted {
                             Ok((stream, peer)) => {
-                                let server = Arc::clone(&server_for_thread);
+                                let Some(server) = server_for_thread.upgrade() else {
+                                    return;
+                                };
                                 tokio::spawn(async move {
                                     if let Err(e) = server.handle_conn(stream).await {
                                         log::warn!(
@@ -370,6 +394,7 @@ impl HostPlanServer {
         if !self.active_turns.unprompted_active(agent_id, real_session_id) {
             self.presence.hide(real_session_id);
             crate::comu::turn_ended(real_session_id);
+            crate::browser_automation::turn_ended(real_session_id);
         }
         log::debug!(
             "[host-mcp] removed active plan route for session {} (agent {})",
@@ -399,6 +424,7 @@ impl HostPlanServer {
         if !self.active_turns.prompt_active(agent_id, real_session_id) {
             self.presence.hide(real_session_id);
             crate::comu::turn_ended(real_session_id);
+            crate::browser_automation::turn_ended(real_session_id);
         }
         log::info!(
             "[host-mcp] removed unprompted work route for session {} (agent {})",
@@ -407,12 +433,13 @@ impl HostPlanServer {
         );
     }
 
-    /// Drop a session's auth entry (on close/dispose). Scans by the bound real
-    /// session_id. Best-effort — the renderer's `_onPlanUpdate` already guards
-    /// closed sessions, so a stale in-flight call is harmless, but evicting
-    /// avoids token reuse + bounds the map size.
-    pub fn unregister_session(&self, real_session_id: &str) {
-        self.unregister_session_except(real_session_id, None);
+    /// Drop `agent_id`'s auth entries for a session (on close, dispose or
+    /// agent exit). Another agent can hold the same session: a reopen moves a
+    /// chat to a new agent while the old one stays alive. Its tokens survive,
+    /// and the session's own state clears only once no agent holds it. A
+    /// reopen still pending does not count: it may fail and leave no token.
+    pub fn unregister_session(&self, agent_id: &str, real_session_id: &str) {
+        self.unregister_agent_session(agent_id, real_session_id, None);
     }
 
     /// Settle the plan token of a history reopen (#1420) once its outcome is
@@ -421,14 +448,23 @@ impl HostPlanServer {
     /// so an agent child that is still alive can keep calling `plan` while the
     /// reopen is in flight.
     ///
-    /// - `reopened == true`: the agent now holds the new token. Drop the
-    ///   session's other tokens and its per-session state, keeping `new_token`,
-    ///   which a later reopen on the same agent may now reuse.
+    /// - `reopened == true`: the agent now holds the new token. Drop that
+    ///   agent's other tokens for the session, keeping `new_token`, which a
+    ///   later reopen on the same agent may now reuse. Tokens of other agents
+    ///   that still hold the session stay valid.
     /// - `reopened == false`: evict `new_token` only. The earlier token and the
     ///   session's state (plan cache, title flags) are untouched.
     pub fn settle_reopen_token(&self, real_session_id: &str, new_token: &str, reopened: bool) {
         if reopened {
-            self.unregister_session_except(real_session_id, Some(new_token));
+            let Some(agent_id) = self
+                .sessions
+                .lock()
+                .get(new_token)
+                .map(|auth| auth.agent_id.clone())
+            else {
+                return;
+            };
+            self.unregister_agent_session(&agent_id, real_session_id, Some(new_token));
             if let Some(auth) = self.sessions.lock().get_mut(new_token) {
                 auth.reopen_pending = false;
             }
@@ -440,14 +476,27 @@ impl HostPlanServer {
     }
 
     /// `unregister_session`, but a token equal to `keep_token` survives.
-    fn unregister_session_except(&self, real_session_id: &str, keep_token: Option<&str>) {
-        let mut sessions = self.sessions.lock();
-        sessions.retain(|token, auth| {
-            keep_token == Some(token.as_str())
-                || auth.real_session_id.as_deref() != Some(real_session_id)
-        });
-        drop(sessions);
-        self.active_turns.forget_session(real_session_id);
+    fn unregister_agent_session(
+        &self,
+        agent_id: &str,
+        real_session_id: &str,
+        keep_token: Option<&str>,
+    ) {
+        let bound_here =
+            |auth: &SessionAuth| auth.real_session_id.as_deref() == Some(real_session_id);
+        let held_by_other_agent = {
+            let mut sessions = self.sessions.lock();
+            sessions.retain(|token, auth| {
+                keep_token == Some(token.as_str()) || auth.agent_id != agent_id || !bound_here(auth)
+            });
+            sessions
+                .values()
+                .any(|auth| auth.agent_id != agent_id && !auth.reopen_pending && bound_here(auth))
+        };
+        self.active_turns.forget(agent_id, real_session_id);
+        if held_by_other_agent {
+            return;
+        }
         self.title_set_for_session.lock().remove(real_session_id);
         self.branch_attempted_for_session
             .lock()
@@ -650,7 +699,10 @@ impl HostPlanServer {
         // work); multiple are ambiguous and must never cross-route.
         // This host registry tracks successfully bound sessions and is evicted
         // on close/dispose/driver teardown. Persisted chat history alone is not
-        // evidence that a session is still loaded on this host.
+        // evidence that a session is still loaded on this host. Two agents can
+        // hold the same session after a reopen; each one's binding stays open
+        // while that agent has the session routable.
+        let routable = self.active_turns.routable(&auth.agent_id);
         let bound_is_open = {
             let sessions = self.sessions.lock();
             let Some(current) = sessions.get(&req.token) else {
@@ -667,16 +719,17 @@ impl HostPlanServer {
             }
             current.agent_id == auth.agent_id
                 && current.real_session_id.as_deref() == Some(&bound_session_id)
-                && sessions
-                    .values()
-                    .filter(|entry| {
-                        !entry.reopen_pending
-                            && entry.real_session_id.as_deref() == Some(&bound_session_id)
-                    })
-                    .all(|entry| entry.agent_id == auth.agent_id)
+                && (routable.contains(&bound_session_id)
+                    || sessions
+                        .values()
+                        .filter(|entry| {
+                            !entry.reopen_pending
+                                && entry.real_session_id.as_deref() == Some(&bound_session_id)
+                        })
+                        .all(|entry| entry.agent_id == auth.agent_id))
         };
         let real_session_id = {
-            let sessions = self.active_turns.routable(&auth.agent_id);
+            let sessions = routable;
             match sessions.len() {
                 _ if bound_is_open => bound_session_id.clone(),
                 1 => {
@@ -803,6 +856,7 @@ impl HostPlanServer {
                 self.automation_call(&real_session_id, req.automation_tool, req.automation_input)
                     .await
             }
+            FrameKind::Crew => crew::hand_off(&real_session_id, req.crew_hand_off).await,
             FrameKind::ReadChat => self.read_chat(&real_session_id, req.read_chat).await,
             FrameKind::StartChat => self.start_chat(&real_session_id, req.start_chat).await,
             FrameKind::SendToChat => self.send_to_chat(&real_session_id, req.send_to_chat).await,

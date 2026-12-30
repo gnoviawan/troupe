@@ -39,7 +39,8 @@ pub(crate) use outbound::{
 };
 #[cfg(test)]
 pub(crate) use outbound::{OutboundReceiver, FULL_QUEUE_ATTEMPT};
-pub(super) use watchdog::{PING_INTERVAL, PONG_TIMEOUT};
+pub(super) use crate::web::keepalive::PING_INTERVAL;
+pub(super) use watchdog::PONG_TIMEOUT;
 #[cfg(test)]
 pub(super) use writer::{events_text, gap_text, heartbeat_text};
 #[cfg(test)]
@@ -130,6 +131,7 @@ pub async fn ws_upgrade(
     );
     // No size override: a connection cannot raise tungstenite's limits once it
     // has authenticated, so a bigger one would apply to every peer.
+    let peer = crate::web::capabilities::effective_peer(peer, &headers);
     ws.on_upgrade(move |socket| serve_socket(lease, socket, state, peer, Carrier::Ws, proxied, rate_peer))
 }
 
@@ -234,7 +236,14 @@ pub(super) async fn run_relay<S>(
         .or_else(|| state.web_auth.as_ref().and_then(|auth| auth.challenge_dir.get().cloned()));
     if carrier != Carrier::Ipc {
         if let Some(dir) = challenge_dir {
-            match crate::web::auth::challenge::Challenge::new_for_peer(dir.clone(), "ws", rate_peer) {
+            match crate::web::auth::challenge::Challenge::new_for_peer(
+                dir.clone(),
+                "ws",
+                rate_peer,
+                peer,
+                crate::web::capabilities::WriteFlags::from_state(&state),
+                access.remote_policy(),
+            ) {
                 Ok(challenge) => {
                     let event = SequencedEvent::new(None, 0, "authChallenge", challenge.payload());
                     if out_tx.enqueue(Outbound::Event(event)).await != EnqueueOutcome::Enqueued { return; }

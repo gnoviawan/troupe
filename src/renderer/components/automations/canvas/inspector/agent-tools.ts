@@ -7,16 +7,6 @@
 import type { AgentTool, AutomationNode, Graph, NodeSpec } from '@shared/types/automation.types'
 import { loopBodies, templateError } from './template-scope'
 
-/** The switches, in the host's `AgentTool` order. */
-export const AGENT_TOOLS: readonly AgentTool[] = [
-  'read',
-  'search',
-  'edit',
-  'execute',
-  'fetch',
-  'other'
-]
-
 /** `AgentTool::reaches_out`: can send data out and bring untrusted data in. */
 const reachesOut = (tool: AgentTool): boolean =>
   tool === 'execute' || tool === 'fetch' || tool === 'other'
@@ -147,7 +137,7 @@ function downstream(graph: Graph, bodies: Map<string, Set<string>>, id: string):
 export type AgentToolRules = {
   /** `untrusted_agent_outbound_tool`: the prompt reads untrusted data, so these may not be on. */
   untrustedPrompt: AgentTool[]
-  /** `outbound_agent_file_tool`: these take in untrusted data, so `files` may not be on. */
+  /** `outbound_agent_file_tool`: these take in untrusted data, so `files` may not be on without execute. */
   outboundFiles: { outbound: AgentTool[]; files: AgentTool[] } | null
   /** `untrusted_flow` for this agent: it reads untrusted data and a later http or MCP tool step acts. */
   untrustedFlow: boolean
@@ -170,7 +160,9 @@ export function agentToolRules(
   const tainted = untrustedOutputs(next, bodies)
   const promptUntrusted = dataSources(next, bodies, withTools).some((s) => tainted.has(s))
 
-  const outbound = tools.filter((t) => reachesOut(t) && t !== 'execute')
+  // An agent that runs commands can already read every file and send it
+  // anywhere, so file tools beside fetch or other grant nothing more.
+  const outbound = tools.includes('execute') ? [] : tools.filter(reachesOut)
   const files = tools.filter(touchesFiles)
   const reads = promptUntrusted || tools.some(reachesOut)
   return {

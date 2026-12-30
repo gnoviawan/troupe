@@ -2,8 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { __resetHostAuthenticationForTesting, setActiveHostId } from '@/lib/host-context'
 import { mockTerminal } from '@/lib/test-utils/terminal'
 import { useCanvasStore } from '@/stores/canvas-store'
+import { useShownConnectionStore } from '@/stores/connection-status-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { useThemePickerStore } from '@/stores/theme-picker-store'
@@ -12,8 +14,10 @@ import { framerMotionTestState, resetFramerMotionTestState } from '@/test-utils/
 import type { Project, ProjectColor, Terminal } from '@/types/project'
 import WorkspaceLayout from './WorkspaceLayout'
 
-const { platformState, tauriRef, webAuthGateRef, appSettingsRef } = vi.hoisted(() => ({
+const { platformState, tauriRef, webAuthGateRef, appSettingsRef, hostedRef } = vi.hoisted(() => ({
   platformState: { isMac: false },
+  // The hosted web app (app.usetroupe.dev), whose home opens other computers.
+  hostedRef: { current: false },
   // A stored legacy `shellLayout` value must be ignored by the desktop shell.
   appSettingsRef: { current: { shellLayout: undefined as string | undefined } },
   tauriRef: { current: true as boolean },
@@ -25,12 +29,18 @@ vi.mock('@/lib/web-auth-gate', () => ({
   useWebAuthGate: () => webAuthGateRef.current,
   checkWebAuthGate: vi.fn(),
   useWebAuthGateOk: () => webAuthGateRef.current.status === 'ok',
-  // WebTokenGateScreen (rendered by the #907 tests) imports these:
+  // WebTokenGateScreen / RemotePolicyOffScreen import these:
   submitWebAuthToken: vi.fn(async () => 'ok'),
+  retryWebAuthGate: vi.fn(async () => 'ok'),
   flagWebAuthUnauthorized: vi.fn(),
   isUnauthorizedResult: vi.fn(() => false),
   getWebAuthGateState: () => webAuthGateRef.current,
   _resetWebAuthGateForTesting: vi.fn()
+}))
+
+vi.mock('@/lib/troupe-connect/hosted-mode', () => ({
+  isHostedWebClient: () => hostedRef.current,
+  isHostedFleetLobbyActive: () => false
 }))
 
 vi.mock('@/lib/tauri-runtime', async () => {
@@ -149,6 +159,9 @@ vi.mock('@/components/onboarding/onboarding-gate', () => ({
 }))
 vi.mock('@/components/onboarding/Onboarding', () => ({
   Onboarding: () => <div>Welcome to Troupe</div>
+}))
+vi.mock('@/components/settings/privacy/PrivacyNoticeCard', () => ({
+  PrivacyNoticeCard: () => null
 }))
 
 vi.mock('@/stores/app-settings-store', () => ({
@@ -641,6 +654,58 @@ describe('WorkspaceLayout - Empty States', () => {
       tauriRef.current = prevTauri
       webAuthGateRef.current = { status: 'ok', submitting: false }
       useCanvasStore.setState({ sessions: {} })
+    }
+  })
+
+  it('re-surfaces OfflineHostScreen mid-session when the loaded workspace host goes unreachable (#2380 v1a)', async () => {
+    // Web context, projects already loaded, the active host is a REMOTE
+    // saved host: when the transport's unreachable budget is exhausted the
+    // control channel reports 'host-offline' and the offline screen must
+    // take over the shell — before this fix the loaded workspace kept
+    // rendering behind a dead channel.
+    const prevTauri = tauriRef.current
+    tauriRef.current = false
+    webAuthGateRef.current = { status: 'ok', submitting: false }
+    setActiveHostId('host-remote')
+    const layout = (
+      <TooltipProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <WorkspaceLayout />
+        </MemoryRouter>
+      </TooltipProvider>
+    )
+    try {
+      const { rerender, container } = renderWithRouter()
+      expect(screen.queryByTestId('offline-host-screen')).toBeNull()
+      const shellRail = () => container.querySelector('nav[aria-label="Projects"]')
+      expect(shellRail()).not.toBeNull()
+
+      useShownConnectionStore.setState({ controlChannel: 'host-offline' })
+      rerender(layout)
+      expect(await screen.findByTestId('offline-host-screen')).toBeInTheDocument()
+      // The shell stays mounted (hidden) — unmounting mid-session would drop
+      // composer drafts and remount every pane on recovery.
+      expect(shellRail()).not.toBeNull()
+      expect(shellRail()?.closest('div.hidden')).not.toBeNull()
+
+      // A 'reconnecting' retry cycle must not unlatch the screen — the cached
+      // chat reader keeps its selection across failed attempts.
+      useShownConnectionStore.setState({ controlChannel: 'reconnecting' })
+      rerender(layout)
+      expect(screen.getByTestId('offline-host-screen')).toBeInTheDocument()
+
+      useShownConnectionStore.setState({ controlChannel: 'connected' })
+      rerender(layout)
+      expect(screen.queryByTestId('offline-host-screen')).toBeNull()
+      expect(shellRail()?.closest('div.hidden')).toBeNull()
+    } finally {
+      tauriRef.current = prevTauri
+      webAuthGateRef.current = { status: 'ok', submitting: false }
+      useShownConnectionStore.setState({
+        controlChannel: 'connecting',
+        terminalChannel: 'connected'
+      })
+      __resetHostAuthenticationForTesting()
     }
   })
 
@@ -1361,6 +1426,70 @@ describe('WorkspaceLayout - desktop shell', () => {
     expect(screen.getByText('Loading...')).toBeInTheDocument()
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
     expect(document.querySelector('main')).toBeNull()
+  })
+
+  describe('a computer opened from Your computers in the hosted web app', () => {
+    beforeEach(() => {
+      tauriRef.current = false
+      hostedRef.current = true
+      setActiveHostId('host-1')
+      useShownConnectionStore.setState({ controlChannel: 'connecting' })
+      mockUseProjectsLoaded.mockReturnValue(false)
+    })
+
+    afterEach(() => {
+      tauriRef.current = true
+      hostedRef.current = false
+      webAuthGateRef.current = { status: 'ok', submitting: false }
+      __resetHostAuthenticationForTesting()
+    })
+
+    it('shows Opening and its steps, not a blank Loading...', async () => {
+      renderWithRouter()
+
+      expect(await screen.findByRole('heading', { name: 'Opening host-1' })).toBeInTheDocument()
+      expect(screen.getByText('Reached host-1 through your Troupe account')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Back to your computers' })).toBeInTheDocument()
+      expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    })
+
+    it('shows the code to check on the computer while it has not allowed this device', async () => {
+      webAuthGateRef.current = {
+        status: 'waiting',
+        submitting: false,
+        approvalCode: '482193'
+      } as typeof webAuthGateRef.current
+      renderWithRouter()
+
+      expect(
+        await screen.findByRole('heading', { name: 'host-1 needs to allow this device' })
+      ).toBeInTheDocument()
+      expect(screen.getByTestId('opening-approval-code')).toHaveTextContent('482193')
+      expect(screen.queryByText('Waiting for approval')).not.toBeInTheDocument()
+    })
+  })
+
+  it('shows "Turned off by your administrator" at boot and mid-session when webAuthGate is policy-off', () => {
+    const prevTauri = tauriRef.current
+    const prevGate = webAuthGateRef.current
+    try {
+      tauriRef.current = false
+      webAuthGateRef.current = { status: 'policy-off', submitting: false }
+      mockUseProjectsLoaded.mockReturnValue(false)
+
+      const { unmount } = renderWithRouter()
+      expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+      unmount()
+
+      mockUseProjectsLoaded.mockReturnValue(true)
+      renderWithRouter()
+      expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    } finally {
+      tauriRef.current = prevTauri
+      webAuthGateRef.current = prevGate
+    }
   })
 
   it('unmounts the Side panel when it is hidden', () => {

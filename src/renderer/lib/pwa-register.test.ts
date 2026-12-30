@@ -33,10 +33,12 @@ function setReadyState(value: string): void {
   Object.defineProperty(document, 'readyState', { value, configurable: true })
 }
 
-function installServiceWorker(): void {
+function installServiceWorker(
+  extra: { controller?: unknown; ready?: Promise<unknown> } = {}
+): void {
   register = vi.fn(() => Promise.resolve({}))
   Object.defineProperty(navigator, 'serviceWorker', {
-    value: { register },
+    value: { register, ...extra },
     configurable: true
   })
 }
@@ -155,6 +157,26 @@ describe('registerServiceWorker', () => {
         })
       )
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('quota exceeded'))
+    })
+  })
+
+  it('posts troupe:client-ready {client:react} to the controlling worker on boot (#2380 v1a)', () => {
+    const postMessage = vi.fn()
+    installServiceWorker({ controller: { postMessage } })
+
+    registerServiceWorker()
+
+    expect(postMessage).toHaveBeenCalledWith({ type: 'troupe:client-ready', client: 'react' })
+  })
+
+  it('posts troupe:client-ready {client:react} to the ready registration when no controller exists yet (#2380 v1a)', async () => {
+    const postMessage = vi.fn()
+    installServiceWorker({ ready: Promise.resolve({ active: { postMessage } }) })
+
+    registerServiceWorker()
+
+    await vi.waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith({ type: 'troupe:client-ready', client: 'react' })
     })
   })
 

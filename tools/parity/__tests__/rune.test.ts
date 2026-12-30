@@ -24,8 +24,8 @@ test('runeKey maps a matrix stroke to the live driver key command', () => {
 
 test('the gallery profile has one surface per registry entry, apart from the matrix', () => {
   const ids = GALLERY_SURFACES.map((s) => s.id)
-  expect(ids.length).toBe(65)
-  expect(new Set(ids).size).toBe(65)
+  expect(ids.length).toBe(56)
+  expect(new Set(ids).size).toBe(56)
   expect(ids.slice(0, 2)).toEqual(['color.surface', 'color.text'])
   expect(GALLERY_SURFACES.every((s) => s.profile === 'gallery')).toBe(true)
   expect(SURFACES.filter((s) => s.profile === 'gallery')).toEqual([])
@@ -70,8 +70,10 @@ test('the Rune shell surfaces exist and run; every other surface waits on a name
   expect(chat && runePending(chat)?.unit).toBe('R6')
   const drawer = SURFACES.find((s) => s.id === 'phone.drawer')
   expect(drawer && runePending(drawer)).toBeUndefined()
-  const files = SURFACES.find((s) => s.id === 'phone.files')
-  expect(files && runePending(files)?.unit).toBe('R8')
+  const picker = SURFACES.find((s) => s.id === 'github.picker-sheet')
+  expect(picker && runePending(picker)?.unit).toBe('R9')
+  const hostSwitcher = SURFACES.find((s) => s.id === 'remote.host-switcher')
+  expect(hostSwitcher && runePending(hostSwitcher)).toBeUndefined()
 })
 
 test('serveRuneClient serves the build and forwards the rest, upgrades included, to the server', async () => {

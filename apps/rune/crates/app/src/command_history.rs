@@ -6,6 +6,9 @@
 //! The list lives at `projects/<id>/command-history` in this device's store, which the React
 //! client writes as its command editor submits (R8 brings that editor here).
 
+use ui::ThinBar as _;
+use ui::overlay::FieldMenu as _;
+use ui::overlay::ModalSurface;
 use std::collections::BTreeMap;
 
 use model::workspace::{Query, Reply, Tab};
@@ -14,7 +17,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Select};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_SM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS};
 
 use crate::State;
 use crate::sync::Pending;
@@ -101,7 +104,7 @@ pub fn parse_list(value: &Value) -> Vec<Entry> {
 impl State {
     /// The list the modal shows: this project's, or every read project's by time.
     pub(crate) fn history_entries(&self) -> Vec<&Entry> {
-        let h = &self.terms.history;
+        let h = &self.session.terms.history;
         let mut base: Vec<&Entry> = if h.all_projects {
             let mut all: Vec<&Entry> = h.loaded.values().flatten().collect();
             all.sort_by(|a, b| b.timestamp.total_cmp(&a.timestamp));
@@ -119,7 +122,7 @@ impl State {
     /// The Command History shortcut or the drawer's History: open the modal and read the
     /// visible project's list again.
     pub(crate) fn open_command_history(&mut self) {
-        let h = &mut self.terms.history;
+        let h = &mut self.session.terms.history;
         h.query = TextEdit::new("");
         h.lit = 0;
         h.all_projects = false;
@@ -137,7 +140,7 @@ impl State {
                 self.command_history_loaded(&project, &value);
                 let list = parse_list(&value);
                 log::info!("[history] {} commands saved for {project}", list.len());
-                self.terms.history.loaded.insert(project, list);
+                self.session.terms.history.loaded.insert(project, list);
             }
             Err(e) => {
                 log::warn!("[history] reading the command history of {project} failed: {}", e.code);
@@ -152,9 +155,9 @@ impl State {
         if len == 0 {
             return;
         }
-        let at = self.terms.history.lit.min(len - 1);
+        let at = self.session.terms.history.lit.min(len - 1);
         match step {
-            Some(d) => self.terms.history.lit = (at as isize + d).clamp(0, len as isize - 1) as usize,
+            Some(d) => self.session.terms.history.lit = (at as isize + d).clamp(0, len as isize - 1) as usize,
             None => {
                 let command = self.history_entries()[at].command.clone();
                 self.insert_history_command(&command);
@@ -165,11 +168,11 @@ impl State {
     /// `handleInsertCommand`: the command goes to the active terminal's prompt, unsent.
     pub(crate) fn insert_history_command(&mut self, command: &str) {
         self.close(KEY);
-        let active = match model::workspace::query(&self.workspace.store, Query::GetActiveTab) {
+        let active = match model::workspace::query(&self.session.workspace.store, Query::GetActiveTab) {
             Reply::Tab(Some(Tab::Terminal { terminal_id, .. })) => Some(terminal_id),
-            _ => self.terms.focused.clone(),
+            _ => self.session.terms.focused.clone(),
         };
-        let Some(id) = active.filter(|id| self.terms.views.contains_key(id)) else {
+        let Some(id) = active.filter(|id| self.session.terms.views.contains_key(id)) else {
             log::info!("[history] no active terminal to insert into");
             return;
         };
@@ -181,21 +184,21 @@ impl State {
 
     /// The confirm's Clear: write the empty list, then drop it here once the host took it.
     pub(crate) fn clear_command_history(&mut self) {
-        if self.terms.history.clearing {
+        if self.session.terms.history.clearing {
             return;
         }
         let Some(project) = self.active_project().map(|p| p.id.clone()) else { return };
-        self.terms.history.clearing = true;
+        self.session.terms.history.clearing = true;
         self.write(&key_of(&project), json!([]), Pending::ClearHistory(project));
     }
 
     pub(crate) fn history_cleared(&mut self, project: String, result: Result<Option<Value>, WsError>) {
-        self.terms.history.clearing = false;
+        self.session.terms.history.clearing = false;
         match result {
             Ok(_) => {
                 log::info!("[history] cleared the command history of {project}");
                 self.command_history_cleared(&project);
-                self.terms.history.loaded.insert(project, Vec::new());
+                self.session.terms.history.loaded.insert(project, Vec::new());
                 self.close(CONFIRM);
             }
             Err(e) => {
@@ -215,8 +218,8 @@ fn kbd(t: &Tokens, key: &str, what: &str) -> El {
     row()
         .items_center()
         .gap(4.0)
-        .child(text(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).px(4.0).radius(4.0).fill(c.secondary))
-        .child(text(what.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(ui::base::kbd(t, key))
+        .child(text(what.to_owned()).font(TEXT_XS).color(c.muted_foreground))
 }
 
 /// The open modal and its confirm, pushed onto `layer`.
@@ -225,7 +228,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         return;
     }
     let c = &t.colors;
-    let h = &s.terms.history;
+    let h = &s.session.terms.history;
     let mut filter_layer = Vec::new();
     let filter = Select::new(FILTER, &["This Project", "All Projects"])
         .value(Some(usize::from(h.all_projects)))
@@ -234,8 +237,8 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .open(s.overlays.is_open(FILTER))
         .on_open(|s: &mut State| s.overlays.open(FILTER))
         .on_pick(|s: &mut State, i: usize| {
-            s.terms.history.all_projects = i == 1;
-            s.terms.history.lit = 0;
+            s.session.terms.history.all_projects = i == 1;
+            s.session.terms.history.lit = 0;
             s.close(FILTER);
         })
         .on_close(|s: &mut State| s.close(FILTER))
@@ -254,11 +257,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .gap(8.0)
                 .items_center()
                 .child(icon(glyph("History"), 18.0).color(c.muted_foreground).a11y_hidden())
-                .child(text("Command History").font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading")),
+                .child(text("Command History").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading")),
         )
         .child(filter);
-    let field = text_input(&h.query, sans(14.0, 400.0, 20.0))
+    let field = text_input(&h.query, TEXT_SM)
         .single_line()
+        .align_y(rune::Align::Center)
         .key("command-history-search")
         .label("Search commands")
         .placeholder("Search commands...".to_owned(), c.muted_foreground)
@@ -269,7 +273,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .radius(4.0)
         .fill(c.background)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.history_key(None))
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
@@ -281,10 +285,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             s.history_key(Some(step));
             true
         })
-        .on_edit(|s: &mut State| {
-            s.terms.history.lit = 0;
-            &mut s.terms.history.query
-        });
+        .on_edit_menu(|s: &mut State| &mut s.session.terms.history.query)
+        // A new query lights the first match; Copy or Select All from the menu keeps the row.
+        .on_input_change(|s: &mut State, _| s.session.terms.history.lit = 0);
     let entries = s.history_entries();
     let lit = h.lit.min(entries.len().saturating_sub(1));
     let now = crate::ids::now_ms();
@@ -299,7 +302,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             .child(icon(glyph("History"), 32.0).color(c.muted_foreground.alpha(0.5)).a11y_hidden())
             .child(
                 text(if empty { "No command history yet" } else { "No matching commands" })
-                    .font(sans(14.0, 400.0, 20.0))
+                    .font(TEXT_SM)
                     .color(c.muted_foreground),
             )
     } else {
@@ -314,8 +317,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .w_full()
                 .px(16.0)
                 .py(12.0)
-                .hover(c.foreground.alpha(0.03))
-                .child(text(e.command.clone()).font(mono(14.0, 400.0, 20.0)).color(c.foreground).w_full())
+                .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+                .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
+                .child(text(e.command.clone()).font(MONO_SM).color(c.foreground).w_full())
                 .child(
                     row()
                         .mt(4.0)
@@ -323,12 +327,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                         .items_center()
                         .child(
                             row().gap(4.0).items_center().child(icon(glyph("Terminal"), 12.0).color(c.muted_foreground)).child(
-                                text(e.terminal_name.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                                text(e.terminal_name.clone()).font(TEXT_XS).color(c.muted_foreground),
                             ),
                         )
                         .child(
                             row().gap(4.0).items_center().child(icon(glyph("Clock"), 12.0).color(c.muted_foreground)).child(
-                                text(ago(e.timestamp, now)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                                text(ago(e.timestamp, now)).font(TEXT_XS).color(c.muted_foreground),
                             ),
                         ),
                 )
@@ -339,25 +343,20 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             list = list.child(item);
         }
         // React's list is a 50 dvh virtual list, as tall with one row as with many.
-        col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false })
+        col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
     };
     let can_clear = !h.all_projects && !h.clearing && s.active_project().and_then(|p| h.loaded.get(&p.id)).is_some_and(|l| !l.is_empty());
-    let mut clear = row()
-        .key("command-history-clear-button")
-        .role("button")
-        .label(if h.clearing { "Clearing..." } else { "Clear History" })
-        .px(8.0)
-        .py(4.0)
-        .gap(4.0)
-        .items_center()
-        .radius(4.0)
-        .child(icon(glyph("Trash2"), 12.0).color(c.destructive))
-        .child(text(if h.clearing { "Clearing..." } else { "Clear History" }).font(sans(12.0, 400.0, 16.0)).color(c.destructive));
-    clear = if can_clear {
-        clear.hover(c.secondary.alpha(0.5)).on_press(|s: &mut State| s.overlays.open(CONFIRM))
-    } else {
-        clear.opacity(0.5).disabled(true)
-    };
+    let mut clear = ui::base::Button::new(if h.clearing { "Clearing..." } else { "Clear History" })
+        .variant(ui::base::ButtonVariant::Ghost)
+        .size(if ui::pointer::coarse() { ui::base::ButtonSize::Touch } else { ui::base::ButtonSize::Xs })
+        .icon(glyph("Trash2"))
+        .ink(c.destructive)
+        .disabled(!can_clear)
+        .build(t)
+        .key("command-history-clear-button");
+    if can_clear {
+        clear = clear.on_press(|s: &mut State| s.overlays.open(CONFIRM));
+    }
     let mut footer = row()
         .key("command-history-footer")
         .w_full()
@@ -386,21 +385,10 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(col().w_full().padding(8.0).border_sides([0.0, 0.0, 1.0, 0.0], c.border).child(field))
         .child(body)
         .child(footer.child(clear))
-        .modal(true, |s: &mut State| s.close(KEY));
-    layer.push(
-        el().key("command-history-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("command-history-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.1).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+        .modal_surface(true, |s: &mut State| s.close(KEY));
+    layer.push(ui::overlay::top_scrim("command-history-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("command-history-layer", (height * 0.1).max(16.0), card, t));
     layer.extend(filter_layer);
     ConfirmDialog::new(
         CONFIRM,

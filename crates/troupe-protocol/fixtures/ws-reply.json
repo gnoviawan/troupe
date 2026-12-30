@@ -139,6 +139,11 @@
       "message": "Usage checks run only on the Antigravity agent"
     }
   },
+  "claude_account_login": {
+    "id": "req-110",
+    "ok": true,
+    "payload": {}
+  },
   "close_session": {
     "id": "req-106",
     "ok": false,
@@ -545,6 +550,19 @@
           "restoredSummary": true
         }
       ]
+    }
+  },
+  "get_session_payload_before": {
+    "id": "req-41",
+    "ok": true,
+    "payload": {
+      "metadata": {
+        "id": "sess-b9ac9edb",
+        "messageCount": 1,
+        "lastSeq": 62
+      },
+      "messages": [],
+      "exhausted": false
     }
   },
   "import_agent_session": {
@@ -1459,7 +1477,8 @@
         "lastSeen": 2000,
         "access": "full-control",
         "approval": "approved",
-        "revoked": false
+        "revoked": false,
+        "canApprove": true
       }
     ]
   },
@@ -1469,6 +1488,36 @@
     "payload": {
       "deviceId": "device-a",
       "revoked": true
+    }
+  },
+  "devices.set_access": {
+    "id": "req-devices-set-access",
+    "ok": true,
+    "payload": {
+      "id": "device-approved",
+      "name": "Bob phone",
+      "platform": "ios",
+      "firstSeen": 1500,
+      "lastSeen": 2500,
+      "access": "full-control",
+      "approval": "approved",
+      "revoked": false,
+      "canApprove": true
+    }
+  },
+  "device_set_can_approve": {
+    "id": "req-device-set-can-approve",
+    "ok": true,
+    "payload": {
+      "id": "device-approved",
+      "name": "Bob phone",
+      "platform": "ios",
+      "firstSeen": 1500,
+      "lastSeen": 2500,
+      "access": "full-control",
+      "approval": "approved",
+      "revoked": false,
+      "canApprove": true
     }
   },
   "devices.approve": {
@@ -1482,7 +1531,8 @@
       "lastSeen": 2500,
       "access": "full-control",
       "approval": "approved",
-      "revoked": false
+      "revoked": false,
+      "canApprove": true
     }
   },
   "devices.reject": {
@@ -1491,6 +1541,36 @@
     "payload": {
       "deviceId": "device-pending",
       "rejected": true
+    }
+  },
+  "devices.restore": {
+    "id": "req-devices-restore",
+    "ok": true,
+    "payload": {
+      "id": "device-revoked",
+      "name": "Bob laptop",
+      "platform": "windows",
+      "firstSeen": 1500,
+      "lastSeen": 2500,
+      "access": "view-only",
+      "approval": "approved",
+      "revoked": false
+    }
+  },
+  "devices.forget": {
+    "id": "req-devices-forget",
+    "ok": true,
+    "payload": {
+      "deviceId": "device-revoked",
+      "forgotten": true
+    }
+  },
+  "devices.request_changes": {
+    "id": "req-devices-request-changes",
+    "ok": true,
+    "payload": {
+      "deviceId": "device-connect-viewer",
+      "approvalCode": "482913"
     }
   }
 }

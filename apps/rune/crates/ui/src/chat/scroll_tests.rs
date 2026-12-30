@@ -42,7 +42,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         },
         stop_subagent: |_: &mut S, _, _| {},
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
             crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
@@ -55,10 +55,12 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |s: &S, _, _| s.worktree.then(|| rune::el().key("worktree-card").w_full().h(28.0)),
         select: |s: &mut S, session, selected| s.selected = selected.map(|x| (session.to_owned(), x)),
         note_flash: |_, _| None,
+        note_marks: |_, _| Default::default(),
         message_sheet: |_, _, _| {},
         keeps_notes: |_, _| false,
         has_selection: |_, _| false,
         save_selection: |_, _| false,
+        chat_scope: |_, _| None,
         exit_select: |_| {},
     };
     transcript(theme::tokens("termul", true), s, "c1", lenses, Hooks::default())
@@ -179,6 +181,108 @@ fn opening_a_chat_at_its_end_loads_nothing_older() {
     assert_eq!(older_loads(&rt), 0, "the first paint is no reader intent");
     let short = chat(1);
     assert_eq!(older_loads(&short), 0, "nor is a chat that fits the viewport");
+}
+
+/// `c1` opened from the host's newest 50 messages, the ones `role` and `text` give.
+fn opened_from_tail(role: fn(usize) -> &'static str, text: impl Fn(usize) -> String) -> Runtime<S> {
+    let mut s = S::default();
+    let step = |acp: &mut acp::State, event| acp::step(acp, event, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+    let open = serde_json::from_value(json!({ "openHistorySession": ["c1"] })).unwrap();
+    let read = step(&mut s.acp, open).into_iter().find(|e| matches!(e, acp::Effect::ReadSessionPayload { .. })).expect("the tail read");
+    let messages: Vec<_> = (0..50).map(|n| message_row(&format!("m{n}"), role(n), &text(n), 100 + n)).collect();
+    let payload = json!({ "metadata": { "id": "c1", "agentId": "a1", "status": "closed", "lastSeq": 149 }, "messages": messages });
+    step(&mut s.acp, acp::Event::SessionPayloadRead(read, Ok(Some(payload))));
+    let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+fn message_row(id: &str, role: &str, text: &str, seq: usize) -> serde_json::Value {
+    json!({ "id": id, "role": role, "streaming": false, "timestamp": seq as f64 * 1000.0, "seq": seq, "blocks": [{ "type": "text", "text": text }] })
+}
+
+/// One long turn: 50 messages that fold into "Worked" and the final reply.
+fn long_turn() -> Runtime<S> {
+    opened_from_tail(|n| if n % 2 == 0 { "thought" } else { "agent" }, |n| format!("Step {n}."))
+}
+
+#[test]
+fn a_cut_history_too_short_to_scroll_pages_older_messages_in() {
+    let mut rt = long_turn();
+    assert_eq!(older_loads(&rt), 1, "nothing to scroll, so the page before it is asked for");
+    rt.update_if(|s, _| {
+        let mut older = vec![message_row("ask", "user", "The prompt of the long turn", 40)];
+        older.extend((41..101).map(|seq| message_row(&if seq == 100 { "m0".into() } else { format!("s{seq}") }, "agent", "Earlier step.", seq)));
+        let page = json!({ "metadata": { "id": "c1", "lastSeq": 100 }, "messages": older, "exhausted": true });
+        let read = acp::Effect::ReadSessionPayload { session_id: "c1".into(), read: acp::window::PayloadRead::Older { count: 100 } };
+        acp::step(&mut s.acp, acp::Event::SessionPayloadRead(read, Ok(Some(page))), &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+        true
+    });
+    settle(&mut rt);
+    let shows_prompt = rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("The prompt of the long turn"));
+    assert!(shows_prompt, "the reader sees the prompt without scrolling");
+    assert_eq!(older_loads(&rt), 2, "still short, so it asks again until the start of the chat");
+}
+
+#[test]
+fn a_cut_history_loads_by_itself_only_while_nothing_scrolls() {
+    let mut seen = [false; 2];
+    // The final reply grows until its end pushes the first row partly, then fully, off screen.
+    for lines in (2..=24).step_by(2) {
+        let reply = (0..lines).map(|n| format!("Line {n} of the reply.")).collect::<Vec<_>>().join("\n\n");
+        let mut rt = opened_from_tail(
+            |n| if n % 2 == 0 { "thought" } else { "agent" },
+            |n| if n == 49 { reply.clone() } else { format!("Step {n}.") },
+        );
+        let loads = older_loads(&rt);
+        rt.wheel(400.0, 300.0, 300.0);
+        settle(&mut rt);
+        let scrolls = rt.scroll_at_bottom("chat-scroll-c1") == Some(false);
+        assert_eq!(loads, usize::from(!scrolls), "{lines} lines, scrolls: {scrolls}");
+        seen[usize::from(scrolls)] = true;
+    }
+    assert_eq!(seen, [true, true], "the replies cover both sides of a full viewport");
+}
+
+#[test]
+fn a_failed_page_of_a_short_cut_history_waits_for_try_again() {
+    let mut rt = long_turn();
+    rt.update_if(|s, _| {
+        let read = acp::Effect::ReadSessionPayload { session_id: "c1".into(), read: acp::window::PayloadRead::Older { count: 50 } };
+        acp::step(&mut s.acp, acp::Event::SessionPayloadRead(read, Err("offline".into())), &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+        true
+    });
+    settle(&mut rt);
+    arrive(&mut rt, 200, 1);
+    assert_eq!(older_loads(&rt), 1, "a new row does not retry the read");
+    assert!(rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("Try again")));
+}
+
+#[test]
+fn a_cut_history_that_fills_the_viewport_waits_for_the_reader() {
+    let mut rt = opened_from_tail(|n| if n % 2 == 0 { "user" } else { "agent" }, |n| format!("Message {n}, a line of prose long enough to read."));
+    assert_eq!(older_loads(&rt), 0, "opening it reads nothing older");
+    scroll_to_top(&mut rt);
+    assert!(older_loads(&rt) >= 1);
+}
+
+#[test]
+fn a_page_in_flight_shows_loading_earlier_messages() {
+    let mut rt = chat(4);
+    rt.update_if(|s, _| {
+        let mut ids = NoIds;
+        acp::step(
+            &mut s.acp,
+            acp::Event::LoadOlderMessages("c1".into(), 50),
+            &mut acp::Env { now: 0.0, ids: &mut ids, server_history: true },
+        );
+        true
+    });
+    settle(&mut rt);
+    let shown = rt.elements().into_iter().any(|element| {
+        !element.exiting && element.text.as_deref() == Some("Loading earlier messages")
+    });
+    assert!(shown, "the transcript shows the spinner line while the page loads");
 }
 
 #[test]
@@ -345,4 +449,85 @@ fn a_selection_inside_one_code_block_keeps_its_language() {
     assert_eq!(crate::markdown::code_language(["a/code-0~ts/x", "a/code-1~ts/y"]), None, "two blocks");
     assert_eq!(crate::markdown::code_language(["a/code-0~ts/x", "a/p/#1"]), None, "prose too");
     assert_eq!(crate::markdown::code_language(["a/code-2~/x"]), Some(String::new()), "a block with no language");
+}
+
+/// The latest button's accessible name, while it shows.
+fn latest_label(rt: &Runtime<S>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Scroll to latest")))
+        .and_then(|e| e.label.clone())
+}
+
+fn badge_text(rt: &Runtime<S>) -> Option<String> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("chat-latest-count-c1")).and_then(|e| e.text.clone())
+}
+
+/// `n` more turns arrive at the end of the chat.
+fn arrive(rt: &mut Runtime<S>, from: usize, n: usize) {
+    rt.update_if(move |s, _| {
+        let list = s.acp.messages.get_mut("c1").expect("messages");
+        for k in from..from + n * 2 {
+            let role = if k % 2 == 0 { "user" } else { "agent" };
+            list.push(
+                serde_json::from_value(json!({
+                    "id": format!("m{k}"), "role": role, "streaming": false, "timestamp": k as f64 * 1000.0, "seq": k as f64,
+                    "blocks": [{ "type": "text", "text": format!("Message {k}, a line of prose long enough to read.") }],
+                }))
+                .unwrap(),
+            );
+        }
+        true
+    });
+    settle(rt);
+}
+
+#[test]
+fn scroll_to_latest_counts_the_rows_that_arrived_while_scrolled_up() {
+    let mut rt = chat(30);
+    // Rows arriving at the end are seen: no count once the reader leaves.
+    arrive(&mut rt, 60, 2);
+    for _ in 0..5 {
+        rt.wheel(400.0, 300.0, 300.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert_eq!(latest_label(&rt).as_deref(), Some("Scroll to latest"), "nothing new yet");
+    assert_eq!(badge_text(&rt), None);
+
+    arrive(&mut rt, 64, 2);
+    let label = latest_label(&rt).expect("the button shows");
+    let new: usize = label.trim_start_matches("Scroll to latest (").trim_end_matches(" new)").parse().expect("a count");
+    assert!(new >= 2, "two turns' rows are new: {label}");
+    assert_eq!(badge_text(&rt), Some(new.to_string()), "the badge shows the count");
+
+    // Back at the end, everything is seen; leaving again starts from zero.
+    let (x, y) = latest_button_any(&rt);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(true));
+    for _ in 0..5 {
+        rt.wheel(400.0, 300.0, 300.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert_eq!(latest_label(&rt).as_deref(), Some("Scroll to latest"), "the count resets at the end");
+}
+
+fn latest_button_any(rt: &Runtime<S>) -> (f32, f32) {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Scroll to latest")))
+        .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+        .expect("the button")
+}
+
+#[test]
+fn the_count_caps_at_99_plus() {
+    assert_eq!(super::latest::badge(5), "5");
+    assert_eq!(super::latest::badge(99), "99");
+    assert_eq!(super::latest::badge(100), "99+");
+    assert_eq!(super::latest::label(0), "Scroll to latest");
+    assert_eq!(super::latest::label(3), "Scroll to latest (3 new)");
 }

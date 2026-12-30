@@ -22,6 +22,7 @@ import {
   type ParkedApproval,
   parkedApproval,
   runStatusPresentation,
+  stopReasonText,
   TRIGGER_LABEL
 } from './automation-format'
 import { AutomationFlow } from './canvas/flow/AutomationFlow'
@@ -158,7 +159,7 @@ export function AutomationRunDetail({
     ),
     run.stop_reason && (
       <p key="stop" className="break-words text-destructive">
-        {run.stop_reason}
+        {stopReasonText(run.stop_reason)}
       </p>
     ),
     run.summary && (

@@ -11,7 +11,7 @@ use theme::Tokens;
 use troupe_flow::canvas::{Canvas, FlowEvent, FlowState};
 use ui::automations::{glyph, state_pill, tone};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
 use crate::State;
@@ -39,14 +39,20 @@ pub(crate) fn now_ms() -> f64 {
     crate::editor_host::epoch_ms()
 }
 
-pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, phone: bool) -> Option<El> {
+pub fn tab_body(
+    s: &State,
+    t: &'static Tokens,
+    tab: &Tab,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     let Tab::Automations { project_id, .. } = tab else {
         return None;
     };
-    if s.automations.project.as_deref() != Some(project_id) {
+    if s.session.automations.project.as_deref() != Some(project_id) {
         return Some(message(t, "Loading…"));
     }
-    Some(panel(s, t, phone))
+    Some(panel(s, t, phone, layer))
 }
 
 fn message(t: &Tokens, words: &str) -> El {
@@ -56,20 +62,24 @@ fn message(t: &Tokens, words: &str) -> El {
         .child(text(words).font(TEXT_SM).color(t.colors.muted_foreground))
 }
 
-fn panel(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let ui = &s.automations;
+fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+    let ui = &s.session.automations;
     let c = &t.colors;
     if let Some(editor) = ui
         .editor
         .as_ref()
         .filter(|e| ui.selected() == Some(e.draft.base.id.as_str()))
     {
-        return crate::automation_editor_view::editor(s, t, editor, phone);
+        return crate::automation_editor_view::editor(s, t, editor, phone, layer);
     }
     if let Some(run) = ui.open_run() {
         return crate::automation_run_view::run_view(s, t, run, phone);
     }
-    let list = list_view(s, t, phone);
+    // `listView`: the Suggested section above the list or its loading and error words.
+    let list = col()
+        .w_full()
+        .children(crate::automation_suggestions::section(s, t, phone))
+        .child(list_view(s, t, phone));
     let detail = detail_view(s, t, phone);
     if phone {
         let mut page = col()
@@ -90,10 +100,10 @@ fn panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .child(
                     Button::new("Automations")
                         .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Touch)
                         .icon(glyph("ArrowLeft"))
                         .build(t)
                         .key("automations-back")
-                        .h(44.0)
                         .on_press(|s: &mut State| s.automation_select(None)),
                 ),
         );
@@ -111,6 +121,11 @@ fn panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .fill(c.background)
             .items_center()
             .justify_center()
+            // `max-w-md`: the Suggested section above the empty state.
+            .children(
+                crate::automation_suggestions::section(s, t, phone)
+                    .map(|section| col().w_full().max_w(448.0).child(section)),
+            )
             .child(empty(t));
     }
     let aside = col()
@@ -128,7 +143,7 @@ fn panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .child(icon(glyph("CalendarClock"), 14.0).color(c.muted_foreground))
                 .child(
                     text("Automations")
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground),
                 ),
         )
@@ -176,7 +191,7 @@ fn empty(t: &Tokens) -> El {
                 .max_w(320.0)
                 .gap(4.0)
                 .items_center()
-                .child(text("No automations yet").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+                .child(text("No automations yet").font(TEXT_SM_MEDIUM).color(c.foreground))
                 .child(
                     text(format!(
                         "Automations are built in chat. Ask an agent, for example: “{EMPTY_EXAMPLE}”. It shows up here for you to review and approve."
@@ -189,7 +204,7 @@ fn empty(t: &Tokens) -> El {
 }
 
 fn list_view(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let Some(list) = ui.list.data.as_ref() else {
         let words = ui.list.error.as_ref().map_or_else(
             || "Loading…".to_owned(),
@@ -226,7 +241,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
     let mut meta = row()
         .w_full()
         .gap(12.0)
-        .wrap()
+        .flex_wrap()
         .child(text(next).font(TEXT_XS).color(c.muted_foreground));
     meta = meta.child(match &a.last_run {
         Some(last) => {
@@ -251,7 +266,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
                         "{n} new {}",
                         if n == 1 { "failure" } else { "failures" }
                     ))
-                    .font(sans(11.0, 500.0, 20.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.destructive),
                 ),
         );
@@ -260,7 +275,8 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
     col()
         .key(format!("automation-row-{}", a.id))
         .role("button")
-        .label(a.name.clone())
+        // The name and the pill's state, as React's row button reads its text: "Nightly digest, Needs approval".
+        .label(format!("{}, {}", a.name, format::state(a).label()))
         .w_full()
         .min_h(44.0)
         .px(12.0)
@@ -273,6 +289,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
             c.background
         })
         .hover(c.foreground.alpha(0.03))
+        .press(c.foreground.alpha(0.06))
         .child(
             row()
                 .w_full()
@@ -280,7 +297,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
                 .items_center()
                 .child(
                     text(a.name.clone())
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate()
                         .grow(1.0)
@@ -299,7 +316,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
 }
 
 fn detail_view(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let id = ui.selected()?;
     let Some(detail) = ui.detail.of(id) else {
         let words = ui.detail.error.as_ref().map_or_else(
@@ -313,7 +330,7 @@ fn detail_view(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
 
 fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> El {
     let c = &t.colors;
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let a = &detail.automation;
     let busy = ui.busy.as_ref();
     let header = col()
@@ -326,7 +343,7 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
                 .items_center()
                 .child(
                     text(a.name.clone())
-                        .font(sans(16.0, 500.0, 24.0))
+                        .font(TEXT_BASE_MEDIUM)
                         .color(c.foreground)
                         .truncate()
                         .min_w(0.0),
@@ -349,20 +366,27 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
             row()
                 .w_full()
                 .gap(8.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .child(
                     row()
                         .key("automation-enabled")
                         .role("switch")
                         .label("Enabled")
+                        .checked(a.enabled)
+                        .focusable(true)
+                        .focus_ring(2.0, 0.0, c.focus_ring)
                         .min_h(if phone { 44.0 } else { 36.0 })
                         .pr(8.0)
                         .gap(8.0)
+                        .radius(6.0)
                         .items_center()
+                        .press(c.foreground.alpha(0.06))
                         .child(
+                            // The row is the switch: the mark only draws it.
                             Switch::new(a.enabled)
                                 .disabled(busy == Some(&crate::automations::Act::Enable))
+                                .decorative()
                                 .build(t),
                         )
                         .child(text("Enabled").font(TEXT_SM).color(c.foreground))
@@ -442,7 +466,7 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
             .gap(8.0)
             .child(
                 text("Runs")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.muted_foreground),
             )
             .child(run_list(t, runs)),
@@ -458,7 +482,7 @@ fn diagram_header(t: &Tokens, _phone: bool) -> El {
         .items_center()
         .child(
             text("Diagram")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(t.colors.muted_foreground)
                 .grow(1.0),
         )
@@ -493,15 +517,15 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
         .gap(6.0)
         .child(
             text(format!("{heading} to fix before approval"))
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.destructive),
         )
         .children(detail.issues.iter().map(|issue| {
-            let mut line = row().grow(1.0).min_w(0.0).wrap();
+            let mut line = row().grow(1.0).min_w(0.0).flex_wrap();
             if let Some(node) = &issue.node_id {
                 line = line.child(
                     text(format!("{}: ", label(node)))
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.destructive),
                 );
             }
@@ -517,14 +541,16 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
                     line.child(
                         text(issue.message.clone())
                             .font(TEXT_XS)
-                            .color(c.destructive),
+                            .color(c.destructive)
+                            .wrap()
+                            .shrink(),
                     ),
                 )
         }))
 }
 
 fn diagram_lens(s: &mut State) -> &mut FlowState {
-    &mut s.automations.diagram
+    &mut s.session.automations.diagram
 }
 
 fn ignore(_: &mut State, _: FlowEvent, _: &mut Tx) {}
@@ -534,23 +560,31 @@ fn diagram(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> El {
     let marks = Marks {
         issues: &detail.issues,
         run: None,
-        selection: s.automations.diagram.selection.as_ref(),
+        selection: s.session.automations.diagram.selection.as_ref(),
         dimmed: &|_| false,
         now_ms: now_ms(),
         offset_min: offset_min(),
+        editing: false,
+        phone,
     };
     let (cards, wires) = cards_and_wires(s, t, &a.graph, &a.trigger, &a.layout, &marks);
     let canvas = Canvas::new("automation-diagram", diagram_lens, ignore, look(t))
         .readable(if phone { 0.85 } else { 0.75 })
         .cards(cards)
         .wires(wires)
-        .build(&s.automations.diagram);
+        .build(&s.session.automations.diagram);
     el().w_full()
         .h(DIAGRAM_H[usize::from(phone)])
         .radius(12.0)
         .border(1.0, t.colors.border)
         .clip_rounded(12.0)
         .child(canvas)
+        .child(crate::automation_editor::toolbar::diagram_toolbar(
+            t,
+            "automation-diagram",
+            diagram_lens,
+            phone,
+        ))
 }
 
 fn run_list(t: &Tokens, runs: Option<&Vec<Run>>) -> El {
@@ -593,9 +627,10 @@ fn run_list(t: &Tokens, runs: Option<&Vec<Run>>) -> El {
                 .items_center()
                 .border_sides([if i == 0 { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0], c.border)
                 .hover(c.foreground.alpha(0.03))
+                .press(c.foreground.alpha(0.06))
                 .child(
                     text(label)
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(tone(t, tn))
                         .w(80.0),
                 )
@@ -619,7 +654,7 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         return;
     }
     let name = s
-        .automations
+        .session.automations
         .deleting
         .as_ref()
         .map_or("", |(_, name)| name.as_str());

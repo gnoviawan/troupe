@@ -3,6 +3,8 @@
 //! in-pane consent strip (`BrowserConsentStrip`), the page's script dialog
 //! drawn over the viewport, and the file chooser.
 
+use ui::ThinBar as _;
+use ui::overlay::FieldMenu as _;
 use model::browser::{
     BrowserDialogKind, MAX_BROWSER_ZOOM, MIN_BROWSER_ZOOM, ViewportOrientation, ViewportPreset,
     dialog_title, display_host, find_status, resolve_viewport_dimensions,
@@ -11,8 +13,9 @@ use rune::{El, Tx, col, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
+use ui::overlay::menu::{MENU_HIGHLIGHT, MENU_PICKED};
 use ui::overlay::{Dialog, Menu, MenuItem, Popover};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, MONO_XS_MEDIUM, TEXT_BASE, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::controls::{MORE_MENU_PREFIX, ZOOM_POPOVER_PREFIX, ZOOM_PRESETS};
@@ -46,34 +49,34 @@ impl State {
         let key = format!("{ZOOM_POPOVER_PREFIX}{tab_id}");
         let percent = (tab.zoom_factor * 100.0).round() as i64;
         let open_key = key.clone();
-        let trigger = row()
-            .key(format!("browser-zoom-pill-{tab_id}"))
-            .role("button")
-            .label(format!("Page zoom {percent}%"))
-            .h(22.0)
-            .px(8.0)
-            .gap(4.0)
-            .items_center()
-            .radius(11.0)
-            .fill(c.secondary)
-            .child(
-                icon(if tab.zoom_factor > 1.0 { &i::ZOOM_IN } else { &i::ZOOM_OUT }, 11.0)
+        // React's `rounded-full bg-control-fill shadow-control hover:bg-control-fill-hover`: the
+        // secondary button as a pill, at the `xs` height (React's 22 px is off the button scale).
+        let trigger = Button::new(format!("{percent}%"))
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .round()
+            .leading(
+                icon(if tab.zoom_factor > 1.0 { &i::ZOOM_IN } else { &i::ZOOM_OUT }, 12.0)
                     .color(c.secondary_foreground),
             )
-            .child(text(format!("{percent}%")).font(mono(12.0, 500.0, 16.0)).color(c.foreground))
+            .build(t)
+            .key(format!("browser-zoom-pill-{tab_id}"))
+            .label(format!("Page zoom {percent}%"))
+            .help("Adjust page zoom")
             .on_press(move |s: &mut State| s.overlays.open(open_key.clone()));
         let reset_id = tab_id.to_owned();
         let header = row()
             .w_full()
             .justify_between()
             .items_center()
-            .child(text("Page zoom").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+            .child(text("Page zoom").font(TEXT_XS_MEDIUM).color(c.foreground))
             .child(
-                text("Reset")
+                Button::new("Reset")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .ink(c.secondary_foreground)
+                    .build(t)
                     .key(format!("browser-zoom-reset-{tab_id}"))
-                    .role("button")
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(c.secondary_foreground)
                     .on_press(move |s: &mut State| s.browser_reset_zoom(&reset_id)),
             );
         let presets = row().w_full().gap(4.0).children(ZOOM_PRESETS.iter().map(|&preset| {
@@ -86,10 +89,14 @@ impl State {
                 .h(26.0)
                 .center()
                 .radius(6.0)
-                .fill(if active { c.foreground.alpha(0.1) } else { c.foreground.alpha(0.0) })
+                .fill(if active { c.foreground.alpha(MENU_PICKED) } else { c.foreground.alpha(0.0) })
+                .hover(c.foreground.alpha(MENU_HIGHLIGHT))
+                .press(c.foreground.alpha(MENU_PICKED))
+                .focusable(true)
+                .focus_ring(2.0, 0.0, c.focus_ring)
                 .child(
                     text(format!("{}%", (preset * 100.0).round() as i64))
-                        .font(mono(12.0, 500.0, 16.0))
+                        .font(MONO_XS_MEDIUM)
                         .color(if active { c.foreground } else { c.muted_foreground }),
                 )
                 .on_press(move |s: &mut State| s.browser_set_zoom(&id, preset))
@@ -116,7 +123,6 @@ impl State {
 
     /// `BrowserZoomStepper`: −, the percent (resets), +.
     pub(super) fn browser_zoom_stepper(&self, t: &'static Tokens, tab_id: &str, phone: bool) -> El {
-        let c = &t.colors;
         let zoom = self.browser.session.tabs.get(tab_id).map_or(1.0, |tb| tb.zoom_factor);
         let disabled = self.browser_read_only(tab_id);
         let size = if phone { ButtonSize::Touch } else { ButtonSize::IconXs };
@@ -133,13 +139,14 @@ impl State {
             .build(t)
             .key(format!("browser-zoom-in-{tab_id}"))
             .on_press(move |s: &mut State| s.browser_step_zoom(&in_id, true));
-        let percent = text(format!("{}%", (zoom * 100.0).round() as i64))
+        // A ghost `xs` button; the floor width keeps the stepper still as the figure changes.
+        let percent = Button::new(format!("{}%", (zoom * 100.0).round() as i64))
+            .variant(ButtonVariant::Ghost)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+            .build(t)
             .key(format!("browser-zoom-percent-{tab_id}"))
-            .role("button")
             .label("Reset zoom")
-            .font(mono(12.0, 500.0, 16.0))
-            .color(c.foreground)
-            .w(44.0)
+            .min_w(44.0)
             .on_press(move |s: &mut State| s.browser_reset_zoom(&reset_id));
         row()
             .gap(4.0)
@@ -161,51 +168,18 @@ impl State {
             return None;
         }
         let c = &t.colors;
-        let target_h = if phone { 44.0 } else { 32.0 };
-        let control_h = if phone { 36.0 } else { 24.0 };
-        let preset_row = row()
-            .h(control_h)
-            .padding(2.0)
-            .gap(2.0)
-            .radius(8.0)
-            .fill(c.muted.alpha(0.5))
-            .children(
-                [
-                    ViewportPreset::Desktop,
-                    ViewportPreset::Tablet,
-                    ViewportPreset::Mobile,
-                ]
-                .iter()
-                .map(|preset| {
-                    let preset = *preset;
-                    let active = tab.viewport_preset == preset;
-                    let id = tab_id.to_owned();
-                    let glyph = match preset {
-                        ViewportPreset::Desktop => &i::MONITOR,
-                        ViewportPreset::Tablet => &i::TABLET,
-                        ViewportPreset::Mobile => &i::SMARTPHONE,
-                    };
-                    row()
-                        .key(format!("browser-viewport-{}-{tab_id}", preset.as_str()))
-                        .role("button")
-                        .label(format!("{} viewport", preset.label()))
-                        .w(if phone { 44.0 } else { 28.0 })
-                        .h_full()
-                        .center()
-                        .radius(6.0)
-                        .fill(if active {
-                            c.background
-                        } else {
-                            c.background.alpha(0.0)
-                        })
-                        .child(icon(glyph, 13.0).color(if active {
-                            c.foreground
-                        } else {
-                            c.muted_foreground
-                        }))
-                        .on_press(move |s: &mut State| s.browser_set_viewport_preset(&id, preset))
-                }),
-            );
+        // React's bar is 38 px; the segmented track (28 px segments in a 3 px inset) needs 34.
+        let target_h = if phone { 44.0 } else { 38.0 };
+        const PRESETS: [ViewportPreset; 3] = [ViewportPreset::Desktop, ViewportPreset::Tablet, ViewportPreset::Mobile];
+        let names = PRESETS.map(|p| p.label());
+        let glyphs: [&'static rune::Icon; 3] = [&i::MONITOR, &i::TABLET, &i::SMARTPHONE];
+        let active = PRESETS.iter().position(|p| *p == tab.viewport_preset).unwrap_or(0);
+        let pick_id = tab_id.to_owned();
+        let preset_row = ui::base::panel_styles::Segmented::new("Viewport preset", &names, active)
+            .icons(&glyphs)
+            .build(t, &format!("browser-viewport-{tab_id}"), false, move |s: &mut State, i: usize| {
+                s.browser_set_viewport_preset(&pick_id, PRESETS[i]);
+            });
         let dims = resolve_viewport_dimensions(
             tab.viewport_preset,
             tab.viewport_orientation,
@@ -217,9 +191,14 @@ impl State {
             "Auto".to_owned()
         };
         let rotate_id = tab_id.to_owned();
-        let orientation = row()
+        // React's `bg-control-fill shadow-control hover:bg-control-fill-hover` rotate button; here
+        // it also carries the dimensions as its label.
+        let orientation = Button::new(size)
+            .variant(ButtonVariant::Secondary)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+            .leading(icon(&i::ROTATE_CW, 12.0).color(c.muted_foreground))
+            .build(t)
             .key(format!("browser-viewport-orientation-{tab_id}"))
-            .role("button")
             .label(format!(
                 "Rotate viewport (currently {})",
                 if tab.viewport_orientation == ViewportOrientation::Portrait {
@@ -228,14 +207,7 @@ impl State {
                     "landscape"
                 }
             ))
-            .h(control_h)
-            .px(8.0)
-            .gap(5.0)
-            .items_center()
-            .radius(7.0)
-            .fill(c.secondary.alpha(0.5))
-            .child(icon(&i::ROTATE_CW, 12.0).color(c.muted_foreground))
-            .child(text(size).font(mono(11.0, 500.0, 14.0)).color(c.foreground))
+            .help("Rotate portrait / landscape")
             .on_press(move |s: &mut State| s.browser_toggle_viewport_orientation(&rotate_id));
         Some(
             row()
@@ -356,8 +328,9 @@ impl State {
         let c = &t.colors;
         let (edit_id, submit_id, key_id) = (tab_id.to_owned(), tab_id.to_owned(), tab_id.to_owned());
         let (prev_id, next_id, close_id) = (tab_id.to_owned(), tab_id.to_owned(), tab_id.to_owned());
-        let input = text_input(&find.edit, sans(12.0, 400.0, 18.0))
+        let input = text_input(&find.edit, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_XS })
             .single_line()
+            .align_y(rune::Align::Center)
             .key(format!("browser-find-input-{tab_id}"))
             .role("searchbox")
             .label("Find in page")
@@ -374,7 +347,7 @@ impl State {
                 let backward = tx.mods().shift;
                 s.browser_find(&submit_id, backward);
             })
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 let rt = s.browser.panes.get_mut(&edit_id).expect("browser pane");
                 &mut rt.find.get_or_insert_with(Default::default).edit
             });
@@ -419,7 +392,7 @@ impl State {
                 .child(
                     text(status)
                         .key(format!("browser-find-status-{tab_id}"))
-                        .font(mono(12.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground),
                 )
                 .child(prev)
@@ -462,7 +435,7 @@ impl State {
             "Global agent profile, shared across all projects"
         };
         let title = ui::chat::consent::title(action, file);
-        let small = sans(12.0, 400.0, 16.0);
+        let small = TEXT_XS;
         let mut facts = col()
             .grow(1.0)
             .min_w(0.0)
@@ -472,7 +445,7 @@ impl State {
                     .gap(6.0)
                     .items_center()
                     .flex_wrap()
-                    .child(text(title).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                    .child(text(title).font(TEXT_XS_MEDIUM).color(c.foreground))
                     .child(
                         row()
                             .h(20.0)
@@ -480,7 +453,7 @@ impl State {
                             .items_center()
                             .radius(10.0)
                             .fill(c.primary.alpha(0.15))
-                            .child(text(profile).font(sans(12.0, 500.0, 16.0)).color(c.primary)),
+                            .child(text(profile).font(TEXT_XS_MEDIUM).color(c.primary)),
                     ),
             )
             .child(
@@ -491,11 +464,11 @@ impl State {
             );
         if file {
             let name = ticket.get("fileName").and_then(Value::as_str).unwrap_or(origin);
-            facts = facts.child(text(format!("File: {name}")).font(sans(12.0, 500.0, 16.0)).color(c.foreground).wrap_anywhere());
+            facts = facts.child(text(format!("File: {name}")).font(TEXT_XS_MEDIUM).color(c.foreground).wrap_anywhere());
         }
         facts = facts.child(
             text(address)
-                .font(mono(12.0, 400.0, 16.0))
+                .font(MONO_XS)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate(),
@@ -517,7 +490,7 @@ impl State {
                     .truncate(),
             );
         }
-        let armed = self.browser_consent_armed(&request);
+        let armed = self.consent_drawn(crate::consent_host::Surface::Strip, &request);
         let options: Vec<String> = ticket
             .get("options")
             .and_then(Value::as_array)
@@ -540,8 +513,7 @@ impl State {
                     .disabled(!armed)
                     .build(t)
                     .key(format!("browser-consent-strip-{option}"))
-                    .px(if phone { 12.0 } else { 8.0 })
-                    .on_press(move |s: &mut State| s.browser_consent_answer(request.clone(), opt.clone()))
+                    .on_press(move |s: &mut State| s.browser_consent_answer(crate::consent_host::Surface::Strip, request.clone(), opt.clone()))
             })
             .collect();
         let body = if phone {
@@ -593,19 +565,20 @@ impl State {
             .radius(12.0)
             .fill(c.card)
             .border(1.0, c.border)
-            .child(text(title).font(sans(14.0, 600.0, 20.0)).color(c.foreground).wrap_anywhere())
+            .child(text(title).font(TEXT_SM_SEMIBOLD).color(c.foreground).wrap_anywhere())
             .child(
                 col()
                     .w_full()
                     .max_h(240.0)
                     .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .child(text(message).font(sans(13.0, 400.0, 20.0)).color(c.foreground).wrap_anywhere()),
+                    .child(text(message).font(TEXT_SM).color(c.foreground).wrap_anywhere())
+                    .thin_bar(t),
             );
         let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
         if read_only {
             card = card.child(
                 text("The agent driving this tab will answer it. Stop the agent to answer it yourself.")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .wrap(),
             );
@@ -613,8 +586,9 @@ impl State {
             if dialog.kind == BrowserDialogKind::Prompt {
                 let (edit_id, submit_id) = (tab_id.to_owned(), tab_id.to_owned());
                 card = card.child(
-                    text_input(&rt.prompt_edit, sans(13.0, 400.0, 20.0))
+                    text_input(&rt.prompt_edit, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
                         .single_line()
+                        .align_y(rune::Align::Center)
                         .key(format!("browser-dialog-input-{tab_id}"))
                         .role("textbox")
                         .label("Answer")
@@ -626,7 +600,7 @@ impl State {
                         .border(1.0, c.border)
                         .autofocus()
                         .on_submit(move |s: &mut State, _tx: &mut Tx| s.browser_answer_dialog(&submit_id, true))
-                        .on_edit(move |s: &mut State| {
+                        .on_edit_menu(move |s: &mut State| {
                             &mut s.browser.panes.get_mut(&edit_id).expect("browser pane").prompt_edit
                         }),
                 );
@@ -688,8 +662,9 @@ impl State {
         let root = self.browser_project_root(tab_id).unwrap_or_default();
         let (edit_id, submit_id, ok_id, cancel_id, close_id) =
             (tab_id.clone(), tab_id.clone(), tab_id.clone(), tab_id.clone(), tab_id.clone());
-        let input = text_input(&pick.edit, sans(13.0, 400.0, 20.0))
+        let input = text_input(&pick.edit, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
             .single_line()
+            .align_y(rune::Align::Center)
             .key("browser-file-pick-input")
             .role("textbox")
             .label("Files")
@@ -702,7 +677,7 @@ impl State {
             .border(1.0, c.border)
             .autofocus()
             .on_submit(move |s: &mut State, _tx: &mut Tx| s.browser_submit_file_pick(&submit_id))
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 let rt = s.browser.panes.get_mut(&edit_id).expect("browser pane");
                 &mut rt.file_pick.as_mut().expect("file chooser open").edit
             });
@@ -725,7 +700,7 @@ impl State {
         if !root.is_empty() {
             dialog = dialog.child(
                 text(format!("Relative to {root}"))
-                    .font(mono(12.0, 400.0, 16.0))
+                    .font(MONO_XS)
                     .color(c.muted_foreground)
                     .wrap_anywhere(),
             );

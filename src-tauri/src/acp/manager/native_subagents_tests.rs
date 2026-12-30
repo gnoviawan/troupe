@@ -255,7 +255,11 @@ fn state_update_maps_each_end_state() {
             json!("completed"),
         ),
         // The child can no longer be observed: not an end, not a failure.
-        ("disconnected", json!({ "activity": "unknown" }), Value::Null),
+        (
+            "disconnected",
+            json!({ "activity": "unknown" }),
+            Value::Null,
+        ),
     ] {
         let state = Mutex::new(DriverState::new());
         claimed(route_session_update(&state, &spawned(ROOT, CHILD), 1));
@@ -361,8 +365,8 @@ fn rfd_sequence_reports_one_card_per_subagent_on_its_chat() {
         .collect();
     assert_eq!(
         routed.iter().map(Vec::len).collect::<Vec<_>>(),
-        [1, 0, 0, 1, 1, 1, 1],
-        "the launch prompt views are dropped; everything else lands once"
+        [1, 0, 0, 1, 1, 1, 2],
+        "the launch prompt views are dropped; everything else lands once, and the end closes the child's open call"
     );
 
     let card = routed[0].remove(0);
@@ -445,6 +449,18 @@ fn rfd_sequence_reports_one_card_per_subagent_on_its_chat() {
     };
     assert_eq!(end.tool_call_id.0.as_ref(), "termul-subagent:sess-child");
     assert_eq!(end.fields.status, Some(ToolCallStatus::Completed));
+    assert_eq!(
+        routed[6].remove(0),
+        json!({
+            "sessionId": ROOT,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "toolu_bash",
+                "status": "completed",
+                "_meta": { "claudeCode": { "parentToolUseId": "termul-subagent:sess-child" } },
+            },
+        })
+    );
 }
 
 #[test]
@@ -522,7 +538,10 @@ fn an_idle_rfd_child_runs_again_when_reused() {
 
     let running = rfd_state(ROOT, CHILD, json!({ "state": "running" }));
     let resumed = single(route_session_update(&state, &running, 4));
-    assert_eq!(resumed["update"]["toolCallId"], "termul-subagent:sess-child");
+    assert_eq!(
+        resumed["update"]["toolCallId"],
+        "termul-subagent:sess-child"
+    );
     assert_eq!(resumed["update"]["status"], "in_progress");
     let record = &resumed["update"]["_meta"]["termul/subagent"];
     assert_eq!(record["activity"], "running");
@@ -575,9 +594,11 @@ async fn idle_twice_fans_out_one_end_event() {
         json!({ "state": "idle", "stopReason": "end_turn" }),
     );
     for raw in [rfd_announce(ROOT, CHILD), idle.clone(), idle] {
-        assert!(deliver_session_update(&state, None, &sinks, &agent_id, &raw)
-            .await
-            .expect("fan out"));
+        assert!(
+            deliver_session_update(&state, None, &sinks, &agent_id, &raw)
+                .await
+                .expect("fan out")
+        );
     }
     let kinds: Vec<_> = sink.seen.lock().iter().map(|event| event.type_).collect();
     assert_eq!(
@@ -916,6 +937,7 @@ async fn rfd_updates_fan_out_on_the_chat_session() {
             crate::acp::events::EVENT_MESSAGE_CHUNK,
             crate::acp::events::EVENT_TOOL_CALL_UPDATE,
             crate::acp::events::EVENT_TOOL_CALL_UPDATE,
+            crate::acp::events::EVENT_TOOL_CALL_UPDATE,
         ]
     );
     assert!(seen.iter().all(|event| event.sid.as_deref() == Some(ROOT)));
@@ -931,6 +953,8 @@ async fn rfd_updates_fan_out_on_the_chat_session() {
         seen[4].payload["update"]["_meta"]["termul/subagent"]["activity"],
         "idle"
     );
+    assert_eq!(seen[5].payload["update"]["toolCallId"], "toolu_bash");
+    assert_eq!(seen[5].payload["update"]["status"], "completed");
 }
 
 fn record_of(routed: &Value) -> &Value {
@@ -1038,7 +1062,11 @@ fn a_title_update_without_a_state_updates_the_record() {
         json!({ "sessionUpdate": "subagent_update", "sessionId": CHILD, "description": null, "title": null }),
     );
     let change = single(route_session_update(&state, &cleared, 3));
-    assert_eq!(record_of(&change)["title"], "Subagent", "no title, no description");
+    assert_eq!(
+        record_of(&change)["title"],
+        "Subagent",
+        "no title, no description"
+    );
     assert!(record_of(&change).get("description").is_none());
 }
 
@@ -1163,7 +1191,11 @@ fn tool_calls_replayed_by_session_load_are_not_mapped() {
         route_session_update(&state, &call, 1),
         SessionRoute::PassThrough
     );
-    assert!(state.lock().subagent_records().record(ROOT, "toolu_old").is_none());
+    assert!(state
+        .lock()
+        .subagent_records()
+        .record(ROOT, "toolu_old")
+        .is_none());
 }
 
 fn codex_config(args: Vec<String>) -> AgentConfig {
@@ -1221,7 +1253,10 @@ fn native_form_is_offered_to_the_verified_codex_adapter() {
         json!({ "name": "@agentclientprotocol/codex-acp", "version": "2.5.0-beta.1" }).to_string(),
     )
     .expect("manifest");
-    assert!(!advertised(&installed), "a prerelease is not the verified wire");
+    assert!(
+        !advertised(&installed),
+        "a prerelease is not the verified wire"
+    );
 }
 
 const CODEX_CHILD: &str = "sess-root:subagent:thread-7";

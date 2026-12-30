@@ -40,6 +40,12 @@ interface PaneDndContextValue {
   startTabDrag: (tabId: string, paneId: string, event: React.DragEvent) => void
   startFileDrag: (filePath: string, event: React.DragEvent) => void
   startChatDrag: (sessionId: string, event: React.DragEvent) => void
+  /**
+   * End a chat drag, as `dragend` does. A drop that unmounts the dragged row
+   * (a Rail reorder that moves it out of the list) gets no `dragend` on the
+   * document, so its drop handler ends the drag itself.
+   */
+  endChatDrag: () => void
   handleDrop: (targetPaneId: string, position: DropPosition, event: React.DragEvent) => void
   handleTabReorder: (
     sourcePaneId: string,
@@ -66,6 +72,7 @@ const fallbackContext: PaneDndContextValue = {
   startTabDrag: noop,
   startFileDrag: noop,
   startChatDrag: noop,
+  endChatDrag: noop,
   handleDrop: noop,
   handleTabReorder: noop
 }
@@ -170,20 +177,20 @@ export function PaneDndProvider({ children }: PaneDndProviderProps): React.JSX.E
     setReorderPreviewState(null)
   }, [])
 
+  const endChatDrag = useCallback((): void => {
+    setIsDragging(false)
+    setDragPayload(null)
+    clearPreviewTarget()
+    clearReorderPreview()
+  }, [clearPreviewTarget, clearReorderPreview])
+
   // Track drag state via document-level events
   useEffect(() => {
-    const handleDragEnd = (): void => {
-      setIsDragging(false)
-      setDragPayload(null)
-      clearPreviewTarget()
-      clearReorderPreview()
-    }
-
-    document.addEventListener('dragend', handleDragEnd)
+    document.addEventListener('dragend', endChatDrag)
     return () => {
-      document.removeEventListener('dragend', handleDragEnd)
+      document.removeEventListener('dragend', endChatDrag)
     }
-  }, [clearPreviewTarget, clearReorderPreview])
+  }, [endChatDrag])
 
   const startTabDrag = useCallback(
     (tabId: string, paneId: string, event: React.DragEvent) => {
@@ -402,6 +409,7 @@ export function PaneDndProvider({ children }: PaneDndProviderProps): React.JSX.E
       startTabDrag,
       startFileDrag,
       startChatDrag,
+      endChatDrag,
       handleDrop,
       handleTabReorder
     }),
@@ -418,6 +426,7 @@ export function PaneDndProvider({ children }: PaneDndProviderProps): React.JSX.E
       startTabDrag,
       startFileDrag,
       startChatDrag,
+      endChatDrag,
       handleDrop,
       handleTabReorder
     ]

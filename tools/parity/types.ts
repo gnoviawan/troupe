@@ -23,6 +23,12 @@ export const CLIENTS: readonly Client[] = ['react', 'tauri', 'rune-web', 'rune-d
  * acted: the element's centre, `at` (an offset from its top-left corner, for
  * a spot inside a canvas), or `frac` (a fraction of its size, for a drop
  * zone such as a pane's edge).
+ *
+ * A mirror client (Rune) looks a `css` target up by the name its selector
+ * gives (`:has-text`, `aria-label`, `title`, `role=…[name=…]`). `mirror`
+ * names the spot instead when the selector's name is ambiguous there: the
+ * element whose text contains `text`, at its substring `part` (a link inside
+ * a paragraph, which Rune mirrors as one text run).
  */
 export type Target =
   | { testId: string }
@@ -31,7 +37,12 @@ export type Target =
       label: string
       role?: 'button' | 'tab' | 'menuitem' | 'option' | 'switch' | 'combobox' | 'checkbox' | 'link'
     }
-  | { css: string; at?: { x: number; y: number }; frac?: { x: number; y: number } }
+  | {
+      css: string
+      at?: { x: number; y: number }
+      frac?: { x: number; y: number }
+      mirror?: { text: string; part?: string }
+    }
   /** A point in the window, for a client with no DOM to name targets in. */
   | { point: { x: number; y: number } }
 
@@ -142,6 +153,12 @@ export interface Surface {
    * `--against`: `tauri` for a surface the web client cannot render.
    */
   reference?: Client
+  /**
+   * Signed in to the Troupe Connect fixture (`connect-fixture.ts`): its API is
+   * answered in the page and the client has no server token, so it opens Your
+   * computers (React from its hosted build, Rune on its token screen).
+   */
+  connect?: true
   /** Start on this hash route (`#/snapshots`) and wait for `ready` instead of the dashboard text. */
   start?: { hash: string; ready: string }
   /** DOM selector of the surface's region, measured in the reference after each step. */

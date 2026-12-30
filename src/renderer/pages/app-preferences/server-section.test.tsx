@@ -11,13 +11,22 @@ import type { ServerSetupAnswers } from '@shared/types/server-setup.types'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { api, tauriRef, remotePolicyRef, retryServerRemotePolicyMock } = vi.hoisted(() => ({
-  api: { getServerConfig: vi.fn(), validate: vi.fn(), applyServerConfig: vi.fn() },
-  tauriRef: { current: false },
-  remotePolicyRef: {
-    current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
-  },
-  retryServerRemotePolicyMock: vi.fn()
+const { api, tauriRef, remotePolicyRef, retryServerRemotePolicyMock, createPairingMock } =
+  vi.hoisted(() => ({
+    api: { getServerConfig: vi.fn(), validate: vi.fn(), applyServerConfig: vi.fn() },
+    tauriRef: { current: false },
+    remotePolicyRef: {
+      current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
+    },
+    retryServerRemotePolicyMock: vi.fn(),
+    createPairingMock: vi.fn()
+  }))
+
+vi.mock('@/lib/acp-transport', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-transport')>()),
+  getAcpTransport: () => ({
+    createPairing: (access: string) => createPairingMock(access)
+  })
 }))
 
 vi.mock('@/lib/tauri-runtime', () => ({
@@ -42,6 +51,7 @@ vi.mock('qrcode.react', () => ({
   QRCodeSVG: ({ value }: { value: string }) => <div data-testid="server-qr" data-value={value} />
 }))
 
+import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { ServerSection } from './server-section'
 
 const CONFIG: ServerSetupAnswers = {
@@ -61,6 +71,10 @@ beforeEach(() => {
   api.getServerConfig.mockResolvedValue({
     success: true,
     data: { config: CONFIG, lanHost: '192.168.1.42' }
+  })
+  createPairingMock.mockResolvedValue({
+    url: 'http://192.168.1.42:8080/#pair=code-1&host=h1&key=k1',
+    expiresAt: Date.now() + 120_000
   })
   api.validate.mockResolvedValue({ success: true, data: { ok: true, fieldErrors: {} } })
   api.applyServerConfig.mockResolvedValue({
@@ -82,7 +96,8 @@ describe('ServerSection', () => {
     expect(api.getServerConfig).not.toHaveBeenCalled()
   })
 
-  it('loads the current config, hosts the reconfigure wizard, and renders the connect QR card', async () => {
+  it('loads the current config and hosts the reconfigure wizard without the writes switch or QR (#2840)', async () => {
+    window.sessionStorage.setItem('troupe.hostLocalToken', 'host-local-proof')
     render(<ServerSection />)
 
     await waitFor(() =>
@@ -90,12 +105,32 @@ describe('ServerSection', () => {
     )
     expect(api.getServerConfig).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('Port')).toHaveValue(8080)
-    // The public-bind config surfaces the remote-writes question.
-    expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).toBeChecked()
-    expect(screen.getByText('Connect another device')).toBeInTheDocument()
-    expect(screen.getByTestId('server-qr').getAttribute('data-value')).toBe(
-      'http://192.168.1.42:8080/'
+    // "Let other devices make changes" lives in Remote access now, and applies live.
+    expect(screen.queryByRole('switch', { name: 'Let other devices make changes' })).toBeNull()
+    expect(screen.queryByText('Connect another device')).toBeNull()
+    expect(screen.queryByText('Tunnel address')).toBeNull()
+    expect(screen.queryByTestId('server-qr')).toBeNull()
+    expect(createPairingMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the writes switch for a browser that cannot change it live in Remote access', async () => {
+    render(<ServerSection />)
+    await waitFor(() =>
+      expect(screen.getByRole('form', { name: 'Server settings' })).toBeInTheDocument()
     )
+    expect(
+      screen.getByRole('switch', { name: 'Let other devices make changes' })
+    ).toBeInTheDocument()
+  })
+
+  it('links to Remote access with the Who can connect row', async () => {
+    useSettingsModalStore.setState({ view: 'app', appPage: 'about' })
+    render(<ServerSection />)
+
+    expect(await screen.findByText('Who can connect')).toBeInTheDocument()
+    expect(screen.getByText('Devices and access are in Remote access.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remote access' }))
+    expect(useSettingsModalStore.getState().appPage).toBe('remote-access')
   })
 
   it('warns that saving restarts the server', async () => {
@@ -104,22 +139,7 @@ describe('ServerSection', () => {
     await waitFor(() => expect(screen.getByText(/restarts the server/)).toBeInTheDocument())
   })
 
-  it('renders disabled write controls with the exact view-only administrator text', async () => {
-    remotePolicyRef.current = 'view-only'
-    render(<ServerSection />)
-
-    await waitFor(() =>
-      expect(screen.getByRole('form', { name: 'Server settings' })).toBeInTheDocument()
-    )
-    expect(
-      screen.getAllByText('Limited to view-only by your administrator').length
-    ).toBeGreaterThan(0)
-    expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).toBeDisabled()
-    expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Copy server link' })).toBeEnabled()
-  })
-
-  it('renders disabled remote controls with the exact off administrator text', async () => {
+  it('locks the bind address under the off administrator policy', async () => {
     remotePolicyRef.current = 'off'
     render(<ServerSection />)
 
@@ -128,11 +148,7 @@ describe('ServerSection', () => {
     )
     const hostSelect = screen.getByLabelText('Where can Troupe be reached?')
     await waitFor(() => expect(hostSelect).toHaveTextContent('Only this computer'))
-    expect(screen.getAllByText('Turned off by your administrator').length).toBeGreaterThan(0)
     expect(hostSelect).toBeDisabled()
-    expect(screen.queryByRole('switch', { name: 'Let other devices make changes' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Copy server link' })).toBeDisabled()
-    expect(screen.queryByTestId('server-qr')).toBeNull()
   })
 
   it('shows a retryable error when the config cannot be loaded', async () => {
@@ -152,59 +168,4 @@ describe('ServerSection', () => {
     )
     expect(api.getServerConfig).toHaveBeenCalledTimes(2)
   })
-})
-
-it.each([
-  ['off', 'Turned off by your administrator'],
-  ['view-only', 'Limited to view-only by your administrator'],
-  ['unresolved', null]
-] as const)('locks tunnel administration for %s', async (policy, copy) => {
-  remotePolicyRef.current = policy
-  api.getServerConfig.mockResolvedValue({ success: true, data: { config: CONFIG } })
-  render(<ServerSection />)
-  expect(await screen.findByRole('button', { name: 'Save and start tunnel' })).toBeDisabled()
-  if (copy) expect(screen.getAllByText(copy).length).toBeGreaterThan(0)
-})
-
-it('shares the auxiliary Named token on a fresh host-local mount', async () => {
-  remotePolicyRef.current = 'unrestricted'
-  api.getServerConfig.mockResolvedValue({ success: true, data: { config: CONFIG } })
-  window.sessionStorage.setItem('troupe.hostLocalToken', 'host-proof')
-  const writeText = vi.fn().mockResolvedValue(undefined)
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () => ({
-        success: true,
-        data: url.endsWith('/share')
-          ? {
-              tunnel: 'https://troupe.example.com#token=auxiliary-token'
-            }
-          : {
-              tunnelMode: {
-                mode: 'named',
-                tunnelId: 'abc',
-                credentialsFile: '/host/c.json',
-                hostname: 'troupe.example.com'
-              },
-              tunnel: 'https://troupe.example.com'
-            }
-      })
-    }))
-  )
-  render(<ServerSection />)
-  await waitFor(() =>
-    expect(screen.getByTestId('server-qr')).toHaveAttribute(
-      'data-value',
-      'https://troupe.example.com#token=auxiliary-token'
-    )
-  )
-  fireEvent.click(screen.getByRole('button', { name: /Copy.*link/i }))
-  await waitFor(() =>
-    expect(writeText).toHaveBeenCalledWith('https://troupe.example.com#token=auxiliary-token')
-  )
-  window.sessionStorage.clear()
-  vi.unstubAllGlobals()
 })

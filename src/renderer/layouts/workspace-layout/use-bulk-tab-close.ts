@@ -12,12 +12,38 @@ import { closeWorkspaceTab } from '@/lib/workspace-tab-close'
 import { useConfirmTerminalClose } from '@/stores/app-settings-store'
 import { useEditorStore } from '@/stores/editor-store'
 import { useTerminalStore } from '@/stores/terminal-store'
-import { editorTabId, useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace-store'
+import {
+  editorTabId,
+  getAllLeafPanes,
+  useWorkspaceStore,
+  type WorkspaceTab
+} from '@/stores/workspace-store'
 
-function closeBulkEditorTab(filePath: string, approvedDirty: ReadonlySet<string>): void {
+function removeEditorTabFromWorkspace(tabId: string, paneId?: string): void {
+  const workspace = useWorkspaceStore.getState()
+  if (paneId && typeof workspace.closeTab === 'function') {
+    workspace.closeTab(paneId, tabId)
+  } else {
+    workspace.removeTab(tabId)
+  }
+}
+
+function anyOtherPaneHoldsEditorTab(tabId: string, closingPaneId?: string): boolean {
+  if (!closingPaneId) return false
+  return getAllLeafPanes(useWorkspaceStore.getState().root).some(
+    (leaf) => leaf.id !== closingPaneId && leaf.tabs.some((tab) => tab.id === tabId)
+  )
+}
+
+function closeBulkEditorTab(
+  filePath: string,
+  approvedDirty: ReadonlySet<string>,
+  paneId?: string
+): void {
+  const tabId = editorTabId(filePath)
   const fileState = useEditorStore.getState().openFiles.get(filePath)
   if (!fileState) {
-    useWorkspaceStore.getState().removeTab(editorTabId(filePath))
+    removeEditorTabFromWorkspace(tabId, paneId)
     return
   }
   if (fileNeedsAttention(fileState) && !approvedDirty.has(filePath)) {
@@ -28,14 +54,18 @@ function closeBulkEditorTab(filePath: string, approvedDirty: ReadonlySet<string>
     })
     return
   }
+  if (anyOtherPaneHoldsEditorTab(tabId, paneId)) {
+    removeEditorTabFromWorkspace(tabId, paneId)
+    return
+  }
   if (useEditorStore.getState().closeFileIfIdle(filePath)) {
-    useWorkspaceStore.getState().removeTab(editorTabId(filePath))
+    removeEditorTabFromWorkspace(tabId, paneId)
     return
   }
   void logFrontendError({
     level: 'warn',
     source: 'WorkspaceLayout.bulkClose',
-    message: `bulk close: editor tab ${editorTabId(filePath)} did not close`
+    message: `bulk close: editor tab ${tabId} did not close`
   })
 }
 
@@ -62,7 +92,7 @@ export function useBulkTabClose({
   // by the aggregate confirmation (Save & Close / Don't Save) — anything else
   // dirty at execute time is skipped rather than discarded without consent.
   const closeBulkTabNow = useCallback(
-    (tab: WorkspaceTab, approvedDirty: ReadonlySet<string>): void => {
+    (tab: WorkspaceTab, approvedDirty: ReadonlySet<string>, paneId?: string): void => {
       closeWorkspaceTab(
         tab,
         {
@@ -87,11 +117,12 @@ export function useBulkTabClose({
             return false
           },
           editor: (editorTab) => {
-            closeBulkEditorTab(editorTab.filePath, approvedDirty)
+            closeBulkEditorTab(editorTab.filePath, approvedDirty, paneId)
             return false
           }
         },
-        'WorkspaceLayout.bulkClose'
+        'WorkspaceLayout.bulkClose',
+        paneId
       )
     },
     [closeTerminalTabByTabId]
@@ -99,9 +130,9 @@ export function useBulkTabClose({
 
   // One throwing close primitive must not skip the remaining targets.
   const closeBulkTabSafely = useCallback(
-    (tab: WorkspaceTab, approvedDirty: ReadonlySet<string>): void => {
+    (tab: WorkspaceTab, approvedDirty: ReadonlySet<string>, paneId?: string): void => {
       try {
-        closeBulkTabNow(tab, approvedDirty)
+        closeBulkTabNow(tab, approvedDirty, paneId)
       } catch (error) {
         void logFrontendError({
           level: 'warn',
@@ -129,7 +160,7 @@ export function useBulkTabClose({
   // `onCloseTabs` from WorkspaceTabBar: compute the confirm-required subset
   // once, then either close everything directly or open ONE aggregate dialog.
   const handleCloseTabs = useCallback(
-    (targetTabs: WorkspaceTab[]): void => {
+    (targetTabs: WorkspaceTab[], paneId?: string): void => {
       // The aggregate request is single-slot — never overwrite a pending one.
       if (bulkClose) {
         void logFrontendError({
@@ -178,13 +209,14 @@ export function useBulkTabClose({
 
       if (!confirmRequired) {
         for (const tab of actionable) {
-          closeBulkTabSafely(tab, NO_APPROVED_DIRTY)
+          closeBulkTabSafely(tab, NO_APPROVED_DIRTY, paneId)
         }
         return
       }
 
       setBulkClose({
         tabs: actionable,
+        paneId,
         terminalCount: terminalTabs.length,
         dirtyFilePaths
       })
@@ -225,7 +257,7 @@ export function useBulkTabClose({
         }
       }
       for (const tab of bulkClose.tabs) {
-        closeBulkTabSafely(tab, approvedDirty)
+        closeBulkTabSafely(tab, approvedDirty, bulkClose.paneId)
       }
       setBulkClose(null)
     } catch (error) {
@@ -251,7 +283,7 @@ export function useBulkTabClose({
         ? bulkApprovedDirtyPaths(bulkClose.tabs)
         : NO_APPROVED_DIRTY
     for (const tab of bulkClose.tabs) {
-      closeBulkTabSafely(tab, approvedDirty)
+      closeBulkTabSafely(tab, approvedDirty, bulkClose.paneId)
     }
     setBulkClose(null)
   }, [bulkClose, bulkApprovedDirtyPaths, closeBulkTabSafely])

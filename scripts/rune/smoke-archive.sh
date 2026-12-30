@@ -3,25 +3,45 @@
 # its own troupe-server, that server answers /health, and the window draws. Saves a frame through
 # the live driver and the window's text (one line per element) beside it. Linux needs a display
 # (xvfb-run on CI); Windows uses smoke-archive.ps1.
-#   scripts/rune/smoke-archive.sh <unpacked archive dir> <png path>
+#   scripts/rune/smoke-archive.sh <unpacked archive dir> <png path> [expected version]
 set -euo pipefail
 
 dir=$(cd "$1" && pwd)
 png=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+expected=${3:-}
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 data="$tmp/data"
 sock="$tmp/drive.sock"
 
-echo "VERSION: $(cat "$dir/VERSION")"
-echo "troupe-server --version: $("$dir/troupe-server" --version)"
+version=$(tr -d '[:space:]' < "$dir/VERSION")
+server_version_line=$("$dir/troupe-server" --version)
+echo "VERSION: $version"
+echo "troupe-server --version: $server_version_line"
+
+# The archive, the version it was dispatched for and the server inside it must
+# agree: a mismatch means the handoff would fetch a different Rune than this
+# archive carries (S080 C1).
+expected=${expected:-$version}
+if [[ "$version" != "$expected" ]]; then
+  echo "the archive's VERSION is $version, expected $expected" >&2
+  exit 1
+fi
+server_version=${server_version_line#troupe-server }
+server_version=${server_version%% *}
+if [[ "$server_version" != "$expected" ]]; then
+  echo "troupe-server reports $server_version, expected $expected" >&2
+  exit 1
+fi
 
 RUNE_DRIVE_SOCK="$sock" TROUPE_RUNE_DATA_DIR="$data" "$dir/troupe-rune" > "$tmp/app.log" 2>&1 &
 app=$!
 cleanup() {
   kill "$app" 2>/dev/null || true
   wait "$app" 2>/dev/null || true
-  rm -rf "$tmp"
+  # The app's own troupe-server can outlive the launcher for a moment and still be writing
+  # under $data, so a failed removal of the throwaway dir must not fail a passing smoke.
+  rm -rf "$tmp" 2>/dev/null || true
 }
 trap cleanup EXIT
 fail() {

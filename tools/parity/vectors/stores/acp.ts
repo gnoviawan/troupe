@@ -211,6 +211,7 @@ export const acpRecorder: StoreRecorder = {
     'src/renderer/components/chat/terminal-output.ts',
     'src/renderer/components/chat/handoff-summary.ts',
     'src/renderer/stores/acp-store/subagent-lifecycle.ts',
+    'src/renderer/stores/acp-store/older-tool-calls.ts',
     'src/renderer/stores/acp-store/subagent-transcript.ts',
     'src/renderer/stores/acp-store/child-approvals.ts',
     'src/renderer/stores/acp-store/slices/prompt.ts',
@@ -393,7 +394,7 @@ function peekSeq(): number {
   return (shared as unknown as { peekSeqCounter: () => number }).peekSeqCounter()
 }
 
-import { transcriptScenarios } from './acp-scenarios'
+import { opencodeNoticeScenarios, transcriptScenarios } from './acp-scenarios'
 import { agentCommandScenarios } from './acp-scenarios-agent-commands'
 import { agentScenarios } from './acp-scenarios-agents'
 import { authRetryScenarios } from './acp-scenarios-auth-retry'
@@ -416,7 +417,8 @@ import { reconcileScenarios } from './acp-scenarios-reconcile'
 import { reopenSwitchScenarios } from './acp-scenarios-reopen-switch'
 import { restoreScenarios } from './acp-scenarios-restore'
 import { rosterScenarios } from './acp-scenarios-roster'
-import { sessionScenarios } from './acp-scenarios-session'
+import { queuedFileScenarios, sessionScenarios } from './acp-scenarios-session'
+import { steerScenarios } from './acp-scenarios-steer'
 import { subagentScenarios } from './acp-scenarios-subagents'
 import { armScenarios, pendingPickScenarios, switchScenarios } from './acp-scenarios-switch'
 import { switchRunScenarios } from './acp-scenarios-switch-run'
@@ -456,5 +458,8 @@ export const acpScenarios = [
   ...pendingPickScenarios,
   ...launcherOptionScenarios,
   ...switchRunScenarios,
-  ...reopenSwitchScenarios
+  ...reopenSwitchScenarios,
+  ...steerScenarios,
+  ...opencodeNoticeScenarios,
+  ...queuedFileScenarios
 ]

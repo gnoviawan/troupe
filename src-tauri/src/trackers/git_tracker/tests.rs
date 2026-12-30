@@ -1475,6 +1475,72 @@ async fn a_cwd_snapshot_requested_while_one_runs_gets_that_result() {
     assert_eq!(GitTracker::poll_git_snapshot(cwd).await, (None, None));
 }
 
+// Unix: git runs the fsmonitor hook through `sh`, once per `git status`.
+#[cfg(unix)]
+#[test]
+fn terminals_in_one_cwd_share_one_git_status() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if git_missing() {
+        return;
+    }
+    let shared = init_repo("poll-shared");
+    let other = init_repo("poll-other");
+    let logs = tempfile::tempdir().expect("temp dir");
+    let mut status_runs = Vec::new();
+    for (name, repo) in [("shared", &shared), ("other", &other)] {
+        std::fs::write(repo.join("new.txt"), "x\n").unwrap();
+        git(repo, &["checkout", "-qb", name]);
+        let log = logs.path().join(name);
+        let hook = logs.path().join(format!("{name}.sh"));
+        std::fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\necho run >> '{}'\nprintf 'token\\0/\\0'\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(repo, &["config", "core.fsmonitor", hook.to_str().unwrap()]);
+        status_runs.push(log);
+    }
+
+    let tracker = GitTracker::new(TerminalEventHub::standalone());
+    let terminals = [
+        ("t1", &shared, "shared"),
+        ("t2", &shared, "shared"),
+        ("t3", &shared, "shared"),
+        ("t4", &shared, "shared"),
+        ("t5", &other, "other"),
+    ];
+    for (id, repo, _) in terminals {
+        tracker.terminal_states.write().insert(
+            id.to_string(),
+            GitState {
+                _terminal_id: id.to_string(),
+                last_known_branch: None,
+                last_known_cwd: repo.to_string_lossy().into_owned(),
+                last_known_status: None,
+            },
+        );
+    }
+    tracker.refresh_tracked_terminals();
+
+    let runs: Vec<usize> = status_runs
+        .iter()
+        .map(|log| std::fs::read_to_string(log).unwrap().lines().count())
+        .collect();
+    assert_eq!(runs, [1, 1], "git status runs per cwd");
+    for (id, _, branch) in terminals {
+        assert_eq!(tracker.get_branch(id).as_deref(), Some(branch), "{id}");
+        assert_eq!(tracker.get_status(id).map(|s| s.untracked), Some(1), "{id}");
+    }
+    std::fs::remove_dir_all(&shared).ok();
+    std::fs::remove_dir_all(&other).ok();
+}
+
 // #1492: wholly-untracked directories must expand to their files in the
 // Changes panel, and a directory path must never reach the diff loader.
 #[test]

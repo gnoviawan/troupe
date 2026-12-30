@@ -10,6 +10,13 @@ Facts:
 - Install: Homebrew (`brew tap gnoviawan/termul && brew install --cask troupe`), the install script, or a download from https://github.com/gnoviawan/troupe/releases/latest
 - Old name: Troupe was called Termul before version 0.5.0. The Homebrew tap still has the old name: gnoviawan/termul.
 
+## Website
+
+- [Features](https://usetroupe.dev/features/): What Troupe does, on which platforms, and what it does not do.
+- [Pricing](https://usetroupe.dev/pricing/): Free. There is no paid plan, no trial and no account.
+- [FAQ](https://usetroupe.dev/faq/): Price, agents, platforms, phone access, servers, privacy, and how Troupe compares.
+- [Compare](https://usetroupe.dev/compare/): Troupe compared with T3 Code, Orca and Zed.
+
 ## Docs
 
 - [Docs home](https://usetroupe.dev/docs/): What Troupe is and the three ways to use it.

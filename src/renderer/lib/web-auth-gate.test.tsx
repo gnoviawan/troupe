@@ -17,13 +17,25 @@
 
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { useProjectRegistry } from '@/hooks/use-project-registry'
+import { _setInitialDevicePairingForTesting, getInitialDevicePairing } from '@/lib/device-pairing'
+import { postJsonOnce } from '@/lib/ipc/http'
+import { logFrontendError } from '@/lib/log-api'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import {
   _resetWebAuthGateForTesting,
   checkWebAuthGate,
+  flagDeviceAuthenticated,
+  flagDeviceRejected,
+  flagDeviceTrustRefusal,
+  flagDeviceWaiting,
+  flagRemotePolicyOff,
   flagWebAuthUnauthorized,
+  getAuthRecoveryGeneration,
   getWebAuthGateState,
+  retryWebAuthGate,
   submitWebAuthToken,
   useWebAuthGate,
   useWebAuthGateOk
@@ -210,6 +222,72 @@ describe('web auth gate (lib)', () => {
     expect(getWebAuthToken()).toBe('fixed-token')
   })
 
+  it('flagDeviceAuthenticated returns only the waiting state to ok without probing', () => {
+    flagDeviceAuthenticated()
+    expect(getWebAuthGateState().status).toBe('checking')
+
+    flagDeviceWaiting()
+    expect(getWebAuthGateState().status).toBe('waiting')
+    const fetchCount = fetchMock.mock.calls.length
+    flagDeviceAuthenticated()
+
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(getWebAuthGateState().submitting).toBe(false)
+    expect(fetchMock.mock.calls.length).toBe(fetchCount)
+  })
+
+  it('stale initialDevicePairing does not reset waiting, rejected, or unauthorized gate state after a workspace remount', () => {
+    _setInitialDevicePairingForTesting({
+      code: 'pair-secret-1',
+      hostId: 'host-1',
+      fingerprint: 'fp-1'
+    })
+
+    // First QR boot uses the shortcut once to let WS connect and redeem the code.
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Device becomes pending approval; a workspace remount calling checkWebAuthGate
+    // must keep `waiting` and its comparison code intact.
+    flagDeviceWaiting('482910')
+    expect(getWebAuthGateState()).toMatchObject({ status: 'waiting', approvalCode: '482910' })
+    checkWebAuthGate()
+    expect(getWebAuthGateState()).toMatchObject({ status: 'waiting', approvalCode: '482910' })
+
+    // Operator rejects the device; a subsequent remount must keep `rejected` and
+    // clear the consumed initial pairing object.
+    flagDeviceRejected('DeviceApproval')
+    expect(getWebAuthGateState().status).toBe('rejected')
+    expect(getInitialDevicePairing()).toBeNull()
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('rejected')
+
+    // Even if initialDevicePairing were still set before waiting/rejected/cancel
+    // (without an earlier checkWebAuthGate call), active trust state wins.
+    _resetWebAuthGateForTesting()
+    _setInitialDevicePairingForTesting({
+      code: 'pair-secret-2',
+      hostId: 'host-1',
+      fingerprint: 'fp-1'
+    })
+    flagDeviceRejected('DeviceApproval')
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('rejected')
+    expect(getInitialDevicePairing()).toBeNull()
+
+    _resetWebAuthGateForTesting()
+    _setInitialDevicePairingForTesting({
+      code: 'pair-secret-3',
+      hostId: 'host-1',
+      fingerprint: 'fp-1'
+    })
+    flagWebAuthUnauthorized('DevicePendingCancelled')
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('unauthorized')
+    expect(getInitialDevicePairing()).toBeNull()
+  })
+
   it('flagWebAuthUnauthorized does not stack REST probes via checkWebAuthGate while unauthorized', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(projectsPayload))
     checkWebAuthGate()
@@ -221,6 +299,93 @@ describe('web auth gate (lib)', () => {
     checkWebAuthGate()
     expect(getWebAuthGateState().status).toBe('unauthorized')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not repost a device-trust refusal raised by the frontend log endpoint', () => {
+    flagDeviceTrustRefusal('DEVICE_REVOKED', 'frontend-log')
+
+    expect(getWebAuthGateState()).toMatchObject({ status: 'unauthorized', reason: 'revoked' })
+    expect(vi.mocked(logFrontendError)).not.toHaveBeenCalled()
+  })
+
+  it('transitions to policy-off idempotently without remote log POSTs and recovers via retryWebAuthGate', async () => {
+    const policyOff = () =>
+      jsonResponse(
+        {
+          success: false,
+          code: 'REMOTE_POLICY_OFF',
+          error: 'Turned off by your administrator'
+        },
+        false,
+        403
+      )
+    fetchMock.mockResolvedValueOnce(policyOff())
+    checkWebAuthGate()
+    await waitFor(() => expect(getWebAuthGateState().status).toBe('policy-off'))
+
+    // Idempotent policy-off flag must never POST to /log/frontend-error.
+    flagRemotePolicyOff('http')
+    flagRemotePolicyOff('http')
+    expect(vi.mocked(logFrontendError)).not.toHaveBeenCalled()
+
+    // While policy-off, frontend-error POSTs short-circuit without touching fetch.
+    const fetchCountBeforeLog = fetchMock.mock.calls.length
+    const logRes = await postJsonOnce<void>('/log/frontend-error', { message: 'ignored' })
+    expect(logRes).toMatchObject({ success: false, code: 'REMOTE_POLICY_OFF' })
+    expect(fetchMock.mock.calls.length).toBe(fetchCountBeforeLog)
+
+    // Administrator restores access: explicit retry leaves policy-off and bumps recovery generation.
+    const genBefore = getAuthRecoveryGeneration()
+    fetchMock.mockResolvedValueOnce(jsonResponse(projectsPayload))
+    const outcome = await retryWebAuthGate()
+    expect(outcome).toBe('ok')
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(getAuthRecoveryGeneration()).toBeGreaterThan(genBefore)
+  })
+})
+
+describe('RemotePolicyOffScreen (component)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    _resetWebAuthGateForTesting()
+    clearWebAuthToken()
+    window.localStorage.clear()
+  })
+
+  afterEach(() => {
+    _resetWebAuthGateForTesting()
+    clearWebAuthToken()
+    window.localStorage.clear()
+  })
+
+  it('renders "Turned off by your administrator" and leaves policy-off when Try again succeeds', async () => {
+    flagRemotePolicyOff('test')
+    render(<RemotePolicyOffScreen />)
+
+    expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'Try again' })
+    expect(button).toBeEnabled()
+
+    // Still off on first retry -> stays policy-off.
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          success: false,
+          code: 'REMOTE_POLICY_OFF',
+          error: 'Turned off by your administrator'
+        },
+        false,
+        403
+      )
+    )
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled())
+    expect(getWebAuthGateState().status).toBe('policy-off')
+
+    // Access restored -> retry flips gate back to ok.
+    fetchMock.mockResolvedValueOnce(jsonResponse(projectsPayload))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(getWebAuthGateState().status).toBe('ok'))
   })
 })
 
@@ -270,6 +435,76 @@ describe('WebTokenGateScreen (component)', () => {
       expect(getWebAuthGateState().status).toBe('ok')
     })
     expect(getWebAuthToken()).toBe('good-token')
+  })
+
+  it('a self-hosted page signs in with the poll flow in a tab opened by the click', async () => {
+    bootUnauthorized()
+    const tab = { opener: window, closed: false, location: { href: 'about:blank' } }
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+    let finish: (ok: boolean) => void = () => {}
+    const signInViaBrowserTab = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          useTroupeConnectStore.setState({ signInContinueUrl: 'https://connect.test/start' })
+          finish = resolve
+        })
+    )
+    useTroupeConnectStore.setState({ meta: null, signInViaBrowserTab })
+    render(<WebTokenGateScreen />)
+    // Connect meta: no dev auth, the hosted app address (not this page).
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ appPublicUrl: 'https://app.usetroupe.dev', devAuthEnabled: false })
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Troupe Connect' }))
+    // Opened in the click itself, before the meta request answered.
+    expect(open).toHaveBeenCalledWith('about:blank', '_blank')
+    await waitFor(() => expect(signInViaBrowserTab).toHaveBeenCalledWith(tab))
+    expect(await screen.findByRole('link', { name: 'Continue to GitHub' })).toHaveAttribute(
+      'href',
+      'https://connect.test/start'
+    )
+    await act(async () => finish(true))
+    await waitFor(() => expect(getWebAuthGateState().status).toBe('ok'))
+    open.mockRestore()
+  })
+
+  it('a direct origin with a saved Connect session opens straight in, with no probe and no screen', () => {
+    window.localStorage.setItem(
+      'troupe.connect.session.v1',
+      JSON.stringify({ connectUrl: 'https://connect.usetroupe.dev', sessionToken: 'tok_1' })
+    )
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('a direct origin without a session names this computer, Connect first, token second, no fleet', async () => {
+    bootUnauthorized()
+    render(<WebTokenGateScreen />)
+    expect(
+      await screen.findByRole('heading', { name: `Open ${window.location.host}` })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in with Troupe Connect' })).toBeInTheDocument()
+    expect(screen.queryByText('Sign in to Troupe Connect')).not.toBeInTheDocument()
+    expect(screen.queryByText('Your computers')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Access token')).toBeInTheDocument()
+  })
+
+  it('the hosted app keeps its Troupe Connect card and has no token form', async () => {
+    vi.stubEnv('VITE_TROUPE_HOSTED_WEB', 'true')
+    try {
+      // The hosted lobby is refused without a probe.
+      checkWebAuthGate()
+      expect(getWebAuthGateState().status).toBe('unauthorized')
+      expect(fetchMock).not.toHaveBeenCalled()
+      render(<WebTokenGateScreen />)
+      expect(await screen.findByText('Sign in to Troupe Connect')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: /^Open / })).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Access token')).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('requires a non-empty token', async () => {

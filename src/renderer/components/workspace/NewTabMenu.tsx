@@ -88,7 +88,8 @@ export function NewTabMenu({ paneId }: NewTabMenuProps): React.JSX.Element {
           <Plus size={14} aria-hidden />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
+      {/* min-w-56: the rows set the width, so a long shortcut never wraps a label. */}
+      <DropdownMenuContent align="start" className="min-w-56">
         <DropdownMenuItem
           disabled={!project?.path || !settled}
           onSelect={() => {

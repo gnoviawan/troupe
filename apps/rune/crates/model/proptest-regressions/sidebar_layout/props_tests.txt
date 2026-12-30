@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a1f41697f2379672381e54ac40395e1bd1b35c19c68a2b1086568aebab537a43 # shrinks to layout = Layout { version: 1, groups: {}, projects: {}, folders: {}, chats: {}, sections: {}, focus_mode: false }, open = ["p0", "p3", "p2", "p1"], fold = ["p2"], collapsed = Some(false)
+cc 1064608ec2e9eccc315994652fc7bded904eb8d319a6ee857efe1949e45c9a72 # shrinks to layout = Layout { version: 1, groups: {}, projects: {}, folders: {"f0": FolderEntry { project_id: "p2", name: "folder", color: None, key: "V", collapsed: None }}, chats: {"c0": ChatEntry { pin_key: None, order_key: None, folder_id: Some("f0"), folder_key: Some("V"), archived_at: None }}, sections: {}, focus_mode: false }, project = "p0", chats = [Chat { id: "c0", last_activity_at: 0.0 }, Chat { id: "c1", last_activity_at: 0.0 }, Chat { id: "c2", last_activity_at: 0.0 }, Chat { id: "c3", last_activity_at: 0.0 }, Chat { id: "c4", last_activity_at: 210501.49476678562 }]

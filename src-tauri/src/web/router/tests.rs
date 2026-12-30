@@ -475,6 +475,93 @@ async fn health_reports_admitted_for_non_loopback_with_opt_in() {
     );
 }
 
+/// A `/health`-only router on an injectable `ConnectionRuntime`, for the
+/// `hostId` coverage below — `router_with_static` always builds a default
+/// runtime with no remote-auth dir.
+fn health_probe_router(connections: ConnectionRuntime) -> Router {
+    let pty = crate::web::test_pty_manager();
+    Router::new()
+        .route("/health", get(host_routes::health_check))
+        .with_state(AppState {
+            acp: Arc::new(AcpManager::new(vec![])),
+            terminal_events: pty.terminal_events(),
+            cwd_tracker: pty.cwd_tracker(),
+            git_tracker: pty.git_tracker(),
+            exit_code_tracker: pty.exit_code_tracker(),
+            pty,
+            relay: Arc::new(WsRelaySink::new()),
+            registry: Arc::new(crate::web::project_registry::ProjectRegistry::new()),
+            history_mode: HistoryMode::LiveOnly,
+            acp_catalog: None,
+            acp_install: None,
+            store: None,
+            allow_remote_writes: false,
+            shared_live_writes_denied: false,
+            pending_oauth_flows: std::sync::Arc::new(parking_lot::RwLock::new(
+                std::collections::HashMap::new(),
+            )),
+            oauth_base_url: "http://127.0.0.1".to_string(),
+            web_auth: None,
+            server_admin: None,
+            connections,
+        })
+}
+
+async fn health_body(app: Router) -> serde_json::Value {
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("read body");
+    serde_json::from_slice(&body).expect("health body is JSON")
+}
+
+/// A host that never created remote identity state answers `hostId:null`
+/// (remote-access v1a review) — and the probe stays read-only: no `remote/`
+/// directory materializes as a side effect.
+#[tokio::test]
+async fn health_reports_null_host_id_without_remote_identity() {
+    let dir = TempDir::new("health-host-id-absent");
+    let app = health_probe_router(
+        ConnectionRuntime::default().with_remote_auth_dir(dir.path().to_path_buf()),
+    );
+    let parsed = health_body(app).await;
+    assert!(parsed["hostId"].is_null(), "{parsed}");
+    assert!(
+        !dir.path().join("remote").exists(),
+        "a /health probe must never create remote identity state"
+    );
+}
+
+/// A host with remote identity reports its durable id on `/health`, and the
+/// runtime caches it: the next probe answers the same id even after the
+/// identity file is gone — a polled probe does not hit the filesystem every
+/// request (remote-access v1a review).
+#[tokio::test]
+async fn health_reports_and_caches_the_remote_host_id() {
+    let dir = TempDir::new("health-host-id");
+    let identity =
+        crate::web::auth::identity::HostIdentity::load_or_create(dir.path(), "Test host")
+            .expect("create identity");
+    let app = health_probe_router(
+        ConnectionRuntime::default().with_remote_auth_dir(dir.path().to_path_buf()),
+    );
+    let parsed = health_body(app.clone()).await;
+    assert_eq!(parsed["hostId"].as_str(), Some(identity.id.as_str()));
+    fs::remove_file(dir.path().join("remote/identity.json")).expect("remove identity");
+    let cached = health_body(app).await;
+    assert_eq!(cached["hostId"].as_str(), Some(identity.id.as_str()));
+}
+
 /// Bug-report routes (spec-bug-report-dialog): both are registered in the
 /// test-variant router and guarded as `/log/` mutations — a denied peer gets
 /// the `FORBIDDEN` IpcBody and never reaches the collect/submit work (an
@@ -736,6 +823,7 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/projects/default",
         "/projects/p-1",
         "/link/preview",
+        "/chat/image",
         "/mcp-servers",
         "/mcp-servers/probe",
         "/mcp-servers/oauth/start",
@@ -766,6 +854,9 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/api/automation-runs/r-1/steps",
         "/api/automation-agents",
         "/api/automation-secrets",
+        "/api/telemetry",
+        "/api/telemetry/onboarding-step",
+        "/api/telemetry/chats-opened",
         "/server/config",
         // The renderer-facade API routes stay bearer-gated…
         "/canvas/open",
@@ -911,6 +1002,57 @@ async fn gated_router_admits_bearer_token() {
         .await
         .expect("router response");
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn chat_image_requires_the_bearer_header() {
+    let dir = TempDir::new("gated-chat-image");
+    let app = gated_router_with_fixture(dir.path());
+    // A private address is refused by the handler with 400, so a passed gate
+    // does not open a network fetch.
+    let uri = "/chat/image?url=https://127.0.0.1/a.png";
+    let missing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    let cookie = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("Cookie", "token=t0ken")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(
+        cookie.status(),
+        StatusCode::UNAUTHORIZED,
+        "a cookie is not the gate's credential"
+    );
+    let bearer = app
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("Authorization", "Bearer t0ken")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_ne!(
+        bearer.status(),
+        StatusCode::UNAUTHORIZED,
+        "the bearer the web client sends must pass the gate"
+    );
 }
 
 #[tokio::test]
@@ -1241,7 +1383,15 @@ async fn allowlisted_origin_post_is_accepted() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_no_cors(response.headers());
+    let headers = response.headers();
+    assert_eq!(
+        headers
+            .get(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://public.example"),
+        "an explicitly allowlisted origin gets its own origin back, never a wildcard"
+    );
+    assert!(headers.get(axum::http::header::ACCESS_CONTROL_ALLOW_CREDENTIALS).is_none());
 }
 
 #[tokio::test]
@@ -1426,6 +1576,7 @@ fn admin_ctx(state_dir: &Path) -> ServerAdminContext {
     ServerAdminContext {
         state_dir: state_dir.to_path_buf(),
         apply_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        host_local_credential: None,
         current: ServerSetupAnswers {
             host: "127.0.0.1".to_string(),
             port: 8080,
@@ -1434,6 +1585,7 @@ fn admin_ctx(state_dir: &Path) -> ServerAdminContext {
             allow_remote_writes: false,
             update_channel: None,
             update_interval_secs: 21600,
+            telemetry: None,
         },
     }
 }
@@ -1462,6 +1614,22 @@ fn standalone_router_with_origins(
     allow_remote_writes: bool,
     origins: OriginPolicy,
 ) -> Router {
+    standalone_router_with_admin(
+        dir,
+        web_auth,
+        allow_remote_writes,
+        origins,
+        admin_ctx(state_dir),
+    )
+}
+
+fn standalone_router_with_admin(
+    dir: &Path,
+    web_auth: Option<Arc<WebAuth>>,
+    allow_remote_writes: bool,
+    origins: OriginPolicy,
+    admin: ServerAdminContext,
+) -> Router {
     router_with_static(
         Arc::new(AcpManager::new(vec![])),
         crate::web::test_pty_manager(),
@@ -1472,8 +1640,101 @@ fn standalone_router_with_origins(
         false,
         web_auth,
         origins,
-        Some(admin_ctx(state_dir)),
+        Some(admin),
     )
+}
+
+#[tokio::test]
+async fn devices_control_passes_the_bearer_gate_only_with_host_local_proof() {
+    let dir = TempDir::new("devices-control-gate-static");
+    let state_dir = TempDir::new("devices-control-gate-state");
+    let mut admin = admin_ctx(state_dir.path());
+    admin.host_local_credential = Some(
+        crate::web::auth::WebAuthToken::new("devices-control-test-credential").expect("non-empty"),
+    );
+    let bearer = Arc::new(WebAuth::new(
+        crate::web::auth::WebAuthToken::new("devices-control-bearer").expect("non-empty"),
+    ));
+    let app = standalone_router_with_admin(
+        dir.path(),
+        Some(bearer),
+        false,
+        OriginPolicy::default(),
+        admin,
+    );
+
+    // No bearer is needed on this owner-only control path. The request reaches
+    // the handler, which then reports that this reduced router fixture has no
+    // remote-device registry; a generic gate refusal would instead be the
+    // literal 401 UNAUTHORIZED shape.
+    use crate::server_devices_proof as proof;
+    let client = "ab".repeat(32);
+    let server = proof::challenge(&client).unwrap();
+    let mac = proof::proof("devices-control-test-credential", "troupe-control-client", &server, &client);
+    let admitted = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/server/devices")
+                .header(proof::CLIENT_NONCE, &client)
+                .header(proof::SERVER_NONCE, &server)
+                .header(proof::CLIENT_PROOF, &mac)
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181))))
+                .body(Body::empty())
+                .expect("build admitted request"),
+        )
+        .await
+        .expect("admitted response");
+    let parsed = body_json(admitted).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "AUTH_UNAVAILABLE", "{parsed}");
+
+    for (label, builder) in [
+        (
+            "missing credential",
+            Request::builder()
+                .uri("/server/devices")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+        (
+            "wrong credential",
+            Request::builder()
+                .uri("/server/devices")
+                .header(troupe_protocol::HOST_LOCAL_HEADER, "wrong")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+        (
+            "non-loopback peer",
+            Request::builder()
+                .uri("/server/devices")
+                .header(
+                    troupe_protocol::HOST_LOCAL_HEADER,
+                    "devices-control-test-credential",
+                )
+                .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 8], 48181)))),
+        ),
+        (
+            "proxied loopback peer",
+            Request::builder()
+                .uri("/server/devices")
+                .header(
+                    troupe_protocol::HOST_LOCAL_HEADER,
+                    "devices-control-test-credential",
+                )
+                .header("x-forwarded-for", "203.0.113.8")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+    ] {
+        let refused = app
+            .clone()
+            .oneshot(builder.body(Body::empty()).expect("build refused request"))
+            .await
+            .expect("refused response");
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{label}");
+        let parsed = body_json(refused).await;
+        assert_eq!(parsed["success"], false, "{label}: {parsed}");
+        assert_eq!(parsed["code"], "HOST_LOCAL_REQUIRED", "{label}: {parsed}");
+    }
 }
 
 async fn body_json(response: Response) -> serde_json::Value {
@@ -2432,5 +2693,243 @@ async fn tunnel_share_requires_the_same_direct_host_proof_as_save() {
             assert_eq!(parsed["code"], "FORBIDDEN");
         }
     }
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn proxy_peer_boundary_applies_without_a_token_gate() {
+    use axum::extract::ConnectInfo;
+    use axum::http::{Request, StatusCode};
+    use std::net::SocketAddr;
+    use tower::ServiceExt;
+    async fn observe(
+        ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ) -> String {
+        peer.ip().is_loopback().to_string()
+    }
+    for (header, expected) in [(None, "true"), (Some("cf-connecting-ip"), "false"), (Some("x-forwarded-for"), "false")] {
+        let app = super::gate::maybe_gate_api(None, None,
+            crate::web::capabilities::WriteFlags { allow_remote_writes: false, shared_live_writes_denied: false },
+            axum::Router::new().route("/probe", axum::routing::get(observe)));
+        let mut request = Request::builder().uri("/probe");
+        if let Some(header) = header { request = request.header(header, "127.0.0.1"); }
+        let mut request = request.body(axum::body::Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()));
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 100).await.unwrap();
+        assert_eq!(body.as_ref(), expected.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn proxied_ungated_automation_reads_keep_admission_but_writes_are_refused() {
+    for header in ["cf-connecting-ip", "x-forwarded-for"] {
+        let flags = crate::web::capabilities::WriteFlags {
+            allow_remote_writes: false,
+            shared_live_writes_denied: false,
+        };
+        let routes = crate::web::automation_api::automation_router::<()>(
+            crate::web::automation_api::AutomationRouteState {
+                service: None, token_gated: false, write_flags: flags,
+            });
+        let app = super::gate::maybe_gate_api(None, None, flags, routes);
+        for (method, expected) in [("GET", StatusCode::SERVICE_UNAVAILABLE), ("POST", StatusCode::FORBIDDEN)] {
+            let response = app.clone().oneshot(Request::builder()
+                .method(method).uri("/api/automations?projectId=test")
+                .header(header, "127.0.0.1").header("content-type", "application/json")
+                .extension(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()))
+                .body(Body::from(r#"{"projectId":"test","name":"test"}"#)).unwrap()).await.unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
+}
+
+fn remote_writes_request(peer: SocketAddr, host_local: bool, allow: bool) -> Request<Body> {
+    let builder = Request::builder()
+        .method("POST")
+        .uri("/server/remote-writes")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {TUNNEL_BEARER}"))
+        .extension(ConnectInfo(peer));
+    let builder = if host_local {
+        builder.header(troupe_protocol::HOST_LOCAL_HEADER, TUNNEL_HOST_LOCAL_CREDENTIAL)
+    } else {
+        builder
+    };
+    builder
+        .body(Body::from(format!(r#"{{"allowWrites":{allow}}}"#)))
+        .expect("build remote-writes request")
+}
+
+#[tokio::test]
+async fn remote_writes_changes_live_for_the_host_local_owner_only() {
+    crate::web::remote_writes::reset_for_test();
+    let dir = TempDir::new("remote-writes-static");
+    let state_dir = TempDir::new("remote-writes-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    let loopback = SocketAddr::from(([127, 0, 0, 1], 54321));
+    let refused = app
+        .clone()
+        .oneshot(remote_writes_request(loopback, false, true))
+        .await
+        .expect("router response");
+    let parsed = body_json(refused).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+    assert_eq!(
+        parsed["error"], "changing Allow full control requires the host-local desktop client",
+        "the refusal names this route, not the public tunnel: {parsed}"
+    );
+    assert!(!listeners.status().await.remote_writes);
+
+    let on = app
+        .clone()
+        .oneshot(remote_writes_request(loopback, true, true))
+        .await
+        .expect("router response");
+    let parsed = body_json(on).await;
+    assert_eq!(parsed["success"], true, "{parsed}");
+    assert_eq!(parsed["data"]["remoteWrites"], true);
+    assert!(listeners.status().await.remote_writes);
+    assert!(state_dir.path().join("remote/remote-writes.json").exists());
+
+    let status = app
+        .oneshot(tunnel_status_request(loopback))
+        .await
+        .expect("router response");
+    assert_eq!(body_json(status).await["data"]["remoteWrites"], true);
+    crate::web::remote_writes::reset_for_test();
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn e2ee_only_refuses_a_public_tunnel_and_withdraws_an_external_address() {
+    let dir = TempDir::new("tunnel-e2ee-static");
+    let state_dir = TempDir::new("tunnel-e2ee-state");
+    let (_app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    listeners
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://troupe.example.com".to_string(),
+        }))
+        .await
+        .expect("start external tunnel advertisement");
+    assert_eq!(
+        listeners.status().await.tunnel.as_deref(),
+        Some("https://troupe.example.com")
+    );
+
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        e2ee_only: true,
+        ..Default::default()
+    }
+    .save(state_dir.path())
+    .expect("save connect config");
+
+    let status = listeners.status().await;
+    assert_eq!(status.tunnel, None);
+    assert!(!status.tunnel_running);
+
+    let Err(refused) = listeners
+        .start_tunnel(Some(crate::remote::TunnelMode::Quick))
+        .await
+    else {
+        panic!("E2EE-only must refuse a quick tunnel");
+    };
+    assert_eq!(
+        refused.to_string(),
+        "The web address is off while End-to-end encrypted only is on."
+    );
+    assert!(!listeners.tunnel_listener_running_for_test());
+    listeners.stop_all().await;
+}
+
+fn save_e2ee_only_for_test(state_dir: &std::path::Path, on: bool) {
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        e2ee_only: on,
+        ..Default::default()
+    }
+    .save(state_dir)
+    .expect("save connect config");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawn_tunnel_reports_off_while_its_listener_stays_up() {
+    let dir = TempDir::new("tunnel-e2ee-withdraw-static");
+    let state_dir = TempDir::new("tunnel-e2ee-withdraw-state");
+    let (_app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    save_e2ee_only_for_test(state_dir.path(), false);
+    listeners
+        .open_tunnel_without_cloudflared_for_test("https://random-words.trycloudflare.com")
+        .await
+        .expect("open tunnel");
+    let status = listeners.status().await;
+    assert!(status.tunnel_running);
+    assert!(status
+        .tunnel
+        .as_deref()
+        .is_some_and(|url| url.starts_with("https://random-words.trycloudflare.com")));
+
+    save_e2ee_only_for_test(state_dir.path(), true);
+    crate::remote::connect_service::notify_config_changed(state_dir.path());
+    let mut status = listeners.status().await;
+    for _ in 0..40 {
+        if status.tunnel.is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        status = listeners.status().await;
+    }
+
+    assert!(listeners.tunnel_listener_running_for_test());
+    assert_eq!(status.tunnel, None);
+    assert!(!status.tunnel_running);
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn a_refused_tunnel_attach_stops_the_tunnel_listener() {
+    let dir = TempDir::new("tunnel-e2ee-attach-static");
+    let state_dir = TempDir::new("tunnel-e2ee-attach-state");
+    let (_app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    save_e2ee_only_for_test(state_dir.path(), true);
+
+    let Err(refused) = listeners
+        .open_tunnel_without_cloudflared_for_test("https://random-words.trycloudflare.com")
+        .await
+    else {
+        panic!("E2EE-only must refuse the attach");
+    };
+
+    assert_eq!(
+        refused.to_string(),
+        "The web address is off while End-to-end encrypted only is on."
+    );
+    assert!(!listeners.tunnel_listener_running_for_test());
+    let status = listeners.status().await;
+    assert_eq!(status.tunnel, None);
+    assert!(!status.tunnel_running);
     listeners.stop_all().await;
 }

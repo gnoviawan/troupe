@@ -13,6 +13,8 @@ mod cell;
 pub mod links;
 pub mod mouse;
 mod perform;
+mod reflow;
+mod separators;
 pub mod search;
 pub mod selection;
 mod status;
@@ -55,7 +57,8 @@ impl Term {
         self.parser.advance(&mut self.emu, bytes);
     }
 
-    /// Resizes the screen, as xterm.js does without reflowing wrapped lines.
+    /// Resizes the screen. Lines that the terminal wrapped wrap again at the new width, except
+    /// for the one with the cursor and on the alternate screen.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let (cols, rows) = clamp(cols, rows);
         if (cols, rows) != (self.emu.cols, self.emu.rows) {
@@ -69,6 +72,11 @@ impl Term {
 
     pub fn rows(&self) -> usize {
         self.emu.rows
+    }
+
+    /// Lines kept above the screen. A replay reset keeps this limit.
+    pub fn scrollback(&self) -> usize {
+        self.emu.scrollback
     }
 
     /// The active buffer's lines: the scrollback first (none on the alternate screen), then the
@@ -135,3 +143,7 @@ fn clamp(cols: u16, rows: u16) -> (usize, usize) {
 mod term_tests;
 #[cfg(test)]
 mod status_tests;
+#[cfg(test)]
+mod separators_tests;
+#[cfg(test)]
+mod reflow_props_tests;

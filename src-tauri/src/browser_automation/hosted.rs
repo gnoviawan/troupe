@@ -115,6 +115,10 @@ impl TabSurface for HostedSurface {
             Err("clearing the agent profile is not available on the server yet".to_string())
         })
     }
+
+    fn builds_agent_tabs(&self) -> bool {
+        true
+    }
 }
 
 /// Run `fut` on the current runtime when there is one, else on tauri's.

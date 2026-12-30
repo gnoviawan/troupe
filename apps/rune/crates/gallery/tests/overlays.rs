@@ -21,6 +21,9 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
+    // Overlays now animate in: let the opened layer land before the next tap aims at it.
+    rt.settle_all();
+    rt.frame(0.0);
 }
 
 fn escape(rt: &mut Runtime<State>) {
@@ -42,7 +45,7 @@ fn roles(rt: &Runtime<State>) -> Vec<(String, String)> {
         }
     }
     let mut out = Vec::new();
-    walk(&rt.accessibility_json(), &mut out);
+    walk(&serde_json::from_str(&rt.accessibility_json().to_string()).expect("the tree is JSON"), &mut out);
     out
 }
 
@@ -51,7 +54,6 @@ fn each_overlay_scene_opens_its_first_surface() {
     for (id, key) in [
         ("dialog", "rename-dialog"),
         ("sheet", "sheet-right-dialog"),
-        ("confirm-dialog", "confirm-danger-dialog"),
         ("menus", "view-menu-menu"),
         ("command", "command-dialog"),
         ("select", "branch-listbox"),
@@ -91,8 +93,9 @@ fn open_surfaces_reach_the_accessibility_tree_with_their_roles() {
         assert!(menu.iter().any(|(r, n)| r == want.0 && n.contains(want.1)), "{want:?} in {menu:?}");
     }
     let select = roles(&scene("select"));
-    // The trigger is behind the open listbox, so the tree leaves it out, as `aria-modal` does.
+    // Since Rune 067b993 the trigger stays in the tree beside its open listbox (the ARIA
+    // combobox pattern), where it used to drop out as behind an `aria-modal` surface.
     assert!(select.iter().any(|(r, n)| r == "listbox" && n == "Branch"), "{select:?}");
-    assert!(!select.iter().any(|(r, _)| r == "combobox"), "{select:?}");
+    assert!(select.iter().any(|(r, n)| r == "combobox" && n == "Branch"), "{select:?}");
     assert!(select.iter().any(|(r, n)| r == "listboxoption" && n == "feature/canvas"), "{select:?}");
 }

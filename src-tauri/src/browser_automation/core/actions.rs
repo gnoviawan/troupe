@@ -461,8 +461,8 @@ impl DesktopBrowserHost {
         })
     }
 
-    /// Ask the renderer to mount a new agent tab at `url`, and wait for the
-    /// engine to confirm it. Returns the waiter for its first navigation.
+    /// Open a new agent tab at `url` (`announce_agent_tab`), and wait for
+    /// the engine to confirm it. Returns the waiter for its first navigation.
     pub(super) async fn open_agent_tab(
         &self,
         session_id: &str,
@@ -481,18 +481,16 @@ impl DesktopBrowserHost {
                 BrowserError::capability("the agent browser profile is being cleared; try again in a moment")
                     .with_reason("agent_profile_clearing")
             })?;
-        self.emit(
-            Some(session_id),
-            super::tabs::EVENT_AGENT_TAB,
-            &super::tabs::BrowserAgentTabEvent {
-                action: "open",
-                tab_id: label.clone(),
-                url: Some(url.to_string()),
-                session_id: session_id.to_string(),
-            },
-        );
+        // Stop drops this future mid-wait (`StopToken::guard`); the build
+        // must not outlive the open that asked for it.
+        let mut abandon = AbandonOnDrop {
+            host: self.me.clone(),
+            label: Some(label.clone()),
+        };
+        self.announce_agent_tab(session_id, &label, url);
         match tokio::time::timeout(budgets::TAB_OPEN, opened).await {
             Ok(Ok(Ok(first_nav))) => {
+                abandon.label = None;
                 log::info!(
                     "[browser-agent] opened agent tab {} for session {}",
                     label_prefix(&label),
@@ -502,7 +500,8 @@ impl DesktopBrowserHost {
             }
             Ok(Ok(Err(why))) => Err(BrowserError::internal(why).with_reason("tab_not_created")),
             _ => {
-                self.registry.lock().forget_pending(&label);
+                abandon.label = None;
+                self.abandon_agent_tab(&label).await;
                 Err(BrowserError::capability(
                     "renderer did not open the agent tab (no desktop UI attached?)",
                 ))
@@ -612,3 +611,23 @@ impl DesktopBrowserHost {
 #[cfg(test)]
 #[path = "actions_tests.rs"]
 mod tests;
+
+/// Abandons an agent tab whose open was dropped before it finished.
+pub(super) struct AbandonOnDrop {
+    pub(super) host: std::sync::Weak<DesktopBrowserHost>,
+    pub(super) label: Option<String>,
+}
+
+impl Drop for AbandonOnDrop {
+    fn drop(&mut self) {
+        let (Some(label), Some(host)) = (self.label.take(), self.host.upgrade()) else {
+            return;
+        };
+        // Closed here, not in the spawned task: a build polled before that
+        // task runs would otherwise go live and be announced.
+        if host.mark_agent_tab_abandoned(&label) {
+            let surface = host.surface.clone();
+            super::spawn(async move { surface.close(&label).await });
+        }
+    }
+}

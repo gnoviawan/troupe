@@ -17,6 +17,7 @@ import {
   canvasEnvelope,
   canvasLabelText,
   canvasRefKey,
+  isCanvasId,
   normalizeCanvasIds
 } from '@/lib/composer/canvas-tokens'
 import { logFrontendError } from '@/lib/log-api'
@@ -88,7 +89,7 @@ function isObject(value: Json | undefined): value is JsonObject {
 }
 
 function idOf(value: Json | undefined): string | null {
-  if (typeof value === 'string' && /^\d{1,20}$/.test(value)) return value
+  if (typeof value === 'string' && isCanvasId(value)) return value
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value)
   return null
 }

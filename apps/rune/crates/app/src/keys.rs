@@ -4,6 +4,8 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::ThinBar as _;
+use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
     format_key_for_display,
@@ -11,7 +13,7 @@ use model::shortcuts::{
 use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::sync::Shared;
@@ -32,6 +34,15 @@ const QUICK: [&str; 10] = [
     "zoomOut",
     "zoomReset",
 ];
+
+/// What a key or palette dispatch did: reached an action, or fell through with a warning in the
+/// log and nothing on screen. The handler-coverage test in `handlers_tests.rs` asserts every
+/// keymap id and palette row is `Handled`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispatch {
+    Handled,
+    Unhandled,
+}
 
 #[derive(Default)]
 pub struct KeysUi {
@@ -123,7 +134,18 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) && s.close_terminal_assist() {
         return true;
     }
+    if matches!(key.key, Key::Escape) && s.collapse_focused_tray(tx) {
+        return true;
+    }
     if s.question_key(key, tx) {
+        return true;
+    }
+    let back_to = s.subagent_return_focus().filter(|_| matches!(key.key, Key::Escape));
+    if s.subagent_key(key, tx.focused()) {
+        // Escape from the chat's own surface leaves the detail for the row it ended on.
+        if let Some(target) = back_to {
+            tx.focus_when_shown(target, tx.focus_visible());
+        }
         return true;
     }
     if matches!(key.key, Key::Escape) {
@@ -134,6 +156,16 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.fire(&id, tx);
         return true;
     }
+    // A thread window hides the workspace: its projects and browser tabs take no key.
+    let workspace = !matches!(s.route, crate::Route::ThreadWindow(_));
+    if workspace && crate::keys_route::project_digit(s, key) {
+        return true;
+    }
+    // Cmd/Ctrl+L focuses the address bar when the active tab is a browser tab
+    // (`BrowserControls`). A chat selection keeps the key on every other tab.
+    if workspace && s.browser_address_key(key, tx) {
+        return true;
+    }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
     // shortcut has the key (`SelectionContextLayer`).
     if ui::chat::selection::is_add_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
@@ -141,6 +173,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ui::chat::selection::is_save_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
         return s.save_selection_note(tx);
+    }
+    if s.ssh_search_slash(key, tx) {
+        return true;
     }
     false
 }
@@ -182,7 +217,17 @@ impl State {
         self.save_shortcuts();
     }
 
-    fn reset_shortcut(&mut self, id: &str) {
+    /// Ends the recording and drops its pending conflict, as the recorder's blur does.
+    pub(crate) fn stop_recording(&mut self) {
+        self.keys.recording = None;
+        self.keys.conflict = None;
+    }
+
+    pub(crate) fn reset_shortcut(&mut self, id: &str) {
+        // The reset button takes focus from a recording recorder in React, whose blur ends it.
+        if self.keys.recording.as_deref() == Some(id) {
+            self.stop_recording();
+        }
         shortcuts::step(&mut self.shortcuts, Event::ResetShortcut(id.to_owned()));
         self.save_shortcuts();
     }
@@ -198,30 +243,36 @@ impl State {
         shortcuts::step(&mut self.shortcuts, Event::SetShortcuts(merged));
     }
 
-    /// Runs one shortcut's action. Actions whose screens port in later units say so.
-    pub fn fire(&mut self, id: &str, tx: &mut Tx) {
+    /// Runs one shortcut's action; an id with no handler logs a warning and reports `Unhandled`.
+    pub fn fire(&mut self, id: &str, tx: &mut Tx) -> Dispatch {
         use model::shell_layout::Event as Layout;
-        let Some(known) = shortcuts::defaults(self.shortcuts.platform)
+        if !shortcuts::defaults(self.shortcuts.platform)
             .0
             .into_iter()
-            .find(|(slot, _)| slot == id)
-        else {
-            return;
-        };
-        let label = known.1.label;
+            .any(|(slot, _)| slot == id)
+        {
+            log::warn!("[keys] shortcut {id} is not in the keymap");
+            return Dispatch::Unhandled;
+        }
         log::info!("[keys] shortcut {id}");
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
         }
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return self.thread_window_shortcut(id, tx);
+        }
         if self.ssh_workspace_shortcut(id) {
-            return;
+            return Dispatch::Handled;
         }
         match id {
+            // A shortcut moves the shell at once; only a pointer toggle animates.
             "sidebarToggle" => {
+                tx.instant();
                 let expanded = self.layout.record.rail_expanded;
                 self.layout_step(Layout::SetRailExpanded(json!(!expanded)));
             }
             "toggleFileExplorer" => {
+                tx.instant();
                 let visible = self.layout.record.side_panel_visible;
                 self.layout_step(Layout::SetSidePanelVisible(json!(!visible)));
             }
@@ -229,11 +280,7 @@ impl State {
             "colorThemePicker" => self.open_theme_picker(),
             "settings" => self.open_settings(None),
             "commandHistory" => self.open_command_history(),
-            "terminalSearch" => {
-                if !self.open_terminal_find(tx) {
-                    self.toast_later(&label);
-                }
-            }
+            "terminalSearch" => self.terminal_search_shortcut(tx),
             "newProject" => self.overlays.open(crate::rail::NEW_PROJECT),
             // React's Ctrl+T is the agent launcher, not a terminal.
             "newTerminal" => self.launcher_shortcut(),
@@ -241,15 +288,10 @@ impl State {
             "nextTerminal" => self.cycle_tab(1),
             "prevTerminal" => self.cycle_tab(-1),
             "closeTab" => self.close_active_tab(),
-            "newBrowserTab" => self.open_browser_tab(None, None),
-            "zoomIn" => self.set_zoom(self.zoom.zoom_in()),
-            "zoomOut" => self.set_zoom(self.zoom.zoom_out()),
-            "zoomReset" => self.set_zoom(ui::Zoom::DEFAULT),
-            "saveFile" => {
-                if !self.save_active_canvas() {
-                    self.toast_later(&label);
-                }
-            }
+            "newBrowserTab" if self.shortcuts.platform.desktop => self.open_browser_tab(None, None),
+            "newBrowserTab" => log::info!("[keys] browser tabs are desktop-app only"),
+            "zoomIn" | "zoomOut" | "zoomReset" => self.zoom_shortcut(id, tx),
+            "saveFile" => self.save_file_shortcut(),
             "worktreeCreate" => self.worktree_create_shortcut(),
             // F2 and Delete act on the explorer's selection while the tree has focus; elsewhere
             // they do nothing, as React's explorer keyboard hook checks the panel holds focus.
@@ -267,12 +309,14 @@ impl State {
             "worktreeSwitchRoot" | "worktreeSwitchNext" | "worktreeSwitchPrev" => self.worktree_switch_shortcut(id),
             _ => {
                 let _ = tx;
-                self.toast_later(&label);
+                log::warn!("[keys] shortcut {id} has no handler");
+                return Dispatch::Unhandled;
             }
         }
+        Dispatch::Handled
     }
 
-    fn set_zoom(&mut self, zoom: ui::Zoom) {
+    pub(crate) fn set_zoom(&mut self, zoom: ui::Zoom) {
         self.zoom = zoom;
         // Two decimals as the web client stores them, not the f32's widened digits.
         let level = (f64::from(zoom.factor()) * 100.0).round() / 100.0;
@@ -327,33 +371,31 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                         .items_center()
                         .child(icon(keyboard, 15.0).color(c.foreground).a11y_hidden())
                         .child(
-                            text("Shortcut Menu")
-                                .font(sans(14.0, 600.0, 20.0))
+                            text("Shortcut menu")
+                                .font(TEXT_SM_SEMIBOLD)
                                 .color(c.foreground)
                                 .role("heading"),
                         ),
                 )
                 .child(
                     text("View and edit common workspace shortcuts.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .mt(4.0),
                 ),
         )
         .child(
+            // A real ✕ the pointer can hit, with the Esc key it stands for beside it.
             row()
-                .key("shortcut-esc")
-                .role("button")
-                .label("Esc")
-                .px(8.0)
-                .py(4.0)
-                .radius(4.0)
+                .gap(8.0)
+                .items_center()
+                .child(ui::kbd(t, "Esc").a11y_hidden())
                 .child(
-                    text("Esc")
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(c.muted_foreground),
-                )
-                .on_press(|s: &mut State| s.close(MENU)),
+                    ui::quiet_icon_button(t, &theme::icons::X, "Close shortcut menu", 28.0, 14.0)
+                        .key("shortcut-close")
+                        .help("Close (Esc)")
+                        .on_press(|s: &mut State| s.close(MENU)),
+                ),
         );
     let mut list = col().key("shortcut-list").w_full().px(8.0).py(8.0).gap(4.0);
     for id in QUICK
@@ -371,42 +413,53 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
             (true, None) => String::new(),
             _ => format_key_for_display(sc.active_key(), platform),
         };
+        // A shortcut with no binding shows "Not set" as plain text, not an empty keycap.
+        let unbound = shown.is_empty() && !recording;
         let mut cell = row()
             .key(format!("record-{id}"))
             .role("button")
             .label(format!("Record {} shortcut", sc.label))
-            .min_w(88.0)
             .min_h(26.0)
-            .px(8.0)
+            .px(if unbound { 4.0 } else { 8.0 })
             .py(4.0)
             .justify_center()
             .items_center()
-            .radius(6.0)
-            .border(
-                1.0,
-                if conflict.is_some() {
-                    c.destructive
-                } else if recording {
-                    c.primary
+            .radius(6.0);
+        if !unbound {
+            cell = cell
+                .min_w(88.0)
+                .border(
+                    1.0,
+                    if conflict.is_some() {
+                        c.destructive
+                    } else if recording {
+                        c.primary
+                    } else {
+                        c.border
+                    },
+                )
+                .fill(if recording {
+                    c.primary.alpha(0.1)
                 } else {
-                    c.border
-                },
+                    c.secondary.alpha(0.5)
+                });
+        }
+        cell = if unbound {
+            cell.child(
+                text("Not set")
+                    .font(TEXT_XS)
+                    .color(c.muted_foreground),
             )
-            .fill(if recording {
-                c.primary.alpha(0.1)
-            } else {
-                c.secondary.alpha(0.5)
-            });
-        cell = if recording && conflict.is_none() {
+        } else if recording && conflict.is_none() {
             cell.child(
                 text("Press keys…")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
         } else {
             cell.child(
                 text(shown)
-                    .font(mono(11.0, 400.0, 16.0))
+                    .font(MONO_XS)
                     .color(if customized { c.primary } else { c.foreground }),
             )
         };
@@ -421,13 +474,13 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .min_w(0.0)
                 .child(
                     text(sc.label.clone())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.secondary_foreground)
                         .truncate(),
                 )
                 .child(
                     text(sc.description.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .truncate(),
                 ),
@@ -435,13 +488,12 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
         if customized {
             let reset_id = (*id).to_owned();
             line = line.child(
-                row()
+                ui::Button::icon_only(reset, format!("Reset {} shortcut to default", sc.label), ui::ButtonSize::IconXs)
+                    .variant(ui::ButtonVariant::Ghost)
+                    .rest_ink(c.muted_foreground)
+                    .glyph(13.0)
+                    .build(t)
                     .key(format!("reset-{id}"))
-                    .role("button")
-                    .label(format!("Reset {} shortcut to default", sc.label))
-                    .padding(4.0)
-                    .radius(4.0)
-                    .child(icon(reset, 13.0).color(c.muted_foreground))
                     .on_press(move |s: &mut State| s.reset_shortcut(&reset_id)),
             );
         }
@@ -460,7 +512,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                     .gap(4.0)
                     .child(
                         text(format!("Conflicts with \"{holder}\"."))
-                            .font(sans(11.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.destructive),
                     )
                     .child(
@@ -468,7 +520,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                             "Use anyway",
                             vec![rune::Span::new(0, 10).underline(c.destructive)],
                         )
-                        .font(sans(11.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.destructive)
                         .role("button")
                         .label("Use anyway")
@@ -481,7 +533,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
     let card = col()
         .key("shortcut-menu-panel")
         .role("dialog")
-        .label("Shortcut Menu")
+        .label("Shortcut menu")
         .w_full()
         .max_w(512.0)
         .radius(8.0)
@@ -496,30 +548,12 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         )
-        .modal(true, |s: &mut State| s.close(MENU));
-    layer.push(
-        rune::el()
-            .key("shortcut-menu-scrim")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(c.overlay.alpha(0.4))
-            .backdrop_blur(4.0)
-            .a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("shortcut-menu-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.07).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+        .modal_surface(true, |s: &mut State| s.close(MENU));
+    layer.push(ui::overlay::top_scrim("shortcut-menu-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("shortcut-menu-layer", (height * 0.07).max(16.0), card, t));
 }
 
 #[cfg(test)]

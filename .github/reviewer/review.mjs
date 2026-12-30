@@ -32,7 +32,13 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import { hasBotReview, REVIEWS_PER_PAGE, reviewOutcome, shouldTryNextKey } from './reviews.mjs'
+import {
+  hasBotReview,
+  MARKER_PREFIX,
+  REVIEWS_PER_PAGE,
+  reviewOutcome,
+  shouldTryNextKey
+} from './reviews.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MAX_DIFF_CHARS = 300_000
@@ -72,7 +78,7 @@ const effort = env('REVIEW_EFFORT', 'high')
 const timeoutMs = Number(env('REVIEW_TIMEOUT_MS', '1500000'))
 const toolBudget = Number(env('TOOL_BUDGET', '0'))
 const githubToken = process.env.GITHUB_TOKEN ?? ''
-const marker = `<!-- termul-reviewer:${headSha} -->`
+const marker = `${MARKER_PREFIX}${headSha} -->`
 
 // Keep secrets out of the agent's environment and out of any output. The
 // agent process gets a minimal env with only the key it runs with.
@@ -112,7 +118,8 @@ async function alreadyReviewed() {
     const path = `/repos/${repo}/pulls/${prNumber}/reviews?per_page=${REVIEWS_PER_PAGE}&page=${page}`
     return (await gh(path)).json()
   }
-  return hasBotReview(fetchPage, marker)
+  // Any earlier Thermo review of this PR counts, whatever commit it covered.
+  return hasBotReview(fetchPage, MARKER_PREFIX)
 }
 
 // Every page of a GitHub list endpoint, up to `maxPages`.
@@ -269,7 +276,7 @@ function validFinding(f) {
 
 async function main() {
   if (!dryRun && (await alreadyReviewed())) {
-    console.log(`Already reviewed ${repo}#${prNumber} at ${headSha}. Skipping.`)
+    console.log(`Already reviewed ${repo}#${prNumber}. Thermo reviews a PR once. Skipping.`)
     return
   }
 

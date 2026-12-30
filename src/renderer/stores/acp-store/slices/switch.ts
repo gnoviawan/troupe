@@ -18,6 +18,7 @@ import {
 import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
 import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
+import { QUICK_CHAT_AGENT_CWD } from '@/stores/acp-reuse-keys'
 import { agentChatTabId, findPaneContainingTab, useWorkspaceStore } from '@/stores/workspace-store'
 import { agentWideValues, modelValuesPatch } from '../composer-options'
 import {
@@ -45,6 +46,7 @@ import {
   nextSeq,
   persistComposerOptions
 } from '../shared-state'
+import { acceptSwitch, forgetSwitchWaiters } from '../switch-accepted'
 import type { AcpState } from '../types'
 import { runPromptTurn } from './prompt'
 import { flushCoalescedSync, trimLiveWindow } from './transcript'
@@ -121,8 +123,10 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
     // binds to the TARGET agent's advertised options — its prepared session
     // when this resolves, else `agentOptionsCache`. A prepare failure just
     // leaves the armed chips hidden; the armed banner is unchanged.
+    // A quick chat is skipped: the host refuses a temporary session inside the
+    // quick-chat folder, so the armed composer shows the options cache.
     const armedSession = get().sessions[sessionId]
-    if (armedSession) {
+    if (armedSession && armedSession.kind !== 'quick') {
       get().prepareChat(toConfigId, armedSession.cwd, undefined, armedSession.projectId, {
         silent: true
       })
@@ -234,6 +238,11 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
     inFlightAgentSwitches.add(sessionId)
     try {
       const cwd = oldSession.cwd
+      // A quick chat keeps its host-owned folder: the new session is created
+      // as a quick chat in that folder, on an agent spawned under the quick
+      // chat key (no project env), like `startQuickChat`.
+      const quick = oldSession.kind === 'quick'
+      const spawnCwd = quick ? QUICK_CHAT_AGENT_CWD : cwd
       const config = get().agentConfigs.find((c) => c.id === toConfigId)
       const oldConfigId =
         configIdForAgentId(get(), oldSession.agentId) ??
@@ -335,11 +344,6 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
         wireBlocks = handoff.wireBlocks
       }
       const displayBlocks = pendingDisplayBlocks
-
-      // Clear the old session's composer draft (CAP-3: the draft is the pending
-      // user message, cleared from the old session's draft state).
-      const draftKey = PersistenceKeys.chatDraft(oldSession.projectId, sessionId)
-      void persistenceApi.delete(draftKey).catch(() => {})
 
       // Live merged transcript (spec-agent-switch-live-merged-transcript):
       // run the SAME splice the reopen redirect runs so the remapped tab's
@@ -469,17 +473,28 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
       try {
         // 1. Ensure a live agent for the target config (fresh spawn on a NEW
         //    configId; one-process-per-open-chat detaches same-config cases).
-        newAgentId = await ensureLiveAgent(get, set, toConfigId, cwd, {
-          projectId: oldSession.projectId,
+        newAgentId = await ensureLiveAgent(get, set, toConfigId, spawnCwd, {
+          projectId: quick ? undefined : oldSession.projectId,
           sessionId: pending?.accountChatId
         })
         if (!newAgentId) throw new Error(`failed to spawn agent for config ${toConfigId}`)
 
         // 2. Create the new session on the new agent's process.
-        newSessionId = await get().createSession(newAgentId, cwd, undefined, oldSession.projectId, {
-          worktreePath: oldSession.worktreePath,
-          worktreeBranch: oldSession.worktreeBranch
-        })
+        newSessionId = await get().createSession(
+          newAgentId,
+          cwd,
+          undefined,
+          quick ? '' : oldSession.projectId,
+          quick
+            ? { kind: 'quick' }
+            : { worktreePath: oldSession.worktreePath, worktreeBranch: oldSession.worktreeBranch }
+        )
+
+        // Clear the old session's composer draft (CAP-3: the draft is the pending
+        // user message). Before this a failure gives it back to the composer.
+        const draftKey = PersistenceKeys.chatDraft(oldSession.projectId, sessionId)
+        void persistenceApi.delete(draftKey).catch(() => {})
+        acceptSwitch(sessionId)
 
         // 2b. Composer picks made while the switch was armed belong to the NEW
         //     session — apply before the handoff prompt so the target agent
@@ -597,7 +612,7 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
         //    reaper's decision — a live old session keeps its process). A
         //    same-config switch can land on the old session's own agent.
         if (oldConfigId && oldSession.agentId !== newAgentId) {
-          detachOldAgentForSwitch(set, oldConfigId, cwd, oldSession.agentId)
+          detachOldAgentForSwitch(set, oldConfigId, spawnCwd, oldSession.agentId)
         }
 
         // 7. Ordered-agent cache on the SOURCE entry (append, consecutive-
@@ -655,7 +670,7 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
             }
           })
           if (oldConfigId && oldSession.agentId !== newAgentId) {
-            detachOldAgentForSwitch(set, oldConfigId, cwd, oldSession.agentId)
+            detachOldAgentForSwitch(set, oldConfigId, spawnCwd, oldSession.agentId)
           }
           set((s) => ({
             sessionIndex: stampSwitchContinuation(
@@ -691,6 +706,7 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
       }
     } finally {
       inFlightAgentSwitches.delete(sessionId)
+      forgetSwitchWaiters(sessionId)
     }
   },
 

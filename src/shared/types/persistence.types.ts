@@ -144,7 +144,15 @@ export const PersistenceKeys = {
   // Shell-revamp layout record (versioned): rail/side-panel/SSH/graph sizes and
   // visibility plus per-project last column tab and worktree pick. Owned by
   // `stores/shell-layout-store.ts`; written on both desktop and web.
-  shellLayout: 'shell-layout'
+  shellLayout: 'shell-layout',
+  // The Rail's shared layout (`SidebarLayoutRecord`, issue #2957): project and
+  // group order, chat pins, folders, archive and folds, the same on every
+  // device of the host (shared, whole-value compare-and-set).
+  sidebarLayout: 'sidebar/layout',
+  // A project's custom icon (`ProjectIcon` with `source: 'custom'`), uploaded
+  // in Project settings: one key per project so each stays under the host's
+  // value cap, the same on every device of the host (shared, merged per field).
+  projectCustomIcon: (projectId: string): string => `project-icons/${projectId}`
 } as const
 
 /**
@@ -155,6 +163,7 @@ export const PersistenceKeys = {
  * line and no quote characters inside comments here.
  *
  * - `sharedLww`: stored under `shared/lww/<key>`, merged per field by the host.
+ * - An entry ending in a slash and a star names a key family: every key under that prefix.
  * - `sharedCas`: stored under `shared/cas/<key>`, whole-value compare-and-set.
  */
 // biome-ignore format: one literal per line, parsed textually by the Rust parity test
@@ -168,18 +177,29 @@ export const KEY_SCOPES = {
     'agents/custom',
     'acp/agents',
     'acp/auth-methods',
-    'acp/mcp-servers'
+    'acp/mcp-servers',
+    'project-icons/*'
   ],
   sharedCas: [
-    'ssh/profiles'
+    'ssh/profiles',
+    'sidebar/layout'
   ]
 } as const
 
 export type KeyScope = 'device' | 'sharedLww' | 'sharedCas'
 
+/** An entry matches itself; a `family/*` entry matches every key under `family/`. */
+function listed(table: readonly string[], logicalKey: string): boolean {
+  return table.some((entry) =>
+    entry.endsWith('/*')
+      ? logicalKey.startsWith(entry.slice(0, -1)) && logicalKey.length > entry.length - 1
+      : entry === logicalKey
+  )
+}
+
 export function scopeOf(logicalKey: string): KeyScope {
-  if ((KEY_SCOPES.sharedLww as readonly string[]).includes(logicalKey)) return 'sharedLww'
-  if ((KEY_SCOPES.sharedCas as readonly string[]).includes(logicalKey)) return 'sharedCas'
+  if (listed(KEY_SCOPES.sharedLww, logicalKey)) return 'sharedLww'
+  if (listed(KEY_SCOPES.sharedCas, logicalKey)) return 'sharedCas'
   return 'device'
 }
 

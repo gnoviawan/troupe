@@ -1,13 +1,17 @@
 import type { Surface } from '../types'
 import { AUTOMATIONS } from './automations'
+import { BROWSER } from './browser'
 import { CHAT } from './chat'
 import { CHROME } from './chrome'
 import { COMPOSER } from './composer'
+import { CONNECT } from './connect'
+import { DEVICE_TRUST_SURFACES } from './device-trust'
 import { EDITOR } from './editor'
 import { EXPLORER } from './explorer'
 import { GIT } from './git'
 import { GITHUB } from './github'
 import { PHONE } from './phone'
+import { PUSH } from './push'
 import { RAIL } from './rail'
 import { SETTINGS } from './settings'
 import { SHELL } from './shell'
@@ -25,11 +29,15 @@ export const SURFACES: Surface[] = [
   ...GIT,
   ...TERMINAL,
   ...CHROME,
+  ...BROWSER,
   ...SETTINGS,
+  ...DEVICE_TRUST_SURFACES,
+  ...CONNECT,
   ...SSH,
   ...SNAPSHOTS,
   ...AUTOMATIONS,
   ...GITHUB,
   ...SHELL,
-  ...PHONE
+  ...PHONE,
+  ...PUSH
 ]

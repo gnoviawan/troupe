@@ -566,4 +566,14 @@ describe('project-store', () => {
       expect(useProjectStore.getState().projects).toHaveLength(2)
     })
   })
+
+  it('leaves a project in its group when the target group is gone', () => {
+    useProjectStore.setState({
+      groups: [{ id: 'h', name: 'Home', projectIds: ['p1'] }]
+    })
+    useProjectStore.getState().moveProjectToGroup('p1', 'deleted-meanwhile')
+    expect(useProjectStore.getState().groups).toEqual([
+      { id: 'h', name: 'Home', projectIds: ['p1'] }
+    ])
+  })
 })

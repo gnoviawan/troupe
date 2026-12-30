@@ -47,6 +47,23 @@ fn rate_limit_peer_uses_cf_edge_address_only_for_an_active_managed_tunnel() {
 }
 
 #[test]
+fn rate_limit_peer_gives_a_tagged_relay_channel_its_own_key_and_ignores_forgeries() {
+    let header = crate::remote::relay_channel_tag::RELAY_CHANNEL_HEADER;
+    let mut headers = HeaderMap::new();
+    let tag = crate::remote::relay_channel_tag::header_value("chanA").unwrap();
+    headers.insert(header, axum::http::HeaderValue::from_str(&tag).unwrap());
+    assert_eq!(rate_limit_peer(peer([127, 0, 0, 1]), &headers, false), "relay:chanA");
+    assert_eq!(
+        rate_limit_peer(peer([192, 168, 1, 20]), &headers, false),
+        "192.168.1.20",
+        "only the in-process bridge on loopback can carry the tag"
+    );
+    let mut forged = HeaderMap::new();
+    forged.insert(header, axum::http::HeaderValue::from_static("guess.chanA"));
+    assert_eq!(rate_limit_peer(peer([127, 0, 0, 1]), &forged, false), "127.0.0.1");
+}
+
+#[test]
 fn rate_limit_peer_never_trusts_x_forwarded_for() {
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -244,6 +261,7 @@ fn view_only_may_read_but_not_mutate() {
         "open_persisted_session",
         "get_session_payload",
         "get_session_payload_tail",
+        "get_session_payload_before",
         "recover_session_snapshot",
         "get_session_cursor",
         "list_sessions",
@@ -262,6 +280,7 @@ fn view_only_may_read_but_not_mutate() {
         "list_antigravity_accounts",
         "list_antigravity_usage",
         "subagent_settings_get",
+        "get_chat_mcp_servers",
         "store_read",
         "mark_chat_read",
     ] {
@@ -271,6 +290,7 @@ fn view_only_may_read_but_not_mutate() {
         );
     }
     for mutation in [
+        "store_migrate_legacy_device",
         "spawn_agent",
         "kill_agent",
         "create_session",
@@ -293,6 +313,10 @@ fn view_only_may_read_but_not_mutate() {
         "remove_project",
         "set_default_project",
         "subagent_settings_set",
+        "set_chat_mcp_servers",
+        // Reads that start a member's apps and show what is in them.
+        "crew_app_checks",
+        "crew_app_sample",
         "set_default_claude_account",
         "set_project_claude_account",
         "set_chat_claude_account",
@@ -411,6 +435,7 @@ fn terminal_view_allow_list_excludes_every_mutation() {
         "get_git_branch",
         "get_git_status",
         "get_exit_code",
+        "set_visibility",
     ] {
         assert!(terminal_request_is_view(view), "{view}");
     }
@@ -446,4 +471,62 @@ fn only_a_host_local_connection_may_watch_ssh() {
     let projects = json!({ "watch": "projects", "scope": "" });
     assert!(ws_request_permitted("watch", &projects, VIEW_ONLY, Some(&id)));
     assert!(ws_request_permitted("unwatch", &ssh, VIEW_ONLY, Some(&id)));
+}
+
+#[test]
+fn only_a_host_local_connection_may_start_the_claude_browser_sign_in() {
+    let id = identity("dev1");
+    let host_local = Capabilities {
+        host_local: true,
+        ..WRITER
+    };
+    let login = json!({ "accountId": "ab12" });
+    // A writer that is not host-local (LAN, a tunnel, a proxied loopback page, or a
+    // relay device) cannot open the sign-in page on the host's screen.
+    assert!(!ws_request_permitted("claude_account_login", &login, VIEW_ONLY, Some(&id)));
+    assert!(!ws_request_permitted("claude_account_login", &login, WRITER, Some(&id)));
+    assert!(ws_request_permitted("claude_account_login", &login, host_local, Some(&id)));
+    assert_eq!(
+        ws_request_requirement("claude_account_login", &login),
+        Requirement::HostLocal
+    );
+    // The link sign-in stays open to any writer.
+    assert!(ws_request_permitted("start_claude_link_login", &login, WRITER, Some(&id)));
+}
+
+#[test]
+fn forwarded_peer_write_and_enrollment_matrix() {
+    use crate::web::auth::legacy::token_access;
+    use crate::web::auth::registry::Access;
+    let local: SocketAddr = "127.0.0.1:1234".parse().unwrap();
+    for (header, opt_in, denied, allowed, access) in [
+        (None, false, false, true, Access::FullControl),
+        (Some("cf-connecting-ip"), false, false, false, Access::ViewOnly),
+        (Some("x-forwarded-for"), false, false, false, Access::ViewOnly),
+        (Some("cf-connecting-ip"), true, false, true, Access::FullControl),
+        (Some("cf-connecting-ip"), true, true, false, Access::ViewOnly),
+    ] {
+        let mut headers = HeaderMap::new();
+        if let Some(header) = header {
+            headers.insert(header, "127.0.0.1".parse().unwrap());
+        }
+        let peer = effective_peer(local, &headers);
+        let flags = flags(opt_in, denied);
+        assert_eq!(write_decision_with_policy(peer, flags, RemotePolicy::Unrestricted, false).is_allowed(), allowed);
+        assert_eq!(token_access(peer, flags, RemotePolicy::Unrestricted, header.is_some()), access);
+        // The raw transport peer of a proxied upgrade gets the same ceiling.
+        assert_eq!(token_access(local, flags, RemotePolicy::Unrestricted, header.is_some()), access);
+    }
+}
+
+#[test]
+fn desktop_access_controls_proxied_write_admission() {
+    use crate::remote::RemoteAccess;
+    let mut headers = HeaderMap::new();
+    headers.insert("cf-connecting-ip", "127.0.0.1".parse().unwrap());
+    let peer = effective_peer("127.0.0.1:1234".parse().unwrap(), &headers);
+    for (access, expected) in [(RemoteAccess::FullControl, true), (RemoteAccess::ViewOnly, false)] {
+        let flags = flags(access.allows_writes(), !access.allows_writes());
+        assert_eq!(write_decision_with_policy(peer, flags, RemotePolicy::Unrestricted, false).is_allowed(), expected);
+    }
 }

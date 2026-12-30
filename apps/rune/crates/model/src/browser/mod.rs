@@ -392,12 +392,19 @@ pub struct AppBrowserPolicy {
     pub read_only: bool,
     pub ask_before_opening_sites: bool,
     pub ask_before_password_submit: bool,
+    /// Older hosts do not send it: they always show the effect.
+    #[serde(default = "show_agent_overlay_default")]
+    pub show_agent_overlay: bool,
     pub global_profile_enabled: bool,
     pub effective_global_profile: bool,
     #[serde(default)]
     pub preapprovals: Vec<BrowserPreapproval>,
     #[serde(default)]
     pub clear_impact: ClearImpact,
+}
+
+fn show_agent_overlay_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

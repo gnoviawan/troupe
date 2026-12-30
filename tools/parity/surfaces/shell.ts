@@ -35,6 +35,16 @@ export const SHELL: Surface[] = [
     ]
   },
   {
+    id: 'notes.panel',
+    area: 'side-panel',
+    title: 'Notes side panel',
+    source: { screen: 'side-panel', name: 'notes' },
+    steps: [
+      DASHBOARD,
+      step('b-notes', [click(label('Notes'))], see('Open a chat to keep notes on it.'))
+    ]
+  },
+  {
     id: 'shell.not-found',
     area: 'dialogs',
     title: 'Page not found',
@@ -70,6 +80,16 @@ export const SHELL: Surface[] = [
     blocked: 'browser tabs are native webviews in the desktop app; the web client cannot open one',
     steps: []
   },
+  {
+    id: 'browser.offline',
+    area: 'browser',
+    title: 'Dev server cannot connect',
+    source: { journey: 'browser-offline' },
+    reference: 'tauri',
+    blocked:
+      'the offline page is inside a browser tab; the React web client cannot open one (native webview), so rune-web has no reference frame',
+    steps: []
+  },
   gate(
     'WebTokenGateScreen',
     'Web access token gate',
@@ -86,6 +106,11 @@ export const SHELL: Surface[] = [
     'Restarting screen',
     'shows only while the desktop app restarts its server',
     'tauri'
+  ),
+  gate(
+    'RemotePolicyOffScreen',
+    'Remote access turned off by the administrator',
+    'shows only when the server answers a remote device with REMOTE_POLICY_OFF; the matrix client connects over loopback, which the policy never gates'
   ),
   gate(
     'ErrorFallback',

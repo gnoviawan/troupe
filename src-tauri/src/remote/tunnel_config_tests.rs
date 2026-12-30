@@ -280,3 +280,158 @@ fn cli_rejects_a_missing_value() {
         "missing value for --tunnel-name"
     );
 }
+
+fn write_connect_config(state: &Path, linked: bool, e2ee_only: bool, token: Option<&str>) {
+    let cfg = crate::web::auth::connect_grant::ConnectConfigFile {
+        linked,
+        e2ee_only,
+        managed_hostname: Some("h1.connect.usetroupe.dev".into()),
+        managed_tunnel_token: token.map(str::to_string),
+        ..Default::default()
+    };
+    cfg.save(state).unwrap();
+}
+
+fn stale_managed() -> TunnelMode {
+    TunnelMode::Managed {
+        tunnel_token: "cf_stale_token".into(),
+        hostname: "old.connect.usetroupe.dev".into(),
+    }
+}
+
+#[test]
+fn saved_managed_falls_back_to_quick_after_unlink() {
+    let dir = tempfile::tempdir().unwrap();
+    stale_managed().save(dir.path()).unwrap();
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+
+    write_connect_config(dir.path(), false, false, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
+
+#[test]
+fn saved_managed_falls_back_to_quick_when_e2ee_only() {
+    let dir = tempfile::tempdir().unwrap();
+    stale_managed().save(dir.path()).unwrap();
+    write_connect_config(dir.path(), true, true, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
+
+#[test]
+fn saved_managed_uses_current_connect_credentials_not_the_persisted_token() {
+    let dir = tempfile::tempdir().unwrap();
+    stale_managed().save(dir.path()).unwrap();
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert_eq!(
+        TunnelMode::load(dir.path()).unwrap(),
+        TunnelMode::Managed {
+            tunnel_token: "cf_current_token".into(),
+            hostname: "h1.connect.usetroupe.dev".into(),
+        }
+    );
+}
+
+#[test]
+fn explicit_quick_survives_reload_on_a_connect_eligible_host() {
+    let dir = tempfile::tempdir().unwrap();
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert!(matches!(
+        TunnelMode::load(dir.path()).unwrap(),
+        TunnelMode::Managed { .. }
+    ));
+
+    TunnelMode::Quick.save(dir.path()).unwrap();
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
+
+#[test]
+fn use_connect_clears_a_saved_quick_override() {
+    let dir = tempfile::tempdir().unwrap();
+    TunnelMode::Quick.save(dir.path()).unwrap();
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+
+    let current = TunnelMode::Managed {
+        tunnel_token: "cf_current_token".into(),
+        hostname: "h1.connect.usetroupe.dev".into(),
+    };
+    assert_eq!(TunnelMode::use_connect(dir.path()).unwrap(), current);
+    assert!(!dir.path().join("remote/routes.json").exists());
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), current);
+
+    write_connect_config(dir.path(), false, false, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
+
+#[test]
+fn use_connect_refuses_unlinked_or_e2ee_hosts_and_keeps_the_saved_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    TunnelMode::Quick.save(dir.path()).unwrap();
+    let error = TunnelMode::use_connect(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("Link this host to Troupe Connect"), "{error}");
+
+    write_connect_config(dir.path(), true, true, Some("cf_current_token"));
+    let error = TunnelMode::use_connect(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("end-to-end encrypted relay only"), "{error}");
+
+    write_connect_config(dir.path(), true, false, None);
+    let error = TunnelMode::use_connect(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("not assigned this host an address"), "{error}");
+    assert!(dir.path().join("remote/routes.json").exists());
+}
+
+#[test]
+fn managed_request_deserializes_without_a_token() {
+    let mode: TunnelMode = serde_json::from_str(r#"{"mode":"managed"}"#).unwrap();
+    assert!(matches!(mode, TunnelMode::Managed { .. }));
+}
+
+#[test]
+fn connect_choice_reports_availability_without_the_token() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        ConnectTunnelChoice::load(dir.path()).unavailable_reason,
+        Some(ConnectTunnelUnavailable::NotLinked)
+    );
+    write_connect_config(dir.path(), true, true, Some("cf_current_token"));
+    assert_eq!(
+        ConnectTunnelChoice::load(dir.path()).unavailable_reason,
+        Some(ConnectTunnelUnavailable::E2eeOnly)
+    );
+    write_connect_config(dir.path(), true, false, None);
+    assert_eq!(
+        ConnectTunnelChoice::load(dir.path()).unavailable_reason,
+        Some(ConnectTunnelUnavailable::NotProvisioned)
+    );
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    let choice = ConnectTunnelChoice::load(dir.path());
+    assert!(choice.available);
+    assert_eq!(choice.hostname.as_deref(), Some("h1.connect.usetroupe.dev"));
+    let json = serde_json::to_string(&choice).unwrap();
+    assert!(!json.contains("cf_current_token"), "{json}");
+    assert!(json.contains("\"unavailableReason\":null"), "{json}");
+}
+
+#[test]
+fn public_address_is_blocked_exactly_when_e2ee_only_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!public_address_blocked(dir.path()));
+
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert!(!public_address_blocked(dir.path()));
+
+    write_connect_config(dir.path(), true, true, None);
+    assert!(public_address_blocked(dir.path()));
+
+    write_connect_config(dir.path(), false, true, None);
+    assert!(public_address_blocked(dir.path()));
+}
+
+#[test]
+fn an_unreadable_connect_config_reads_like_the_connect_status() {
+    let dir = tempfile::tempdir().unwrap();
+    write_connect_config(dir.path(), true, true, None);
+    std::fs::write(dir.path().join("remote/connect.json"), b"{not json").unwrap();
+    assert!(!crate::remote::connect_service::current_status(dir.path()).e2ee_only);
+    assert!(!public_address_blocked(dir.path()));
+}

@@ -1,5 +1,5 @@
 import type { Check, Surface } from '../types'
-import { ensureProject } from '../world'
+import { CLAUDE_ACCOUNT, CODEX_ACCOUNT, ensureProject, seedAccounts } from '../world'
 import { click, css, DASHBOARD, label, press, rclick, see, step, type } from './dsl'
 
 const openPreferences = click(label('Settings'))
@@ -60,9 +60,9 @@ const prefDialog = (
   ]
 })
 
-const NO_ACCOUNT_ROWS =
-  'needs a signed-in Claude or Codex account; the seeded host has only signed-out default rows'
 const NO_MCP_SERVER = 'needs a configured MCP server, which the seeded world does not hold'
+const NO_ANTIGRAVITY =
+  'needs an Antigravity agent signed in with accounts, which the seeded world does not hold'
 
 export const SETTINGS: Surface[] = [
   {
@@ -70,12 +70,37 @@ export const SETTINGS: Surface[] = [
     area: 'settings',
     title: 'App preferences: Preferences',
     source: { overlay: ['components/settings/SettingsWindow.tsx'] },
-    steps: [DASHBOARD, PREFERENCES]
+    steps: [
+      DASHBOARD,
+      PREFERENCES,
+      // The rail's search: results with their count, then the empty state.
+      step(
+        'c-search',
+        [click(css('input[aria-label="Search settings"]')), type('scrollback')],
+        see('1 result', 'Scrollback')
+      ),
+      // The result opens Terminal with its closed Advanced card open and the row marked.
+      step(
+        'd-search-open',
+        [click(css('nav button:has-text("Scrollback")'))],
+        see('Lines kept in terminal history. More lines use more memory. Applies to new terminals.')
+      ),
+      step(
+        'e-search-empty',
+        [click(css('input[aria-label="Search settings"]')), type('zzqx')],
+        see('No settings match "scrollbackzzqx".')
+      )
+    ]
   },
   pref(
     'preferences',
     'Preferences',
-    'How Troupe looks, when it notifies you, where links open and how files save.'
+    'How Troupe looks, when it notifies you, where links open and how files save.',
+    // Open links in and the translucent sidebar are desktop-only. Both web clients omit them.
+    [
+      { text: 'Open links in', gone: true },
+      { text: 'Translucent sidebar', gone: true }
+    ]
   ),
   pref('terminal', 'Terminal', 'How terminals draw text, and what new terminals start with.'),
   pref('terminal-profiles', 'Profiles', 'No terminal profiles'),
@@ -86,30 +111,74 @@ export const SETTINGS: Surface[] = [
     'Agents your chats can hand work to, and what each one runs with.'
   ),
   pref('skills', 'Skills', 'Skills in your home folder and in the open project.'),
-  pref('provider', 'Accounts', 'The Claude and Codex accounts that agent chats use'),
+  pref(
+    'provider',
+    'Accounts',
+    'The accounts that agent chats use, and how much of each limit is used.'
+  ),
   pref('mcp-servers', 'MCP servers', 'No MCP servers yet', [
     { text: 'Loading the catalog', gone: true, timeoutMs: 15_000 }
   ]),
   pref('browser', 'Browser', "Browser rules aren't available on this host."),
+  pref(
+    'comu',
+    'Computer Use',
+    'Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.'
+  ),
+  pref('privacy', 'Privacy', 'Anonymous daily ping'),
   pref('troupe-mcp', 'Troupe MCP', 'Let other AI apps use Troupe'),
-  pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+  pref('experimental', 'Experimental', 'Early clients and features to try on this device.'),
+  {
+    ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+    steps: [
+      ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all').steps,
+      step(
+        'd-filter-empty',
+        [click(css('input[aria-label="Filter shortcuts"]')), type('zzqx')],
+        see('No shortcuts match "zzqx".')
+      ),
+      step(
+        'e-filter-cleared',
+        [click(css('button:has-text("Clear filter")'))],
+        see('Show or hide projects')
+      ),
+      // F2 belongs to Rename file: the row holds it under a conflict notice.
+      step(
+        'f-conflict',
+        [click(css('[aria-label="Record Show or hide projects shortcut"]')), press('F2')],
+        see(
+          'Conflicts with "Rename file". Both commands keep these keys if you use it anyway.',
+          'Use anyway'
+        )
+      ),
+      step('g-use-anyway', [click(css('button:has-text("Use anyway")'))], see('Default'))
+    ]
+  },
   // Run this scenario with TROUPE_REMOTE_POLICY=off and =view-only; the
   // seeded server inherits the policy and both clients must paint its literal notice.
-  pref(
-    'about',
-    'About',
-    'This Troupe server, logs for bug reports, and a full reset.',
-    process.env.TROUPE_REMOTE_POLICY === 'off'
+  pref('about', 'About', 'This Troupe server, logs for bug reports, and a full reset.', [
+    // Check for updates automatically is the desktop About page. The web client has no updater.
+    { text: 'Check for updates automatically', gone: true },
+    ...(process.env.TROUPE_REMOTE_POLICY === 'off'
       ? see('Turned off by your administrator')
       : process.env.TROUPE_REMOTE_POLICY === 'view-only'
         ? see('Limited to view-only by your administrator')
-        : []
-  ),
+        : [])
+  ]),
+  {
+    id: 'settings.about-export-log',
+    area: 'settings',
+    title: 'About: Export log menu',
+    source: { overlay: ['pages/app-preferences/about-section.tsx'] },
+    reference: 'tauri',
+    blocked: 'Export (Save as…, Save to Downloads) is drawn only in the desktop app',
+    steps: []
+  },
   {
     id: 'settings.app-updates',
     area: 'settings',
     title: 'App preferences: About, Updates',
-    source: { screen: 'settings', name: 'app:about-updates' },
+    source: { journey: 'about-updates' },
     reference: 'tauri',
     blocked:
       'the version card and Updates are desktop-only (the web client updates with its server)',
@@ -131,6 +200,11 @@ export const SETTINGS: Surface[] = [
     'browser',
     'Browser',
     'Which sites agents may browse in this project without asking.'
+  ),
+  projectPage(
+    'comu',
+    'Computer Use',
+    'Which desktop apps agents may operate in this project without asking.'
   ),
   {
     id: 'settings.project-unsaved',
@@ -167,7 +241,7 @@ export const SETTINGS: Surface[] = [
     'pages/app-preferences/terminal-profiles-section.tsx',
     'Profiles',
     'Add profile',
-    ['New terminal profile']
+    ['New profile']
   ),
   prefDialog(
     'custom-agent',
@@ -175,7 +249,8 @@ export const SETTINGS: Surface[] = [
     'components/agents/CustomAcpAgentDialog.tsx',
     'Agents',
     'Add custom agent',
-    ['Add custom agent']
+    // The dialog's title: the page's own "Add custom agent" button stays painted behind it.
+    ['Add Custom ACP Agent']
   ),
   {
     id: 'settings.icon-picker',
@@ -318,23 +393,84 @@ export const SETTINGS: Surface[] = [
     area: 'settings',
     title: 'Remove Claude account confirm',
     source: { overlay: ['components/settings/provider/ProviderSettings.tsx'] },
-    blocked: NO_ACCOUNT_ROWS,
-    steps: []
+    prepare: seedAccounts,
+    steps: [
+      DASHBOARD,
+      PREFERENCES,
+      step('c-page', [page('Accounts')], see('Claude Code')),
+      step(
+        'd-menu',
+        [click(css(`button[aria-label="Actions for ${CLAUDE_ACCOUNT}"]`))],
+        see('Remove')
+      ),
+      step(
+        'e-confirm',
+        [click(css('[role="menuitem"]:has-text("Remove")'))],
+        see(`Remove ${CLAUDE_ACCOUNT}?`)
+      )
+    ]
   },
   {
     id: 'settings.codex-remove-account',
     area: 'settings',
     title: 'Remove Codex account confirm',
     source: { overlay: ['components/settings/provider/CodexProviderSettings.tsx'] },
-    blocked: NO_ACCOUNT_ROWS,
-    steps: []
+    prepare: seedAccounts,
+    steps: [
+      DASHBOARD,
+      PREFERENCES,
+      step('c-page', [page('Accounts')], see('Codex')),
+      step(
+        'd-menu',
+        [click(css(`button[aria-label="Actions for ${CODEX_ACCOUNT}"]`))],
+        see('Remove')
+      ),
+      step(
+        'e-confirm',
+        [click(css('[role="menuitem"]:has-text("Remove")'))],
+        see(`Remove ${CODEX_ACCOUNT}?`)
+      )
+    ]
   },
   {
     id: 'settings.auto-switch-risk',
     area: 'settings',
     title: 'Automatic account switching risk confirm',
     source: { overlay: ['components/settings/provider/account-provider-terms.tsx'] },
-    blocked: 'needs two accounts of one provider; the seeded host has only the default row',
+    prepare: seedAccounts,
+    steps: [
+      DASHBOARD,
+      PREFERENCES,
+      step('c-page', [page('Accounts')], see('Switch accounts automatically')),
+      step(
+        'd-confirm',
+        [click(label('Switch accounts automatically', 'switch'))],
+        see('Switch Claude accounts automatically?', 'Turn on anyway')
+      )
+    ]
+  },
+  {
+    id: 'settings.antigravity-account-menu',
+    area: 'settings',
+    title: 'Antigravity account actions menu',
+    source: { overlay: ['components/settings/provider/AntigravityAccountActions.tsx'] },
+    blocked: NO_ANTIGRAVITY,
+    steps: []
+  },
+  {
+    id: 'settings.antigravity-remove-account',
+    area: 'settings',
+    title: 'Remove Antigravity account confirm',
+    source: { overlay: ['components/settings/provider/AntigravityProviderSettings.tsx'] },
+    blocked: NO_ANTIGRAVITY,
+    steps: []
+  },
+  {
+    id: 'settings.antigravity-sign-in',
+    area: 'settings',
+    title: 'Antigravity sign-in dialog',
+    source: { overlay: ['components/settings/provider/AntigravitySignInDialog.tsx'] },
+    blocked: 'starts a real Antigravity sign-in, which needs the Antigravity CLI and the network',
     steps: []
   },
   {
@@ -351,6 +487,61 @@ export const SETTINGS: Surface[] = [
     title: 'Codex sign-in dialog',
     source: { overlay: ['components/settings/provider/CodexSignInDialog.tsx'] },
     blocked: 'starts a real Codex sign-in, which needs the codex CLI and the network',
+    steps: []
+  },
+  // Remote access (#2840): Add a device, and the two device confirms.
+  {
+    id: 'settings.remote-access-add-device',
+    area: 'settings',
+    title: 'Remote access: Add a device sheet',
+    source: { overlay: ['components/settings/remote-access/AddDeviceSheet.tsx'] },
+    blocked:
+      'the hero offers Connect a device only while this computer is shared; the seeded host has no Troupe Connect link or web address, so it offers Set up; covered by RemoteAccessSettings.test.tsx and Rune settings_remote_access_tests.rs',
+    steps: []
+  },
+  // Remote access: the guided flow in two steps, from the status card. Step 1 signs in with
+  // this computer's name to edit; the seeded world has no Troupe Connect, so step 2 and a device
+  // asking to join are covered by the unit tests of both clients.
+  prefDialog(
+    'remote-access-setup',
+    'Remote access: Set up remote access (guided flow)',
+    'components/settings/remote-access/SetupRemoteAccessDialog.tsx',
+    'Remote access',
+    'Set up',
+    ['Step 1 of 2', "This computer's name", 'Sign in with GitHub', 'I run my own server']
+  ),
+  // Your computers → Add a computer: the shared steps in a dialog. The seeded host is signed out,
+  // so under the three tabs It has a screen shows the signed-out line.
+  prefDialog(
+    'remote-access-add-computer',
+    'Remote access: Add a computer dialog',
+    'components/settings/remote-access/ComputersGroup.tsx',
+    'Remote access',
+    'Add a computer',
+    ['It has a screen', "It's a server", 'I have a link']
+  ),
+  {
+    id: 'settings.remote-access-device-confirms',
+    area: 'settings',
+    title:
+      'Remote access: remove a device, remove them all, delete a removed one, and lower This device to View only',
+    source: {
+      overlay: [
+        'components/settings/remote-access/DevicesGroup.tsx',
+        'components/settings/remote-access/DevicesGroup.tsx',
+        'components/settings/remote-access/DevicesGroup.tsx',
+        'components/settings/remote-access/DevicesGroup.tsx'
+      ]
+    },
+    blocked: 'needs an approved paired device and a removed one; the seeded host has none',
+    steps: []
+  },
+  {
+    id: 'settings.remote-access-device-access-menu',
+    area: 'settings',
+    title: "Remote access: a device's access menu (Full control or View only)",
+    source: { overlay: ['components/settings/remote-access/DevicesGroup.tsx'] },
+    blocked: 'needs an approved paired device; the seeded host has none',
     steps: []
   }
 ]

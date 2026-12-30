@@ -320,6 +320,8 @@ pub enum BrowserAnnotationCommand {
     SetPause { paused: bool },
     SetPinsHidden { hidden: bool },
     SetCaptureHidden { hidden: bool },
+    /// The client draws the box-tool drag itself, so the overlay hides its own.
+    SetHostDragBox { on: bool },
     PlaceGuide { axis: AnnotationGuideAxis },
     Clear {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -433,12 +435,6 @@ pub async fn browser_save_annotation_crop(
         }
     };
     let crop_dir = app_data.join("annotation-crops");
-    if let Err(e) = std::fs::create_dir_all(&crop_dir) {
-        return Ok(IpcResult::error(
-            format!("Could not create crop directory: {e}"),
-            "CROP_DIR_FAILED",
-        ));
-    }
 
     let safe_stem: String = annotation_id
         .as_deref()
@@ -457,11 +453,25 @@ pub async fn browser_save_annotation_crop(
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let file_path = crop_dir.join(format!("{stem}-{nonce}.png"));
-    if let Err(e) = std::fs::write(&file_path, &bytes) {
-        return Ok(IpcResult::error(
-            format!("Could not write crop PNG: {e}"),
-            "CROP_WRITE_FAILED",
-        ));
+    let byte_count = bytes.len();
+    // The crop write is filesystem work on the async command's thread today;
+    // hand it to the blocking pool so a slow profile (network home directory,
+    // antivirus scan) cannot stall other commands sharing this worker.
+    let write_result = {
+        let crop_dir = crop_dir.clone();
+        let file_path = file_path.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), (String, &'static str)> {
+            std::fs::create_dir_all(&crop_dir).map_err(|e| {
+                (format!("Could not create crop directory: {e}"), "CROP_DIR_FAILED")
+            })?;
+            std::fs::write(&file_path, &bytes)
+                .map_err(|e| (format!("Could not write crop PNG: {e}"), "CROP_WRITE_FAILED"))
+        })
+        .await
+        .map_err(|e| format!("Crop write task failed: {e}"))?
+    };
+    if let Err((message, code)) = write_result {
+        return Ok(IpcResult::error(message, code));
     }
 
     let path_str = file_path.to_string_lossy().to_string();
@@ -475,7 +485,7 @@ pub async fn browser_save_annotation_crop(
     }
     log::info!(
         "[BrowserTab] Saved annotation crop bytes={} path={}",
-        bytes.len(),
+        byte_count,
         path_str
     );
     Ok(IpcResult::success(path_str))
@@ -503,7 +513,8 @@ const LOCAL_DEV_PORTS: &[(u16, &str)] = &[
 ];
 
 /// Probe whether a localhost TCP port is accepting connections on IPv4 or IPv6 concurrently.
-async fn is_local_port_listening(port: u16) -> bool {
+/// Shared by the desktop command and the `/ws` `browser_check_local_port` request.
+pub(crate) async fn is_local_port_listening(port: u16) -> bool {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
     use std::time::Duration;
 

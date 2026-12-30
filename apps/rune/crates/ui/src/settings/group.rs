@@ -6,12 +6,12 @@
 //! body measures it and builds the page inside [`page`], and the parts read it back: the
 //! groups sit many calls deep in the pages, and none of those calls has the width.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use rune::{El, col, el, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_RELAXED};
 
 /// The page column's widest (`SETTINGS_COLUMN_CLASS`, `max-w-[1080px]`).
 pub const COLUMN: f32 = 1080.0;
@@ -25,6 +25,7 @@ pub const SPLIT_GAP: f32 = 32.0;
 thread_local! {
     static WIDTH: Cell<f32> = const { Cell::new(0.0) };
     static SECTIONS: Cell<usize> = const { Cell::new(0) };
+    static TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Build a page's groups for a settings column `width` wide.
@@ -34,6 +35,36 @@ pub fn page<R>(width: f32, build: impl FnOnce() -> R) -> R {
     WIDTH.set(was.0);
     SECTIONS.set(was.1);
     out
+}
+
+/// Build a page whose row keyed `target` is a search jump's target (`data-settings-target`).
+pub fn marking<R>(target: Option<&str>, build: impl FnOnce() -> R) -> R {
+    let was = TARGET.replace(target.map(str::to_owned));
+    let out = build();
+    TARGET.replace(was);
+    out
+}
+
+/// Whether the row keyed `key` is the search jump's target on the page being built.
+pub fn is_target(key: &str) -> bool {
+    TARGET.with_borrow(|t| t.as_deref() == Some(key))
+}
+
+/// A search jump's target row for two seconds: a 4% wash and a 2 px bar at its left edge
+/// (`data-[settings-target]:bg-foreground/[0.04]` and the inset shadow), over the row's own
+/// layout so nothing moves.
+pub fn mark(t: &Tokens, key: &str, r: El) -> El {
+    if !is_target(key) {
+        return r;
+    }
+    let c = &t.colors;
+    r.fill(c.foreground.alpha(0.04)).child(
+        el().key("settings-target")
+            .pin(Some(0.0), Some(0.0), None, Some(0.0))
+            .w(2.0)
+            .fill(c.foreground)
+            .a11y_hidden(),
+    )
 }
 
 /// The settings column's width while a page builds, 0 outside one.
@@ -101,16 +132,16 @@ fn title_line(t: &Tokens, heading: Heading<'_>) -> El {
         .min_w(0.0)
         .gap(8.0)
         .items_center()
-        .child(text(heading.title).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"));
+        .child(text(heading.title).font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"));
     if !heading.meta.is_empty() {
-        words = words.child(text(heading.meta).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+        words = words.child(text(heading.meta).font(TEXT_XS).color(c.muted_foreground).single_line().truncate());
     }
     words
 }
 
 /// Help under a title (`text-xs leading-relaxed text-muted-foreground`).
 fn help(t: &Tokens, description: &str) -> El {
-    text(description).key("description").font(sans(12.0, 400.0, 19.5)).color(t.colors.muted_foreground).wrap()
+    text(description).key("description").font(TEXT_XS_RELAXED).color(t.colors.muted_foreground).wrap()
 }
 
 fn stacked(t: &Tokens, key: &str, heading: Heading<'_>, actions: Vec<El>, content: Vec<El>) -> El {
@@ -146,7 +177,9 @@ pub fn split_heading(t: &Tokens, heading: Heading<'_>, actions: Vec<El>) -> El {
         left = left.child(help(t, heading.description));
     }
     if !actions.is_empty() {
-        left = left.child(row().key("actions").pt(6.0).gap(8.0).items_center().children(actions));
+        // React's heading column wraps its actions (`flex-wrap`): two wide buttons (Sync from
+        // .gitignore / Add directory) stack instead of running over the card beside them.
+        left = left.child(row().key("actions").w_full().min_w(0.0).pt(6.0).gap(8.0).items_center().flex_wrap().children(actions));
     }
     left
 }
@@ -161,3 +194,7 @@ pub fn split_row(t: &Tokens, key: &str, label: &str, left: El, right: El) -> El 
     }
     out.child(row().key("split").w_full().gap(SPLIT_GAP).items_start().child(left).child(right))
 }
+
+#[cfg(test)]
+#[path = "group_tests.rs"]
+mod tests;

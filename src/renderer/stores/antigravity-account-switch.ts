@@ -38,6 +38,7 @@ import {
 import { readOwnAntigravityChatAccount } from '@/stores/acp-store/chat-reuse-scope'
 import { liveSiblingCount, reloadInFlight } from '@/stores/acp-store/reload-guard'
 import { sessionAgentConfigId } from '@/stores/acp-store/session-agent-config'
+import { isSessionAgentLive } from '@/stores/acp-store/subagent-lifecycle'
 import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
 import {
   isAntigravityAccountRestarting,
@@ -215,7 +216,8 @@ export async function restartAntigravitySession(
     if (!options.cancelTurn && blocked === BACKGROUND_SUBAGENTS_BLOCK_REASON) {
       const count = runningBackgroundSubagents(
         store.toolCalls[sessionId],
-        store.messages[sessionId]
+        store.messages[sessionId],
+        isSessionAgentLive(store, sessionId)
       ).length
       void logFrontendError({
         level: 'info',

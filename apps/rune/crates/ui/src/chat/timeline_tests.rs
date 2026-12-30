@@ -138,3 +138,129 @@ fn the_agents_subagent_start_call_folds_into_the_host_card_for_its_run() {
     let RowKind::Activity(a) = &out[1].kind else { panic!("{:?}", out[1]) };
     assert_eq!(a.items, [Item::Tool(1), Item::Tool(2), Item::Tool(3), Item::Tool(4)]);
 }
+
+/// #2473: the host's card can be announced before the agent's call settles. A settled call
+/// still folds into it; a call still launching (its run id unknown) shows beside it.
+#[test]
+fn a_subagent_start_folds_into_a_card_that_arrived_first_and_a_launching_one_stays() {
+    let start = |status: &str| {
+        let mut call = tool("start-a", 3.0, 3_000.0, status);
+        call.insert("title".into(), json!("mcp__troupe__subagent_start"));
+        if status == "completed" {
+            call.insert("rawOutput".into(), json!([{ "type": "text", "text": json!({ "subagentId": "run-a", "state": "running" }).to_string() }]));
+        }
+        call
+    };
+    let card = tool("termul-subagent:run-a", 2.0, 2_000.0, "in_progress");
+    let prompt = [message("u1", "user", "Go", 1.0, 1_000.0)];
+    let activity = |tools: &[Object]| {
+        let out = rows(&prompt, tools, &[], true);
+        out.iter()
+            .find_map(|r| match &r.kind {
+                RowKind::Activity(a) => Some(a.items.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(activity(&[card.clone(), start("completed")]), [Item::Tool(0)], "settled: the card stands for both");
+    assert_eq!(activity(&[card, start("in_progress")]), [Item::Tool(0), Item::Tool(1)], "launching: both show");
+}
+
+/// The emptiness shortcut agrees with the full build: a user prompt, a thought, or an agent
+/// reply with text always makes a row; an agent message with no text alone does not count.
+#[test]
+fn a_visible_message_always_makes_a_row() {
+    let cases: Vec<(Vec<ChatMessage>, bool)> = vec![
+        (vec![message("u", "user", "hi", 1.0, 1.0)], true),
+        (vec![message("a", "agent", "Fixed it.", 1.0, 1.0)], true),
+        (vec![message("t", "thought", "thinking", 1.0, 1.0)], true),
+        (vec![message("e", "agent", "", 1.0, 1.0)], false),
+    ];
+    for (messages, visible) in cases {
+        assert_eq!(super::timeline::has_visible_message(&messages), visible, "{messages:?}");
+        if visible {
+            assert!(!rows(&messages, &[], &[], false).is_empty(), "the full build agrees: {messages:?}");
+        }
+    }
+}
+
+/// The idle emptiness check agrees with the full build: a visible tool makes a row, a
+/// plan-tool-only chat shows none, an empty agent message shows none, a streaming empty tail
+/// keeps its row, and a streaming empty message followed by another empty one does not.
+#[test]
+fn the_idle_emptiness_check_agrees_with_the_full_build() {
+    let plan: Object = serde_json::from_value(json!({ "toolCallId": "p", "title": "plan", "status": "completed", "seq": 1.0, "timestamp": 1.0, "planTool": true })).unwrap();
+    let read = tool("r", 1.0, 1.0, "completed");
+    let empty = |id: &str, seq: f64| message(id, "agent", "", seq, seq);
+    let live = |id: &str, seq: f64| {
+        let mut m = empty(id, seq);
+        m.streaming = true;
+        m
+    };
+    let cases: Vec<(Vec<ChatMessage>, Vec<Object>)> = vec![
+        (vec![], vec![read]),
+        (vec![], vec![plan.clone()]),
+        (vec![empty("e", 1.0)], vec![plan]),
+        (vec![live("l", 1.0)], vec![]),
+        (vec![live("l", 1.0), empty("e", 2.0)], vec![]),
+        (vec![message("u", "user", "hi", 1.0, 1.0)], vec![]),
+    ];
+    for (messages, tools) in cases {
+        assert_eq!(
+            super::timeline::idle_rows_empty(&messages, &tools, &[]),
+            rows(&messages, &tools, &[], false).is_empty(),
+            "{messages:?} {tools:?}"
+        );
+    }
+}
+
+/// Each activity row's parent turn, in order.
+fn parent_turns(rows: &[Row]) -> Vec<ParentTurn> {
+    rows.iter()
+        .filter_map(|row| match &row.kind {
+            RowKind::Activity(a) => Some(a.parent_turn),
+            _ => None,
+        })
+        .collect()
+}
+
+fn steered(id: &str, seq: f64) -> ChatMessage {
+    let mut m = message(id, "user", id, seq, seq);
+    m.rest.insert("steered".into(), serde_json::Value::Bool(true));
+    m
+}
+
+#[test]
+fn a_running_turn_stays_active_on_both_sides_of_a_steer() {
+    let messages = [message("u1", "user", "go", 1.0, 1.0), message("a1", "agent", "1 2 3", 3.0, 3.0), steered("s1", 4.0)];
+    let tools = [tool("first", 2.0, 2.0, "completed"), tool("second", 5.0, 5.0, "in_progress")];
+    let out = rows(&messages, &tools, &[], true);
+    assert_eq!(parent_turns(&out), [ParentTurn::Active, ParentTurn::Active]);
+}
+
+#[test]
+fn both_sides_of_a_steer_end_with_their_turn() {
+    let messages = [
+        message("u1", "user", "go", 1.0, 1.0),
+        message("a1", "agent", "1 2 3", 3.0, 3.0),
+        steered("s1", 4.0),
+        message("a2", "agent", "PINEAPPLE", 6.0, 6.0),
+    ];
+    let tools = [tool("first", 2.0, 2.0, "completed"), tool("second", 5.0, 5.0, "completed")];
+    let out = rows(&messages, &tools, &[], false);
+    assert_eq!(parent_turns(&out), [ParentTurn::Ended, ParentTurn::Ended]);
+}
+
+#[test]
+fn a_steered_turn_is_superseded_by_a_newer_prompt() {
+    let messages = [
+        message("u1", "user", "go", 1.0, 1.0),
+        message("a1", "agent", "1 2 3", 3.0, 3.0),
+        steered("s1", 4.0),
+        message("a2", "agent", "PINEAPPLE", 6.0, 6.0),
+        message("u3", "user", "next", 7.0, 7.0),
+    ];
+    let tools = [tool("first", 2.0, 2.0, "completed"), tool("second", 5.0, 5.0, "completed")];
+    let out = rows(&messages, &tools, &[], true);
+    assert_eq!(parent_turns(&out), [ParentTurn::Superseded, ParentTurn::Superseded, ParentTurn::Active]);
+}

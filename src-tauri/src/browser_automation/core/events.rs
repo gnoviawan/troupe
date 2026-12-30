@@ -239,6 +239,13 @@ pub(super) async fn consume(
         if !matches!(kind, "console" | "network") {
             log::debug!("[browser-tab] {kind} on tab {}", label_prefix(&label));
         }
+        if let Some(host) = host.upgrade() {
+            match kind {
+                "closed" => host.overlay_tab_closed(&label),
+                "load_finished" => host.overlay_tab_loaded(&label),
+                _ => {}
+            }
+        }
         match applied {
             Applied::Projected {
                 projection,

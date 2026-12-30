@@ -195,6 +195,7 @@ const COMMANDS: &[(&str, CommandPolicy)] = &[
     ("collab.serverInfo", LIVE_SESSIONS),
     ("collab.spotlight", LIVE_SESSIONS),
     ("collab.stop", LIVE_SESSIONS),
+    ("collab.reconnect", LIVE_SESSIONS),
     (
         "collab.registerLinks",
         outside("makes this app the opener of figcraft:// invite links on this machine"),
@@ -814,5 +815,8 @@ fn hold_real_folders(root: &Path, dir: &Path) -> std::io::Result<Vec<std::fs::Fi
     Ok(held)
 }
 
+// Its links are Unix ones.
+#[cfg(all(test, unix))]
+mod path_props_tests;
 #[cfg(test)]
 mod tests;

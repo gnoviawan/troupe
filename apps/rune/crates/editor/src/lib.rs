@@ -4,8 +4,10 @@
 //! [`ropey::Rope`], the selection, and the undo history. Every user action is a [`Command`] run
 //! through [`Editor::apply`], so a test replays recorded input the way the view sends it. The
 //! moves and edits follow CodeMirror's default keymap as `use-codemirror.ts` configures it:
-//! one caret (no `allowMultipleSelections`), Tab and Shift+Tab indent lines by two spaces
-//! (`indentWithTab`), Enter keeps the line's indent, and Home goes to the indent first.
+//! one caret (no `allowMultipleSelections`), Tab and Shift+Tab (Mod-] and Mod-[) indent lines
+//! by two spaces (`indentWithTab`), Enter keeps the line's indent, and Home goes to the indent
+//! first. [`comment`] and the line commands (move, copy, delete and select line, matching
+//! bracket) are the rest of `defaultKeymap`'s editing bindings.
 //!
 //! [`find`] holds find and replace and go to line, [`wrap`] the soft wrap of a line, and
 //! [`highlight`] the syntax tags. The crate has no UI and no I/O and compiles for wasm.
@@ -13,19 +15,40 @@
 
 #![forbid(unsafe_code)]
 
+mod clusters;
+mod extending_table;
+pub mod comment;
 pub mod find;
+pub mod fold;
 pub mod highlight;
+pub mod matching;
 mod history;
+mod indent;
+mod lines;
 mod motion;
+mod pointer;
 mod recut;
+mod search;
 pub mod wrap;
 
 #[cfg(test)]
 mod buffer_tests;
 #[cfg(test)]
+mod clusters_props_tests;
+#[cfg(test)]
+mod comment_tests;
+#[cfg(test)]
 mod find_tests;
 #[cfg(test)]
 mod highlight_tests;
+#[cfg(test)]
+mod indent_tests;
+#[cfg(test)]
+mod keys_tests;
+#[cfg(test)]
+mod lines_tests;
+#[cfg(test)]
+mod matching_tests;
 #[cfg(test)]
 mod wrap_tests;
 
@@ -33,8 +56,10 @@ use std::ops::Range;
 
 pub use ropey::Rope;
 
-use history::{History, Kind};
+use history::History;
+use lines::map_pos;
 pub use motion::Motion;
+pub use pointer::Spot;
 
 /// CodeMirror's default `indentUnit`.
 pub const INDENT: &str = "  ";
@@ -81,10 +106,34 @@ pub enum Command {
     Outdent,
     Move { motion: Motion, extend: bool },
     SelectAll,
-    /// A pointer press or drag, or a find match.
+    /// A find match, or a caret put somewhere.
     Select(Selection),
+    /// A pointer press: two clicks select a word, three a line. Shift goes on from the selection.
+    Press { spot: Spot, clicks: u32, shift: bool },
+    /// The pointer moved since the last [`Command::Press`].
+    Drag(Spot),
     Undo,
     Redo,
+    /// Mod-/: line comments in the language (a [`highlight::language_for_path`] name), else
+    /// block comments around the selected lines. Nothing in a language without comments.
+    ToggleComment(Option<&'static str>),
+    /// Shift-Alt-a: block comment tokens around the selection.
+    ToggleBlockComment(Option<&'static str>),
+    /// Alt-Up, Alt-Down: the selected lines swap with the line above or below.
+    MoveLines { down: bool },
+    /// Shift-Alt-Up, Shift-Alt-Down: a copy of the selected lines above or below.
+    CopyLines { down: bool },
+    /// Shift-Mod-k: delete the selected lines.
+    DeleteLines,
+    /// Alt-l: select the whole selected lines.
+    SelectLine,
+    /// Mod-Alt-\\: auto-indent the selected lines by their brackets, in a language with brace
+    /// blocks (JS, TS, JSON, CSS, Rust); nothing in the others.
+    IndentSelection(Option<&'static str>),
+    /// Mod-Enter: a new indented line below the caret's line.
+    InsertBlankLine,
+    /// Shift-Mod-\\: the caret to the bracket matching the one beside it.
+    MatchBracket(matching::Lex),
 }
 
 /// One open file's text, selection and history.
@@ -99,6 +148,11 @@ pub struct Editor {
     goal: Option<usize>,
     /// The soft wrap width in columns (0 is no wrap); Up and Down move by wrapped rows.
     wrap: usize,
+    pressed: Option<pointer::Pressed>,
+    /// The word or line that clicks selected: Shift with a key goes on from either end of it.
+    undirected: Option<Selection>,
+    /// What the language counts to a word besides letters, digits and `_` (`wordChars`).
+    words: &'static str,
 }
 
 impl Editor {
@@ -113,6 +167,9 @@ impl Editor {
             revision: 0,
             goal: None,
             wrap: 0,
+            pressed: None,
+            undirected: None,
+            words: "",
         }
     }
 
@@ -149,6 +206,12 @@ impl Editor {
         (line + 1, self.sel.head - self.text.line_to_char(line) + 1)
     }
 
+    /// Sets which language's words the keys and the pointer go by (a
+    /// [`highlight::language_for_path`] name).
+    pub fn set_language(&mut self, lang: Option<&str>) {
+        self.words = word_characters(lang);
+    }
+
     pub fn set_wrap(&mut self, columns: usize) {
         self.wrap = columns;
     }
@@ -170,32 +233,57 @@ impl Editor {
         if !matches!(command, Command::Move { motion: Motion::Up | Motion::Down | Motion::PageUp(_) | Motion::PageDown(_), .. }) {
             self.goal = None;
         }
+        let words = self.words;
+        let undirected = self.undirected.filter(|sel| *sel == self.sel);
+        let keeps = matches!(command, Command::ToggleComment(_) | Command::ToggleBlockComment(_) | Command::CopyLines { down: true });
+        if matches!(command, Command::Select(_) | Command::SelectAll | Command::SelectLine) {
+            self.undirected = None;
+        }
         match command {
             Command::Insert(text) => {
                 let text = normalize(&text);
-                let kind = if text.chars().count() == 1 { Kind::Type } else { Kind::Other };
-                self.replace_selection(&text, kind, now);
+                if !text.is_empty() || !self.sel.is_empty() {
+                    let typed = text.chars().count() == 1;
+                    self.put(self.sel.range(), text, typed, now);
+                }
             }
             Command::Newline => self.newline(now),
-            Command::Backspace => self.delete_by(Motion::Left, Kind::DeleteBackward, now),
-            Command::Delete => self.delete_by(Motion::Right, Kind::DeleteForward, now),
-            Command::DeleteWordBackward => self.delete_by(Motion::WordLeft, Kind::DeleteBackward, now),
-            Command::DeleteWordForward => self.delete_by(Motion::WordRight, Kind::DeleteForward, now),
+            Command::Backspace => self.delete_to(motion::backspace, now),
+            Command::Delete => self.delete_to(motion::delete, now),
+            Command::DeleteWordBackward => self.delete_to(|text, head| motion::delete_group(words, text, head, false), now),
+            Command::DeleteWordForward => self.delete_to(|text, head| motion::delete_group(words, text, head, true), now),
             Command::Indent => self.indent(true, now),
             Command::Outdent => self.indent(false, now),
             Command::Move { motion, extend } => self.move_caret(motion, extend),
             Command::SelectAll => self.sel = Selection { anchor: 0, head: self.text.len_chars() },
             Command::Select(sel) => self.sel = self.clamp(sel),
+            Command::Press { spot, clicks, shift } => self.press(spot, clicks, shift),
+            Command::Drag(spot) => self.drag(spot),
+            Command::ToggleComment(lang) => self.toggle_comment(lang, now),
+            Command::ToggleBlockComment(lang) => self.toggle_block_comment(lang, now),
+            Command::MoveLines { down } => self.move_lines(down, now),
+            Command::CopyLines { down } => self.copy_lines(down, now),
+            Command::DeleteLines => self.delete_lines(now),
+            Command::SelectLine => self.select_lines(),
+            Command::IndentSelection(lang) => self.indent_selection(lang, now),
+            Command::InsertBlankLine => self.insert_blank_line(now),
+            Command::MatchBracket(lex) => self.match_bracket(lex),
             Command::Undo => {
-                if let Some((text, sel)) = self.history.undo(&self.text, self.sel) {
+                if let Some((text, sel)) = self.history.undo(&self.text) {
                     self.restore(text, sel);
                 }
             }
             Command::Redo => {
-                if let Some((text, sel)) = self.history.redo(&self.text, self.sel) {
+                if let Some((text, sel)) = self.history.redo(&self.text) {
                     self.restore(text, sel);
                 }
             }
+        }
+        if keeps && undirected.is_some() {
+            self.undirected = Some(self.sel);
+        }
+        if before.0 == self.revision && before.1 != self.sel {
+            self.history.end_step();
         }
         before != (self.revision, self.sel)
     }
@@ -203,39 +291,16 @@ impl Editor {
     /// Replaces `range` (char offsets) with `text` as one undo step and puts the caret after
     /// it: a find match's replace.
     pub fn replace(&mut self, range: Range<usize>, text: &str, now: f64) {
-        let text = normalize(text);
-        let snapshot = (self.text.clone(), self.sel);
-        self.splice(range.clone(), &text);
-        self.sel = Selection::caret(range.start + text.chars().count());
-        self.history.record(snapshot, Kind::Other, self.sel.head, now);
+        self.put(range, normalize(text), false, now);
     }
 
-    /// Replaces each of `ranges` (sorted, not overlapping) with its text, as one undo step.
-    pub fn replace_many(&mut self, edits: Vec<(Range<usize>, String)>, now: f64) {
-        if edits.is_empty() {
-            return;
-        }
-        let edits: Vec<(Range<usize>, String)> = edits.into_iter().map(|(r, t)| (r, normalize(&t))).collect();
-        let snapshot = (self.text.clone(), self.sel);
-        for (range, text) in edits.iter().rev() {
-            self.splice(range.clone(), text);
-        }
-        let (mut shift, mut end) = (0isize, 0usize);
-        for (range, text) in &edits {
-            let n = text.chars().count();
-            end = range.start.saturating_add_signed(shift) + n;
-            shift += n as isize - range.len() as isize;
-        }
-        self.sel = self.clamp(Selection::caret(end));
-        self.history.record(snapshot, Kind::Other, self.sel.head, now);
-    }
-
-    /// Swaps the whole text for `text` (a reload from disk) as one undo step, keeping the
+    /// Swaps the whole text for `text` (a reload from disk) as an undo step of its own, keeping the
     /// caret's offset where it still fits.
     pub fn reset(&mut self, text: &str, now: f64) {
         let head = self.sel.head;
-        self.replace(0..self.text.len_chars(), text, now);
-        self.sel = self.clamp(Selection::caret(head));
+        self.commit(&[(0..self.text.len_chars(), normalize(text))], Selection::caret(head), false, now);
+        // One undo must not take a restored draft with what was typed after it.
+        self.history.end_step();
     }
 
     /// The char offset of `line` and `column` (both from 1), each clamped into the text.
@@ -244,6 +309,32 @@ impl Editor {
         let line = line.clamp(1, self.text.len_lines()) - 1;
         let start = self.text.line_to_char(line);
         start + (column.max(1) - 1).min(line_len(&self.text, line))
+    }
+
+    /// `at`, or the start of the character that it is inside of.
+    #[must_use]
+    pub fn whole_character(&self, at: usize) -> usize {
+        clusters::around(&self.text, at.min(self.text.len_chars())).start
+    }
+
+    /// How many columns `from..to` takes on its row, where a character is one column. `from`
+    /// starts a character.
+    #[must_use]
+    pub fn columns_between(&self, from: usize, to: usize) -> usize {
+        clusters::starts(&self.text, from, to.max(from)).count()
+    }
+
+    /// The offset `columns` after `from` on its row, which ends at `to`.
+    #[must_use]
+    pub fn at_column(&self, from: usize, columns: usize, to: usize) -> usize {
+        clusters::starts(&self.text, from, to.max(from)).nth(columns).unwrap_or(to.max(from))
+    }
+
+    /// The [`Spot`] at `x` columns after `from` on its row, which ends at `to`.
+    #[must_use]
+    pub fn spot_at(&self, from: usize, x: f32, to: usize) -> Spot {
+        let column = x.round().max(0.0);
+        Spot { at: self.at_column(from, column as usize, to), after: x >= column }
     }
 
     fn clamp(&self, sel: Selection) -> Selection {
@@ -267,113 +358,113 @@ impl Editor {
         self.revision += 1;
     }
 
-    fn replace_selection(&mut self, text: &str, kind: Kind, now: f64) {
-        let range = self.sel.range();
-        if range.is_empty() && text.is_empty() {
-            return;
-        }
-        let snapshot = (self.text.clone(), self.sel);
-        self.splice(range.clone(), text);
-        self.sel = Selection::caret(range.start + text.chars().count());
-        self.history.record(snapshot, kind, self.sel.head, now);
+    /// Replaces `range` with `text` and puts the caret after it.
+    fn put(&mut self, range: Range<usize>, text: String, joins: bool, now: f64) {
+        let caret = range.start + text.chars().count();
+        self.commit(&[(range, text)], Selection::caret(caret), joins, now);
     }
 
-    fn delete_by(&mut self, motion: Motion, kind: Kind, now: f64) {
-        let snapshot = (self.text.clone(), self.sel);
+    /// Deletes the selection, or from the caret to where `reach` says.
+    fn delete_to(&mut self, reach: impl Fn(&Rope, usize) -> usize, now: f64) {
         let mut range = self.sel.range();
         if range.is_empty() {
-            let to = motion::target(self, motion);
-            if to == self.sel.head {
-                return;
-            }
+            let to = reach(&self.text, self.sel.head);
             range = to.min(self.sel.head)..to.max(self.sel.head);
         }
-        let at = range.start;
-        self.splice(range, "");
-        self.sel = Selection::caret(at);
-        self.history.record(snapshot, kind, at, now);
+        if !range.is_empty() {
+            self.put(range, String::new(), true, now);
+        }
     }
 
+    /// Enter (`insertNewlineAndIndent`): the new line gets the line's indent, and the spaces
+    /// after the caret go. So do those before it when there is nothing else. Between two
+    /// brackets the second one gets a line of its own.
     fn newline(&mut self, now: f64) {
-        let start = self.sel.range().start;
+        let Range { mut start, mut end } = self.sel.range();
         let line = self.text.char_to_line(start);
-        let line_start = self.text.line_to_char(line);
-        let indent: String = self
-            .text
-            .slice(line_start..start)
-            .chars()
-            .take_while(|c| *c == ' ' || *c == '\t')
-            .collect();
-        let before = start.checked_sub(1).map(|i| self.text.char(i));
-        let after = self.sel.range().end;
-        let next = (after < self.text.len_chars()).then(|| self.text.char(after));
-        let opens = matches!(before, Some('{' | '(' | '['));
-        let text = match (opens, before, next) {
-            (true, Some('{'), Some('}')) | (true, Some('('), Some(')')) | (true, Some('['), Some(']')) => {
-                let inner = format!("\n{indent}{INDENT}");
-                let snapshot = (self.text.clone(), self.sel);
-                self.splice(self.sel.range(), &format!("{inner}\n{indent}"));
-                self.sel = Selection::caret(start + inner.chars().count());
-                self.history.record(snapshot, Kind::Type, self.sel.head, now);
-                return;
-            }
-            (true, ..) => format!("\n{indent}{INDENT}"),
-            _ => format!("\n{indent}"),
-        };
-        self.replace_selection(&text, Kind::Type, now);
+        let (line_start, line_end) = (self.text.line_to_char(line), self.line_end(line));
+        let indent = self.text.slice(line_start..line_start + self.leading_ws(line)).to_string();
+        while end < line_end && self.text.char(end).is_whitespace() {
+            end += 1;
+        }
+        let mut before = start;
+        while before > line_start && self.text.char(before - 1).is_whitespace() {
+            before -= 1;
+        }
+        if before == line_start {
+            start = line_start;
+        }
+        let opener = (before > line_start).then(|| self.text.char(before - 1));
+        let mut text = format!("\n{indent}");
+        if matches!(opener, Some('{' | '(' | '[')) {
+            text.push_str(INDENT);
+        }
+        let caret = start + text.chars().count();
+        if matches!((opener, self.text.get_char(end)), (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))) {
+            let caret = caret - (start - before);
+            text.push_str(&format!("\n{indent}"));
+            self.commit(&[(before..end, text)], Selection::caret(caret), false, now);
+        } else {
+            self.commit(&[(start..end, text)], Selection::caret(caret), false, now);
+        }
     }
 
+    /// Shift+Tab takes the indent from its end, so a caret in the indent before that stays.
     fn indent(&mut self, deeper: bool, now: f64) {
-        let range = self.sel.range();
-        let first = self.text.char_to_line(range.start);
-        let mut last = self.text.char_to_line(range.end);
-        if last > first && range.end == self.text.line_to_char(last) {
-            last -= 1;
-        }
-        let snapshot = (self.text.clone(), self.sel);
-        let (mut anchor, mut head) = (self.sel.anchor, self.sel.head);
-        let mut changed = false;
-        for line in (first..=last).rev() {
+        let (first, last) = self.line_block();
+        let mut changes = Vec::new();
+        for line in first..=last {
             let start = self.text.line_to_char(line);
-            let (removed, added) = if deeper {
-                self.text.insert(start, INDENT);
-                (0, INDENT.len())
-            } else {
-                let spaces = self.text.slice(start..).chars().take(INDENT.len()).take_while(|c| *c == ' ').count();
-                let tab = spaces == 0 && self.text.len_chars() > start && self.text.char(start) == '\t';
-                let n = if tab { 1 } else { spaces };
-                if n == 0 {
-                    continue;
-                }
-                self.text.remove(start..start + n);
-                (n, 0)
-            };
-            changed = true;
-            let shift = |at: usize| -> usize {
-                if at < start {
-                    at
-                } else {
-                    (at + added).saturating_sub(removed).max(start)
-                }
-            };
-            anchor = shift(anchor);
-            head = shift(head);
+            if deeper {
+                changes.push((start..start, INDENT.to_owned()));
+                continue;
+            }
+            let end = start + self.leading_ws(line);
+            let spaces = (start..end).rev().take(INDENT.len()).take_while(|at| self.text.char(*at) == ' ').count();
+            let tab = spaces == 0 && end > start && self.text.char(end - 1) == '\t';
+            if spaces > 0 || tab {
+                changes.push((end - spaces.max(1)..end, String::new()));
+            }
         }
-        if changed {
-            self.revision += 1;
-            self.sel = Selection { anchor, head };
-            self.history.record(snapshot, Kind::Other, self.sel.head, now);
-        }
+        let at = |pos| map_pos(&changes, pos, true);
+        let sel = Selection { anchor: at(self.sel.anchor), head: at(self.sel.head) };
+        self.commit(&changes, sel, !deeper, now);
     }
 
     fn move_caret(&mut self, motion: Motion, extend: bool) {
-        if !extend && !self.sel.is_empty() && matches!(motion, Motion::Left | Motion::Right) {
+        if !extend && !self.sel.is_empty() {
+            // The selection gives way to a caret at its side (`rangeEnd`).
             let range = self.sel.range();
-            self.sel = Selection::caret(if motion == Motion::Left { range.start } else { range.end });
-            return;
+            let side = match motion {
+                Motion::Left | Motion::WordLeft | Motion::Up | Motion::PageUp(_) => Some(range.start),
+                Motion::Right | Motion::WordRight | Motion::Down | Motion::PageDown(_) => Some(range.end),
+                Motion::LineStart | Motion::LineEnd | Motion::DocStart | Motion::DocEnd => None,
+            };
+            if let Some(at) = side {
+                self.sel = Selection::caret(at);
+                self.goal = None;
+                return;
+            }
+        }
+        let back = matches!(motion, Motion::Left | Motion::WordLeft | Motion::Up | Motion::PageUp(_) | Motion::LineStart);
+        let whole = matches!(motion, Motion::DocStart | Motion::DocEnd);
+        if extend && !whole && self.undirected.take() == Some(self.sel) && (self.sel.head < self.sel.anchor) != back {
+            self.sel = Selection { anchor: self.sel.head, head: self.sel.anchor };
         }
         let head = motion::target(self, motion);
         self.sel = if extend { Selection { anchor: self.sel.anchor, head } } else { Selection::caret(head) };
+    }
+}
+
+/// What `lang` (a [`highlight::language_for_path`] name) counts to a word besides letters, digits
+/// and `_`: CodeMirror's `wordChars`.
+#[must_use]
+pub fn word_characters(lang: Option<&str>) -> &'static str {
+    match lang {
+        Some("css") => "-",
+        Some("html") => "-_",
+        Some("javascript" | "typescript") => "$",
+        _ => "",
     }
 }
 

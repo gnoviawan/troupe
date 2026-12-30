@@ -40,7 +40,9 @@ describe('settings-modal-store', () => {
     ['updates', 'about'],
     ['server', 'about'],
     ['diagnostics', 'about'],
-    ['reset', 'about']
+    ['reset', 'about'],
+    // #2840: the popover's "Open Troupe Connect" and old links.
+    ['troupe-connect', 'remote-access']
   ])('opens the merged page for the old page id "%s"', (oldId, newId) => {
     useSettingsModalStore.getState().openApp(oldId)
     expect(useSettingsModalStore.getState().appPage).toBe(newId)

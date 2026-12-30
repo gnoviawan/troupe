@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::connectors::{Brand, brand_of};
-use super::menu::{Row, option_sections};
+use super::menu::{Row, Section, Skill, option_sections, rank_sections, slash_sections};
 
 fn effort() -> Value {
     json!({ "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
@@ -60,6 +60,55 @@ fn modes_show_only_without_config_options() {
     assert!(option_sections(&[], &BTreeMap::new(), None, "").is_empty());
 }
 
+fn skill(name: &str, description: &str) -> Skill {
+    Skill { name: name.into(), description: description.into(), scope: "project".into(), path: format!("/work/.agents/skills/{name}/SKILL.md") }
+}
+
+fn labels(sections: &[Section]) -> Vec<Vec<String>> {
+    sections.iter().map(|s| s.items.iter().map(|i| i.label.clone()).collect()).collect()
+}
+
+#[test]
+fn a_skill_name_typed_without_its_separators_still_matches() {
+    let sections = slash_sections(&[], &[skill("poteto-mode", "Agent style"), skill("review", "Review code")], "potetomode");
+    assert_eq!(labels(&sections), [["/poteto-mode"]]);
+}
+
+#[test]
+fn a_description_substring_matches_below_every_name_hit() {
+    let sections = slash_sections(&[], &[skill("notes", "Write a review summary"), skill("review", "Review code")], "review");
+    assert_eq!(labels(&sections), [["/review", "/notes"]]);
+}
+
+#[test]
+fn an_exact_name_ranks_above_a_longer_name_it_prefixes() {
+    let sections = slash_sections(&[], &[skill("review-helper", "Helps"), skill("review", "Review code")], "review");
+    assert_eq!(labels(&sections), [["/review", "/review-helper"]]);
+}
+
+#[test]
+fn the_section_holding_the_strongest_match_comes_first() {
+    let commands = [json!({ "name": "clear", "description": "Clear the conversation" })];
+    let mut sections = slash_sections(&commands, &[skill("thermo-nuclear-review", "Deep audit")], "clear");
+    rank_sections(&mut sections);
+    assert_eq!(headings(&sections), ["Commands", "Skills"]);
+
+    let mut sections = slash_sections(&[], &[skill("highlight", "Mark text")], "high");
+    sections.extend(option_sections(&[effort()], &BTreeMap::new(), None, "high"));
+    rank_sections(&mut sections);
+    assert_eq!(headings(&sections), ["Thinking Level", "Skills"], "option sections rank with the skills and commands");
+}
+
+#[test]
+fn an_empty_filter_keeps_the_listed_order() {
+    let commands = [json!({ "name": "zeta" }), json!({ "name": "alpha" })];
+    let mut sections = slash_sections(&commands, &[skill("review", "Review code"), skill("investigate", "Run an investigation")], "");
+    sections.extend(option_sections(&[effort()], &BTreeMap::new(), None, ""));
+    rank_sections(&mut sections);
+    assert_eq!(headings(&sections), ["Skills", "Commands", "Thinking Level"]);
+    assert_eq!(labels(&sections), [vec!["/review", "/investigate"], vec!["/zeta", "/alpha"], vec!["Low", "High"]]);
+}
+
 #[test]
 fn connector_names_pick_their_brand_logo() {
     assert_eq!(brand_of("My Gmail"), Some(Brand::Gmail));
@@ -102,7 +151,7 @@ fn file_name_entries_keep_directories_dedupe_and_cap_files_and_folders_independe
 
 #[test]
 fn mention_search_sections_order_local_hits_then_files_then_folders() {
-    let chats = [super::menu::ChatRef { title: "alpha plan".into(), session_id: "chat-2".into(), agent: None }];
+    let chats = [super::menu::ChatRef { title: "alpha plan".into(), session_id: "chat-2".into(), agent: None, age: "now".into() }];
     let notes = [super::menu::NoteRef { id: "note-1".into(), title: "alpha note".into(), kind: "Note".into() }];
     let matches = vec![entry("main.rs", "src/main.rs", false), entry("src", "src", true)];
     let sections = super::menu::mention_sections(
@@ -114,6 +163,7 @@ fn mention_search_sections_order_local_hits_then_files_then_folders() {
         None,
         &matches,
         &[],
+        None,
     );
     let headings: Vec<Option<&str>> = sections.iter().map(|section| section.heading.as_deref()).collect();
     assert_eq!(headings, [Some("Conversations"), Some("Notes"), Some("Files"), Some("Folders")]);
@@ -134,6 +184,7 @@ fn explorer_root_places_recents_above_the_root_listing() {
         Some(&super::menu::Listing::Ready(vec![listed])),
         &[],
         std::slice::from_ref(&recent),
+        None,
     );
     assert_eq!(sections[0].heading.as_deref(), Some("Recent"));
     assert_eq!(sections[0].items[0].label, "main.rs");
@@ -181,4 +232,91 @@ fn recents_past_the_store_cap_drop_the_oldest_first() {
     let stored = super::menu::recents_value_with_cap(&entries, cap);
     assert_eq!(stored, json!([{ "relPath": "src/new.rs", "name": "new.rs", "ignored": false }]));
     assert_eq!(super::menu::recents_value_with_cap(&entries, usize::MAX).as_array().map(Vec::len), Some(2));
+}
+
+fn canvas_page() -> super::menu::CanvasListing {
+    use super::menu::{CanvasPage, CanvasPick};
+    let pick = |label: &str, id: &str, selection| CanvasPick { label: label.into(), ids: vec![id.into()], selection };
+    super::menu::CanvasListing::Ready(CanvasPage {
+        page_name: Some("ds4a".into()),
+        selection: Some((pick("Button", "12", true), "INSTANCE · 64×24".into())),
+        layers: vec![(pick("ds4a / Foundation", "1", false), "FRAME · 265×700".into()), (pick("Hero", "2", false), "FRAME".into())],
+    })
+}
+
+fn mention(panel: &super::menu::Panel, filter: &str, canvas: Option<Option<&super::menu::CanvasListing>>) -> Vec<super::menu::Section> {
+    super::menu::mention_sections(panel, Some("/w/alpha"), &[], &[], filter, None, &[], &[], canvas)
+}
+
+/// `categorySection` and `canvasSections`: an open canvas adds the Canvas category after
+/// Explorer; its panel lists the selection, then the page's layers under the page name.
+#[test]
+fn an_open_canvas_lists_its_selection_and_page_layers() {
+    use super::menu::{CanvasListing, Panel, Row};
+    let labels = |sections: &[super::menu::Section]| sections.iter().flat_map(|s| s.items.iter().map(|i| i.label.clone())).collect::<Vec<_>>();
+    assert_eq!(labels(&mention(&Panel::Root, "", None)), ["Conversations", "Explorer"], "no canvas open: no category");
+    let root = mention(&Panel::Root, "", Some(None));
+    assert_eq!(labels(&root), ["Conversations", "Explorer", "Canvas"]);
+    assert_eq!(root[0].items[2].row, Row::Canvas);
+    assert_eq!(mention(&Panel::Canvas, "", Some(None))[0].notice.as_deref(), Some(super::menu::LISTING_LOADING));
+    assert_eq!(mention(&Panel::Canvas, "", Some(Some(&CanvasListing::Error)))[0].notice.as_deref(), Some(super::menu::CANVAS_ERROR));
+    let page = canvas_page();
+    let sections = mention(&Panel::Canvas, "", Some(Some(&page)));
+    let headings: Vec<Option<&str>> = sections.iter().map(|s| s.heading.as_deref()).collect();
+    assert_eq!(headings, [Some("Selection"), Some("ds4a")]);
+    assert_eq!(labels(&sections), ["Button", "ds4a / Foundation", "Hero"]);
+    assert_eq!(sections[0].items[0].description.as_deref(), Some("INSTANCE · 64×24"));
+    assert!(matches!(&sections[0].items[0].row, Row::CanvasLayer(pick) if pick.selection && pick.ids == ["12"]));
+    assert_eq!(labels(&mention(&Panel::Canvas, "her", Some(Some(&page)))), ["Hero"], "a query filters the layers by name");
+    assert_eq!(labels(&mention(&Panel::Canvas, "select", Some(Some(&page)))), ["Button"], "the selection matches its own word");
+}
+
+fn chat(title: &str, agent: Option<&str>) -> super::menu::ChatRef {
+    super::menu::ChatRef { title: title.into(), session_id: format!("s-{title}"), agent: agent.map(str::to_owned), age: "now".into() }
+}
+
+fn mention_rows(panel: &super::menu::Panel, chats: &[super::menu::ChatRef], filter: &str, matches: &[super::menu::Entry]) -> Vec<(Option<String>, Vec<String>)> {
+    super::menu::mention_sections(panel, Some("/w/alpha"), chats, &[], filter, None, matches, &[], None)
+        .into_iter()
+        .map(|s| (s.heading, s.items.into_iter().map(|i| i.label).collect()))
+        .collect()
+}
+
+#[test]
+fn a_chat_title_typed_without_its_spaces_still_matches() {
+    use super::menu::Panel;
+    let chats = [chat("Fix sidebar", None), chat("Fuzzy slash command search", None)];
+    let hit = vec!["Fuzzy slash command search".to_owned()];
+    assert_eq!(mention_rows(&Panel::Root, &chats, "fuzzyslash", &[]), [(Some("Conversations".to_owned()), hit.clone())]);
+    assert_eq!(mention_rows(&Panel::Conversations, &chats, "fuzzyslash", &[]), [(None::<String>, hit)]);
+}
+
+#[test]
+fn an_agent_name_only_hit_ranks_below_every_title_hit() {
+    let chats = [chat("Unrelated", Some("Claude")), chat("Claude mention fix", Some("Gemini"))];
+    let rows = mention_rows(&super::menu::Panel::Conversations, &chats, "claude", &[]);
+    assert_eq!(rows, [(None::<String>, vec!["Claude mention fix".to_owned(), "Unrelated".to_owned()])]);
+}
+
+#[test]
+fn the_root_keeps_the_best_five_chats_not_the_first_five() {
+    let mut chats: Vec<super::menu::ChatRef> = (0..6).map(|i| chat(&format!("Chat {i}"), Some("comp"))).collect();
+    chats.push(chat("Compare runs", None));
+    let rows = mention_rows(&super::menu::Panel::Root, &chats, "comp", &[]);
+    assert_eq!(rows[0].1, ["Compare runs", "Chat 0", "Chat 1", "Chat 2", "Chat 3"]);
+}
+
+#[test]
+fn a_strong_file_name_leads_a_weak_chat_title_at_the_root() {
+    let chats = [chat("Pause the chat", None)];
+    let rows = mention_rows(&super::menu::Panel::Root, &chats, "usechat", &[entry("use-chat.ts", "src/use-chat.ts", false)]);
+    let headings: Vec<Option<&str>> = rows.iter().map(|(h, _)| h.as_deref()).collect();
+    assert_eq!(headings, [Some("Files"), Some("Conversations")]);
+}
+
+#[test]
+fn an_empty_mention_filter_keeps_the_listed_order() {
+    let chats = [chat("Zeta", None), chat("Alpha", None)];
+    let rows = mention_rows(&super::menu::Panel::Conversations, &chats, "", &[]);
+    assert_eq!(rows, [(None::<String>, vec!["Zeta".to_owned(), "Alpha".to_owned()])]);
 }

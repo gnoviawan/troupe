@@ -37,7 +37,7 @@ fn lenses() -> Lenses<S> {
             acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         },
         stop_subagent: |_: &mut S, _, _| {},
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, _, _, _, size| crate::agent_icon::bot(t, size),
         session_glyph: |_, t, _, size| crate::agent_icon::bot(t, size),
         edit_message: |_: &mut S, _, _, _| {},
@@ -46,10 +46,12 @@ fn lenses() -> Lenses<S> {
         worktree_card: |_, _, _| None,
         select: |_: &mut S, _, _| {},
         note_flash: |_, _| None,
+        note_marks: |_, _| Default::default(),
         message_sheet: |_: &mut S, _, _| {},
         keeps_notes: |_, _| false,
         has_selection: |_, _| false,
         save_selection: |_: &mut S, _| false,
+        chat_scope: |_, _| None,
         exit_select: |_: &mut S| {},
     }
 }
@@ -63,7 +65,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     sync_reduced_motion(s.still);
     let t = theme::tokens("termul", true);
     let collapsed = s.reader.plan_collapsed("c1", false, false);
-    let opened = |n: usize| s.reader.is_plan_entry_open("c1", n);
+    let opened = |id: &str| s.reader.is_plan_entry_open("c1", id);
     rune::col().w_full().h_full().child(panel(t, "c1", &s.entries, collapsed, &opened, false, lenses()))
 }
 
@@ -188,4 +190,26 @@ fn reduced_motion_shows_a_new_status_mark_whole() {
     let mark = find(&rt, "plan-item-c1-content:A-status-completed").expect("the new mark");
     assert_eq!(mark.loop_phase, None, "no pop under reduced motion");
     assert_eq!((mark.opacity, mark.scale), (1.0, 1.0));
+}
+
+fn detailed(names: &[&str]) -> Vec<PlanEntry> {
+    let entry = |name: &&str| serde_json::from_value(json!({ "content": name, "status": "pending", "detail": format!("about {name}") })).expect("an entry");
+    names.iter().map(entry).collect()
+}
+
+/// The agent puts its steps in another order, or adds one.
+#[test]
+fn an_open_entry_stays_open_when_the_list_moves_around_it() {
+    let mut rt = runtime(detailed(&["First", "Second"]), true);
+    let shown = |rt: &Runtime<S>, name: &str| rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(&format!("plan-item-c1-content:{name}-detail")));
+    rt.click("plan-entry-0");
+    settle(&mut rt);
+    assert!(shown(&rt, "First") && !shown(&rt, "Second"));
+    for list in [&["Second", "First"][..], &["New", "Second", "First"], &["First", "First"]] {
+        rt.update(|s, _| s.entries = detailed(list));
+        settle(&mut rt);
+        assert!(shown(&rt, "First") && !shown(&rt, "Second"), "{list:?}");
+        let open = rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("plan-item-c1-") && k.ends_with("-detail"))).count();
+        assert_eq!(open, 1, "a twin is another entry: {list:?}");
+    }
 }

@@ -14,8 +14,8 @@ import net from 'node:net'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { WS_PROTOCOL_VERSION } from '../../src/shared/types/generated/protocol.ts'
 import { scopedKey } from '../../src/shared/types/persistence.types.ts'
-import { WS_PROTOCOL_VERSION } from '../../src/shared/types/web-protocol.types.ts'
 import { descendants, readCmdline } from './sampling/proc-sampler.ts'
 
 export const TOOLKIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)))
@@ -33,7 +33,14 @@ export interface PerfServer {
   stateDir: string
   /** The troupe-server process; the fake agents and PTYs it spawns are its children. */
   pid: number | null
+  /** Resolves when the server we spawned exits; never resolves for an attached one. */
+  exited: Promise<ServerExit>
   stop(): Promise<void>
+}
+
+export interface ServerExit {
+  code: number | null
+  signal: NodeJS.Signals | null
 }
 
 const HEALTH_TIMEOUT_MS = 30_000
@@ -62,7 +69,7 @@ export async function assertPortFree(port: number): Promise<void> {
   await promise
 }
 
-async function waitForHealth(baseUrl: string, exited: Promise<number | null>): Promise<void> {
+async function waitForHealth(baseUrl: string, exited: Promise<ServerExit>): Promise<void> {
   const deadline = Date.now() + HEALTH_TIMEOUT_MS
   let gone = false
   void exited.then(() => {
@@ -122,8 +129,8 @@ export async function startPerfServer(opts: {
       stdio: ['ignore', logFd, logFd]
     }
   )
-  const exited = new Promise<number | null>((resolvePromise) => {
-    child.once('exit', (code) => resolvePromise(code))
+  const exited = new Promise<ServerExit>((resolvePromise) => {
+    child.once('exit', (code, signal) => resolvePromise({ code, signal }))
   })
   const stop = async (): Promise<void> => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -140,7 +147,14 @@ export async function startPerfServer(opts: {
     const pid = descendants(process.pid).find(
       (p) => p !== process.pid && readCmdline(p).includes(path.basename(opts.binary))
     )
-    const server: PerfServer = { baseUrl, token, stateDir, pid: pid ?? child.pid ?? null, stop }
+    const server: PerfServer = {
+      baseUrl,
+      token,
+      stateDir,
+      pid: pid ?? child.pid ?? null,
+      exited,
+      stop
+    }
     await seedPerfWorld(server, opts.agentEnv)
     return server
   } catch (err) {

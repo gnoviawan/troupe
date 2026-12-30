@@ -11,7 +11,7 @@ export const CHROME: Surface[] = [
     source: { overlay: ['components/ThemePicker.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-picker', [click(label('Color themes'))], see('Color Themes', 'Catppuccin Light'))
+      step('b-picker', [click(label('Color themes'))], see('Color themes', 'Catppuccin Light'))
     ]
   },
   {
@@ -24,7 +24,7 @@ export const CHROME: Surface[] = [
       step(
         'b-menu',
         [click(label('Open keyboard shortcuts menu'))],
-        see('Shortcut Menu', 'Command palette')
+        see('Shortcut menu', 'Command palette')
       )
     ]
   },
@@ -85,7 +85,13 @@ export const CHROME: Surface[] = [
       ),
       step(
         'c-confirm',
-        [click(css('a[href^="https://reactrouter.com"]'))],
+        [
+          click({
+            css: 'a[href^="https://reactrouter.com"]',
+            // Rune mirrors the paragraph as one text run, and the diagram above holds the word too.
+            mirror: { text: 'The router docs cover the hash variant', part: 'createHashRouter' }
+          })
+        ],
         see('Open external link?')
       )
     ]
@@ -101,11 +107,53 @@ export const CHROME: Surface[] = [
   {
     id: 'remote.access',
     area: 'remote',
-    title: 'Remote agent access popover',
+    title: 'Remote button and popover (share this computer, open another computer)',
     source: { overlay: ['components/RemoteAccessPopover.tsx'] },
-    reference: 'tauri',
+    // Build contract 2026-12-18 slice A: one Remote button on every surface. The
+    // seeded server is not on a Troupe account, so the popover shows "Remote
+    // access is off" and how your other computers appear.
+    steps: [
+      DASHBOARD,
+      step(
+        'b-popover',
+        [click(label('Remote'))],
+        see(
+          'Share this computer',
+          'Remote access is off',
+          'Set up',
+          'Open another computer',
+          'Sign in during setup and your other computers appear here.',
+          'Remote access settings'
+        )
+      )
+    ]
+  },
+  {
+    id: 'remote.add-computer',
+    area: 'remote',
+    title: 'Add a computer sheet from the Remote popover and the host picker',
+    source: { overlay: ['components/remote-access/AddComputerDialog.tsx'] },
     blocked:
-      'the shared-live host is desktop only; the web client shows its connection status in that slot',
+      "the Remote popover offers it once this device is signed in to a Troupe account or has another computer saved, and the seeded world has neither; the phone drawer's host picker opens it too (remote.host-switcher)",
+    steps: []
+  },
+  {
+    id: 'remote.host-switcher',
+    area: 'remote',
+    title: 'Saved host switcher popover',
+    source: { overlay: ['components/HostSwitcher.tsx'] },
+    // Ends on Add a computer, which opens remote.add-computer, and Remote access settings.
+    blocked:
+      'opens from the phone drawer and the offline screen only; at desktop width the Remote popover lists the computers (remote.access)',
+    steps: []
+  },
+  {
+    id: 'remote.host-remove',
+    area: 'remote',
+    title: 'Remove host confirmation',
+    source: { overlay: ['components/use-saved-host-actions.tsx'] },
+    blocked:
+      "opens from Remove on a saved computer (the Remote popover's … menu, the host picker); the seeded world saves no computer but this one",
     steps: []
   }
 ]

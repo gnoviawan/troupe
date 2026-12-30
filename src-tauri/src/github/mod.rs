@@ -10,6 +10,7 @@ mod auth;
 mod cache;
 mod checkout;
 mod checks;
+pub(crate) mod clone;
 mod comment;
 mod detail;
 mod edit;
@@ -17,6 +18,7 @@ mod error;
 mod graphql;
 mod items;
 mod repo;
+mod repo_list;
 mod runner;
 mod service;
 mod types;
@@ -32,6 +34,8 @@ mod checkout_tests;
 #[cfg(test)]
 mod checks_tests;
 #[cfg(test)]
+mod clone_tests;
+#[cfg(test)]
 mod comment_tests;
 #[cfg(test)]
 mod detail_tests;
@@ -45,5 +49,7 @@ mod live_tests;
 mod query_tests;
 #[cfg(test)]
 mod runner_tests;
+#[cfg(all(test, unix))]
+mod search_path_props_tests;
 #[cfg(test)]
 mod service_tests;

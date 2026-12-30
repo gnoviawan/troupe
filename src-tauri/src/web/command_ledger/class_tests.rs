@@ -153,6 +153,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "install_acp_agent",
             "acp_deliver_auth_redirect",
             "record_agent_switch",
+            "steer_prompt",
             "add_claude_account",
             "finish_claude_link_login",
             "add_codex_account",
@@ -172,6 +173,26 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "sftp_rename",
             "sftp_create_file",
             "listeners_rotate_token",
+            "projects.ensure_repo",
+            "crew_member_let_go",
+            "crew_member_memory_add",
+            "crew_member_memory_remove",
+            "crew_request_edit",
+            "crew_rule_set_enabled",
+            "crew_rule_delete",
+            "crew_rule_from_request",
+            "crew_rule_offer_answer",
+            "crew_routine_save",
+            "crew_routine_approve",
+            "crew_routine_run_now",
+            "crew_routine_ask",
+            "crew_group_send",
+            "crew_turn_retry",
+            "crew_turn_continue",
+            "crew_initiative_set",
+            "crew_look_save",
+            "crew_idea_start",
+            "device_set_can_approve",
         ])
     );
     assert!(
@@ -181,7 +202,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
 }
 
 #[test]
-fn credential_bearing_kinds_are_receipt_only() {
+fn kinds_with_credentials_or_drafts_are_receipt_only() {
     for name in [
         "authenticate_agent",
         "respond_elicitation",
@@ -190,6 +211,8 @@ fn credential_bearing_kinds_are_receipt_only() {
         // A terminal claim and token-bearing share URLs.
         "ssh_session_open",
         "listeners_rotate_token",
+        // The drafts of every pending request.
+        "crew_request_edit",
     ] {
         assert!(!class_of(name).unwrap().1.stores_payload(), "{name}");
     }
@@ -227,6 +250,15 @@ fn an_ssh_fingerprint_never_derives_from_a_password_or_file_contents() {
         )
     };
     assert_ne!(rename("/b"), rename("/c"));
+}
+
+#[test]
+fn a_routine_started_at_another_revision_is_another_command() {
+    let run = |payload| Fingerprint::of("crew_routine_run_now", &payload);
+    let read = run(json!({"routineId": "r", "revision": 3}));
+    assert_eq!(read, run(json!({"revision": 3, "routineId": "r"})));
+    assert_ne!(read, run(json!({"routineId": "r", "revision": 4})));
+    assert_ne!(read, run(json!({"routineId": "r"})));
 }
 
 #[test]
@@ -358,5 +390,77 @@ fn the_mcp_install_commit_is_a_command_kept_out_of_the_ledger() {
             class.stores_payload()
         ),
         (ClassKind::Command, Some(Replay::Never), false, false)
+    );
+}
+
+#[test]
+fn projects_ensure_repo_fingerprint_keeps_clone_target_but_not_the_token() {
+    let fp_with_token = |tok: &str, url: &str| {
+        Fingerprint::of(
+            "projects.ensure_repo",
+            &json!({
+                "repoFullName": "gnoviawan/troupe",
+                "baseBranch": "dev",
+                "createWorktree": true,
+                "ephemeralCloneToken": { "token": tok, "expiresAtMs": 123456 },
+                "cloneBaseUrl": url
+            }),
+        )
+    };
+    assert_eq!(
+        fp_with_token("ghs_secret_1", "https://github.com"),
+        fp_with_token("ghs_refreshed_secret_2", "https://github.com"),
+        "a refreshed ephemeralCloneToken is the same command"
+    );
+    assert_ne!(
+        fp_with_token("ghs_secret_1", "https://github.com"),
+        fp_with_token("ghs_secret_1", "https://git.example.com"),
+        "a different clone host is a different repository"
+    );
+
+    let fp_no_wt = Fingerprint::of(
+        "projects.ensure_repo",
+        &json!({
+            "repoFullName": "gnoviawan/troupe",
+            "baseBranch": "dev",
+            "createWorktree": false,
+            "cloneBaseUrl": "https://github.com"
+        }),
+    );
+    assert_ne!(
+        fp_with_token("ghs_secret_1", "https://github.com"),
+        fp_no_wt,
+        "createWorktree is an identifying field"
+    );
+}
+
+#[test]
+fn store_migrate_legacy_device_is_an_idempotent_write_kept_out_of_the_ledger() {
+    let (_, class) = class_of("store_migrate_legacy_device").unwrap();
+    assert_eq!(
+        (class.kind, class.replay, class.ledgered()),
+        (ClassKind::Idempotent, None, false)
+    );
+}
+
+#[test]
+fn the_handwritten_ensure_repo_request_carries_a_valid_command_id() {
+    let fixtures: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../crates/troupe-protocol/fixtures/handwritten.json"
+    ))
+    .expect("handwritten.json");
+    let frame = fixtures
+        .iter()
+        .find(|e| e["file"] == "ws-request.json" && e["name"] == "projects.ensure_repo")
+        .map(|e| &e["frame"])
+        .expect("projects.ensure_repo request fixture");
+    assert!(class_of("projects.ensure_repo").unwrap().1.ledgered());
+    let command_id = frame["command_id"].as_str().expect("a ledgered request needs command_id");
+    assert!(
+        (1..=128).contains(&command_id.len())
+            && command_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+        "{command_id:?}"
     );
 }

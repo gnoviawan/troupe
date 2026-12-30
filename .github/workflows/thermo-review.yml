@@ -1,5 +1,8 @@
 name: Thermo Review
 
+# One review per PR: it runs when the PR is opened ready for review, or when a
+# draft is marked ready. Pushes after that do not trigger it, and review.mjs
+# skips a PR that already has a Thermo review, so draft/ready toggles are free.
 # One-shot PR review with the Claude Agent SDK (Claude Sonnet 5.5, effort high).
 # Model calls bill to secrets.ANTHROPIC_API_KEY, falling back to
 # secrets.ANTHROPIC_API_KEY_2 when the first key is missing or refused.
@@ -7,11 +10,11 @@ name: Thermo Review
 on:
   pull_request:
     branches: [dev]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, ready_for_review]
 
 concurrency:
   group: thermo-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

@@ -254,6 +254,35 @@ describe('ChatMessage', () => {
     expect(screen.queryByText(/Patch builder completed/)).not.toBeInTheDocument()
   })
 
+  it('marks a steered user message and leaves a normal one unmarked', () => {
+    const user = (steered: boolean): ChatMessageType => ({
+      id: steered ? 'steer:q-1' : 'turn:t1',
+      role: 'user',
+      blocks: [{ type: 'text', text: 'use staging' }],
+      streaming: false,
+      timestamp: 0,
+      ...(steered ? { steered: true } : {})
+    })
+    const { unmount } = render(
+      <TooltipProvider>
+        <ChatMessage message={user(true)} />
+      </TooltipProvider>
+    )
+    const label = screen.getByText('Steered')
+    expect(label).toBeInTheDocument()
+    expect(screen.getByText('use staging')).toBeInTheDocument()
+    // Spoken as "Steered: use staging", never "Steereduse staging".
+    expect(label.parentElement?.textContent).toBe('Steered: ')
+    expect(label.parentElement).toHaveClass('block')
+    unmount()
+    render(
+      <TooltipProvider>
+        <ChatMessage message={user(false)} />
+      </TooltipProvider>
+    )
+    expect(screen.queryByText('Steered')).not.toBeInTheDocument()
+  })
+
   it('shows the Streamdown caret while the live agent message is streaming', () => {
     render(<ChatMessage message={agentMessage(true)} isLast />)
 

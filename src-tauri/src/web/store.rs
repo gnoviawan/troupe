@@ -72,7 +72,9 @@ use crate::web::config::{
 };
 use crate::web::ws::ClientIdentity;
 
+mod cas_compare;
 mod desktop_import;
+mod device_migration;
 mod errors;
 mod gc;
 mod host_write;
@@ -83,6 +85,7 @@ mod records;
 mod scope;
 
 pub use desktop_import::{desktop_legacy_file, DESKTOP_LEGACY_FILE};
+pub use device_migration::{is_valid_legacy_device_id, DeviceMigrationOutcome};
 pub use errors::{StoreError, WebStoreError};
 pub use gc::spawn_gc_task;
 pub use records::{Record, STORE_SCHEMA_VERSION};
@@ -743,7 +746,8 @@ fn cas_preconditions(pre: &Precondition) -> Result<(&Value, &str), StoreError> {
 
 fn check_expected(current: Option<&Record>, expected: &Value) -> Result<(), StoreError> {
     let actual = current.map_or(&Value::Null, |record| &record.v);
-    if actual == expected {
+    // Numbers by value: a JavaScript client sends `5.0` it read back as `5`.
+    if cas_compare::same_json(actual, expected) {
         Ok(())
     } else {
         Err(StoreError::CasFailed(
@@ -753,7 +757,11 @@ fn check_expected(current: Option<&Record>, expected: &Value) -> Result<(), Stor
 }
 
 #[cfg(test)]
+mod cas_compare_tests;
+#[cfg(test)]
 mod desktop_import_tests;
+#[cfg(test)]
+mod device_migration_tests;
 #[cfg(test)]
 mod gc_tests;
 #[cfg(test)]

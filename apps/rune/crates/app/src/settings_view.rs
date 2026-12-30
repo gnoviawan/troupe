@@ -4,11 +4,11 @@
 //! narrow layout: a title bar with Close and a scrolling strip of pages over the page. The
 //! page bodies are `settings_pages`.
 
-use rune::{El, TextEdit, col, el, icon, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 use ui::settings::pages::{self, APP_PAGES, Owner, PROJECT_PAGES, Page};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::project_settings::{LEAVE, PROJECT};
@@ -35,9 +35,19 @@ pub struct SettingsUi {
     /// The select whose menu is open.
     pub select: Option<&'static str>,
     pub search: TextEdit,
+    /// The row a search jump marks and when the mark ends (`data-settings-target`).
+    pub target: Option<(&'static str, f64)>,
+    /// A row a search jump marks arrived after the jump (its page's data loaded late); the
+    /// next poll scrolls to it again.
+    pub rescroll: bool,
     pub shortcut_filter: TextEdit,
     /// Disclosures the user opened ("terminal-advanced", "agents-limits").
     pub open: Vec<&'static str>,
+    /// The ACP time limits the host uses, once it answered a push or a read; `None` while
+    /// unknown or when the read failed.
+    pub time_limits: Option<model::settings::time_limits::TimeLimits>,
+    /// A `/host/acp-time-limits` read is out.
+    pub time_limits_reading: bool,
     pub profile: crate::settings_profiles::ProfileEditor,
     pub skills: crate::settings_profiles::SkillsUi,
     /// The shells `/shells` detected; empty while the read is out.
@@ -50,6 +60,12 @@ pub struct SettingsUi {
     pub shells_default: Option<String>,
     /// The undo toast on screen and what its Undo puts back.
     pub undo: Option<(u64, crate::settings_profiles::Undo)>,
+    /// Change theme closed Settings for the picker: the page to open again when the picker
+    /// closes, the computer Back returns to then, and the computer Settings was editing.
+    pub theme_return: Option<(Option<&'static str>, Option<(String, String)>, String)>,
+    /// A control to focus on the next poll: Change theme once Settings is back, so the
+    /// keyboard does not stay on the app behind it.
+    pub refocus: Option<&'static str>,
 }
 
 /// Which Settings window is open: App Preferences or a project's settings.
@@ -60,7 +76,7 @@ pub(crate) enum Window {
 }
 
 impl Window {
-    fn pages(self) -> &'static [Page] {
+    pub(crate) fn pages(self) -> &'static [Page] {
         match self {
             Window::App => &APP_PAGES,
             Window::Project => &PROJECT_PAGES,
@@ -87,53 +103,147 @@ impl State {
         }
     }
 
-    fn window_page(&self, w: Window) -> &'static Page {
+    pub(crate) fn window_page(&self, w: Window) -> &'static Page {
         match w {
             Window::App => self.settings_page(),
-            Window::Project => pages::find(&PROJECT_PAGES, self.project_ui.page.unwrap_or("general")),
+            Window::Project => pages::find(&PROJECT_PAGES, self.session.project_ui.page.unwrap_or("general")),
         }
     }
 
-    fn pick_page(&mut self, w: Window, id: &'static str) {
+    pub(crate) fn pick_page(&mut self, w: Window, id: &'static str) {
         log::info!("[settings] page {id}");
         match w {
             Window::App => {
+                // Selecting Remote access again keeps the mounted page as it is: a ready pairing
+                // code and its access choice stay.
+                let here = crate::settings_remote_access::PAGE;
+                if self.settings_ui.page == Some(here) && id == here {
+                    return;
+                }
+                if self.settings_ui.page == Some(here) && id != here {
+                    self.remote_access_left();
+                }
+                // About and Remote access both read `/server/config` for this visit only.
+                if self.settings_ui.page == Some("about") && id != "about" {
+                    self.about.config_for_this_visit = false;
+                }
                 self.settings_ui.page = Some(id);
-                self.keys.recording = None;
+                self.settings_ui.target = None;
+                self.settings_ui.rescroll = false;
+                self.stop_recording();
                 self.settings_page_opened();
             }
             Window::Project => {
-                self.project_ui.page = Some(id);
+                self.session.project_ui.page = Some(id);
                 self.project_policy_page_opened();
             }
         }
     }
 
+    /// A rail or strip press on a page: [`Self::pick_page`], and a new page opens at its top.
+    /// Every page shares one scroll viewport, so without this a tall page opened from the
+    /// bottom of another starts scrolled past its heading.
+    pub(crate) fn pick_page_at_top(&mut self, w: Window, id: &'static str, tx: &mut Tx) {
+        let before = self.window_page(w).id;
+        self.pick_page(w, id);
+        if self.window_page(w).id != before {
+            tx.scroll_to_y(crate::settings_search::PAGE_SCROLL, 0.0);
+        }
+    }
+
+    /// Preferences → Change theme. The picker previews on the whole app, so Settings gets out
+    /// of the way, as React's does; unlike React, Settings comes back on the same page when
+    /// the picker closes, whether it applied a theme or was dismissed.
+    pub(crate) fn change_theme_from_settings(&mut self) {
+        let page = self.settings_ui.page;
+        let back = self.fleet.settings_return.clone();
+        let host = self.host_switcher.active_host_id.clone();
+        log::info!("[settings] change theme from {}", page.unwrap_or("preferences"));
+        self.close_settings();
+        self.open_theme_picker();
+        self.settings_ui.theme_return = Some((page, back, host));
+    }
+
+    /// The theme picker closed: Settings opens again where Change theme left it, unless the
+    /// computer shown changed or Settings is already back.
+    pub(crate) fn theme_picker_returned(&mut self) {
+        let Some((page, back, host)) = self.settings_ui.theme_return.take() else {
+            return;
+        };
+        if self.host_switcher.active_host_id != host || self.settings_window().is_some() {
+            log::info!("[settings] theme picker closed; settings stay closed");
+            return;
+        }
+        self.open_settings_here(page);
+        self.fleet.settings_return = back;
+        self.settings_ui.refocus = Some("change-theme");
+    }
+
     fn close_window(&mut self, w: Window) {
         match w {
-            Window::App => self.close_settings(),
+            Window::App => {
+                let back = self.settings_back_to();
+                self.close_settings();
+                if let Some(back) = back {
+                    self.switch_host(&back);
+                }
+            }
             Window::Project => self.close_project_settings(),
         }
     }
 
     /// `openApp(page)`: the window on `page` (old ids follow their alias), else the first page.
+    /// Opened with no page (the rail's Settings, its shortcut, the palette), it edits This
+    /// computer, as Settings does with more than one computer connected. A page asked for from
+    /// somewhere (an agent's sign-in, Remote access) opens on the computer in front.
     pub fn open_settings(&mut self, page: Option<&str>) {
+        if page.is_none()
+            && !self.overlays.is_open(APP)
+            && self.host_switcher.active_host_id != model::remote_cache::LOCAL_HOST_ID
+            && self.fleet.parked.contains_key(model::remote_cache::LOCAL_HOST_ID)
+        {
+            self.settings_edit_computer(model::remote_cache::LOCAL_HOST_ID);
+            return;
+        }
+        self.open_settings_here(page);
+    }
+
+    /// [`Self::open_settings`] on the computer shown now.
+    pub(crate) fn open_settings_here(&mut self, page: Option<&str>) {
         let id = page.map(pages::resolve_app_page);
+        let here = crate::settings_remote_access::PAGE;
+        if self.settings_ui.page == Some(here) && id != Some(here) && self.overlays.is_open(APP) {
+            self.remote_access_left();
+        }
+        if self.settings_ui.page == Some("about") && id != Some("about") && self.overlays.is_open(APP) {
+            self.about.config_for_this_visit = false;
+        }
         self.settings_ui.page = id.and_then(|id| APP_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
+        self.settings_ui.target = None;
         self.settings_ui.shortcut_filter = TextEdit::new("");
         log::info!("[settings] open {}", self.settings_ui.page.unwrap_or("preferences"));
         self.settings_page_opened();
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
+        // Settings covers the composers. One that has the focus, or had it when its computer
+        // was left and is drawn again now, would take the keys from it.
+        for draft in self.session.composer.drafts.values_mut() {
+            draft.edit.focused = false;
+        }
         if !self.overlays.is_open(APP) {
+            // A close that skipped `forget` (Troupe Connect's switch) can leave one behind.
+            self.fleet.settings_return = None;
             self.overlays.open(APP);
         }
     }
 
     /// Reads what the shown page lists, once per window.
     pub(crate) fn settings_page_opened(&mut self) {
+        if self.settings_page().id == "preferences" {
+            self.push_refresh_env();
+        }
         if self.settings_page().id == crate::settings_mcp::PAGE {
             self.mcp_page_opened();
         }
@@ -145,6 +255,12 @@ impl State {
         }
         if self.settings_page().id == crate::settings_comu::PAGE {
             self.comu_page_opened();
+        }
+        if self.settings_page().id == crate::settings_remote_access::PAGE {
+            self.remote_access_opened();
+        }
+        if self.settings_page().id == model::privacy::PAGE {
+            self.privacy_page_opened();
         }
         if self.settings_page().id == model::settings::troupe_mcp::PAGE {
             self.troupe_mcp_opened();
@@ -162,11 +278,17 @@ impl State {
             let root = self.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
             self.fetch_skills_for(root);
         }
+        if self.settings_page().id == "terminal" {
+            self.fetch_shells();
+        }
     }
 
     pub fn close_settings(&mut self) {
-        self.keys.recording = None;
+        self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
+        self.remote_access_left();
+        self.device_trust_close_settings();
+        self.push_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
         self.close(APP);
@@ -199,12 +321,19 @@ impl State {
     /// `handleResetConfirm`: the settings, then the shortcuts.
     fn reset_all_settings(&mut self) {
         log::info!("[settings] reset all settings");
+        self.unread_note_reset(crate::sync::Shared::AppSettings);
         self.settings_step(model::settings::Event::Reset);
         self.reset_all_shortcuts();
         self.close(RESET_ALL);
     }
 
+    #[cfg(test)]
+    pub(crate) fn reset_all_settings_for_test(&mut self) {
+        self.reset_all_settings();
+    }
+
     pub(crate) fn reset_all_shortcuts(&mut self) {
+        self.unread_note_reset(crate::sync::Shared::Shortcuts);
         model::shortcuts::step(&mut self.shortcuts, model::shortcuts::Event::ResetAllShortcuts);
         self.save_shortcuts();
         self.close(RESET_SHORTCUTS);
@@ -236,7 +365,7 @@ fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: boo
         .child(icon(glyph(glyph_name), 14.0).color(ink).a11y_hidden())
         .child(
             text(label)
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(ink)
                 .single_line()
                 .truncate()
@@ -245,9 +374,37 @@ fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: boo
     if active {
         r = r.fill(c.foreground.alpha(0.1));
     } else {
-        r = r.hover(c.foreground.alpha(0.04));
+        r = r.hover(c.row_hover).press(c.foreground.alpha(0.06));
     }
     r
+}
+
+/// A page row in the rail or the phone's strip. Arrow keys move focus between pages,
+/// wrapping at either end, and never change the page: React's `handleCategoryKeyDown` moves
+/// focus only (`SettingsLayout.tsx:280-291`).
+fn rail_page_row(t: &Tokens, w: Window, id: &'static str, label: &str, glyph_name: &str, active: bool) -> El {
+    rail_item(t, format!("page-{id}"), label, glyph_name, active)
+        .on_key(move |_s: &mut State, key: &KeyEvent, tx: &mut Tx| rail_key(w, id, key, tx))
+}
+
+fn rail_key(w: Window, id: &'static str, key: &KeyEvent, tx: &mut Tx) -> bool {
+    let forward = matches!(key.key, Key::Down | Key::Right);
+    let back = matches!(key.key, Key::Up | Key::Left);
+    if !forward && !back {
+        return false;
+    }
+    let pages = w.pages();
+    let Some(index) = pages.iter().position(|page| page.id == id) else {
+        return false;
+    };
+    let len = pages.len();
+    let next = if forward {
+        (index + 1) % len
+    } else {
+        (index + len - 1) % len
+    };
+    tx.focus(format!("page-{}", pages[next].id), true);
+    true
 }
 
 fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
@@ -260,9 +417,15 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         .w_full()
         .gap(1.0)
         .px(12.0)
+        // Room above the first row so its 2 px focus ring is not cut by the scroll area.
+        .pt(2.0)
         .pb(12.0);
     let mut last_group = None;
-    for page in w.pages() {
+    let searching = s.settings_searching();
+    if searching {
+        nav = nav.children(crate::settings_search::results(s, t, w, false));
+    }
+    for page in w.pages().iter().filter(|_| !searching) {
         if page.group != last_group {
             if let Some(group) = page.group {
                 nav = nav.child(
@@ -272,33 +435,26 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                         .px(8.0)
                         .pt(16.0)
                         .pb(4.0)
-                        .child(text(group).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                        .child(text(group).font(TEXT_XS).color(c.muted_foreground)),
                 );
             }
             last_group = page.group;
         }
         let id = page.id;
         nav = nav.child(
-            rail_row(t, format!("page-{id}"), page.label, page.icon, id == active).on_press(move |s: &mut State| s.pick_page(w, id)),
+            rail_page_row(t, w, id, page.label, page.icon, id == active)
+                .w_full()
+                .on_press(move |s: &mut State, tx: &mut Tx| s.pick_page_at_top(w, id, tx)),
         );
     }
-    let search = ui::panel_field(t, &s.settings_ui.search, "Search settings...", false)
-        .key("settings-search")
-        .w_full()
-        .h(28.0)
-        .pl(30.0)
-        .on_edit(|s: &mut State| &mut s.settings_ui.search);
-    let search = row().key("settings-search-band").w_full().px(12.0).pt(4.0).pb(8.0).child(
-        row().key("field").w_full().child(search).child(
-            icon(glyph("Search"), 13.0)
-                .color(c.muted_foreground)
-                .pin(Some(11.0), None, Some(8.5), None)
-                .a11y_hidden(),
-        ),
-    );
-    let mut back = col().key("back-band").px(12.0).pb(4.0).gap(4.0).child(
+    let search = crate::settings_search::field(s, t, false);
+    // `flex-col gap-1 px-3`, then the search band's `md:pt-1`.
+    let mut back = col().key("back-band").px(12.0).gap(4.0).child(
         rail_row(t, "settings-back".into(), "Back to app", "ArrowLeft", false).on_press(move |s: &mut State| s.close_window(w)),
     );
+    if w == Window::App {
+        back = back.children(computer_picker(s, t, false));
+    }
     if let Some(subtitle) = subtitle(s, w) {
         back = back.child(
             col()
@@ -307,8 +463,8 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text(w.title()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).truncate())
-                .child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate()),
+                .child(text(w.title()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate())
+                .child(text(subtitle).font(TEXT_XS).color(c.muted_foreground).truncate()),
         );
     }
     col()
@@ -321,6 +477,56 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         .child(back)
         .child(search)
         .child(ui::scroll_area(t, "settings-nav-scroll", nav))
+}
+
+/// With more than one computer connected, the computers Settings can edit, This computer
+/// first. The one it edits is marked; pressing another edits that one. `compact`: the narrow
+/// layout's scrolling strip under the title, instead of the rail's list.
+fn computer_picker(s: &State, t: &'static Tokens, compact: bool) -> Option<El> {
+    if s.fleet.parked.is_empty() {
+        return None;
+    }
+    let c = &t.colors;
+    let shown = s.host_switcher.active_host_id.clone();
+    let rows = crate::rail_hosts_view::computers(s).into_iter().map(|(id, _)| {
+        let name = crate::rail_hosts_view::computer_label(s, &id);
+        let glyph_name = if id == model::remote_cache::LOCAL_HOST_ID { "Monitor" } else { "Server" };
+        let editing = id == shown;
+        let item = rail_item(t, format!("settings-computer-{id}"), &name, glyph_name, editing);
+        let mut r = if compact { item.h(44.0) } else { item.w_full() }.role("radio").checked(editing);
+        if !editing {
+            r = r.on_press(move |s: &mut State| s.settings_edit_computer(&id));
+        }
+        r
+    });
+    if compact {
+        let strip = row()
+            .key("settings-computers")
+            .role("radiogroup")
+            .label("Computer to edit")
+            .gap(1.0)
+            .px(12.0)
+            .pb(8.0)
+            .children(rows);
+        return Some(row().key("computers-scroll").w_full().scroll_x().child(strip));
+    }
+    let list = col()
+        .key("settings-computers")
+        .role("radiogroup")
+        .label("Computer to edit")
+        .w_full()
+        .gap(1.0)
+        .child(
+            row()
+                .key("settings-computers-title")
+                .w_full()
+                .px(8.0)
+                .pt(8.0)
+                .pb(4.0)
+                .child(text("Computer").font(TEXT_XS).color(c.muted_foreground)),
+        )
+        .children(rows);
+    Some(list)
 }
 
 /// The line under the window's title: the project's name.
@@ -342,17 +548,21 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
         .gap(1.0)
         .px(12.0)
         .pb(8.0);
-    for page in w.pages() {
+    let searching = s.settings_searching();
+    if searching {
+        strip = strip.children(crate::settings_search::results(s, t, w, true));
+    }
+    for page in w.pages().iter().filter(|_| !searching) {
         let id = page.id;
         strip = strip.child(
-            rail_item(t, format!("page-{id}"), page.label, page.icon, id == active)
+            rail_page_row(t, w, id, page.label, page.icon, id == active)
                 .h(44.0)
-                .on_press(move |s: &mut State| s.pick_page(w, id)),
+                .on_press(move |s: &mut State, tx: &mut Tx| s.pick_page_at_top(w, id, tx)),
         );
     }
-    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(sans(14.0, 600.0, 20.0)).color(c.foreground).truncate());
+    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(TEXT_SM_SEMIBOLD).color(c.foreground).truncate());
     if let Some(subtitle) = subtitle(s, w) {
-        title = title.child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        title = title.child(text(subtitle).font(TEXT_XS).color(c.muted_foreground).truncate());
     }
     col()
         .key("settings-phone-bar")
@@ -374,6 +584,8 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
                         .on_press(move |s: &mut State| s.close_window(w)),
                 ),
         )
+        .children(if w == Window::App { computer_picker(s, t, true) } else { None })
+        .child(crate::settings_search::field(s, t, true))
         .child(row().key("strip-scroll").w_full().scroll_x().child(strip))
 }
 
@@ -397,21 +609,18 @@ fn page_body(s: &State, t: &'static Tokens, w: Window, phone: bool, window_w: f3
         column = column.child(ui::settings::header(t, page.label, page.description));
     }
     let width = column_width(window_w, phone);
-    let groups = ui::settings::page(width, || match page.owner {
-        Owner::Here if w == Window::Project => crate::project_settings_view::page(s, t, page.id, phone, layer),
-        Owner::Here => crate::settings_pages::page(s, t, page.id, phone, layer),
-        Owner::Later(unit) => vec![ui::settings::notice(
-            t,
-            "later",
-            &format!("This page is not in the Rune client yet; {unit} ports it. Open it in the web client meanwhile."),
-        )],
+    let groups = ui::settings::page(width, || {
+        ui::settings::marking(s.settings_target(), || match page.owner {
+            Owner::Here if w == Window::Project => crate::project_settings_view::page(s, t, page.id, phone, layer),
+            Owner::Here => crate::settings_pages::page(s, t, page.id, phone, layer),
+        })
     });
     let gap = if width >= ui::settings::SPLIT_FROM { 24.0 } else { 32.0 };
     log::debug!("[settings] page {} column {width} split {}", page.id, width >= ui::settings::SPLIT_FROM);
     column = column.child(col().key("groups").w_full().gap(gap).items_stretch().children(groups));
     ui::scroll_area(
         t,
-        "settings-page-scroll",
+        crate::settings_search::PAGE_SCROLL,
         row()
             .key("settings-page-pad")
             .w_full()
@@ -473,6 +682,11 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_mcp_dialog::paste_dialog(s, t, layer);
     crate::mcp_install_view::install_dialog(s, t, phone, height, layer);
     crate::settings_browser::clear_confirm(s, t, layer);
+    crate::device_trust_view::revoke_confirm(s, t, layer);
+    crate::device_trust_view::access_confirm(s, t, layer);
+    crate::device_trust_removed::forget_confirm(s, t, layer);
+    crate::settings_remote_access_devices_view::add_device_sheet(s, t, phone, layer);
+    crate::push_view::move_confirm(s, t, layer);
     ConfirmDialog::new(
         RESET_ALL,
         "Reset all settings?",
@@ -498,3 +712,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     .on_confirm(|s: &mut State| s.reset_all_shortcuts())
     .build(t, layer);
 }
+
+#[cfg(test)]
+#[path = "settings_view_tests.rs"]
+mod tests;

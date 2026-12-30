@@ -172,6 +172,20 @@ fn pin_mismatch_refused_in_release_and_watchdog_times_out() {
 }
 
 #[test]
+fn an_editor_the_browser_cannot_reach_says_so_and_still_closes_on_the_host() {
+    let mut c = Canvases::default();
+    c.open("p1", "/proj/a.figcraft", true, 0.0);
+    let _ = c.take_effects();
+    c.replied("p1", Then::Open { generation: 1 }, Ok(open_info(5, "termul-v0.6.0")), 1.0);
+    let _ = c.take_effects();
+    c.editor_unreachable("p1", 5);
+    assert!(matches!(&c.session("p1").unwrap().phase, Phase::Failed { message, .. } if message.contains("Troupe Connect")));
+    let _ = c.take_effects();
+    c.unmount("p1", false);
+    assert!(c.take_effects().iter().any(|e| matches!(e, Effect::Post { route: "/canvas/close", body, .. } if body["mountSeq"] == 5)));
+}
+
+#[test]
 fn disk_conflict_crash_remount_lease_loss_and_unmount_confirm() {
     let mut c = Canvases::default();
     open_to_ready(&mut c, "p1", "/proj/design.figcraft", 4);
@@ -246,4 +260,80 @@ fn doc_path_helpers_match_react_rules() {
         canvas_doc_file("/work/alpha/sub/sample.figcraft", Some("Alpha"), Some("/work/alpha")),
         json!({"name": "sample", "path": "sub/sample.figcraft", "location": "Alpha"})
     );
+}
+
+/// `callCanvas` from this window: the composer's `@` menu reads its own editor.
+#[test]
+fn a_local_call_is_answered_under_its_tag() {
+    let mut c = Canvases::default();
+    let closed = c.local_call("p1", "document.inspect", "{}", 9);
+    assert!(matches!(closed, Some(super::bridge::Reply::Err { code: Code::Closed, .. })), "no canvas open: answered at once");
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    assert!(c.is_ready("p1"));
+    assert_eq!(c.local_call("p1", "document.inspect", r#"{"depth":1}"#, 9), None, "the editor answers later");
+    let id = c
+        .take_effects()
+        .iter()
+        .find_map(|e| match e {
+            Effect::ToEditor { messages, .. } => messages.iter().find(|m| m["method"] == "document.inspect").and_then(|m| m["id"].as_u64()),
+            _ => None,
+        })
+        .expect("the call reaches the editor");
+    c.editor_messages("p1", &[json!({"id": id, "ok": true, "result": r#"{"pages":[]}"#, "mountSeq": 3})], 2_000.0);
+    assert_eq!(c.take_local_answers(), vec![("p1".to_owned(), 9, super::bridge::Reply::Ok(r#"{"pages":[]}"#.to_owned()))]);
+    assert!(c.take_effects().iter().all(|e| !matches!(e, Effect::Ws { kind: "canvas_reply", .. })), "a local reply never goes to the gateway");
+}
+
+/// A call its caller gave up on leaves nothing waiting, and the editor's late reply to it is
+/// dropped.
+#[test]
+fn a_cancelled_local_call_leaves_nothing_and_drops_its_late_reply() {
+    let mut c = Canvases::default();
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    assert_eq!(c.local_call("p1", "document.inspect", "{}", 9), None);
+    let id = c
+        .take_effects()
+        .iter()
+        .find_map(|e| match e {
+            Effect::ToEditor { messages, .. } => messages.iter().find(|m| m["method"] == "document.inspect").and_then(|m| m["id"].as_u64()),
+            _ => None,
+        })
+        .expect("the call reaches the editor");
+    assert_eq!(c.local_calls_waiting(), 1);
+    c.cancel_local(9);
+    assert_eq!(c.local_calls_waiting(), 0, "the waiter is released");
+    c.editor_messages("p1", &[json!({"id": id, "ok": true, "result": "{}", "mountSeq": 3})], 2_000.0);
+    assert!(c.take_local_answers().is_empty(), "the late reply is dropped");
+}
+
+/// The editor goes away while a composer read waits on it: the read is answered closed at once,
+/// not left for the composer's deadline (React resolves pending calls with CANVAS_CLOSED).
+#[test]
+fn a_released_editor_answers_its_local_calls_closed() {
+    let mut c = Canvases::default();
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    assert_eq!(c.local_call("p1", "node.get", "{}", 9), None);
+    let _ = c.take_effects();
+    c.lease_lost("p1", 3, super::LeaseLoss::Evicted);
+    let answers = c.take_local_answers();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert_eq!((answers[0].0.as_str(), answers[0].1), ("p1", 9));
+    assert!(matches!(answers[0].2, super::bridge::Reply::Err { code: Code::Closed, .. }), "{:?}", answers[0].2);
+    assert_eq!(c.local_calls_waiting(), 0);
+}
+
+#[test]
+fn a_refused_close_while_switching_documents_toasts_reacts_title_with_the_error() {
+    let mut c = Canvases::default();
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    c.open("p1", "/proj/other.figcraft", true, 2_000.0);
+    let _ = c.take_effects();
+    c.replied("p1", Then::Close { mount_seq: 3, discard: false }, Err(("HOST_BUSY".into(), "the host is busy".into())), 2_100.0);
+    let fx = c.take_effects();
+    // `canvas-store.ts:674`: the error is in the title, with no description.
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Toast { error: true, title, detail: None } if title == "Could not close the open canvas: the host is busy")),
+        "{fx:?}"
+    );
+    assert!(c.session("p1").is_some_and(|s| !s.closing && s.reopen_after.is_none()), "the open canvas stays and nothing reopens");
 }

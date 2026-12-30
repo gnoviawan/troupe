@@ -10,6 +10,7 @@
         }
       ],
       "description": "This server is read-only for remote clients.",
+      "name": "This server is read-only for remote clients.",
       "role": "group"
     },
     {

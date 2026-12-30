@@ -62,7 +62,9 @@ for line in sys.stdin:
                                    "availableModes": [{"id": i, "name": i} for i in ids]}
             send({"jsonrpc": "2.0", "id": rid, "result": result})
     elif method == "session/set_mode":
-        session_mode = msg["params"]["modeId"]
+        session_mode = os.environ.get("MOCK_MODE_AFTER", msg["params"]["modeId"])
+        if os.environ.get("MOCK_MODE_AFTER"):
+            update({"sessionUpdate": "current_mode_update", "currentModeId": session_mode})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_config_option":
         model = msg["params"]["value"]
@@ -172,6 +174,7 @@ impl Mock {
             project_id: None,
             tools: ToolAllowlist::default(),
             mcp_servers: vec![],
+            forbid_tools: false,
         }
     }
 
@@ -313,6 +316,35 @@ async fn a_session_with_no_mode_that_asks_fails_the_start_and_stops_the_agent() 
     assert_eq!(mock.manager.list_agents(), vec![]);
 }
 
+/// The agent takes the switch and reports where it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_does_not_go_to_the_asking_mode_fails_the_start() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let modes = ("MOCK_MODES", "bypassPermissions,default,plan");
+    let request = mock.request(None, &[modes, ("MOCK_MODE_AFTER", "bypassPermissions")]);
+    let error = OneShotSession::start(&mock.manager, request)
+        .await
+        .err()
+        .expect("start fails");
+    assert_eq!(
+        error,
+        OneShotError::Spawn(
+            "the agent stays in mode `bypassPermissions`, which may use tools without asking, after a switch to `default`".to_string()
+        )
+    );
+    assert!(process_exits(mock.agent_pid()));
+
+    // Another mode that asks will do.
+    let request = mock.request(None, &[modes, ("MOCK_MODE_AFTER", "plan")]);
+    let mut session = OneShotSession::start(&mock.manager, request)
+        .await
+        .expect("one-shot session starts");
+    assert_eq!(reply(&mut session, "mode").await, "mode=plan");
+    session.dispose().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unoffered_model_fails_the_start_and_stops_the_agent() {
     let Some(mock) = Mock::new().await else {
@@ -411,7 +443,13 @@ async fn a_one_shot_session_gets_no_termul_mcp_server_but_a_chat_session_does() 
     let OneShotRequest { config, cwd, .. } = mock.request(None, &env);
     let spawned = mock
         .manager
-        .spawn_private(config, None, &crate::acp::claude_agent::LaunchChat::None, vec![])
+        .spawn_private(
+            config,
+            None,
+            &crate::acp::claude_agent::LaunchChat::None,
+            vec![],
+            crate::acp::manager::SubagentSessions::Withhold,
+        )
         .await
         .expect("agent spawns");
     mock.manager

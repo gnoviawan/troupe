@@ -8,7 +8,7 @@ use crate::composer::Host;
 use crate::tests::loaded;
 
 fn sent(s: &crate::State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -21,7 +21,7 @@ fn sent(s: &crate::State, kind: WsRequestType) -> Vec<Value> {
 fn chat_with(rest: &[(&str, Value)]) -> (crate::State, Host) {
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
-    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+    let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
     for (k, v) in rest {
         session.rest.insert((*k).into(), v.clone());
     }
@@ -108,8 +108,8 @@ fn a_mention_never_lists_option_rows() {
 fn the_agent_chip_shows_once_the_agents_are_read_even_with_none_configured() {
     let mut s = loaded();
     let host = Host::Launcher("p-a".into());
-    s.composer.agents_read = false;
-    s.composer.agents.clear();
+    s.session.composer.agents_read = false;
+    s.session.composer.agents.clear();
     assert!(s.selector_spec(&host, Place::Start).is_none(), "nothing to draw before the read");
     s.agents_loaded(Some(json!([])));
     let spec = s.selector_spec(&host, Place::Start).expect("the chip shows with no agent configured");

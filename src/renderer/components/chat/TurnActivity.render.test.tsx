@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import type { ToolCall } from '@/lib/acp-api'
@@ -53,7 +53,6 @@ function renderSettledTurn(items: TimelineItem[]): void {
       <TurnActivity
         items={items}
         active={false}
-        parentTurn="ended"
         durationMs={5000}
         attentionRequired={false}
         hasFinalResponse
@@ -74,7 +73,6 @@ function renderActiveTurn(items: TimelineItem[]): void {
       <TurnActivity
         items={items}
         active
-        parentTurn="active"
         durationMs={null}
         attentionRequired={false}
         hasFinalResponse={false}
@@ -110,7 +108,6 @@ describe('TurnActivity long turns', () => {
         <TurnActivity
           items={items}
           active
-          parentTurn="active"
           durationMs={null}
           attentionRequired={false}
           hasFinalResponse={false}
@@ -187,7 +184,6 @@ describe('TurnActivity work runs', () => {
         <TurnActivity
           items={items}
           active
-          parentTurn="active"
           durationMs={null}
           attentionRequired={false}
           hasFinalResponse={false}

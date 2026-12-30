@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { setActiveHostId } from '@/lib/host-context'
 import {
   CHANGES_SEEN_STORAGE_KEY,
   MAX_SEEN_SESSIONS,
@@ -46,4 +47,23 @@ describe('changes-seen store', () => {
     const stored = JSON.parse(localStorage.getItem(CHANGES_SEEN_STORAGE_KEY) ?? '{}')
     expect(stored.state.seen).toEqual({ s1: 'a:1:0:modified' })
   })
+})
+
+it('writes fingerprints under the literal active host key', () => {
+  setActiveHostId('A')
+  useChangesSeenStore.getState().markSeen('c1', 'A-seen')
+  expect(
+    JSON.parse(localStorage.getItem('troupe-host:A:termul.changes-seen') ?? '{}').state.seen
+  ).toEqual({ c1: 'A-seen' })
+  expect(localStorage.getItem('troupe-host:B:termul.changes-seen')).toBeNull()
+  setActiveHostId('local')
+})
+
+it('keeps updates on this page when storage is denied', () => {
+  const denied = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('denied', 'SecurityError')
+  })
+  expect(() => useChangesSeenStore.getState().markSeen('c1', 'seen')).not.toThrow()
+  expect(useChangesSeenStore.getState().seen).toEqual({ c1: 'seen' })
+  denied.mockRestore()
 })

@@ -47,6 +47,10 @@ pub(super) struct FakePane {
     /// The data store each tab was built on, by label.
     pub(super) stores: Mutex<HashMap<String, DataStore>>,
     persistent_profile: Support,
+    /// Plays the server's windowless surface: no renderer builds agent tabs.
+    windowless: bool,
+    /// How long building a webview takes.
+    pub(super) create_delay: Mutex<std::time::Duration>,
 }
 
 /// The app's own dev server: the fake perimeter denies every hop to it.
@@ -112,6 +116,10 @@ impl TabSurface for FakePane {
         store: DataStore,
     ) -> SurfaceFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            let delay = *self.create_delay.lock();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
             self.stores.lock().insert(label.to_string(), store);
             if self.fail_create {
                 return Err("the browser engine did not create the tab: not created".to_string());
@@ -188,6 +196,9 @@ impl TabSurface for FakePane {
             Ok(())
         })
     }
+    fn builds_agent_tabs(&self) -> bool {
+        self.windowless
+    }
 }
 
 /// Answers each helper script by what it is.
@@ -232,6 +243,13 @@ pub(super) struct FakeEngine {
     files_set: Mutex<Vec<FilesSet>>,
     /// Overlay hides and shows and captures, in order.
     pub(super) overlay_log: Mutex<Vec<&'static str>>,
+    /// Every `overlay_active` switch: (tab, on).
+    pub(super) overlay_switches: Mutex<Vec<(String, bool)>>,
+    /// When set, every `overlay_active` switch waits for a permit here, so
+    /// a test can hold a switch in flight.
+    pub(super) overlay_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// When set, the next `overlay_active` switch fails.
+    pub(super) overlay_fail_next: Mutex<bool>,
     /// What the frame-sources helper reports: where the page's frames point.
     pub(super) frame_sources: Mutex<Vec<String>>,
     /// Every local file the host loaded, with the read access it gave. The
@@ -304,6 +322,9 @@ impl FakeEngine {
             focused_frame: Mutex::new(Value::Null),
             files_set: Mutex::new(Vec::new()),
             overlay_log: Mutex::new(Vec::new()),
+            overlay_switches: Mutex::new(Vec::new()),
+            overlay_gate: Mutex::new(None),
+            overlay_fail_next: Mutex::new(false),
             frame_sources: Mutex::new(Vec::new()),
             file_loads: Mutex::new(Vec::new()),
             fail_screenshot: Mutex::new(false),
@@ -315,7 +336,7 @@ impl BrowserEngine for FakeEngine {
     fn facts(&self) -> &EngineFacts {
         &self.facts
     }
-    fn evaluate<'a>(&'a self, _tab: &'a str, script: Script) -> EngineFuture<'a, Value> {
+    fn evaluate<'a>(&'a self, tab: &'a str, script: Script) -> EngineFuture<'a, Value> {
         if script.helper.body.contains(".focus()") {
             *self.focus_scripts.lock() += 1;
         }
@@ -392,6 +413,11 @@ impl BrowserEngine for FakeEngine {
             "viewport" => json!({ "w": 800.0, "h": 600.0 }),
             "focused_editable" => json!({ "editable": true }),
             "frame_sources" => json!(*self.frame_sources.lock()),
+            "overlay_active" => {
+                let on = script.params["active"] == true;
+                self.overlay_switches.lock().push((tab.to_string(), on));
+                json!({ "ok": true, "found": u64::from(on) })
+            }
             "overlay_visibility" => {
                 let visible = script.params["visible"] == true;
                 self.overlay_log.lock().push(if visible { "show" } else { "hide" });
@@ -399,7 +425,18 @@ impl BrowserEngine for FakeEngine {
             }
             _ => json!({ "ok": true }),
         };
-        Box::pin(async move { Ok(out) })
+        let overlay = script.helper.name == "overlay_active";
+        let gate = overlay.then(|| self.overlay_gate.lock().clone()).flatten();
+        let fail = overlay && std::mem::take(&mut *self.overlay_fail_next.lock());
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.acquire().await.expect("gate open").forget();
+            }
+            if fail {
+                return Err(EngineError::new(EngineErrorKind::Dispatch));
+            }
+            Ok(out)
+        })
     }
     fn pointer_click<'a>(&'a self, _tab: &'a str, at: Point, mode: InputMode) -> EngineFuture<'a, ()> {
         self.clicks.lock().push((at, mode));
@@ -502,11 +539,15 @@ impl BrowserEngine for FakeEngine {
     }
 }
 
-/// Plays the renderer: mounts every requested agent tab, and records every
-/// event the host fans out.
+/// Plays the renderer: mounts every requested agent tab (unless the surface
+/// is windowless), and records every event the host fans out.
 struct AutoMountSink {
     host: OnceLock<Weak<DesktopBrowserHost>>,
     seen: Mutex<Vec<AcpEvent>>,
+    mounts: bool,
+    /// Per agent tab "open" event: whether a pane attaching then would find
+    /// the tab live (`agent_tab_owner`).
+    live_at_open: Mutex<Vec<bool>>,
 }
 
 impl EventSink for AutoMountSink {
@@ -520,6 +561,12 @@ impl EventSink for AutoMountSink {
         let Some(host) = self.host.get().and_then(Weak::upgrade) else {
             return;
         };
+        self.live_at_open
+            .lock()
+            .push(host.agent_tab_owner(&label).is_some());
+        if !self.mounts {
+            return;
+        }
         tokio::spawn(async move {
             let _ = host.create_tab(&label, &url, bounds()).await;
         });
@@ -578,6 +625,27 @@ pub(super) fn harness_parts(
     services: HostServices,
     persistent_profile: Support,
 ) -> Harness {
+    harness_surface(engine, fail_create, services, persistent_profile, false)
+}
+
+/// The server's windowless surface: the host builds agent tabs, no renderer does.
+fn harness_windowless(engine: FakeEngine) -> Harness {
+    let services = HostServices {
+        permissions: Arc::new(AllowSession),
+        policy: Arc::new(super::test_support::InMemoryPolicyStore::default()),
+        project_of: Arc::new(|_| "p1".to_string()),
+        root_of: Arc::new(|_| None),
+    };
+    harness_surface(engine, false, services, Support::Trusted, true)
+}
+
+fn harness_surface(
+    engine: FakeEngine,
+    fail_create: bool,
+    services: HostServices,
+    persistent_profile: Support,
+    windowless: bool,
+) -> Harness {
     let root = tempfile::tempdir().unwrap();
     let pane = Arc::new(FakePane {
         tabs: Mutex::new(HashMap::new()),
@@ -588,10 +656,14 @@ pub(super) fn harness_parts(
         published: Mutex::new(Vec::new()),
         stores: Mutex::new(HashMap::new()),
         persistent_profile,
+        windowless,
+        create_delay: Mutex::new(std::time::Duration::ZERO),
     });
     let sink = Arc::new(AutoMountSink {
         host: OnceLock::new(),
         seen: Mutex::new(Vec::new()),
+        mounts: !windowless,
+        live_at_open: Mutex::new(Vec::new()),
     });
     let engine = Arc::new(engine);
     let host = DesktopBrowserHost::with_parts(pane.clone(), engine.clone(), vec![sink.clone()], services);
@@ -967,6 +1039,108 @@ async fn an_agent_tab_is_built_blank_and_neither_agent_nor_renderer_sees_the_bla
     );
     assert!(!shown.is_empty());
     assert!(shown.iter().all(|url| url == "https://example.com/one"), "{shown:?}");
+}
+
+/// troupe-server (#2971): no renderer builds agent tabs there, so the host
+/// builds the tab and announces it live, where an attaching pane finds it.
+#[tokio::test]
+async fn a_windowless_host_builds_its_agent_tab_and_announces_it_live() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let reply = h.call("navigate", json!({ "url": "https://example.com/one" })).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(epoch_and_url(&reply), (Some(1), Some("https://example.com/one")));
+    let tab = tab_of(&reply);
+    assert!(h.pane.tabs.lock().contains_key(&tab), "the host built the tab");
+    assert_eq!(*h.sink.live_at_open.lock(), [true], "announced once, after it went live");
+}
+
+/// A host-built tab that goes live after its open gave up is closed, not
+/// left live as the session's default and announced to a failed caller.
+#[tokio::test(start_paused = true)]
+async fn a_windowless_agent_tab_built_after_its_open_timed_out_is_closed_unannounced() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let slow = crate::browser_automation::budgets::TAB_OPEN + std::time::Duration::from_secs(5);
+    *h.pane.create_delay.lock() = slow;
+    let budget = crate::browser_automation::budgets::ACTION_NAVIGATE;
+    let reply = h
+        .call_within("navigate", json!({ "url": "https://example.com/one" }), budget)
+        .await;
+    assert_eq!(reply["ok"], false, "{reply}");
+    tokio::time::sleep(slow).await;
+    assert!(h.sink.live_at_open.lock().is_empty(), "never announced");
+    assert!(h.pane.tabs.lock().is_empty(), "the late webview was closed");
+    assert_eq!(h.pane.closes.lock().len(), 1);
+    let registry = h.host.registry.lock();
+    assert!(registry.session_tabs("s1").is_empty());
+    assert_eq!(registry.default_tab("s1"), None);
+}
+
+/// Stop drops the open mid-wait; the build still in flight must not go
+/// live as the session's default and be announced after the stopped reply.
+#[tokio::test(start_paused = true)]
+async fn a_windowless_agent_tab_still_building_when_stop_lands_is_closed_unannounced() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let slow = std::time::Duration::from_secs(5);
+    *h.pane.create_delay.lock() = slow;
+    let host = h.host.clone();
+    let stopper = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        host.stop("s1");
+    });
+    let budget = crate::browser_automation::budgets::ACTION_NAVIGATE;
+    let reply = h
+        .call_within("navigate", json!({ "url": "https://example.com/one" }), budget)
+        .await;
+    stopper.await.unwrap();
+    assert_eq!(reply["reason"], "stopped_by_user", "{reply}");
+    tokio::time::sleep(slow * 2).await;
+    assert!(h.sink.live_at_open.lock().is_empty(), "never announced");
+    assert!(h.pane.tabs.lock().is_empty(), "the late webview was closed");
+    let registry = h.host.registry.lock();
+    assert!(registry.session_tabs("s1").is_empty());
+    assert_eq!(registry.default_tab("s1"), None);
+}
+
+/// Dropping the open's guard closes the record before the build's next
+/// poll, so a build that resumes right after Stop cannot go live.
+#[tokio::test]
+async fn a_dropped_agent_tab_open_closes_its_build_before_the_build_resumes() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let label = tabs::mint_agent_label();
+    let _opened = h
+        .host
+        .registry
+        .lock()
+        .expect_agent_tab(&label, "s1", "https://example.com/one", super::ports::TabProfile::Ephemeral)
+        .unwrap();
+    h.host.registry.lock().begin_create(&label, "about:blank").unwrap();
+    drop(actions::AbandonOnDrop {
+        host: Arc::downgrade(&h.host),
+        label: Some(label.clone()),
+    });
+    let mut registry = h.host.registry.lock();
+    assert!(!registry.finish_create(&label), "the build is refused");
+    assert_eq!(registry.default_tab("s1"), None);
+}
+
+/// A user tab opened at about:blank loads nothing, so it is not left loading.
+#[tokio::test]
+async fn a_user_tab_opened_at_about_blank_is_not_left_loading() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    let user = "tab-3e0f5a41-8293-4d5e-8f60-6b7c8d9e0f1a";
+    h.host.create_tab(user, "about:blank", bounds()).await.unwrap();
+    h.settle_events().await;
+    let view = h.host.registry.lock().view(user).unwrap();
+    assert_eq!((view.url.as_str(), view.loading), ("about:blank", false));
+}
+
+/// The desktop pane announces first: its renderer builds the tab on the event.
+#[tokio::test]
+async fn a_pane_host_announces_its_agent_tab_for_the_renderer_to_build() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    let reply = h.call("navigate", json!({ "url": "https://example.com/one" })).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(*h.sink.live_at_open.lock(), [false]);
 }
 
 pub(super) fn tab_of(reply: &Value) -> String {

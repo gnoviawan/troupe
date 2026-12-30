@@ -210,6 +210,27 @@ describe('buildTimeline', () => {
       'termul-subagent:run-c'
     ])
   })
+
+  // #2473: the host's card can be announced before the agent's call settles.
+  it('folds a subagent_start that settles after its host card arrived', () => {
+    const start = (status: ToolCall['status']): ToolCall => ({
+      ...tool('start-a', 12, 2, status),
+      title: 'mcp__troupe__subagent_start',
+      rawOutput:
+        status === 'completed'
+          ? [{ type: 'text', text: JSON.stringify({ subagentId: 'run-a', state: 'running' }) }]
+          : undefined
+    })
+    const card = tool('termul-subagent:run-a', 11, 1, 'in_progress')
+    expect(buildTimeline([], [card, start('completed')]).map(timelineItemId)).toEqual([
+      'termul-subagent:run-a'
+    ])
+    // Still launching beside the announced card: its run id isn't known yet, so both show.
+    expect(buildTimeline([], [card, start('in_progress')]).map(timelineItemId)).toEqual([
+      'termul-subagent:run-a',
+      'start-a'
+    ])
+  })
 })
 
 describe('consolidateThoughtGroups', () => {
@@ -748,6 +769,32 @@ describe('activityParentTurn', () => {
     expect(
       turns(false, [...firstTurn, msg('u2', 'user', 4_000, 4), msg('a2', 'agent', 6_000, 6)])
     ).toEqual(['superseded', 'ended'])
+  })
+
+  const steered = (id: string, timestamp: number, seq: number): ChatMessage => ({
+    ...msg(id, 'user', timestamp, seq),
+    steered: true
+  })
+
+  it('keeps a running turn active on both sides of a steer', () => {
+    expect(turns(true, [...firstTurn, steered('s1', 4_000, 4)])).toEqual(['active', 'active'])
+  })
+
+  it('marks both sides of a steer ended once the turn stops', () => {
+    expect(
+      turns(false, [...firstTurn, steered('s1', 4_000, 4), msg('a2', 'agent', 6_000, 6)])
+    ).toEqual(['ended', 'ended'])
+  })
+
+  it('still supersedes a steered turn once a newer prompt follows', () => {
+    expect(
+      turns(true, [
+        ...firstTurn,
+        steered('s1', 4_000, 4),
+        msg('a2', 'agent', 6_000, 6),
+        msg('u3', 'user', 7_000, 7)
+      ])
+    ).toEqual(['superseded', 'superseded', 'active'])
   })
 
   it('supersedes every turn once a newer user message follows them', () => {

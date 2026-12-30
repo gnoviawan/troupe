@@ -9,13 +9,13 @@ use crate::tests::{present, tap};
 
 fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -33,7 +33,7 @@ fn ask(rt: &mut Runtime<State>, request: Value) {
 }
 
 fn sent(s: &State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -82,7 +82,7 @@ fn a_question_batch_is_a_stepper_not_a_flat_form() {
     assert!(!present(&rt, "elicitation-other-depth"), "no Other row without a companion or allowOther");
     tap(&mut rt, "elicitation-q-prev");
     rt.update_if(|s, _| {
-        s.chat.reader.form("el-q").text("scope").text = "src only".into();
+        s.session.chat.reader.form("el-q").text("scope").text = "src only".into();
         true
     });
     tap(&mut rt, "elicitation-q-next");
@@ -101,9 +101,9 @@ fn stepper_keys_pick_page_move_and_cancel() {
     request["allowOther"] = json!(true);
     ask(&mut rt, request);
     tap(&mut rt, "elicitation-option-scope-0");
-    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
+    assert_eq!(rt.state.session.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
     press(&mut rt, Key::Left);
-    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(0), "Left pages back");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-q").map(|f| f.step), Some(0), "Left pages back");
     press(&mut rt, Key::Down);
     assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-option-scope-0"), "Down from outside the rows lands on the first");
     press(&mut rt, Key::Down);
@@ -114,13 +114,13 @@ fn stepper_keys_pick_page_move_and_cancel() {
     assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-option-scope-1"), "Up leaves Other");
     press(&mut rt, Key::Right);
     press(&mut rt, Key::Text("2".into()));
-    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.picks.get("depth").cloned()), Some(Some(vec!["b".to_owned()])), "a digit picks");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-q").map(|f| f.picks.get("depth").cloned()), Some(Some(vec!["b".to_owned()])), "a digit picks");
     press(&mut rt, Key::Escape);
     assert_eq!(sent(&rt.state), [json!({ "agentId": "agent-1", "requestId": "el-q", "action": "cancel", "content": null })], "Escape cancels");
 }
 
 #[test]
-fn a_phone_focuses_the_field_that_fails_and_a_select_clears() {
+fn a_phone_focuses_the_field_that_fails_and_a_select_lists_only_its_options() {
     let mut rt = chat_at((390.0, 844.0));
     ask(
         &mut rt,
@@ -128,25 +128,26 @@ fn a_phone_focuses_the_field_that_fails_and_a_select_clears() {
             "agentId": "agent-1", "sessionId": "chat-1", "requestId": "el-1", "mode": "form", "message": "Settings",
             "fields": [
                 { "name": "branch", "kind": "enum", "required": true, "title": "Branch", "options": [{ "value": "main", "label": "main" }] },
-                { "name": "runs", "kind": "integer", "required": false, "title": "Runs", "options": [] },
+                { "name": "runs", "kind": "integer", "required": true, "title": "Runs", "options": [] },
             ],
         }),
     );
+    let label = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label);
     tap(&mut rt, "elicitation-field-branch-trigger");
-    tap(&mut rt, "option1");
-    tap(&mut rt, "elicitation-field-branch-trigger");
+    assert_eq!(label(&rt, "option0").as_deref(), Some("main"), "the list holds the options alone, no \"Select\" row to check");
+    assert!(!present(&rt, "option1"));
     tap(&mut rt, "option0");
-    assert_eq!(rt.state.chat.reader.form_of("el-1").map(|f| f.picks.contains_key("branch")), Some(false), "the Select row empties the field");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-1").and_then(|f| f.picks.get("branch").cloned()), Some(vec!["main".to_owned()]));
     tap(&mut rt, "elicitation-accept-el-1");
     assert!(sent(&rt.state).is_empty());
-    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-field-branch-trigger"), "focus moves to the failing field");
-    assert!(present(&rt, "elicitation-error-branch"), "with the reason under it");
+    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-field-runs"), "focus moves to the failing field");
+    assert!(present(&rt, "elicitation-error-runs"), "with the reason under it");
 
     tap(&mut rt, "elicitation-field-runs");
     press(&mut rt, Key::Text("4x".into()));
-    assert_eq!(rt.state.chat.reader.form_of("el-1").map(|f| f.texts["runs"].text.clone()).as_deref(), Some("4"), "a number field keeps only numbers");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-1").map(|f| f.texts["runs"].text.clone()).as_deref(), Some("4"), "a number field keeps only numbers");
     press(&mut rt, Key::Up);
-    assert_eq!(rt.state.chat.reader.form_of("el-1").map(|f| f.texts["runs"].text.clone()).as_deref(), Some("5"), "Up steps it");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-1").map(|f| f.texts["runs"].text.clone()).as_deref(), Some("5"), "Up steps it");
 }
 
 /// `2.5` in an integer field: Down snaps it to the step grid (2, as the browser does), so the
@@ -164,7 +165,7 @@ fn down_snaps_an_off_grid_integer_so_submit_sends_it() {
     tap(&mut rt, "elicitation-field-runs");
     press(&mut rt, Key::Text("2.5".into()));
     press(&mut rt, Key::Down);
-    assert_eq!(rt.state.chat.reader.form_of("el-2").map(|f| f.texts["runs"].text.clone()).as_deref(), Some("2"), "Down snaps 2.5 to 2");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-2").map(|f| f.texts["runs"].text.clone()).as_deref(), Some("2"), "Down snaps 2.5 to 2");
     tap(&mut rt, "elicitation-accept-el-2");
     assert_eq!(
         sent(&rt.state),
@@ -178,21 +179,60 @@ fn the_question_batch_minimises_to_a_bar_with_its_step_and_resumes() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, batch());
     tap(&mut rt, "elicitation-q-next");
-    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
+    assert_eq!(rt.state.session.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
     tap(&mut rt, "elicitation-q-minimize");
     assert!(present(&rt, "question-minimized"), "the batch folds to its bar");
     assert!(!present(&rt, "elicitation-option-depth-0"));
     assert!(texts(&rt).iter().any(|t| t == "2 / 2"), "the bar shows the step");
     assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-q-resume"));
     press(&mut rt, Key::Left);
-    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(1), "a minimised batch takes no paging key");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-q").map(|f| f.step), Some(1), "a minimised batch takes no paging key");
     tap(&mut rt, "elicitation-q-resume");
     assert!(present(&rt, "elicitation-option-depth-0"), "Resume brings the same question back");
-    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
+    assert_eq!(rt.state.session.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
     press(&mut rt, Key::Escape);
     assert_eq!(sent(&rt.state).len(), 1, "Escape still cancels");
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+/// The card's footer says "esc close": it takes focus as it appears, in the empty composer's
+/// place, so its keys work before any click (S12 of the December 2026 UI audit).
+#[test]
+fn a_question_card_takes_focus_as_it_appears_so_its_keys_work_at_once() {
+    let mut rt = chat_at((1280.0, 800.0));
+    // The field stays disabled until a host is set. A quiet host starts no socket thread.
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    rt.frame(0.06);
+    tap(&mut rt, "composer-chat-chat-1-field");
+    assert_eq!(focused(&mut rt).as_deref(), Some("composer-chat-chat-1-field"), "the empty composer has focus");
+    ask(&mut rt, batch());
+    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-option-scope-0"), "the first option takes focus");
+    press(&mut rt, Key::Down);
+    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-option-scope-1"), "arrows move at once");
+    press(&mut rt, Key::Escape);
+    assert_eq!(sent(&rt.state), [json!({ "agentId": "agent-1", "requestId": "el-q", "action": "cancel", "content": null })], "Escape closes it at once");
+}
+
+/// Focus the user holds outside the chat (here the rail's Search; a terminal, another pane or
+/// a side panel alike) stays: the card takes focus only from inside its own pane.
+#[test]
+fn a_question_card_leaves_focus_outside_the_chat_alone() {
+    let mut rt = chat_at((1280.0, 800.0));
+    rt.update(|_, tx| tx.focus("rail-search".to_owned(), false));
+    rt.frame(0.08);
+    rt.frame(0.09);
+    assert_eq!(focused(&mut rt).as_deref(), Some("rail-search"));
+    ask(&mut rt, batch());
+    assert_eq!(focused(&mut rt).as_deref(), Some("rail-search"));
+    // It mounts once: frames after it appeared take nothing either.
+    for n in 0..5 {
+        rt.frame(0.3 + f64::from(n) * 0.05);
+    }
+    assert_eq!(focused(&mut rt).as_deref(), Some("rail-search"));
 }

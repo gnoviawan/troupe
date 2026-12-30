@@ -192,6 +192,11 @@ export const projectSwitch = {
     }
   },
 
+  /** True while a workspace is mounted, so a picked project will commit a tree. */
+  isBound(): boolean {
+    return bound !== null
+  },
+
   request(req: SwitchRequest): Promise<SwitchOutcome> {
     if (!bound) {
       // No workspace mounted: nothing can commit. Fall back to a plain project

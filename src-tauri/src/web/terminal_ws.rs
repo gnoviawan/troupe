@@ -39,6 +39,7 @@ use crate::pty::manager::{PtyManager, SpawnOptions};
 use crate::web::auth::principal::{state_refusal, DevicePrincipal, RemoteAuth, AUTH_STATUS_REQUEST, DEVICE_PENDING_CODE, DEVICE_PENDING_MESSAGE, DEVICE_REVOKED_CODE, DEVICE_REVOKED_MESSAGE};
 use crate::web::capabilities::{terminal_request_is_view, Capabilities, CapabilityPolicy, Carrier};
 use crate::web::connection_runtime::{send_going_away, SocketLease};
+use crate::web::keepalive::{PING_INTERVAL, PING_PAYLOAD};
 use crate::web::presence::PresenceGuard;
 use crate::web::ws::{validate_authenticate_handshake, AppState, ClientIdentity};
 
@@ -63,6 +64,8 @@ struct Request {
 
 mod command_editor;
 mod commands;
+mod visibility;
+pub use visibility::HostVisibility;
 
 /// The peer address (`ConnectInfo`) feeds the connection's capabilities,
 /// resolved at `authenticate`; the router MUST be served with
@@ -82,6 +85,7 @@ pub async fn terminal_ws_upgrade(
         &headers,
         state.connections.cloudflared_tunnel_active(),
     );
+    let peer = crate::web::capabilities::effective_peer(peer, &headers);
     ws.on_upgrade(move |socket| serve_socket(lease, socket, state, peer, proxied, rate_peer))
 }
 
@@ -104,9 +108,10 @@ async fn serve_socket<S>(
     lease.run(run(socket, state, peer, proxied, rate_peer, stop)).await;
 }
 
-/// The write half: forwards queued frames to the socket. A host stop jumps the
-/// queue (`Close(1001)`, bounded by the close drain timeout) and ends the
-/// loop, even while a send to a peer that stopped reading is pending.
+/// The write half: forwards queued frames to the socket and emits keepalive
+/// Pings. A host stop jumps the queue (`Close(1001)`, bounded by the close
+/// drain timeout) and ends the loop, even while a send to a peer that stopped
+/// reading is pending.
 async fn write_loop<K>(
     mut sink: K,
     mut rx: mpsc::Receiver<Message>,
@@ -115,13 +120,24 @@ async fn write_loop<K>(
 ) where
     K: Sink<Message, Error = axum::Error> + Unpin,
 {
+    let mut ping = tokio::time::interval(PING_INTERVAL);
+    // Steady, not bursty: if a slow client stalls the write loop, do not
+    // ping-storm it on recovery; delay missed ticks to the next period.
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Discard the immediate first tick so the first keepalive lands one full
+    // interval after connect. A fresh connection needs no keepalive yet.
+    ping.tick().await;
     loop {
-        let message = tokio::select! {
+        // The keepalive arm precedes the queue: a queue that never empties
+        // must not starve it, or an otherwise healthy busy peer still looks
+        // idle to the proxies in the network path.
+        let (message, keepalive) = tokio::select! {
             biased;
             () = stop.cancelled() => break,
             () = force_close.cancelled() => return,
+            _ = ping.tick() => (Message::Ping(PING_PAYLOAD.to_vec().into()), true),
             message = rx.recv() => match message {
-                Some(message) => message,
+                Some(message) => (message, false),
                 None => return,
             },
         };
@@ -132,24 +148,104 @@ async fn write_loop<K>(
             () = force_close.cancelled() => return,
             sent = sink.send(message) => sent,
         };
-        if sent.is_err() || closing {
+        if let Err(error) = sent {
+            if keepalive {
+                tracing::debug!("[terminal-ws] keepalive ping failed to send: {error}");
+            }
+            return;
+        }
+        if closing {
             return;
         }
     }
     send_going_away(&mut sink).await;
 }
 
-/// Queue the typed revocation close, give the writer a bounded interval to
-/// flush what was already ahead of it, then force the connection teardown.
-/// A peer that stops reading therefore cannot keep this device's terminal
-/// attachments alive past the revocation window.
-async fn close_revoked_terminal(
+/// Close a terminal socket woken by its device cancellation token: 1012 when
+/// the device's access changed, otherwise the 4001 revoked close.
+async fn close_woken_terminal(
     tx: &mpsc::Sender<Message>,
     force_close: &CancellationToken,
+    remote_auth: Option<&RemoteAuth>,
+    principal: Option<&DevicePrincipal>,
+) {
+    let (code, reason) = crate::web::auth::devices::device_wake_close(remote_auth, principal);
+    close_device_terminal(tx, force_close, code, reason).await;
+}
+
+/// The connection's "Allow full control" wake token, if it registered one.
+fn remote_writes_wake(ctx: &ConnectionContext) -> Option<CancellationToken> {
+    ctx.remote_writes_cancellation.as_ref().map(|(token, _)| token.clone())
+}
+
+/// Resolve when `token` is cancelled; never without one.
+async fn wait_for(token: Option<CancellationToken>) {
+    match token {
+        Some(token) => token.cancelled().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// How a pending request's wait ended: served, woken by the device's
+/// cancellation token, or closed by the live-state watchdog with its close.
+enum PendingOutcome<T> {
+    Served(T),
+    Woken,
+    Watched(u16, &'static str),
+}
+
+/// Owned identity of a signed device socket for the live-state watchdog.
+struct SignedDeviceWatch {
+    auth: Arc<RemoteAuth>,
+    device_id: String,
+    access: crate::web::auth::registry::Access,
+    approval: crate::web::auth::registry::Approval,
+}
+
+impl SignedDeviceWatch {
+    fn close(&self) -> Option<(u16, &'static str)> {
+        crate::web::auth::devices::device_watch_close(&self.auth, &self.device_id, &self.access, &self.approval)
+    }
+}
+
+fn signed_device_watch(
+    principal: Option<&DevicePrincipal>,
+    remote_auth: Option<&Arc<RemoteAuth>>,
+) -> Option<SignedDeviceWatch> {
+    let (device_id, access, approval) = principal?.signed_device()?;
+    Some(SignedDeviceWatch {
+        auth: remote_auth?.clone(),
+        device_id: device_id.to_string(),
+        access: access.clone(),
+        approval: approval.clone(),
+    })
+}
+
+/// Send the watchdog's close: the 4001 revoked close, or the 1012 reconnect
+/// close for an access change. Either way the writer gets a bounded interval
+/// to flush what was already ahead of it before the teardown is forced, so a
+/// peer that stops reading cannot keep the device's attachments alive.
+async fn close_watched_terminal(
+    tx: &mpsc::Sender<Message>,
+    force_close: &CancellationToken,
+    code: u16,
+    reason: &'static str,
+) {
+    if code == crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE {
+        info!("[terminal-ws] signed socket closing so the device reconnects with its changed access");
+    }
+    close_device_terminal(tx, force_close, code, reason).await;
+}
+
+async fn close_device_terminal(
+    tx: &mpsc::Sender<Message>,
+    force_close: &CancellationToken,
+    code: u16,
+    reason: &'static str,
 ) {
     let close = axum::extract::ws::CloseFrame {
-        code: 4001,
-        reason: DEVICE_REVOKED_CODE.into(),
+        code,
+        reason: reason.into(),
     };
     let admitted = tokio::time::timeout(
         Duration::from_millis(500),
@@ -212,13 +308,22 @@ where
         Some(state.pty.clone()),
     );
 
+    let capability_policy =
+        CapabilityPolicy::for_connection(Carrier::TerminalWs, peer, &state).through_proxy(proxied);
     let challenge_dir = state
         .connections
         .remote_auth_dir()
         .cloned()
         .or_else(|| state.web_auth.as_ref().and_then(|auth| auth.challenge_dir.get().cloned()));
     let challenge = match challenge_dir {
-        Some(dir) => match crate::web::auth::challenge::Challenge::new_for_peer(dir.clone(), "terminal/ws", rate_peer) {
+        Some(dir) => match crate::web::auth::challenge::Challenge::new_for_peer(
+            dir.clone(),
+            "terminal/ws",
+            rate_peer,
+            peer,
+            capability_policy.flags,
+            capability_policy.remote_policy,
+        ) {
             Ok(c) => {
                 let frame = troupe_protocol::terminal::WebTerminalFrame::AuthChallenge(troupe_protocol::terminal::WebTerminalAuthChallenge { kind: troupe_protocol::terminal::TerminalAuthChallengeTag, payload: serde_json::from_value(c.payload()).expect("valid challenge") });
                 if tx.send(Message::Text(serde_json::to_string(&frame).expect("serialize challenge").into())).await.is_err() { event_task.abort(); write_task.abort(); return; }
@@ -235,6 +340,7 @@ where
         attachments,
         principal: None,
         device_cancellation: None,
+        remote_writes_cancellation: None,
         remote_auth: None,
         // Every connection starts un-authed, gated or not; only a valid
         // `authenticate` handshake flips it.
@@ -242,9 +348,9 @@ where
         identity: None,
         // Capabilities are resolved ONCE, at `authenticate`.
         capabilities: Capabilities::none(Carrier::TerminalWs),
-        capability_policy: CapabilityPolicy::for_connection(Carrier::TerminalWs, peer, &state)
-            .through_proxy(proxied),
+        capability_policy,
         presence: None,
+        visibility: None,
         // #851: opaque per-connection id for the size-owner marker.
         client_id,
     };
@@ -272,6 +378,7 @@ where
             .device_cancellation
             .as_ref()
             .map(|(token, _)| token.clone());
+        let writes_off = remote_writes_wake(&session.ctx);
         let frame = tokio::select! {
             biased;
             () = stop.cancelled() => break,
@@ -282,16 +389,19 @@ where
                     std::future::pending::<()>().await;
                 }
             } => {
-                close_revoked_terminal(&tx, &force_close).await;
+                close_woken_terminal(&tx, &force_close, session.ctx.remote_auth.as_deref(), session.ctx.principal.as_ref()).await;
+                break;
+            }
+            () = wait_for(writes_off) => {
+                info!("[terminal-ws] remote socket closing so it reconnects after Allow full control turned off");
+                close_device_terminal(&tx, &force_close, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON).await;
                 break;
             }
             _ = device_state_watch.tick() => {
-                let no_longer_approved = session.ctx.principal.as_ref()
-                    .and_then(|principal| principal.signed_device())
-                    .and_then(|(device_id, _, authenticated_approval)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())))
-                    .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
-                if no_longer_approved {
-                    close_revoked_terminal(&tx, &force_close).await;
+                let close = signed_device_watch(session.ctx.principal.as_ref(), session.ctx.remote_auth.as_ref())
+                    .and_then(|watch| watch.close());
+                if let Some((code, reason)) = close {
+                    close_watched_terminal(&tx, &force_close, code, reason).await;
                     break;
                 }
                 continue;
@@ -321,14 +431,18 @@ where
                 continue;
             }
         };
-        let device_watch = session.ctx.principal.as_ref()
-            .and_then(|principal| principal.signed_device())
-            .and_then(|(device_id, _, authenticated_approval)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())));
+        // Owned copy of the device, authenticated access and approval, so the
+        // pending loop's watchdog runs the same check while `serve` borrows
+        // the context (and possibly blocks in a send).
+        let device_watch = signed_device_watch(session.ctx.principal.as_ref(), session.ctx.remote_auth.as_ref());
         let revoked = session
             .ctx
             .device_cancellation
             .as_ref()
             .map(|(token, _)| token.clone());
+        let writes_off = remote_writes_wake(&session.ctx);
+        // Owned copies for the close after `serve`, which borrows the context.
+        let wake_identity = (session.ctx.remote_auth.clone(), session.ctx.principal.clone());
         let serve = command_editor::serve_request(request, &state, &tx, &mut session.ctx, &stop);
         tokio::pin!(serve);
         let outcome = loop {
@@ -340,19 +454,29 @@ where
                     } else {
                         std::future::pending::<()>().await;
                     }
-                } => break None,
+                } => break PendingOutcome::Woken,
+                () = wait_for(writes_off.clone()) => break PendingOutcome::Watched(
+                    crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE,
+                    crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON,
+                ),
                 _ = device_state_watch.tick() => {
-                    let close = device_watch.as_ref().is_some_and(|(device_id, authenticated_approval, auth)| {
-                        crate::web::auth::principal::device_socket_must_close(auth.live_state(device_id), authenticated_approval)
-                    });
-                    if close { break None; }
+                    if let Some((code, reason)) = device_watch.as_ref().and_then(SignedDeviceWatch::close) {
+                        break PendingOutcome::Watched(code, reason);
+                    }
                 }
-                result = &mut serve => break Some(result),
+                result = &mut serve => break PendingOutcome::Served(result),
             }
         };
-        let Some(result) = outcome else {
-            close_revoked_terminal(&tx, &force_close).await;
-            break;
+        let result = match outcome {
+            PendingOutcome::Served(result) => result,
+            PendingOutcome::Woken => {
+                close_woken_terminal(&tx, &force_close, wake_identity.0.as_deref(), wake_identity.1.as_ref()).await;
+                break;
+            }
+            PendingOutcome::Watched(code, reason) => {
+                close_watched_terminal(&tx, &force_close, code, reason).await;
+                break;
+            }
         };
         if result.is_none() {
             break;
@@ -444,6 +568,9 @@ struct ConnectionContext {
     challenge: Option<crate::web::auth::challenge::Challenge>,
     /// Cancellation registered for this signed device; dropping it unregisters.
     device_cancellation: Option<(CancellationToken, crate::web::auth::principal::DeviceSocketRegistration)>,
+    /// Woken when the owner turns "Allow full control" off while this remote
+    /// socket holds write through it; dropping it unregisters.
+    remote_writes_cancellation: Option<(CancellationToken, crate::web::remote_writes::WriteSocketRegistration)>,
     /// Terminal IDs this connection is authorized to operate on, with the
     /// claim generation captured at spawn or attach.
     authorized: Arc<RwLock<HashMap<String, Option<u64>>>>,
@@ -469,6 +596,9 @@ struct ConnectionContext {
     capability_policy: CapabilityPolicy,
     /// Device presence registration, held for the connection's lifetime.
     presence: Option<PresenceGuard>,
+    /// This connection's vote on whether the host is hidden (`set_visibility`),
+    /// held from `authenticate` until the connection ends.
+    visibility: Option<visibility::VisibilityVote>,
     /// #851: opaque per-connection id (see `NEXT_CONNECTION_ID`) used for
     /// the single-size-owner marker on write/resize.
     client_id: String,
@@ -638,8 +768,10 @@ async fn handle(
             let signed = if v2 {
                 let legacy_token = state.web_auth.as_deref().map(crate::web::auth::WebAuth::token);
                 let legacy_access = crate::web::auth::legacy::token_access(
+                    ctx.capability_policy.peer,
                     ctx.capability_policy.flags,
                     ctx.capability_policy.remote_policy,
+                    ctx.capability_policy.proxied,
                 );
                 let (device, reply) = ctx.challenge.as_mut().ok_or(("AUTH_UNAVAILABLE", "Challenge unavailable".into()))?
                     .authenticate_with_legacy_token(&payload, legacy_token, legacy_access)
@@ -674,8 +806,19 @@ async fn handle(
                     return Err(("UNAUTHORIZED", "Unauthorized".to_string()));
                 }
             }
+            // Same rule as `/ws`: a signed v2 authenticate may carry the
+            // host-local credential. It grants the desktop write exception
+            // only for a direct loopback peer (`direct_desktop`), and that
+            // peer is the operator: it gets no compat row, so a revoked row
+            // under its device id cannot lock it out.
+            let host_credential = state.web_auth.as_ref().is_some_and(|gate| {
+                gate.accepts_host_local(request.payload["hostLocalToken"].as_str().unwrap_or(""))
+            });
             let mut compat_credential = None;
-            if !v2 && state.web_auth.is_some() {
+            if !v2
+                && state.web_auth.is_some()
+                && !ctx.capability_policy.direct_desktop(host_credential)
+            {
                 let auth = ctx
                     .challenge
                     .as_ref()
@@ -686,8 +829,10 @@ async fn handle(
                     match auth.enroll_compat_device(
                         &identity.device_id,
                         crate::web::auth::legacy::token_access(
+                            ctx.capability_policy.peer,
                             ctx.capability_policy.flags,
                             ctx.capability_policy.remote_policy,
+                            ctx.capability_policy.proxied,
                         ),
                         crate::web::auth::challenge::now(),
                         ctx.capability_policy.remote_policy,
@@ -710,15 +855,15 @@ async fn handle(
                     }
                 }
             }
-            let host_credential = state.web_auth.as_ref().is_some_and(|gate| {
-                gate.accepts_host_local(request.payload["hostLocalToken"].as_str().unwrap_or(""))
-            });
             ctx.authed = true;
-            ctx.capabilities = ctx.capability_policy.resolve(!v2 && host_credential);
+            ctx.capabilities = ctx.capability_policy.resolve(host_credential);
             let pending_signed = signed.as_ref().is_some_and(|(device, _)| {
                 matches!(device.approval, crate::web::auth::registry::Approval::Pending)
             });
-            if signed.as_ref().is_some_and(|(device, _)| matches!(device.access, crate::web::auth::registry::Access::ViewOnly)) || pending_signed {
+            let limited = signed.as_ref().is_some_and(|(device, _)| {
+                matches!(device.access, crate::web::auth::registry::Access::ViewOnly)
+            }) || pending_signed;
+            if limited && !ctx.capability_policy.direct_desktop(host_credential) {
                 ctx.capabilities.write = false;
                 ctx.capabilities.host_local = false;
             }
@@ -745,12 +890,23 @@ async fn handle(
                     ctx.device_cancellation = Some((token, registration));
                 }
             }
+            if ctx.capability_policy.write_follows_remote_writes(ctx.capabilities) {
+                let token = CancellationToken::new();
+                let registration = crate::web::remote_writes::register_write_socket(token.clone());
+                ctx.remote_writes_cancellation = Some((token, registration));
+            }
             if !pending_signed {
                 ctx.presence = Some(
                     state
                         .relay
                         .presence()
                         .register(&identity, Carrier::TerminalWs),
+                );
+                ctx.visibility = Some(
+                    state
+                        .connections
+                        .terminal_visibility
+                        .register(visibility::host_applier(state)),
                 );
             }
             let identity = ctx.identity.insert(identity);
@@ -989,6 +1145,21 @@ async fn handle(
             "detach" => {
                 let terminal_id = string_field(&request.payload, "terminalId")?;
                 ctx.detach(terminal_id, state);
+                Ok(Value::Null)
+            }
+            // The client's window or pane was hidden or shown. The host pauses
+            // polling only while every connection is hidden (`visibility`).
+            "set_visibility" => {
+                let Some(visible) = request.payload.get("isVisible").and_then(Value::as_bool)
+                else {
+                    return Err((
+                        "VALIDATION_ERROR",
+                        "set_visibility requires a boolean isVisible".to_string(),
+                    ));
+                };
+                if let Some(vote) = &ctx.visibility {
+                    vote.set_visible(visible);
+                }
                 Ok(Value::Null)
             }
             "get_cwd" => {

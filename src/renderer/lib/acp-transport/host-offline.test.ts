@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { __resetActiveHostRouteForTesting, setActiveHostBaseUrl } from '../active-host-base'
+import { __resetHostAuthenticationForTesting, setActiveHostId } from '../host-context'
 import { clearWebAuthToken, setWebAuthToken } from '../web-auth-token'
 import { HOST_OFFLINE_PROBE_INTERVAL_MS, HostOfflineMonitor, probeHostHealth } from './host-offline'
 
@@ -31,6 +33,34 @@ describe('probeHostHealth', () => {
       expect(init.headers).toEqual({ Authorization: 'Bearer secret-token' })
     } finally {
       clearWebAuthToken()
+    }
+  })
+
+  it('never sends the page-origin bearer token when probing a different saved host origin', async () => {
+    const fetchMock = stubHealth([true])
+    setWebAuthToken('host-a-secret')
+    try {
+      expect(await probeHostHealth('https://host-b.example.com')).toBe(true)
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(url).toBe('https://host-b.example.com/health')
+      expect(init.headers).toBeUndefined()
+    } finally {
+      clearWebAuthToken()
+    }
+  })
+
+  it('probes the active saved host route instead of window.location.origin when baseUrl is omitted', async () => {
+    const fetchMock = stubHealth([true])
+    setActiveHostId('host-b')
+    setActiveHostBaseUrl('host-b', 'https://host-b.example.com')
+    try {
+      expect(await probeHostHealth()).toBe(true)
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(url).toBe('https://host-b.example.com/health')
+      expect(init.headers).toBeUndefined()
+    } finally {
+      __resetActiveHostRouteForTesting()
+      __resetHostAuthenticationForTesting()
     }
   })
 
@@ -99,5 +129,26 @@ describe('HostOfflineMonitor', () => {
     monitor.probeNow()
     await vi.advanceTimersByTimeAsync(0)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('reschedules and recovers when an injected probeHealth rejects', async () => {
+    let calls = 0
+    const onOnline = vi.fn()
+    const monitor = new HostOfflineMonitor(onOnline, HOST_OFFLINE_PROBE_INTERVAL_MS, async () => {
+      calls += 1
+      if (calls === 1) throw new Error('IndexedDB unavailable')
+      return true
+    })
+    monitor.start()
+
+    await vi.advanceTimersByTimeAsync(HOST_OFFLINE_PROBE_INTERVAL_MS)
+    expect(calls).toBe(1)
+    expect(onOnline).not.toHaveBeenCalled()
+    expect(monitor.active).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(HOST_OFFLINE_PROBE_INTERVAL_MS)
+    expect(calls).toBe(2)
+    expect(onOnline).toHaveBeenCalledTimes(1)
+    expect(monitor.active).toBe(false)
   })
 })

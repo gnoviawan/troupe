@@ -268,4 +268,126 @@ mod refusal_log {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(logged.contains("/fs/write"), "{logged}");
     }
+
+    #[tokio::test]
+    async fn allowlisted_origin_receives_cors_headers_while_unlisted_does_not() {
+        let app = layer(
+            Router::new().route("/{*rest}", any(|| async { StatusCode::OK })),
+            policy("https://app.usetroupe.dev"),
+        );
+
+        let preflight = Request::builder()
+            .method("OPTIONS")
+            .uri("/projects")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, "https://app.usetroupe.dev")
+            .body(Body::empty())
+            .expect("preflight");
+        let preflight_res = app.clone().oneshot(preflight).await.expect("response");
+        assert_eq!(preflight_res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            preflight_res
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("https://app.usetroupe.dev")
+        );
+        assert!(preflight_res
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|h| h.contains("Idempotency-Key")));
+
+        let get_unlisted = Request::builder()
+            .method("GET")
+            .uri("/health")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, "https://evil.example")
+            .body(Body::empty())
+            .expect("get unlisted");
+        let unlisted_res = app.oneshot(get_unlisted).await.expect("response");
+        assert!(unlisted_res
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn linked_connect_app_origin_is_allowed_while_linked_and_denied_when_unlinked() {
+        use crate::remote::connect_service::notify_config_changed;
+        use crate::web::auth::connect_grant::ConnectConfigFile;
+
+        let dir = tempfile::tempdir().unwrap();
+        let custom_app_origin = "https://app-linked-test.usetroupe.dev";
+        let app = layer(
+            Router::new().route("/{*rest}", any(|| async { StatusCode::OK })),
+            OriginPolicy::default(),
+        );
+
+        // Before linking, custom_app_origin is rejected on POST and WS
+        assert!(!origin_allowed(
+            "POST",
+            "/projects/ensure-repo",
+            Some(custom_app_origin),
+            Some("127.0.0.1:8080"),
+            &OriginPolicy::default()
+        ));
+
+        // Link host with pinned app_public_url
+        let mut cfg = ConnectConfigFile {
+            linked: true,
+            connect_url: "https://connect.usetroupe.dev".into(),
+            app_public_url: Some(custom_app_origin.into()),
+            host_link_token: Some("thl_test".into()),
+            ..Default::default()
+        };
+        cfg.save(dir.path()).unwrap();
+        notify_config_changed(dir.path());
+
+        assert!(origin_allowed(
+            "POST",
+            "/projects/ensure-repo",
+            Some(custom_app_origin),
+            Some("127.0.0.1:8080"),
+            &OriginPolicy::default()
+        ));
+        assert!(origin_allowed(
+            "GET",
+            "/ws",
+            Some("HTTPS://App-Linked-Test.UseTroupe.Dev:443"),
+            Some("127.0.0.1:8080"),
+            &OriginPolicy::default()
+        ));
+
+        let preflight = Request::builder()
+            .method("OPTIONS")
+            .uri("/projects/ensure-repo")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, custom_app_origin)
+            .body(Body::empty())
+            .expect("preflight");
+        let preflight_res = app.clone().oneshot(preflight).await.expect("response");
+        assert_eq!(preflight_res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            preflight_res
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some(custom_app_origin)
+        );
+
+        // Unlinking immediately revokes the origin allowance
+        cfg.linked = false;
+        cfg.app_public_url = None;
+        cfg.save(dir.path()).unwrap();
+        notify_config_changed(dir.path());
+
+        assert!(!origin_allowed(
+            "POST",
+            "/projects/ensure-repo",
+            Some(custom_app_origin),
+            Some("127.0.0.1:8080"),
+            &OriginPolicy::default()
+        ));
+    }
 }

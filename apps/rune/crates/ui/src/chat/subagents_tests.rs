@@ -1,6 +1,5 @@
-//! Subagent rows and groups (`SubagentRow`, `SubagentGroup`, `subagent-strip.ts`): elapsed
-//! time, chips, the detail line, the avatar fallback and the group's fold, drawn in a
-//! transcript.
+//! Subagent records (`subagent-strip.ts`): status, elapsed time, chips, the detail line, the
+//! avatar fallback, and that a dispatch the agents tray lists draws nothing in the transcript.
 
 use model::acp;
 use rune::{Cx, El, Env, Runtime};
@@ -49,14 +48,6 @@ fn elapsed_ticks_while_running_and_reads_the_total_once_settled() {
 }
 
 #[test]
-fn a_groups_span_runs_from_the_first_start_to_the_last_end() {
-    let a = settled("a", "completed", json!({ "startedAt": 1_000.0, "endedAt": 5_000.0 }));
-    let b = dispatch("b", json!({ "startedAt": 3_000.0 }));
-    let span = span_ms(&[(&a, Status::Done), (&b, Status::Running)], 63_000.0);
-    assert_eq!(span, Some(62_000.0));
-}
-
-#[test]
 fn rows_carry_type_background_and_workspace_chips() {
     let typed = dispatch("a", json!({ "role": "Explore", "background": true }));
     assert_eq!(chips(&typed), vec!["Explore".to_owned(), "background".to_owned()]);
@@ -74,22 +65,25 @@ fn rows_carry_type_background_and_workspace_chips() {
 fn the_detail_line_shows_progress_errors_and_results() {
     let running = dispatch("a", json!({ "agent": { "name": "Codex", "agentId": "codex" }, "model": "gpt-5.5" }));
     let child = obj(json!({ "toolCallId": "k", "parentToolCallId": "a", "kind": "execute", "title": "cargo test", "status": "completed" }));
-    let (line, red) = detail(&running, Status::Running, &[&child]).unwrap();
-    assert!(line.starts_with("Codex · gpt-5.5 · "), "{line}");
+    let (line, red) = detail(&running, Status::Running, &[&child], false).unwrap();
+    assert!(!line.contains("Codex") && !line.contains("gpt-5.5"), "no child agent or model: {line}");
     assert!(line.ends_with(" · 1 tool"), "{line}");
     assert!(!red);
 
+    let heredoc = obj(json!({ "toolCallId": "k", "parentToolCallId": "a", "kind": "execute", "status": "in_progress", "rawInput": { "command": "cat <<'EOF'\n  {\r\n\t\"a\": 1\n  }\nEOF" } }));
+    assert_eq!(detail(&running, Status::Running, &[&heredoc], false), Some(("Running cat <<'EOF' { \"a\": 1 } EOF · 1 tool".to_owned(), false)), "a command of many lines reads as one");
+
     let mut chatty = dispatch("b", json!({}));
     chatty.insert("subagentMessages".into(), json!([{ "text": "first\nlooking at the parser\n" }, { "text": "follow up", "sender": "parent" }]));
-    assert_eq!(detail(&chatty, Status::Running, &[]), Some(("looking at the parser".to_owned(), false)));
+    assert_eq!(detail(&chatty, Status::Running, &[], false), Some(("looking at the parser".to_owned(), false)));
 
     let failed = settled("c", "failed", json!({ "end": { "reason": "failed", "error": "\nboom happened\nstack" } }));
-    assert_eq!(detail(&failed, Status::Failed, &[]), Some(("boom happened".to_owned(), true)));
+    assert_eq!(detail(&failed, Status::Failed, &[], false), Some(("boom happened".to_owned(), true)));
 
     let mut done = settled("d", "completed", json!({}));
     done.insert("content".into(), json!([{ "type": "content", "content": { "type": "text", "text": "All green.\nDetails" } }]));
-    assert_eq!(detail(&done, Status::Done, &[]), Some(("All green.".to_owned(), false)));
-    assert_eq!(detail(&settled("e", "completed", json!({})), Status::Done, &[]), None);
+    assert_eq!(detail(&done, Status::Done, &[], false), Some(("All green.".to_owned(), false)));
+    assert_eq!(detail(&settled("e", "completed", json!({})), Status::Done, &[], false), None);
 }
 
 #[test]
@@ -99,23 +93,6 @@ fn native_subagents_wear_the_chats_agent_then_bot() {
     assert_eq!(glyph_of(&native, ""), Glyph::Bot);
     let orchestrated = dispatch("b", json!({ "agent": { "name": "Codex", "agentId": "codex", "configId": "cfg" } }));
     assert_eq!(glyph_of(&orchestrated, "claude"), Glyph::Agent { agent_id: "codex", config_id: Some("cfg"), name: Some("Codex") });
-}
-
-#[test]
-fn a_group_stays_open_while_live_and_folds_once_all_settle() {
-    let mut r = Reader::default();
-    assert!(r.is_subagent_group_open("g", true), "open while one runs");
-    assert!(!r.is_subagent_group_open("g", false), "a settled group starts folded");
-    r.toggle_subagent_group("g", true);
-    assert!(!r.is_subagent_group_open("g", true), "the reader folds it while live");
-    assert!(!r.is_subagent_group_open("g", false), "and it stays folded when all settle");
-    r.toggle_subagent_group("g", false);
-    assert!(r.is_subagent_group_open("g", false), "the reader opens a settled group");
-    let mut fresh = Reader::default();
-    fresh.toggle_subagent_group("h", false);
-    assert!(fresh.is_subagent_group_open("h", false));
-    fresh.toggle_subagent_group("h", false);
-    assert!(fresh.is_subagent_group_open("h", true), "a run starting opens it again");
 }
 
 #[test]
@@ -148,7 +125,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         },
         stop_subagent: |_: &mut S, _, _| {},
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
             crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
@@ -161,10 +138,12 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |_, _, _| None,
         select: |_: &mut S, _, _| {},
         note_flash: |_, _| None,
+        note_marks: |_, _| Default::default(),
         message_sheet: |_, _, _| {},
         keeps_notes: |_, _| false,
         has_selection: |_, _| false,
         save_selection: |_, _| false,
+        chat_scope: |_, _| None,
         exit_select: |_| {},
     };
     transcript(theme::tokens("termul", true), s, "c1", lenses, Hooks::default())
@@ -229,24 +208,6 @@ fn press(rt: &mut Runtime<S>, label: &str) {
     settle(rt);
 }
 
-#[test]
-fn a_folded_turn_keeps_one_group_across_a_tool_call_and_unfolds_it_on_press() {
-    let mut rt = chat();
-    let header = "4 subagents: 3 done, 1 failed";
-    assert!(labels(&rt).iter().any(|l| l == header), "the folded turn still shows its group: {:?}", labels(&rt));
-    let shown = texts(&rt);
-    assert!(shown.iter().any(|t| t == "+1"), "three avatars, then +1: {shown:?}");
-    assert!(shown.iter().any(|t| t == "1m 03s"), "the group's span: {shown:?}");
-    assert!(!labels(&rt).iter().any(|l| l == "Task a"), "a settled group starts folded");
-
-    press(&mut rt, header);
-    let after = labels(&rt);
-    for row in ["Task a", "Task b", "Task c", "Task d"] {
-        assert!(after.iter().any(|l| l == row), "{row} shows once the group opens: {after:?}");
-    }
-    assert!(texts(&rt).iter().any(|t| t == "Explore"), "the type chip");
-}
-
 /// A background launch without live progress: its call completed at once and nothing reports
 /// its end.
 fn background_launch() -> model::acp::types::Object {
@@ -271,89 +232,61 @@ fn a_background_launch_runs_until_a_newer_user_turn_supersedes_it() {
     let ended = with_turns(false);
     let d = dispatches(&ended.acp, "c1");
     assert_eq!(d.iter().map(|d| d.parent).collect::<Vec<_>>(), [ParentTurn::Ended]);
-    assert_eq!(status(d[0].tool, d[0].parent), Status::Running, "the latest turn ended: it still runs");
-    assert!(clock(&ended.acp, "c1", 10_000.0).1.is_some(), "and its timer ticks");
+    assert_eq!(status(d[0].tool, d[0].parent, true), Status::Running, "the latest turn ended: it still runs");
 
     let superseded = with_turns(true);
     let d = dispatches(&superseded.acp, "c1");
     assert_eq!(d.iter().map(|d| d.parent).collect::<Vec<_>>(), [ParentTurn::Superseded]);
-    assert_eq!(status(d[0].tool, d[0].parent), Status::Done, "a newer user turn started: it reads Done");
-    assert_eq!(clock(&superseded.acp, "c1", 10_000.0), (Vec::new(), None), "and nothing ticks");
-
-    let mut rt = Runtime::new(superseded, view, (800.0, 900.0), Env::new(true, 1.0));
-    settle(&mut rt);
-    let shown = texts(&rt);
-    assert!(shown.iter().any(|t| t == "Done"), "the row reads Done: {shown:?}");
-    assert!(!shown.iter().any(|t| t == "Working"), "not Working: {shown:?}");
+    assert_eq!(status(d[0].tool, d[0].parent, true), Status::Done, "a newer user turn started: it reads Done");
 }
 
 #[test]
-fn a_subagent_of_an_agent_without_an_icon_wears_bot() {
+fn nothing_runs_once_the_chats_agent_is_gone() {
     let mut s = with_turns(false);
-    let session = json!({ "id": "c1", "agentId": "mystery", "status": "active", "title": null, "activeTurn": false, "openTurnId": null });
+    let session = json!({ "id": "c1", "agentId": "claude", "status": "error", "title": null, "activeTurn": false, "openTurnId": null });
     s.acp.sessions.insert("c1".into(), serde_json::from_value(session).expect("a session"));
-    let mut rt = Runtime::new(s, view, (800.0, 900.0), Env::new(true, 1.0));
-    settle(&mut rt);
-    let shown = texts(&rt);
-    assert!(!shown.iter().any(|t| t == "M"), "no letter tile: {shown:?}");
-}
-
-/// Turnovers of the session's timers across one second from `from` (epoch ms), read every 10 ms.
-fn turnovers(state: &acp::State, from: f64) -> usize {
-    let mut last = clock(state, "c1", from).0;
-    let mut changes = 0;
-    for step in 1..=100 {
-        let shown = clock(state, "c1", from + f64::from(step) * 10.0).0;
-        if shown != last {
-            changes += 1;
-            last = shown;
-        }
-    }
-    changes
-}
-
-#[test]
-fn a_settled_group_earlier_in_a_running_turn_adds_no_turnover() {
-    let mut s = S::default();
-    // Narration at seq 5 splits the turn: a and b (settled) are one group, c (running) the next.
-    s.acp.messages.insert("c1".into(), vec![message("u", "user", 1.0, "Go"), message("n", "agent", 5.0, "Now the router."), message("r", "agent", 20.0, "Waiting.")]);
-    s.acp.tool_calls.insert(
-        "c1".into(),
-        vec![
-            at(settled("a", "completed", json!({ "startedAt": 1_300.0, "endedAt": 3_000.0 })), 3.0),
-            at(settled("b", "completed", json!({ "startedAt": 1_700.0, "endedAt": 4_000.0 })), 4.0),
-            at(dispatch("c", json!({ "startedAt": 6_000.0 })), 6.0),
-        ],
-    );
     let d = dispatches(&s.acp, "c1");
-    assert_eq!(d.iter().map(|d| status(d.tool, d.parent)).collect::<Vec<_>>(), [Status::Done, Status::Done, Status::Running]);
-    assert_eq!(clock(&s.acp, "c1", 10_000.0).0, [4], "only c's elapsed time ticks");
-    assert_eq!(turnovers(&s.acp, 10_050.0), 1, "one turnover a second: the settled group adds none");
-    assert_eq!(clock(&s.acp, "c1", 10_050.0).1, Some(950.0), "the wake follows c alone");
+    assert_eq!(status(d[0].tool, d[0].parent, false), Status::Stopped, "a background launch of a dead agent reads Stopped, not Done");
+    assert_eq!(status(&dispatch("live", json!({})), ParentTurn::Active, false), Status::Stopped, "live progress does not outlive the agent");
+}
+
+fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+}
+
+const GROUP: &str = "subagent-group-c1-a";
+const HEADER: &str = "4 subagents: 3 done, 1 failed";
+
+
+#[test]
+fn a_dispatch_the_tray_lists_draws_nothing_in_the_transcript_folded_or_open() {
+    let mut rt = chat();
+    let shown = labels(&rt);
+    assert!(!shown.iter().any(|l| l.contains("subagents:") || l.starts_with("Task ")), "no group and no row in a folded turn: {shown:?}");
+    let header = shown.iter().find(|l| l.starts_with("Worked")).cloned().expect("the turn's header");
+    press(&mut rt, &header);
+    let after = labels(&rt);
+    assert!(!after.iter().any(|l| l.contains("subagents:") || l.starts_with("Task ")), "nor in an open one: {after:?}");
+    assert!(after.iter().any(|l| l == "Read 1 file"), "the plain tool call between them still shows as a work run: {after:?}");
 }
 
 #[test]
-fn an_hour_long_timer_turns_over_once_a_minute_as_its_label_does() {
-    let mut s = S::default();
-    s.acp.messages.insert("c1".into(), vec![message("u", "user", 1.0, "Go"), message("r", "agent", 20.0, "Waiting.")]);
-    s.acp.tool_calls.insert("c1".into(), vec![at(dispatch("c", json!({ "startedAt": 0.0 })), 6.0)]);
-    assert_eq!(crate::chat::background::elapsed(3_600_500.0), "1h 00m");
-    let (shown, next) = clock(&s.acp, "c1", 3_600_500.0);
-    assert_eq!(next, Some(59_500.0), "the next wake lands on 3_660_000 ms, when the label reads 1h 01m");
-    for now in [3_601_000.0, 3_630_000.0, 3_659_999.0] {
-        assert_eq!(clock(&s.acp, "c1", now).0, shown, "no change at {now} while the label reads 1h 00m");
-    }
-    assert_ne!(clock(&s.acp, "c1", 3_660_000.0).0, shown, "the label turns over at 3_660_000 ms");
-    assert_eq!(clock(&s.acp, "c1", 3_599_500.0).1, Some(500.0), "under an hour it still wakes each second");
+fn dispatches_the_tray_lists_are_no_step_and_a_group_the_transcript_lists_is_one() {
+    let items = [super::super::Item::Tool(0), super::super::Item::Tool(1)];
+    let rows = super::super::rows::units(&items, |_| true, |_| false);
+    assert!(rows.is_empty(), "dispatches in the tray are not steps: {rows:?}");
+    assert_eq!(super::super::rows::units(&items, |_| true, |_| true).len(), 1, "one line, however many it holds");
 }
 
 #[test]
-fn a_settled_group_opened_by_hand_folds_after_it_runs_and_settles_again() {
-    let mut r = Reader::default();
-    r.toggle_subagent_group("g", false);
-    assert!(r.is_subagent_group_open("g", false), "the reader opens a settled group");
-    assert!(r.is_subagent_group_open("g", true), "a dispatch joins: open while it runs");
-    assert!(!r.is_subagent_group_open("g", false), "all settle again: it folds, the old pick forgotten");
-    r.toggle_subagent_group("g", false);
-    assert!(r.is_subagent_group_open("g", false), "a pick made after the change still holds");
+fn the_detail_line_names_no_child_agent_and_adds_tokens_and_a_stopping_view() {
+    let running = dispatch("a", json!({ "agent": { "name": "Codex", "agentId": "codex" }, "model": "gpt-5.5", "usage": { "toolUses": 14, "totalTokens": 48_200 } }));
+    let mut chatty = running.clone();
+    chatty.insert("subagentMessages".into(), json!([{ "text": "Read ChatInputBar.tsx" }]));
+    assert_eq!(detail(&chatty, Status::Running, &[], false), Some(("Read ChatInputBar.tsx · 14 tools · 48.2k tok".to_owned(), false)), "no `Codex · gpt-5.5`");
+    assert_eq!(detail(&chatty, Status::Running, &[], true), Some(("14 tools · 48.2k tok".to_owned(), false)), "stopping drops the progress and keeps the counts");
+    assert_eq!(format_tokens(842.0), "842 tok");
+    assert_eq!(format_tokens(37_800.0), "37.8k tok");
+    assert_eq!(format_tokens(1_200_000.0), "1.2M tok");
+    assert_eq!(format_tokens(2_000.0), "2k tok");
 }

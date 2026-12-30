@@ -3,13 +3,55 @@ use super::*;
 use std::collections::BTreeMap;
 
 use super::import_steps::finish_history_import;
+use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
     advertises_model_config_option, resolve_models, send_legacy_set_model, send_with_legacy_models,
 };
 use agent_client_protocol::schema::v1::PromptResponse;
 
-use crate::acp::session::PendingElicitation;
+use crate::acp::provider_errors::is_oauth_refresh_lock_error;
+use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
+use crate::telemetry::agent_usage::FinishedTurn;
+use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
+
+/// Delay before resending a prompt the agent rejected with the transient
+/// cross-process OAuth refresh lock error (issue #1471). 10 s gives the winning
+/// process time to finish its refresh (observed ~40 s) while the losing turn
+/// keeps its single-flight admission.
+const OAUTH_LOCK_RETRY_DELAY: Duration = Duration::from_secs(10);
+/// Total time a prompt keeps retrying the OAuth refresh lock error. Covers the
+/// winner's refresh (~40 s observed) and Claude's 60 s stale-lock reclaim with
+/// margin; past it the turn fails with the agent's own wording.
+const OAUTH_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(90);
+
+/// Test override for `(retry_delay, retry_budget)`: real-loop tests shrink the
+/// retry cadence and budget so recovery, exhaustion, and cancel tests finish in
+/// milliseconds. `None` (the default everywhere outside tests) keeps the
+/// production timings.
+#[cfg(test)]
+static OAUTH_LOCK_RETRY_OVERRIDE: std::sync::LazyLock<
+    parking_lot::Mutex<Option<(Duration, Duration)>>,
+> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
+
+fn oauth_lock_retry_policy() -> (Duration, Duration) {
+    #[cfg(test)]
+    {
+        OAUTH_LOCK_RETRY_OVERRIDE
+            .lock()
+            .unwrap_or((OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET))
+    }
+    #[cfg(not(test))]
+    {
+        (OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET)
+    }
+}
+
+/// Set the in-process OAuth-lock retry `(delay, budget)` override (test-only).
+#[cfg(test)]
+pub(super) fn set_oauth_lock_retry_override(policy: Option<(Duration, Duration)>) {
+    *OAUTH_LOCK_RETRY_OVERRIDE.lock() = policy;
+}
 
 /// The agent driver's main loop: complete `initialize`, then service commands
 /// until shutdown. Runs concurrently with the connection's dispatch actors.
@@ -17,7 +59,7 @@ use crate::acp::session::PendingElicitation;
 pub(super) async fn run_command_loop(
     cx: ConnectionTo<Agent>,
     mut command_rx: mpsc::UnboundedReceiver<AcpCommand>,
-    init_tx: oneshot::Sender<Result<InitOutcome, String>>,
+    init_tx: oneshot::Sender<Result<InitOutcome, InitFailure>>,
     sinks: Vec<Arc<dyn EventSink>>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
     agent_id: AgentId,
@@ -39,22 +81,32 @@ pub(super) async fn run_command_loop(
     if profile.native_subagents {
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
+    log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
     let init_message = match initialize_message(&init_request, profile.native_subagents) {
         Ok(message) => message,
         Err(error) => {
-            let _ = init_tx.send(Err(error.clone()));
+            let _ = init_tx.send(Err(InitFailure {
+                message: error.clone(),
+                class: None,
+            }));
             return Err(agent_client_protocol::Error::internal_error().data(error));
         }
     };
-    let init_outcome =
-        tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
+    // #2950: cold-start boundary timing (initialize round trip).
+    let init_started = std::time::Instant::now();
+    let init_outcome = tokio::time::timeout(
+        profile.init_timeout,
+        cx.send_request(init_message).block_task(),
+    )
+    .await;
+    let init_ms = init_started.elapsed().as_millis();
     let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
-            let response: InitializeResponse = match serde_json::from_value(value) {
+            let mut response: InitializeResponse = match serde_json::from_value(value) {
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
-                    let _ = init_tx.send(Err(message.clone()));
+                    let _ = init_tx.send(init_failure(&message, AgentFailureClass::Protocol));
                     return Err(agent_client_protocol::Error::internal_error().data(message));
                 }
             };
@@ -64,7 +116,7 @@ pub(super) async fn run_command_loop(
                     response.protocol_version
                 );
                 log::warn!("[acp] agent {agent_id} {message}");
-                let _ = init_tx.send(Err(message.clone()));
+                let _ = init_tx.send(init_failure(&message, AgentFailureClass::Protocol));
                 return Err(agent_client_protocol::Error::internal_error().data(message));
             }
             // Propagate the FULL advertised auth methods (opaque
@@ -80,15 +132,21 @@ pub(super) async fn run_command_loop(
             let session_caps = &response.agent_capabilities.session_capabilities;
             let supports_session_close = session_caps.close.is_some();
             let supports_session_list = session_caps.list.is_some();
+            let supports_resume = session_caps.resume.is_some();
+            let steering = super::steer::merge_steering_meta(
+                &mut response.agent_capabilities,
+                response.meta.as_ref(),
+            );
             log::info!(
-                "[acp] agent {agent_id} initialized: protocol={:?} auth_methods={:?} \
-                 loadSession={} sessionCapabilities.list={} resume={} close={}",
+                "[acp] agent {agent_id} initialized in {init_ms}ms: protocol={:?} auth_methods={:?} \
+                 loadSession={} sessionCapabilities.list={} resume={} close={} steering={}",
                 response.protocol_version,
                 auth_method_ids,
                 response.agent_capabilities.load_session,
                 supports_session_list,
-                session_caps.resume.is_some(),
+                supports_resume,
                 supports_session_close,
+                steering,
             );
 
             let agent_name = response.agent_info.as_ref().map(|info| info.name.as_str());
@@ -105,15 +163,19 @@ pub(super) async fn run_command_loop(
                 capabilities: response.agent_capabilities,
                 auth_methods,
             }));
-            (supports_session_close, supports_session_list, api_key_shapes)
+            (
+                supports_session_close,
+                supports_session_list,
+                api_key_shapes,
+            )
         }
         Ok(Err(e)) => {
-            let _ = init_tx.send(Err(e.to_string()));
+            let _ = init_tx.send(init_failure(&e.to_string(), AgentFailureClass::Error));
             return Err(e);
         }
         Err(_) => {
             let message = format!("initialize timed out after {:?}", profile.init_timeout);
-            let _ = init_tx.send(Err(message.clone()));
+            let _ = init_tx.send(init_failure(&message, AgentFailureClass::Timeout));
             return Err(agent_client_protocol::Error::internal_error().data(message));
         }
     };
@@ -158,7 +220,10 @@ pub(super) async fn run_command_loop(
                 command_id,
                 tool_allowlist,
                 quick_chat_id,
+                home_chat,
                 started_by,
+                quota_probe,
+                ask_rules,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -170,13 +235,13 @@ pub(super) async fn run_command_loop(
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
                 spawn_request(&cx, slot, async move {
+                    // #2950: cold-start boundary timing for session/new.
+                    let new_started = std::time::Instant::now();
+                    let mcp_server_count = mcp_servers.len();
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
-                    let mut meta = profile.summarize_thinking.then(summarized_thinking_meta);
-                    if let Some(allowlist) = &tool_allowlist {
-                        meta = Some(with_headless_options(meta.unwrap_or_default(), allowlist));
-                    }
+                    let meta = session_meta(&profile, ask_rules, tool_allowlist.as_ref());
                     if let Some(meta) = meta {
                         request = request.meta(meta);
                     }
@@ -188,6 +253,7 @@ pub(super) async fn run_command_loop(
                         .await
                     {
                         Ok(Ok(sent)) => {
+                            let agent_ms = sent.agent_elapsed.as_millis();
                             // Issue #822: `response` is the typed result parsed from
                             // the raw JSON-RPC value; `legacy` is the top-level
                             // `models` field the typed schema drops.
@@ -228,19 +294,30 @@ pub(super) async fn run_command_loop(
                             };
                             if !ephemeral {
                                 if let Some(persistence) = req_persistence {
-                                    let registered = match quick_chat_id.clone() {
-                                        Some(chat_id) => {
-                                            persistence
-                                                .register_quick_session(
-                                                    registration.clone(),
-                                                    chat_id,
-                                                )
-                                                .await
-                                        }
-                                        None => {
-                                            persistence.register_session(registration.clone()).await
-                                        }
-                                    };
+                                    let registered =
+                                        match (quick_chat_id.clone(), home_chat.clone()) {
+                                            (Some(chat_id), _) => {
+                                                persistence
+                                                    .register_quick_session(
+                                                        registration.clone(),
+                                                        chat_id,
+                                                    )
+                                                    .await
+                                            }
+                                            (None, Some(home)) => {
+                                                persistence
+                                                    .register_home_session(
+                                                        registration.clone(),
+                                                        home,
+                                                    )
+                                                    .await
+                                            }
+                                            (None, None) => {
+                                                persistence
+                                                    .register_session(registration.clone())
+                                                    .await
+                                            }
+                                        };
                                     if let Err(error) = registered {
                                         let _ = close_cx
                                             .send_request(CloseSessionRequest::new(&session_id))
@@ -268,6 +345,12 @@ pub(super) async fn run_command_loop(
                             {
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
+                                state.set_ask_rules(&session_id.0, ask_rules);
+                                if !quota_probe {
+                                    state
+                                        .turn_models()
+                                        .track(&session_id.0, resolved.models.as_ref());
+                                }
                                 if ephemeral {
                                     state.mark_ephemeral(session_id.0.clone());
                                     if let Some(allowlist) = tool_allowlist {
@@ -284,6 +367,11 @@ pub(super) async fn run_command_loop(
                                 // supplies every id, so no parent walk.
                                 if let Some(origin) = &child_origin {
                                     state.seed_child_route(origin, &session_id.0);
+                                    let controls = ReportedControls::opened(
+                                        response.modes.as_ref(),
+                                        response.config_options.as_deref(),
+                                    );
+                                    state.mode_switches().follow(&session_id.0, controls);
                                     if origin.auto_approve {
                                         state.auto_approve(session_id.0.clone());
                                     }
@@ -307,6 +395,15 @@ pub(super) async fn run_command_loop(
                                     .mark_legacy_models(session_id.0.clone(), models);
                             }
 
+                            // One reading of the clock, so agent + host is the total.
+                            let total_ms = new_started.elapsed().as_millis();
+                            log::info!(
+                                "[acp] {req_agent_id} session/new ready in {total_ms}ms \
+                                 (agent {agent_ms}ms, host {}ms) ephemeral={ephemeral} \
+                                 mcp_servers={mcp_server_count} config_options={}",
+                                total_ms.saturating_sub(agent_ms),
+                                response.config_options.as_ref().map_or(0, Vec::len),
+                            );
                             let event = SessionCreatedEvent {
                                 agent_id: req_agent_id,
                                 session_id: session_id.clone(),
@@ -340,6 +437,11 @@ pub(super) async fn run_command_loop(
                                 "[acp] {req_agent_id} session/new timed out after {timeout:?}; \
                                  check agent stderr in RUST_LOG=debug"
                             );
+                            crate::telemetry::record_agent_failure(
+                                profile.telemetry_agent,
+                                AgentFailureClass::Timeout,
+                                AgentStage::SessionNew,
+                            );
                             send_reply(
                                 &task_slot,
                                 Err(format!("session/new timed out after {timeout:?}")),
@@ -356,6 +458,8 @@ pub(super) async fn run_command_loop(
                 mcp_servers,
                 import_history,
                 child_origin,
+                ask_rules,
+                mark,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -378,20 +482,22 @@ pub(super) async fn run_command_loop(
                 // would be misclassified as replayed and dropped), so the
                 // reopen fails instead — the caller may retry once the turn
                 // completes.
-                let Some(reopen_reservation) =
-                    ReopenReservation::try_new(driver_state.clone(), session_id.0.to_string())
-                else {
-                    log::warn!(
-                        "[acp] session {} load rejected: prompt turn active (ACP_REOPEN_TURN_ACTIVE)",
-                        crate::logging::redact_session_id(&session_id.0)
-                    );
-                    send_reply(
-                        &slot,
-                        Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
-                    );
-                    continue;
+                let reopen_reservation = match ReopenReservation::try_new(
+                    driver_state.clone(),
+                    session_id.0.to_string(),
+                ) {
+                    Ok(reservation) => reservation,
+                    Err(refused) => {
+                        log::warn!(
+                            "[acp] session {} load rejected: {refused:?}",
+                            crate::logging::redact_session_id(&session_id.0)
+                        );
+                        send_reply(&slot, Err(refused.message(&session_id.0)));
+                        continue;
+                    }
                 };
                 spawn_request(&cx, slot, async move {
+                    let _mark = mark;
                     // The reservation acquired by the command loop is held for
                     // the whole reopen; the RAII guard releases it on every
                     // outcome (success, agent error, timeout, early return).
@@ -410,13 +516,18 @@ pub(super) async fn run_command_loop(
                     // non-fatal (unknown/ephemeral id surfaces SessionNotFound,
                     // logged + skipped). Orchestrated child sessions are
                     // ephemeral and skip durable writer reinstall.
+                    let mut writer_claim = None;
                     if child_origin.is_none() {
                         if let Some(persistence) = &req_persistence {
-                            if let Err(error) = persistence.reopen_writer(&session_id.0).await {
-                                log::warn!(
+                            match persistence
+                                .reopen_writer_for(&session_id.0, Some(req_agent_id.0.as_str()))
+                                .await
+                            {
+                                Ok(claim) => writer_claim = Some(claim),
+                                Err(error) => log::warn!(
                                     "[acp] session {} reopen_writer failed: {error} (continuing load)",
                                     crate::logging::redact_session_id(&session_id.0)
-                                );
+                                ),
                             }
                         }
                     }
@@ -424,6 +535,8 @@ pub(super) async fn run_command_loop(
                     {
                         return;
                     }
+                    // Before the replay window: it takes a flush.
+                    let recorded = recorded_options(req_persistence.as_ref(), &session_id.0).await;
                     // Open the replay window IMMEDIATELY BEFORE the request is
                     // sent — not at admission time — so suppression covers
                     // exactly the agent's history replay and live updates
@@ -445,12 +558,21 @@ pub(super) async fn run_command_loop(
                             "[acp] session {} load rejected: prompt turn active or history import open (ACP_REOPEN_TURN_ACTIVE)",
                             crate::logging::redact_session_id(&session_id.0)
                         );
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_agent_id.0,
+                            writer_claim,
+                        )
+                        .await;
                         send_reply(
                             &task_slot,
                             Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
                         );
                         return;
                     };
+                    // Until the agent answers, nobody knows what it holds to.
+                    req_state.lock().lose_ask_rules(&session_id.0);
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
@@ -470,14 +592,16 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if profile.summarize_thinking {
-                                request = request.meta(summarized_thinking_meta());
+                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                                request = request.meta(meta);
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
                     if let Ok(outcome) = &result {
+                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
                         {
@@ -493,10 +617,19 @@ pub(super) async fn run_command_loop(
                             let mut state = req_state.lock();
                             state.mark_ephemeral(session_id.0.clone());
                             state.seed_child_route(origin, &session_id.0);
+                            let controls = ReportedControls::opened(
+                                outcome.modes.as_ref(),
+                                outcome.config_options.as_deref(),
+                            );
+                            state.mode_switches().follow(&session_id.0, controls);
                             if origin.auto_approve {
                                 state.auto_approve(session_id.0.clone());
                             }
                         }
+                    } else {
+                        // As for session/resume: an earlier one may have
+                        // answered meanwhile.
+                        req_state.lock().lose_ask_rules(&session_id.0);
                     }
                     if import_history && result.is_ok() {
                         if let Err(error) = finish_history_import(
@@ -510,6 +643,14 @@ pub(super) async fn run_command_loop(
                     }
                     if child_origin.is_none() {
                         if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                            publish_approval_options(
+                                &req_sinks,
+                                &req_agent_id,
+                                &session_id,
+                                recorded,
+                                &[],
+                                outcome.config_options.as_deref(),
+                            );
                             if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
                                 if let Err(error) = persistence
                                     .update_session_cwd(&session_id.0, recovered_cwd)
@@ -526,11 +667,27 @@ pub(super) async fn run_command_loop(
                                 .await;
                         }
                     }
+                    if supports_session_close {
+                        let request = CloseSessionRequest::new(&session_id);
+                        let request = async { req_cx.send_request(request).block_task().await };
+                        close_overtaken_reopen(&reopen_reservation, &session_id, request).await;
+                    }
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
                     // Release both guards before waking the caller so an
                     // immediate `SendPrompt` cannot race their drop and hit
                     // `ACP_TURN_IN_PROGRESS`.
                     drop(replay_guard);
                     drop(reopen_reservation);
+                    if result.is_err() && !is_replaced {
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_agent_id.0,
+                            writer_claim,
+                        )
+                        .await;
+                    }
                     send_reply(&task_slot, result);
                 });
             }
@@ -540,13 +697,19 @@ pub(super) async fn run_command_loop(
                 cwd,
                 additional_directories,
                 mcp_servers,
+                ask_rules,
+                mark,
                 reply,
             } => {
+                let reopen_held = mark.is_in_place();
                 let slot = reply_slot(reply);
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
+                let req_owner = agent_id.0.clone();
+                let req_sinks = sinks.clone();
+                let req_agent_id = agent_id.clone();
                 // Story 3 replay contract: same admission split as
                 // session/load above — reserve the session synchronously in
                 // the command loop, BEFORE the request task is spawned, so a
@@ -555,60 +718,97 @@ pub(super) async fn run_command_loop(
                 // first poll is still deferred. Refuse to overlap a live
                 // prompt turn (its updates would be misclassified as replayed
                 // history and dropped).
-                let Some(reopen_reservation) =
-                    ReopenReservation::try_new(driver_state.clone(), session_id.0.to_string())
-                else {
-                    log::warn!(
-                        "[acp] session {} resume rejected: prompt turn active (ACP_REOPEN_TURN_ACTIVE)",
-                        crate::logging::redact_session_id(&session_id.0)
-                    );
-                    send_reply(
-                        &slot,
-                        Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
-                    );
-                    continue;
+                let reopen_reservation = match ReopenReservation::try_new(
+                    driver_state.clone(),
+                    session_id.0.to_string(),
+                ) {
+                    Ok(reservation) => reservation,
+                    Err(refused) => {
+                        log::warn!(
+                            "[acp] session {} resume rejected: {refused:?}",
+                            crate::logging::redact_session_id(&session_id.0)
+                        );
+                        send_reply(&slot, Err(refused.message(&session_id.0)));
+                        continue;
+                    }
+                };
+                // Likewise here, so that nobody relies on the old rules once this
+                // reopen is admitted.
+                let held_reopen = if reopen_held {
+                    match HeldReopen::try_new(driver_state.clone(), session_id.0.to_string()) {
+                        Ok(held) => Some(held),
+                        Err(refused) => {
+                            drop(reopen_reservation);
+                            send_reply(&slot, Err(refused));
+                            continue;
+                        }
+                    }
+                } else {
+                    None
                 };
                 spawn_request(&cx, slot, async move {
-                    // The reservation acquired by the command loop is held for
-                    // the whole reopen and released on every outcome.
-                    let _reopen_reservation = reopen_reservation;
+                    // What the command loop acquired is held for the whole
+                    // reopen and released on every outcome. The mark last: who
+                    // waits for it closes the session here when it is idle.
+                    let mark = mark;
+                    let reopen_reservation = reopen_reservation;
+                    let held_reopen = held_reopen;
                     // Same durable-writer reopen as LoadSession above — it
                     // serves POST-window live events; replayed history arriving
                     // during resume is dropped before fan-out by the replay
                     // window below (story 3), never persisted.
+                    let mut writer_claim = None;
                     if let Some(persistence) = &req_persistence {
-                        if let Err(error) = persistence.reopen_writer(&session_id.0).await {
-                            log::warn!(
+                        match persistence
+                            .reopen_writer_for(&session_id.0, Some(req_owner.as_str()))
+                            .await
+                        {
+                            Ok(claim) => writer_claim = Some(claim),
+                            Err(error) => log::warn!(
                                 "[acp] session {} reopen_writer failed: {error} (continuing resume)",
                                 crate::logging::redact_session_id(&session_id.0)
-                            );
+                            ),
                         }
                     }
-                    if answer_reopen_of_held_session(
-                        &req_state,
-                        &session_id.0,
-                        "resume",
-                        &task_slot,
-                    ) {
+                    if !reopen_held
+                        && answer_reopen_of_held_session(
+                            &req_state,
+                            &session_id.0,
+                            "resume",
+                            &task_slot,
+                        )
+                    {
                         return;
                     }
+                    // Before the replay window: it takes a flush.
+                    let recorded = recorded_options(req_persistence.as_ref(), &session_id.0).await;
                     // Same deferred replay window as LoadSession above: opened
                     // immediately before the request so suppression covers
                     // exactly the agent's history replay; unreachable admission
                     // re-check kept total (the reservation blocks turns).
-                    let Some(_replay_guard) =
+                    let Some(replay_guard) =
                         ReplayWindowGuard::try_new(req_state.clone(), session_id.0.to_string())
                     else {
                         log::warn!(
                             "[acp] session {} resume rejected: prompt turn active (ACP_REOPEN_TURN_ACTIVE)",
                             crate::logging::redact_session_id(&session_id.0)
                         );
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_owner,
+                            writer_claim,
+                        )
+                        .await;
                         send_reply(
                             &task_slot,
                             Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
                         );
                         return;
                     };
+                    // Whoever waits for this may stop. Until the agent answers,
+                    // nobody knows what it holds to.
+                    req_state.lock().lose_ask_rules(&session_id.0);
                     let result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/resume",
@@ -625,14 +825,29 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if profile.summarize_thinking {
-                                request = request.meta(summarized_thinking_meta());
+                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                                request = request.meta(meta);
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
+                    match &result {
+                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
+                        // The agent may finish it all the same, over an
+                        // earlier one that answered meanwhile.
+                        Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
+                    }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                        publish_approval_options(
+                            &req_sinks,
+                            &req_agent_id,
+                            &session_id,
+                            recorded,
+                            &mark.picks.all(),
+                            outcome.config_options.as_deref(),
+                        );
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
                             if let Err(error) = persistence
                                 .update_session_cwd(&session_id.0, recovered_cwd)
@@ -648,16 +863,77 @@ pub(super) async fn run_command_loop(
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
                     }
+                    if supports_session_close {
+                        let request = CloseSessionRequest::new(&session_id);
+                        let request = async { req_cx.send_request(request).block_task().await };
+                        close_overtaken_reopen(&reopen_reservation, &session_id, request).await;
+                    }
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
+                    // As for session/load: before the caller goes on.
+                    drop(replay_guard);
+                    drop(reopen_reservation);
+                    drop(held_reopen);
+                    if result.is_err() && !is_replaced {
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_owner,
+                            writer_claim,
+                        )
+                        .await;
+                    }
+                    drop(mark);
                     send_reply(&task_slot, result);
                 });
             }
 
-            AcpCommand::CloseSession { session_id, reply } => {
+            AcpCommand::CloseSession {
+                session_id,
+                only_idle,
+                reply,
+            } => {
+                // No new turn starts until the close is answered.
+                let (state, key) = (driver_state.clone(), session_id.0.to_string());
+                let reserved = if only_idle.is_some() {
+                    // The host keeps these, not the driver.
+                    if host_plan_server.waits_for_user(&agent_id.0, &session_id.0) {
+                        let _ = reply.send(Err("it waits for an answer".to_string()));
+                        continue;
+                    }
+                    match ClosingReservation::of_idle(state, key) {
+                        Ok(reserved) => reserved,
+                        Err(work) => {
+                            let _ = reply.send(Err(work.to_string()));
+                            continue;
+                        }
+                    }
+                } else {
+                    ClosingReservation::new(state, key)
+                };
                 // Cancel a running turn first (same signals as `CancelPrompt`)
                 // and wait for its terminator before `session/close`, so the
                 // turn ends with exactly one `prompt_complete` and the close
-                // never races the turn task's own cleanup.
-                host_plan_server.cancel_asks_for_session(&session_id.0);
+                // never races the turn task's own cleanup. When another
+                // agent holds the chat, only this one's calls are cancelled.
+                let ending = EndingSession {
+                    state: driver_state.clone(),
+                    persistence: persistence.clone(),
+                    plan_server: host_plan_server.clone(),
+                    sinks: sinks.clone(),
+                    agent_id: agent_id.clone(),
+                    session_id: session_id.clone(),
+                    left_copy: only_idle,
+                    _reserved: reserved,
+                };
+                let copy = persistence
+                    .as_ref()
+                    .is_some_and(|saved| saved.held_by_another(&session_id.0, &agent_id.0));
+                if copy {
+                    host_plan_server.cancel_agent_asks(&agent_id.0, &session_id.0);
+                } else {
+                    host_plan_server.cancel_asks_for_session(&session_id.0);
+                }
                 let (waiter, pending, pending_questions, pending_elicitations) = {
                     let mut state = driver_state.lock();
                     state.signal_cancel(&session_id.0);
@@ -668,11 +944,7 @@ pub(super) async fn run_command_loop(
                         state.drain_session_elicitations(&session_id.0),
                     )
                 };
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 for question in pending_questions {
                     let _ = question.responder.respond(serde_json::json!({
                         "questionId": question.question_id,
@@ -690,79 +962,10 @@ pub(super) async fn run_command_loop(
                 let slot = reply_slot(reply);
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
-                let req_state = driver_state.clone();
-                let req_persistence = persistence.clone();
-                let req_plan_server = host_plan_server.clone();
-                let req_sinks = sinks.clone();
-                let req_agent_id = agent_id.clone();
                 spawn_request(&cx, slot, async move {
-                    if let Err(error) = await_turn_terminator(waiter).await {
-                        log::warn!(
-                            "[acp] session {} close: {error}; forcing local cleanup",
-                            crate::logging::redact_session_id(&session_id.0)
-                        );
-                        // The agent never confirmed the turn ended, so no
-                        // `session/close` is sent; the session is dropped
-                        // locally and the caller learns the close was not
-                        // clean.
-                        let (was_ephemeral, cleared_commands) =
-                            close_session_locally(&req_state, &req_plan_server, &session_id.0);
-                        if let Err(finalize_error) = finalize_closed_session_if_durable(
-                            req_persistence.as_ref(),
-                            &session_id.0,
-                            was_ephemeral,
-                        )
-                        .await
-                        {
-                            log::warn!(
-                                "[acp] session {} history finalization after forced close failed: {finalize_error}",
-                                crate::logging::redact_session_id(&session_id.0)
-                            );
-                        }
-                        announce_session_closed(
-                            &req_sinks,
-                            &req_agent_id,
-                            &session_id,
-                            cleared_commands,
-                        );
-                        send_reply(&task_slot, Err(error));
-                        return;
-                    }
-                    let result = req_cx
-                        .send_request(CloseSessionRequest::new(&session_id))
-                        .block_task()
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string());
-                    // Story 8: `begin_close_session` captures the ephemeral mark BEFORE
-                    // clearing the session's roots/marks — backend-ephemeral
-                    // sessions skip history finalization below (there is no
-                    // durable record to finalize, so closing one must not
-                    // surface a spurious "history finalization failed").
-                    let (mut was_ephemeral, mut cleared_commands) = (false, None);
-                    if result.is_ok() {
-                        // Forget the workspace root, resolve any pending
-                        // tickets for the now-closed session, and evict
-                        // host-plan auth only after the agent confirmed the
-                        // close.
-                        (was_ephemeral, cleared_commands) =
-                            close_session_locally(&req_state, &req_plan_server, &session_id.0);
-                    }
-                    let mut result = result;
-                    if result.is_ok() {
-                        result = finalize_closed_session_if_durable(
-                            req_persistence.as_ref(),
-                            &session_id.0,
-                            was_ephemeral,
-                        )
-                        .await;
-                        announce_session_closed(
-                            &req_sinks,
-                            &req_agent_id,
-                            &session_id,
-                            cleared_commands,
-                        );
-                    }
+                    let request = CloseSessionRequest::new(&session_id);
+                    let request = async move { req_cx.send_request(request).block_task().await };
+                    let result = ending.close(waiter, request).await;
                     send_reply(&task_slot, result);
                 });
             }
@@ -796,18 +999,18 @@ pub(super) async fn run_command_loop(
                 // is in flight (M4). Story 3 replay contract: also reject while
                 // a replay window is open (a live turn must never overlap
                 // agent-replayed history — the window drops every update for
-                // the session before fan-out). `try_begin_turn` returns a
-                // cancel signal receiver when the turn may proceed.
+                // the session before fan-out) or the session is closing.
+                // `try_begin_turn` returns a cancel signal receiver when the
+                // turn may proceed.
                 let handles = driver_state.lock().try_begin_turn(&session_id.0);
                 let Some(handles) = handles else {
                     // Stable code matched by renderer `ACP_TURN_IN_PROGRESS_CODE`.
-                    // A rejection due to an open replay window or a held reopen
-                    // reservation intentionally surfaces through the same code:
-                    // the window is bounded by the reopen timeout, and the
-                    // renderer recovers the prompt to its queue so it flushes
-                    // once replay finishes.
+                    // A rejection due to an open replay window, a held reopen
+                    // reservation or a close intentionally surfaces through
+                    // the same code: the renderer recovers the prompt to its
+                    // queue and sends it once the session is free.
                     log::debug!(
-                        "[acp] session {} prompt rejected: turn active or reopen in flight (ACP_TURN_IN_PROGRESS)",
+                        "[acp] session {} prompt rejected: turn active, reopen in flight or closing (ACP_TURN_IN_PROGRESS)",
                         crate::logging::redact_session_id(&session_id.0)
                     );
                     let error = format!("ACP_TURN_IN_PROGRESS: session {}", session_id.0);
@@ -815,7 +1018,9 @@ pub(super) async fn run_command_loop(
                     let _ = reply.send(Err(error));
                     continue;
                 };
+                let turn_number = handles.number;
                 let cancel_rx = handles.cancel_rx;
+                let cancel_token = handles.cancel_token;
                 let mut idle_rx = handles.idle_rx;
                 driver_state
                     .lock()
@@ -860,6 +1065,8 @@ pub(super) async fn run_command_loop(
                 let turn_persistence = persistence.clone();
                 let turn_session = session_id.clone();
                 let log_session = session_id.clone();
+                let turn_agent = profile.telemetry_agent;
+                let turn_model = driver_state.lock().turn_models().get(&session_id.0);
                 // Register before spawning so an immediate `plan` call is
                 // routed to this accepted prompt's session, even when the agent
                 // reuses an MCP child created for an older session.
@@ -883,22 +1090,98 @@ pub(super) async fn run_command_loop(
                     let cancel_state = turn_state.clone();
                     let cancel_session = session_id.clone();
                     let cancel_cx = turn_cx.clone();
-                    // A limit message from an earlier turn is not this turn's.
-                    turn_state.lock().quota_hits().clear(&session_id.0);
+                    // Issue #1471: an agent freshly resumed after long idle can
+                    // reject the prompt with Claude Code's transient
+                    // cross-process OAuth refresh lock error ("another Claude
+                    // Code process is refreshing it or exited mid-refresh").
+                    // Retry inside `race_turn` within a bounded budget so
+                    // single-flight admission, idle/hard deadlines, and prompt
+                    // cancellation remain enforced.
+                    let prompt_request = PromptRequest::new(&session_id, content);
+                    let mut finished_turn = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
-                            match turn_cx
-                                .send_request(PromptRequest::new(&session_id, content))
-                                .block_task()
-                                .await
-                            {
-                                Ok(response) => {
-                                    let quota = turn_state.lock().quota_hits().take(&session_id.0);
-                                    plan_limit_outcome(&response, quota)
+                            let (retry_delay, retry_budget) = oauth_lock_retry_policy();
+                            let started = tokio::time::Instant::now();
+                            let mut attempt: u32 = 0;
+                            loop {
+                                attempt += 1;
+                                // A limit message from an earlier turn or failed
+                                // retry attempt is not this attempt's.
+                                turn_state.lock().quota_hits().clear(&session_id.0);
+                                let result = match turn_cx
+                                    .send_request(prompt_request.clone())
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(response) => {
+                                        finished_turn = turn_model.map(|model| {
+                                            FinishedTurn::new(turn_agent, model, &response)
+                                        });
+                                        let quota =
+                                            turn_state.lock().quota_hits().take(&session_id.0);
+                                        plan_limit_outcome(&response, quota)
+                                    }
+                                    Err(error) => {
+                                        turn_state.lock().quota_hits().clear(&session_id.0);
+                                        Err(events::AcpErrorDetail::from(error))
+                                    }
+                                };
+                                let Err(detail) = &result else {
+                                    if attempt > 1 {
+                                        log::info!(
+                                            "[acp] session {} prompt recovered after OAuth \
+                                             refresh lock on attempt {attempt}",
+                                            crate::logging::redact_session_id(&log_session.0)
+                                        );
+                                    }
+                                    return result;
+                                };
+                                if !is_oauth_refresh_lock_error(detail) {
+                                    return result;
                                 }
-                                Err(error) => {
-                                    turn_state.lock().quota_hits().clear(&session_id.0);
-                                    Err(events::AcpErrorDetail::from(error))
+                                if cancel_token.is_cancelled() {
+                                    log::info!(
+                                        "[acp] session {} OAuth refresh lock retry cancelled \
+                                         before backoff (attempt {attempt})",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return Ok(StopReason::Cancelled);
+                                }
+                                if started.elapsed().saturating_add(retry_delay) >= retry_budget {
+                                    log::warn!(
+                                        "[acp] session {} prompt kept failing on the OAuth \
+                                         refresh lock past {retry_budget:?} ({attempt} attempts); \
+                                         failing the turn",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return result;
+                                }
+                                log::info!(
+                                    "[acp] session {} prompt hit the transient OAuth refresh \
+                                     lock (attempt {attempt}); retrying in {retry_delay:?}",
+                                    crate::logging::redact_session_id(&log_session.0)
+                                );
+                                tokio::select! {
+                                    biased;
+                                    () = cancel_token.cancelled() => {
+                                        log::info!(
+                                            "[acp] session {} OAuth refresh lock retry cancelled \
+                                             during backoff (attempt {attempt})",
+                                            crate::logging::redact_session_id(&log_session.0)
+                                        );
+                                        return Ok(StopReason::Cancelled);
+                                    }
+                                    () = tokio::time::sleep(retry_delay) => {}
+                                }
+                                if started.elapsed() >= retry_budget {
+                                    log::warn!(
+                                        "[acp] session {} prompt kept failing on the OAuth \
+                                         refresh lock past {retry_budget:?} after backoff \
+                                         ({attempt} attempts); failing the turn",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return result;
                                 }
                             }
                         },
@@ -941,16 +1224,35 @@ pub(super) async fn run_command_loop(
                     // Turn is over: clear the host-plan routing marker and the
                     // driver active-turn marker, then resolve permissions that
                     // were never answered (H3 — normal completion, not just cancel).
-                    turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
-                    // Issue #784: an `ask_user` call still open when the turn ends
-                    // resolves as cancelled, like the `_session/question` path below.
-                    turn_plan_server.cancel_asks_for_session(&session_id.0);
-                    let pending = turn_state.lock().finish_turn(&session_id.0);
-                    for permission in pending {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
+                    // A forced close ends the turn without this task, and a new
+                    // turn may have begun since, also during the write below.
+                    let is_replaced =
+                        turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
+                    if !is_replaced {
+                        turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
+                        // Issue #784: an `ask_user` call still open when the turn ends
+                        // resolves as cancelled, like the `_session/question` path below.
+                        turn_plan_server.cancel_asks_for_session(&session_id.0);
+                        cancel_permissions(&turn_state, &session_id.0).await;
                     }
+                    let pending =
+                        turn_state.lock().finish_own_turn(&session_id.0, turn_number);
+                    let Some(pending) = pending else {
+                        // What the session holds is the new turn's, and a
+                        // terminator would end that one for the clients. They
+                        // heard `session_closed` for this one.
+                        log::info!(
+                            "[acp] session {} turn ended after a forced close; a new turn runs",
+                            crate::logging::redact_session_id(&log_session.0)
+                        );
+                        let answer = outcome.map_err(|detail| {
+                            crate::acp::provider_errors::tag_provider_error(&detail)
+                        });
+                        send_reply(&task_slot, answer);
+                        return Ok(());
+                    };
+                    // Only what was asked during that write is left.
+                    pending.cancel_now();
                     // Listed before the turn's terminator so no client sees the
                     // chat finished with its command still running.
                     let background_commands = turn_state.lock().end_turn_background_commands(
@@ -979,6 +1281,30 @@ pub(super) async fn run_command_loop(
                         cancel_elicitation(elicitation);
                     }
 
+                    // #2205: before the run settles, close the tool calls an
+                    // orchestrated child left open (empty for a chat session).
+                    let child_calls = super::subagent_settle::settle_child_turn_calls(
+                        &mut turn_state.lock(),
+                        &session_id.0,
+                        &outcome,
+                    );
+                    if !child_calls.is_empty() {
+                        if let Err(error) = super::native_subagents::deliver_routed(
+                            &turn_state,
+                            turn_persistence.as_ref(),
+                            &turn_sinks,
+                            &turn_agent_id,
+                            child_calls,
+                        )
+                        .await
+                        {
+                            log::warn!(
+                                "[acp] session {}: closing a subagent's open tool calls failed: {error}",
+                                crate::logging::redact_session_id(&log_session.0)
+                            );
+                        }
+                    }
+
                     let is_ephemeral = turn_state.lock().is_ephemeral(&session_id.0);
                     // Exactly one session-scoped terminator per accepted turn
                     // (AD-5): the ACP stop reason, or `error`/`timeout` for a
@@ -1000,6 +1326,12 @@ pub(super) async fn run_command_loop(
                             turn_turn_id.clone(),
                             &outcome,
                         );
+                    }
+                    // After the terminator, so counting never delays it. An
+                    // answer can still be a failed turn: a plan limit, or a
+                    // cancel that a host timeout sent.
+                    if let (Ok(_), Some(turn)) = (&outcome, finished_turn) {
+                        crate::telemetry::agent_turn(turn);
                     }
                     match outcome {
                         Ok(stop_reason) => {
@@ -1048,7 +1380,8 @@ pub(super) async fn run_command_loop(
                     // The connection is shutting down; clear the markers we just
                     // set and surface the real error to the caller (L5).
                     host_plan_server.end_turn(&agent_id.0, &turn_session.0);
-                    driver_state.lock().finish_turn(&turn_session.0);
+                    let pending = driver_state.lock().finish_turn(&turn_session.0);
+                    pending.cancel_now();
                     let error = format!("failed to start prompt turn: {e}");
                     // The accept hook already published a durable
                     // `user_prompt`: close that turn with an `error`
@@ -1091,6 +1424,14 @@ pub(super) async fn run_command_loop(
                     .lock()
                     .session_root(&session_id.0)
                     .is_some()));
+            }
+
+            AcpCommand::AskRulesOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().ask_rules(&session_id.0)));
+            }
+
+            AcpCommand::BackgroundWorkOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().background_work(&session_id.0)));
             }
 
             AcpCommand::IsEphemeralSession { session_id, reply } => {
@@ -1139,12 +1480,20 @@ pub(super) async fn run_command_loop(
                             );
                         }
                     }
-                    send_reply(&task_slot, result.map(|_| ()));
+                    send_reply(&task_slot, result.map(|outcome| outcome.promoted));
                 });
             }
 
             AcpCommand::IsTurnActive { session_id, reply } => {
                 let _ = reply.send(Ok(driver_state.lock().is_turn_active(&session_id.0)));
+            }
+
+            AcpCommand::ReportedControls { session_id, reply } => {
+                let controls = driver_state
+                    .lock()
+                    .mode_switches()
+                    .controls_of(&session_id.0);
+                let _ = reply.send(Ok(controls));
             }
 
             AcpCommand::ActivityProbe { reply } => {
@@ -1277,11 +1626,7 @@ pub(super) async fn run_command_loop(
                             cleared,
                         );
                     }
-                    for permission in disposed.permissions {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
-                    }
+                    disposed.permissions.cancel_now();
                     for question in disposed.questions {
                         let _ = question.responder.respond(serde_json::json!({
                             "questionId": question.question_id,
@@ -1294,25 +1639,40 @@ pub(super) async fn run_command_loop(
                     // A promotable warm-pool session carries the injected plan
                     // server — drop its registration on dispose (no-op for
                     // non-promotable one-shots).
-                    dispose_plan_server.unregister_session(&session_id.0);
+                    dispose_plan_server.unregister_session(&dispose_agent_id.0, &session_id.0);
                     send_reply(&task_slot, Ok(()));
                 });
             }
 
-            AcpCommand::CancelPrompt { session_id, reply } => {
+            AcpCommand::Steer {
+                session_id,
+                content,
+                reply,
+            } => super::steer::run_steer(&cx, &driver_state, session_id, content, reply),
+
+            AcpCommand::CancelPrompt {
+                session_id,
+                turn_id,
+                reply,
+            } => {
                 // Signal the active turn to wind down (bounding its wait) and
                 // resolve any pending permissions for this session as cancelled.
+                // No prompt starts before this arm is done: this loop starts them.
                 let pending = {
                     let mut state = driver_state.lock();
-                    state.signal_cancel(&session_id.0);
-                    state.drain_session(&session_id.0)
+                    if turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id {
+                        None
+                    } else {
+                        state.signal_cancel(&session_id.0);
+                        Some(state.drain_session(&session_id.0))
+                    }
+                };
+                let Some(pending) = pending else {
+                    let _ = reply.send(Ok(false));
+                    continue;
                 };
                 host_plan_server.cancel_asks_for_session(&session_id.0);
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 // Issue #411: cancel also resolves any outstanding questions for
                 // the session (the agent abandons them; first-class outcome).
                 let pending_questions = driver_state.lock().drain_session_questions(&session_id.0);
@@ -1348,7 +1708,7 @@ pub(super) async fn run_command_loop(
                     host_plan_server.end_unprompted_work(&agent_id.0, &session_id.0);
                     crate::acp::events::emit_agent_working(&sinks, &agent_id, &session_id.0, false);
                 }
-                let _ = reply.send(result.map_err(|e| e.to_string()));
+                let _ = reply.send(result.map(|()| true).map_err(|e| e.to_string()));
             }
 
             AcpCommand::StopSubagent {
@@ -1425,13 +1785,23 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                let req_state = driver_state.clone();
                 spawn_request(&cx, slot, async move {
                     let mode_id = agent_client_protocol::schema::v1::SessionModeId::new(mode_id);
                     let request = SetSessionModeRequest::new(&session_id, mode_id.clone());
-                    match req_cx.send_request(request).block_task().await {
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
+                    let answer = req_cx.send_request(request).block_task().await;
+                    match answer {
                         Ok(_) => {
+                            let reported = req_state.lock().mode_switches().took_mode(
+                                switch,
+                                &session_id.0,
+                                &mode_id.0,
+                            );
                             // The durable log learns the switch here: the
                             // agent need not echo a `current_mode_update`.
+                            // One it did send says which mode it is in.
+                            let mode_id = reported.by_mode.clone().map_or(mode_id, Into::into);
                             let event = events::ModeUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1444,9 +1814,12 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_MODE_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(()));
+                            send_reply(&task_slot, Ok(reported.all()));
                         }
-                        Err(e) => send_reply(&task_slot, Err(e.to_string())),
+                        Err(e) => {
+                            req_state.lock().mode_switches().end(switch);
+                            send_reply(&task_slot, Err(e.to_string()));
+                        }
                     }
                 });
             }
@@ -1454,6 +1827,7 @@ pub(super) async fn run_command_loop(
             AcpCommand::SetModel {
                 session_id,
                 model_id,
+                reopens,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -1491,9 +1865,11 @@ pub(super) async fn run_command_loop(
                                     "[acp] session {} switched model via legacy session/set_model",
                                     crate::logging::redact_session_id(&session_id.0)
                                 );
-                                let models = req_state
-                                    .lock()
-                                    .switch_legacy_model(&session_id.0, &model_id);
+                                let models = {
+                                    let mut state = req_state.lock();
+                                    state.turn_models().switch(&session_id.0, &model_id);
+                                    state.switch_legacy_model(&session_id.0, &model_id)
+                                };
                                 if let Some(models) = models {
                                     let event = events::ModelsUpdateEvent {
                                         agent_id: req_agent_id,
@@ -1513,17 +1889,30 @@ pub(super) async fn run_command_loop(
                                 crate::logging::redact_session_id(&session_id.0)
                             ),
                         }
-                        send_reply(&task_slot, result);
+                        send_reply(&task_slot, result.map(|()| false));
                         return;
                     }
                     let config_id = config_id.unwrap_or_else(|| "model".to_string());
+                    let option = config_id.clone();
                     let request = SetSessionConfigOptionRequest::new(
                         &session_id,
                         config_id,
                         model_id.as_str(),
                     );
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     match req_cx.send_request(request).block_task().await {
                         Ok(response) => {
+                            let during_reopen = {
+                                let mut state = req_state.lock();
+                                state.turn_models().switch(&session_id.0, &model_id);
+                                state.mode_switches().took_options(
+                                    switch,
+                                    &session_id.0,
+                                    &serde_json::json!(response.config_options),
+                                );
+                                let model = Value::from(model_id);
+                                reopens.note_pick(&req_agent_id, &session_id, &option, &model)
+                            };
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1535,9 +1924,12 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_CONFIG_OPTIONS_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(()));
+                            send_reply(&task_slot, Ok(during_reopen));
                         }
-                        Err(e) => send_reply(&task_slot, Err(e.to_string())),
+                        Err(e) => {
+                            req_state.lock().mode_switches().end(switch);
+                            send_reply(&task_slot, Err(e.to_string()));
+                        }
                     }
                 });
             }
@@ -1546,6 +1938,7 @@ pub(super) async fn run_command_loop(
                 session_id,
                 config_id,
                 value,
+                reopens,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -1554,7 +1947,19 @@ pub(super) async fn run_command_loop(
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
+                let picked_model = match &value {
+                    ConfigOptionValue::Text(text)
+                        if driver_state
+                            .lock()
+                            .model_config_id(&session_id.0)
+                            .is_some_and(|id| id == config_id) =>
+                    {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                };
                 spawn_request(&cx, slot, async move {
+                    let (option, asked) = (config_id.clone(), value.to_json());
                     let request = match &value {
                         ConfigOptionValue::Text(text) => SetSessionConfigOptionRequest::new(
                             &session_id,
@@ -1565,6 +1970,7 @@ pub(super) async fn run_command_loop(
                             SetSessionConfigOptionRequest::new(&session_id, config_id, *flag)
                         }
                     };
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let result = if profile.lenient_config_option_ack {
                         match UntypedMessage::new("session/set_config_option", &request) {
                             Ok(message) => req_cx
@@ -1582,6 +1988,21 @@ pub(super) async fn run_command_loop(
                             .await
                             .map(|response| Some(response.config_options))
                             .map_err(|e| e.to_string())
+                    };
+                    let (during_reopen, reported) = {
+                        let mut state = req_state.lock();
+                        let during_reopen = result.is_ok()
+                            && reopens.note_pick(&req_agent_id, &session_id, &option, &asked);
+                        let (switches, session) = (state.mode_switches(), &session_id.0);
+                        let reported = match &result {
+                            Ok(Some(options)) => {
+                                let options = serde_json::json!(options);
+                                switches.took_options(switch, session, &options)
+                            }
+                            Ok(None) => switches.took_option(switch, session, &option, &asked),
+                            Err(_) => switches.end(switch),
+                        };
+                        (during_reopen, reported.all())
                     };
                     match result {
                         Ok(Some(config_options)) => {
@@ -1601,6 +2022,10 @@ pub(super) async fn run_command_loop(
                             if advertises_model_config_option(Some(config_options.as_slice())) {
                                 req_state.lock().clear_legacy_models(&session_id.0);
                             }
+                            req_state
+                                .lock()
+                                .turn_models()
+                                .note_options(&session_id.0, &config_options);
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1612,13 +2037,31 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_CONFIG_OPTIONS_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(Some(config_options)));
+                            let options = Some(config_options);
+                            let set = OptionSet {
+                                options,
+                                reported,
+                                during_reopen,
+                            };
+                            send_reply(&task_slot, Ok(set));
                         }
                         Ok(None) => {
                             log::info!(
                                 "[acp] Factory Droid accepted a config option without a snapshot"
                             );
-                            send_reply(&task_slot, Ok(None));
+                            if let Some(model) = picked_model {
+                                req_state
+                                    .lock()
+                                    .turn_models()
+                                    .switch(&session_id.0, &model);
+                            }
+                            let options = None;
+                            let set = OptionSet {
+                                options,
+                                reported,
+                                during_reopen,
+                            };
+                            send_reply(&task_slot, Ok(set));
                         }
                         Err(e) => send_reply(&task_slot, Err(e)),
                     }
@@ -1646,9 +2089,19 @@ pub(super) async fn run_command_loop(
                 };
                 match pending {
                     Some(permission) => {
+                        let option = serde_json::to_value(&outcome).ok()
+                            .and_then(|v| v.get("optionId").and_then(serde_json::Value::as_str).map(str::to_string));
                         let result = permission
                             .responder
                             .respond(RequestPermissionResponse::new(outcome));
+                        if let Some(store) = crate::crew::installed() {
+                            let saved = if result.is_ok() {
+                                store.requests.answer(&request_id, option, None, None)
+                            } else {
+                                store.requests.expire(std::slice::from_ref(&request_id))
+                            };
+                            if saved.is_err() { log::warn!("[crew-approvals] response state could not be saved"); }
+                        }
                         let _ = reply.send(result.map_err(|e| e.to_string()));
                     }
                     None => {
@@ -1783,60 +2236,25 @@ pub(super) async fn run_command_loop(
                 let slot = reply_slot(reply);
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
-                let req_state = driver_state.clone();
-                let req_plan_server = host_plan_server.clone();
-                let req_sinks = sinks.clone();
-                let req_agent_id = agent_id.clone();
+                // No new turn starts until the delete is answered.
+                let ending = EndingSession {
+                    state: driver_state.clone(),
+                    persistence: persistence.clone(),
+                    plan_server: host_plan_server.clone(),
+                    sinks: sinks.clone(),
+                    agent_id: agent_id.clone(),
+                    session_id: session_id.clone(),
+                    left_copy: None,
+                    _reserved: ClosingReservation::new(
+                        driver_state.clone(),
+                        session_id.0.to_string(),
+                    ),
+                };
                 spawn_request(&cx, slot, async move {
-                    let result = req_cx
-                        .send_request(DeleteSessionRequest::new(&session_id))
-                        .block_task()
-                        .await;
-                    if result.is_ok() {
-                        let (closing, stopped_working) = {
-                            let mut state = req_state.lock();
-                            // No `session_closed` follows a delete, so clients
-                            // hear the end of the agent's own work here.
-                            let stopped_working = state.unprompted().end(&session_id.0);
-                            (state.begin_close_session(&session_id.0), stopped_working)
-                        };
-                        if stopped_working {
-                            req_plan_server.end_unprompted_work(&req_agent_id.0, &session_id.0);
-                            crate::acp::events::emit_agent_working(
-                                &req_sinks,
-                                &req_agent_id,
-                                &session_id.0,
-                                false,
-                            );
-                        }
-                        if let Some(cleared) = closing.cleared_commands {
-                            crate::acp::events::emit_background_commands(
-                                &req_sinks,
-                                &req_agent_id,
-                                &session_id.0,
-                                cleared,
-                            );
-                        }
-                        for permission in closing.pending {
-                            let _ = permission.responder.respond(RequestPermissionResponse::new(
-                                RequestPermissionOutcome::Cancelled,
-                            ));
-                        }
-                        let pending_questions =
-                            req_state.lock().finish_turn_questions(&session_id.0);
-                        for question in pending_questions {
-                            let _ = question.responder.respond(serde_json::json!({
-                                "questionId": question.question_id,
-                                "cancelled": true,
-                            }));
-                        }
-                        for elicitation in req_state.lock().finish_turn_elicitations(&session_id.0)
-                        {
-                            cancel_elicitation(elicitation);
-                        }
-                        req_plan_server.unregister_session(&session_id.0);
-                    }
-                    send_reply(&task_slot, result.map(|_| ()).map_err(|e| e.to_string()));
+                    let request = DeleteSessionRequest::new(&session_id);
+                    let request = req_cx.send_request(request).block_task();
+                    let result = ending.delete(request).await;
+                    send_reply(&task_slot, result);
                 });
             }
 
@@ -1934,7 +2352,8 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
 }
 
 /// Typed initialize plus the capabilities SDK 1.3 cannot set: Codex gateway
-/// auth, and (verified Claude and Codex adapters) native subagent sessions.
+/// auth, prompt suggestions, and (verified Claude and Codex adapters) native
+/// subagent sessions.
 pub(super) fn initialize_message(
     request: &InitializeRequest,
     native_subagents: bool,
@@ -1943,6 +2362,7 @@ pub(super) fn initialize_message(
     if native_subagents {
         super::native_subagents::advertise_subagents(&mut value);
     }
+    super::prompt_suggestions::advertise_prompt_suggestions(&mut value);
     if let Some(auth) = value
         .get_mut("clientCapabilities")
         .and_then(|caps| caps.get_mut("auth"))
@@ -2060,4 +2480,11 @@ pub(crate) fn elicitation_response(
         "decline" => CreateElicitationResponse::new(ElicitationAction::Decline),
         _ => CreateElicitationResponse::new(ElicitationAction::Cancel),
     }
+}
+
+fn init_failure(message: &str, class: AgentFailureClass) -> Result<InitOutcome, InitFailure> {
+    Err(InitFailure {
+        message: message.to_string(),
+        class: Some(class),
+    })
 }

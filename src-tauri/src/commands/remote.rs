@@ -73,6 +73,18 @@ pub async fn remote_server_start(
     // A supplied mode replaces the persisted selection before the server is
     // started; no supply means the saved selection (or Quick on first run).
     let tunnel_mode = match tunnel_mode {
+        Some(remote::TunnelMode::Managed { .. }) => {
+            match remote::TunnelMode::use_connect(&shared_live_data.data_dir) {
+                Ok(mode) => {
+                    log::info!("remote_server_start: tunnel switched to the Troupe Connect address");
+                    mode
+                }
+                Err(e) => {
+                    log::warn!("remote_server_start: Troupe Connect address refused: {e}");
+                    return Ok(IpcResult::error(e.to_string(), "REMOTE_TUNNEL_CONFIG_INVALID"));
+                }
+            }
+        }
         Some(mode) => {
             if let Err(e) = mode.save(&shared_live_data.data_dir) {
                 return Ok(IpcResult::error(e.to_string(), "REMOTE_TUNNEL_CONFIG_INVALID"));
@@ -120,6 +132,12 @@ pub async fn remote_server_start(
                     ))
                 }
             };
+            // The listener stays up for the Troupe Connect relay; only the
+            // public address is withheld.
+            if remote::tunnel_config::public_address_blocked(&shared_live_data.data_dir) {
+                log::info!("remote_server_start: End-to-end encrypted only is on; no public tunnel");
+                return Ok(IpcResult::success(remote_state.status()));
+            }
             match remote::cloudflared::start_configured_tunnel(&tunnel_mode, port).await {
                 Ok(tunnel) => {
                     // Clone the URL before attach consumes it, so the background
@@ -127,8 +145,14 @@ pub async fn remote_server_start(
                     let probe_url = tunnel.url.clone();
                     let uses_cloudflared = tunnel.uses_cloudflared;
                     if let Err(e) = remote_state.attach_tunnel(tunnel.url, tunnel.child) {
-                        // Server stopped between start and attach; attach already
-                        // killed the orphan child. Surface the error.
+                        // attach killed the child. End-to-end encrypted only was
+                        // switched on meanwhile: keep the relay listener, as the
+                        // check above does. Otherwise the server stopped between
+                        // start and attach; make sure it is down.
+                        if e == remote::tunnel_config::E2EE_ONLY_NO_PUBLIC_ADDRESS {
+                            return Ok(IpcResult::success(remote_state.status()));
+                        }
+                        let _ = remote_state.stop().await;
                         return Ok(IpcResult::error(e, "REMOTE_TUNNEL_FAILED"));
                     }
                     // Best-effort reachability probe in the background — logs
@@ -173,6 +197,7 @@ pub struct RemoteStatusWithTunnel {
     status: remote::RemoteStatus,
     tunnel_mode: Option<remote::TunnelMode>,
     tunnel_config_error: Option<String>,
+    connect_tunnel: remote::tunnel_config::ConnectTunnelChoice,
 }
 
 /// Get the desktop-hosted web server status and saved tunnel selection.
@@ -186,6 +211,7 @@ pub async fn remote_server_status(
         status: remote_state.status(),
         tunnel_config_error: mode.as_ref().err().map(|error| error.to_string()),
         tunnel_mode: mode.ok(),
+        connect_tunnel: remote::tunnel_config::ConnectTunnelChoice::load(&shared_live_data.data_dir),
     }))
 }
 

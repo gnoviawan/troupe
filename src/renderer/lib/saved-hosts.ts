@@ -7,9 +7,13 @@
  * store, never secret material.
  */
 import type { AuthHost, Route } from '@shared/types/generated/protocol'
+import { normalizeRouteUrl, routeEndpointBase } from './active-remote-route'
 import { logFrontendError } from './log-api'
+import { openRemoteDb, REMOTE_DB_NAME } from './remote-db'
 
-export const SAVED_HOSTS_DB_NAME = 'troupe-remote-v1'
+export { normalizeRouteUrl, routeEndpointBase }
+
+export const SAVED_HOSTS_DB_NAME = REMOTE_DB_NAME
 export const SAVED_HOSTS_STORE_NAME = 'hosts'
 export const ADVERTISED_ROUTE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const NETWORK_HINT_TTL_MS = 30 * 24 * 60 * 60 * 1000
@@ -42,6 +46,8 @@ export interface RouteNetworkHint {
 export interface SavedHost {
   id: string
   displayName: string
+  /** True when the user locally renamed this host; preserved across reconnects. */
+  customDisplayName?: boolean
   publicSpki: string
   routes: SavedHostRoute[]
   archived: boolean
@@ -54,23 +60,16 @@ export interface SavedHostsBackend {
   put(host: SavedHost): Promise<void>
   delete(id: string): Promise<void>
   clear(): Promise<void>
+  /**
+   * Store `host` unless a record with its id exists, as one atomic step (one
+   * IndexedDB readwrite transaction), and return that existing record or
+   * `null` when `host` was stored. Backends without it fall back to a
+   * read-then-write that only one tab's mutation queue serializes.
+   */
+  insertIfAbsent?(host: SavedHost): Promise<unknown | null>
 }
 
-const ROUTE_KINDS = new Set<Route['kind']>(['lan', 'tailnet', 'tunnel', 'custom'])
-
-/** Canonical base URL used for route identity: scheme + host + effective port. */
-export function normalizeRouteUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw)
-    if (url.protocol === 'ws:') url.protocol = 'http:'
-    else if (url.protocol === 'wss:') url.protocol = 'https:'
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-    if (url.username || url.password) return null
-    return url.origin
-  } catch {
-    return null
-  }
-}
+const ROUTE_KINDS = new Set<Route['kind']>(['lan', 'tailnet', 'tunnel', 'relay', 'custom'])
 
 function isFiniteTime(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -112,6 +111,7 @@ function isHost(value: unknown): value is SavedHost {
     typeof host.id === 'string' &&
     host.id.length > 0 &&
     typeof host.displayName === 'string' &&
+    (host.customDisplayName === undefined || typeof host.customDisplayName === 'boolean') &&
     typeof host.publicSpki === 'string' &&
     Array.isArray(host.routes) &&
     host.routes.every(isSavedRoute) &&
@@ -184,6 +184,12 @@ function memoryBackend(): SavedHostsBackend {
     async put(host) {
       hosts.set(host.id, clone(host))
     },
+    async insertIfAbsent(host) {
+      const existing = hosts.get(host.id)
+      if (existing) return clone(existing)
+      hosts.set(host.id, clone(host))
+      return null
+    },
     async delete(id) {
       hosts.delete(id)
     },
@@ -210,36 +216,43 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
   })
 }
 
-async function openDatabase(): Promise<IDBDatabase> {
-  const request = indexedDB.open(SAVED_HOSTS_DB_NAME, 1)
-  request.onupgradeneeded = () => {
-    const db = request.result
-    if (!db.objectStoreNames.contains(SAVED_HOSTS_STORE_NAME)) {
-      db.createObjectStore(SAVED_HOSTS_STORE_NAME, { keyPath: 'id' })
-    }
-  }
-  return requestDone(request)
-}
-
 async function indexedBackend(): Promise<SavedHostsBackend> {
-  const db = await openDatabase()
-  const transaction = (mode: IDBTransactionMode) => db.transaction(SAVED_HOSTS_STORE_NAME, mode)
+  await openRemoteDb()
+  const transaction = async (mode: IDBTransactionMode) =>
+    (await openRemoteDb()).transaction(SAVED_HOSTS_STORE_NAME, mode)
   return {
     async getAll() {
-      return requestDone(transaction('readonly').objectStore(SAVED_HOSTS_STORE_NAME).getAll())
+      return requestDone(
+        (await transaction('readonly')).objectStore(SAVED_HOSTS_STORE_NAME).getAll()
+      )
     },
     async put(host) {
-      const tx = transaction('readwrite')
+      const tx = await transaction('readwrite')
       tx.objectStore(SAVED_HOSTS_STORE_NAME).put(host)
       await transactionDone(tx)
     },
+    async insertIfAbsent(host) {
+      // One readwrite transaction: IndexedDB runs overlapping readwrite
+      // transactions on a store one at a time, across tabs too, so two tabs
+      // cannot both see the id as absent and overwrite each other (#2844 review).
+      const tx = await transaction('readwrite')
+      const store = tx.objectStore(SAVED_HOSTS_STORE_NAME)
+      let existing: unknown = null
+      const read = store.get(host.id)
+      read.onsuccess = () => {
+        existing = read.result ?? null
+        if (existing === null) store.put(host)
+      }
+      await transactionDone(tx)
+      return existing
+    },
     async delete(id) {
-      const tx = transaction('readwrite')
+      const tx = await transaction('readwrite')
       tx.objectStore(SAVED_HOSTS_STORE_NAME).delete(id)
       await transactionDone(tx)
     },
     async clear() {
-      const tx = transaction('readwrite')
+      const tx = await transaction('readwrite')
       tx.objectStore(SAVED_HOSTS_STORE_NAME).clear()
       await transactionDone(tx)
     }
@@ -315,9 +328,11 @@ export class SavedHostsStore {
       const existing = await this.readHost(identity.id, now)
       if (existing && existing.publicSpki !== identity.publicSpki)
         throw new HostKeyChanged(identity.id)
+      const keepCustomName = existing?.customDisplayName === true
       const host: SavedHost = {
         id: identity.id,
-        displayName: identity.displayName,
+        displayName: keepCustomName ? existing.displayName : identity.displayName,
+        ...(keepCustomName ? { customDisplayName: true } : {}),
         publicSpki: identity.publicSpki,
         routes: mergeAdvertisedRoutes(existing?.routes ?? [], advertised, now),
         archived: existing?.archived ?? false,
@@ -371,11 +386,62 @@ export class SavedHostsStore {
     })
   }
 
+  /**
+   * Save a host this device has not saved yet together with one manual route,
+   * in a single write, so a failed write never leaves a routeless host behind
+   * (#2844 review). A host already saved is returned unchanged with
+   * `created: false`: callers that must never alter an existing host rely on that.
+   */
+  async createHostWithManualRoute(
+    identity: AuthHost,
+    rawUrl: string,
+    kind: Route['kind'],
+    now = Date.now()
+  ): Promise<{ host: SavedHost; created: boolean } | null> {
+    const url = normalizeRouteUrl(rawUrl)
+    if (!url) return null
+    return this.mutate(async () => {
+      const host: SavedHost = {
+        id: identity.id,
+        displayName: identity.displayName,
+        publicSpki: identity.publicSpki,
+        routes: [{ url, kind, source: 'manual', firstSeenAt: now, lastSeenAt: now }],
+        archived: false
+      }
+      const backend = await this.backend
+      if (backend.insertIfAbsent) {
+        const existing = await backend.insertIfAbsent(host)
+        if (existing === null) return { host: clone(host), created: true }
+        if (isHost(existing)) return { host: clone(this.pruned(existing, now)), created: false }
+        // An unreadable record under this id is left alone, never overwritten.
+        throw new Error('SavedHostUnreadable')
+      }
+      const existing = await this.readHost(identity.id, now)
+      if (existing) return { host: existing, created: false }
+      await this.saveHost(host)
+      return { host: clone(host), created: true }
+    })
+  }
+
   async setArchived(hostId: string, archived: boolean): Promise<SavedHost | null> {
     return this.mutate(async () => {
       const host = await this.readHost(hostId, Date.now())
       if (!host) return null
       host.archived = archived
+      await this.saveHost(host)
+      return clone(host)
+    })
+  }
+
+  /** Rename a saved host locally on this device. */
+  async renameHost(hostId: string, displayName: string): Promise<SavedHost | null> {
+    const trimmed = displayName.trim()
+    if (!trimmed) return null
+    return this.mutate(async () => {
+      const host = await this.readHost(hostId, Date.now())
+      if (!host) return null
+      host.displayName = trimmed
+      host.customDisplayName = true
       await this.saveHost(host)
       return clone(host)
     })
@@ -448,6 +514,24 @@ export function __resetSavedHostsForTesting(): void {
   sharedStore = null
   fallbackBackend = null
   warnedIndexedFailure = false
+}
+
+/** Most recent finite timestamp across routes and network hints, or null. */
+export function savedHostLastSeenAt(
+  host: Pick<SavedHost, 'routes' | 'networkHints'>
+): number | null {
+  let latest: number | null = null
+  for (const route of host.routes) {
+    if (isFiniteTime(route.lastSeenAt) && (latest === null || route.lastSeenAt > latest)) {
+      latest = route.lastSeenAt
+    }
+  }
+  for (const hint of host.networkHints ?? []) {
+    if (isFiniteTime(hint.lastSuccessAt) && (latest === null || hint.lastSuccessAt > latest)) {
+      latest = hint.lastSuccessAt
+    }
+  }
+  return latest
 }
 
 export class HostKeyChanged extends Error {

@@ -14,3 +14,5 @@ web::fs_watcher::tests::fs_deltas_reach_only_connections_subscribed_to_that_proj
 web::fs_watcher::tests::reading_a_file_or_listing_a_dir_publishes_no_delta
 # left: Some("chat/ab12cd34"), right: Some("chat/fix-login")
 web::worktree_rename_api::tests::rename_branch_renames_records_user_source_and_emits_once
+# the background job outlived its shell (#2683)
+pty::manager::exit_watch_tests::a_shell_exiting_on_its_own_hangs_up_its_background_job_and_emits_exit

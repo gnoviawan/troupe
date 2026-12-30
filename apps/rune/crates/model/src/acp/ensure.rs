@@ -105,6 +105,13 @@ pub(crate) struct EnsureBook {
     detached: BTreeSet<EnsureId>,
 }
 
+impl EnsureBook {
+    /// The spawns in flight are never answered: the next ensure starts its own.
+    pub(crate) fn forget_in_flight(&mut self) {
+        self.in_flight.clear();
+    }
+}
+
 /// `currentLaunch`: what a new agent of the config gets now.
 struct Launch {
     config: Object,
@@ -134,6 +141,28 @@ fn text(config: &Object, key: &str) -> String {
 }
 
 impl State {
+    /// `detachAgentForNewCredentials`: move live agents of this config and folder
+    /// to a detached key, so the next launch starts a process with the new key.
+    pub fn detach_for_new_credentials(&mut self, config_id: &str, cwd: &str) {
+        let cwd = crate::js_trim(cwd);
+        let keys: Vec<String> = self
+            .config_to_live_agent
+            .keys()
+            .filter(|key| {
+                let parsed = parse_reuse_key(key);
+                parsed.detached_agent_id.is_none() && parsed.config_id == config_id && parsed.cwd == cwd
+            })
+            .cloned()
+            .collect();
+        for key in keys {
+            let Some(agent) = self.config_to_live_agent.shift_remove(&key) else { continue };
+            let id = agent.as_str().unwrap_or("");
+            if !id.is_empty() {
+                self.config_to_live_agent.insert(detached_reuse_key(&key, id), agent);
+            }
+        }
+    }
+
     /// `renewAgentCredentials`: every agent of the config spawned for the
     /// Project before this is on old credentials.
     pub(crate) fn renew_agent_credentials(&mut self, config_id: &str, project_id: &str) {
@@ -383,7 +412,7 @@ impl State {
             }
         }
         if let Some(existing) = self.live_agent(&key)
-            && self.agent_status.get(&existing) == Some(&json!("connected"))
+            && self.agent_ready(&existing)
         {
             if let Some(holder) = holder {
                 self.hold_agent(&existing, holder);

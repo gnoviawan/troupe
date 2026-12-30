@@ -4,7 +4,13 @@ import { requestExternalLinkOpen } from '@/components/external-link/ExternalLink
 import { FileQuestion } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { FIELD_FOCUS_CLASS } from '@/components/ui/panel-styles'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import type { ElicitationField } from '@/lib/acp-api'
@@ -14,6 +20,9 @@ import { useAcpStore } from '@/stores/acp-store'
 import { CHAT_GUTTER_X, PROMPT_PANEL_CLASS } from './chat-layout'
 import { ElicitationQuestions } from './ElicitationQuestions'
 import { questionShape } from './elicitation-shape'
+
+const SELECT_EMPTY_VALUE = 'empty'
+const selectOptionKey = (index: number): string => `opt:${index}`
 
 interface ElicitationPromptProps {
   request: PendingElicitation
@@ -263,8 +272,12 @@ export function ElicitationPrompt({
                     // A multi-select is a group of checkboxes, each in its own
                     // <label> row. An outer <label> would send every tap on an
                     // option's text to the FIRST checkbox, so it is a group div.
+                    // Radix Select also mounts a hidden native <select> beside
+                    // its trigger button, so its caption labels the trigger via htmlFor.
                     const isOptionGroup = field.kind === 'multi-enum'
-                    const FieldWrapper = isOptionGroup ? 'div' : 'label'
+                    const isEnumField = field.kind === 'enum'
+                    const enumId = isEnumField ? `${errorId}-field-${field.name}` : undefined
+                    const FieldWrapper = isOptionGroup || isEnumField ? 'div' : 'label'
                     const caption = (
                       <>
                         <span className="text-muted-foreground">{label}</span>
@@ -274,6 +287,18 @@ export function ElicitationPrompt({
                           </span>
                         ) : null}
                       </>
+                    )
+                    const selectedEnumIndex =
+                      isEnumField && value
+                        ? field.options.findIndex((option) => option.value === value)
+                        : -1
+                    const selectedEnumKey =
+                      selectedEnumIndex >= 0
+                        ? selectOptionKey(selectedEnumIndex)
+                        : SELECT_EMPTY_VALUE
+                    const selectItemClass = cn(
+                      'h-auto items-start py-2 whitespace-normal break-words',
+                      isMobileShell && 'min-h-11 py-2.5 text-base'
                     )
                     return (
                       <Fragment key={field.name}>
@@ -286,7 +311,15 @@ export function ElicitationPrompt({
                               : 'block space-y-1'
                           )}
                         >
-                          {mobileBooleanRow ? <span className="min-w-0">{caption}</span> : caption}
+                          {mobileBooleanRow ? (
+                            <span className="min-w-0">{caption}</span>
+                          ) : isEnumField ? (
+                            <label htmlFor={enumId} className="block">
+                              {caption}
+                            </label>
+                          ) : (
+                            caption
+                          )}
                           {field.kind === 'boolean' ? (
                             isMobileShell ? (
                               <Switch
@@ -303,27 +336,46 @@ export function ElicitationPrompt({
                               />
                             )
                           ) : field.kind === 'enum' ? (
-                            <select
-                              ref={registerField}
-                              className={cn(
-                                'w-full rounded-md border border-border bg-background px-2 py-1',
-                                FIELD_FOCUS_CLASS,
-                                isMobileShell
-                                  ? 'min-h-11 text-base'
-                                  : 'text-sm pointer-coarse:text-base'
-                              )}
-                              value={value}
-                              onChange={(event) => setValue(field.name, event.target.value)}
-                              {...fieldA11y}
+                            <Select
+                              value={selectedEnumKey}
+                              onValueChange={(next) => {
+                                if (next === SELECT_EMPTY_VALUE) {
+                                  setValue(field.name, '')
+                                  return
+                                }
+                                const index = Number(next.slice(4))
+                                setValue(field.name, field.options[index]?.value ?? '')
+                              }}
                             >
-                              <option value="">Select</option>
-                              {field.options.map((option) => (
-                                <option key={option.value} value={option.value}>
-                                  {option.label}
-                                  {option.description ? ` — ${option.description}` : ''}
-                                </option>
-                              ))}
-                            </select>
+                              <SelectTrigger
+                                id={enumId}
+                                ref={registerField}
+                                className={cn(
+                                  'min-w-0',
+                                  isMobileShell
+                                    ? 'h-auto min-h-11 text-base'
+                                    : 'text-sm pointer-coarse:text-base'
+                                )}
+                                {...fieldA11y}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[var(--radix-select-content-available-width)]">
+                                <SelectItem value={SELECT_EMPTY_VALUE} className={selectItemClass}>
+                                  Select
+                                </SelectItem>
+                                {field.options.map((option, index) => (
+                                  <SelectItem
+                                    key={option.value}
+                                    value={selectOptionKey(index)}
+                                    className={selectItemClass}
+                                  >
+                                    {option.label}
+                                    {option.description ? ` — ${option.description}` : ''}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           ) : field.kind === 'multi-enum' ? (
                             <span className="block space-y-1">
                               {field.options.map((option, index) => {
@@ -335,13 +387,14 @@ export function ElicitationPrompt({
                                   <label
                                     key={option.value}
                                     className={cn(
-                                      'flex cursor-pointer items-center gap-2 text-sm',
-                                      isMobileShell && 'min-h-11'
+                                      'flex cursor-pointer items-start gap-2 text-sm',
+                                      isMobileShell && 'min-h-11 py-2.5'
                                     )}
                                   >
                                     <input
                                       ref={index === 0 ? registerField : undefined}
                                       type="checkbox"
+                                      className="mt-1 shrink-0"
                                       checked={list.includes(option.value)}
                                       onChange={(event) =>
                                         setValue(
@@ -353,7 +406,7 @@ export function ElicitationPrompt({
                                       }
                                       {...(index === 0 ? fieldA11y : {})}
                                     />
-                                    <span>
+                                    <span className="min-w-0 flex-1 break-words">
                                       {option.label}
                                       {option.description ? (
                                         <span className="text-muted-foreground">

@@ -122,16 +122,19 @@ pub enum AgentTool {
     Execute,
     Fetch,
     Other,
+    /// Start sub-agents that get the node's other tools and no more.
+    Agents,
 }
 
 impl AgentTool {
-    pub const ALL: [AgentTool; 6] = [
+    pub const ALL: [AgentTool; 7] = [
         AgentTool::Read,
         AgentTool::Search,
         AgentTool::Edit,
         AgentTool::Execute,
         AgentTool::Fetch,
         AgentTool::Other,
+        AgentTool::Agents,
     ];
 }
 

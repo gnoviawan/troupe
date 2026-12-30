@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 use crate::js_trim;
 use crate::setup::encode_uri_component;
 
+/// The host's redaction rules, for text the shell reads and attaches itself (the crash file and
+/// the Rune application log).
+pub mod redact;
+
 /// The repository the report files against (`ISSUE_NEW_URL`).
 pub const ISSUE_NEW_URL: &str = "https://github.com/gnoviawan/troupe/issues/new";
 

@@ -1,6 +1,8 @@
 //! Silent migration of shared-token clients into per-device credentials.
 
-use crate::web::capabilities::WriteFlags;
+use std::net::SocketAddr;
+
+use crate::web::capabilities::{write_decision_with_policy, WriteFlags};
 use crate::web::host_policy::RemotePolicy;
 
 use super::pairing::{validate_device_field, Error};
@@ -17,10 +19,18 @@ pub(crate) struct CompatEnrollment {
     pub(crate) credential: String,
 }
 
-/// The ceiling the bearer token grants: write only when the operator enabled
-/// remote writes on a deployment that permits them, and never past admin policy.
-pub(crate) fn token_access(flags: WriteFlags, policy: RemotePolicy) -> Access {
-    if flags.allow_remote_writes && !flags.shared_live_writes_denied && !policy.forces_view_only() {
+/// The ceiling the bearer token or an owner grant gives this peer: exactly
+/// what the shared write predicate would allow the plain token connection it
+/// replaces. A `proxied` upgrade never counts as loopback, even when the
+/// caller passed the transport peer (a same-host tunnel forwards from
+/// 127.0.0.1), because this ceiling is saved with the device.
+pub(crate) fn token_access(peer: SocketAddr, flags: WriteFlags, policy: RemotePolicy, proxied: bool) -> Access {
+    let peer = if proxied && peer.ip().is_loopback() {
+        SocketAddr::from(([0, 0, 0, 0], peer.port()))
+    } else {
+        peer
+    };
+    if write_decision_with_policy(peer, flags, policy, false).is_allowed() {
         Access::FullControl
     } else {
         Access::ViewOnly
@@ -54,13 +64,18 @@ fn persist_replacement(
 
 impl RemoteAuth {
     /// Enroll a signed holder of the legacy bearer token, or reuse the device
-    /// already bound to exactly this key. A claimed device id is deliberately
-    /// ignored here: the key proof is the only reuse authority.
+    /// already bound to exactly this key. Key proof is the only reuse
+    /// authority: an existing device's `legacy_device_id` is never mutated on
+    /// key reuse, while a newly enrolled device binds the validated legacy
+    /// browser `deviceId` presented at enrollment so store partition migration
+    /// only ever copies that device's own legacy partition.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn enroll_legacy_device(
         &self,
         public_spki: &str,
         name: Option<&str>,
         platform: Option<&str>,
+        legacy_device_id: Option<&str>,
         access: Access,
         now: u64,
         policy: RemotePolicy,
@@ -71,7 +86,14 @@ impl RemoteAuth {
         let access = if policy.forces_view_only() { Access::ViewOnly } else { access };
         let name = optional_device_field(name, 80, "Legacy device")?;
         let platform = optional_device_field(platform, 40, "unknown")?;
+        let recorded_legacy_id = legacy_device_id
+            .filter(|id| *id != "pending-signed-device")
+            .filter(|id| crate::web::store::is_valid_legacy_device_id(id))
+            .map(str::to_string);
         let mut registry = self.registry.write();
+        if registry.is_forgotten_key(public_spki) {
+            return Err(Error::Revoked);
+        }
         if let Some(index) = registry
             .devices
             .iter()
@@ -104,6 +126,7 @@ impl RemoteAuth {
             platform,
             first_seen: now,
             last_seen: now,
+            can_approve: None,
             access,
             approval: Approval::Approved,
             public_spki: public_spki.to_string(),
@@ -111,6 +134,7 @@ impl RemoteAuth {
             revoked: false,
             approval_code_hash: None,
             origin: DeviceOrigin::LegacyEnrolled,
+            legacy_device_id: recorded_legacy_id,
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
@@ -139,6 +163,9 @@ impl RemoteAuth {
         let access = if policy.forces_view_only() { Access::ViewOnly } else { access };
         let credential = Credential::generate().map_err(|_| Error::Unavailable)?;
         let mut registry = self.registry.write();
+        if registry.is_forgotten_compat_id(device_id) {
+            return Err(Error::Revoked);
+        }
         if let Some(index) = registry.devices.iter().position(|device| device.id == device_id) {
             if registry.devices[index].origin != DeviceOrigin::Compat {
                 log::warn!("Legacy token client claimed an existing signed device id; compat enrollment refused");
@@ -150,7 +177,9 @@ impl RemoteAuth {
             let mut next = registry.clone();
             let device = &mut next.devices[index];
             device.last_seen = now;
-            device.access = access;
+            if access == Access::ViewOnly {
+                device.access = Access::ViewOnly;
+            }
             device.credential_hash = credential.hash();
             persist_replacement(&mut registry, self.dir(), next)?;
             return Ok(Some(CompatEnrollment { credential: credential.expose().to_string() }));
@@ -162,6 +191,7 @@ impl RemoteAuth {
             platform: "unknown".to_string(),
             first_seen: now,
             last_seen: now,
+            can_approve: None,
             access,
             approval: Approval::Approved,
             public_spki: String::new(),
@@ -169,6 +199,7 @@ impl RemoteAuth {
             revoked: false,
             approval_code_hash: None,
             origin: DeviceOrigin::Compat,
+            legacy_device_id: None,
         };
         let mut next = registry.clone();
         next.devices.push(device);

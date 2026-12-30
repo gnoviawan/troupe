@@ -14,7 +14,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::perimeter::{InternalAddresses, Perimeter, Policy};
-use super::{launch, ChromiumEngine, LocalSource, Tabs};
+use super::{launch, BrowserSource, ChromiumEngine, LocalSource, Tabs};
 use crate::browser_automation::engine::assets;
 use crate::browser_automation::engine::events::{NavPolicy, NavVerdict, TabEvent, TabEvents};
 use crate::browser_automation::engine::profile::DataStore;
@@ -228,6 +228,36 @@ async fn click_type_and_navigate_a_local_page() {
         .await;
 }
 
+/// An agent tab is built at about:blank and then sent to its URL: the
+/// blank build must publish no hop or commit, or the core's first-navigation
+/// waiter would finish on the blank page before the URL commits.
+#[tokio::test]
+async fn a_tab_built_blank_publishes_only_its_real_navigation() {
+    let base = serve_pages().await;
+    let Some(mut h) = harness(InternalAddresses::Allow, "about:blank").await else {
+        return;
+    };
+    let page = format!("{base}/");
+    h.tabs.navigate(LABEL, &page).await.expect("navigation starts");
+    let first = h
+        .wait_for("the first navigation event", |e| {
+            matches!(e, TabEvent::NavStarting { .. } | TabEvent::NavCommitted { .. })
+        })
+        .await;
+    match first {
+        TabEvent::NavStarting { nav_id, url, .. } => assert_eq!((nav_id, url.as_str()), (1, page.as_str())),
+        other => panic!("expected the page's start hop first, got {other:?}"),
+    }
+    let committed = h
+        .wait_for("the page to commit", |e| matches!(e, TabEvent::NavCommitted { .. }))
+        .await;
+    match committed {
+        TabEvent::NavCommitted { nav_id, url, .. } => assert_eq!((nav_id, url.as_str()), (Some(1), page.as_str())),
+        _ => unreachable!(),
+    }
+    h.tabs.close(LABEL).await;
+}
+
 #[tokio::test]
 async fn a_loopback_page_is_refused_by_default() {
     let base = serve_pages().await;
@@ -257,4 +287,48 @@ async fn a_loopback_page_is_refused_by_default() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(h.eval(assets::location()).await, json!("about:blank"));
     h.tabs.close(LABEL).await;
+}
+
+#[tokio::test]
+async fn prewarming_global_store_reuses_agent_browser_for_global_and_ephemeral_tabs() {
+    let Some(binary) = launch::find() else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI runners must have a Chromium"
+        );
+        return;
+    };
+    let profiles = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(profiles.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let perimeter = Perimeter::start(InternalAddresses::Allow).await.unwrap();
+    let source = LocalSource::new(
+        binary,
+        profiles.path().to_path_buf(),
+        profiles.path().join("browser-host/profiles"),
+        true,
+        perimeter,
+    );
+    let warmed = source
+        .browser_for("conformance", &DataStore::Global)
+        .await
+        .expect("agent browser starts");
+    let global = source
+        .browser_for(LABEL, &DataStore::Global)
+        .await
+        .expect("global store reuses browser");
+    let ephemeral = source
+        .browser_for(
+            LABEL,
+            &DataStore::Ephemeral {
+                dir: profiles.path().join("ephemeral"),
+            },
+        )
+        .await
+        .expect("ephemeral store reuses agent browser");
+    assert!(Arc::ptr_eq(&warmed, &global));
+    assert!(Arc::ptr_eq(&warmed, &ephemeral));
 }

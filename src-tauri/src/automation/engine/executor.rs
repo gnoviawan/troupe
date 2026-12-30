@@ -14,6 +14,7 @@ use std::path::Path;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::chat;
 use super::nodes::{self, NodeError, NodeScope, NodeSuccess};
 use super::Engine;
 use crate::automation::graph;
@@ -21,6 +22,7 @@ use crate::automation::model::{
     wire_name, EdgeSource, MergeMode, Node, NodeId, NodeKind, NodeSpec, Port, Run, SettledStatus,
     Step, StepStatus,
 };
+use crate::automation::store::HOST_STOPPED_REASON;
 use crate::automation::template::LoopFrame;
 
 pub(super) const CANCELLED: &str = "cancelled";
@@ -33,9 +35,22 @@ pub(super) struct RunScope<'a> {
     pub cancel: &'a CancellationToken,
 }
 
+impl RunScope<'_> {
+    /// Why `cancel` fired: the host shutting down, or a person's cancel.
+    fn stop_reason(&self) -> &'static str {
+        if self.engine.host_stopped(self.run) {
+            HOST_STOPPED_REASON
+        } else {
+            CANCELLED
+        }
+    }
+}
+
 pub(super) struct Outcome {
     pub status: SettledStatus,
     pub stop_reason: Option<String>,
+    /// What the run's last `chat` node reported.
+    pub summary: Option<String>,
 }
 
 impl Outcome {
@@ -43,6 +58,15 @@ impl Outcome {
         Self {
             status: SettledStatus::Failed,
             stop_reason: Some(reason.into()),
+            summary: None,
+        }
+    }
+
+    fn skipped(reason: &str) -> Self {
+        Self {
+            status: SettledStatus::Skipped,
+            stop_reason: Some(reason.to_string()),
+            summary: None,
         }
     }
 
@@ -50,15 +74,17 @@ impl Outcome {
         Self {
             status: SettledStatus::Cancelled,
             stop_reason: Some(CANCELLED.to_string()),
+            summary: None,
         }
     }
 }
 
-/// How a walk ends: the run settles, or it parks on a `wait` or `approval`
-/// and resumes once the park ends.
+/// How a walk ends: the run settles, parks on a `wait` or `approval` and
+/// resumes once the park ends, or stops because the host is shutting down.
 pub(super) enum WalkResult {
     Settled(Outcome),
     Parked { wait_until: i64 },
+    HostStopped,
 }
 
 /// Why a region stopped before its last node.
@@ -67,6 +93,8 @@ pub(super) enum Stop {
     Failed { node: NodeId, message: String },
     /// A `fail` node ran.
     Halt(String),
+    /// A `chat` node could not start its turn now; the run did nothing.
+    Skipped(&'static str),
     Cancelled,
     Parked { wait_until: i64 },
 }
@@ -130,13 +158,19 @@ pub(super) async fn walk(scope: &RunScope<'_>) -> WalkResult {
         fired: walk.edges_from(&EdgeSource::Trigger, Port::Out),
         outputs: HashMap::new(),
     };
-    WalkResult::Settled(match walk.region(&mut region).await {
+    let ended = walk.region(&mut region).await;
+    WalkResult::Settled(match ended {
         Ok(()) => Outcome {
             status: SettledStatus::Succeeded,
             stop_reason: None,
+            summary: chat::summary(&top, &region.outputs),
         },
         Err(Stop::Failed { node, message }) => Outcome::failed(format!("{node}: {message}")),
         Err(Stop::Halt(message)) => Outcome::failed(message),
+        Err(Stop::Skipped(reason)) => Outcome::skipped(reason),
+        Err(Stop::Cancelled) if scope.stop_reason() == HOST_STOPPED_REASON => {
+            return WalkResult::HostStopped;
+        }
         Err(Stop::Cancelled) => Outcome::cancelled(),
         Err(Stop::Parked { wait_until }) => return WalkResult::Parked { wait_until },
     })
@@ -189,13 +223,20 @@ impl<'a> Walk<'a> {
                         region.outputs.insert(id.clone(), output);
                     }
                     if self.fire(region, id, Port::Error) == 0 {
-                        stop = Some(Stop::Failed {
-                            node: id.clone(),
-                            message,
+                        // A routine is one chat node, so its reason reads as
+                        // the run's own, without the node's name.
+                        stop = Some(if node.spec.kind() == NodeKind::Chat {
+                            Stop::Halt(message)
+                        } else {
+                            Stop::Failed {
+                                node: id.clone(),
+                                message,
+                            }
                         });
                     }
                 }
                 Err(NodeError::Halt(message)) => stop = Some(Stop::Halt(message)),
+                Err(NodeError::Skipped(reason)) => stop = Some(Stop::Skipped(reason)),
                 Err(NodeError::Cancelled) => stop = Some(Stop::Cancelled),
                 Err(NodeError::Parked { wait_until }) => return Err(Stop::Parked { wait_until }),
             }
@@ -284,7 +325,14 @@ impl<'a> Walk<'a> {
                 (StepStatus::Failed, output.clone(), Some(message.clone()))
             }
             Err(NodeError::Halt(message)) => (StepStatus::Failed, None, Some(message.clone())),
-            Err(NodeError::Cancelled) => (StepStatus::Failed, None, Some(CANCELLED.to_string())),
+            Err(NodeError::Skipped(reason)) => {
+                (StepStatus::Skipped, None, Some((*reason).to_string()))
+            }
+            Err(NodeError::Cancelled) => (
+                StepStatus::Failed,
+                None,
+                Some(self.scope.stop_reason().to_string()),
+            ),
             Err(NodeError::Parked { .. }) => return result,
         };
         let mut row = self.row(id, iteration, status);

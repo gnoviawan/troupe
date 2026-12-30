@@ -288,6 +288,30 @@ fn table() -> Vec<Row> {
             }),
         ),
         row(
+            "design_context",
+            EXECUTE,
+            exec(
+                "inspect.designContext",
+                json!({ "ids": [4, 5], "scope": "page" }),
+            ),
+            json!({}),
+            read(ids(&[4, 5])),
+        ),
+        row(
+            "design_context",
+            EXECUTE,
+            exec("inspect.designContext", json!({ "scope": "document" })),
+            json!({}),
+            read(Targets::Page),
+        ),
+        row(
+            "design_context",
+            EXECUTE,
+            exec("inspect.designContext", json!({})),
+            json!({}),
+            read(Targets::Selection),
+        ),
+        row(
             "select",
             EXECUTE,
             exec("select.set", json!({ "ids": [4] })),

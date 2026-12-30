@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use model::editor::images::{self, Source};
+use model::picture_bytes::picture_bytes;
 use rune::{Image, ImageCache, Waker};
 
 use crate::State;
@@ -27,9 +28,38 @@ pub struct EditorImages {
     stale: RefCell<BTreeSet<String>>,
     /// The active project's folder; local images must sit inside it.
     root: RefCell<Option<String>>,
+    /// SVG drawings in flight, newest last. The web decoder drops a request whose
+    /// handle died before the task runs, so each open preview keeps its own.
+    svg: RefCell<Vec<(String, Image)>>,
 }
 
 impl EditorImages {
+    /// The SVG buffer as a drawing (`SvgPreview`'s blob image).
+    pub fn raster_svg(&self, text: &str) -> Image {
+        const KEPT: usize = 8;
+        let found = self.svg.borrow().iter().position(|(held, _)| held == text);
+        if let Some(i) = found {
+            let mut held = self.svg.borrow_mut();
+            let image = held[i].1.clone();
+            let item = held.remove(i);
+            held.push(item);
+            return image;
+        }
+        let (w, h) = ui::editor::svg_points(text);
+        let image = self.cache.svg(text.as_bytes(), w.max(h), 2.0);
+        let mut held = self.svg.borrow_mut();
+        held.push((text.to_owned(), image.clone()));
+        if held.len() > KEPT {
+            held.remove(0);
+        }
+        image
+    }
+
+    /// How many SVG drawings this store is keeping alive.
+    pub(crate) fn svg_held(&self) -> usize {
+        self.svg.borrow().len()
+    }
+
     pub fn new(wake: Waker) -> Rc<Self> {
         Rc::new(EditorImages {
             cache: ImageCache::new(wake),
@@ -38,6 +68,7 @@ impl EditorImages {
             reading: RefCell::default(),
             stale: RefCell::default(),
             root: RefCell::default(),
+            svg: RefCell::default(),
         })
     }
 
@@ -50,7 +81,7 @@ impl EditorImages {
                 if let Some(found) = self.seen.borrow().get(key) {
                     return found.clone();
                 }
-                let image = crate::chat_images::data_url_bytes(key).map(|bytes| self.cache.load(bytes));
+                let image = crate::chat_images::data_url_bytes(key).map(|bytes| self.cache.load(picture_bytes(&bytes)));
                 self.seen.borrow_mut().insert(key.to_owned(), image.clone());
                 image
             }
@@ -82,7 +113,7 @@ impl EditorImages {
         if self.stale.borrow_mut().remove(path) {
             return true;
         }
-        let image = bytes.map(|b| self.cache.load(b));
+        let image = bytes.map(|b| self.cache.load(picture_bytes(&b)));
         self.seen.borrow_mut().insert(path.to_owned(), image);
         true
     }
@@ -108,13 +139,13 @@ impl EditorImages {
 impl State {
     /// Starts the reads the previews asked for since the last poll.
     pub(crate) fn pump_editor_images(&mut self) {
-        let Some(store) = self.editor_images.clone() else { return };
+        let Some(store) = self.session.editor_images.clone() else { return };
         store.set_root(self.active_project().and_then(|p| p.path.clone()));
         let wanted = store.take_wanted();
         if wanted.is_empty() {
             return;
         }
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => {
                 log::info!("[editor] reading {} preview image(s)", wanted.len());
                 for path in wanted {
@@ -131,14 +162,14 @@ impl State {
 
     /// A file was saved, renamed or deleted: the preview images read it again.
     pub(crate) fn editor_images_forget(&self, path: &str) {
-        if let Some(store) = &self.editor_images {
+        if let Some(store) = &self.session.editor_images {
             store.forget(path);
         }
     }
 
     /// Hands a raw read to the preview images; true when it was theirs.
     pub(crate) fn editor_image_read(&mut self, path: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
-        let Some(store) = &self.editor_images else { return false };
+        let Some(store) = &self.session.editor_images else { return false };
         if let Err((code, _)) = result
             && store.reading.borrow().contains(path)
         {

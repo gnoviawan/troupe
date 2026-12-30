@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { toast } from 'sonner'
 import { openNewChat } from '@/components/chat/new-chat/open-new-chat'
+import { revealQuickNotes } from '@/components/shell/column-tab-focus'
 import { toggleRailVisibility } from '@/components/shell/use-rail-toggle'
 import { useUpdateAppSetting, useUpdatePanelVisibility } from '@/hooks/use-app-settings'
 import { getShortcutTargetContext } from '@/layouts/workspace-layout/shortcut-target'
@@ -71,7 +72,11 @@ export function useWorkspaceKeyboard({
           : action === 'zoomOut'
             ? Math.max(uiZoomLevel - UI_ZOOM_STEP, UI_ZOOM_MIN)
             : UI_ZOOM_DEFAULT
-      if (next !== uiZoomLevel) updateAppSetting('uiZoomLevel', next)
+      // Snap away the binary noise of repeated 0.1 steps (1.1 - 0.1 is
+      // 1.0000000000000002), so a displayed 100% compares equal to Reset's
+      // `resetValue` in SettingsStepper and Reset goes inert.
+      const snapped = Math.round(next * 100) / 100
+      if (snapped !== uiZoomLevel) updateAppSetting('uiZoomLevel', snapped)
     },
     [uiZoomLevel, updateAppSetting]
   )
@@ -182,6 +187,7 @@ export function useWorkspaceKeyboard({
       if (matchesShortcut(e, getActiveKey('toggleFileExplorer'))) {
         if (!isInEditor && !isInInput && !isInTerminal) {
           e.preventDefault()
+          if (revealQuickNotes()) return
           void updatePanelVisibility('fileExplorerVisible', !isExplorerVisible).catch((error) => {
             toast.error(
               error instanceof Error ? error.message : 'Failed to update file explorer visibility'

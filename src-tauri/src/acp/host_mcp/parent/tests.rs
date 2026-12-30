@@ -52,6 +52,26 @@ fn register_returns_valid_port_token_provisional() {
 }
 
 #[test]
+fn dropping_the_server_stops_its_listener() {
+    let server = HostPlanServer::start(vec![], None);
+    let port = server.port();
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    assert!(crate::host_perimeter::is_owned_port(port));
+
+    drop(server);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "port {port} still accepts after the server dropped"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!crate::host_perimeter::is_owned_port(port));
+}
+
+#[test]
 fn unbound_call_is_rejected_before_bind() {
     // Before `bind_session` is called, the real session_id is unknown — a
     // call arriving in that window is rejected (the agent can't legally
@@ -340,7 +360,7 @@ fn ending_unprompted_work_keeps_a_prompt_turn_routable() {
 fn closing_a_session_drops_its_unprompted_route() {
     let server = HostPlanServer::start(vec![], None);
     server.begin_unprompted_work("agent-1", "sess-1");
-    server.unregister_session("sess-1");
+    server.unregister_session("agent-1", "sess-1");
     assert!(server.active_turns.routable("agent-1").is_empty());
 }
 
@@ -628,7 +648,7 @@ fn browser_failures_log_code_and_arg_key_names_never_values() {
         let expect_message = [
             (
                 "list_tabs",
-                "browser automation is only available on the desktop app",
+                "browser automation is unavailable: no Chrome, Edge or Chromium was found, or the server was started with --no-browser-host",
             ),
             ("navigate", &format!("invalid url: {SECRET_URL}")),
             ("click", "tab 'agent-gone' not found"),
@@ -1156,7 +1176,7 @@ fn unregister_session_clears_the_branch_attempt_flag() {
             .lock()
             .contains("sess-real"));
 
-        server.unregister_session("sess-real");
+        server.unregister_session("agent-1", "sess-real");
         assert!(!server
             .branch_attempted_for_session
             .lock()
@@ -1323,6 +1343,38 @@ fn cancelled_ask_user_resolves_the_call_instead_of_hanging() {
         assert!(reply["result"]["free_text"].is_null());
     });
     assert!(server.open_ask_ids().is_empty());
+}
+
+/// Another agent closing its copy of the chat leaves this one's calls waiting (#3485).
+#[test]
+fn an_agent_closing_its_copy_cancels_only_its_own_calls() {
+    let server = HostPlanServer::start(vec![], None);
+    let (port, token, provisional) = server.register_session("agent-1");
+    server.bind_session(&token, "sess-real");
+    server.begin_turn("agent-1", "sess-real");
+    let mut install = server.park_mcp_install_for_tests("mcp-1", "sess-real");
+
+    let runtime = Runtime::new().unwrap();
+    runtime.block_on(async {
+        let frame = ask_frame(&token, &provisional, "Continue?");
+        let call = tokio::spawn(async move { connect_and_send(port, &frame).await });
+        let question_id = wait_for_open_ask(&server).await;
+
+        server.cancel_agent_asks("agent-it-left", "sess-real");
+        assert_eq!(server.open_ask_ids(), [question_id]);
+        assert_eq!(server.open_mcp_install_ids(), ["mcp-1".to_string()]);
+        assert!(server.waits_for_user("agent-1", "sess-real"));
+        assert!(!server.waits_for_user("agent-it-left", "sess-real"));
+        assert!(!server.waits_for_user("agent-1", "another-chat"));
+
+        server.cancel_agent_asks("agent-1", "sess-real");
+        assert!(!server.waits_for_user("agent-1", "sess-real"));
+        let reply = call.await.unwrap();
+        assert_eq!(reply["result"]["cancelled"], true);
+        assert!(install.recv().await.is_some(), "the install card is told");
+    });
+    assert!(server.open_ask_ids().is_empty());
+    assert!(server.open_mcp_install_ids().is_empty());
 }
 
 #[test]
@@ -1639,6 +1691,87 @@ fn successful_reopen_with_no_earlier_token_keeps_the_new_one() {
     assert!(server.sessions.lock().contains_key(&token));
 }
 
+/// A reopen moved the chat to `agent-2`; `agent-1` still holds it and keeps
+/// working there, so its tool calls must keep authenticating.
+#[test]
+fn successful_reopen_on_another_agent_keeps_the_old_agents_token() {
+    let server = HostPlanServer::start(vec![Arc::new(CapturingSink::default())], None);
+    let (port, old_token, old_prov) = server.register_session("agent-1");
+    server.bind_session(&old_token, "sess-real");
+    server.begin_unprompted_work("agent-1", "sess-real");
+    let (_, new_token, _) = server.register_session("agent-2");
+    server.bind_reopen_session(&new_token, "sess-real");
+    server.settle_reopen_token("sess-real", &new_token, true);
+    let runtime = Runtime::new().unwrap();
+    let reply = runtime.block_on(plan_call(port, &old_token, &old_prov));
+    assert_eq!(reply["ok"], true, "{reply}");
+}
+
+/// The idle reaper stops `agent-1`, which once held the chat that now runs on
+/// `agent-2`. Only `agent-1`'s registration goes; the chat's state stays until
+/// `agent-2` lets it go too.
+#[test]
+fn unregistering_one_agent_keeps_another_agents_hold_on_the_session() {
+    let server = HostPlanServer::start(vec![Arc::new(CapturingSink::default())], None);
+    let (_, stale_token, stale_prov) = server.register_session("agent-1");
+    server.bind_session(&stale_token, "sess-real");
+    let (port, live_token, live_prov) = server.register_session("agent-2");
+    server.bind_session(&live_token, "sess-real");
+    server.begin_turn("agent-2", "sess-real");
+    server.plan_store.set("sess-real", Vec::new());
+
+    server.unregister_session("agent-1", "sess-real");
+    assert!(server.plan_store.get("sess-real").is_some());
+    let runtime = Runtime::new().unwrap();
+    let stale = runtime.block_on(plan_call(port, &stale_token, &stale_prov));
+    assert_eq!(stale["error"], "auth rejected", "{stale}");
+    let live = runtime.block_on(plan_call(port, &live_token, &live_prov));
+    assert_eq!(live["ok"], true, "{live}");
+
+    server.unregister_session("agent-2", "sess-real");
+    assert_eq!(server.tokens_bound_to("sess-real"), Vec::<String>::new());
+    assert!(server.plan_store.get("sess-real").is_none());
+}
+
+/// `agent-1` still holds the chat `agent-2` reopened. `agent-2` runs turns in
+/// that chat and another one; its token for the chat must route there, not be
+/// called ambiguous or sent to the other chat.
+#[test]
+fn a_shared_session_routes_to_the_tokens_own_session() {
+    let server = HostPlanServer::start(vec![Arc::new(CapturingSink::default())], None);
+    let (_, old_token, _) = server.register_session("agent-1");
+    server.bind_session(&old_token, "sess-real");
+    let (port, token, prov) = server.register_session("agent-2");
+    server.bind_session(&token, "sess-real");
+    let (_, other_token, _) = server.register_session("agent-2");
+    server.bind_session(&other_token, "sess-other");
+    server.begin_turn("agent-2", "sess-real");
+    server.begin_turn("agent-2", "sess-other");
+
+    let runtime = Runtime::new().unwrap();
+    let reply = runtime.block_on(plan_call(port, &token, &prov));
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(server.plan_store.get("sess-real").is_some());
+    assert!(server.plan_store.get("sess-other").is_none());
+}
+
+/// `agent-1` exits while `agent-2` is still reopening the chat. The pending
+/// reopen may fail and leave no token behind, so it does not keep the chat's
+/// state alive; its token survives for the reopen to settle.
+#[test]
+fn a_pending_reopen_does_not_keep_an_exited_agents_session_state() {
+    let server = HostPlanServer::start(vec![], None);
+    let (_, old_token, _) = server.register_session("agent-1");
+    server.bind_session(&old_token, "sess-real");
+    let (_, new_token, _) = server.register_session("agent-2");
+    server.bind_reopen_session(&new_token, "sess-real");
+    server.plan_store.set("sess-real", Vec::new());
+
+    server.unregister_session("agent-1", "sess-real");
+    assert!(server.plan_store.get("sess-real").is_none());
+    assert_eq!(server.tokens_bound_to("sess-real"), vec![new_token]);
+}
+
 /// Stub host that echoes the args it received as the reply data.
 struct EchoHost;
 impl crate::browser_automation::BrowserHost for EchoHost {
@@ -1705,10 +1838,12 @@ fn read_chat_metadata(
         log_epoch: None,
         head_ahead_of_durable: false,
         sweep_checkpoint: None,
+        open_work_checkpoint: None,
         continued_from: None,
         kind: crate::acp::session_persistence::SessionKind::Project,
         quick_chat_id: None,
         started_by: None,
+        mcp_server_ids: None,
     }
 }
 

@@ -22,7 +22,8 @@ fn recorded(effect: &Effect) -> Option<Value> {
         }
         Effect::Toast { message } => json!({ "kind": "toast", "level": "error", "message": message }),
         Effect::ReconcileWorktree { cwd } => json!({ "kind": "reconcileWorktree", "cwd": cwd }),
-        Effect::ScheduleDiffStat { .. } | Effect::Settled { .. } => return None,
+        // Rune-side effects: the store pool's timer and the project store's branch copy.
+        Effect::ScheduleDiffStat { .. } | Effect::ScheduleTrackedTimeout { .. } | Effect::BranchSynced { .. } | Effect::Settled { .. } => return None,
     })
 }
 

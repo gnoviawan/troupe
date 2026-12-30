@@ -1,12 +1,12 @@
 //! Settings, About on the desktop (`settings_about`): the version card (`VersionCard`: "Troupe vX", the status
 //! line, one action and the band under it) and the Updates group (`UpdatesGroup`: the release
-//! channel, with Stable shown disabled until Stable Rune builds exist, and the Nightly notice).
+//! channel and the Nightly notice).
 
-use model::updater::{self, Action, CHANNELS, Card, Dot, STABLE_HINT};
+use model::updater::{self, Action, CHANNELS, Card, Dot};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
-use ui::settings::{Tone, card, described, segmented, setting, toned_notice};
-use ui::type_::sans;
+use ui::settings::{Tone, card, described, segmented, setting, switch_row, toned_notice};
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -18,7 +18,7 @@ pub fn card_model(s: &State) -> Card {
         .updater
         .last_checked
         .map(|at| model::automations::format::format_date_time(at, crate::ids::now_ms(), crate::automations_view::offset_min()));
-    updater::card(&s.updater, s.update_channel(), checked.as_deref())
+    updater::card(&s.updater, s.update_channel(), checked.as_deref(), s.updates_managed())
 }
 
 fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
@@ -36,11 +36,11 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     if busy {
         return el;
     }
-    el.on_press_tx(move |s: &mut State, tx: &mut Tx| match action {
+    el.on_press(move |s: &mut State, tx: &mut Tx| match action {
         Action::Check => s.updater_check(false),
         Action::Download => s.updater_download(),
-        Action::Install => s.updater_install(tx),
-        Action::Retry(step) => s.updater_retry(step, tx),
+        Action::Install => s.updater_install_ask(),
+        Action::Retry(step) => s.updater_retry(step),
         Action::Busy => {}
     })
 }
@@ -82,13 +82,13 @@ pub fn version_card(s: &State, t: &'static Tokens, hooks: &UpdaterHooks) -> El {
     } else {
         c.muted_foreground
     };
-    status = status.child(text(m.line.clone()).font(sans(12.0, 400.0, 16.0)).color(ink).single_line());
+    status = status.child(text(m.line.clone()).font(TEXT_XS).color(ink).single_line());
     let title = row()
         .key("title")
         .gap(6.0)
         .items_end()
-        .child(text("Troupe").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-        .child(text(format!("v{}", (hooks.version)())).key("app-version").font(ui::type_::mono(12.0, 400.0, 16.0)).color(c.secondary_foreground));
+        .child(text("Troupe").font(TEXT_SM_MEDIUM).color(c.foreground))
+        .child(text(format!("v{}", (hooks.version)())).key("app-version").font(ui::type_::MONO_XS).color(c.secondary_foreground));
     let mut head = row()
         .key("version-row")
         .w_full()
@@ -114,11 +114,11 @@ pub fn version_card(s: &State, t: &'static Tokens, hooks: &UpdaterHooks) -> El {
         }
         for (i, line) in m.band.iter().enumerate() {
             let (font, ink) = if m.danger && i == 0 {
-                (sans(12.0, 400.0, 16.0), c.foreground)
+                (TEXT_XS, c.foreground)
             } else if m.danger {
-                (ui::type_::mono(12.0, 400.0, 16.0), c.muted_foreground)
+                (ui::type_::MONO_XS, c.muted_foreground)
             } else {
-                (sans(12.0, 400.0, 16.0), c.muted_foreground)
+                (TEXT_XS, c.muted_foreground)
             };
             band = band.child(text(line.clone()).font(font).color(ink).wrap().key(format!("band-{i}")));
         }
@@ -138,16 +138,40 @@ pub fn updates_group(s: &State, t: &'static Tokens) -> El {
     let options: Vec<(&str, Option<usize>)> = CHANNELS.iter().map(|r| (r.label, None)).collect();
     let control = segmented(t, "release-channel", "Release channel", &options, chosen, false, move |i, e| {
         let row = CHANNELS[i];
-        if !row.channel.selectable() || busy {
-            return e.disabled(true).opacity(0.5).label(if row.channel.selectable() { row.label.to_owned() } else { format!("{} ({STABLE_HINT})", row.label) });
+        if busy {
+            return e.disabled(true).opacity(0.5).label(row.label.to_owned());
         }
         e.on_press(move |s: &mut State| s.set_update_channel(row.channel))
     });
-    let description = format!("{} {STABLE_HINT}.", current.row().description);
-    let channel_row = setting(t, "release-channel-row", "Release channel", &description, Some(control));
-    let mut content = vec![card(t, "updates-card", vec![channel_row])];
+    let channel_row = setting(t, "release-channel-row", "Release channel", current.row().description, Some(control));
+    let mut content = vec![card(t, "updates-card", vec![channel_row, automatic_switch(s, t)])];
     if current == updater::Channel::Nightly {
         content.push(toned_notice(t, "nightly-notice", Tone::Warning, updater::NIGHTLY_NOTICE));
     }
     described(t, "updates", "Updates", "Release channel and automatic update checks.", vec![], content)
+}
+
+/// The switch on its own, for a desktop build that has no updater yet. The same row sits in
+/// [`updates_group`] when the updater is installed.
+pub fn automatic_group(s: &State, t: &'static Tokens) -> El {
+    described(
+        t,
+        "updates",
+        "Updates",
+        "Release channel and automatic update checks.",
+        vec![],
+        vec![card(t, "updates-card", vec![automatic_switch(s, t)])],
+    )
+}
+
+fn automatic_switch(s: &State, t: &'static Tokens) -> El {
+    let on = s.automatic_checks_on();
+    switch_row(
+        t,
+        "auto-update",
+        "Check for updates automatically",
+        "Troupe checks for a new version from time to time.",
+        on,
+        move |e| e.on_press(move |s: &mut State| s.set_automatic_checks(!on)),
+    )
 }

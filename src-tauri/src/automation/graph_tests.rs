@@ -276,7 +276,7 @@ fn rule7_agent_schema_and_bounds() {
         &sample_automation(),
         "extract",
         json!({ "kind": "agent", "agent_id": "claude", "prompt": "{{nodes.fetch.output}}",
-                "output_schema": { "type": "object", "format": "x" }, "timeout_ms": 900001, "max_attempts": 4 }),
+                "output_schema": { "type": "object", "format": "x" }, "timeout_ms": 21_600_001, "max_attempts": 4 }),
     );
     assert_eq!(
         codes(&a),
@@ -285,6 +285,23 @@ fn rule7_agent_schema_and_bounds() {
             at(IssueCode::AgentTimeoutOutOfRange, "extract"),
             at(IssueCode::AgentMaxAttemptsOutOfRange, "extract"),
         ]
+    );
+}
+
+#[test]
+fn rule7_an_agent_may_run_for_up_to_six_hours() {
+    let with_timeout = |timeout_ms: u64| {
+        set_spec(
+            &sample_automation(),
+            "extract",
+            json!({ "kind": "agent", "agent_id": "claude", "prompt": "{{trigger.kind}}",
+                    "output_schema": { "type": "object" }, "timeout_ms": timeout_ms, "max_attempts": 1 }),
+        )
+    };
+    assert_eq!(codes(&with_timeout(21_600_000)), vec![]);
+    assert_eq!(
+        codes(&with_timeout(21_600_001)),
+        vec![at(IssueCode::AgentTimeoutOutOfRange, "extract")]
     );
 }
 
@@ -341,7 +358,7 @@ fn rule9_an_agent_reading_untrusted_data_may_not_send_data_out_or_edit() {
         "extract",
         agent_spec(
             "Summarize {{nodes.fetch.output.items}}",
-            json!(["read", "execute", "edit", "fetch", "other"]),
+            json!(["read", "edit", "fetch", "other"]),
         ),
     );
     assert_eq!(
@@ -350,7 +367,7 @@ fn rule9_an_agent_reading_untrusted_data_may_not_send_data_out_or_edit() {
             (
                 IssueCode::UntrustedAgentOutboundTool,
                 "extract".to_string(),
-                "this agent's prompt reads untrusted data (an http response, an MCP tool result, or the output of an agent that can fetch, run commands or use other tools), so it may not use: execute, edit, fetch, other".to_string(),
+                "this agent's prompt reads untrusted data (an http response, an MCP tool result, or the output of an agent that can fetch, run commands or use other tools), so it may not use: edit, fetch, other".to_string(),
             ),
             (
                 IssueCode::OutboundAgentFileTool,
@@ -371,7 +388,7 @@ fn rule9_an_agent_reading_untrusted_data_may_not_send_data_out_or_edit() {
 }
 
 #[test]
-fn rule9_an_agent_may_run_commands_and_use_files_together() {
+fn rule9_an_agent_that_runs_commands_may_use_every_tool_kind() {
     let command_line = set_spec(
         &sample_automation(),
         "extract",
@@ -381,14 +398,48 @@ fn rule9_an_agent_may_run_commands_and_use_files_together() {
         ),
     );
     assert_eq!(codes(&command_line), vec![]);
-    let fetching = set_spec(
+    let full = set_spec(
         &sample_automation(),
         "extract",
-        agent_spec("Look up {{trigger.kind}}", json!(["execute", "fetch", "read"])),
+        agent_spec(
+            "Build the video for {{trigger.kind}}",
+            json!(["read", "search", "edit", "execute", "other"]),
+        ),
+    );
+    assert_eq!(codes(&full), vec![]);
+    let without_execute = set_spec(
+        &sample_automation(),
+        "extract",
+        agent_spec("Look up {{trigger.kind}}", json!(["read", "other"])),
     );
     assert_eq!(
-        codes(&fetching),
-        vec![at(IssueCode::OutboundAgentFileTool, "extract")]
+        messages(&without_execute),
+        vec![(
+            IssueCode::OutboundAgentFileTool,
+            "extract".to_string(),
+            "this agent can take in untrusted data with other, so it may not also use: read"
+                .to_string(),
+        )]
+    );
+}
+
+#[test]
+fn rule9_execute_does_not_lift_the_untrusted_prompt_rule() {
+    let untrusted = set_spec(
+        &sample_automation(),
+        "extract",
+        agent_spec(
+            "Summarize {{nodes.fetch.output.items}}",
+            json!(["execute", "other", "edit"]),
+        ),
+    );
+    assert_eq!(
+        messages(&untrusted),
+        vec![(
+            IssueCode::UntrustedAgentOutboundTool,
+            "extract".to_string(),
+            "this agent's prompt reads untrusted data (an http response, an MCP tool result, or the output of an agent that can fetch, run commands or use other tools), so it may not use: execute, other, edit".to_string(),
+        )]
     );
 }
 
@@ -412,6 +463,32 @@ fn rule9_an_agent_that_reaches_out_taints_the_agents_that_read_its_output() {
         codes(&with_writer),
         vec![at(IssueCode::UntrustedAgentOutboundTool, "writer")]
     );
+}
+
+#[test]
+fn rule9_sub_agents_hold_only_the_nodes_tools_so_they_neither_need_trust_nor_taint() {
+    let untrusted_prompt = set_spec(
+        &sample_automation(),
+        "extract",
+        agent_spec(
+            "Summarize {{nodes.fetch.output.items}}",
+            json!(["read", "agents"]),
+        ),
+    );
+    assert_eq!(codes(&untrusted_prompt), vec![]);
+    let reader = apply(
+        &set_spec(
+            &sample_automation(),
+            "extract",
+            agent_spec("Review {{trigger.kind}}", json!(["read", "agents"])),
+        ),
+        json!([
+            { "op": "add_node", "node": { "id": "writer", "label": "Write", "spec":
+                agent_spec("Save {{nodes.extract.output.summary}}", json!(["edit"])) } },
+            { "op": "connect", "edge": { "from": "check", "port": "false", "to": "writer" } }
+        ]),
+    );
+    assert_eq!(codes(&reader), vec![]);
 }
 
 #[test]

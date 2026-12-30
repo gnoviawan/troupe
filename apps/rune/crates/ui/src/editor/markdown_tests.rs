@@ -33,6 +33,34 @@ fn view(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     super::view(s, |e| e, |e| e, t, &path).unwrap_or_else(rune::el)
 }
 
+/// The document view with the app's Mermaid views, as the shell gives it.
+fn view_with_diagrams(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
+    let t = theme::tokens("termul", true);
+    let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
+    let pane = |_: &Editors, _: &str| rune::el();
+    let host = super::PreviewHost { diagrams: Some(diagram_hooks()), ..super::PreviewHost::new(&pane) };
+    super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
+}
+
+/// The phone shell's document view, where `EditorToolbar` hides the stats line.
+fn view_phone(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
+    let t = theme::tokens("termul", true);
+    let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
+    let pane = |_: &Editors, _: &str| rune::el();
+    let host = super::PreviewHost { phone: true, ..super::PreviewHost::new(&pane) };
+    super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
+}
+
+fn diagram_hooks() -> crate::markdown::DiagramHooks<Editors> {
+    use std::rc::Rc;
+    crate::markdown::DiagramHooks {
+        view: Rc::new(|_: &str| model::diagram_view::PanZoom::default()),
+        act: Rc::new(|_: &mut Editors, _: &str, _: model::diagram_view::Action, _: &mut rune::Tx| {}),
+        open: Rc::new(|_: &mut Editors, _: crate::markdown::ZoomedDiagram| {}),
+        viewport: Rc::new(|_: &mut Editors, _: [f32; 2]| {}),
+    }
+}
+
 /// `path` opened with `disk` read from the host, in a headless window.
 fn open(path: &str, disk: &str) -> Runtime<Editors> {
     let mut e = Editors::default();
@@ -42,6 +70,20 @@ fn open(path: &str, disk: &str) -> Runtime<Editors> {
     e.effects.clear();
     e.focused = Some(path.to_owned());
     let mut rt = Runtime::new(e, view, (1000.0, 2400.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt
+}
+
+/// [`open`], with the app's Mermaid views in the document view.
+fn open_with_diagrams(path: &str, disk: &str) -> Runtime<Editors> {
+    let mut e = Editors::default();
+    e.open(path, None);
+    let read = Read { content: disk.to_owned(), modified_at: 1.0, content_hash: Some(sha256_hex(disk)) };
+    e.step(Event::Loaded { path: path.to_owned(), result: Ok(read) });
+    e.effects.clear();
+    e.focused = Some(path.to_owned());
+    let mut rt = Runtime::new(e, view_with_diagrams, (1000.0, 2400.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
     rt
@@ -93,7 +135,7 @@ fn twenty_fixtures_open_walk_and_save_byte_for_byte() {
         let (k, m) = ctrl('s');
         key(&mut rt, &path, k, m);
         let doc = &rt.state.docs.docs[&path];
-        assert_eq!(rt.state.effects, [Effect::Saved { path: path.clone(), clean: true }], "{name}: nothing to write");
+        assert_eq!(rt.state.effects, [Effect::Saved { path: path.clone(), clean: true, wrote: false }], "{name}: nothing to write");
         assert_eq!(doc.disk_text().as_bytes(), bytes.as_slice(), "{name}: the buffer is the file's bytes");
     }
 }
@@ -147,7 +189,73 @@ fn the_caret_block_draws_as_source_and_a_mermaid_fence_as_a_diagram_elsewhere() 
 }
 
 #[test]
+fn a_mermaid_fence_in_the_document_view_has_the_chat_zoom_toolbar() {
+    let path = "/p/flow.md";
+    let disk = "```mermaid\ngraph TD\n  A-->B\n```\n";
+    let mut rt = open_with_diagrams(path, disk);
+    rt.update(|e, _| e.focused = None);
+    rt.frame(0.016);
+    let shown = keys(&rt);
+    assert!(shown.iter().any(|k| k.starts_with("diagram-zoom-in-")), "Zoom in on the document's diagram");
+    assert!(shown.iter().any(|k| k.starts_with("diagram-zoom-out-")), "Zoom out");
+    assert!(shown.iter().any(|k| k.starts_with("diagram-reset-")), "Reset view");
+    assert!(!shown.iter().any(|k| k.starts_with("diagram-fullscreen-")), "React's editor preview has no fullscreen");
+}
+
+#[test]
+fn the_document_toolbar_shows_word_count_and_read_time_on_desktop() {
+    let path = "/p/docs/guide.md";
+    let rt = open(path, "# Hello world\n");
+    let key = format!("editor-doc-stats-{path}");
+    let stats = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).expect("the stats line is drawn");
+    assert_eq!(stats.text.as_deref(), Some("2 words · 1 min read"), "the label is React's format");
+}
+
+#[test]
+fn the_document_toolbar_has_no_stats_line_on_a_phone() {
+    let path = "/p/docs/guide.md";
+    let mut e = Editors::default();
+    e.open(path, None);
+    let disk = "# Hello world\n";
+    let read = Read { content: disk.to_owned(), modified_at: 1.0, content_hash: Some(sha256_hex(disk)) };
+    e.step(Event::Loaded { path: path.to_owned(), result: Ok(read) });
+    e.effects.clear();
+    let mut rt = Runtime::new(e, view_phone, (390.0, 844.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    assert!(rt.find(&format!("editor-doc-stats-{path}")).is_none(), "EditorToolbar hides it on the mobile shell");
+}
+
+#[test]
+fn an_svg_preview_uses_the_files_own_size() {
+    assert_eq!(super::svg_points(r#"<svg width="32" height="16"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points(r#"<svg width="32px" height="16px"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 40 20"></svg>"#), (40.0, 20.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0,0,24,24"></svg>"#), (24.0, 24.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0, 0, 32, 16"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points("<svg></svg>"), (300.0, 150.0));
+    assert_eq!(
+        super::svg_points(r#"<svg viewBox="0 0 24 24"><rect width="10" height="10"/></svg>"#),
+        (24.0, 24.0)
+    );
+    assert_eq!(
+        super::svg_points(r#"<svg stroke-width="2" viewBox="0 0 32 16"></svg>"#),
+        (32.0, 16.0)
+    );
+    assert_eq!(
+        super::svg_points(r#"<svg width="100%" height="100%" viewBox="0 0 40 20"></svg>"#),
+        (40.0, 20.0)
+    );
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 8000 8000"></svg>"#), (300.0, 150.0));
+    assert_eq!(super::svg_points(r#"<svg width="10€" height="10"></svg>"#), (300.0, 10.0));
+}
+
+#[test]
 fn only_markdown_files_have_the_document_view() {
+    assert!(super::is_svg("/p/logo.svg"));
+    assert!(super::is_svg("/p/LOGO.SVG"));
+    assert!(!super::is_svg("/p/.svg"));
+    assert!(!super::is_svg("/p/main.rs"));
     assert!(super::is_markdown("/p/README.md"));
     assert!(super::is_markdown("/p/NOTES.MD"));
     assert!(!super::is_markdown("/p/.md"));
@@ -181,7 +289,7 @@ fn html_view(s: &Editors, _cx: &mut rune::Cx<Editors>, phone: bool) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, p: &str| rune::el().key(format!("app-preview-{p}"));
-    let host = super::PreviewHost { phone, html: &pane };
+    let host = super::PreviewHost { phone, ..super::PreviewHost::new(&pane) };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -298,13 +406,15 @@ fn a_markdown_file_has_an_outline_panel_whose_rows_jump_and_whose_toggle_hides_i
 #[test]
 fn the_outline_footer_top_is_a_focusable_button_that_returns_to_the_first_line() {
     let path = "/p/top.md";
-    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n");
+    // The footer shows once the document scrolls (`progress?.canScroll`), so the text is long.
+    let text = format!("# Guide\n\n## Install\n\n{}", "Text\n\n".repeat(400));
+    let mut rt = open(path, &text);
     tap(&mut rt, &format!("toc-row-{path}-2:Install:0"));
     assert_eq!(rt.state.docs.docs[path].editor.line_col(), (3, 1));
     let top = rt
         .elements()
         .iter()
-        .find(|e| e.key.as_deref() == Some(&format!("toc-top-{path}")))
+        .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("toc-top-{path}")))
         .cloned()
         .expect("outline footer Top button");
     assert_eq!(top.role, "button");
@@ -393,4 +503,175 @@ fn outline_arrows_move_focus_and_a_leaf_ignores_left_and_right() {
     assert_eq!(row_info(&rt, &parent).expect("parent row").expanded, Some(true), "a leaf's arrows leave its parent open");
     press(&mut rt, Key::Up);
     assert_eq!(focused_key(&rt).as_deref(), Some(parent.as_str()), "Up moves back");
+}
+
+#[test]
+fn an_svg_opens_as_a_preview_and_source_shows_the_markup() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+    let path = "/p/logo.svg";
+    let mut rt = open(path, svg);
+    assert!(rt.state.previewing(path));
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-preview")), "preview draws the image");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-checker")), "the drawing sits on the checkerboard");
+    rt.update(|e, _| e.set_preview(path, false));
+    rt.frame(0.02);
+    assert!(!rt.state.previewing(path));
+    assert!(rt.elements().iter().filter(|e| !e.exiting).all(|e| e.key.as_deref() != Some("svg-preview")));
+    assert!(rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("editor-surface-"))), "source shows the editor");
+}
+
+#[test]
+fn each_diagrams_controls_are_keyed_by_its_ordinal_not_its_line() {
+    let path = "/p/two.md";
+    let disk = "```mermaid\ngraph TD\n  A-->B\n```\n\n# Mid\n\n```mermaid\ngraph TD\n  C-->D\n```\n";
+    let mut rt = open_with_diagrams(path, disk);
+    rt.update(|e, _| e.focused = None);
+    rt.frame(0.016);
+    let shown = keys(&rt);
+    let zoom_in = |ordinal: usize| format!("diagram-zoom-in-editor-diagram-{path}-{ordinal}-0");
+    assert!(shown.iter().any(|k| *k == zoom_in(0)), "the first diagram's controls: {shown:?}");
+    assert!(shown.iter().any(|k| *k == zoom_in(1)), "the second diagram's controls: {shown:?}");
+}
+
+#[test]
+fn closing_a_file_drops_the_diagram_views_it_kept() {
+    let mut e = Editors::default();
+    let mut kept = model::diagram_view::PanZoom::default();
+    kept.apply(model::diagram_view::Action::ZoomIn);
+    e.diagram_views.insert("editor-diagram-/p/a.md-0-0".into(), kept);
+    e.diagram_views.insert("editor-diagram-/p/b.md-0-0".into(), kept);
+    e.diagram_views.insert("editor-diagram-/p/a.md-notes.md-0-0".into(), kept);
+    e.open("/p/a.md", None);
+    e.close("/p/a.md");
+    assert!(!e.diagram_views.contains_key("editor-diagram-/p/a.md-0-0"), "the closed file's diagram view goes");
+    assert!(e.diagram_views.contains_key("editor-diagram-/p/b.md-0-0"), "another file's view stays");
+    assert!(
+        e.diagram_views.contains_key("editor-diagram-/p/a.md-notes.md-0-0"),
+        "a file whose name starts with the closed file's name keeps its views"
+    );
+}
+
+#[test]
+fn a_link_press_in_the_document_view_reaches_the_apps_link_hook() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::markdown::{LinkTarget, OnLink, classify};
+
+    let seen: Rc<RefCell<Vec<LinkTarget>>> = Rc::default();
+    let sink = seen.clone();
+    let on_link: OnLink<Editors> = Rc::new(move |_, target, _| sink.borrow_mut().push(target));
+    let hooks = super::markdown::hooks::<Editors>("/p/a.md", None, Some(&on_link));
+    (hooks.on_link)(&mut Editors::default(), classify("https://example.com"), &mut rune::Tx::default());
+    assert_eq!(*seen.borrow(), [LinkTarget::Url("https://example.com".into())]);
+    // No hook given: a press does nothing and does not panic.
+    let inert = super::markdown::hooks::<Editors>("/p/a.md", None, None);
+    (inert.on_link)(&mut Editors::default(), classify("https://example.com"), &mut rune::Tx::default());
+    assert_eq!(seen.borrow().len(), 1);
+}
+
+#[test]
+fn the_document_view_hands_its_confirm_the_href_as_written() {
+    use crate::markdown::{LinkTarget, link_target};
+
+    let on_link: crate::markdown::OnLink<Editors> = std::rc::Rc::new(|_, _, _| {});
+    assert!(super::markdown::hooks::<Editors>("/p/a.md", None, Some(&on_link)).href_as_written);
+    assert!(!super::markdown::hooks::<Editors>("/p/a.md", None, None).href_as_written);
+    // `createExternalLinkClickExtension` confirms the pressed href, query and fragment kept.
+    assert_eq!(link_target("./report.html?view=print#section", true), LinkTarget::Url("./report.html?view=print#section".into()));
+    assert_eq!(link_target("file:///tmp/a.md", true), LinkTarget::Url("file:///tmp/a.md".into()));
+    assert_eq!(link_target("#intro", true), LinkTarget::Fragment("intro".into()), "a fragment stays inside the document");
+    assert_eq!(link_target("mailto:123@example.com", true), LinkTarget::Url("mailto:123@example.com".into()), "classify would call it a file");
+    // Chat keeps classifying: a relative link names a file.
+    assert_eq!(link_target("./report.html?view=print", false), LinkTarget::File("./report.html".into()));
+}
+
+/// The tooltip of segment `i` of `path`'s view-mode track.
+fn mode_help(rt: &Runtime<Editors>, path: &str, i: usize) -> Option<String> {
+    let key = format!("editor-view-mode-{path}/{i}");
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).and_then(|e| e.help)
+}
+
+#[test]
+fn the_view_mode_buttons_carry_reacts_titles() {
+    // `EditorToolbar.tsx` VIEW_MODE_SEGMENTS: Markdown has Preview and Source.
+    let md = open("/p/m.md", "# a\n");
+    assert_eq!(mode_help(&md, "/p/m.md", 0).as_deref(), Some("Switch to preview mode"));
+    assert_eq!(mode_help(&md, "/p/m.md", 1).as_deref(), Some("Switch to source mode"));
+    // HTML adds Split between them.
+    let html = open_html(false);
+    let path = "/p/site/index.html";
+    assert_eq!(mode_help(&html, path, 0).as_deref(), Some("Switch to preview mode"));
+    assert_eq!(mode_help(&html, path, 1).as_deref(), Some("Show source and preview side by side"));
+    assert_eq!(mode_help(&html, path, 2).as_deref(), Some("Switch to source mode"));
+    // A source file's only mode is Source.
+    let rs = open("/p/main.rs", "fn main() {}\n");
+    assert_eq!(mode_help(&rs, "/p/main.rs", 0).as_deref(), Some("Switch to source mode"));
+}
+
+/// Where the heading `line` (from 0) stands, from the top of the document's viewport.
+fn stands_at(rt: &Runtime<Editors>, path: &str, line: usize) -> (f32, f32) {
+    let found = rt.elements();
+    let rect = |key: &str| found.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key}")).rect;
+    let view = rect(&super::view::surface_key(path));
+    (rect(&super::view::caret_key(path, line))[1] - view[1], view[3])
+}
+
+#[test]
+fn an_outline_click_shows_the_heading_with_its_section() {
+    let path = "/p/long.md";
+    let filler = "Text\n\n".repeat(200);
+    let mut rt = open(path, &format!("# Guide\n\n{filler}## Install\n\n{filler}"));
+    let install = 402;
+    for preview in [true, false] {
+        rt.update(|e, _| e.set_preview(path, preview));
+        rt.frame(0.05);
+        tap(&mut rt, &format!("toc-top-{path}"));
+        rt.frame(0.1);
+        tap(&mut rt, &format!("toc-row-{path}-2:Install:0"));
+        for n in 0..40 {
+            rt.frame(0.2 + f64::from(n) * 0.05);
+        }
+        let (at, height) = stands_at(&rt, path, install);
+        if preview {
+            assert!(at.abs() < 40.0, "on top of the document: {at}");
+        } else {
+            assert!((at - height / 2.0).abs() < 60.0, "in the middle of the source: {at} of {height}");
+        }
+    }
+}
+
+/// The rows far from the screen aren't drawn, and going there has to scroll all the same.
+#[test]
+fn the_keyboard_find_and_go_to_line_show_where_they_went() {
+    let path = "/p/long.rs";
+    let mut rt = open(path, &format!("{}needle\n{}", "let x = 1;\n".repeat(700), "let x = 1;\n".repeat(700)));
+    let shows = |rt: &mut Runtime<Editors>, at: f64, line: usize| {
+        for n in 0..10 {
+            rt.frame(at + f64::from(n) * 0.05);
+        }
+        let (y, height) = stands_at(rt, path, line);
+        assert!(y >= 0.0 && y <= height, "line {line} at {y} of {height}");
+    };
+    let key = |key: Key, mods: Mods| KeyEvent { key, mods };
+    rt.update(|_, tx| tx.focus(super::view::surface_key(path), false));
+    rt.frame(0.1);
+    rt.key(key(Key::End, Mods { ctrl: true, cmd: true, ..Mods::default() }));
+    shows(&mut rt, 1.0, 1400);
+    rt.update(|e, tx| {
+        e.key(path, &key(Key::Command('f'), Mods { cmd: true, ..Mods::default() }));
+        *e.field(path, super::Field::Query) = rune::TextEdit::new("needle".to_owned());
+        tx.focus(super::view::field_key(path, super::Field::Query), false);
+    });
+    rt.frame(2.0);
+    rt.key(key(Key::Enter, Mods::default()));
+    shows(&mut rt, 3.0, 700);
+    rt.update(|e, tx| {
+        e.key(path, &key(Key::Command('g'), Mods { ctrl: true, cmd: !cfg!(target_os = "macos"), ..Mods::default() }));
+        e.field(path, super::Field::GoTo).text = "3".into();
+        tx.focus(super::view::field_key(path, super::Field::GoTo), false);
+    });
+    rt.frame(4.0);
+    rt.key(key(Key::Enter, Mods::default()));
+    shows(&mut rt, 5.0, 2);
 }

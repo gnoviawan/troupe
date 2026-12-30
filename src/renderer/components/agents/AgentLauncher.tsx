@@ -24,6 +24,7 @@ import {
 import { type LauncherTarget, useLauncherPlace } from '@/components/agents/launcher/launcher-target'
 import { LauncherOverlayChrome } from '@/components/agents/launcher/overlay-chrome'
 import {
+  launchIsolationForProject,
   persistedIsolationMode,
   prepareLaunchWorktree
 } from '@/components/agents/launcher/prepare-launch-worktree'
@@ -126,10 +127,22 @@ import {
 } from '@/lib/agents/supported-acp-agents'
 import { dialogApi, persistenceApi } from '@/lib/api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
+import { requestLaunchFocus } from '@/lib/composer/launch-focus'
+import { fileMentionBlocks } from '@/lib/composer/retry-wire'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
+import { mergeRecoveredPrompt, onRecoveredLaunchDraft } from '@/lib/launch-draft-recovery'
 import { logFrontendError } from '@/lib/log-api'
+import { replaceCommandTokensInline } from '@/lib/skill-tokens'
 import { platform as osPlatform } from '@/lib/tauri-os'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import {
+  handoffLaunchToComputer,
+  launchBaseBranch,
+  paneInVisibleTree,
+  provisionSelectedComposerRepo,
+  resolveDifferentTargetHostId
+} from '@/lib/troupe-connect/launch-handoff'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
 import { READ_ONLY_SERVER_REASON } from '@/lib/write-gate'
 import {
@@ -695,6 +708,19 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
       cancelled = true
     }
   }, [launchDraftKey])
+  // A cross-computer launch that could not start puts its prompt back while
+  // this composer is already mounted and hydrated; the hydration effect above
+  // only runs on a key change, so take the prompt directly.
+  useEffect(
+    () =>
+      onRecoveredLaunchDraft((draft) => {
+        if (!paneId || draft.paneId !== paneId || draft.projectId !== activeProjectId) return
+        const next = mergeRecoveredPrompt(launchDraftValueRef.current, draft.text)
+        launchDraftValueRef.current = next
+        setPrompt(next)
+      }),
+    [paneId, activeProjectId]
+  )
   useEffect(() => {
     if (!launchDraftKey) return
     if (!launchDraftHydratedRef.current) return
@@ -754,7 +780,8 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           values ??
           savedModelValues(
             activeConfigId ? await readComposerOptions(activeConfigId) : null,
-            valueId
+            valueId,
+            effectiveConfigOptions
           )
         if (seq !== modelPickSeqRef.current || activeConfigIdRef.current !== activeConfigId) return
         setPendingOptions((prev) =>
@@ -962,6 +989,11 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     const defaultAgent = isTauriContext()
       ? pickDefaultSupportedAgent(supportedAgents)
       : pickDefaultConfiguredAgent(supportedAgents, new Set(acpConfigs.map((config) => config.id)))
+    // Without a configured default, fall back to a launchable entry: the first
+    // catalog entry can be binary-only (install-required), which disables
+    // the composer.
+    const fallbackAgent =
+      supportedAgents.find((entry) => entry.status === 'ready') ?? supportedAgents[0]
     void (async () => {
       try {
         const savedId = await readLastSelectedAgentId()
@@ -997,13 +1029,13 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           holdLastSelectedAgentId(savedId)
           return
         }
-        const next = (restoredOk ? restored : null) ?? defaultAgent ?? supportedAgents[0]
+        const next = (restoredOk ? restored : null) ?? defaultAgent ?? fallbackAgent
         if (next) {
           setSelectedConfigId(next.configId)
           rememberLastSelectedAgent(next.configId)
         }
       } catch {
-        const next = defaultAgent ?? supportedAgents[0]
+        const next = defaultAgent ?? fallbackAgent
         if (next) setSelectedConfigId(next.configId)
       }
     })()
@@ -1289,7 +1321,67 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
   }, [preparedSessionId, pendingOptions])
 
   const launch = useCallback(async () => {
-    if (!activeProjectId || place.launchCwd === null) {
+    const differentHostId = place.quick ? null : resolveDifferentTargetHostId()
+    const targetRepo = place.quick ? null : useTroupeConnectStore.getState().composerTargetRepo
+    if (differentHostId) {
+      if (!prompt.trim() && attachments.length === 0) return
+      let contexts: Awaited<ReturnType<typeof conversationContexts>> | undefined
+      try {
+        const pending = conversationContexts()
+        contexts = pending ? await holdComposer(() => pending) : undefined
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : 'Could not attach the mentioned conversations'
+        )
+        return
+      }
+      let wirePromptText = replaceCommandTokensInline(prompt).trim()
+      let displayPromptText = prompt.trim()
+      try {
+        const parts = buildPromptParts(contexts ?? undefined)
+        wirePromptText = parts.wireTrimmed
+        displayPromptText = parts.displayTrimmed
+      } catch {
+        // Keep command-token wire conversion when host-local skill paths are absent on this host.
+      }
+      const handedOff = handoffLaunchToComputer({
+        targetHostId: differentHostId,
+        baseBranch: launchBaseBranch(targetRepo, baseBranch),
+        createWorktree: isolationMode === 'worktree',
+        promptText: wirePromptText,
+        displayPromptText,
+        contextBlocks: contexts?.blocks ?? [],
+        configId: selectedConfig?.id ?? null,
+        // File mentions are host-local `resource_link`s; the handoff carries
+        // text only, so treat them like attachments and keep the draft.
+        hasAttachments: attachments.length > 0 || fileMentionBlocks(prompt).length > 0
+      })
+      if (handedOff) {
+        launchDraftValueRef.current = ''
+        if (launchDraftKey) {
+          void persistenceApi.delete(launchDraftKey).catch(() => {})
+        }
+        setPrompt('')
+      }
+      return
+    }
+    let resolvedProjectId = activeProjectId
+    let resolvedLaunchCwd = place.launchCwd
+    const resolvedBaseBranch = launchBaseBranch(targetRepo, baseBranch)
+    if (targetRepo) {
+      if (!selectedConfig || selectedEntry?.status !== 'ready' || launchInFlightRef.current) return
+      try {
+        const reply = await holdComposer(() => provisionSelectedComposerRepo())
+        if (reply) {
+          resolvedProjectId = reply.projectId
+          resolvedLaunchCwd = reply.projectPath
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Failed to prepare GitHub repository')
+        return
+      }
+    }
+    if (!resolvedProjectId || resolvedLaunchCwd === null) {
       toast.error('No active project')
       return
     }
@@ -1330,11 +1422,16 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     })
     const preparedKeySnapshot = preparedKey
     const configSnapshot = selectedConfig
-    const paneSnapshot = paneId
-    const surfaceSnapshot = place.surface
+    // A target repository switched the project: the launcher's pane belongs
+    // to the previous tree, so resolve it against the tree now on screen.
+    const paneSnapshot = paneInVisibleTree(paneId)
+    const surfaceSnapshot: typeof place.surface =
+      place.surface.kind === 'pane'
+        ? { kind: 'pane', paneId: paneInVisibleTree(place.surface.paneId) }
+        : place.surface
     const quickLauncherSnapshot = surfaceSnapshot.kind === 'quick' ? quickLauncherOnScreen() : null
-    const projectIdSnapshot = activeProjectId
-    const projectRootSnapshot = place.launchCwd
+    const projectIdSnapshot = resolvedProjectId
+    const projectRootSnapshot = resolvedLaunchCwd
     const needsSave = !acpConfigs.some((config) => config.id === selectedConfig.id)
 
     // Build the wire text (skills framed by path under `# Agent Skills`, then
@@ -1369,16 +1466,23 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     // (`launchChat`) so `git worktree add`'s stderr lines stream into the
     // in-timeline progress card while the checkout runs. The agent's cwd is
     // still the worktree path from the first turn.
-    const makeWorktree = isolationMode === 'worktree' && canUseWorktree
+    // A target repository moves the launch to another project, where the
+    // existing-worktree pick (scoped to the open project) does not apply.
+    const launchIsolation = launchIsolationForProject(
+      isolationMode,
+      activeProjectId,
+      projectIdSnapshot
+    )
+    const makeWorktree = launchIsolation === 'worktree' && canUseWorktree
     let checkout: LaunchCheckout = { launchCwd: projectRootSnapshot }
 
     // Existing worktree is a read: resolve it BEFORE the placeholder exists, so
     // a stale worktree toasts and returns with nothing to roll back.
-    if (isolationMode === 'existing') {
+    if (launchIsolation === 'existing') {
       try {
         checkout = await holdComposer(() =>
           prepareLaunchWorktree({
-            isolationMode,
+            isolationMode: launchIsolation,
             projectRoot: projectRootSnapshot,
             projectId: projectIdSnapshot,
             existingWorktreeId
@@ -1460,7 +1564,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     // Open the chat immediately; worktree prepare + ACP spawn/session/send
     // continue in the chat view.
     const claimedId =
-      preparedKeySnapshot != null && isolationMode === 'current'
+      preparedKeySnapshot != null && launchIsolation === 'current'
         ? useAcpStore.getState().claimPreparedChat(preparedKeySnapshot, projectIdSnapshot)
         : null
 
@@ -1472,7 +1576,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
         surface: surfaceSnapshot,
         checkout,
         newWorktree: makeWorktree
-          ? { projectRoot: projectRootSnapshot, baseBranch: baseBranch ?? null }
+          ? { projectRoot: projectRootSnapshot, baseBranch: resolvedBaseBranch }
           : undefined,
         placeholder: {
           models: modelsSnapshot,
@@ -1480,7 +1584,10 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           configOptions: configOptionsSnapshot,
           initialUserBlocks: syncBlocks.length > 0 ? syncBlocks : undefined
         },
-        onOpened: resetComposer,
+        onOpened: (placeholderId) => {
+          requestLaunchFocus(placeholderId)
+          resetComposer()
+        },
         onWorktreeCreating: (creating) => {
           if (isCurrentLaunch()) setWorktreeCreating(creating)
         },
@@ -1518,6 +1625,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
 
     const seededOptimistic = syncBlocks.length > 0
     if (seededOptimistic) useAcpStore.getState().seedLaunchUserMessage(claimedId, syncBlocks)
+    requestLaunchFocus(claimedId)
     useWorkspaceStore.getState().addAgentChatTab(claimedId, paneSnapshot)
     resetComposer()
 
@@ -1574,7 +1682,9 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     isolationMode,
     canUseWorktree,
     baseBranch,
-    existingWorktreeId
+    existingWorktreeId,
+    prompt,
+    launchDraftKey
   ])
 
   const handleKeyDown = useCallback(

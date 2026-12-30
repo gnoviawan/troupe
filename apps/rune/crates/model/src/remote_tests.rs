@@ -325,3 +325,80 @@ fn failure_bypasses_the_dwell() {
 
     assert!(policy.should_switch(&tunnel, &lan, true, 2_001));
 }
+
+#[test]
+fn rename_host_persists_across_reconnect_and_remove_leaves_other_host_untouched() {
+    let mut store = SavedHosts::default();
+    let alpha = AuthHost {
+        id: "host-alpha".into(),
+        display_name: "Home Studio".into(),
+        public_spki: "spki-alpha".into(),
+        generation: 1,
+    };
+    let beta = AuthHost {
+        id: "host-beta".into(),
+        display_name: "Cloud Box".into(),
+        public_spki: "spki-beta".into(),
+        generation: 1,
+    };
+    store.upsert_host(&alpha, &[route("https://alpha.example.com", RouteKind::Tunnel)], 1_000).unwrap();
+    store.upsert_host(&beta, &[route("https://beta.example.com", RouteKind::Tunnel)], 2_000).unwrap();
+
+    let renamed = store.rename_host("host-alpha", "  Studio Mac  ", 3_000).expect("renamed");
+    assert_eq!(renamed.display_name, "Studio Mac");
+    assert!(renamed.custom_display_name);
+    assert!(store.rename_host("host-alpha", "   ", 3_000).is_none());
+
+    let after_reconnect = store
+        .upsert_host(&alpha, &[route("https://alpha.example.com", RouteKind::Tunnel)], 4_000)
+        .unwrap();
+    assert_eq!(after_reconnect.display_name, "Studio Mac");
+    assert_eq!(saved_host_last_seen_at(&after_reconnect), Some(4_000));
+
+    assert!(store.remove_host("host-alpha"));
+    assert!(store.get("host-alpha", 4_000).is_none());
+    let beta_saved = store.get("host-beta", 4_000).expect("beta untouched");
+    assert_eq!(beta_saved.display_name, "Cloud Box");
+}
+
+#[test]
+fn the_planned_endpoint_is_where_the_race_starts() {
+    let mut store = SavedHosts::default();
+    store
+        .upsert_host(
+            &host(),
+            &[
+                route("https://connect.example.com", RouteKind::Relay),
+                route("https://tunnel.example.com", RouteKind::Tunnel),
+            ],
+            1,
+        )
+        .unwrap();
+    let saved = store.get("host-1", 1).unwrap();
+    assert_eq!(planned_endpoint(&saved, None, 7).as_deref(), Some("https://tunnel.example.com"), "the relay comes last");
+
+    let on_relay = store.record_route_success("host-1", "https://connect.example.com/v1/relay/host-1", 7, 2).unwrap();
+    assert_eq!(
+        planned_endpoint(&on_relay, None, 7).as_deref(),
+        Some("https://connect.example.com/v1/relay/host-1"),
+        "the route that worked last on this network comes first"
+    );
+    assert_eq!(planned_endpoint(&on_relay, None, 8).as_deref(), Some("https://tunnel.example.com"), "on another network it does not");
+}
+
+#[test]
+fn the_planned_endpoint_of_a_relay_only_host_names_the_host_and_of_none_is_none() {
+    let mut store = SavedHosts::default();
+    let bare = store.upsert_host(&host(), &[], 1).unwrap();
+    assert_eq!(planned_endpoint(&bare, None, 7), None);
+
+    let relay_only = store.upsert_host(&host(), &[route("https://connect.example.com", RouteKind::Relay)], 1).unwrap();
+    assert_eq!(planned_endpoint(&relay_only, None, 7).as_deref(), Some("https://connect.example.com/v1/relay/host-1"));
+}
+
+#[test]
+fn the_planned_endpoint_falls_back_to_the_first_route_when_the_page_blocks_all() {
+    let mut store = SavedHosts::default();
+    let lan_only = store.upsert_host(&host(), &[route("http://192.168.1.20:8080", RouteKind::Lan)], 1).unwrap();
+    assert_eq!(planned_endpoint(&lan_only, Some("https:"), 7).as_deref(), Some("http://192.168.1.20:8080"));
+}

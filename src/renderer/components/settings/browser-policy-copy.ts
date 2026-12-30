@@ -43,6 +43,7 @@ export const BROWSER_ANCHORS = {
   appProfile: 'setting-browser-shared-profile',
   appSitePrompt: 'setting-browser-site-prompt',
   appPasswordPrompt: 'setting-browser-password-prompt',
+  appAgentEffect: 'setting-browser-agent-effect',
   appPreapprovals: 'setting-browser-app-preapprovals',
   appClear: 'setting-browser-clear-profile',
   projectEphemeral: 'setting-browser-ephemeral',

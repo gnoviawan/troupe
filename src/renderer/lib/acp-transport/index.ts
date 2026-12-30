@@ -29,6 +29,9 @@ import { WsAcpTransport } from './ws-transport'
 export { toWsEventType } from './event-names'
 export {
   type AcpConnectionState,
+  type AcpTimeLimitName,
+  type AcpTimeLimitStatus,
+  type AcpTimeLimitsStatus,
   type AcpTransport,
   AcpTransportError,
   type AgentIdleWindowStatus,

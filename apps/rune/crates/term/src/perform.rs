@@ -275,6 +275,9 @@ impl Emu {
         let (cols, rows) = (self.cols, self.rows);
         self.restrict_cursor(cols);
         let (x, y) = (self.buf().x, self.buf().y);
+        if kind == 0 {
+            self.drop_separators_below(y);
+        }
         match kind {
             0 => {
                 self.erase_in_line(y, x, cols, x == 0);
@@ -303,6 +306,9 @@ impl Emu {
                 let b = self.buf_mut();
                 let extra = b.lines.len().saturating_sub(rows);
                 b.lines.drain(..extra);
+                // xterm.js's `trimStart` counts the lines it lets go, so a position taken in
+                // the buffer (a selection, the prompt mark) moves up with the lines that stayed.
+                b.dropped += extra;
             }
             _ => {}
         }

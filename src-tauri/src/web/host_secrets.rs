@@ -85,7 +85,16 @@ impl HostSecrets {
 
 /// Register exact authentication files before accepting file requests.
 pub fn protect_auth_dir(dir: &Path) {
-    for name in ["remote/identity.json", "remote/devices.json", "remote/vapid.json", "web-auth-token", "host-local.token"] {
+    for name in [
+        "remote/identity.json",
+        "remote/devices.json",
+        "remote/vapid.json",
+        "remote/push-answer.json",
+        "remote/connect.json",
+        "remote/connect_pending_request.json",
+        "web-auth-token",
+        "host-local.token",
+    ] {
         protect(&dir.join(name));
     }
 }

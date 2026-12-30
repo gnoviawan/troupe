@@ -150,6 +150,44 @@ describe('route racer', () => {
     expect(MIXED_CONTENT_ROUTE_REASON).toBe('LAN requires a secure address from this page')
   })
 
+  it('puts the page origin first with no delay when the pinned host served this page', () => {
+    const relay = savedRoute('https://connect.usetroupe.dev', 'relay')
+    const tunnel = savedRoute('https://tunnel.example.com', 'tunnel')
+    const plan = planRouteRace([relay, tunnel], {
+      pageProtocol: 'https:',
+      lastSuccessfulUrl: relay.url,
+      pageOrigin: 'https://termul.example.com'
+    })
+
+    expect(plan.candidates.map((candidate) => [candidate.route.url, candidate.delayed])).toEqual([
+      ['https://termul.example.com', false],
+      ['https://connect.usetroupe.dev', true],
+      ['https://tunnel.example.com', true]
+    ])
+  })
+
+  it('a relay route hint never beats the page origin of the page host', async () => {
+    const relay = savedRoute('https://connect.usetroupe.dev', 'relay')
+    const racing = raceRoutes({
+      hostId,
+      routes: [relay],
+      pageProtocol: 'https:',
+      lastSuccessfulUrl: relay.url,
+      pageOrigin: 'https://termul.example.com',
+      probe: (route) =>
+        new Promise((resolve) => {
+          setTimeout(
+            () => resolve({ hostId, connection: route.url }),
+            route.kind === 'relay' ? 10 : 200
+          )
+        })
+    })
+
+    await vi.advanceTimersByTimeAsync(500)
+    const winner = await racing
+    expect(winner.route.url).toBe('https://termul.example.com')
+  })
+
   it('requires 10 s of standby LAN health before replacing a healthy tunnel', () => {
     const policy = new RouteSwitchPolicy()
     const tunnel = savedRoute('https://tunnel.example.com', 'tunnel')

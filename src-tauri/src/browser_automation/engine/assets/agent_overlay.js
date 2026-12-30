@@ -7,6 +7,13 @@
 // Trusted Types refuse those). Every browser API it uses is captured here,
 // before page script can replace it. The host hides it around agent
 // screenshots (the `overlay_visibility` helper) by the host's tag name.
+//
+// It starts dormant: nothing is mounted and no frame is drawn until the host
+// switches it on (the `overlay_active` helper dispatches `ON_EVENT` on the
+// document) while the agent is working. `OFF_EVENT` detaches it and stops
+// the animation loop, so a turn that ended, a Stop, or the user's "show the
+// agent effect" setting turned off leave no effect running. A new document
+// starts dormant again until the host says otherwise.
 (function () {
   'use strict';
   if (window.top !== window) return;
@@ -17,6 +24,8 @@
   var doc = document;
   var HTML_NS = 'http://www.w3.org/1999/xhtml';
   var TAG = 'termul-agent-overlay';
+  var ON_EVENT = 'termul-agent-overlay-on';
+  var OFF_EVENT = 'termul-agent-overlay-off';
 
   // The property's own descriptor on `proto` or the nearest prototype above.
   function own(proto, name) {
@@ -31,6 +40,7 @@
   var createEl = Document.prototype.createElement;
   var attach = Element.prototype.attachShadow;
   var append = Node.prototype.appendChild;
+  var detach = Node.prototype.removeChild;
   var listen = EventTarget.prototype.addEventListener;
   var unlisten = EventTarget.prototype.removeEventListener;
   var connectedOf = own(Node.prototype, 'isConnected').get;
@@ -123,8 +133,11 @@
   // Iris close: the clear circle starts wider than the viewport and closes.
   var presence = reduce ? 1 : 0;
   var last = 0, started = 0, running = false;
+  // Whether the host has switched the overlay on for this document.
+  var active = false;
 
   function place() {
+    if (!active) return false;
     var el = docElOf.call(doc);
     if (!el || nsOf.call(el) !== HTML_NS) return false;
     if (!connectedOf.call(host) || parentOf.call(host) !== el) append.call(el, host);
@@ -188,7 +201,7 @@
 
   function tick(now) {
     running = false;
-    if (reduce) return;
+    if (!active || reduce) return;
     if (hiddenOf.call(doc)) return;
     schedule();
     if (now - last < FRAME_MS) return;
@@ -204,7 +217,7 @@
   }
 
   function schedule() {
-    if (running || reduce) return;
+    if (running || reduce || !active) return;
     running = true;
     raf(tick);
   }
@@ -231,22 +244,52 @@
   function onVisible() {
     if (!hiddenOf.call(doc)) { last = 0; schedule(); }
   }
-  // Pointer-follow and the animation loop only while motion is welcome.
+  // Pointer-follow and the animation loop only while the overlay is on and
+  // motion is welcome.
+  var following = false;
   function follow(on) {
+    if (on === following) return;
+    following = on;
     var change = on ? listen : unlisten;
     change.call(window, 'pointermove', onMove, opts);
     change.call(window, 'pointerout', onOut, opts);
     change.call(window, 'blur', onBlur, opts);
     change.call(doc, 'visibilitychange', onVisible, opts);
   }
-  if (!reduce) follow(true);
-  listen.call(window, 'resize', function () { if (reduce) still(); }, opts);
+
+  // Switch on: mount and iris in. Idempotent.
+  function activate() {
+    if (active) return;
+    active = true;
+    presence = reduce ? 1 : 0;
+    focus = { x: 0.5, y: 0.5 };
+    target = { x: 0.5, y: 0.5 };
+    last = 0;
+    started = 0;
+    follow(!reduce);
+    if (place()) start();
+  }
+  // Switch off: stop the loop, drop the listeners and detach the host, so
+  // nothing keeps drawing. Idempotent.
+  function deactivate() {
+    if (!active) return;
+    active = false;
+    follow(false);
+    if (W && H) clearRect.call(ctx, 0, 0, W, H);
+    var parent = parentOf.call(host);
+    if (parent) detach.call(parent, host);
+  }
+  listen.call(doc, ON_EVENT, activate, opts);
+  listen.call(doc, OFF_EVENT, deactivate, opts);
+
+  listen.call(window, 'resize', function () { if (reduce && active) still(); }, opts);
   // The user can change the motion setting while the page is open.
   if (motionQuery && typeof motionQuery.addEventListener === 'function') {
     listen.call(motionQuery, 'change', function (e) {
       var wanted = !!e.matches;
       if (wanted === reduce) return;
       reduce = wanted;
+      if (!active) return;
       follow(!reduce);
       if (reduce) {
         presence = 1;
@@ -260,12 +303,10 @@
     });
   }
 
-  if (place()) {
-    start();
-  } else {
-    // Some engines run document-start scripts before <html> exists.
-    listen.call(doc, 'readystatechange', function () { if (place()) start(); }, opts);
-    listen.call(doc, 'DOMContentLoaded', function () { if (place()) start(); }, opts);
-  }
+  // Some engines run document-start scripts before <html> exists: an
+  // overlay switched on that early mounts once it does.
+  function retry() { if (active && place()) start(); }
+  listen.call(doc, 'readystatechange', retry, opts);
+  listen.call(doc, 'DOMContentLoaded', retry, opts);
   }
 })();

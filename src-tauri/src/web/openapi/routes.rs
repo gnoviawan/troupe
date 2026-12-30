@@ -31,12 +31,15 @@ use crate::mcp_catalog::{
     McpCatalogSearchRequest, McpCatalogStatus, PlanReply, PlanRequest,
 };
 use crate::link_preview::LinkPreview;
+use crate::mcp_server_icon::{McpServerIconsReply, McpServerIconsRequest};
 use crate::project_icon::ProjectIcon;
 use crate::skills::files::SkillFileEntry;
 use crate::skills::{AgentSkillContent, AgentSkillSummary};
 use crate::trackers::git_tracker::{
     GitCommit, GitCommitContext, GitCommitDetail, GitCommitFileDiff, GitDiffStat, GitStatusDetail,
 };
+use crate::telemetry::chat_opens::ChatsOpenedReport;
+use crate::telemetry::{ConsentChange, OnboardingStepReport, TelemetryView};
 use crate::web::acp_api::{FactoryKeySave, FactoryKeyStatus};
 use crate::web::agent_reaper::AgentIdleWindowStatus;
 use crate::web::automation_api as automation;
@@ -53,7 +56,7 @@ use crate::web::troupe_mcp::api::ForgetBody;
 use crate::web::troupe_mcp::control::{McpStatus, SettingsChange};
 use crate::web::fs_api::{
     CopyRequest, DeleteRequest, DirectoryEntryDto, FileContentDto, FileInfoDto, GitInitRequest,
-    MkdirRequest, PathQuery, RenameRequest, WriteRequest,
+    MkdirRequest, PathQuery, RawQuery, RenameRequest, WriteRequest,
 };
 use crate::web::git_api::{
     GitBranchNameRequest, GitCheckoutBranchRequest, GitCommitRequest, GitCreateBranchRequest,
@@ -66,6 +69,7 @@ use crate::web::html_preview_api::{
     HtmlPreviewCloseRequest, HtmlPreviewOpenRequest, HtmlPreviewUpdateRequest,
 };
 use crate::web::log_api::FrontendErrorRequest;
+use crate::web::mcp_call_api::{McpCallReply, McpCallRequest};
 use crate::web::mcp_catalog_api::{SetMcpCatalogSyncRequest, WithClient};
 use crate::web::mcp_oauth_api::{
     OAuthCallbackQuery, OAuthCompleteRequest, OAuthStartRequest, OAuthStartResponse,
@@ -79,6 +83,8 @@ use crate::web::projects_api::{
     RemoveProjectQuery, SetDefaultProjectRequest, UpdateProjectRequest, UpsertProjectRequest,
 };
 use crate::web::router::host_routes::{HealthBody, SetAgentIdleWindowRequest};
+use crate::web::router::time_limits_routes::SetAcpTimeLimitRequest;
+use crate::acp::manager::TimeLimitsStatus;
 use crate::web::router::server_config::{
     ServerConfigFieldErrors, ServerConfigResponse, SetupApplyResponse,
 };
@@ -114,6 +120,9 @@ enum ServerConfigApply {
 const IMAGES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
 /// The distinct content types of [`crate::media_bytes::MEDIA_TYPES`], the only
 /// files `/fs/raw` serves.
+/// Pictures `GET /chat/image` returns.
+const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml"];
+
 pub(super) const MEDIA: &[&str] = &[
     "image/png",
     "image/jpeg",
@@ -135,6 +144,7 @@ pub static ROUTES: &[ApiRoute] = &[
     // Host
     ApiRoute::post("/api/auth/session/challenge", Tag::Host, "Create a stateless HMAC-authenticated HTTP challenge (30 second lifetime; consumed after valid device signature)").bare::<crate::web::auth::session::ChallengeReply>().errors(&[("401", "Authentication unavailable"), ("403", "Remote policy Off"), ("405", "POST required")]),
     ApiRoute::post("/api/auth/session", Tag::Host, "Exchange signed device proof for a memory-only five-minute session; live approval is required").json::<crate::web::auth::session::SessionRequest>().bare::<crate::web::auth::session::SessionReply>().errors(&[("401", "Invalid, replayed or expired proof; device pending, rejected or revoked"), ("403", "Remote policy Off"), ("405", "POST required")]),
+    ApiRoute::post("/api/push/answer", Tag::Host, "Answer a permission from a push action with its signed single-use token").json::<crate::web::push::answer_api::AnswerRequest>().bare::<crate::web::push::answer_api::AnswerResponse>().error_schema::<crate::web::push::answer_api::AnswerResponse>().errors(&[("400", "Malformed request, unsupported action, or an option outside the original request"), ("401", "Invalid, expired or replayed answer token"), ("403", "Device is not approved, is revoked, may not approve, or this host or its administrator policy forbids remote writes"), ("404", "No outstanding permission for the token"), ("409", "Permission already answered; returned as a non-error success body"), ("503", "Remote device management or the permission rendezvous is unavailable")]),
     ApiRoute::get("/health", Tag::Host, "Liveness and host capabilities").bare::<HealthBody>(),
     ApiRoute::get("/openapi.json", Tag::Host, "This OpenAPI description")
         .bare::<serde_json::Map<String, serde_json::Value>>()
@@ -145,9 +155,29 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<SetAgentIdleWindowRequest>()
         .ipc::<AgentIdleWindowStatus>()
         .describe("`secs: null` clears the override. `0` is refused with `INVALID_IDLE_WINDOW`."),
+    ApiRoute::get("/host/acp-time-limits", Tag::Host, "ACP time limits in force")
+        .ipc::<TimeLimitsStatus>()
+        .describe("Each limit has `secs` (`null` for no limit) and a `source`: `env` (an operator environment variable), `setting` (a client's saved choice) or `default`."),
+    ApiRoute::post("/host/acp-time-limits", Tag::Host, "Change one ACP time limit")
+        .json::<SetAcpTimeLimitRequest>()
+        .ipc::<TimeLimitsStatus>()
+        .describe("`secs: null` clears the saved choice. `0` or more than 366 days is refused with `INVALID_TIME_LIMIT`. A limit set by its `TROUPE_ACP_*` environment variable keeps that value and reports `source: env`."),
     ApiRoute::get("/host/release-notes/{version}", Tag::Host, "GitHub release notes for one app version")
         .ipc::<Option<ReleaseNotes>>()
         .describe("Best-effort: `data` is null when the release is missing or GitHub cannot be reached."),
+    ApiRoute::get("/api/telemetry", Tag::Host, "Telemetry consent of this host")
+        .ipc::<TelemetryView>()
+        .describe("`disabled_by` is `env` (`DO_NOT_TRACK` or `TROUPE_TELEMETRY=off`), `ci` (a CI environment) or `config` (`telemetry.enabled: false` in `server-config.json`) when an off switch overrides every choice."),
+    ApiRoute::put("/api/telemetry", Tag::Host, "Change this host's telemetry consent")
+        .json::<ConsentChange>()
+        .ipc::<TelemetryView>()
+        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. `reset_install_id: true` replaces the install id with a new random one and deletes unsent events that carry the old one. Turning usage off sends one final `telemetry_opted_out` event. Send the `consent_count` of the view the user acted on with a grant: the host ignores a grant of a field that was refused after it and returns the current state. A refusal always applies. `heard_from` is sent once as `acquisition_answered` when usage stats are allowed after the change; the host then keeps only that it was sent."),
+    ApiRoute::post("/api/telemetry/onboarding-step", Tag::Host, "Report leaving an onboarding step")
+        .json::<OnboardingStepReport>()
+        .describe("Records one `onboarding_step` usage event. It is dropped unless usage stats are allowed, so before the notice nothing leaves. Any device with the host token may report; it changes no host state."),
+    ApiRoute::post("/api/telemetry/chats-opened", Tag::Host, "Report how long opened chats took to show")
+        .json::<ChatsOpenedReport>()
+        .describe("Adds at most 50 times to today's counts of this client and its version. The counts leave as one `chat_opens_daily` usage event after the day (UTC) ends. The times are dropped unless usage stats are allowed. Any device with the host token may report."),
     ApiRoute::get("/host/browser-policy/app", Tag::BrowserPolicy, "App-wide browser policy")
         .ipc::<AppPolicyView>(),
     ApiRoute::post("/host/browser-policy/app", Tag::BrowserPolicy, "Change the app-wide browser policy")
@@ -213,6 +243,16 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::delete("/projects/{projectId}", Tag::Projects, "Remove a project")
         .query::<RemoveProjectQuery>()
         .describe("Refused with `PROJECT_BUSY` while sessions or terminals are bound, unless `cascade` is set."),
+    ApiRoute::get("/host/project-secrets", Tag::Host, "Read one project environment secret")
+        .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
+        .ipc::<String>()
+        .describe("The raw value from the OS keychain. The record stores `[REDACTED]` instead. A view-only peer is refused."),
+    ApiRoute::put("/host/project-secrets", Tag::Host, "Store one project environment secret")
+        .json::<crate::web::project_secrets_api::ProjectSecretPut>()
+        .describe("Writes the OS keychain and reads the value back. `KEYRING_ERROR` means the value could not be stored or verified. A failed verification may leave the new value in the keychain."),
+    ApiRoute::delete("/host/project-secrets", Tag::Host, "Delete one project environment secret")
+        .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
+        .describe("The names are query parameters. Deleting a missing entry succeeds."),
     ApiRoute::post("/project/icon", Tag::Projects, "Resolve a project's icon")
         .json::<ProjectIconRequest>()
         .ipc::<Option<ProjectIcon>>(),
@@ -220,6 +260,10 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<LinkPreviewRequest>()
         .ipc::<Option<LinkPreview>>()
         .describe("Fetches only public http(s) addresses. `null` means show the plain link."),
+    ApiRoute::get("/chat/image", Tag::Host, "Fetch a public https chat image")
+        .query::<crate::web::chat_image_api::ImageQuery>()
+        .reply(Reply::Bytes(CHAT_IMAGE))
+        .describe("The web client draws the bytes. Only public https addresses are fetched, so a picture shows when its host sends no CORS headers."),
     // Files
     ApiRoute::post("/fs/mkdir", Tag::Fs, "Create a directory").json::<MkdirRequest>(),
     ApiRoute::post("/fs/write", Tag::Fs, "Write a text file")
@@ -235,8 +279,8 @@ pub static ROUTES: &[ApiRoute] = &[
         .query::<PathQuery>()
         .ipc::<FileContentDto>(),
     ApiRoute::get("/fs/raw", Tag::Fs, "Read a media file's raw bytes")
-        .query::<PathQuery>()
-        .reply(Reply::Bytes(MEDIA)),
+        .query::<RawQuery>()
+        .reply(Reply::ByteWindows(MEDIA)),
     ApiRoute::get("/fs/info", Tag::Fs, "File metadata")
         .query::<PathQuery>()
         .ipc::<FileInfoDto>(),
@@ -405,6 +449,14 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::post("/mcp-servers/probe", Tag::McpServers, "Connect to an MCP server and list its tools")
         .json::<McpServerConfig>()
         .ipc::<ProbeResult>(),
+    ApiRoute::post("/mcp-servers/call", Tag::McpServers, "Call one tool of a project's MCP server for a chat card")
+        .json::<McpCallRequest>()
+        .ipc::<McpCallReply>()
+        .describe("A tool its server marks as read-only runs at once. Any other answers `NEEDS_APPROVAL` and does not run until the request comes again with `approved: true`, which a device that may not approve cannot send."),
+    ApiRoute::post("/mcp-servers/icons", Tag::McpServers, "Resolve icons for MCP servers")
+        .json::<McpServerIconsRequest>()
+        .ipc::<McpServerIconsReply>()
+        .describe("Takes each server's type, URL, catalog name and probed `serverInfo`; never its headers or env. Fetches only public https addresses, without credentials. Icons are `data:` URIs; `null` means none was found."),
     ApiRoute::post("/mcp-servers/oauth/start", Tag::McpServers, "Start an MCP OAuth flow")
         .json::<OAuthStartRequest>()
         .ipc::<OAuthStartResponse>(),
@@ -563,20 +615,72 @@ pub static ROUTES: &[ApiRoute] = &[
         .describe("The session token in the path authorizes the request instead of the bearer token; an unknown token answers 404. Only files in the page's folder are served, of web page types, each under a sandbox `Content-Security-Policy`. Only `GET` and `HEAD` are served."),
     // Diagnostics
     ApiRoute::post("/log/frontend-error", Tag::Diagnostics, "Forward a frontend error to the host log")
-        .json::<FrontendErrorRequest>(),
+        .json::<FrontendErrorRequest>()
+        .describe("Also sent as an error report when the source is an uncaught error, an error boundary or a panic, and error reports are on. A panic needs `reportId` and `ageMs`: the host drops one that is older than the grant or that it already took."),
     ApiRoute::post("/log/diagnostics", Tag::Diagnostics, "Collect bug-report context")
         .ipc::<BugReportContext>(),
     ApiRoute::post("/log/report-bug", Tag::Diagnostics, "File a bug report through the host's `gh`")
         .json::<BugReportSubmitRequest>()
         .ipc::<BugReportSubmitResult>(),
     // Server admin
+    ApiRoute::get("/server/devices", Tag::ServerAdmin, "List paired remote devices")
+        .ipc::<Vec<troupe_protocol::ws::DevicePublic>>()
+        .host_local_challenge_or_proof()
+        .describe("Standalone only, direct loopback without proxy headers. Sending only `x-troupe-control-client-nonce` (without `x-troupe-control-client-proof`) issues a single-use challenge `{ serverNonce, serverProof }`; sending `x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, and `x-troupe-control-client-proof` returns the device list. The raw host-local credential is never transmitted and the bearer token alone is refused."),
+    ApiRoute::post("/server/devices/approve", Tag::ServerAdmin, "Approve a pending remote device")
+        .json::<crate::server_devices_control::ServerDeviceApproveBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. No pairing approval code is needed on this owner-only control route; omitted access keeps the access requested while pairing."),
+    ApiRoute::post("/server/devices/reject", Tag::ServerAdmin, "Reject a pending remote device")
+        .json::<crate::server_devices_control::ServerDeviceIdBody>()
+        .ipc::<crate::server_devices_control::ServerDeviceRejectedReply>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted."),
+    ApiRoute::post("/server/devices/revoke", Tag::ServerAdmin, "Revoke a remote device")
+        .json::<crate::server_devices_control::ServerDeviceIdBody>()
+        .ipc::<crate::server_devices_control::ServerDeviceRevokedReply>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Live sockets of the device are closed after the registry mutation commits."),
+    ApiRoute::post("/server/devices/access", Tag::ServerAdmin, "Change an approved remote device's access")
+        .json::<crate::server_devices_control::ServerDeviceAccessBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Only approved, non-revoked devices change; full control is refused while administrator policy caps remote access at view-only. Live sockets of the device reconnect with the new access."),
+    ApiRoute::post("/server/devices/can-approve", Tag::ServerAdmin, "Change whether a remote device may approve agent actions")
+        .json::<crate::server_devices_control::ServerDeviceCanApproveBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Only approved, non-revoked devices change; the setting takes effect only with full control."),
+    ApiRoute::post("/server/devices/approve-code", Tag::ServerAdmin, "Approve the waiting device that shows a code")
+        .json::<crate::server_devices_control::ServerDeviceApproveCodeBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Approves the one pending device, or the one device asking to make changes, whose open six-digit code matches, checked like `devices.approve`. No match answers `DEVICE_APPROVAL_CODE_INVALID`; two matches answer `DEVICE_APPROVAL_CODE_AMBIGUOUS`."),
+    ApiRoute::get("/server/devices/approval", Tag::ServerAdmin, "Read Require approval for new devices")
+        .ipc::<crate::server_devices_control::ServerDeviceApprovalSetting>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted."),
+    ApiRoute::post("/server/devices/approval", Tag::ServerAdmin, "Change Require approval for new devices")
+        .json::<crate::server_devices_control::ServerDeviceApprovalSetting>()
+        .ipc::<crate::server_devices_control::ServerDeviceApprovalSetting>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Off: a device signed in to the owner's Troupe Connect account gets full access at once. On: new devices wait for approval."),
     ApiRoute::post("/server/tunnel", Tag::ServerAdmin, "Save and start the public tunnel")
         .json::<crate::remote::TunnelMode>()
         .ipc::<crate::web::listeners_api::ListenersStatus>()
-        .describe("Standalone only. TunnelMode is tagged by mode: quick, named (tunnelId, credentialsFile, hostname), or external (url). Requires the host-local credential from a direct loopback connection; administrator policy can refuse the change."),
+        .describe("Standalone only. TunnelMode is tagged by mode: quick, named (tunnelId, credentialsFile, hostname), external (url), or managed (no fields: the host resolves the Troupe Connect address and clears any saved override). Requires the host-local credential from a direct loopback connection; administrator policy can refuse the change."),
     ApiRoute::post("/server/tunnel/share", Tag::ServerAdmin, "Read the privileged tunnel share URL")
         .ipc::<crate::web::listeners_api::ListenersStatus>()
         .describe("Standalone only. Returns the auxiliary listener share URL including its bearer fragment. Requires direct loopback host-local proof and unrestricted administrator policy, exactly like tunnel administration."),
+    ApiRoute::post("/server/remote-writes", Tag::ServerAdmin, "Change the host-wide Allow full control setting")
+        .json::<crate::web::router::server_config::RemoteWritesBody>()
+        .ipc::<crate::web::router::server_config::TunnelStatusRead>()
+        .describe("Standalone only. Sets whether remote and Troupe Connect devices may make changes, live and saved for the next start. Requires the host-local credential from a direct loopback connection, like tunnel administration; administrator policy can refuse the change. Answers the non-secret tunnel status with the new `remoteWrites`."),
+    ApiRoute::post("/server/device-approval", Tag::ServerAdmin, "Change Require approval for new devices")
+        .json::<crate::web::router::server_config::DeviceApprovalSetting>()
+        .ipc::<crate::web::router::server_config::DeviceApprovalSetting>()
+        .describe("Standalone only. Off: a device signed in to the owner's Troupe Connect account gets full access at once. On: new devices wait for approval. Live and saved. Requires the host-local credential from a direct loopback connection, like `POST /server/remote-writes`; administrator policy can refuse the change."),
     ApiRoute::post("/server/tunnel/status", Tag::ServerAdmin, "Read the public tunnel state")
         .ipc::<crate::web::router::server_config::TunnelStatusRead>()
         .describe("Standalone only. Returns the selected mode, the bare public URL without any bearer-token fragment, and whether the tunnel is running. Any read-authorized client may poll it."),
@@ -587,5 +691,21 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<ServerSetupAnswers>()
         .ipc::<ServerConfigApply>()
         .describe("Standalone `troupe-server` only. Invalid answers come back as `ok: false` with `fieldErrors`. On success the server restarts: reconnect to `host:port` with `webAuthToken`. A host without a token needs a loopback `Origin` header (`403 SERVER_CONFIG_LOCAL_ORIGIN_REQUIRED`). A second apply while a restart is pending answers `409 SERVER_CONFIG_APPLY_IN_PROGRESS`."),
+    // Troupe Connect
+    ApiRoute::get("/connect/status", Tag::Host, "Read the host's Troupe Connect link status")
+        .ipc::<troupe_protocol::ws::ConnectLinkStatus>(),
+    ApiRoute::post("/connect/link", Tag::Host, "Link this host to a Troupe Connect account")
+        .json::<crate::web::connect_api::ConnectLinkHttpRequest>()
+        .ipc::<troupe_protocol::ws::ConnectLinkStatus>(),
+    ApiRoute::post("/connect/settings", Tag::Host, "Update Troupe Connect settings for this host")
+        .json::<crate::remote::connect_service::UpdateConnectSettingsInput>()
+        .ipc::<troupe_protocol::ws::ConnectLinkStatus>(),
+    ApiRoute::post("/connect/unlink", Tag::Host, "Unlink this host from Troupe Connect")
+        .ipc::<troupe_protocol::ws::ConnectLinkStatus>(),
+    ApiRoute::post("/github/repos", Tag::Github, "List GitHub repositories accessible on this host")
+        .ipc::<troupe_protocol::ws::GithubReposReply>(),
+    ApiRoute::post("/projects/ensure-repo", Tag::Projects, "Clone or attach a GitHub repository into the workspace")
+        .json::<troupe_protocol::ws::EnsureGithubRepoRequest>()
+        .ipc::<troupe_protocol::ws::EnsureGithubRepoReply>(),
 ];
 

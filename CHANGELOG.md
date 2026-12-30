@@ -4,6 +4,94 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### Highlights
+
+- **Rune is the default client.** Troupe now opens Rune, its new native client, on macOS, Windows and Linux x64, and in the browser. The first start opens the classic app while Rune downloads, then offers **Restart into Rune**. If you already chose the classic app, it stays your choice. To go back, use **Settings > About > Switch back**, start Troupe with `--classic`, or open `/?ui=react` in a browser. (#2797, #2799, #2823, #2824)
+- **Troupe Connect.** Link a computer to your account and open it from any browser at app.usetroupe.dev, over an end-to-end encrypted relay. One Remote access page covers setup, your computers and the devices that may use them. (#2626, #2627, #2628, #2629, #2847, #2852, #2861)
+- **All your computers in one window.** Rune keeps your saved computers connected, groups projects by computer, and finds chats on every computer from the command palette. An offline computer still shows its saved chats. (#2926, #2927, #2928, #2929)
+- **A sidebar you can arrange.** Pin, reorder and archive chats, fold sections, sort and filter projects, and use focus mode. The order follows you to your other devices. (#2957, #3225)
+- **Chats in their own window.** Open a chat in a separate window on desktop and in the browser. (#2478, #2619, #3569, thanks @julianromli)
+- **Push notifications.** Get a notification when an agent needs you or finishes, also on your phone. (#2515, #2530, #2534)
+- **Composer.** The model picker keeps one size and shows providers as icons. Press `Tab` to take the agent's suggested next prompt. OpenCode takes a queued prompt into its running turn. (#2980, #3011, #3023, #3343, #3414)
+- **Automations.** Agent steps can run for up to 6 hours, and use every kind of tool. Claude Agent steps can also start sub-agents. (#2862, #2863, #2864)
+
+### Changes to know about
+
+- **Telemetry starts in this release.** Builds from this release on send one anonymous ping a day with the app version, OS, architecture, release channel and whether it is the desktop app or the server. Usage stats wait until Troupe has shown its one-time notice, and error reports stay off until you turn them on. `DO_NOT_TRACK=1`, `TROUPE_TELEMETRY=off`, a CI environment, or `"telemetry": {"enabled": false}` in `server-config.json` turns everything off. The Telemetry page in the docs lists every event. (#3204)
+- **Usage stats name what you use, never what you work on.** Once usage stats are on, Troupe records when it starts, the first chat and first prompt, one active-day mark per day, which registry agent each chat uses (or `custom`), MCP installs as `registry` or `custom` (never the server's name), automation runs, paired devices, Connect links and Crew hires, plus a weekly total of chats, terminals and sub-agents. No names, commands, paths or prompts are sent. Crew is a feature that this release does not show yet.
+- **Usage stats count turns and tokens per agent and model.** After each day ends, a computer with usage stats on sends the number of turns each agent and model finished, sub-agents and automations included, and the tokens each model used when the agent reports them. Models outside a fixed list of published names are sent as `custom`. Turning usage stats off deletes the totals that were not sent yet.
+- **Error reports and chat open times cover every app.** With error reports on, crashes and errors in Troupe Rune are reported too, on the desktop and in the browser. A crash from before you turned error reports on is never sent. With usage stats on, Troupe also counts how many chats you open each day and how long they take, in eight ranges of time. It sends the counts once, after the day ends.
+- **Rune is still marked Preview.** The classic app stays installed and updated. [Rune and the classic app](https://usetroupe.dev/docs/rune) lists the differences.
+
+### Fixes
+
+- A chat stays with one agent, keeps its model, mode and effort when you open it again, and keeps its messages after a crash or a lost connection. (#3542, #3546, #3586, #3593, #3602, #3633, #3638, #3683, thanks @julianromli)
+- Messages keep the order in which you sent them. (#3772, #3845, thanks @julianromli)
+- Older messages and tool calls load again in reopened chats. (#2638, #3459, #3619)
+- Rune asks about unsaved files before it quits, and never overwrites project settings that it could not read. (#3854, #3866, #3900, thanks @julianromli)
+- Rune's editor and terminal select, find, fold, wrap and copy as the classic app does. (#3625, #3761, #3782, #3797, #3807, #3827, #3837, #3840, thanks @julianromli)
+- The connection to a remote computer recovers from relay drops and expired sessions. (#2915-#2922)
+- `troupe-server` uses far less memory after the MCP catalog has loaded. (#3943, #3944, #3977)
+- The built-in browser stays responsive while you drag and annotate. (#3221, #3222, #3226)
+- Canvas in a browser loads from the connected computer, Canvas in the desktop app draws a document's text, and an old chat that you open again keeps its Canvas tools. (#4033, #4034, #4035)
+- Opening a chat keeps the agent that already runs it, and **Retry** sends only the prompt that failed. (#3574, #3970)
+- An empty chat comes back when its launch in another project fails. On a phone, toasts stay off the composer and small buttons are easier to tap. (#4030, #4049, thanks @julianromli)
+- Troupe keeps your choice between Rune and the classic app when it can't read the file that holds it. (#4032)
+
+### Known limitations
+
+- There is no Rune build for Linux on arm64. The classic app opens there.
+- On Wayland, Rune does not take files that you drop into its window.
+- Rune drags files out to other apps on macOS only.
+- Canvas does not open in a browser that reaches a computer through a Troupe Connect relay. Use the desktop app there.
+- On a phone, Rune does not yet announce approvals, finished turns and a lost connection to screen readers. (#3844)
+
+### Contributors
+
+Thanks to @julianromli, @helmipradita, @khmuhtadin, @DeryFerd, @SHANNWD, @DarulQutni-Q and @gnoviawan for their work in this release.
+
+**Full changelog:** https://github.com/gnoviawan/troupe/compare/v0.7.0...v0.8.0
+
+## [0.7.0] - 2026-12-07
+
+### Highlights
+
+- **Try Rune on stable.** Stable builds now offer the experimental Rune client under Settings → Experimental. Rune installs and updates itself from nightly builds, and you can switch back to the classic app at any time. (#2495)
+- **Browser on Windows.** The built-in browser now works when Troupe runs on Windows. (#2502)
+- **Remote access with paired devices.** Pair a phone or another computer with a one-time code. Each device gets its own signed session, and you can approve, list and revoke devices one at a time. Named tunnels and custom addresses survive restarts, and admins can turn remote access off or make it view-only. (#2409, #2410, #2411, #2415, #2434, #2439, #2453-#2459)
+- **Sub-agents that report back.** Send a sub-agent a follow-up, let it message or ask its orchestrator, wake the parent chat when it finishes, and run sub-agent tasks as a dependency graph. Each sub-agent profile has its own Mode. (#2196, #2197, #2198, #2206, #2248)
+- **Computer Use.** Agents can drive native desktop apps through the new host tools, with an indicator at the screen edge while they work. (#2203, thanks @naddrzz)
+- **Thread notes.** A notes panel for each thread, a minimap rail and @ note mentions. (#2312, thanks @julianromli)
+- **Troupe MCP for other AI apps.** Other AI apps can start and follow Troupe chats through Troupe MCP. (#2443, thanks @julianromli)
+- **Composer and chat.** ArrowUp and ArrowDown recall earlier prompts (#2225, thanks @jshsinaga). MCP tool calls show readable titles and icons, with pretty-printed JSON results (#2469). Answered questions stay on the chat row (#2477).
+- **GitHub tabs.** PR and issue tabs read like github.com. (#2329, thanks @julianromli)
+
+### Changes to know about
+
+- **macOS 13.3 (Ventura) or later is now required.** (#2491)
+
+### Fixes
+
+- Smooth chat scrolling at 60 fps and more, at the display's native refresh rate on macOS. (#2377, thanks @julianromli)
+- Antigravity starts on Windows and shows its sign-in link. (#2217, thanks @naddrzz)
+- Linux with NVIDIA on Wayland turns off the WebKitGTK DMABUF renderer automatically. (#2407, thanks @mannnrachman)
+- A macOS bundle still named "Termul Manager.app" is renamed to Troupe.app. (#2489, thanks @julianromli)
+- Session reopen finds its working directory after a worktree moves. (#2508)
+- A change to the default account reaches follower project chats. (#2513)
+
+### Known limitations
+
+- Rune is experimental and updates from nightly builds even on a stable install.
+- On Windows, the browser runs on a local debugging port, so other programs on the same machine can connect to it while Troupe is running. Linux and macOS use a private pipe instead. (#2504)
+
+### Contributors
+
+Thanks to @julianromli, @naddrzz, @mannnrachman, @dickyudhandika, @jshsinaga and @gnoviawan for their work in this release.
+
+**Full changelog:** https://github.com/gnoviawan/troupe/compare/v0.6.0...v0.7.0
+
 ## [0.6.0] - 2026-11-26
 
 ### Highlights

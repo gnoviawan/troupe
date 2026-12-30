@@ -54,6 +54,7 @@ pub enum Mode {
 pub struct Started {
     pub config: client::Config,
     pub mode: Mode,
+    pub local_host_id: Option<String>,
     /// The runner, for a server the app started or reused.
     pub control: Option<Control>,
 }
@@ -108,14 +109,14 @@ pub fn start(paths: &Paths) -> Result<Started, LaunchError> {
         let base = url.trim_end_matches('/').to_owned();
         // Not our server: the host-local credential stays on this machine's own server.
         let config = config(paths, base, env("TROUPE_SERVER_TOKEN"), false);
-        return Ok(Started { config, mode: Mode::Attached, control: None });
+        return Ok(Started { config, mode: Mode::Attached, local_host_id: None, control: None });
     }
     let keep_alive = env("TROUPE_RUNE_KEEP_SERVER").is_some_and(|v| v == "1" || v == "true");
-    if let Some((record, token)) = reusable(paths) {
+    if let Some((record, token, health)) = reusable(paths) {
         log::info!("[launcher] reusing server pid {} on 127.0.0.1:{}", record.pid, record.port);
         let runner = Runner::new(paths, record.binary.clone(), record.port, token.clone(), keep_alive, Proc::adopted(record.pid));
         let config = config(paths, base_url(record.port), Some(token), true);
-        return Ok(Started { config, mode: Mode::Reused, control: Some(runner.run()) });
+        return Ok(Started { config, mode: Mode::Reused, local_host_id: health.host_id, control: Some(runner.run()) });
     }
     match data_lock::holder(&paths.data_dir) {
         Ok(Some(holder)) => return Err(LaunchError::Locked(holder)),
@@ -134,23 +135,24 @@ pub fn start(paths: &Paths) -> Result<Started, LaunchError> {
     record::write_private(&paths.token_file(), token.as_bytes())
         .map_err(|e| LaunchError::Failed(format!("cannot save the server token: {e}")))?;
     let mut server = process::spawn(&bin, paths, port, &token, keep_alive).map_err(LaunchError::Failed)?;
-    match process::wait_ready(&mut server, port) {
-        Ok(took) => log::info!("[launcher] server ready on 127.0.0.1:{port} in {} ms", took.as_millis()),
+    let (took, health) = match process::wait_ready(&mut server, port) {
+        Ok(ready) => ready,
         Err(e) => {
             log::error!("[launcher] first start failed: {e}");
             return Err(LaunchError::Failed(e));
         }
-    }
+    };
+    log::info!("[launcher] server ready on 127.0.0.1:{port} in {} ms", took.as_millis());
     let _ = record::write_private(&paths.last_port_file(), port.to_string().as_bytes());
     let mut runner = Runner::new(paths, bin, port, token.clone(), keep_alive, Proc::None);
     runner.adopt(server);
     let config = config(paths, base_url(port), Some(token), true);
-    Ok(Started { config, mode: Mode::Spawned, control: Some(runner.run()) })
+    Ok(Started { config, mode: Mode::Spawned, local_host_id: health.host_id, control: Some(runner.run()) })
 }
 
 /// The recorded server, with its token, when it still owns this data dir and answers. A record
 /// whose server no longer holds the lock is stale and deleted.
-fn reusable(paths: &Paths) -> Option<(ServerRecord, String)> {
+fn reusable(paths: &Paths) -> Option<(ServerRecord, String, process::Health)> {
     let record = record::read_record(&paths.record_file())?;
     let holder = data_lock::holder(&paths.data_dir).ok().flatten();
     if record.data_dir != paths.data_dir || !holds_lock(record.pid, holder.as_ref()) {
@@ -159,7 +161,8 @@ fn reusable(paths: &Paths) -> Option<(ServerRecord, String)> {
         return None;
     }
     let token = record::read_token(&paths.token_file())?;
-    process::healthy(record.port).then_some((record, token))
+    let health = process::probe_health(record.port)?;
+    Some((record, token, health))
 }
 
 /// Whether server `pid` is the lock's holder. Windows hosts write no pid into the lock, so
@@ -201,7 +204,16 @@ fn config(paths: &Paths, base_url: String, token: Option<String>, own: bool) -> 
         device_id: env("TROUPE_DEVICE_ID").unwrap_or_else(|| record::device_id(&paths.device_id_file())),
         client_instance_id: format!("troupe-rune-{pid}-{nanos:x}"),
         seed: (u64::from(pid) << 32) | u64::from(nanos),
+        expected_host_id: None,
         host_local,
+        // The host-local desktop credential is a separate, stronger trust boundary.
+        // Signed remote-device enrollment would not inherit it, so the app's own
+        // server keeps legacy host-local auth; attached/remote hosts use device auth.
+        device: (!own).then(|| {
+            client::DeviceAuth::new(Arc::new(
+                client::device::native_file::FileDeviceStore::new(&paths.launcher_dir),
+            ))
+        }),
     }
 }
 

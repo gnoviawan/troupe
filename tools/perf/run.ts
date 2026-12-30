@@ -253,6 +253,7 @@ async function upServer(
       token: opts.token,
       stateDir: path.join(scratch, 'server'),
       pid: null,
+      exited: new Promise(() => {}),
       stop: async () => {}
     }
     await seedPerfWorld(server, agentEnv)

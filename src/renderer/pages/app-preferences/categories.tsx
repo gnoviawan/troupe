@@ -9,11 +9,18 @@ import {
   Monitor,
   Network,
   Plug,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Terminal,
+  Wifi,
   Zap
 } from '@/components/icons'
+import { PRIVACY_COPY, PRIVACY_PAGE_ID } from '@/components/settings/privacy/privacy-copy'
+import {
+  REMOTE_ACCESS_COPY,
+  REMOTE_ACCESS_PAGE_ID
+} from '@/components/settings/remote-access/remote-access-copy'
 import type { SettingsCategory } from '@/components/settings/SettingsLayout'
 import { isTauriContext } from '@/lib/tauri-runtime'
 
@@ -99,6 +106,20 @@ const APP_PREF_CATEGORIES: SettingsCategory[] = [
     description:
       'Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.',
     icon: <Monitor size={RAIL_ICON_SIZE} />
+  },
+  {
+    id: REMOTE_ACCESS_PAGE_ID,
+    group: 'App',
+    label: REMOTE_ACCESS_COPY['page.title'],
+    description: REMOTE_ACCESS_COPY['page.description'],
+    icon: <Wifi size={RAIL_ICON_SIZE} />
+  },
+  {
+    id: PRIVACY_PAGE_ID,
+    group: 'App',
+    label: PRIVACY_COPY['page.title'],
+    description: PRIVACY_COPY['page.description'],
+    icon: <ShieldCheck size={RAIL_ICON_SIZE} />
   },
   {
     id: 'troupe-mcp',

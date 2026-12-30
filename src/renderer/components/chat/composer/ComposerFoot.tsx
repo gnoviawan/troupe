@@ -11,6 +11,7 @@ import {
 import { MENU_SHORTCUT_CLASS } from '@/components/ui/menu-styles'
 import { SwitchMark } from '@/components/ui/switch'
 import { useChatIsolationContext } from '@/hooks/use-chat-isolation-context'
+import { useMcpServerIcons } from '@/hooks/use-mcp-server-icons'
 import { cn } from '@/lib/utils'
 import { workingCopyOf } from '@/lib/working-copy'
 import type { AcpSession } from '@/stores/acp-store'
@@ -18,7 +19,7 @@ import { useProjectStore } from '@/stores/project-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { COMPOSER_RAISED_CLASS } from '../chat-layout'
 import type { McpServerListProps } from '../McpServerList'
-import { ConnectorLogo, connectorBrand, SAMPLE_CONNECTOR_BRANDS } from './connector-logos'
+import { ConnectorLogo, ConnectorMark, SAMPLE_CONNECTOR_BRANDS } from './connector-logos'
 import { type ConnectorsHost, connectorsMenuModel } from './connectors-menu-model'
 
 const NOTE = 'px-2 py-1.5 text-xs text-muted-foreground'
@@ -122,28 +123,6 @@ function openConnectorSettings(): void {
   useSettingsModalStore.getState().openApp('mcp-servers')
 }
 
-/** First letter of a connector name, the tile for a server with no known logo. */
-function connectorInitial(name: string): string {
-  return Array.from(name.trim())[0]?.toUpperCase() ?? '?'
-}
-
-function ConnectorTile({ name, size }: { name: string; size: 14 | 16 }): React.JSX.Element {
-  const brand = connectorBrand(name)
-  if (brand) return <ConnectorLogo brand={brand} size={size} />
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        // 12px is the type floor (docs/design/typography.md), even in a tile.
-        'flex shrink-0 select-none items-center justify-center rounded bg-muted text-xs font-semibold leading-none text-muted-foreground',
-        size === 14 ? 'size-3.5' : 'size-4'
-      )}
-    >
-      {connectorInitial(name)}
-    </span>
-  )
-}
-
 /**
  * The foot row's Connectors button and its menu (Paper "5.1 Connectors / Menu
  * open"): the project's MCP servers with a switch each, Sign in when the
@@ -161,6 +140,7 @@ export function ComposerConnectorsButton({
   onClosed?: () => void
 }): React.JSX.Element {
   const model = connectorsMenuModel(connectors.servers, connectors.probeStatus, connectorsHost)
+  const icons = useMcpServerIcons()
   const onRows = model.rows.filter((row) => row.on)
   const logos = onRows.slice(0, MAX_FOOT_LOGOS)
   // A click outside or a settings page takes focus itself: leave it alone.
@@ -181,7 +161,7 @@ export function ComposerConnectorsButton({
           {logos.length > 0 ? (
             <span className="flex items-center gap-1.5">
               {logos.map((row) => (
-                <ConnectorTile key={row.id} name={row.name} size={14} />
+                <ConnectorMark key={row.id} name={row.name} size={14} src={icons.byId(row.id)} />
               ))}
               {onRows.length > logos.length ? (
                 <span className="tabular-nums">+{onRows.length - logos.length}</span>
@@ -232,7 +212,7 @@ export function ComposerConnectorsButton({
                 connectors.onToggle?.(row.id, !row.on)
               }}
             >
-              <ConnectorTile name={row.name} size={16} />
+              <ConnectorMark name={row.name} size={16} src={icons.byId(row.id)} />
               <span className={cn('fade-end min-w-0 flex-1', !row.on && 'text-muted-foreground')}>
                 {row.name}
               </span>

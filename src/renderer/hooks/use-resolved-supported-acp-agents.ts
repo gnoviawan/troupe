@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { StoredAgentConfig } from '@/lib/acp-agents-persistence'
+import { getActiveRemoteRoute, subscribeActiveRemoteRoute } from '@/lib/active-remote-route'
 import {
   resolveSupportedAcpAgents,
   type SupportedAcpAgentEntry
 } from '@/lib/agents/supported-acp-agents'
+
+const NO_AGENTS: readonly SupportedAcpAgentEntry[] = []
 
 export interface SupportedAcpAgentCatalog {
   /** The last resolution; empty before the first one settles. */
@@ -27,19 +30,26 @@ export interface SupportedAcpAgentCatalog {
 export function useSupportedAcpAgentCatalog(
   persistedConfigs: readonly StoredAgentConfig[]
 ): SupportedAcpAgentCatalog {
-  const [entries, setEntries] = useState<readonly SupportedAcpAgentEntry[]>([])
+  const [catalog, setCatalog] = useState<{
+    endpoint: string | null
+    entries: readonly SupportedAcpAgentEntry[]
+  } | null>(null)
   const [checking, setChecking] = useState(true)
   const [generation, setGeneration] = useState(0)
+  const endpoint = useSyncExternalStore(
+    subscribeActiveRemoteRoute,
+    () => getActiveRemoteRoute()?.endpointBase ?? null
+  )
 
   useEffect(() => {
     let cancelled = false
     setChecking(true)
     void resolveSupportedAcpAgents(persistedConfigs, { refresh: generation > 0 })
       .then((resolved) => {
-        if (!cancelled) setEntries(resolved)
+        if (!cancelled) setCatalog({ endpoint, entries: resolved })
       })
       .catch(() => {
-        if (!cancelled) setEntries([])
+        if (!cancelled) setCatalog({ endpoint, entries: NO_AGENTS })
       })
       .finally(() => {
         if (!cancelled) setChecking(false)
@@ -47,10 +57,15 @@ export function useSupportedAcpAgentCatalog(
     return () => {
       cancelled = true
     }
-  }, [persistedConfigs, generation])
+  }, [persistedConfigs, generation, endpoint])
 
   const recheck = useCallback(() => setGeneration((g) => g + 1), [])
-  return { entries, checking, recheck }
+  const isCurrent = catalog?.endpoint === endpoint
+  return {
+    entries: isCurrent ? catalog.entries : NO_AGENTS,
+    checking: checking || !isCurrent,
+    recheck
+  }
 }
 
 /**

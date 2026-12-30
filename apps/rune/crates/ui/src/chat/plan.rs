@@ -14,19 +14,20 @@
 
 use model::acp::types::PlanEntry;
 use model::acp::{is_new_plan_list, plan_entry_keys};
-use rune::{Anim, Beat, Curve, El, Easing, Sequence, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
+use rune::{Anim, Beat, El, Easing, Sequence, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::{Lenses, Reader};
-use crate::type_::{MICRO, sans};
-
-/// Whether this build turns glyphs (chevrons, spinners). The web client paints on a CPU canvas
-/// until WebGPU takes over, and for good where it never does; that canvas stops at a turned layer.
-pub const TURNS: bool = cfg!(not(target_arch = "wasm32"));
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD};
 
 /// `CHAT_SPRING_SOFT`: stiffness 420, damping 38, mass 0.9.
+///
+/// A physical spring, not a `--duration-*` tween: React's plan card runs framer's
+/// `CHAT_SPRING_SOFT` (`chat/chat-motion.ts`), which has no duration token, and a spring keeps
+/// its velocity when an entry arrives mid-flight instead of restarting a fixed-length curve.
 pub fn spring_soft() -> Spring {
     Spring::from_stiffness_damping(420.0, 38.0, 0.9)
 }
@@ -62,8 +63,9 @@ pub fn entry_enter(n: usize, still: bool) -> (Transition, f32) {
 }
 
 /// `iconPop` (`ICON_ENTER`): a new status mark fades in from 0 and grows from .96 together, over
-/// 250 ms `easeInOut`; it then holds. The old mark goes at once (React's span has no presence).
-pub static ICON_POP: [Beat; 2] = [Beat::new(0.0).opacity(0.0).scale(0.96), Beat::new(0.25).easing(Easing::EASE_IN_OUT)];
+/// 250 ms `easeOut` (an entrance starts fast and settles); it then holds. The old mark goes at
+/// once (React's span has no presence).
+pub static ICON_POP: [Beat; 2] = [Beat::new(0.0).opacity(0.0).scale(0.96), Beat::new(0.25).easing(Easing::EASE_OUT)];
 
 /// The status mark's pop: [`ICON_POP`], or none when `still` (`REDUCED_TRANSITION`).
 pub fn status_pop(still: bool) -> Option<Sequence> {
@@ -74,8 +76,7 @@ pub fn status_pop(still: bool) -> Option<Sequence> {
 /// open or the close duration. The press that toggles a disclosure moves its layout on it.
 pub fn disclosure_curve(t: &Tokens, opening: bool) -> Anim {
     let ms = if opening { t.numbers.acc_expand } else { t.numbers.acc_collapse };
-    let [x1, y1, x2, y2] = t.easings.acc_ease;
-    Anim::new(Curve::tween((ms / 1000.0).max(0.0), Easing::cubic(x1, y1, x2, y2)))
+    Anim::new(crate::motion::tween(ms, t.easings.acc_ease))
 }
 
 /// A press that opens (`opening`) or shuts a disclosure: its layout glides on
@@ -86,20 +87,17 @@ fn glide(tx: &mut Tx, t: &Tokens, opening: bool, still: bool) {
     }
 }
 
-/// `ChevronDown` turned over when `open`, on the 250 ms `--acc-ease` tween; on the web an up
-/// or down glyph instead.
+/// `ChevronDown` turned over when `open`, over `--acc-chevron` without overshoot. Only the glyph
+/// turns (`icon_rotation`): an `El::rotate` opens a turned layer, which the web client's CPU
+/// canvas cannot draw, and it stops repainting.
 pub fn chevron(t: &Tokens, open: bool, size: f32, ink: rune::Color) -> El {
-    if !TURNS {
-        return icon(if open { &i::CHEVRON_UP } else { &i::CHEVRON_DOWN }, size).color(ink).a11y_hidden();
-    }
-    let [x1, y1, x2, y2] = t.easings.acc_ease;
-    let turn = Curve::tween((t.numbers.acc_chevron / 1000.0).max(0.0), Easing::cubic(x1, y1, x2, y2));
-    icon(&i::CHEVRON_DOWN, size).color(ink).rotate(if open { std::f32::consts::PI } else { 0.0 }).rotate_motion(Anim::new(turn)).a11y_hidden()
+    let turn = Spring::new((t.numbers.acc_chevron / 1000.0).max(0.001), 0.0);
+    icon(&i::CHEVRON_DOWN, size).color(ink).icon_rotation(if open { std::f32::consts::PI } else { 0.0 }).motion(turn).a11y_hidden()
 }
 
-/// `Spinner` where the build turns glyphs (held still under reduced motion), else the still loader.
+/// `Spinner`, held still under reduced motion. Its loop turns the glyph, so every canvas draws it.
 fn loader(size: f32, ink: rune::Color, still: bool) -> El {
-    if TURNS { crate::Spinner::new().size(size).decorative().build(ink, still) } else { icon(&i::LOADER_CIRCLE, size).color(ink).a11y_hidden() }
+    crate::Spinner::new().size(size).decorative().build(ink, still)
 }
 
 /// `planEntryIdentity`.
@@ -108,6 +106,20 @@ pub(crate) fn identity(entry: &PlanEntry) -> String {
         Some(id) => format!("id:{id}"),
         None => format!("content:{}", model::js_trim(entry.content())),
     }
+}
+
+/// What names each entry while the list changes around it: its identity, and for a twin its
+/// count among them, in front: an identity starts with `id:` or `content:`, so no text can be
+/// taken for a count.
+pub(crate) fn entry_ids(entries: &[PlanEntry]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut name = |entry: &PlanEntry| {
+        let id = identity(entry);
+        let twin = seen.iter().filter(|k| **k == id).count();
+        seen.push(id.clone());
+        if twin == 0 { id } else { format!("{twin}:{id}") }
+    };
+    entries.iter().map(&mut name).collect()
 }
 
 impl Reader {
@@ -119,6 +131,16 @@ impl Reader {
         let Some(entries) = entries.filter(|e| !e.is_empty()) else { return false };
         let keys: Vec<String> = entries.iter().flat_map(plan_entry_keys).collect();
         let fresh = self.plan_keys.get(session).is_some_and(|previous| is_new_plan_list(previous, &keys));
+        if !fresh && let Some(previous) = self.plan_keys.get(session).filter(|previous| **previous != keys) {
+            // A step known by its text that gets an id stays open.
+            for (entry, name) in entries.iter().zip(entry_ids(entries)) {
+                let (id, text) = (identity(entry), format!("content:{}", model::js_trim(entry.content())));
+                let same_text = entries.iter().filter(|e| model::js_trim(e.content()) == model::js_trim(entry.content())).count();
+                if id != text && same_text == 1 && !previous.contains(&id) && self.plan_entries.remove(&(session.to_owned(), text)) {
+                    self.plan_entries.insert((session.to_owned(), name));
+                }
+            }
+        }
         if self.plan_keys.get(session) != Some(&keys) {
             self.plan_keys.insert(session.to_owned(), keys);
         }
@@ -173,19 +195,21 @@ fn status_icon(t: &Tokens, status: Option<&str>, key: &str, still: bool) -> El {
 
 fn priority_badge(t: &Tokens, priority: Option<&str>) -> El {
     let c = &t.colors;
+    // Only High is tinted: agents mark most entries Medium, and a column of identical yellow
+    // chips says nothing, so Medium and Low share the neutral chip and differ by word.
     let (label, fill, ink) = match priority {
         Some("high") => ("High", c.destructive.alpha(0.15), c.destructive),
-        Some("medium") => ("Medium", c.warning.alpha(0.15), c.warning),
+        Some("medium") => ("Medium", c.secondary, c.muted_foreground),
         _ => ("Low", c.secondary, c.muted_foreground),
     };
-    row().px(4.0).py(1.0).radius(4.0).fill(fill).child(text(label).font(sans(MICRO, 500.0, 18.0)).color(ink))
+    row().px(4.0).py(1.0).radius(4.0).fill(fill).child(text(label).font(TEXT_XS_MEDIUM).color(ink))
 }
 
 fn entry_label(t: &Tokens, e: &PlanEntry, key: &str, still: bool) -> Vec<El> {
     let c = &t.colors;
     let status = e.text("status");
     let done = status == Some("completed");
-    let mut words = text(e.content().to_owned()).font(sans(12.0, 400.0, 16.0)).color(if done { c.muted_foreground } else { c.foreground }).wrap().min_w(0.0).grow(1.0);
+    let mut words = text(e.content().to_owned()).font(TEXT_XS).color(if done { c.muted_foreground } else { c.foreground }).wrap().min_w(0.0).grow(1.0);
     if done {
         words = words.strike(0, e.content().len(), Some(c.muted_foreground));
     }
@@ -194,7 +218,7 @@ fn entry_label(t: &Tokens, e: &PlanEntry, key: &str, still: bool) -> Vec<El> {
 
 /// The panel for `session`'s `entries`, folded when `collapsed`; `opened` says which entries
 /// show their detail.
-pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry], collapsed: bool, opened: &dyn Fn(usize) -> bool, phone: bool, lenses: Lenses<S>) -> El {
+pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry], collapsed: bool, opened: &dyn Fn(&str) -> bool, phone: bool, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let still = crate::base::shimmer_text::reduced_motion();
     let total = entries.len();
@@ -205,7 +229,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
         label.push_str(&if running == 1 { ", task in progress".to_owned() } else { format!(", {running} tasks in progress") });
     }
     let ink = c.muted_foreground;
-    let bold = sans(MICRO, 600.0, 18.0);
+    let bold = TEXT_XS_SEMIBOLD;
     let mut bar = row()
         .key(format!("plan-toggle-{session}"))
         .role("button")
@@ -236,7 +260,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .child(text(total.to_string()).font(bold).color(ink)),
         )
         .child(chevron(t, !collapsed, 14.0, ink).key(format!("plan-chevron-{session}")))
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             glide(tx, t, collapsed, still);
             (lenses.reader_mut)(s).toggle_plan(&toggled, collapsed, finished);
         });
@@ -256,17 +280,13 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
         .transition(Transition::none())
         .child(bar);
     if !collapsed {
-        let mut seen: Vec<String> = Vec::new();
-        let rows = entries.iter().enumerate().map(|(n, e)| {
-            let id = identity(e);
-            let twin = seen.iter().filter(|k| **k == id).count();
-            seen.push(id.clone());
-            let key = if twin == 0 { format!("plan-item-{session}-{id}") } else { format!("plan-item-{session}-{id}#{twin}") };
+        let rows = entries.iter().zip(entry_ids(entries)).enumerate().map(|(n, (e, id))| {
+            let key = format!("plan-item-{session}-{id}");
             let mut r = row().w_full().min_h(28.0).gap(6.0).px(6.0).py(2.0).items_center().radius(6.0).children(entry_label(t, e, &key, still));
             let (enter, delay) = entry_enter(n, still);
             let item = col().key(key.clone()).w_full().transition(enter).enter_delay(delay);
             let Some(more) = detail(e) else { return item.child(r) };
-            let open = opened(n);
+            let open = opened(&id);
             let session = session.to_owned();
             r = r
                 .key(format!("plan-entry-{n}"))
@@ -274,15 +294,15 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .expanded(open)
                 .focusable(true)
                 .child(chevron(t, open, 14.0, c.muted_foreground).key(format!("{key}-chevron")))
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     glide(tx, t, !open, still);
-                    (lenses.reader_mut)(s).toggle_plan_entry(&session, n);
+                    (lenses.reader_mut)(s).toggle_plan_entry(&session, &id);
                 });
             let mut item = item.child(r);
             if open {
                 item = item.child(
                     text(more.to_owned())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .pl(32.0)
@@ -302,7 +322,8 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.4))
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .transition(body_transition(t, still))
-                .child(col().w_full().px(8.0).pb(6.0).pt(2.0).children(rows.collect::<Vec<_>>())),
+                .child(col().w_full().px(8.0).pb(6.0).pt(2.0).children(rows.collect::<Vec<_>>()))
+                .thin_bar(t),
         );
     }
     let dock = row()
@@ -317,3 +338,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
     // which would otherwise play the toolkit's default fade as they mount.
     if still { dock.instant_changes() } else { dock }
 }
+
+#[cfg(test)]
+#[path = "plan_chevron_tests.rs"]
+mod chevron_tests;

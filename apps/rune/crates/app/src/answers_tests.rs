@@ -9,13 +9,13 @@ use crate::tests::{present, tap};
 
 fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -45,7 +45,7 @@ fn permission() -> Value {
 }
 
 fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -77,7 +77,7 @@ fn a_refused_permission_answer_brings_the_prompt_back_with_a_toast() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, permission());
     tap(&mut rt, "permission-option-allow-once");
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         let error = WsError { code: "closed".into(), message: "socket closed".into(), details: None };
         s.apply(Output::Reply { call, result: Err(error) });
@@ -150,17 +150,28 @@ fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "matrix subagent" }] }, 19] }));
     ask(&mut rt, dispatch("running", None));
-    assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a subagent row");
+    assert!(!present(&rt, "subagent-row-termul-subagent:child-explore"), "the agents tray starts collapsed");
+    rt.update_if(|s, tx| {
+        s.set_tray_open("chat-1", true, tx);
+        true
+    });
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a row of the open tray");
     tap(&mut rt, "subagent-row-termul-subagent:child-explore");
     assert!(present(&rt, "subagent-panel-termul-subagent:child-explore"), "the row opens the panel");
-    tap(&mut rt, "subagent-stop-termul-subagent:child-explore");
+    // The detail lands 60 ms after the chat starts leaving; it takes input once it has.
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
+    tap(&mut rt, "subagent-stop-chat-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::StopSubagent),
         [json!({ "agentId": "agent-1", "rootSessionId": "chat-1", "subagentId": "child-explore" })]
     );
-    assert!(rt.state.chat.reader.is_stopping("child-explore"));
+    assert!(rt.state.session.chat.reader.is_stopping("child-explore"));
     ask(&mut rt, dispatch("idle", Some("cancelled")));
-    assert!(!present(&rt, "subagent-stop-termul-subagent:child-explore"), "a stopped subagent offers no Stop");
+    assert!(!present(&rt, "subagent-stop-chat-1"), "a stopped subagent offers no Stop");
 }
 
 /// A key the app's own handler gets (no field has focus while a question shows).
@@ -251,7 +262,7 @@ fn the_question_card_minimises_to_a_bar_and_resumes() {
     assert!(texts(&rt).iter().any(|t| t == "Which branch?"), "the bar keeps the question");
     assert_eq!(focused(&mut rt).as_deref(), Some("question-resume-q-1"), "focus moves to Resume");
     press(&mut rt, rune::Key::Text("1".into()));
-    assert!(rt.state.chat.reader.picks.of("q-1").is_empty(), "a minimised card takes no digit");
+    assert!(rt.state.session.chat.reader.picks.of("q-1").is_empty(), "a minimised card takes no digit");
     tap(&mut rt, "question-resume-q-1");
     assert!(present(&rt, "question-option-0"), "Resume brings the rows back");
     assert_eq!(focused(&mut rt).as_deref(), Some("question-minimize-q-1"), "focus moves back to minimise");
@@ -270,10 +281,10 @@ fn arrows_move_between_rows_and_the_digit_after_the_options_focuses_other() {
     assert_eq!(focused(&mut rt).as_deref(), Some("question-option-0"), "Up moves back");
     route(&mut rt, Key::Text("3".into()));
     assert_eq!(focused(&mut rt).as_deref(), Some("question-other-q-1"), "3 focuses Other");
-    assert_eq!(rt.state.chat.reader.picks.of("q-1"), ["main"], "and picks nothing more");
+    assert_eq!(rt.state.session.chat.reader.picks.of("q-1"), ["main"], "and picks nothing more");
     route(&mut rt, Key::Up);
     assert_eq!(focused(&mut rt).as_deref(), Some("question-option-1"), "Up leaves Other for the last row");
-    assert!(texts(&rt).iter().any(|t| t == "1–3"), "the pick hint counts Other");
+    assert!(texts(&rt).iter().any(|t| t == "↑↓ move · 1–3 pick · esc close"), "the pick hint counts Other");
 }
 
 /// An orchestrated child's dispatch card in chat-1, its agent `child-codex` in a worktree.
@@ -306,7 +317,7 @@ fn a_childs_permission_request_names_the_sub_agent_and_its_worktree() {
     ask(&mut rt, request);
     let shown = texts(&rt);
     assert!(shown.iter().any(|t| t == "Codex sub-agent wants to run"), "the card names the child: {shown:?}");
-    assert!(shown.iter().any(|t| t == " in its worktree."));
+    assert!(shown.iter().any(|t| t == "in its worktree."));
     assert!(present(&rt, "permission-asking"), "the head shows the child's glyph and dispatch");
     assert!(!shown.iter().any(|t| t == "The agent is waiting for permission to run"));
 }
@@ -322,14 +333,14 @@ fn a_phone_ignores_a_tap_on_a_permission_in_its_first_400_ms() {
     rt.frame(0.4);
     // Pin the stamp to now, so the tap below lands in the window however slow the runner.
     let now = ui::chat::subagents::now_ms();
-    rt.state.chat.reader.picks.stamp_shown(&[], now);
-    rt.state.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now);
+    rt.state.session.chat.reader.picks.stamp_shown(&[], now);
+    rt.state.session.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now);
     tap(&mut rt, "permission-option-allow-once");
     assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "a tap as the prompt appears is ignored");
     // 500 ms on screen.
     let now = ui::chat::subagents::now_ms();
-    rt.state.chat.reader.picks.stamp_shown(&[], now);
-    rt.state.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now - 500.0);
+    rt.state.session.chat.reader.picks.stamp_shown(&[], now);
+    rt.state.session.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now - 500.0);
     tap(&mut rt, "permission-option-allow-once");
     assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "a later tap answers");
 }
@@ -363,7 +374,7 @@ fn permission_resolved_drops_the_approval_card_live_and_late_click_notifies() {
 
     ask(&mut rt, permission());
     tap(&mut rt, "permission-option-allow-once");
-    assert!(rt.state.chat.acp.pending_permissions.is_empty());
+    assert!(rt.state.session.chat.acp.pending_permissions.is_empty());
     let answer = model::acp::answer::Answer::Permission {
         pending: serde_json::from_value(permission()["_onPermissionRequest"][0].clone()).unwrap(),
         option_id: Some("allow-once".into()),

@@ -435,6 +435,12 @@ fn managed_npm(agent_id: &str) -> Option<ManagedNpm> {
     })
 }
 
+/// Whether the host installs `agent_id` via its pinned managed-npm flow rather than an archive target.
+#[must_use]
+pub fn is_managed_npm(agent_id: &str) -> bool {
+    managed_npm(agent_id).is_some()
+}
+
 /// `registryOsFromHostOs`.
 #[must_use]
 pub fn registry_os(host_os: &str) -> &str {

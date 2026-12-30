@@ -221,7 +221,7 @@ export default function WorkspaceSnapshots(): React.JSX.Element {
             </div>
             <Button type="button" size="sm" onClick={() => setIsCreateSnapshotModalOpen(true)}>
               <Camera />
-              Create New Snapshot
+              Create new snapshot
             </Button>
           </div>
         )}
@@ -244,7 +244,7 @@ export default function WorkspaceSnapshots(): React.JSX.Element {
                     onClick={() => setIsCreateSnapshotModalOpen(true)}
                   >
                     <Camera size={14} />
-                    Create First Snapshot
+                    Create first snapshot
                   </Button>
                 </div>
               ) : (
@@ -286,7 +286,7 @@ export default function WorkspaceSnapshots(): React.JSX.Element {
                     onClick={() => setIsCreateSnapshotModalOpen(true)}
                   >
                     <Camera />
-                    Create First Snapshot
+                    Create first snapshot
                   </Button>
                 </div>
               ) : (

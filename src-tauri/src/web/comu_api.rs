@@ -30,6 +30,7 @@ use crate::comu::policy::{
     ComuAppPolicyView, ComuCallerScope, ComuPolicyRefusal, ComuProjectPolicyView, ComuPolicyService,
 };
 use crate::comu::{OsPermissionKind, OsPermissionsStatus};
+use crate::web::auth::approving_off::{approving_off, approving_off_body, policy_op_asks_less};
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::WriteFlags;
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -154,7 +155,7 @@ fn admit_caller<T>(
     write_route: Option<&str>,
 ) -> Result<(), Json<IpcBody<T>>> {
     let admitted = parts.extensions.get::<BearerVerified>().is_some()
-        || (!state.token_gated && peer.ip().is_loopback());
+        || (!state.token_gated && crate::web::capabilities::transport_peer(parts, peer).ip().is_loopback());
     if !admitted {
         tracing::warn!(
             target: "termul::web::comu",
@@ -214,6 +215,9 @@ async fn apply_app_policy(
         Err(refused) => return refused,
     };
     match request {
+        Ok(Json(req)) if approving_off(&parts) && policy_op_asks_less(&req.op) => {
+            Json(approving_off_body())
+        }
         Ok(Json(req)) => body(
             service
                 .apply_app(&ComuCallerScope::App, req.expected_revision, &req.op)
@@ -252,6 +256,9 @@ async fn apply_project_policy(
         Err(refused) => return refused,
     };
     match request {
+        Ok(Json(req)) if approving_off(&parts) && policy_op_asks_less(&req.op) => {
+            Json(approving_off_body())
+        }
         Ok(Json(req)) => body(
             service
                 .apply_project(

@@ -33,6 +33,7 @@ import type {
   CodexAccountUsage,
   RemovedCodexAccount
 } from '@shared/types/codex-accounts.types'
+import type { SteerPromptReply } from '@shared/types/generated/protocol'
 import type { IpcResult } from '@shared/types/ipc.types'
 import type {
   McpCatalogIconPayload,
@@ -242,6 +243,10 @@ export function createInvokeAcpTransport(): AcpTransport {
       invoke<{ secs: number; source: 'default' | 'setting' | 'env' | 'operator' }>(
         'acp_get_agent_idle_window'
       ),
+    getTimeLimits: () =>
+      Promise.reject(
+        new AcpTransportError('unsupported', 'ACP time limits are read from a server host')
+      ),
     getSubagentSettings: () => invoke<SubagentSettingsView>('acp_get_subagent_settings'),
     setSubagentSettings: (input) =>
       invoke<SubagentSettingsView>('acp_set_subagent_settings', { input }),
@@ -390,6 +395,7 @@ export function createInvokeAcpTransport(): AcpTransport {
           ...(options?.projectId ? { projectId: options.projectId } : {}),
           ...(options?.worktreePath ? { worktreePath: options.worktreePath } : {}),
           ...(options?.worktreeBranch ? { worktreeBranch: options.worktreeBranch } : {}),
+          ...(options?.kind === 'quick' ? { kind: 'quick' } : {}),
           ...(options?.additionalDirectories?.length
             ? { additionalDirectories: options.additionalDirectories }
             : {})
@@ -475,6 +481,14 @@ export function createInvokeAcpTransport(): AcpTransport {
     cancelPrompt: async (agentId, sessionId) => {
       await invoke('acp_cancel_prompt', { agentId, sessionId })
     },
+    steerPrompt: (agentId, sessionId, content, steerId, options) =>
+      invoke<SteerPromptReply>('acp_steer_prompt', {
+        agentId,
+        sessionId,
+        content,
+        steerId,
+        ...(options?.commandId ? { commandId: options.commandId } : {})
+      }),
     stopSubagent: (agentId, rootSessionId, subagentId) =>
       invoke('acp_stop_subagent', { agentId, rootSessionId, subagentId }),
     setConfigOption: (agentId, sessionId, configId, valueId) =>

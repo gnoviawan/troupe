@@ -1,5 +1,53 @@
 {
   "$defs": {
+    "AccountEnrollmentGrantClaims": {
+      "description": "Signed claims inside a compact `<base64url(claims)>.<base64url(sig)>`\n`connectGrant` presented during `/ws` or `/terminal/ws` v2 challenge auth.",
+      "properties": {
+        "devicePublicSpki": {
+          "type": "string"
+        },
+        "expiresAtMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "githubLogin": {
+          "type": "string"
+        },
+        "githubUserId": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "issuedAtMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuerUrl": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "issuerUrl",
+        "githubUserId",
+        "githubLogin",
+        "hostId",
+        "devicePublicSpki",
+        "issuedAtMs",
+        "expiresAtMs"
+      ],
+      "type": "object"
+    },
     "AcpAuthenticatePayload": {
       "description": "`authenticate` request payload. `token` is absent only when the host has\nno web auth token. Neither id is a credential.",
       "properties": {
@@ -494,10 +542,83 @@
       "required": ["seq", "logEpoch"],
       "type": "object"
     },
+    "ConnectLinkStatus": {
+      "description": "Host-side Troupe Connect link status (`GET /connect/status`).",
+      "properties": {
+        "activeHosts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "connectUrl": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "e2eeOnly": {
+          "type": "boolean"
+        },
+        "githubLogin": {
+          "type": "string"
+        },
+        "githubUserId": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "lastError": {
+          "type": "string"
+        },
+        "linkLost": {
+          "default": false,
+          "description": "Troupe Connect answered `HOST_NOT_LINKED`: it has no record of this\nlinked host. Linking again restores it.",
+          "type": "boolean"
+        },
+        "linked": {
+          "type": "boolean"
+        },
+        "managedHostname": {
+          "type": "string"
+        },
+        "maxHosts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "relayConnected": {
+          "type": "boolean"
+        },
+        "workspaceRoot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "linked",
+        "connectUrl",
+        "hostId",
+        "displayName",
+        "e2eeOnly",
+        "workspaceRoot",
+        "relayConnected",
+        "linkLost"
+      ],
+      "type": "object"
+    },
     "DeleteSessionPayload": {
       "additionalProperties": false,
       "description": "`delete_session` request payload. The reply is `true` when the record was\ndeleted and `false` when it was already absent.",
       "properties": {
+        "onlyIfEmpty": {
+          "description": "Delete only a chat with no messages yet (the empty-chat discard after a\nfirst-send restart). A chat another client has sent to stays, and the\nreply is `{ \"deleted\": false, \"kept\": true }`.",
+          "type": "boolean"
+        },
         "sessionId": {
           "type": "string"
         }
@@ -562,6 +683,9 @@
         "clientInstanceId": {
           "type": "string"
         },
+        "connectGrant": {
+          "type": "string"
+        },
         "credential": {
           "type": "string"
         },
@@ -608,11 +732,19 @@
     "DeviceAuthenticateReply": {
       "properties": {
         "approvalCode": {
-          "description": "The six-digit human comparison code when enrollment is pending approval.",
+          "description": "The six-digit human comparison code when enrollment is pending approval,\nor, with `changes_requested`, when an approved view-only device waits for\nthe owner to let it make changes.",
           "type": "string"
+        },
+        "canRequestChanges": {
+          "description": "This device is approved view-only, signed in through Troupe Connect and\nhas no open request: it may ask to make changes with\n`devices.request_changes` (clients offer \"Make changes\").",
+          "type": "boolean"
         },
         "capabilities": {
           "$ref": "#/$defs/DeviceAuthCapabilities"
+        },
+        "changesRequested": {
+          "description": "This device is approved view-only and its request to make changes is\nwaiting for the owner. The reply that created or renewed the request\ncarries its code in `approval_code`; a later sign-in without a code\ngets the open request's code from `devices.request_changes`.",
+          "type": "boolean"
         },
         "credential": {
           "description": "The device credential, present only in the enrollment reply after a\npairing-code redemption (including its same-key lost-reply recovery).",
@@ -650,9 +782,31 @@
       "required": ["version", "host", "device", "capabilities"],
       "type": "object"
     },
+    "DeviceEnrolledEvent": {
+      "description": "`device.enrolled` event payload: a device signed in through Troupe Connect\nand got a new registry row. Managers see a notice with a Revoke action.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "approval": {
+          "$ref": "#/$defs/DeviceApproval"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "name", "platform", "access", "approval"],
+      "type": "object"
+    },
     "DeviceOrigin": {
       "description": "How a device entered the host trust registry. `paired` is the default\nand is omitted on the wire so older clients can read new projections.",
-      "enum": ["paired", "legacy-enrolled", "compat"],
+      "enum": ["paired", "legacy-enrolled", "connect", "compat"],
       "type": "string"
     },
     "DevicePairedEvent": {
@@ -679,6 +833,14 @@
         },
         "approval": {
           "$ref": "#/$defs/DeviceApproval"
+        },
+        "canApprove": {
+          "description": "Whether the device may answer permission requests now. The projection\nis the effective capability: owner-enabled, approved, non-revoked and\nfull-control. A view-only device is always false here even when its\nstored owner preference is on for a later upgrade.",
+          "type": "boolean"
+        },
+        "changesRequested": {
+          "description": "An approved view-only device that signed in through Troupe Connect and\nasks to make changes. The owner approves it with `devices.approve` and\nthe six-digit code shown on the device, or declines it with\n`devices.reject`, which keeps the device view-only.",
+          "type": "boolean"
         },
         "compat": {
           "type": "boolean"
@@ -734,6 +896,20 @@
       "required": ["deviceId"],
       "type": "object"
     },
+    "DeviceSetCanApprovePayload": {
+      "additionalProperties": false,
+      "description": "`device_set_can_approve` request payload: change whether an approved\ndevice may answer permission requests. The reply is the updated\n[`DevicePublic`]. The request is ledgered and therefore needs a\n`command_id` on the outer frame.",
+      "properties": {
+        "canApprove": {
+          "type": "boolean"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "canApprove"],
+      "type": "object"
+    },
     "DevicesApprovePayload": {
       "additionalProperties": false,
       "description": "`devices.approve` request payload. `approval_code` is the six-digit\nhuman-comparison code issued at pairing, not an authentication secret.",
@@ -749,6 +925,31 @@
         }
       },
       "required": ["deviceId", "approvalCode", "access"],
+      "type": "object"
+    },
+    "DevicesForgetPayload": {
+      "additionalProperties": false,
+      "description": "`devices.forget` request payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId"],
+      "type": "object"
+    },
+    "DevicesForgetReply": {
+      "description": "`devices.forget` reply payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "forgotten": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": ["deviceId", "forgotten"],
       "type": "object"
     },
     "DevicesListPayload": {
@@ -788,6 +989,35 @@
       "required": ["deviceId", "rejected"],
       "type": "object"
     },
+    "DevicesRequestChangesPayload": {
+      "additionalProperties": false,
+      "description": "`devices.request_changes` request payload: no fields. An approved view-only\ndevice that signed in through Troupe Connect asks the owner to let it make\nchanges.",
+      "type": "object"
+    },
+    "DevicesRequestChangesReply": {
+      "description": "`devices.request_changes` reply payload. `approval_code` is the six-digit\nhuman comparison code the device shows. Asking again while the request is\nopen returns the same code (for up to ten minutes); it is not an\nauthentication secret.",
+      "properties": {
+        "approvalCode": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "approvalCode"],
+      "type": "object"
+    },
+    "DevicesRestorePayload": {
+      "additionalProperties": false,
+      "description": "`devices.restore` request payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId"],
+      "type": "object"
+    },
     "DevicesRevokePayload": {
       "additionalProperties": false,
       "description": "`devices.revoke` request payload.",
@@ -811,6 +1041,90 @@
         }
       },
       "required": ["deviceId", "revoked"],
+      "type": "object"
+    },
+    "DevicesSetAccessPayload": {
+      "additionalProperties": false,
+      "description": "`devices.set_access` request payload: change an approved device's access.\nThe reply is the updated [`DevicePublic`].",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "access"],
+      "type": "object"
+    },
+    "EnsureGithubRepoReply": {
+      "description": "`POST /projects/ensure-repo` response payload.",
+      "properties": {
+        "cloned": {
+          "type": "boolean"
+        },
+        "defaultBranch": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "projectPath": {
+          "type": "string"
+        },
+        "worktreeBranch": {
+          "type": "string"
+        },
+        "worktreeId": {
+          "type": "string"
+        },
+        "worktreePath": {
+          "type": "string"
+        }
+      },
+      "required": ["projectId", "projectName", "projectPath", "cloned"],
+      "type": "object"
+    },
+    "EnsureGithubRepoRequest": {
+      "description": "`POST /projects/ensure-repo` request body: ensure `owner/repo` is cloned\nunder the host workspace folder, registered in `ProjectRegistry`, and\noptionally prepared with an isolated worktree.",
+      "properties": {
+        "baseBranch": {
+          "type": "string"
+        },
+        "cloneBaseUrl": {
+          "description": "Optional git host override for self-hosted GitHub Enterprise or local test fixtures.",
+          "type": "string"
+        },
+        "createWorktree": {
+          "default": false,
+          "type": "boolean"
+        },
+        "ephemeralCloneToken": {
+          "$ref": "#/$defs/EphemeralGithubCloneToken"
+        },
+        "repoFullName": {
+          "type": "string"
+        }
+      },
+      "required": ["repoFullName", "createWorktree"],
+      "type": "object"
+    },
+    "EphemeralGithubCloneToken": {
+      "description": "Short-lived single-repository GitHub App installation token forwarded in\nmemory for automatic repository download without `gh auth login`.",
+      "properties": {
+        "expiresAtMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": ["token", "expiresAtMs"],
       "type": "object"
     },
     "FsWatchChangeDelta": {
@@ -899,9 +1213,113 @@
       "required": ["modified", "staged", "untracked", "ahead", "behind", "hasChanges"],
       "type": "object"
     },
+    "GithubAccessibleRepo": {
+      "description": "One GitHub repository accessible to the user or already cloned on a host.",
+      "properties": {
+        "defaultBranch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "fullName": {
+          "type": "string"
+        },
+        "isPrivate": {
+          "type": "boolean"
+        },
+        "localPath": {
+          "type": "string"
+        },
+        "localProjectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        }
+      },
+      "required": ["fullName", "owner", "name", "defaultBranch", "isPrivate"],
+      "type": "object"
+    },
+    "GithubReposReply": {
+      "description": "`POST /github/repos` response payload.",
+      "properties": {
+        "login": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/GithubAccessibleRepo"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["repos"],
+      "type": "object"
+    },
     "HistoryMode": {
       "description": "Whether the host keeps session history.",
       "enum": ["server", "live_only"],
+      "type": "string"
+    },
+    "HttpInvokeReply": {
+      "description": "The `http.invoke` reply payload: the route's own response.",
+      "properties": {
+        "bodyB64": {
+          "default": "",
+          "description": "The body, standard base64 (empty for no body).",
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Lower-case header names from [`HTTP_INVOKE_RESPONSE_HEADERS`].",
+          "type": "object"
+        },
+        "status": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["status", "headers", "bodyB64"],
+      "type": "object"
+    },
+    "HttpInvokeRequest": {
+      "description": "The `http.invoke` request payload.",
+      "properties": {
+        "bodyB64": {
+          "description": "The body, standard base64. Absent or empty: no body.",
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Lower-case header names; only [`HTTP_INVOKE_REQUEST_HEADERS`] are used.",
+          "type": "object"
+        },
+        "method": {
+          "description": "`GET`, `HEAD`, `POST`, `PUT` or `DELETE`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path and query, e.g. `/fs/read?path=%2Ftmp%2Fa.txt`.",
+          "type": "string"
+        }
+      },
+      "required": ["method", "path"],
+      "type": "object"
+    },
+    "ListedChatKind": {
+      "description": "What a listed chat with no project is: a quick chat, or a crew member's\nhome chat, which belongs to Crew and to no list of quick chats.",
+      "enum": ["quick", "crew"],
       "type": "string"
     },
     "McpCapabilities": {
@@ -970,8 +1388,7 @@
           "type": "boolean"
         },
         "kind": {
-          "const": "quick",
-          "type": "string"
+          "$ref": "#/$defs/ListedChatKind"
         },
         "lastActivityAt": {
           "format": "uint64",
@@ -1100,6 +1517,25 @@
         }
       },
       "type": "object"
+    },
+    "PromptOrigin": {
+      "description": "What a turn the host sent to a crew member's chat is for.",
+      "properties": {
+        "id": {
+          "description": "The id of the routine, the idea or the group; of a hand-off, that of\nits turn.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PromptOriginKind"
+        }
+      },
+      "required": ["kind", "id"],
+      "type": "object"
+    },
+    "PromptOriginKind": {
+      "description": "Why the host sent a turn to a crew member's chat.",
+      "enum": ["routine", "idea", "group", "handoff"],
+      "type": "string"
     },
     "PushConfigPayload": {
       "type": "object"
@@ -1252,7 +1688,7 @@
     },
     "RouteKind": {
       "description": "Address transport advertised by the host.",
-      "enum": ["lan", "tailnet", "tunnel", "custom"],
+      "enum": ["lan", "tailnet", "tunnel", "relay", "custom"],
       "type": "string"
     },
     "RouteSource": {
@@ -1310,6 +1746,9 @@
     "SessionSnapshotEvent": {
       "description": "Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`.",
       "properties": {
+        "comuState": {
+          "description": "The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`."
+        },
         "events": {
           "items": {
             "$ref": "#/$defs/WsEvent"
@@ -1323,6 +1762,11 @@
         },
         "logEpoch": {
           "type": "string"
+        },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
         },
         "pendingElicitations": {
           "items": true,
@@ -1356,6 +1800,9 @@
     "SessionSubscribeReply": {
       "description": "`subscribe` reply. The `pending*` lists hold the original request payloads\nstill waiting for an answer, in queue order.",
       "properties": {
+        "comuState": {
+          "description": "The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`."
+        },
         "headSeq": {
           "format": "uint64",
           "minimum": 0,
@@ -1363,6 +1810,11 @@
         },
         "logEpoch": {
           "type": "string"
+        },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
         },
         "pendingElicitations": {
           "items": true,
@@ -1654,6 +2106,59 @@
       "required": ["hostKeys"],
       "type": "object"
     },
+    "SteerOutcome": {
+      "description": "What the agent did with a steer.",
+      "oneOf": [
+        {
+          "const": "injected",
+          "description": "The input joined the running turn.",
+          "type": "string"
+        },
+        {
+          "const": "promptRequired",
+          "description": "No turn was running: the client sends the input as a prompt instead.",
+          "type": "string"
+        }
+      ]
+    },
+    "SteerPromptPayload": {
+      "additionalProperties": false,
+      "description": "`steer_prompt` request payload: `text` or `content`, like `send_prompt`.",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "content": {
+          "items": true,
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "steerId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": ["agentId", "sessionId"],
+      "type": "object"
+    },
+    "SteerPromptReply": {
+      "description": "`steer_prompt` reply payload.",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/SteerOutcome"
+        },
+        "reason": {
+          "description": "The agent's reason for `promptRequired` (e.g. `noRunningTurn`).",
+          "type": "string"
+        }
+      },
+      "required": ["outcome"],
+      "type": "object"
+    },
     "StoreDeletePayload": {
       "additionalProperties": false,
       "description": "`store_delete` request payload; shared keys follow the write preconditions.",
@@ -1694,6 +2199,40 @@
         }
       },
       "required": ["revision"],
+      "type": "object"
+    },
+    "StoreMigrateLegacyDevicePayload": {
+      "additionalProperties": false,
+      "description": "`store_migrate_legacy_device` request payload.",
+      "properties": {
+        "legacyToken": {
+          "type": "string"
+        }
+      },
+      "required": ["legacyToken"],
+      "type": "object"
+    },
+    "StoreMigrateLegacyDeviceReply": {
+      "description": "`store_migrate_legacy_device` reply.",
+      "properties": {
+        "alreadyDone": {
+          "type": "boolean"
+        },
+        "copied": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "skipped": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["done", "alreadyDone", "copied", "skipped"],
       "type": "object"
     },
     "StoreReadPayload": {
@@ -1969,10 +2508,39 @@
           "items": true,
           "type": "array"
         },
+        "origin": {
+          "$ref": "#/$defs/PromptOrigin",
+          "description": "Only on a turn the host sent for a routine, an idea, a group or a\nhand-off; never on one a person sent from the chat. Records of older\nhosts have none."
+        },
         "sessionId": {
           "type": "string"
         },
         "turnId": {
+          "type": "string"
+        }
+      },
+      "required": ["agentId", "sessionId", "content"],
+      "type": "object"
+    },
+    "UserSteerEvent": {
+      "description": "The payload of a `user_steer` event: user input the agent took into its\nrunning turn. It belongs to the turn `turnId` and does not open a turn.",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "content": {
+          "items": true,
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "steerId": {
+          "description": "Client id of this steer, echoed so the sender can match its draft.",
+          "type": "string"
+        },
+        "turnId": {
+          "description": "The running turn the input joined (`None` for a turnless prompt).",
           "type": "string"
         }
       },
@@ -2408,7 +2976,8 @@
         "get_git_branch",
         "get_git_status",
         "get_exit_code",
-        "list_preserved"
+        "list_preserved",
+        "set_visibility"
       ],
       "type": "string"
     },
@@ -2661,8 +3230,7 @@
           "type": "string"
         },
         "details": {
-          "$ref": "#/$defs/ProjectBusyDetails",
-          "description": "Set on `project_busy`: the live entities bound to the project."
+          "description": "What else the client needs, shaped by `code`: `ProjectBusyDetails` on\n`project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`\non `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted."
         },
         "message": {
           "type": "string"
@@ -2770,8 +3338,10 @@
         "local_title_generated",
         "agent_working",
         "background_commands",
+        "prompt_suggestions",
         "gap",
         "heartbeat",
+        "user_steer",
         "question_request",
         "question_cancelled",
         "permission_resolved",
@@ -2787,7 +3357,8 @@
         "routes.changed",
         "device.paired",
         "device.approved",
-        "device.revoked"
+        "device.revoked",
+        "device.enrolled"
       ],
       "type": "string"
     },
@@ -2871,6 +3442,7 @@
       "enum": [
         "send_prompt",
         "cancel_prompt",
+        "steer_prompt",
         "stop_subagent",
         "set_config_option",
         "set_mode",
@@ -2901,6 +3473,11 @@
         "devices.revoke",
         "devices.approve",
         "devices.reject",
+        "devices.set_access",
+        "device_set_can_approve",
+        "devices.request_changes",
+        "devices.restore",
+        "devices.forget",
         "authenticate_agent",
         "logout_agent",
         "delete_agent_session",
@@ -2915,6 +3492,7 @@
         "recover_session_snapshot",
         "get_session_cursor",
         "get_session_payload_tail",
+        "get_session_payload_before",
         "list_acp_catalog",
         "set_catalog_opt_in",
         "fetch_acp_registry_snapshot",
@@ -2932,6 +3510,7 @@
         "store_read",
         "store_write",
         "store_delete",
+        "store_migrate_legacy_device",
         "add_project",
         "update_project",
         "remove_project",
@@ -2942,6 +3521,54 @@
         "set_default_project",
         "subagent_settings_get",
         "subagent_settings_set",
+        "get_chat_mcp_servers",
+        "set_chat_mcp_servers",
+        "crew_list",
+        "crew_requests",
+        "crew_request_edit",
+        "crew_rules",
+        "crew_rule_set_enabled",
+        "crew_rule_delete",
+        "crew_rule_from_request",
+        "crew_always_asks",
+        "crew_routines",
+        "crew_routine_runs",
+        "crew_routine_save",
+        "crew_routine_approve",
+        "crew_routine_set_enabled",
+        "crew_routine_seen",
+        "crew_routine_run_now",
+        "crew_routine_cancel_run",
+        "crew_routine_delete",
+        "crew_routine_ask",
+        "crew_app_checks",
+        "crew_app_sample",
+        "crew_initiative",
+        "crew_initiative_set",
+        "crew_look_save",
+        "crew_look_delete",
+        "crew_idea_start",
+        "crew_idea_answer",
+        "crew_topic_unmute",
+        "crew_rule_offers",
+        "crew_rule_offer_answer",
+        "crew_done_alone",
+        "crew_member_upsert",
+        "crew_member_let_go",
+        "crew_group_upsert",
+        "crew_group_delete",
+        "crew_group_messages",
+        "crew_turn_steps",
+        "crew_group_send",
+        "crew_turn_stop",
+        "crew_turn_retry",
+        "crew_turn_continue",
+        "crew_handoffs",
+        "crew_set_paused",
+        "crew_member_open_chat",
+        "crew_member_memory",
+        "crew_member_memory_add",
+        "crew_member_memory_remove",
         "list_claude_accounts",
         "list_claude_usage",
         "set_default_claude_account",
@@ -2955,6 +3582,7 @@
         "start_claude_link_login",
         "finish_claude_link_login",
         "cancel_claude_login",
+        "claude_account_login",
         "list_codex_accounts",
         "list_codex_usage",
         "set_default_codex_account",
@@ -3006,7 +3634,14 @@
         "listeners_status",
         "listeners_set_lan",
         "listeners_set_tunnel",
-        "listeners_rotate_token"
+        "listeners_rotate_token",
+        "connect.status",
+        "connect.link",
+        "connect.unlink",
+        "connect.settings",
+        "connect.github_repos",
+        "projects.ensure_repo",
+        "http.invoke"
       ],
       "type": "string"
     },
@@ -3104,7 +3739,8 @@
         "terminals",
         "ssh",
         "browser_screencast",
-        "chat_activity"
+        "chat_activity",
+        "crew"
       ],
       "type": "string"
     },

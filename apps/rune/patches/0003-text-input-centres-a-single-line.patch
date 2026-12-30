@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 16:34:45 +0100
+Subject: [PATCH 3/3] fix(text_input): a single-line field centres its line
+
+A web <input> centres its line in its box. A Rune text field drew it at the
+top of its content box, so a single-line field given a fixed height taller
+than its line (a 32 pt field with a 16 pt line) showed its text 0 pt under
+the top edge and 16 pt over the bottom, and apps padded every field by hand.
+
+NodeGeom::inset now gives a single-line field's spare height half above and
+half below the line. The caret, selection, hit testing and paint all read a
+node's insets there, so they follow. A field whose line fills its box, and a
+multi-line field (a textarea fills from the top), keep their insets.
+
+Upstream issue: drafted in Troupe's apps/rune/patches/README.md, not filed.
+---
+ .../rune-runtime/src/runtime/anchor/layout.rs |  4 +-
+ .../runtime/commit/remount/boundary/solve.rs  |  4 +-
+ crates/rune-runtime/src/runtime/types/geom.rs | 22 ++++++++-
+ .../src/runtime/single_line_centre_tests.rs   | 45 +++++++++++++++++++
+ crates/rune/tests/runtime_misc.rs             |  1 +
+ 5 files changed, 73 insertions(+), 3 deletions(-)
+ create mode 100644 crates/rune/src/runtime/single_line_centre_tests.rs
+
+diff --git a/crates/rune-runtime/src/runtime/anchor/layout.rs b/crates/rune-runtime/src/runtime/anchor/layout.rs
+index 715557e..edb4856 100644
+--- a/crates/rune-runtime/src/runtime/anchor/layout.rs
++++ b/crates/rune-runtime/src/runtime/anchor/layout.rs
+@@ -461,7 +461,9 @@ impl Measurement<'_> {
+             let [ex, ey] = [px + expected.x, py + expected.y];
+             debug_assert!(types::rect_bits_eq(cg.local_tree(tree, i), MRect::new(expected.x, expected.y, expected.w, expected.h)), "clean slot local mismatch at node {i}");
+             debug_assert_eq!(cg.target_tree(tree, i).map(f32::to_bits), [ex, ey, ex + expected.w, ey + expected.h].map(f32::to_bits), "clean slot target mismatch at node {i}");
+-            debug_assert_eq!(cg.inset(n).map(f32::to_bits), expected.inset.map(f32::to_bits), "clean slot inset mismatch at node {i}");
++            let mut inset = expected.inset;
++            types::geom::centre_single_line(n, &mut inset, expected.h);
++            debug_assert_eq!(cg.inset(n).map(f32::to_bits), inset.map(f32::to_bits), "clean slot inset mismatch at node {i}");
+         }
+     }
+ 
+diff --git a/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs b/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs
+index ba6986e..3de4927 100644
+--- a/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs
++++ b/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs
+@@ -338,9 +338,11 @@ fn place_interior_subtree(
+                     [ex, ey, ex + expected.w, ey + expected.h].map(f32::to_bits),
+                     "remount interior clean slot target mismatch at node {i}"
+                 );
++                let mut inset = expected.inset;
++                types::geom::centre_single_line(n, &mut inset, expected.h);
+                 debug_assert_eq!(
+                     cg.inset(n).map(f32::to_bits),
+-                    expected.inset.map(f32::to_bits),
++                    inset.map(f32::to_bits),
+                     "remount interior clean slot inset mismatch at node {i}"
+                 );
+             }
+diff --git a/crates/rune-runtime/src/runtime/types/geom.rs b/crates/rune-runtime/src/runtime/types/geom.rs
+index 905bfe8..394fd01 100644
+--- a/crates/rune-runtime/src/runtime/types/geom.rs
++++ b/crates/rune-runtime/src/runtime/types/geom.rs
+@@ -17,6 +17,22 @@ fn lookup_hidden_box(hidden: &[(NodeId, BoxLayout)], id: NodeId) -> BoxLayout {
+         .map_or(BoxLayout::ZERO, |i| hidden[i].1)
+ }
+ 
++/// A single-line text field taller than its line centres the line in its content box, as a web
++/// `<input>` does: the spare height goes half above the line and half below it. A field whose
++/// line fills its box, or a multi-line one, keeps its insets.
++#[doc(hidden)]
++pub fn centre_single_line(n: &Node, inset: &mut [f32; 4], h: f32) {
++    let (Some(input), Some(text)) = (n.input.as_deref(), n.text_spec()) else { return };
++    if !input.single_line {
++        return;
++    }
++    let spare = h - inset[1] - inset[3] - text.style.line_px();
++    if spare > 0.0 {
++        inset[1] += spare / 2.0;
++        inset[3] += spare / 2.0;
++    }
++}
++
+ /// Bitwise equality for two parent-space rects (0 ULP, distinguishes `-0.0` / `NaN` bits).
+ #[inline(always)]
+ #[doc(hidden)]
+@@ -136,10 +152,14 @@ impl<'a> NodeGeom<'a> {
+         {
+             return self.inset_cold(n, gf);
+         }
+-        let mut ins = self.raw_box(n).inset;
++        let b = self.raw_box(n);
++        let mut ins = b.inset;
+         if n.flow() == Flow::Rtl {
+             ins.swap(0, 2);
+         }
++        if n.input.is_some() {
++            centre_single_line(n, &mut ins, b.h);
++        }
+         ins
+     }
+ 
+diff --git a/crates/rune/src/runtime/single_line_centre_tests.rs b/crates/rune/src/runtime/single_line_centre_tests.rs
+new file mode 100644
+index 0000000..0d83803
+--- /dev/null
++++ b/crates/rune/src/runtime/single_line_centre_tests.rs
+@@ -0,0 +1,45 @@
++//! A single-line text field taller than its line centres the line, as a web `<input>` does:
++//! the caret sits midway, a field whose line fills it is unchanged, and a multi-line field
++//! keeps its line at the top.
++use super::*;
++use crate::{Cx, El, Env, TextEdit, TextStyle, col, text_input};
++
++/// `(single line, height)`.
++type S = (TextEdit, bool, Option<f32>);
++
++fn style() -> TextStyle { TextStyle::new(12.0, 400.0).lh(16.0) }
++
++/// The focused field's `(rect, caret)`.
++fn laid(single: bool, h: Option<f32>) -> ([f32; 4], [f32; 4]) {
++    fn view(s: &S, _: &mut Cx<S>) -> El {
++        let mut f = text_input(&s.0, style()).key("f").w(200.0).on_edit(|s: &mut S| &mut s.0);
++        if s.1 { f = f.single_line(); }
++        if let Some(h) = s.2 { f = f.h(h); }
++        col().padding(10.0).child(f)
++    }
++    let mut rt = Runtime::new((TextEdit::new("abc"), single, h), view, (300.0, 200.0), Env::new(true, 1.0));
++    rt.frame(0.0);
++    rt.update(|_, tx| { tx.focus("f".to_owned(), true); });
++    rt.frame(0.0);
++    let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("f")).unwrap();
++    (e.rect, e.caret.expect("the focused field's caret"))
++}
++
++#[test]
++fn a_tall_single_line_field_centres_its_line() {
++    let (r, c) = laid(true, Some(32.0));
++    assert_eq!((c[1] - r[1], r[1] + r[3] - c[1] - c[3]), (8.0, 8.0), "8 above and 8 below the 16 pt line: {r:?} {c:?}");
++}
++
++#[test]
++fn a_single_line_field_its_line_fills_is_unchanged() {
++    let (r, c) = laid(true, None);
++    assert_eq!(r[3], 16.0);
++    assert_eq!(c[1], r[1], "no spare height, no shift");
++}
++
++#[test]
++fn a_multi_line_field_keeps_its_line_at_the_top() {
++    let (r, c) = laid(false, Some(64.0));
++    assert_eq!(c[1], r[1], "a textarea fills from the top: {r:?} {c:?}");
++}
+diff --git a/crates/rune/tests/runtime_misc.rs b/crates/rune/tests/runtime_misc.rs
+index 7456035..3abcd25 100644
+--- a/crates/rune/tests/runtime_misc.rs
++++ b/crates/rune/tests/runtime_misc.rs
+@@ -58,6 +58,7 @@ pub mod runtime {
+     mod select_all_tests;
+     mod selection_api_tests;
+     mod selection_enabled_tests;
++    mod single_line_centre_tests;
+     mod size_tests;
+     mod timer_wake_tests;
+     mod trailing_space_tests;
+-- 
+2.43.0
+

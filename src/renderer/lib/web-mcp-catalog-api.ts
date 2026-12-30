@@ -12,8 +12,8 @@ import type {
   McpInstallFormReply,
   McpInstallPlanReply
 } from '@shared/types/mcp-install.types'
+import { deviceFetch } from './device-session'
 import { bodyToResult, getJson, postJson, serverBase } from './ipc/http'
-import { authHeader } from './web-auth-token'
 import { getClientInstanceId } from './web-client-identity'
 
 function readAsDataUrl(blob: Blob): Promise<McpCatalogIconUrl> {
@@ -28,9 +28,10 @@ function readAsDataUrl(blob: Blob): Promise<McpCatalogIconUrl> {
 /** `GET /mcp-catalog/icon/<name>` sends the bearer token, so it goes through `fetch`, not `<img src>`. */
 async function icon(name: string): Promise<IpcResult<McpCatalogIconUrl>> {
   try {
-    const response = await fetch(`${serverBase()}/mcp-catalog/icon/${encodeURIComponent(name)}`, {
-      headers: authHeader()
-    })
+    const response = await deviceFetch(
+      `${serverBase()}/mcp-catalog/icon/${encodeURIComponent(name)}`,
+      (auth) => ({ headers: auth })
+    )
     if (response.ok) return { success: true, data: await readAsDataUrl(await response.blob()) }
     const failure = bodyToResult<McpCatalogIconUrl>(await response.json().catch(() => null))
     return failure && !failure.success

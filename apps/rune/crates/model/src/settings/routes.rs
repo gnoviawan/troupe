@@ -3,6 +3,8 @@
 
 use serde_json::{Value, json};
 
+use super::Timeout;
+
 /// One settings request.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
@@ -10,6 +12,10 @@ pub enum Request {
     ReadIdleWindow,
     /// `setAgentIdleWindow(secs)`.
     PushIdleWindow { secs: Value },
+    /// `getTimeLimits`.
+    ReadTimeLimits,
+    /// `setTurnTimeout(secs)` and its three siblings.
+    PushTimeout { timeout: Timeout, secs: Value },
 }
 
 /// Method, path and JSON body.
@@ -27,6 +33,8 @@ impl Request {
         match self {
             Request::ReadIdleWindow => ("getAgentIdleWindow", vec![]),
             Request::PushIdleWindow { secs } => ("setAgentIdleWindow", vec![secs.clone()]),
+            Request::ReadTimeLimits => ("getTimeLimits", vec![]),
+            Request::PushTimeout { timeout, secs } => (timeout.op(), vec![secs.clone()]),
         }
     }
 
@@ -38,13 +46,18 @@ impl Request {
             "setAgentIdleWindow" => Some(Request::PushIdleWindow {
                 secs: args.first().cloned().unwrap_or(Value::Null),
             }),
-            _ => None,
+            "getTimeLimits" => Some(Request::ReadTimeLimits),
+            _ => Timeout::ALL.into_iter().find(|t| t.op() == op).map(|timeout| Request::PushTimeout {
+                timeout,
+                secs: args.first().cloned().unwrap_or(Value::Null),
+            }),
         }
     }
 
     #[must_use]
     pub fn route(&self) -> Route {
         const PATH: &str = "/host/agent-idle-window";
+        const LIMITS: &str = "/host/acp-time-limits";
         match self {
             Request::ReadIdleWindow => Route {
                 post: false,
@@ -55,6 +68,16 @@ impl Request {
                 post: true,
                 path: PATH,
                 body: Some(json!({ "secs": secs })),
+            },
+            Request::ReadTimeLimits => Route {
+                post: false,
+                path: LIMITS,
+                body: None,
+            },
+            Request::PushTimeout { timeout, secs } => Route {
+                post: true,
+                path: LIMITS,
+                body: Some(json!({ "limit": timeout.limit_name(), "secs": secs })),
             },
         }
     }

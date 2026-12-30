@@ -271,6 +271,12 @@ export const KEEP_PATHS: readonly KeepPath[] = [
     globs: ['**/CHANGELOG.md']
   },
   {
+    id: 'bug-catalog',
+    reason: 'Generated from git history; quotes commit subjects written under the old name.',
+    owner: 'keep forever',
+    globs: ['docs/quality/bug-catalog.md']
+  },
+  {
     id: 'bmad',
     reason: 'Planning artifacts are historical records.',
     owner: 'keep forever',

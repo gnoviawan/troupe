@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d67bd6dd3598a139b215530a6377286a9c897bf569e0449d1498507add8bf4a3 # shrinks to rows = [(Object {"sessionId": String("a"), "lastActivityAt": Number(1.0), "title": Null}, Null)]

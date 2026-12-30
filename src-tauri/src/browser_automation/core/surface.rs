@@ -56,6 +56,12 @@ pub trait TabSurface: Send + Sync {
     fn persistent_profile(&self) -> Support;
     /// Delete the global agent profile's data. No webview uses it.
     fn wipe_global_profile(&self) -> SurfaceFuture<'_, Result<(), String>>;
+    /// Whether the host builds agent tabs itself. The desktop pane's
+    /// renderer builds each agent tab when it hears the open event; a
+    /// windowless surface has no renderer, so the host must.
+    fn builds_agent_tabs(&self) -> bool {
+        false
+    }
 }
 
 const MAIN_WEBVIEW: &str = "main";

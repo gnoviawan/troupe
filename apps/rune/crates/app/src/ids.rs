@@ -51,14 +51,23 @@ pub fn now_ms() -> f64 {
 
 /// A chat row's age, as `formatRailRelativeTime` prints it: `now`, `5m`, `3h`, `2d`, `4mo`, `1y`.
 pub fn age(now_ms: f64, then_ms: f64) -> String {
+    match age_parts(now_ms, then_ms) {
+        (_, "") => "now".to_owned(),
+        (n, unit) => format!("{n}{unit}"),
+    }
+}
+
+/// The count and unit [`age`] prints (`""` for "now"): equal parts print the same label, so a
+/// view keyed by them rebuilds only when a label would change.
+pub fn age_parts(now_ms: f64, then_ms: f64) -> (u64, &'static str) {
     let minutes = ((now_ms - then_ms) / 60_000.0).max(0.0).floor() as u64;
     match minutes {
-        0 => "now".to_owned(),
-        m if m < 60 => format!("{m}m"),
-        m if m < 60 * 24 => format!("{}h", m / 60),
-        m if m < 60 * 24 * 30 => format!("{}d", m / (60 * 24)),
-        m if m < 60 * 24 * 360 => format!("{}mo", m / (60 * 24 * 30)),
-        m => format!("{}y", (m / (60 * 24 * 365)).max(1)),
+        0 => (0, ""),
+        m if m < 60 => (m, "m"),
+        m if m < 60 * 24 => (m / 60, "h"),
+        m if m < 60 * 24 * 30 => (m / (60 * 24), "d"),
+        m if m < 60 * 24 * 360 => (m / (60 * 24 * 30), "mo"),
+        m => ((m / (60 * 24 * 365)).max(1), "y"),
     }
 }
 
@@ -125,6 +134,45 @@ pub fn short_date(ms: f64, now_ms: f64) -> String {
     }
 }
 
+/// A date as `toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })`
+/// prints it (`Nov 3, 2025`), in the local time zone.
+pub fn short_date_with_year(ms: f64) -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&options, &"month".into(), &"short".into());
+        let _ = js_sys::Reflect::set(&options, &"day".into(), &"numeric".into());
+        let _ = js_sys::Reflect::set(&options, &"year".into(), &"numeric".into());
+        default_locale_string(&date, "toLocaleDateString", &options)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        short_date_with_year_in(ms, &chrono::Local)
+    }
+}
+
+/// A date and time as `toLocaleString(undefined, { year: 'numeric', month: 'short',
+/// day: 'numeric', hour: '2-digit', minute: '2-digit' })` prints it, in the user's local time
+/// zone and the system's locale (`Dec 10, 2026, 02:16 PM` in en-US).
+pub fn long_datetime(ms: f64) -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&options, &"year".into(), &"numeric".into());
+        let _ = js_sys::Reflect::set(&options, &"month".into(), &"short".into());
+        let _ = js_sys::Reflect::set(&options, &"day".into(), &"numeric".into());
+        let _ = js_sys::Reflect::set(&options, &"hour".into(), &"2-digit".into());
+        let _ = js_sys::Reflect::set(&options, &"minute".into(), &"2-digit".into());
+        default_locale_string(&date, "toLocaleString", &options)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        long_datetime_in(ms, &chrono::Local)
+    }
+}
+
 /// `date[method](undefined, options)`: the browser's default locale, as React passes no
 /// locale. js-sys's typed bindings only take a locale string, so the call goes through
 /// `Reflect`.
@@ -171,6 +219,114 @@ pub(crate) fn short_date_in<Tz: chrono::TimeZone>(ms: f64, now_ms: f64, tz: &Tz)
     let (Some(at), Some(now)) = (local(ms, tz), local(now_ms, tz)) else { return String::new() };
     let name = MONTHS[at.month0() as usize];
     if at.year() == now.year() { format!("{name} {}", at.day()) } else { format!("{name} {}, {}", at.day(), at.year()) }
+}
+
+/// [`short_date_with_year`] in the zone `tz`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn short_date_with_year_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) -> String {
+    use chrono::Datelike;
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let Some(at) = local(ms, tz) else { return String::new() };
+    let name = MONTHS[at.month0() as usize];
+    format!("{name} {}, {}", at.day(), at.year())
+}
+
+/// Where a locale puts a date's parts, as CLDR's `short` date patterns do.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DateOrder {
+    MonthDayYear,
+    DayMonthYear,
+    YearMonthDay,
+}
+
+/// The two things [`long_datetime_in`] takes from the system locale: the date's order and
+/// whether the clock is 24-hour (`toLocaleString` follows both; en-US is month-first, 12-hour).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DateStyle {
+    pub order: DateOrder,
+    pub hour24: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DateStyle {
+    /// en-US: `Nov 14, 2023, 02:13 PM`, the form every native date printed before the locale
+    /// was read.
+    pub(crate) const EN_US: DateStyle = DateStyle { order: DateOrder::MonthDayYear, hour24: false };
+
+    /// The layout a BCP 47 tag asks for, approximating CLDR's common short patterns: US-style
+    /// month-first 12-hour only where CLDR has it, year-first where those locales do, day-first
+    /// elsewhere. An empty, `C`/`POSIX` or unknown tag is en-US.
+    pub(crate) fn for_locale(tag: &str) -> DateStyle {
+        let tag = tag.replace('_', "-");
+        let mut parts = tag.split('-');
+        let lang = parts.next().unwrap_or_default().to_ascii_lowercase();
+        if lang.is_empty() || lang == "c" || lang == "posix" {
+            return DateStyle::EN_US;
+        }
+        // The region is the first 2-letter or 3-digit subtag after the language (script tags
+        // are 4 letters); a tag with none is judged by its language.
+        let region = parts
+            .find(|p| p.len() == 2 || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit())))
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        if region.is_empty() && lang == "en" {
+            // A browser resolves bare `en` to en-US patterns.
+            return DateStyle::EN_US;
+        }
+        let is = |list: &[&str]| list.contains(&region.as_str());
+        let says = |list: &[&str]| is(list) || list.contains(&lang.as_str());
+
+        if says(&["US", "PH", "BZ", "FM", "MH", "PW"]) {
+            return DateStyle { order: DateOrder::MonthDayYear, hour24: false };
+        }
+        let order = if says(&["CN", "TW", "HK", "MO", "JP", "KR", "KP", "HU", "LT", "SE", "IR", "BT", "MN", "ja", "zh", "ko"]) {
+            DateOrder::YearMonthDay
+        } else {
+            DateOrder::DayMonthYear
+        };
+        // CLDR's common `h12` regions; every other locale reads a 24-hour clock.
+        let hour24 = !is(&["CA", "AU", "NZ", "IN", "EG", "SA", "YE", "CO", "MX", "PR", "DO", "KR", "TW", "HK", "MO"]);
+        DateStyle { order, hour24 }
+    }
+}
+
+/// [`long_datetime`] in the zone `tz` (`Dec 10, 2026, 02:16 PM`, the en-US form), laid out
+/// for `style`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn long_datetime_styled_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz, style: DateStyle) -> String {
+    use chrono::{Datelike, Timelike};
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let Some(at) = local(ms, tz) else { return String::new() };
+    let (pm, h12) = at.hour12();
+    let month = MONTHS[at.month0() as usize];
+    let (day, year, minute) = (at.day(), at.year(), at.minute());
+    if style == DateStyle::EN_US {
+        return format!("{month} {day}, {year}, {h12:02}:{minute:02} {}", if pm { "PM" } else { "AM" });
+    }
+    let clock = if style.hour24 {
+        format!("{:02}:{minute:02}", at.hour())
+    } else {
+        format!("{h12}:{minute:02} {}", if pm { "PM" } else { "AM" })
+    };
+    match style.order {
+        DateOrder::DayMonthYear => format!("{day} {month} {year}, {clock}"),
+        DateOrder::YearMonthDay => format!("{year}-{:02}-{day:02} {clock}", at.month()),
+        DateOrder::MonthDayYear => format!("{month} {day}, {year}, {clock}"),
+    }
+}
+
+/// [`long_datetime`] in the zone `tz`, laid out for the system locale.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn long_datetime_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) -> String {
+    long_datetime_styled_in(ms, tz, DateStyle::for_locale(&system_locale()))
+}
+
+/// The system's BCP 47 locale tag (`en-US`, `de-DE`), empty when the platform gives none.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn system_locale() -> String {
+    sys_locale::get_locale().unwrap_or_default()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

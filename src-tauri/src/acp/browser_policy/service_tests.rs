@@ -513,6 +513,32 @@ async fn asking_before_opening_sites_is_an_app_switch_that_starts_off() {
 }
 
 #[tokio::test]
+async fn the_agent_effect_is_an_app_switch_that_starts_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = fixture(dir.path(), vec![]);
+    let initial = f.service.app_view(&CallerScope::App).await.unwrap();
+    let off = f
+        .service
+        .apply_app(&CallerScope::App, 0, &json!({"op": "set_show_agent_overlay", "enabled": false}))
+        .await
+        .unwrap();
+    assert_eq!((initial.show_agent_overlay, off.show_agent_overlay, off.revision), (true, false, 1));
+    let wire = serde_json::to_value(&off).unwrap();
+    assert_eq!(wire["showAgentOverlay"], false, "{wire}");
+    let project_bound = f
+        .service
+        .apply_app(
+            &CallerScope::Project("p1".into()),
+            1,
+            &json!({"op": "set_show_agent_overlay", "enabled": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(project_bound, PolicyRefusal::AppScopeRequired);
+    assert_eq!(f.sink.payloads_of("acp:browser_policy_changed").len(), 1);
+}
+
+#[tokio::test]
 async fn project_pre_approvals_cover_credential_submits_for_ephemeral_tabs_only() {
     let dir = tempfile::tempdir().unwrap();
     let f = fixture(dir.path(), vec![]);

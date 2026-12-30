@@ -74,12 +74,32 @@ pub enum Reply {
     Bare(SchemaFn),
     /// Raw bytes in one of these content types.
     Bytes(&'static [&'static str]),
+    /// Raw bytes that can also be read in byte windows: `206` with `Content-Range`
+    /// for a window inside the file, `416` for one past its end.
+    ByteWindows(&'static [&'static str]),
     /// Always `401` with the envelope (a path that exists only to refuse).
     Refused,
     /// A `303` redirect (the OAuth authorization server's return leg).
     Redirect,
     /// A WebSocket upgrade.
     Upgrade,
+}
+
+/// How an operation is authenticated when the default gate classification is
+/// not the whole story.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Security {
+    /// Bearer-gated when `requires_token` says the route is gated, otherwise
+    /// public/self-authenticated exactly as the router classifies it.
+    Automatic,
+    /// Direct-loopback mutual HMAC-SHA256 device-control endpoint that also
+    /// serves the single-use challenge when called with only the client nonce;
+    /// the raw host-local credential is never transmitted.
+    HostLocalChallengeOrProof,
+    /// Mutual HMAC-SHA256 host-local challenge-response headers, independently
+    /// verified by the operation from a direct loopback peer; the raw
+    /// host-local credential is never transmitted.
+    HostLocal,
 }
 
 /// One documented operation: one method on one path.
@@ -96,9 +116,14 @@ pub struct ApiRoute {
     /// The JSON request body.
     pub body: Option<SchemaFn>,
     pub reply: Reply,
-    /// `(status, description)` of refusals answered with a bare `{ error }`
-    /// body instead of the envelope.
+    /// `(status, description)` answered outside the envelope. They use the
+    /// bare `{ error }` shape unless `error_schema` overrides it.
     pub errors: &'static [(&'static str, &'static str)],
+    /// A route-specific schema shared by every entry in `errors` when the
+    /// default bare `{ error }` shape is too narrow (for example a non-error
+    /// 409 that uses the operation's normal reply shape).
+    pub error_schema: Option<SchemaFn>,
+    pub security: Security,
 }
 
 fn reference<T: JsonSchema>(generator: &mut SchemaGenerator) -> Schema {
@@ -121,6 +146,8 @@ impl ApiRoute {
             body: None,
             reply: Reply::IpcEmpty,
             errors: &[],
+            error_schema: None,
+            security: Security::Automatic,
         }
     }
 
@@ -170,8 +197,30 @@ impl ApiRoute {
         self
     }
 
+    /// Document every entry in `errors` with this reply-side schema instead
+    /// of the default bare `{ error }` object.
+    pub const fn error_schema<T: JsonSchema>(mut self) -> Self {
+        self.error_schema = Some(reference::<T>);
+        self
+    }
+
     pub const fn describe(mut self, description: &'static str) -> Self {
         self.description = Some(description);
+        self
+    }
+
+    /// Mark an operation that either issues a direct-loopback host-local
+    /// challenge (client nonce only) or verifies the mutual HMAC-SHA256 proof
+    /// headers instead of the remote bearer.
+    pub const fn host_local_challenge_or_proof(mut self) -> Self {
+        self.security = Security::HostLocalChallengeOrProof;
+        self
+    }
+
+    /// Mark an operation that independently requires the mutual HMAC-SHA256
+    /// host-local proof headers instead of the remote bearer.
+    pub const fn host_local(mut self) -> Self {
+        self.security = Security::HostLocal;
         self
     }
 

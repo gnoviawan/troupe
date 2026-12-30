@@ -462,6 +462,17 @@ describe('restoring the launcher from a saved record', () => {
     })
   })
 
+  it('a permission an older launcher saved per model does not undo the agent-wide pick', () => {
+    const { pending } = restore({
+      saved: {
+        modelId: 'opus',
+        configValues: { model: 'opus', permission: 'bypass' },
+        modelValues: { opus: { effort: 'high', permission: 'default', model: 'sonnet' } }
+      }
+    })
+    expect(pending.configValues).toEqual({ permission: 'bypass', effort: 'high', model: 'opus' })
+  })
+
   it("a model pick replaces the last model's values with its own and keeps the mode", () => {
     const prev = {
       modelId: 'opus',

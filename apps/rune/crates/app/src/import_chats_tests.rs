@@ -20,7 +20,7 @@ fn ready_state() -> State {
 }
 
 fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -106,7 +106,7 @@ fn a_listing_offers_the_chats_the_history_lacks_and_imports_the_picked_ones() {
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "How does the web client decide", "lastActivityAt": 0.0 });
     answer(&mut rt, WsRequestType::ListPersistedSessions, json!([chat, row]));
     assert!(!rt.state.overlays.is_open(IMPORT_CHATS), "every chosen chat came in: the dialog closes");
-    assert!(rt.state.chats.get("s-1").is_some(), "the rail lists the imported chat");
+    assert!(rt.state.session.chats.get("s-1").is_some(), "the rail lists the imported chat");
     assert!(present(&rt, "rail-chat-s-1"));
 }
 
@@ -228,13 +228,13 @@ fn history(id: &str, config: &str) -> Value {
 }
 
 fn indexed_config(s: &State, id: &str) -> Option<Value> {
-    s.chat.acp.session_index.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(id)).and_then(|e| e.get("agentConfigId").cloned())
+    s.session.chat.acp.session_index.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(id)).and_then(|e| e.get("agentConfigId").cloned())
 }
 
 #[test]
 fn an_older_chat_opened_after_an_import_listing_keeps_its_agent_config() {
     let mut rt = listed(json!([{ "sessionId": "s-1" }]));
-    assert!(rt.state.chat.acp.session_index.iter().all(|e| e.get("id") != Some(&json!("chat-1"))), "the listing writes no index rows");
+    assert!(rt.state.session.chat.acp.session_index.iter().all(|e| e.get("id") != Some(&json!("chat-1"))), "the listing writes no index rows");
     rt.update_if(|s, _| {
         s.chat_payload("chat-1".into(), Ok(Some(history("chat-1", "codex"))));
         true
@@ -250,7 +250,7 @@ fn a_chat_an_index_reload_listed_still_gains_its_agent_config() {
     answer(&mut rt, WsRequestType::ImportAgentSession, json!({ "sessionId": "s-1" }));
     let row = json!({ "sessionId": "s-1", "projectId": "p-a", "lastActivityAt": 5.0 });
     answer(&mut rt, WsRequestType::ListPersistedSessions, json!([row]));
-    assert!(rt.state.chat.acp.session_index.iter().any(|e| e.get("id") == Some(&json!("s-1"))), "the reload indexed the chat");
+    assert!(rt.state.session.chat.acp.session_index.iter().any(|e| e.get("id") == Some(&json!("s-1"))), "the reload indexed the chat");
     rt.update_if(|s, _| {
         s.chat_payload("s-1".into(), Ok(Some(history("s-1", CLAUDE))));
         true

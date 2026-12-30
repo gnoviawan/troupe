@@ -25,10 +25,15 @@
  *   navigations ARE intercepted (so an offline deep-link boots the cached
  *   shell) but their responses are never stored.
  *
- * - The Rune web client (/rune, /rune/*) and any `?ui=` switch navigation
- *   are never intercepted: the server picks the client from the `troupe_ui`
- *   cookie, so offline they fail like any uncached page instead of showing
- *   the React shell.
+ * - The Rune web client (/rune, /rune/*) is cached under its own `/rune/`
+ *   shell entry and `/rune/*` static assets (JS/WASM) so Rune boots offline
+ *   without ever falling back to the classic React shell. `?ui=` client
+ *   switch navigations always bypass the worker so the server sets
+ *   `troupe_ui`. The server serves Rune at `/` by default, so `/` is a
+ *   redirect: the precached `/` entry is the followed (redirected) Rune
+ *   page, and the offline fallback sends the browser to `/rune/` instead of
+ *   serving that redirected response, which browsers refuse for a
+ *   navigation.
  *
  * Keys are normalized to the URL pathname (query strings ignored) so
  * ?foo=bar variants share one entry. Cache writes are waitUntil'd so the
@@ -42,7 +47,7 @@
  * stored entry is capped at MAX_ASSET_ENTRY_BYTES by Content-Length and the
  * set is trimmed to the newest MAX_ASSET_ENTRIES after every put.
  */
-const CACHE_NAME = 'termul-pwa-v3'
+const CACHE_NAME = 'termul-pwa-v5'
 
 /** Upper bound on cached /assets/* entries kept across deploys. */
 const MAX_ASSET_ENTRIES = 150
@@ -50,8 +55,17 @@ const MAX_ASSET_ENTRIES = 150
 /** Upper bound on a single cached /assets/* body (by Content-Length). */
 const MAX_ASSET_ENTRY_BYTES = 8 * 1024 * 1024
 
+/** Upper bound on a single cached /rune/* bundle body (app_bg.wasm). */
+const MAX_RUNE_ASSET_BYTES = 32 * 1024 * 1024
+
+/** Cache key holding the last active client shell ('rune' | 'react'). */
+const PREFERRED_CLIENT_CACHE_KEY = '/__troupe_preferred_client'
+
 /** Milliseconds a navigation fetch may hang before we fall back to cache. */
 const NAVIGATION_TIMEOUT_MS = 8000
+
+/** Milliseconds to wait for a warm client to ack `troupe:push-navigate`. */
+const PUSH_NAVIGATE_ACK_TIMEOUT_MS = 300
 
 // Same-origin shell files precached on install so an installed launch can
 // boot to the app's connect-error UI even when the host is unreachable.
@@ -66,17 +80,26 @@ const PRECACHE_URLS = [
   '/icons/apple-touch-icon.png'
 ]
 
-/**
- * True for the Rune web client (`/rune`, `/rune/*`) and for a `ui=` client
- * switch query. The worker leaves both to the network.
- */
-function isRuneClientRequest(url) {
+/** True for a `?ui=` client switch query that must always go to the server. */
+function isClientSwitchRequest(url) {
+  return url.searchParams.has('ui')
+}
+
+/** True for the Rune web client mount (`/rune` or `/rune/*`). */
+function isRunePath(pathname) {
+  return pathname === '/rune' || pathname.startsWith('/rune/')
+}
+
+/** True for static Rune web bundle assets served under `/rune/`. */
+function isRuneAssetPath(pathname) {
   return (
-    url.pathname === '/rune' ||
-    url.pathname.startsWith('/rune/') ||
-    url.searchParams.has('ui')
+    pathname.startsWith('/rune/') &&
+    /\.(?:js|mjs|wasm|css|html|svg|png|ico|woff2?)$/i.test(pathname)
   )
 }
+
+/** A Rune side file named by its content: `/rune/<stem>.<12 hex digits>.<ext>`. */
+const HASHED_RUNE_ASSET = /^(\/rune\/.+)\.[0-9a-f]{12}(\.[a-z0-9]+)$/
 
 /** True iff `pathname` is an allowlisted static path the SW may serve/cache. */
 function isAllowlistedPath(pathname) {
@@ -87,7 +110,10 @@ function isAllowlistedPath(pathname) {
     pathname === '/sw.js' ||
     pathname === '/favicon.ico' ||
     pathname.startsWith('/assets/') ||
-    pathname.startsWith('/icons/')
+    pathname.startsWith('/icons/') ||
+    pathname === '/rune' ||
+    pathname === '/rune/' ||
+    isRuneAssetPath(pathname)
   )
 }
 
@@ -104,15 +130,15 @@ async function openCache() {
   }
 }
 
-/** Best-effort `cache.put` covered by the fetch event's lifetime. */
-function putAsync(event, cache, key, response) {
+/** Best-effort `cache.put` covered by the fetch event's lifetime; `stored` runs once it wrote. */
+function putAsync(event, cache, key, response, stored) {
   if (!cache) {
     return
   }
   // waitUntil keeps the worker alive until the write finishes — a floating
   // put could be killed mid-write once respondWith's promise resolves. The
   // catch keeps a quota/serialization failure from poisoning the event.
-  event.waitUntil(cache.put(key, response).catch(() => {}))
+  event.waitUntil(cache.put(key, response).then(stored).catch(() => {}))
 }
 
 /**
@@ -138,6 +164,30 @@ async function matchCached(cache, keys) {
 }
 
 /**
+ * Navigation fallback: a navigation response must not carry the `redirected`
+ * flag (the browser refuses it), and `/` is now a server redirect to
+ * `/rune/`. When the cached `/` entry is that followed redirect — or only
+ * `/rune/` is cached — send the browser to `/rune/` instead of returning a
+ * response it would reject with an error page. Like the server's handoff,
+ * the redirect keeps the query (a push deep link's `host`/`chat`) minus the
+ * `ui`/`fallback` client markers.
+ */
+async function cachedNavigation(cache, keys, search) {
+  const hit = await matchCached(cache, keys)
+  if (hit && !hit.redirected) {
+    return hit
+  }
+  if (hit || (await matchCached(cache, ['/rune/']))) {
+    const rest = search
+      .replace(/^\?/, '')
+      .split('&')
+      .filter((pair) => pair && !pair.startsWith('ui=') && !pair.startsWith('fallback='))
+    return Response.redirect(rest.length ? `/rune/?${rest.join('&')}` : '/rune/', 302)
+  }
+  return null
+}
+
+/**
  * Drop the oldest /assets/* entries beyond MAX_ASSET_ENTRIES. cache.keys()
  * is insertion-ordered, so the prefix is the oldest. Runs on activate AND
  * after every runtime asset put — a deploy that leaves sw.js unchanged never
@@ -156,6 +206,33 @@ async function trimAssetEntries(cache) {
   } catch {
     // keys()/delete() failed (quota, transient) — trimming is best-effort;
     // the next write or activate retries.
+  }
+}
+
+/** How many versions of one hashed Rune side file stay cached. */
+const MAX_RUNE_FILE_VERSIONS = 2
+
+/**
+ * Keep the newest versions of the hashed Rune side file at `pathname`. A new
+ * build renames the file, so without this each deploy leaves one copy behind.
+ * Two stay: a tab on the build before still asks for its own, and its late
+ * answer must not push out the new one. cache.keys() is insertion-ordered.
+ */
+async function dropOldRuneVersions(cache, pathname) {
+  const [, stem, ext] = HASHED_RUNE_ASSET.exec(pathname) ?? []
+  if (!stem) {
+    return
+  }
+  try {
+    const versions = (await cache.keys()).filter((req) => {
+      const key = new URL(req.url).pathname
+      const match = HASHED_RUNE_ASSET.exec(key)
+      // Builds before the hashed names cached the file as plain `<stem>.<ext>`.
+      return key === stem + ext || (match?.[1] === stem && match[2] === ext)
+    })
+    await Promise.all(versions.slice(0, -MAX_RUNE_FILE_VERSIONS).map((req) => cache.delete(req)))
+  } catch {
+    // Best-effort, like trimAssetEntries: the next write retries.
   }
 }
 
@@ -183,6 +260,107 @@ async function precacheShellAssets(cache) {
     assetUrls.add(match[1])
   }
   await Promise.allSettled([...assetUrls].map((url) => cache.add(url)))
+}
+
+/** Best-effort precache of `/rune/` and the `./app.js` + `./app_bg.wasm` it loads. */
+async function precacheRuneShellAssets(cache) {
+  try {
+    await cache.add('/rune/')
+  } catch {
+    return
+  }
+  const shell = await matchCached(cache, ['/rune/'])
+  if (!shell) {
+    return
+  }
+  let html
+  try {
+    html = await shell.text()
+  } catch {
+    return
+  }
+  const assetUrls = new Set()
+  for (const match of html.matchAll(/(?:src|href|from|new URL\()[\s"']*(\.\/[^"'\s)]+|\/rune\/[^"'\s)]+)/g)) {
+    const raw = match[1]
+    try {
+      const resolved = new URL(raw, `${self.location.origin}/rune/`).pathname
+      if (isRuneAssetPath(resolved)) {
+        assetUrls.add(resolved)
+      }
+    } catch {
+      // Ignore malformed relative references.
+    }
+  }
+  await Promise.allSettled([...assetUrls].map((url) => cache.add(url)))
+}
+
+/** Remember which client shell ('rune' | 'react') the user last loaded. */
+function recordPreferredClient(event, cache, client) {
+  if (!cache || (client !== 'rune' && client !== 'react')) {
+    return
+  }
+  putAsync(event, cache, PREFERRED_CLIENT_CACHE_KEY, new Response(client))
+}
+
+async function readPreferredClient(cache) {
+  if (!cache) {
+    return 'react'
+  }
+  const hit = await matchCached(cache, [PREFERRED_CLIENT_CACHE_KEY])
+  if (hit) {
+    try {
+      const text = (await hit.text()).trim()
+      if (text === 'rune' || text === 'react') {
+        return text
+      }
+    } catch {
+      // Fall through to default.
+    }
+  }
+  return 'react'
+}
+
+function isWithinByteLimit(response, limit) {
+  const declared = Number(response.headers.get('content-length'))
+  return !Number.isFinite(declared) || declared <= 0 || declared <= limit
+}
+
+/**
+ * Network-first for Rune shell navigations (`/rune`, `/rune/*`) and Rune
+ * static assets (`/rune/app.js`, `/rune/app_bg.wasm`). Offline navigations
+ * fall back strictly to `/rune/` — never to the React `/` shell.
+ */
+async function networkFirstRune(request, event) {
+  const url = new URL(request.url)
+  const isAsset = isRuneAssetPath(url.pathname)
+  const isNav = !isAsset && (request.mode === 'navigate' || url.pathname === '/rune' || url.pathname === '/rune/')
+  const cacheKey = isAsset ? url.pathname : isNav ? '/rune/' : null
+  const cache = await openCache()
+  try {
+    const response = await fetch(request, navigationFetchInit(request))
+    if (response.ok && cacheKey && isWithinByteLimit(response, MAX_RUNE_ASSET_BYTES)) {
+      // Only a stored file replaces an older one: a failed write drops nothing.
+      putAsync(event, cache, cacheKey, response.clone(), () => dropOldRuneVersions(cache, cacheKey))
+    }
+    if (response.ok && isNav) {
+      recordPreferredClient(event, cache, 'rune')
+    }
+    if (response.status >= 500 && cache && cacheKey) {
+      const hit = await matchCached(cache, [cacheKey])
+      if (hit) {
+        return hit
+      }
+    }
+    return response
+  } catch {
+    if (cache && cacheKey) {
+      const hit = await matchCached(cache, [cacheKey])
+      if (hit) {
+        return hit
+      }
+    }
+    return Response.error()
+  }
 }
 
 /**
@@ -215,12 +393,15 @@ async function networkFirst(request, event) {
     if (response.ok && cacheKey) {
       putAsync(event, cache, cacheKey, response.clone())
     }
+    if (response.ok && (request.mode === 'navigate' || url.pathname === '/')) {
+      recordPreferredClient(event, cache, 'react')
+    }
     // A reachable-but-broken host (tunnel/proxy 502/503/…) is the same
     // user-facing outage as a refused connection — serve the cached shell
     // for navigations rather than the proxy's error page. 4xx (401/404) is
     // a REAL response and passes through untouched.
     if (request.mode === 'navigate' && response.status >= 500 && cache) {
-      const shell = await matchCached(cache, [cacheKey, '/'])
+      const shell = await cachedNavigation(cache, [cacheKey, '/'], url.search)
       if (shell) {
         return shell
       }
@@ -228,13 +409,19 @@ async function networkFirst(request, event) {
     return response
   } catch {
     if (cache) {
-      // A navigation anywhere falls back to the cached root shell — the
+      // A navigation anywhere falls back to the cached Rune shell — the
       // hash router resolves the route client-side once the shell boots.
       // Non-navigations (manifest, icons, …) only ever get their own entry.
-      const keys = request.mode === 'navigate' ? [cacheKey, '/'] : [cacheKey]
-      const hit = await matchCached(cache, keys)
-      if (hit) {
-        return hit
+      if (request.mode === 'navigate') {
+        const shell = await cachedNavigation(cache, [cacheKey, '/'], url.search)
+        if (shell) {
+          return shell
+        }
+      } else {
+        const hit = await matchCached(cache, [cacheKey])
+        if (hit) {
+          return hit
+        }
       }
     }
     return Response.error()
@@ -287,8 +474,10 @@ self.addEventListener('install', (event) => {
       if (cache) {
         await Promise.allSettled(PRECACHE_URLS.map((url) => cache.add(url)))
         // The shell alone can't boot — also precache the hashed entry
-        // bundle index.html references (see precacheShellAssets).
+        // bundle index.html references (see precacheShellAssets), plus
+        // the Rune shell/bundle when present on the server.
         await precacheShellAssets(cache)
+        await precacheRuneShellAssets(cache)
       }
     })()
   )
@@ -329,10 +518,22 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) {
     return
   }
-  // The Rune web client and the `?ui=` client switch belong to the server:
-  // it reads the `troupe_ui` cookie and redirects, so the React shell must
-  // never answer them from cache, online or off.
-  if (isRuneClientRequest(url)) {
+  // `?ui=` client switch navigations always belong to the server so it can
+  // set `troupe_ui` and redirect.
+  if (isClientSwitchRequest(url)) {
+    return
+  }
+  // Rune web client navigations and static bundle files (`/rune/`, `app.js`,
+  // `app_bg.wasm`) use network-first with a dedicated `/rune/` offline shell.
+  if (isRunePath(url.pathname)) {
+    if (
+      request.mode === 'navigate' ||
+      url.pathname === '/rune' ||
+      url.pathname === '/rune/' ||
+      isRuneAssetPath(url.pathname)
+    ) {
+      event.respondWith(networkFirstRune(request, event))
+    }
     return
   }
   // ANY same-origin GET navigation goes network-first, even on a
@@ -360,4 +561,378 @@ self.addEventListener('fetch', (event) => {
     // network-first — cache-first would pin them until a CACHE_NAME bump.
     event.respondWith(networkFirst(request, event))
   }
+})
+
+self.addEventListener('message', (event) => {
+  if (event.origin !== self.location.origin) {
+    return
+  }
+  const data = event?.data
+  if (!data || typeof data !== 'object') {
+    return
+  }
+  if (data.type === 'troupe:client-ready' && (data.client === 'rune' || data.client === 'react')) {
+    event.waitUntil(
+      (async () => {
+        const cache = await openCache()
+        if (cache) {
+          await cache.put(PREFERRED_CLIENT_CACHE_KEY, new Response(data.client)).catch(() => {})
+        }
+      })()
+    )
+  }
+})
+
+/**
+ * Build a same-origin relative deep link strictly from validated ids. Rune is
+ * the default client at `/` (the server hands `/` to `/rune/` unless the
+ * device chose React); React lives at `/` after `?ui=react`.
+ */
+function buildPushDeepLink(hostId, chatId, client = 'react') {
+  const base = client === 'rune' ? '/rune/' : '/'
+  let url = `${base}?host=${encodeURIComponent(hostId)}`
+  if (chatId) {
+    url += `&chat=${encodeURIComponent(chatId)}`
+  }
+  return url
+}
+
+/**
+ * Parse and validate a Web Push payload. Rejects anything other than v===1
+ * with non-empty string ids, and ignores any URL carried in the payload.
+ */
+function parsePushPayload(data) {
+  if (!data) {
+    return null
+  }
+  let payload
+  try {
+    if (typeof data.json === 'function') {
+      payload = data.json()
+    } else if (typeof data.text === 'function') {
+      payload = JSON.parse(data.text())
+    } else {
+      return null
+    }
+  } catch {
+    return null
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null
+  }
+  if (payload.v !== 1) {
+    return null
+  }
+  if (typeof payload.eventId !== 'string' || payload.eventId.length === 0) {
+    return null
+  }
+  if (typeof payload.hostId !== 'string' || payload.hostId.length === 0) {
+    return null
+  }
+  if (
+    payload.chatId !== undefined &&
+    payload.chatId !== null &&
+    (typeof payload.chatId !== 'string' || payload.chatId.length === 0)
+  ) {
+    return null
+  }
+  const chatId = typeof payload.chatId === 'string' ? payload.chatId : null
+  const url = buildPushDeepLink(payload.hostId, chatId)
+  const title =
+    typeof payload.title === 'string' && payload.title.length > 0 ? payload.title : 'Troupe'
+  const body = typeof payload.body === 'string' ? payload.body : ''
+  const answerToken =
+    typeof payload.answerToken === 'string' &&
+    payload.answerToken.length > 0 &&
+    payload.answerToken.length <= 4096
+      ? payload.answerToken
+      : null
+  let actions = null
+  if (answerToken && Array.isArray(payload.actions)) {
+    const seen = new Set()
+    const valid = payload.actions.every((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+      if (entry.action !== 'approve' && entry.action !== 'reject') return false
+      if (seen.has(entry.action)) return false
+      seen.add(entry.action)
+      return typeof entry.title === 'string' && entry.title.length > 0 && entry.title.length <= 80
+    })
+    // Reject alone is valid: the host leaves Approve out when the
+    // notification cannot show what would be approved.
+    if (valid && seen.has('reject')) {
+      actions = payload.actions.map((entry) => ({ action: entry.action, title: entry.title }))
+    }
+  }
+  return {
+    eventId: payload.eventId,
+    hostId: payload.hostId,
+    chatId,
+    url,
+    title,
+    body,
+    actions,
+    answerToken: actions ? answerToken : null
+  }
+}
+
+/**
+ * Rebuild a safe same-origin relative deep link strictly from validated ids
+ * for the given client shell ('rune' | 'react'). Never trusts `data.url` from
+ * notification payloads; without a host id it opens the client's root.
+ */
+function resolveClickDeepLink(data, client) {
+  if (data && typeof data === 'object') {
+    if (typeof data.hostId === 'string' && data.hostId.length > 0) {
+      const chatId =
+        typeof data.chatId === 'string' && data.chatId.length > 0 ? data.chatId : null
+      return {
+        hostId: data.hostId,
+        chatId,
+        url: buildPushDeepLink(data.hostId, chatId, client)
+      }
+    }
+  }
+  return { hostId: null, chatId: null, url: client === 'rune' ? '/rune/' : '/' }
+}
+
+self.addEventListener('push', (event) => {
+  const parsed = parsePushPayload(event.data)
+  if (!parsed) {
+    return
+  }
+  event.waitUntil(
+    (async () => {
+      // Tell open same-origin windows which eventId arrived via push so local
+      // chat notifications can dedupe against it in addition to OS tag matching.
+      if (self.clients && typeof self.clients.matchAll === 'function') {
+        try {
+          const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+          for (const client of list) {
+            try {
+              if (
+                new URL(client.url).origin === self.location.origin &&
+                typeof client.postMessage === 'function'
+              ) {
+                client.postMessage({ type: 'troupe:push-received', eventId: parsed.eventId })
+              }
+            } catch {
+              // Ignore detached clients or unparseable URLs.
+            }
+          }
+        } catch {
+          // Dedupe broadcast is best-effort; still show the notification.
+        }
+      }
+      const data = {
+        hostId: parsed.hostId,
+        chatId: parsed.chatId,
+        url: parsed.url
+      }
+      const options = {
+        body: parsed.body,
+        tag: parsed.eventId,
+        data
+      }
+      if (parsed.actions && parsed.answerToken) {
+        options.actions = parsed.actions
+        data.answerToken = parsed.answerToken
+      }
+      await self.registration.showNotification(parsed.title, options)
+    })()
+  )
+})
+
+/**
+ * Ask an existing window client to handle a push deep link in-place and wait
+ * briefly for an acknowledgement over a MessageChannel. If the tab is still
+ * booting or runs an older bundle without the listener, resolves false so
+ * `notificationclick` falls back to `client.navigate(url)`.
+ */
+function sendPushNavigateWithAck(client, payload) {
+  if (
+    typeof client.postMessage !== 'function' ||
+    typeof MessageChannel !== 'function' ||
+    typeof setTimeout !== 'function'
+  ) {
+    return Promise.resolve(false)
+  }
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    let settled = false
+    const finish = (acked) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      channel.port1.onmessage = null
+      try {
+        channel.port1.close()
+      } catch {
+        // Ignore close errors.
+      }
+      resolve(acked)
+    }
+    const timer = setTimeout(() => finish(false), PUSH_NAVIGATE_ACK_TIMEOUT_MS)
+    channel.port1.onmessage = (msgEvent) => {
+      const data = msgEvent && msgEvent.data
+      if (data && data.type === 'troupe:push-navigate-ack') {
+        finish(true)
+      }
+    }
+    try {
+      client.postMessage(payload, [channel.port2])
+    } catch {
+      try {
+        channel.port2.close()
+      } catch {
+        // Ignore close errors.
+      }
+      finish(false)
+    }
+  })
+}
+
+/** True when a window client is showing the Rune web client. */
+function isRuneWindowClient(client) {
+  try {
+    return isRunePath(new URL(client.url).pathname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * True when a window client is showing the React shell. The React SPA's
+ * client routes live in the URL hash (a hash router), so the shell is only
+ * ever at `/` or `/index.html` — every other same-origin path is a non-shell
+ * document (`/preview/<token>` previews, `/canvas/<id>` docs, API answers).
+ */
+function isReactShellClient(client) {
+  try {
+    const pathname = new URL(client.url).pathname
+    return pathname === '/' || pathname === '/index.html'
+  } catch {
+    return false
+  }
+}
+
+/** Post one validated push action to the host-owned answer endpoint. */
+async function postPushAnswer(action, data) {
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    typeof data.answerToken !== 'string' ||
+    data.answerToken.length === 0 ||
+    data.answerToken.length > 4096
+  ) {
+    return { ok: false, alreadyAnswered: false }
+  }
+  try {
+    const response = await fetch('/api/push/answer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ answerToken: data.answerToken, action })
+    })
+    if (response && response.status === 409) {
+      return { ok: true, alreadyAnswered: true }
+    }
+    return { ok: Boolean(response && response.ok), alreadyAnswered: false }
+  } catch {
+    return { ok: false, alreadyAnswered: false }
+  }
+}
+
+/** Focus or open the validated chat deep link for a plain notification click. */
+async function openPushChat(data) {
+  // Cold starts open whichever client shell the user last loaded.
+  const preferredClient = await readPreferredClient(await openCache())
+  if (self.clients && typeof self.clients.matchAll === 'function') {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const sameOrigin = list.filter((client) => {
+      try {
+        return new URL(client.url).origin === self.location.origin
+      } catch {
+        return false
+      }
+    })
+    const existing =
+      sameOrigin.find((client) => client.focused || client.visibilityState === 'visible') ??
+      sameOrigin[0]
+    if (existing) {
+      if (typeof existing.focus === 'function') {
+        try {
+          await existing.focus()
+        } catch {
+          // Ignore focus failures on detached/backgrounded clients.
+        }
+      }
+      // The deep link targets the shell the REUSED window is actually
+      // running: a Rune tab gets a /rune/ link, a React tab a / link. A
+      // window on neither shell (a /preview/<token> tab, a canvas doc)
+      // gets `preferredClient`, like a cold openWindow below — it must
+      // not inherit the React shell just for being same-origin.
+      const target = resolveClickDeepLink(
+        data,
+        isRuneWindowClient(existing)
+          ? 'rune'
+          : isReactShellClient(existing)
+            ? 'react'
+            : preferredClient
+      )
+      const acked = await sendPushNavigateWithAck(existing, {
+        type: 'troupe:push-navigate',
+        hostId: target.hostId,
+        chatId: target.chatId,
+        url: target.url
+      })
+      if (acked) {
+        return
+      }
+      if (typeof existing.navigate === 'function') {
+        try {
+          await existing.navigate(target.url)
+          return
+        } catch {
+          // Fall through to openWindow if navigate is unsupported or fails.
+        }
+      }
+    }
+  }
+  if (self.clients && typeof self.clients.openWindow === 'function') {
+    await self.clients.openWindow(resolveClickDeepLink(data, preferredClient).url)
+  }
+}
+
+self.addEventListener('notificationclick', (event) => {
+  if (event.notification && typeof event.notification.close === 'function') {
+    event.notification.close()
+  }
+  const data = event.notification ? event.notification.data : null
+  event.waitUntil(
+    (async () => {
+      if (event.action === 'approve' || event.action === 'reject') {
+        const result = await postPushAnswer(event.action, data)
+        if (result.ok) {
+          try {
+            await self.registration.showNotification('Troupe', {
+              body: result.alreadyAnswered
+                ? 'Already answered'
+                : event.action === 'approve'
+                  ? 'Permission approved'
+                  : 'Permission rejected',
+              data: {
+                hostId: data && typeof data.hostId === 'string' ? data.hostId : null,
+                chatId: data && typeof data.chatId === 'string' ? data.chatId : null,
+                url: data && typeof data.url === 'string' ? data.url : null
+              }
+            })
+          } catch {
+            // Confirmation is best-effort; the answer already reached the host.
+          }
+          return
+        }
+      }
+      await openPushChat(data)
+    })()
+  )
 })

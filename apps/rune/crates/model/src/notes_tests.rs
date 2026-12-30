@@ -87,3 +87,30 @@ fn rail_dots_place_live_excerpts_and_stack_collisions() {
     assert_eq!(got, vec![("a", 0.375, 0), ("b", 0.375, 1), ("c", 0.875, 0)]);
     assert!(rail_dots(&[], &live).is_empty());
 }
+
+#[test]
+fn note_marks_tint_each_live_source_once_by_message_id() {
+    let message = |id: &str, text: &str| -> crate::acp::types::ChatMessage {
+        serde_json::from_value(json!({ "id": id, "role": "agent", "streaming": false, "timestamp": 1.0,
+            "blocks": [{ "type": "text", "text": text }] }))
+        .expect("a message")
+    };
+    let messages = [message("m1", "the first answer"), message("m2", "the second answer")];
+    let excerpt = |id: &str, color: NoteColor, source: &str, text: &str| ThreadNote {
+        kind: NoteKind::Excerpt,
+        color,
+        excerpt: Some(text.into()),
+        source_message_id: Some(source.into()),
+        ..note(id, 1.0)
+    };
+    let notes = [
+        excerpt("by-id", NoteColor::Amber, "m1", "first answer"),
+        excerpt("reanchored", NoteColor::Blue, "compacted", "second answer"),
+        excerpt("later-on-m1", NoteColor::Violet, "m1", "first answer"),
+        excerpt("unmatched", NoteColor::Emerald, "compacted", "nowhere in the thread"),
+        ThreadNote { source_message_id: Some("m2".into()), color: NoteColor::Neutral, ..note("freeform", 1.0) },
+    ];
+    let marks = note_marks(&notes, &messages, false);
+    let expected = std::collections::HashMap::from([("m1".to_owned(), NoteColor::Amber), ("m2".to_owned(), NoteColor::Blue)]);
+    assert_eq!(marks, expected, "first note per message wins; freeform and unmatched notes tint nothing");
+}

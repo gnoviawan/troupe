@@ -213,6 +213,35 @@ fn icon_candidates(meta: &PageMeta, page: &Url) -> Vec<Url> {
     out
 }
 
+/// The first icon candidate that fetches, as a `data:` URI.
+async fn first_icon(meta: &PageMeta, page: &Url) -> Option<String> {
+    for candidate in icon_candidates(meta, page) {
+        if let Some(icon) = fetch_icon(&candidate).await {
+            return Some(icon);
+        }
+    }
+    None
+}
+
+/// A site's icon as a `data:` URI: the icons its page declares, then
+/// `/favicon.ico`. Unlike a preview, a page that does not load (an MCP
+/// endpoint answering 404 at `/`) still gets the `/favicon.ico` try.
+pub(super) async fn site_icon_uncached(site: &Url) -> Option<String> {
+    if !allowed(site) {
+        return None;
+    }
+    let (meta, base) = match get_bounded(site, PAGE_ACCEPT, MAX_PAGE_BYTES, true).await {
+        Some((final_url, mime, body))
+            if mime.is_empty() || mime == "text/html" || mime == "application/xhtml+xml" =>
+        {
+            (extract(&String::from_utf8_lossy(&body), &final_url), final_url)
+        }
+        Some((final_url, _, _)) => (PageMeta::default(), final_url),
+        None => (PageMeta::default(), site.clone()),
+    };
+    first_icon(&meta, &base).await
+}
+
 pub(super) async fn resolve_uncached(url: &Url) -> Option<LinkPreview> {
     if !allowed(url) {
         boundary_info(&format!(
@@ -228,13 +257,7 @@ pub(super) async fn resolve_uncached(url: &Url) -> Option<LinkPreview> {
         // A direct file link (PDF, image, …): no title, the icon is the site's.
         PageMeta::default()
     };
-    let mut icon_data_uri = None;
-    for candidate in icon_candidates(&meta, &final_url) {
-        if let Some(icon) = fetch_icon(&candidate).await {
-            icon_data_uri = Some(icon);
-            break;
-        }
-    }
+    let icon_data_uri = first_icon(&meta, &final_url).await;
     if meta.title.is_none() && icon_data_uri.is_none() {
         boundary_info(&format!(
             "link preview found no title or icon for host {}",

@@ -164,7 +164,7 @@ fn preview_sends(cache: &mut LinkPreviews, urls: &BTreeSet<String>) -> Vec<Strin
 
 impl State {
     fn send_link_previews(&mut self, sends: Vec<String>) {
-        let Some(host) = &mut self.host else {
+        let Some(host) = &mut self.session.host else {
             return;
         };
         for url in sends {
@@ -175,12 +175,12 @@ impl State {
     /// Starts the preview reads newly rendered bare links need. The rows report
     /// the links as they render, so a poll never walks every chat transcript.
     pub(crate) fn link_previews_tick(&mut self) {
-        if self.host.is_none() {
+        if self.session.host.is_none() {
             return;
         }
-        let scanned = self.chat.link_scan.borrow_mut().take_rendered();
+        let scanned = self.session.chat.link_scan.borrow_mut().take_rendered();
         let sends = {
-            let mut cache = self.chat.previews.borrow_mut();
+            let mut cache = self.session.chat.previews.borrow_mut();
             for url in &scanned.left {
                 cache.release_attempt(url);
             }
@@ -205,12 +205,12 @@ impl State {
                 None
             }
         };
-        let connected = self.host.is_some();
+        let connected = self.session.host.is_some();
         let sends = {
-            let mut cache = self.chat.previews.borrow_mut();
+            let mut cache = self.session.chat.previews.borrow_mut();
             let evicted = cache.settle(&url, preview);
             for old in evicted {
-                if !self.chat.link_scan.borrow().active_contains(&old) {
+                if !self.session.chat.link_scan.borrow().active_contains(&old) {
                     cache.release_attempt(&old);
                 }
             }

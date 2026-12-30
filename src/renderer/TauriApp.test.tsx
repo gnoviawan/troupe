@@ -136,6 +136,14 @@ vi.mock('./hooks/use-persistence-error-toasts', () => ({
   usePersistenceErrorToasts: mockUsePersistenceErrorToasts
 }))
 
+const { mockUseRuneFallbackNotice } = vi.hoisted(() => ({
+  mockUseRuneFallbackNotice: vi.fn(() => undefined)
+}))
+
+vi.mock('@/pages/app-preferences/rune-fallback-notice', () => ({
+  useRuneFallbackNotice: mockUseRuneFallbackNotice
+}))
+
 vi.mock('./hooks/use-smooth-wheel-scroll', () => ({
   useSmoothWheelScroll: mockUseSmoothWheelScroll
 }))
@@ -184,5 +192,10 @@ describe('TauriApp', () => {
   it('mounts the store write error toasts in AppEffects (parity with App.tsx)', () => {
     render(<TauriApp />)
     expect(mockUsePersistenceErrorToasts).toHaveBeenCalledTimes(1)
+  })
+
+  it('mounts the Rune fallback notice on desktop, where the handoff runs', () => {
+    render(<TauriApp />)
+    expect(mockUseRuneFallbackNotice).toHaveBeenCalledTimes(1)
   })
 })

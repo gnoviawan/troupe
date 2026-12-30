@@ -20,7 +20,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 
 fn calls(rt: &Runtime<State>, want: WsRequestType) -> Vec<(u64, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -58,9 +58,9 @@ fn saved() -> Value {
 /// Settings → Agents with the configs read and the catalog in.
 fn opened() -> Runtime<State> {
     let mut s = crate::tests::loaded();
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     let read = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
@@ -130,7 +130,7 @@ fn a_manual_check_shows_the_drift_and_the_update_saves_the_new_pin() {
     assert_eq!(saved["args"], json!(["-y", "droid@1.1.0"]));
     assert_eq!(saved["env"], json!({ "MINE": "1" }));
     reply(&mut rt, write, Ok(json!({ "revision": 4 })));
-    assert_eq!(rt.state.chat.acp.pending_restart_version(DROID), Some("1.1.0"), "chats on the old version get the banner");
+    assert_eq!(rt.state.session.chat.acp.pending_restart_version(DROID), Some("1.1.0"), "chats on the old version get the banner");
     assert!(toasted(&rt, "Factory Droid updated to 1.1.0 — your next chat with this agent uses the new version."));
     assert!(!rt.state.agents_ui.updates.running(DROID));
     assert!(!present(&rt, "update"), "Update does not come back before the catalog refresh lands");
@@ -167,7 +167,7 @@ fn a_config_removed_during_its_update_is_not_re_added() {
     assert!(agent_writes(&rt).is_empty(), "nothing is written");
     assert!(toasted(&rt, "The agent was removed before its update was saved."));
     assert!(!rt.state.agents_ui.updates.running(DROID));
-    assert_eq!(rt.state.chat.acp.pending_restart_version(DROID), None);
+    assert_eq!(rt.state.session.chat.acp.pending_restart_version(DROID), None);
 }
 
 #[test]
@@ -248,11 +248,11 @@ fn a_failed_path_save_restores_the_list() {
         s.agents_ui.paths.insert("mine".into(), rune::TextEdit::new("/opt/mine"));
         s.agents_save_path("mine");
     });
-    assert_eq!(rt.state.composer.agents.iter().find(|a| a.id == "mine").map(|a| a.raw["command"].clone()), Some(json!("/opt/mine")));
+    assert_eq!(rt.state.session.composer.agents.iter().find(|a| a.id == "mine").map(|a| a.raw["command"].clone()), Some(json!("/opt/mine")));
     let (write, _) = agent_writes(&rt).pop().expect("a save");
     reply(&mut rt, write, Err(WsError { code: "IO".into(), message: "disk full".into(), details: None }));
     assert!(toasted(&rt, "disk full"));
-    assert_eq!(rt.state.composer.agents.iter().find(|a| a.id == "mine").map(|a| a.raw["command"].clone()), Some(json!("/bin/mine")));
+    assert_eq!(rt.state.session.composer.agents.iter().find(|a| a.id == "mine").map(|a| a.raw["command"].clone()), Some(json!("/bin/mine")));
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn the_launcher_offers_the_update_for_its_agent() {
     let mut rt = opened();
     check(&mut rt, "1.1.0");
     let host = Host::Launcher("p-a".into());
-    edit(&mut rt, |s| s.composer.picked = Some(DROID.into()));
+    edit(&mut rt, |s| s.session.composer.picked = Some(DROID.into()));
     let t = theme::tokens(theme::DEFAULT_FAMILY, false);
     assert!(rt.state.launcher_update_cta(t, &host, false).is_some());
     assert!(rt.state.launcher_update_cta(t, &Host::Chat("chat-1".into()), false).is_none());
@@ -386,4 +386,42 @@ fn uploaded_svgs_are_size_checked_and_sanitized() {
     });
     assert_eq!(rt.state.settings_ui.custom_agent.icon, "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>");
     assert!(!present(&rt, "custom-agent-icon-picker-dialog"), "a valid upload selects and closes");
+}
+
+#[test]
+fn the_custom_agent_dialog_labels_its_json_field_and_keeps_its_footnote_inside() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    let elements = rt.elements();
+    assert!(
+        elements.iter().any(|e| e.text.as_deref() == Some("Agent config JSON")),
+        "React's visible field label"
+    );
+    let dialog = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("custom-agent-add-dialog"))
+        .expect("the dialog");
+    let right = dialog.rect[0] + dialog.rect[2];
+    let note = elements
+        .iter()
+        .find(|e| e.text.as_deref().is_some_and(|text| text.starts_with("Saved agents appear")))
+        .expect("the footer hint");
+    assert!(
+        note.rect[0] + note.rect[2] <= right + 0.5,
+        "the hint wraps inside the dialog (hint {:?}, dialog right {right})",
+        note.rect
+    );
+    assert!(note.rect[3] > 20.0, "it wraps onto more than one line: {:?}", note.rect);
+    // React's `<ClipboardPaste className="mr-1 inline-block" />` sits on the hint's first line,
+    // not centred against the wrapped block.
+    let icon = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("note-icon"))
+        .expect("the paste glyph");
+    assert!(
+        icon.rect[1] + icon.rect[3] <= note.rect[1] + 16.0,
+        "the paste glyph sits at the start of the first line (glyph {:?}, hint {:?})",
+        icon.rect,
+        note.rect
+    );
 }

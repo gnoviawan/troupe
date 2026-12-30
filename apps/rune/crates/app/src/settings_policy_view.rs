@@ -3,11 +3,12 @@
 //! `PreapprovalEditor`, `AllowedAppsEditor`): entries with Remove, "None yet." when empty, an
 //! add form under them, and the editor's own failure sentence.
 
+use ui::overlay::FieldMenu as _;
 use rune::{El, TextEdit, col, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::settings::{Tone, card, described, notice, switch_row_with, toned_notice};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -20,7 +21,7 @@ pub fn loading(t: &Tokens, words: &'static str) -> El {
         .gap(8.0)
         .items_center()
         .role("status")
-        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+        .child(text(words).font(TEXT_XS).color(t.colors.muted_foreground))
 }
 
 /// `ReadOnlyNotice`.
@@ -91,7 +92,7 @@ pub fn editor(s: &State, t: &'static Tokens, e: Editor<'_>) -> El {
     let c = &t.colors;
     let mut rows: Vec<El> = Vec::new();
     if entries.is_empty() {
-        rows.push(text("None yet.").key("none").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).px(16.0).py(12.0));
+        rows.push(text("None yet.").key("none").font(TEXT_XS).color(c.muted_foreground).px(16.0).py(12.0));
     } else {
         let list = entries
             .into_iter()
@@ -164,5 +165,5 @@ pub fn draft(s: &State, t: &Tokens, key: &'static str, label: String, placeholde
     if disabled {
         return field;
     }
-    field.on_edit(move |s: &mut State| s.policies.draft_mut(key)).on_submit(move |s: &mut State, _tx: &mut rune::Tx| submit(s))
+    field.on_edit_menu(move |s: &mut State| s.policies.draft_mut(key)).on_submit(move |s: &mut State, _tx: &mut rune::Tx| submit(s))
 }

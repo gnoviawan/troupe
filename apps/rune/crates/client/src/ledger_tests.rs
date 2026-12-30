@@ -50,7 +50,9 @@ fn distinct_clients_never_share_a_command_id() {
         first_command_id(
             &Config {
                 seed: 8,
+                expected_host_id: None,
                 host_local: None,
+                device: None,
                 ..config()
             },
             Carrier::Ws,

@@ -13,6 +13,8 @@ pub const MAX_EMBED_BYTES: usize = 512 * 1024;
 pub const TOO_LARGE: &str = "File too large";
 pub const IMAGE_TOO_LARGE: &str = "Image too large (max 10 MB)";
 pub const NO_EMBED: &str = "This agent can't embed files — use the attach button to link by path";
+/// `NO_EMBED` on a remote host, which cannot link this machine's paths.
+pub const NO_EMBED_REMOTE: &str = "This agent can't embed files";
 pub const NO_IMAGES: &str = "This agent can't accept images in the browser";
 pub const UNSUPPORTED: &str = "Unsupported file type (text or image only)";
 pub const READ_FAILED: &str = "Failed to read attachment";
@@ -286,6 +288,21 @@ impl Attachment {
     pub fn name(&self) -> &str {
         match self {
             Attachment::Image { name, .. } | Attachment::FileRef { name, .. } | Attachment::FileEmbed { name, .. } => name,
+        }
+    }
+
+    pub fn mime_type(&self) -> &str {
+        match self {
+            Attachment::Image { mime_type, .. } | Attachment::FileRef { mime_type, .. } | Attachment::FileEmbed { mime_type, .. } => mime_type,
+        }
+    }
+
+    /// The size in bytes; a file linked by its path has none here.
+    pub fn size(&self) -> Option<usize> {
+        match self {
+            Attachment::Image { base64, .. } => Some(base64_bytes(base64)),
+            Attachment::FileEmbed { size, .. } => Some(*size),
+            Attachment::FileRef { .. } => None,
         }
     }
 

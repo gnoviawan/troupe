@@ -19,7 +19,7 @@ The agent assigns the session id only after `session/new` returns. The host mint
 - The host creates `~/.troupe/quick-chats/<id>` when a quick chat is created. `<id>` is a host-minted single path segment. The client does not send a cwd.
 - Resume, load, and `list_sessions` accept that folder on desktop IPC and on `/ws` only after the path is canonicalized. A `..` climb or a symlink that leaves the root is refused.
 - `find_by_path` does not return a project for a path inside the quick-chat root.
-- A user rename of a quick chat is stored as `TitleSource::LocalAlias`. Project chats cannot use that rename.
+- A user rename of a quick chat is stored as `TitleSource::LocalAlias`. Project chats cannot use that rename. (Superseded: project chats take the same `LocalAlias` rename since the Rename chat feature; older chats stay read-only.)
 - Deleting a quick chat deletes the session and the folder. A symlink is removed as a link, not by following it.
 - There is no setting for the root, and no move-to-project, in this version.
 

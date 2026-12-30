@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 // A long meta wraps under the title in React's split heading, as `described` draws it.
 use ui::settings::{Tone, card, described, group, group_with_meta, switch_row_with, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, MONO_XS_RELAXED, TEXT_SM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -94,7 +94,7 @@ impl State {
     fn troupe_mcp_send(&mut self, request: HttpRequest, tag: McpFetch) {
         #[cfg(test)]
         self.troupe_mcp.sent.push((request.path.clone(), request.body.clone()));
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, Fetch::TroupeMcp(tag));
         }
     }
@@ -227,12 +227,12 @@ fn dot(t: &Tokens, on: bool) -> El {
 }
 
 fn quiet(t: &Tokens, words: impl Into<String>) -> El {
-    text(words.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
+    text(words.into()).font(TEXT_XS).color(t.colors.muted_foreground).wrap()
 }
 
 fn endpoint(s: &State, t: &'static Tokens, status: &Status, unreachable: bool) -> El {
     let c = &t.colors;
-    let url = words::endpoint_url(status, &s.server);
+    let url = words::endpoint_url(status, &s.session.server);
     let listening = !unreachable && status.enabled && url.is_some();
     let failed = if status.same_computer { status.local.as_ref().and_then(|l| l.error.clone()) } else { None };
     let state_words = if unreachable { "Server unreachable" } else { words::listening_words(status) };
@@ -247,10 +247,10 @@ fn endpoint(s: &State, t: &'static Tokens, status: &Status, unreachable: bool) -
                 .gap(6.0)
                 .items_center()
                 .child(dot(t, listening))
-                .child(text(state_words).font(sans(14.0, 400.0, 20.0)).color(c.foreground)),
+                .child(text(state_words).font(TEXT_SM).color(c.foreground)),
         );
     if let Some(url) = &url {
-        line = line.child(text(url.clone()).font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground).single_line().truncate());
+        line = line.child(text(url.clone()).font(MONO_XS).color(c.secondary_foreground).single_line().truncate());
     }
     if status.enabled && status.same_computer && status.local.as_ref().is_some_and(|l| l.fell_back) {
         line = line.child(quiet(t, format!("Port {} was in use, so Troupe picked the next free one.", status.port)));
@@ -258,7 +258,7 @@ fn endpoint(s: &State, t: &'static Tokens, status: &Status, unreachable: bool) -
     let mut top = row().key("endpoint-row").w_full().px(16.0).py(12.0).gap(12.0).items_center().child(line);
     if let Some(url) = url {
         let label = copy_label(s, "url", "Copy URL");
-        top = top.child(small(t, label, "troupe-mcp-copy-url").on_press_tx(move |s: &mut State, tx: &mut Tx| s.troupe_mcp_copy(tx, "url", url.clone())));
+        top = top.child(small(t, label, "troupe-mcp-copy-url").on_press(move |s: &mut State, tx: &mut Tx| s.troupe_mcp_copy(tx, "url", url.clone())));
     }
     let mut rows = vec![top];
     if let (true, Some(failed)) = (status.enabled, failed) {
@@ -270,9 +270,9 @@ fn endpoint(s: &State, t: &'static Tokens, status: &Status, unreachable: bool) -
 fn client_row(s: &State, t: &'static Tokens, client: &Client, activity: &[Activity], can_change: bool) -> El {
     let c = &t.colors;
     let open = s.troupe_mcp.open.contains(&client.id);
-    let mut name = row().key("client-name").gap(8.0).items_center().min_w(0.0).child(text(client.name.clone()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).single_line().truncate());
+    let mut name = row().key("client-name").gap(8.0).items_center().min_w(0.0).child(text(client.name.clone()).font(TEXT_SM).color(c.foreground).single_line().truncate());
     if let Some(version) = &client.version {
-        name = name.child(text(version.clone()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        name = name.child(text(version.clone()).font(MONO_XS).color(c.muted_foreground));
     }
     let id = client.id.clone();
     let toggle_label = if open { format!("Hide {} activity", client.name) } else { format!("Show {} activity", client.name) };
@@ -292,10 +292,10 @@ fn client_row(s: &State, t: &'static Tokens, client: &Client, activity: &[Activi
                 .items_center()
                 .justify_center()
                 .a11y_hidden()
-                .child(text(words::initials(&client.name)).font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground)),
+                .child(text(words::initials(&client.name)).font(MONO_XS).color(c.secondary_foreground)),
         )
         .child(col().key("client-words").grow(1.0).min_w(0.0).child(name).child(
-            text(words::client_where(client, crate::ids::clock_time)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate(),
+            text(words::client_where(client, crate::ids::clock_time)).font(TEXT_XS).color(c.muted_foreground).single_line().truncate(),
         ))
         .child(
             row()
@@ -303,9 +303,9 @@ fn client_row(s: &State, t: &'static Tokens, client: &Client, activity: &[Activi
                 .gap(6.0)
                 .items_center()
                 .child(dot(t, client.active))
-                .child(text(if client.active { "Active" } else { "Idle" }).font(sans(12.0, 400.0, 16.0)).color(c.secondary_foreground)),
+                .child(text(if client.active { "Active" } else { "Idle" }).font(TEXT_XS).color(c.secondary_foreground)),
         )
-        .child(row().key("client-calls").w(64.0).justify_end().child(text(words::calls(client.tool_calls)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)))
+        .child(row().key("client-calls").w(64.0).justify_end().child(text(words::calls(client.tool_calls)).font(TEXT_XS).color(c.muted_foreground)))
         .child(
             Button::new("")
                 .variant(ButtonVariant::Ghost)
@@ -335,15 +335,15 @@ fn client_row(s: &State, t: &'static Tokens, client: &Client, activity: &[Activi
                         .key(format!("call{i}"))
                         .gap(12.0)
                         .items_center()
-                        .child(row().w(80.0).child(text(crate::ids::clock_time(a.at_ms)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line()))
-                        .child(row().w(144.0).child(text(words::tool_label(&a.tool).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate()))
-                        .child(row().grow(1.0).min_w(0.0).child(text(a.thread_id.clone().unwrap_or_default()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate()))
-                        .child(text(if a.ok { "Done" } else { "Failed" }).font(sans(12.0, 400.0, 16.0)).color(if a.ok { c.success } else { c.warning })),
+                        .child(row().w(80.0).child(text(crate::ids::clock_time(a.at_ms)).font(MONO_XS).color(c.muted_foreground).single_line()))
+                        .child(row().w(144.0).child(text(words::tool_label(&a.tool).to_owned()).font(TEXT_XS).color(c.foreground).single_line().truncate()))
+                        .child(row().grow(1.0).min_w(0.0).child(text(a.thread_id.clone().unwrap_or_default()).font(MONO_XS).color(c.muted_foreground).single_line().truncate()))
+                        .child(text(if a.ok { "Done" } else { "Failed" }).font(TEXT_XS).color(if a.ok { c.success } else { c.warning })),
                 );
             }
             details = details.child(list);
         }
-        let mut foot = row().key("client-foot").w_full().gap(8.0).wrap().items_center().justify_between().child(quiet(t, words::NAME_NOTE));
+        let mut foot = row().key("client-foot").w_full().gap(8.0).flex_wrap().items_center().justify_between().child(quiet(t, words::NAME_NOTE));
         if can_change {
             let id = client.id.clone();
             foot = foot.child(small(t, "Remove from list", "client-forget").on_press(move |s: &mut State| s.troupe_mcp_forget(&id)));
@@ -366,13 +366,13 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
     let c = &t.colors;
     // No prompt while off: it would point an AI at a listener that is not running.
     let command = if status.enabled && status.same_computer { status.local.as_ref().and_then(|l| l.helper_command.clone()) } else { None };
-    let url = if status.enabled { words::endpoint_url(status, &s.server) } else { None };
+    let url = if status.enabled { words::endpoint_url(status, &s.session.server) } else { None };
     let prompt = match (&command, &url) {
         (Some(command), _) => Some(words::connect_prompt(&Target::Local(command))),
         (None, Some(url)) => Some(words::connect_prompt(&Target::Remote(url))),
         (None, None) => None,
     };
-    let mut works = row().key("works-with").gap(6.0).wrap().items_center().child(quiet(t, "Works with"));
+    let mut works = row().key("works-with").gap(6.0).flex_wrap().items_center().child(quiet(t, "Works with"));
     for app in words::WORKS_WITH {
         works = works.child(
             row()
@@ -381,7 +381,7 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
                 .py(2.0)
                 .radius(4.0)
                 .fill(c.muted)
-                .child(text(app).font(sans(12.0, 400.0, 16.0)).color(c.secondary_foreground)),
+                .child(text(app).font(TEXT_XS).color(c.secondary_foreground)),
         );
     }
     works = works.child(quiet(t, "and any MCP app"));
@@ -395,7 +395,7 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
                 .icon(theme::icons::named("Copy").expect("bundled icon"))
                 .build(t)
                 .key("troupe-mcp-copy-prompt")
-                .on_press_tx({
+                .on_press({
                     let prompt = prompt.clone();
                     move |s: &mut State, tx: &mut Tx| s.troupe_mcp_copy(tx, "prompt", prompt.clone())
                 });
@@ -409,9 +409,9 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
                         .radius(6.0)
                         .fill(c.background)
                         .border(0.5, c.border)
-                        .child(text(prompt).font(mono(12.0, 400.0, 19.5)).color(c.foreground).wrap()),
+                        .child(text(prompt).font(MONO_XS_RELAXED).color(c.foreground).wrap()),
                 )
-                .child(row().key("prompt-actions").gap(12.0).wrap().items_center().child(copy).child(quiet(t, note)));
+                .child(row().key("prompt-actions").gap(12.0).flex_wrap().items_center().child(copy).child(quiet(t, note)));
         }
         None => top = top.child(quiet(t, words::PROMPT_OFF)),
     }
@@ -433,7 +433,7 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
                         .gap(2.0)
                         .child(
                             text(format!("Verified · {} listed your projects at {}", v.client_name, crate::ids::clock_time(v.at_ms)))
-                                .font(sans(12.0, 400.0, 16.0))
+                                .font(TEXT_XS)
                                 .color(c.foreground),
                         )
                         .child(quiet(t, words::VERIFIED_NOTE)),

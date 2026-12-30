@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { openNewQuickChat } from '@/components/chat/new-chat/open-new-chat'
 import { Chat, ChevronDown, ChevronRight, Plus } from '@/components/icons'
@@ -10,17 +10,21 @@ import {
 } from '@/components/sidebar/project-chat-row'
 import {
   RAIL_SECTION_BUTTON_CLASS,
-  RailSectionHeader
+  RailSectionHeader,
+  RailSectionMarks
 } from '@/components/sidebar/rail-section-header'
-import { FIELD_FOCUS_CLASS, FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
+import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
+import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
 import type { SessionIndexEntry } from '@/lib/acp-history-persistence'
 import { olderChats, quickSessions, UNTITLED_HOST_TITLE } from '@/lib/acp-history-persistence'
+import { chatNeedsYou } from '@/lib/agent-chat-attention'
 import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { leaveQuickChatView, openNoProjectHistoryChat } from '@/lib/no-project-chat'
-import { renameQuickChat } from '@/lib/quick-chat-rename'
 import { formatRailRelativeTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
-import { useAcpStore } from '@/stores/acp-store'
+import { isEphemeralAcpSession, useAcpStore } from '@/stores/acp-store'
+import { useChatActivityStore } from '@/stores/chat-activity-store'
+import { sessionTurnBusy } from '@/stores/prompt-queue-orchestration'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { RAIL_ICON_BOX_CLASS } from '../rail-layout'
 import { logRailEvent } from '../shell-log'
@@ -28,12 +32,20 @@ import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-
 import { useChatLiveState } from '../use-project-chats'
 import { RailChatMenu } from './rail-chat-menu'
 import {
+  isRenameKey,
+  RAIL_CHAT_ROW_ATTR,
+  type RailChatRename,
+  RailChatRenameField,
+  useRailChatRename
+} from './rail-chat-rename'
+import {
   RailChatGroup,
   RailChatItem,
   RailChatList,
   RailChatRow,
   RailChatRowFrame,
   RailChatRowMore,
+  RailChatRowPopout,
   RailChatStatusDot,
   RailChatTitle,
   RailChatTooltip,
@@ -41,6 +53,7 @@ import {
   RailShowMore
 } from './rail-chats'
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
+import { type RailSectionFold, useRailSectionFold } from './rail-folds'
 import {
   RailHoverPanel,
   RailHoverPanelContent,
@@ -52,6 +65,7 @@ import {
   RAIL_COLLAPSED_ROW_CLASS,
   RAIL_LABEL_FADE_CLASS
 } from './rail-motion'
+import { useQuickChatShowHits, useRailView } from './rail-view'
 
 /** Newest first. A missing time sorts last. */
 function newestFirst(entries: SessionIndexEntry[]): SessionIndexEntry[] {
@@ -80,14 +94,9 @@ interface ChatListProps {
   label: string
   openId: string | null
   peek?: boolean
-  rename?: boolean
-  editingId: string | null
-  draft: string
-  onDraft: (value: string) => void
+  /** The rename state; absent for a list that cannot rename (Older chats). */
+  rename?: RailChatRename
   onOpen: (id: string) => void
-  onRenameStart: (entry: ProjectChatEntry) => void
-  onRenameSave: (id: string) => void
-  onRenameCancel: () => void
   onRequestDelete: (entry: ProjectChatEntry) => void
 }
 
@@ -97,21 +106,15 @@ function ChatList({
   label,
   openId,
   peek = false,
-  rename = false,
-  editingId,
-  draft,
-  onDraft,
+  rename,
   onOpen,
-  onRenameStart,
-  onRenameSave,
-  onRenameCancel,
   onRequestDelete
 }: ChatListProps): React.JSX.Element {
   const collapsed = useRailCollapsed()
   const { onDelete: _deleteAfterConfirm, ...menuActions } = useChatRowMenuActions('')
   const entries = useMemo(() => chats.map(toEntry), [chats])
   const openIndex = entries.findIndex((entry) => entry.id === openId)
-  const showRenameField = (id: string): boolean => editingId === id && (!collapsed || peek)
+  const showRenameField = (id: string): boolean => rename?.editingId === id && (!collapsed || peek)
 
   return (
     <RailChatGroup
@@ -121,32 +124,21 @@ function ChatList({
     >
       <RailChatList aria-label={label}>
         {entries.map((entry, index) => (
-          <RailChatItem key={entry.id} index={index}>
-            {showRenameField(entry.id) ? (
-              <input
-                aria-label={`Rename ${entry.title}`}
-                className={cn(
-                  'mx-2 h-7.5 min-w-0 w-[calc(100%-1rem)] rounded-md border border-border bg-background px-2 text-xs text-foreground pointer-coarse:text-base',
-                  FIELD_FOCUS_CLASS
-                )}
-                value={draft}
-                ref={(node) => node?.focus()}
-                onChange={(event) => onDraft(event.target.value)}
-                onBlur={() => onRenameSave(entry.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') onRenameSave(entry.id)
-                  if (event.key === 'Escape') onRenameCancel()
-                }}
-              />
+          <RailChatItem
+            key={entry.id}
+            index={index}
+            keepShown={rename !== undefined && showRenameField(entry.id)}
+          >
+            {rename && showRenameField(entry.id) ? (
+              <RailChatRenameField id={entry.id} title={entry.title} rename={rename} />
             ) : (
               <UnassignedChatRow
                 entry={entry}
                 open={entry.id === openId}
                 collapsed={collapsed}
-                rename={rename}
                 menuActions={menuActions}
                 onOpen={onOpen}
-                onRenameStart={onRenameStart}
+                onRenameStart={rename?.onStart}
                 onRequestDelete={onRequestDelete}
               />
             )}
@@ -162,7 +154,6 @@ function UnassignedChatRow({
   entry,
   open,
   collapsed,
-  rename,
   menuActions,
   onOpen,
   onRenameStart,
@@ -171,10 +162,10 @@ function UnassignedChatRow({
   entry: ProjectChatEntry
   open: boolean
   collapsed: boolean
-  rename: boolean
   menuActions: Omit<ChatRowMenuActions, 'onDelete'>
   onOpen: (id: string) => void
-  onRenameStart: (entry: ProjectChatEntry) => void
+  /** Opens the inline rename field; absent when the chat cannot be renamed. */
+  onRenameStart?: (entry: ProjectChatEntry) => void
   onRequestDelete: (entry: ProjectChatEntry) => void
 }): React.JSX.Element {
   const { liveState } = useChatLiveState(entry.id)
@@ -184,7 +175,7 @@ function UnassignedChatRow({
     <RailChatMenu
       entry={entry}
       actions={menuActions}
-      onRename={rename ? onRenameStart : undefined}
+      onRename={onRenameStart}
       onRequestDelete={onRequestDelete}
       noProject
     >
@@ -198,7 +189,13 @@ function UnassignedChatRow({
             open={open}
             aria-label={statusWord ? `${entry.title}, ${statusWord}` : entry.title}
             onClick={() => onOpen(entry.id)}
+            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
             onKeyDown={(event) => {
+              if (onRenameStart && isRenameKey(event)) {
+                event.preventDefault()
+                onRenameStart(entry)
+                return
+              }
               if (!isContextMenuKey(event)) return
               event.preventDefault()
               openContextMenuFrom(event.currentTarget)
@@ -224,6 +221,7 @@ function UnassignedChatRow({
             )}
           </RailChatRow>
         </RailChatTooltip>
+        <RailChatRowPopout sessionId={entry.id} title={entry.title} source="rail-quick-chat-row" />
         <RailChatRowMore
           aria-label={`More actions for ${entry.title}`}
           onClick={(event) => openContextMenuFrom(event.currentTarget)}
@@ -250,6 +248,12 @@ interface SectionProps {
   deleteMessage: (title: string) => string
   /** A `+` on the header that starts a new chat. The section then shows when it is empty. */
   onNew?: { label: string; run: () => void }
+  /**
+   * The header label folds the list, kept in the shared layout (Quick chats,
+   * `useRailSectionFold`). Absent: the list always shows (or, `startClosed`,
+   * folds on this mount only).
+   */
+  fold?: RailSectionFold
 }
 
 /**
@@ -267,13 +271,21 @@ function UnassignedSection({
   edgeInset = false,
   deleteTitle,
   deleteMessage,
-  onNew
+  onNew,
+  fold
 }: SectionProps): React.JSX.Element | null {
   const collapsed = useRailCollapsed()
-  const [open, setOpen] = useState(!startClosed)
+  const [openHere, setOpen] = useState(!startClosed)
+  const open = fold ? fold.open : openHere
   const [peekOpen, setPeekOpen] = useState(false)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
+  const storedTitleOf = useCallback(
+    (id: string) => {
+      const chat = chats.find((entry) => entry.id === id)
+      return chat ? (chat.title ?? '') : undefined
+    },
+    [chats]
+  )
+  const renameState = useRailChatRename(storedTitleOf)
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const openId = useQuickChatStore((state) => {
     if (state.view.mode !== 'chat') return null
@@ -293,34 +305,19 @@ function UnassignedSection({
     openNoProjectHistoryChat(id, readOnly ? 'older' : 'quick', 'rail.no-project-chats')
   }
 
-  const saveRename = (sessionId: string): void => {
-    setEditingId(null)
-    const previous = chats.find((chat) => chat.id === sessionId)?.title ?? ''
-    renameQuickChat(sessionId, draft, previous)
-  }
-
   const listProps = {
     chats,
     label,
     openId,
-    rename,
-    editingId,
-    draft,
-    onDraft: setDraft,
+    rename: rename ? renameState : undefined,
     onOpen,
-    onRenameStart: (entry: ProjectChatEntry) => {
-      setEditingId(entry.id)
-      setDraft(entry.title)
-    },
-    onRenameSave: saveRename,
-    onRenameCancel: () => setEditingId(null),
     onRequestDelete: (entry: ProjectChatEntry) => setDeleteId(entry.id)
   }
 
   const rows = open && chats.length > 0 ? <ChatList {...listProps} /> : null
   // A rename started from a collapsed icon has to stay in the expanded peek.
   const peek = open ? (
-    <RailHoverPanel open={peekOpen || editingId !== null} onOpenChange={setPeekOpen}>
+    <RailHoverPanel open={peekOpen || renameState.editingId !== null} onOpenChange={setPeekOpen}>
       <RailHoverPanelTrigger asChild>
         <div id={listId}>{rows}</div>
       </RailHoverPanelTrigger>
@@ -365,7 +362,24 @@ function UnassignedSection({
           )}
         </button>
       ) : (
-        <RailSectionHeader label={label}>
+        <RailSectionHeader
+          label={label}
+          fold={
+            fold && {
+              open: fold.open,
+              onToggle: fold.setOpen,
+              controls: listId,
+              count: chats.length,
+              marks: fold.open ? null : (
+                <ChatsSectionMarks
+                  section={label.toLowerCase()}
+                  ids={chats.map((chat) => chat.id)}
+                  onOpen={onOpen}
+                />
+              )
+            }
+          }
+        >
           {onNew && (
             <RailTooltip label={onNew.label}>
               <button
@@ -384,6 +398,12 @@ function UnassignedSection({
       {/* A long "Show more" list scrolls inside the section, so the Rail keeps its rows. */}
       {collapsed ? (
         peek
+      ) : fold ? (
+        <div id={listId}>
+          <CollapseExpandMotion open={rows !== null}>
+            <div className="min-h-0 overflow-y-auto max-h-80">{rows}</div>
+          </CollapseExpandMotion>
+        </div>
       ) : (
         <div id={listId} className="min-h-0 overflow-y-auto max-h-80">
           {rows}
@@ -411,14 +431,64 @@ function UnassignedSection({
   )
 }
 
+/**
+ * A folded chat section's marks: the spinner while any of its chats works,
+ * and the needs-you pill (a press opens the first chat waiting). Read only
+ * while folded, so streaming chats do not render an open section's header.
+ */
+function ChatsSectionMarks({
+  section,
+  ids,
+  onOpen
+}: {
+  section: string
+  ids: string[]
+  onOpen: (id: string) => void
+}): React.JSX.Element | null {
+  const sessions = useAcpStore((state) => state.sessions)
+  const agentStatus = useAcpStore((state) => state.agentStatus)
+  const activity = useChatActivityStore((state) => state.sessions)
+  let busy = false
+  const waiting: string[] = []
+  for (const id of ids) {
+    if (isEphemeralAcpSession(id)) continue
+    const session = sessions?.[id]
+    const record = activity[id]
+    if (chatNeedsYou(record, session, session ? agentStatus?.[session.agentId] : undefined)) {
+      waiting.push(id)
+    }
+    if (record?.busy || (session?.status === 'active' && sessionTurnBusy(session))) busy = true
+  }
+  return (
+    <RailSectionMarks
+      section={section}
+      count={ids.length}
+      activity={busy}
+      attention={waiting.length}
+      onOpenNeedsYou={() => {
+        const first = waiting[0]
+        if (first) onOpen(first)
+      }}
+    />
+  )
+}
+
 /** Quick chats under Projects. The header `+` starts one, so the header shows with no chats. */
 export function QuickChatsGroup(): React.JSX.Element | null {
   const sessionIndex = useAcpStore((state) => state.sessionIndex)
-  const chats = useMemo(() => newestFirst(quickSessions(sessionIndex)), [sessionIndex])
+  // Show only filters these too; with none kept the header (and its `+`) stays, rowless.
+  const kept = useQuickChatShowHits(useRailView().show)
+  const chats = useMemo(
+    () =>
+      newestFirst(quickSessions(sessionIndex)).filter((chat) => kept === null || kept.has(chat.id)),
+    [sessionIndex, kept]
+  )
+  const fold = useRailSectionFold('quick-chats')
   return (
     <UnassignedSection
       label="Quick chats"
       chats={chats}
+      fold={fold}
       rename
       testId="quick-chats-group"
       onNew={{

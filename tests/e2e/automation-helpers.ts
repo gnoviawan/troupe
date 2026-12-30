@@ -3,11 +3,19 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Page } from 'playwright/test'
 import { expect, request } from 'playwright/test'
-import { E2E_BASE_URL, E2E_TOKEN, storeKey, wsRequest } from './helpers'
+import { E2E_BASE_URL, E2E_TOKEN, storeWrite } from './helpers'
 
 /** Shared by the automation canvas specs: an empty automation in a fresh project, and sign-in. */
 
 export const AUTH = { Authorization: `Bearer ${E2E_TOKEN}`, 'content-type': 'application/json' }
+
+/**
+ * Per-test legacy device id seeded by `freshAutomation` so each fresh browser
+ * context claims its own single-use legacy partition once when enrolling a v2
+ * device credential (single-claim enforcement refuses a second v2 device
+ * trying to claim the suite's shared `e2e-device` partition).
+ */
+let lastSeededDeviceId: string | null = null
 
 /** Registers a project, creates an empty automation in it, and makes it the active project. */
 export async function freshAutomation(name: string): Promise<{ projectId: string; id: string }> {
@@ -15,6 +23,7 @@ export async function freshAutomation(name: string): Promise<{ projectId: string
   if (!root) throw new Error('E2E_WORKSPACE_ROOT not set (global-setup)')
   const project = `proj-canvas-${randomUUID().slice(0, 8)}`
   const projectId = `e2e-${project}`
+  const deviceId = `e2e-auto-${randomUUID().slice(0, 8)}`
   await mkdir(join(root, project), { recursive: true })
   const api = await request.newContext()
   try {
@@ -31,10 +40,8 @@ export async function freshAutomation(name: string): Promise<{ projectId: string
     const body = (await created.json()) as { data?: { id: string }; id?: string }
     const id = body.data?.id ?? body.id
     if (!id) throw new Error(`no automation id in ${JSON.stringify(body)}`)
-    await wsRequest(E2E_BASE_URL, 'store_write', {
-      key: storeKey('active-project'),
-      value: { _version: 1, data: projectId }
-    })
+    await storeWrite('active-project', projectId, { deviceId, clientInstanceId: 'e2e-helper' })
+    lastSeededDeviceId = deviceId
     return { projectId, id }
   } finally {
     await api.dispose()
@@ -42,6 +49,12 @@ export async function freshAutomation(name: string): Promise<{ projectId: string
 }
 
 export async function signIn(page: Page): Promise<void> {
+  if (lastSeededDeviceId) {
+    const deviceId = lastSeededDeviceId
+    await page.addInitScript((id) => {
+      localStorage.setItem('termul.deviceId', id)
+    }, deviceId)
+  }
   await page.goto(`${E2E_BASE_URL}/#token=${E2E_TOKEN}`)
   await page.waitForFunction(
     (token) => localStorage.getItem('termul.webAuthToken') === token,

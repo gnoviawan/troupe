@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use troupe_editor::Rope;
 
-use super::{depth_label, headings, rows};
+use super::{depth_label, headings, parent_keys, rows};
 
 fn rope(text: &str) -> Rope {
     Rope::from_str(text)
@@ -89,4 +89,14 @@ fn leading_yaml_front_matter_contributes_no_headings() {
     // An unclosed block is not front matter, and a later `---` is a setext/thematic line.
     let open = headings(&rope("---\n# Kept\n"));
     assert_eq!(open.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), ["Kept"]);
+}
+
+#[test]
+fn parent_keys_follow_the_depth_filter_and_include_parents_under_a_collapsed_one() {
+    let text = "# One\n## A\n### Deep\n## B\n# Two\n";
+    let all = headings(&rope(text));
+    assert_eq!(parent_keys(&all, 3), ["1:One:0", "2:A:0"]);
+    // At H1–H2, A has nothing deeper left under it.
+    assert_eq!(parent_keys(&all, 2), ["1:One:0"]);
+    assert!(parent_keys(&all, 1).is_empty());
 }

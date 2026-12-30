@@ -12,9 +12,11 @@ use axum::{
 };
 
 use crate::canvas::bundle_path::{is_bundle_path, redact_canvas_path};
+use crate::web::auth::approving_off::ApprovingOff;
 use crate::web::auth::{BearerVerified, WebAuth};
 use crate::web::capabilities;
 use crate::web::host_policy;
+use super::http_bridge::HttpBridgeOrigin;
 
 /// Apply the web auth middleware to the router when the gate is active.
 /// Public paths (`/health`, `/ws`, `/terminal/ws`, `/oauth/callback`, and all
@@ -33,20 +35,33 @@ where
         let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         Some(Arc::new(WebAuth::new(crate::web::auth::WebAuthToken::new(secret)?)))
     }));
-    match auth {
+    let r = match auth {
         Some(auth) => {
             let dir = remote_dir.or_else(|| auth.challenge_dir.get().cloned());
             if let Some(dir) = &dir { crate::web::host_secrets::protect_auth_dir(dir); }
             r.layer(middleware::from_fn_with_state((auth, flags, legacy_gate, dir), web_auth_gate))
         }
         None => r,
+    };
+    r.layer(middleware::from_fn(effective_peer))
+}
+
+async fn effective_peer(mut request: Request, next: Next) -> Response {
+    if matches!(request.uri().path(), "/ws" | "/terminal/ws") {
+        return next.run(request).await;
     }
+    if let Some(info) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+        request.extensions_mut().insert(capabilities::TransportPeer(info.0));
+        let peer = capabilities::effective_peer(info.0, request.headers());
+        request.extensions_mut().insert(ConnectInfo(peer));
+    }
+    next.run(request).await
 }
 
 /// Exact paths that never require the token: the liveness probe, both WS
 /// endpoints (they gate in-protocol, after the upgrade), and the OAuth
 /// redirect target (the authorization server cannot carry the token).
-pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback", "/api/auth/session/challenge", "/api/auth/session"];
+pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback", "/api/auth/session/challenge", "/api/auth/session", "/api/push/answer"];
 
 /// API route prefixes that require the token when the gate is active
 /// (every endpoint). Everything else — the static bundle and
@@ -69,10 +84,13 @@ const GATED_PREFIXES: &[&str] = &[
     // Chat link previews (favicon + title) — the host fetches public pages
     // for the caller, so only an authenticated client may ask.
     "/link/",
+    // Chat images — the host fetches a public https image for the caller.
+    "/chat/",
     // The OpenAPI description of these routes.
     "/openapi.json",
     // Automations and their runs, agents and secrets.
     "/api/automation",
+    "/api/telemetry",
     // gh-1105: `/server/config` host-administration reconfigure routes —
     // registered only on the standalone `termul-server` (`server_admin`).
     "/server/",
@@ -83,6 +101,7 @@ const GATED_PREFIXES: &[&str] = &[
     // paths are exempt — see [`is_bundle_path`] (canvas-token authed
     // in the sub-router).
     "/canvas/",
+    "/connect/",
 ];
 
 /// Whether `path` is a gated API route. Pure decision fn (unit-testable).
@@ -117,6 +136,49 @@ fn presented_token(request: &Request) -> Option<String> {
     None
 }
 
+const CLIENT_INSTANCE_HEADERS: [&str; 2] = ["x-troupe-client-instance-id", "x-troupe-client-instance"];
+
+fn sanitized_client_hint(value: &str) -> Option<String> {
+    let hint = value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(40)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    (!hint.is_empty()).then_some(hint)
+}
+
+fn client_hint(headers: &axum::http::HeaderMap) -> String {
+    for name in CLIENT_INSTANCE_HEADERS {
+        if let Some(hint) = headers.get(name).and_then(|value| value.to_str().ok()).and_then(sanitized_client_hint) {
+            return hint;
+        }
+    }
+    headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(sanitized_client_hint)
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Whether the request also proves it comes from the host itself: directly
+/// from loopback, not over shared-live, with the host-local credential.
+fn host_local_request(
+    auth: &WebAuth,
+    flags: capabilities::WriteFlags,
+    peer: SocketAddr,
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    peer.ip().is_loopback()
+        && !flags.shared_live_writes_denied
+        && !capabilities::names_a_proxy(headers)
+        && headers
+            .get(troupe_protocol::HOST_LOCAL_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|presented| auth.accepts_host_local(presented))
+}
+
 /// Axum middleware enforcing the web auth gate on gated API routes. The 401
 /// body mirrors the `IpcBody` failure shape (`{success, error, code}`) the
 /// renderer's REST helpers parse; the token is never logged or echoed.
@@ -137,6 +199,7 @@ async fn web_auth_gate_with_policy(
     if matches!(request.uri().path(), "/api/auth/session/challenge" | "/api/auth/session") {
         let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|p| p.0)
             .unwrap_or_else(|| SocketAddr::from(([127,0,0,1],0)));
+        let peer = capabilities::effective_peer(peer, request.headers());
         let result = if let Err(code) = session_admission(peer, capabilities::names_a_proxy(request.headers()), policy) {
             Err(code)
         } else if request.method() != axum::http::Method::POST {
@@ -149,7 +212,7 @@ async fn web_auth_gate_with_policy(
         } else {
             match tokio::time::timeout(std::time::Duration::from_secs(5), axum::body::to_bytes(request.into_body(), 16_384)).await {
                 Ok(Ok(bytes)) => match serde_json::from_slice(&bytes) {
-                    Ok(payload) => auth.sessions.issue(&payload),
+                    Ok(payload) => auth.sessions.issue_for(&payload, peer, flags, policy),
                     _ => Err("AUTH_INVALID_REQUEST"),
                 },
                 _ => Err("AUTH_INVALID_REQUEST"),
@@ -163,7 +226,28 @@ async fn web_auth_gate_with_policy(
             },
         };
     }
+    // A bridged `http.invoke` request carries its socket's principal instead
+    // of a token. Without one it takes the ordinary path below, exactly like
+    // an HTTP request that presents no token.
+    if let Some(origin) = request
+        .extensions()
+        .get::<HttpBridgeOrigin>()
+        .filter(|origin| origin.principal.is_some())
+        .cloned()
+    {
+        if let Some(response) = admit_bridged_request(&mut request, origin, flags, policy) {
+            return response;
+        }
+        return next.run(request).await;
+    }
     if !requires_token(request.uri().path()) {
+        return next.run(request).await;
+    }
+    // Owner-only device control has no bearer credential of its own: the CLI
+    // proves the stronger host-local credential instead. The exact handlers
+    // enforce loopback, no-proxy and credential equality themselves, so only
+    // their registered paths may pass this outer gate unauthenticated.
+    if crate::server_devices_control::is_control_path(request.uri().path()) {
         return next.run(request).await;
     }
     if !legacy_gate && presented_token(&request).is_none() { return next.run(request).await; }
@@ -199,6 +283,9 @@ async fn web_auth_gate_with_policy(
                         log::warn!("Signed HTTP session write refused: peer={peer} route={}", redact_canvas_path(request.uri().path()));
                         return (StatusCode::FORBIDDEN, Json(serde_json::json!({"success":false,"code":"READ_ONLY","error":"Read only"}))).into_response();
                     }
+                    if !device.may_approve() && !host_local_request(&auth, flags, peer, request.headers()) {
+                        request.extensions_mut().insert(ApprovingOff);
+                    }
                     request.extensions_mut().insert(BearerVerified);
                     request.extensions_mut().insert(crate::web::auth::principal::DevicePrincipal::Device {
                         device_id: device.id, access: device.access, approval: device.approval,
@@ -214,15 +301,21 @@ async fn web_auth_gate_with_policy(
         }
     }
     if !legacy_gate { return next.run(request).await; }
+    let credential = if presented.is_some() { "unknown_bearer" } else { "none" };
     match presented {
         Some(token) if legacy_gate && auth.accepts(&token) => {
             request.extensions_mut().insert(BearerVerified);
             next.run(request).await
         }
         _ => {
+            let client = client_hint(request.headers());
             tracing::warn!(
                 target: "termul::web::router",
                 path = %redact_canvas_path(request.uri().path()),
+                method = %request.method(),
+                credential = %credential,
+                proxied = proxied,
+                client = %client,
                 "web auth gate refused API request"
             );
             (
@@ -239,6 +332,66 @@ async fn web_auth_gate_with_policy(
 }
 
 
+
+/// Admit an `http.invoke` request (`super::http_bridge`) the way an HTTP
+/// request from the same device is admitted: the administrator policy for
+/// the socket's peer, then a signed device's write admission (view-only or a
+/// peer without write access is refused `READ_ONLY` on a write route, the
+/// session-token rule above), then the same `BearerVerified` and
+/// [`DevicePrincipal`](crate::web::auth::principal::DevicePrincipal) a
+/// session-token request carries; a legacy-token or host-local socket gets
+/// the bearer request's `BearerVerified`. `Some` is the refusal.
+fn admit_bridged_request(
+    request: &mut Request,
+    origin: HttpBridgeOrigin,
+    flags: capabilities::WriteFlags,
+    policy: host_policy::RemotePolicy,
+) -> Option<Response> {
+    use crate::web::auth::principal::DevicePrincipal;
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or_else(|| SocketAddr::from(([0, 0, 0, 0], 0)), |info| info.0);
+    let route = redact_canvas_path(request.uri().path()).into_owned();
+    if !host_policy::token_auth_allowed(peer, origin.proxied) {
+        log::warn!("Bridged /ws HTTP request refused by the administrator policy: route={route}");
+        return Some((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "success": false,
+                "error": host_policy::ADMIN_OFF_MESSAGE,
+                "code": host_policy::REMOTE_POLICY_OFF_CODE,
+            })),
+        )
+            .into_response());
+    }
+    if origin.approving_off {
+        request.extensions_mut().insert(ApprovingOff);
+    }
+    match origin.principal {
+        Some(DevicePrincipal::Device { device_id, access, approval }) => {
+            if is_write_request(request.method(), request.uri().path())
+                && (access == crate::web::auth::registry::Access::ViewOnly
+                    || !capabilities::write_decision_with_policy(peer, flags, policy, false).is_allowed())
+            {
+                log::warn!("Bridged /ws HTTP write refused: peer={peer} route={route}");
+                return Some((StatusCode::FORBIDDEN, Json(serde_json::json!({"success":false,"code":"READ_ONLY","error":"Read only"}))).into_response());
+            }
+            request.extensions_mut().insert(BearerVerified);
+            request.extensions_mut().insert(DevicePrincipal::Device { device_id, access, approval });
+        }
+        // A legacy-token or host-local socket: the legacy bearer path below
+        // adds `BearerVerified` alone. A host-local socket's own privilege
+        // needs the host-local header over HTTP, which a bridged request never
+        // carries, so it gets no more than a bearer request.
+        Some(DevicePrincipal::Legacy { .. } | DevicePrincipal::HostLocal { .. }) => {
+            request.extensions_mut().insert(BearerVerified);
+        }
+        // The caller sends a principal-less request down the token path.
+        None => {}
+    }
+    None
+}
 
 fn session_admission(peer: SocketAddr, proxied: bool, policy: host_policy::RemotePolicy) -> Result<(), &'static str> {
     if host_policy::token_auth_allowed_for_origin(peer, proxied, policy) { Ok(()) }

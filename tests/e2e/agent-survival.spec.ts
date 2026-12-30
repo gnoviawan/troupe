@@ -185,9 +185,12 @@ test('browser context close mid-run: a new browser continues the server-owned tu
   // server-owned, turn keeps running server-side.
   await context.close()
 
-  // A fresh browser connects and reattaches: same session, chunks continue.
+  // A fresh browser connects as its own enrolled device (new device store
+  // partition), opens the still-running chat from the Rail, and continues.
   const page2 = await browser.newContext().then((ctx) => ctx.newPage())
   await openWorkspace(page2)
+  await showAllRailChats(page2)
+  await railChat(page2, PROMPT_C).click()
   await expect
     .poll(async () => visibleChunkCount(page2), { timeout: 90_000 })
     .toBeGreaterThan(before)

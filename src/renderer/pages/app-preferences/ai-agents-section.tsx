@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { AcpAgentsSettings } from '@/components/settings/AcpAgentsSettings'
 import { rowId } from '@/components/settings/row-id'
 import { SettingsDisclosure } from '@/components/settings/SettingsDisclosure'
@@ -9,7 +9,7 @@ import { SettingsRow, settingsDescriptionId } from '@/components/settings/Settin
 import { SettingsSelect } from '@/components/settings/SettingsSelect'
 import { SettingsSwitchRow } from '@/components/settings/SettingsSwitchRow'
 import { useUpdateAppSetting } from '@/hooks/use-app-settings'
-import type { AgentIdleWindowStatus } from '@/lib/acp-api'
+import type { AcpTimeLimitsStatus, AgentIdleWindowStatus } from '@/lib/acp-api'
 import { acpApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -29,10 +29,10 @@ interface AiAgentsSectionProps {
   acpSessionNewTimeoutSecs: number | null
   acpSessionReopenTimeoutSecs: number | null
   agentIdleWindowSecs: number | null
-  handleAcpTurnTimeoutChange: (value: number | null) => void
-  handleAcpTurnIdleTimeoutChange: (value: number | null) => void
-  handleAcpSessionNewTimeoutChange: (value: number | null) => void
-  handleAcpSessionReopenTimeoutChange: (value: number | null) => void
+  handleAcpTurnTimeoutChange: (value: number | null) => void | Promise<void>
+  handleAcpTurnIdleTimeoutChange: (value: number | null) => void | Promise<void>
+  handleAcpSessionNewTimeoutChange: (value: number | null) => void | Promise<void>
+  handleAcpSessionReopenTimeoutChange: (value: number | null) => void | Promise<void>
   handleAgentIdleWindowChange: (value: number | null) => void
 }
 
@@ -45,6 +45,13 @@ function formatLimit(secs: number | null, fallback: string): string {
   if (secs === null) return fallback
   return formatAgentIdleWindow(secs)
 }
+
+const TIME_LIMIT_LABELS: ReadonlyArray<[keyof AcpTimeLimitsStatus, string]> = [
+  ['turnIdle', 'If an answer goes quiet'],
+  ['turn', 'Longest one answer'],
+  ['sessionNew', 'Start a new chat'],
+  ['sessionReopen', 'Open a saved chat']
+]
 
 const toOptions = (options: TimeoutChoice[]) =>
   options.map((option) => ({
@@ -123,12 +130,40 @@ export function AiAgentsSection({
     }
   }, [agentIdleWindowSecs])
 
+  // The host's time limits, read from a server. The desktop has no server to
+  // ask: its choices apply directly.
+  const [liveLimits, setLiveLimits] = useState<AcpTimeLimitsStatus | null>(null)
+  const refreshLiveLimits = useCallback(async (): Promise<void> => {
+    if (isDesktop) return
+    try {
+      setLiveLimits(await acpApi.getTimeLimits())
+    } catch (error) {
+      setLiveLimits(null)
+      void logFrontendError({
+        level: 'warn',
+        source: 'AiAgentsSection.timeLimits',
+        message: `Failed to read the ACP time limits: ${error instanceof Error ? error.message : String(error)}`
+      })
+    }
+  }, [isDesktop])
+  useEffect(() => {
+    void refreshLiveLimits()
+  }, [refreshLiveLimits])
+  // Pick a limit, then read back what the host uses: a server setting can win.
+  const applyLimit =
+    (handler: (value: number | null) => void | Promise<void>) =>
+    async (value: number | null): Promise<void> => {
+      await handler(value)
+      await refreshLiveLimits()
+    }
+  const envLockedLimits = liveLimits
+    ? TIME_LIMIT_LABELS.filter(([key]) => liveLimits[key].source === 'env')
+    : []
+
   const envLocksWindow = liveWindow?.source === 'env'
   const operatorLocksWindow = liveWindow?.source === 'operator'
 
-  const timeLimitsSummary = isDesktop
-    ? `Quiet answer ${formatLimit(acpTurnIdleTimeoutSecs, 'no limit')} · longest answer ${formatLimit(acpTurnTimeoutSecs, 'no limit')} · new chat ${formatLimit(acpSessionNewTimeoutSecs, '1 minute')} · saved chat ${formatLimit(acpSessionReopenTimeoutSecs, '1 minute')}`
-    : 'Set on the server.'
+  const timeLimitsSummary = `Quiet answer ${formatLimit(acpTurnIdleTimeoutSecs, 'no limit')} · longest answer ${formatLimit(acpTurnTimeoutSecs, 'no limit')} · new chat ${formatLimit(acpSessionNewTimeoutSecs, '1 minute')} · saved chat ${formatLimit(acpSessionReopenTimeoutSecs, '1 minute')}`
 
   return (
     <SettingsSection id="ai-agents">
@@ -162,53 +197,46 @@ export function AiAgentsSection({
         description="Response and startup timeouts for agent chats."
         summary={timeLimitsSummary}
       >
-        {isDesktop ? (
-          <>
-            <TimeoutRow
-              id="acp-turn-idle-timeout"
-              label="If an answer goes quiet"
-              value={acpTurnIdleTimeoutSecs}
-              options={ACP_TURN_IDLE_TIMEOUT_OPTIONS}
-              onChange={handleAcpTurnIdleTimeoutChange}
-              help="Cancel the answer after this long with no update."
-            />
-            <TimeoutRow
-              id="acp-turn-timeout"
-              label="Longest one answer"
-              value={acpTurnTimeoutSecs}
-              options={ACP_TURN_TIMEOUT_OPTIONS}
-              onChange={handleAcpTurnTimeoutChange}
-              help="Stop an answer that is still writing."
-            />
-            <TimeoutRow
-              id="acp-session-new-timeout"
-              label="Start a new chat"
-              value={acpSessionNewTimeoutSecs === 60 ? null : acpSessionNewTimeoutSecs}
-              options={ACP_SESSION_NEW_TIMEOUT_OPTIONS}
-              onChange={handleAcpSessionNewTimeoutChange}
-              help="How long to wait for the agent to start."
-            />
-            <TimeoutRow
-              id="acp-session-reopen-timeout"
-              label="Open a saved chat"
-              value={acpSessionReopenTimeoutSecs === 60 ? null : acpSessionReopenTimeoutSecs}
-              options={ACP_SESSION_REOPEN_TIMEOUT_OPTIONS}
-              onChange={handleAcpSessionReopenTimeoutChange}
-              help="How long to wait. A long chat can need more time."
-            />
-          </>
-        ) : (
-          <>
-            <SettingsRow
-              label="While an answer is running"
-              description={`Goes quiet: ${formatLimit(acpTurnIdleTimeoutSecs, 'No limit')} · Still writing: ${formatLimit(acpTurnTimeoutSecs, 'No limit')}`}
-            />
-            <SettingsRow
-              label="Starting a chat"
-              description={`New chat: ${formatLimit(acpSessionNewTimeoutSecs, '1 minute')} · Saved chat: ${formatLimit(acpSessionReopenTimeoutSecs, '1 minute')}`}
-            />
-          </>
-        )}
+        <TimeoutRow
+          id="acp-turn-idle-timeout"
+          label="If an answer goes quiet"
+          value={acpTurnIdleTimeoutSecs}
+          options={ACP_TURN_IDLE_TIMEOUT_OPTIONS}
+          onChange={applyLimit(handleAcpTurnIdleTimeoutChange)}
+          help="Cancel the answer after this long with no update."
+        />
+        <TimeoutRow
+          id="acp-turn-timeout"
+          label="Longest one answer"
+          value={acpTurnTimeoutSecs}
+          options={ACP_TURN_TIMEOUT_OPTIONS}
+          onChange={applyLimit(handleAcpTurnTimeoutChange)}
+          help="Stop an answer that is still writing."
+        />
+        <TimeoutRow
+          id="acp-session-new-timeout"
+          label="Start a new chat"
+          value={acpSessionNewTimeoutSecs === 60 ? null : acpSessionNewTimeoutSecs}
+          options={ACP_SESSION_NEW_TIMEOUT_OPTIONS}
+          onChange={applyLimit(handleAcpSessionNewTimeoutChange)}
+          help="How long to wait for the agent to start."
+        />
+        <TimeoutRow
+          id="acp-session-reopen-timeout"
+          label="Open a saved chat"
+          value={acpSessionReopenTimeoutSecs === 60 ? null : acpSessionReopenTimeoutSecs}
+          options={ACP_SESSION_REOPEN_TIMEOUT_OPTIONS}
+          onChange={applyLimit(handleAcpSessionReopenTimeoutChange)}
+          help="How long to wait. A long chat can need more time."
+        />
+        {liveLimits
+          ? envLockedLimits.map(([key, label]) => (
+              <SettingsNotice key={key}>
+                {label}: using {formatAgentIdleWindow(liveLimits[key].secs ?? 0)} from server setup.
+                This menu applies after a restart without that setup.
+              </SettingsNotice>
+            ))
+          : null}
       </SettingsDisclosure>
     </SettingsSection>
   )

@@ -148,7 +148,7 @@ export function StashSection({
 }
 
 /**
- * "Stash Changes" dialog. Rendered at the panel root (not inside the stash
+ * "Stash changes" dialog. Rendered at the panel root (not inside the stash
  * list) so it stays mounted across the mobile file-list/diff-view swap and is
  * reachable even when no stash exists yet.
  */
@@ -177,7 +177,7 @@ export function StashDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Stash Changes</DialogTitle>
+          <DialogTitle>Stash changes</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2 text-xs">
           <div className="space-y-1">

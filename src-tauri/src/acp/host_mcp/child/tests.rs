@@ -101,6 +101,7 @@ pub(super) fn handshake_config() -> ChildConfig {
         token: "tok".to_string(),
         session_id: "sess".to_string(),
         agent_id: "agent".to_string(),
+        cards: false,
     }
 }
 
@@ -147,7 +148,7 @@ async fn server_discover_without_meta_lists_tools() {
         // `initialize` — pin the instructions delivery on this path too.
         assert_eq!(
             discover["result"]["instructions"].as_str(),
-            Some(crate::acp::host_mcp::session_instructions().as_str()),
+            Some(crate::acp::host_mcp::session_instructions(false).as_str()),
             "discover result must carry the chat-output instructions verbatim"
         );
 
@@ -295,15 +296,17 @@ async fn initialize_advertises_the_chat_and_canvas_instructions() {
 /// that cut; only figcraft's guide, last, may be clipped.
 #[test]
 fn termul_instructions_fit_claude_codes_budget() {
-    let instructions = crate::acp::host_mcp::session_instructions();
-    let termul_owned = instructions
-        .strip_suffix(figcraft_mcp::INSTRUCTIONS)
-        .expect("figcraft's guide closes the instructions");
-    let units = termul_owned.encode_utf16().count();
-    assert!(
-        units <= crate::acp::host_mcp::CLAUDE_INSTRUCTIONS_BUDGET,
-        "Troupe-owned instructions are {units} UTF-16 code units, over the budget"
-    );
+    for cards in [false, true] {
+        let instructions = crate::acp::host_mcp::session_instructions(cards);
+        let termul_owned = instructions
+            .strip_suffix(figcraft_mcp::INSTRUCTIONS)
+            .expect("figcraft's guide closes the instructions");
+        let units = termul_owned.encode_utf16().count();
+        assert!(
+            units <= crate::acp::host_mcp::CLAUDE_INSTRUCTIONS_BUDGET,
+            "Troupe-owned instructions are {units} UTF-16 code units, over the budget"
+        );
+    }
 }
 
 /// `plan` and `set_session_title` carry `_meta` `anthropic/alwaysLoad`, so
@@ -449,6 +452,7 @@ async fn a_client_cancelled_ask_user_ends_the_parked_call_in_the_parent() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
 
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
@@ -548,6 +552,7 @@ fn the_browser_tool_is_served_from_the_parents_describe_reply() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     }));
     let browser = tools
         .iter()
@@ -619,6 +624,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -659,7 +665,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
                 "ok": false,
                 "code": "capability_unavailable",
                 "reason": "no_automation_host",
-                "message": "browser automation is only available on the desktop app"
+                "message": "browser automation is unavailable: no Chrome, Edge or Chromium was found, or the server was started with --no-browser-host"
             }),
             "{result}"
         );
@@ -672,7 +678,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 30] = [
+const HOST_TOOLS: [&str; 32] = [
     "ask_user",
     "mcp_install",
     "message_parent",
@@ -686,6 +692,8 @@ const HOST_TOOLS: [&str; 30] = [
     "automation_propose",
     "browser",
     "comu_guide",
+    "crew_hand_off",
+    "crew_routine_propose",
     "get_canvas_style",
     "list_started_chats",
     "plan",
@@ -793,7 +801,7 @@ async fn tools_list_carries_figcraft_tools_by_name_with_the_canvas_tag() {
         let mut upstream = figcraft_mcp::TOOL_NAMES.to_vec();
         upstream.sort_unstable();
         assert_eq!(canvas, upstream);
-        assert_eq!(upstream.len(), 20);
+        assert_eq!(upstream.len(), 21);
         for definition in figcraft_mcp::tool_definitions() {
             let tool = tools
                 .iter()
@@ -1084,6 +1092,7 @@ async fn canvas_tools_answer_canvas_closed_with_the_way_to_open_it() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
     with_mcp_session(config, |mut writer, mut reader| async move {
         send_line(
@@ -1141,6 +1150,7 @@ async fn mcp_install_lists_and_a_declined_call_returns_declined() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     };
     let parent_for_call = std::sync::Arc::clone(&parent);
     with_mcp_session(config, move |mut writer, mut reader| async move {
@@ -1191,4 +1201,168 @@ async fn mcp_install_lists_and_a_declined_call_returns_declined() {
         drop(writer);
     })
     .await;
+}
+
+/// `(is_error, reply)` of one `crew_routine_propose` call.
+async fn propose_routine(
+    writer: &mut ClientWriter,
+    reader: &mut ClientReader,
+    id: i64,
+    when: serde_json::Value,
+) -> (bool, serde_json::Value) {
+    let request = serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": { "name": "crew_routine_propose", "arguments": {
+            "name": "Digest", "message": "Sum up my inbox.", "when": when } },
+    });
+    send_line(writer, &request.to_string()).await;
+    let reply = read_json_id(reader, id).await;
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    (
+        reply["result"]["isError"] == true,
+        serde_json::from_str(text).unwrap(),
+    )
+}
+
+fn weekdays() -> serde_json::Value {
+    serde_json::json!({ "kind": "cron", "expr": "0 8 * * 1-5", "timezone": "UTC" })
+}
+
+#[test]
+fn a_member_proposes_a_routine_in_its_own_chat_and_nowhere_else() {
+    use crate::automation::service::AutomationService;
+    use crate::automation::test_support::{no_history, test_engine_with_chats};
+
+    let crew = crate::crew::installed_for_test();
+    let view = crew
+        .upsert_member(crate::crew::test_member("mcp-routine"), None)
+        .unwrap();
+    let hire = view.state.member("mcp-routine").unwrap().created_at;
+    let member = crate::crew::MemberId::parse("mcp-routine").unwrap();
+    crew.set_member_chat(&member, hire, Some("mcp-routine-chat"))
+        .unwrap();
+
+    let (harness, configs) = crate::acp::host_mcp::gateway_harness::Harness::new(&[
+        ("mcp-routine-chat", None),
+        ("mcp-other-chat", Some("proj-1")),
+    ]);
+    let service = std::sync::Arc::new(AutomationService::new(
+        test_engine_with_chats(None).engine,
+        no_history(),
+    ));
+    harness.server().use_automation_service(service.clone());
+
+    harness.runtime.block_on(with_mcp_session(
+        configs[1].clone(),
+        |mut writer, mut reader| async move {
+            let (refused, reply) = propose_routine(&mut writer, &mut reader, 100, weekdays()).await;
+            assert!(refused, "{reply}");
+            assert_eq!(reply["code"], "not_a_member_chat");
+        },
+    ));
+    assert!(service.routines().unwrap().is_empty());
+
+    harness.runtime.block_on(with_mcp_session(
+        configs[0].clone(),
+        |mut writer, mut reader| async move {
+            let (refused, reply) = propose_routine(&mut writer, &mut reader, 100, weekdays()).await;
+            assert!(!refused, "{reply}");
+            assert_eq!(reply["revision"], 1);
+            assert!(!reply["nextRuns"].as_array().unwrap().is_empty());
+        },
+    ));
+    let routines = service.routines().unwrap();
+    assert_eq!(routines.len(), 1);
+    assert_eq!(routines[0].project_id, "crew:mcp-routine");
+    assert_eq!(routines[0].approved_revision, None);
+    assert_eq!(routines[0].next_run_at, None);
+}
+
+#[test]
+fn a_member_proposes_a_routine_that_watches_one_of_its_apps() {
+    use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
+    use crate::automation::mcp::{McpFailure, ToolSchema};
+    use crate::automation::service::AutomationService;
+    use crate::automation::store::AutomationStore;
+    use crate::automation::test_support::{no_history, test_engine_with_apps, FakeChats};
+
+    let crew = crate::crew::installed_for_test();
+    let view = crew
+        .upsert_member(crate::crew::test_member("mcp-event"), None)
+        .unwrap();
+    let hire = view.state.member("mcp-event").unwrap().created_at;
+    let member = crate::crew::MemberId::parse("mcp-event").unwrap();
+    crew.set_member_chat(&member, hire, Some("mcp-event-chat"))
+        .unwrap();
+    let (harness, configs) =
+        crate::acp::host_mcp::gateway_harness::Harness::new(&[("mcp-event-chat", None)]);
+    let app = FakeMcp::new();
+    let engine = test_engine_with_apps(
+        std::sync::Arc::new(AutomationStore::open_in_memory().unwrap()),
+        FakeChats::delivering(),
+        registry(vec![server("srv-mail", "Mail")]),
+        app.clone(),
+    )
+    .engine;
+    let service = std::sync::Arc::new(AutomationService::new(engine, no_history()));
+    harness.server().use_automation_service(service.clone());
+
+    // The app by its name, as the member knows it.
+    let when = serde_json::json!({
+        "kind": "app_items", "server_id": "Mail", "tool": "search_mail", "arguments": [],
+        "items": "{{result.messages}}", "key": "{{item.id}}", "every_ms": 300_000,
+    });
+    harness.runtime.block_on(with_mcp_session(
+        configs[0].clone(),
+        |mut writer, mut reader| async move {
+            app.lists("Mail", Err(McpFailure::Unavailable("down".into())));
+            let (refused, reply) =
+                propose_routine(&mut writer, &mut reader, 100, when.clone()).await;
+            assert!(refused, "{reply}");
+            assert_eq!(reply["issues"][0]["code"], "mcp_server_unavailable");
+
+            let search = ToolSchema {
+                read_only: true,
+                ..tool("search_mail", serde_json::json!({ "type": "object" }), None)
+            };
+            app.lists("Mail", Ok(vec![search]));
+            let (refused, first) =
+                propose_routine(&mut writer, &mut reader, 101, when.clone()).await;
+            assert!(!refused, "{first}");
+            assert_eq!(first["nextRuns"], serde_json::json!([]));
+            assert!(first["whenLabel"].as_str().unwrap().contains("Mail"));
+            // The same again, as after an answer that never arrived.
+            let (refused, second) = propose_routine(&mut writer, &mut reader, 102, when).await;
+            assert!(!refused, "{second}");
+            assert_eq!(second["routineId"], first["routineId"]);
+        },
+    ));
+    let routines = service.routines().unwrap();
+    assert_eq!(routines.len(), 1);
+    assert_eq!(routines[0].event().unwrap().server_id, "srv-mail");
+    assert_eq!(routines[0].approved_revision, None);
+    assert_eq!(routines[0].next_run_at, None);
+}
+
+#[test]
+fn the_caller_waits_longer_than_the_host_may_save_a_proposal() {
+    use crate::acp::host_mcp::automation_tools::{AutomationTool, PROPOSAL_SAVED_WITHIN};
+    use crate::automation::mcp::LISTING_DEADLINE;
+
+    let waits = super::automation::round_trip(AutomationTool::ProposeRoutine);
+    assert!(LISTING_DEADLINE < PROPOSAL_SAVED_WITHIN);
+    assert!(PROPOSAL_SAVED_WITHIN < waits);
+}
+
+/// Cards are taught only to a chat that may write them.
+#[tokio::test]
+async fn the_cards_guide_is_served_only_with_cards_on() {
+    let served = |tools: Vec<serde_json::Value>| {
+        tools.iter().any(|tool| tool["name"] == "read_cards_guide")
+    };
+    assert!(!served(list_tools(handshake_config()).await));
+    let config = ChildConfig { cards: true, ..handshake_config() };
+    assert!(served(list_tools(config).await));
+    assert!(!crate::acp::host_mcp::session_instructions(false).contains("read_cards_guide"));
+    assert!(crate::acp::host_mcp::session_instructions(true).contains("read_cards_guide"));
 }

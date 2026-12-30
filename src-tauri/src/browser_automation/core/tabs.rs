@@ -497,7 +497,11 @@ impl TabRegistry {
                 return Ok(FirstLoad::ViaBlank(pending.url));
             }
         };
-        self.tabs.insert(label.to_string(), TabRecord::new(owner, &url, opened));
+        let mut record = TabRecord::new(owner, &url, opened);
+        // No engine starts a load for a webview built at about:blank, so
+        // no load-finished would ever clear the flag.
+        record.loading = url != blank::BLANK;
+        self.tabs.insert(label.to_string(), record);
         Ok(FirstLoad::Direct(url))
     }
 
@@ -573,6 +577,14 @@ impl TabRegistry {
             .collect();
         owned.sort_by_key(|(_, opened)| *opened);
         owned.into_iter().map(|(label, _)| label.clone()).collect()
+    }
+
+    /// Every session that owns an agent tab.
+    pub fn agent_sessions(&self) -> HashSet<String> {
+        self.tabs
+            .values()
+            .filter_map(|r| r.session_id().map(str::to_string))
+            .collect()
     }
 
     /// Every tab the session owns, live or not, for teardown.

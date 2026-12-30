@@ -16,7 +16,7 @@ fn key_starting(rt: &Runtime<State>, prefix: &str) -> Option<String> {
 
 /// The `git/diff-view-mode` store calls sent so far: call id, kind and payload.
 fn mode_calls(s: &State) -> Vec<(u64, WsRequestType, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|command| match command {
@@ -27,11 +27,11 @@ fn mode_calls(s: &State) -> Vec<(u64, WsRequestType, Value)> {
 }
 
 fn modes(s: &State) -> Vec<DiffMode> {
-    s.git.diff_views.values().map(|diff| diff.view.mode()).collect()
+    s.session.git.diff_views.values().map(|diff| diff.view.mode()).collect()
 }
 
 fn select(rt: &mut Runtime<State>, at: LineRef) {
-    for diff in rt.state.git.diff_views.values_mut() {
+    for diff in rt.state.session.git.diff_views.values_mut() {
         diff.view.set_selection(Some(LineRange::line(0, at)));
     }
     rt.invalidate();
@@ -45,6 +45,12 @@ fn press(rt: &mut Runtime<State>, prefix: &str, what: &str) {
     tap(rt, &key);
 }
 
+/// Taps the Split segment of the Inline | Split track.
+fn press_split(rt: &mut Runtime<State>) {
+    let inline = key_starting(rt, "diff-mode-").expect("the layout track");
+    tap(rt, &inline.replace("/0", "/1"));
+}
+
 fn focusable(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).is_some_and(|e| e.focusable)
 }
@@ -52,13 +58,15 @@ fn focusable(rt: &Runtime<State>, key: &str) -> bool {
 #[test]
 fn the_layout_toggle_switches_every_diff_and_saves_the_choice() {
     let mut rt = runtime_with_diff(TWO_HUNK_DIFF, false);
-    let toggle = key_starting(&rt, "diff-mode-").expect("layout toggle");
-    tap(&mut rt, &toggle);
+    let inline = key_starting(&rt, "diff-mode-").expect("the Inline segment");
+    assert!(inline.ends_with("/0"), "{inline}");
+    let split = inline.replace("/0", "/1");
+    tap(&mut rt, &split);
     assert_eq!(modes(&rt.state), [DiffMode::Split]);
     let (_, kind, payload) = mode_calls(&rt.state).pop().expect("the layout is written");
     assert_eq!(kind, WsRequestType::StoreWrite);
     assert_eq!(payload["value"]["data"], json!("split"));
-    tap(&mut rt, &toggle);
+    tap(&mut rt, &inline);
     assert_eq!(modes(&rt.state), [DiffMode::Unified]);
     assert_eq!(mode_calls(&rt.state).pop().expect("written again").2["value"]["data"], json!("inline"));
 }
@@ -66,7 +74,7 @@ fn the_layout_toggle_switches_every_diff_and_saves_the_choice() {
 #[test]
 fn the_side_by_side_layout_survives_a_diff_refresh() {
     let mut rt = runtime_with_diff(TWO_HUNK_DIFF, false);
-    press(&mut rt, "diff-mode-", "layout toggle");
+    press_split(&mut rt);
     press(&mut rt, "git-hunk-", "a hunk button");
     let (task, _, _) = take_hunk_write(&mut rt, "/git/stage-hunk");
     rt.state.git_replied(task, Ok(Value::Null));
@@ -74,7 +82,7 @@ fn the_side_by_side_layout_survives_a_diff_refresh() {
         answer_all(&mut rt.state, |path| if path == "/git/diff" { json!(ONE_HUNK_DIFF) } else { host(path) });
         rt.state.git_tick();
     }
-    let texts: Vec<&str> = rt.state.git.diff_views.values().map(|diff| diff.text.as_str()).collect();
+    let texts: Vec<&str> = rt.state.session.git.diff_views.values().map(|diff| diff.text.as_str()).collect();
     assert_eq!(texts, [ONE_HUNK_DIFF], "the view was rebuilt from the refreshed diff");
     assert_eq!(modes(&rt.state), [DiffMode::Split]);
 }
@@ -88,7 +96,7 @@ fn a_saved_side_by_side_layout_is_read_once_and_shown() {
     assert_eq!(kind, WsRequestType::StoreRead);
     rt.state.apply(read_reply(call, json!({ "_version": 1, "data": "split" })));
     assert_eq!(modes(&rt.state), [DiffMode::Split]);
-    assert_eq!(rt.state.git.diff_mode.mode, DiffMode::Split, "new diff views take it");
+    assert_eq!(rt.state.session.git.diff_mode.mode, DiffMode::Split, "new diff views take it");
     rt.state.git_tick();
     assert_eq!(mode_calls(&rt.state).len(), 1, "never read again");
 }
@@ -97,7 +105,7 @@ fn a_saved_side_by_side_layout_is_read_once_and_shown() {
 fn a_toggle_before_the_read_lands_wins() {
     let mut rt = runtime_with_diff(TWO_HUNK_DIFF, false);
     let (call, _, _) = mode_calls(&rt.state)[0].clone();
-    press(&mut rt, "diff-mode-", "layout toggle");
+    press_split(&mut rt);
     rt.state.apply(read_reply(call, json!({ "_version": 1, "data": "inline" })));
     assert_eq!(modes(&rt.state), [DiffMode::Split]);
 }
@@ -114,7 +122,7 @@ fn selected_lines_get_their_own_button_that_sends_only_those_lines() {
     tap(&mut rt, &lines);
     let (_, patch, _) = take_hunk_write(&mut rt, "/git/stage-hunk");
     assert_eq!(patch, "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n ctx1\n old one\n+new one\n");
-    assert!(rt.state.git.diff_views.values().all(|diff| diff.view.selection().is_none()), "an apply clears the selection");
+    assert!(rt.state.session.git.diff_views.values().all(|diff| diff.view.selection().is_none()), "an apply clears the selection");
 }
 
 #[test]
@@ -141,9 +149,60 @@ fn a_selection_in_one_hunk_leaves_every_hunk_button_enabled() {
 #[test]
 fn side_by_side_offers_no_selected_lines() {
     let mut rt = runtime_with_diff(TWO_HUNK_DIFF, false);
-    press(&mut rt, "diff-mode-", "layout toggle");
+    press_split(&mut rt);
     select(&mut rt, LineRef::new(Side::New, 2));
     assert_eq!(key_starting(&rt, "git-lines-"), None);
     let hunks: std::collections::BTreeSet<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("git-hunk-")).collect();
     assert_eq!(hunks.len(), 2, "whole-hunk actions stay: {hunks:?}");
+}
+
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn an_empty_diff_shows_react_no_diff_available_card() {
+    let rt = runtime_with_diff("", false);
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t == "No diff available"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == crate::git_diff_pane::EMPTY_DETAIL), "{shown:?}");
+    assert!(!shown.iter().any(|t| t == "No changes to show"));
+}
+
+#[test]
+fn a_failed_load_shows_couldnt_load_this_diff_with_the_reason_and_a_retry() {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, host);
+    rt.state.git_open_diff("src/a.rs".into(), false);
+    rt.state.git_tick();
+    let at = rt.state.session.git.unsent.iter().position(|(_, route)| route.path == "/git/diff").expect("the open tab reads its diff");
+    let (task, _) = rt.state.session.git.unsent.remove(at);
+    rt.state.git_replied(task, Err(client::http::HttpError::Refused { status: 500, code: "GIT_ERROR".into(), message: "bad object".into() }));
+    rt.state.git_tick();
+    rt.invalidate();
+    rt.frame(0.05);
+    rt.frame(0.066);
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t == "Couldn't load this diff."), "{shown:?}");
+    assert!(shown.iter().any(|t| t.contains("bad object")), "{shown:?}");
+    let retry = key_starting(&rt, "diff-retry-").expect("a Retry button");
+    tap(&mut rt, &retry);
+    assert!(rt.state.session.git.unsent.iter().any(|(_, route)| route.path == "/git/diff"), "Retry reads the diff again");
+}
+
+#[test]
+fn the_header_names_the_side_and_carries_the_inline_and_split_track() {
+    let mut rt = runtime_with_diff(TWO_HUNK_DIFF, false);
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t == "Working tree"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "+2 \u{2212}2"), "React's +added \u{2212}removed: {shown:?}");
+    let labels: Vec<String> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("diff-mode-"))).filter_map(|e| e.label).collect();
+    assert!(labels.iter().any(|l| l == "Inline") && labels.iter().any(|l| l == "Split"), "{labels:?}");
+    press_split(&mut rt);
+    assert_eq!(modes(&rt.state), [DiffMode::Split]);
 }

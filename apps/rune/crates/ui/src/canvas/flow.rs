@@ -28,6 +28,9 @@ pub enum Then {
     Crashed { mount_seq: u64 },
 }
 
+/// What the canvas tab says for [`Canvases::editor_unreachable`].
+pub const EDITOR_UNREACHABLE: &str = "Canvas can't open in this browser, because it reaches the computer through Troupe Connect. Open the project in the Troupe desktop app, or in a browser at the computer's own web address.";
+
 /// A host failure: its code (`NETWORK_ERROR` when nothing answered) and message.
 pub type Failure = (String, String);
 
@@ -58,7 +61,12 @@ pub struct Canvases {
     generation: u64,
     /// Projects reported to the gateway as held here, with the mount.
     reported: BTreeMap<String, u64>,
+    /// Replies to this window's own calls, for `take_local_answers`.
+    pub(super) local_answers: Vec<(String, u64, Reply)>,
 }
+
+/// `openCanvas`'s toast when the document already open refuses to close (`canvas-store.ts:674`).
+pub(super) const CLOSE_OPEN_FAILED: &str = "Could not close the open canvas";
 
 impl Canvases {
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -358,9 +366,12 @@ impl Canvases {
             Err((code, message)) => {
                 log::warn!("[canvas] canvas unmount refused for project {project_id}: {code} {message}");
                 s.closing = false;
-                s.reopen_after = None;
+                let switching = s.reopen_after.take().is_some();
                 if code == "SAVE_FAILED" {
                     s.unsaved_close = Some(message);
+                } else if switching {
+                    // `openCanvas`: another document was asked for, and the open one would not close.
+                    self.toast(true, format!("{CLOSE_OPEN_FAILED}: {message}"), None);
                 } else {
                     self.toast(true, "Could not close the canvas", Some(message));
                 }
@@ -569,6 +580,7 @@ impl Canvases {
                     Some(Waiter::Describe) => self.described(project_id, reply),
                     Some(Waiter::FallbackFonts) => self.fallback_fonts_done(project_id, mount_seq, reply),
                     Some(Waiter::OpenDocument { reload }) => self.document_opened(project_id, mount_seq, reply, reload),
+                    Some(Waiter::Local { tag }) => self.local_answers.push((project_id.to_owned(), tag, reply)),
                     Some(Waiter::Snapshot) => self.snapshot_taken(project_id, mount_seq, reply),
                     Some(Waiter::CopySnapshot) => self.copy_snapshot(project_id, mount_seq, reply),
                     Some(Waiter::MarkSaved) | Some(Waiter::Fire(_)) => {
@@ -649,6 +661,12 @@ impl Canvases {
         self.release(project_id, Phase::Failed { code: code.into(), message: message.into(), mount_seq: Some(mount_seq) });
     }
 
+    /// The browser cannot load the editor's page over this window's connection to the host.
+    pub fn editor_unreachable(&mut self, project_id: &str, mount_seq: u64) {
+        log::warn!("[canvas] the editor of project {project_id} mountSeq={mount_seq} cannot load over this connection");
+        self.fail(project_id, mount_seq, "EDITOR_UNREACHABLE", EDITOR_UNREACHABLE);
+    }
+
     /// The host answered `CANVAS_CLOSED` for a mount this window still showed.
     pub(super) fn host_dropped(&mut self, project_id: &str, mount_seq: u64) {
         if !self.live(project_id, mount_seq) {
@@ -674,8 +692,14 @@ impl Canvases {
         }
         let answered = s.bridge.as_mut().map(Bridge::take_answered).unwrap_or_default();
         for (ticket, reply) in answered {
-            if let Some(Waiter::Gateway { call_id, mount_seq }) = s.waiting.remove(&ticket) {
-                self.effects.push(Effect::Ws { kind: "canvas_reply", payload: gateway_reply(call_id, mount_seq, &reply) });
+            match s.waiting.remove(&ticket) {
+                Some(Waiter::Gateway { call_id, mount_seq }) => {
+                    self.effects.push(Effect::Ws { kind: "canvas_reply", payload: gateway_reply(call_id, mount_seq, &reply) });
+                }
+                // A composer read the editor will never answer now: it gets the closed reply at
+                // once, as React resolves pending local calls with CANVAS_CLOSED on disposal.
+                Some(Waiter::Local { tag }) => self.local_answers.push((project_id.to_owned(), tag, reply)),
+                _ => {}
             }
         }
         let Some(s) = self.sessions.get_mut(project_id) else { return };

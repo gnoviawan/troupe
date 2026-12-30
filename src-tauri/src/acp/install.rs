@@ -380,15 +380,21 @@ const INSTALLED_MANIFEST_FILENAME: &str = "installed.json";
 pub struct InstalledAgent {
     pub agent_id: String,
     pub version: String,
-    /// The `{os}-{arch}` platform target key this install resolved.
+    /// The `{os}-{arch}` platform target key this install resolved. The audit
+    /// fields default when absent, so a record registered by hand (agent id,
+    /// version and command) still loads instead of resetting the manifest.
+    #[serde(default)]
     pub platform_target: String,
     /// The verified sha256 hex digest of the downloaded archive.
+    #[serde(default)]
     pub sha256: String,
     /// The absolute resolved executable path under the install root.
     pub command: String,
     /// The catalog target's args (or empty).
+    #[serde(default)]
     pub args: Vec<String>,
     /// Epoch-millis install timestamp.
+    #[serde(default)]
     pub installed_at: u64,
 }
 
@@ -553,10 +559,17 @@ impl AcpInstallService {
                 Ok(InstalledManifestFile::default())
             }
             Err(error) => {
+                let _ = atomic_file::backup_corrupt(path, &bytes);
+                if let Some(kept) = salvage_manifest(&bytes) {
+                    log::warn!(
+                        "[acp-install] manifest had unreadable records error={error} — backed up, kept {} readable record(s)",
+                        kept.agents.len()
+                    );
+                    return Ok(kept);
+                }
                 log::warn!(
                     "[acp-install] manifest corrupt error={error} — backing up + fresh start"
                 );
-                let _ = atomic_file::backup_corrupt(path, &bytes);
                 Ok(InstalledManifestFile::default())
             }
         }
@@ -1191,6 +1204,32 @@ impl AcpInstallService {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// The readable records of a current-schema manifest whose envelope parsed but
+/// one record did not (a hand-edited entry, say): the bad records are dropped
+/// one by one rather than resetting every install. `None` when the envelope
+/// itself is unreadable or of another schema version.
+fn salvage_manifest(bytes: &[u8]) -> Option<InstalledManifestFile> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let schema = value.get("schemaVersion")?.as_u64()?;
+    if schema != u64::from(INSTALLED_MANIFEST_SCHEMA_VERSION) {
+        return None;
+    }
+    let agents = value.get("agents")?.as_object()?;
+    let mut kept = InstalledManifestFile::default();
+    for (key, record) in agents {
+        match serde_json::from_value::<InstalledAgent>(record.clone()) {
+            Ok(record) => {
+                kept.agents.insert(key.clone(), record);
+            }
+            Err(_) => log::warn!(
+                "[acp-install] dropping an unreadable manifest record agent={}",
+                sanitize_agent_id_log(key)
+            ),
+        }
+    }
+    Some(kept)
+}
 
 /// The platform-arch key for the catalog's binary map lookup. Mirrors
 /// `catalog::host_platform_arch` but takes the host capability (testable with

@@ -36,6 +36,47 @@ fn req(id: &str) -> Request {
     Request { id: id.into(), session_id: "s1".into() }
 }
 
+fn message(role: &str, text: &str) -> crate::acp::types::ChatMessage {
+    serde_json::from_value(json!({ "id": "m", "role": role, "blocks": [{ "type": "text", "text": text }], "streaming": false, "timestamp": 0 }))
+        .expect("a message")
+}
+
+#[test]
+fn a_derived_title_is_the_first_user_lines_start_cut_at_48() {
+    use crate::acp::types::derived_title;
+    let long = "x".repeat(60);
+    let messages = vec![
+        message("agent", "Hello"),
+        message("user", &format!("  First line {long}\nsecond line")),
+    ];
+    let title = derived_title(&messages).expect("a title");
+    assert_eq!(title, format!("First line {}", "x".repeat(37)) + "…", "48 characters then an ellipsis");
+    assert_eq!(derived_title(&[message("user", "Short\nrest")]).as_deref(), Some("Short"));
+    assert_eq!(derived_title(&[message("agent", "no user")]), None);
+    assert_eq!(derived_title(&[message("user", "   \n")]), None);
+    let mut update = message("user", "not the prompt");
+    update.rest.insert("subagentUpdate".into(), json!({}));
+    assert_eq!(derived_title(&[update]), None, "a host wake is not the user's prompt");
+}
+
+/// Each input and title pair is pinned in `acp-history-persistence.test.ts` against `deriveTitle`.
+#[test]
+fn a_derived_title_reads_pills_as_the_web_client_does() {
+    use crate::acp::types::derived_title;
+    let cases = [
+        ("run \u{E000}tidy\u{E001}\u{E002}\u{2007}\u{E003} now", "run (tidy) now"),
+        ("\u{E006}main.rs\u{1F}/abs/path/main.rs\u{E007} explain this", "(main.rs) explain this"),
+        ("\u{E004}compact\u{E005} keep the plan", "/compact keep the plan"),
+        ("Compare \u{E008}hello%20world\u{E009} with this", "Compare [Context 1] with this"),
+        ("\u{E00C}browser\u{E00D} open the docs", "Browser open the docs"),
+        ("\u{E010}Plan notes\u{1F}note-1\u{E011} follow this", "Plan notes follow this"),
+        ("\nFix the build\nthen ship", "Fix the build"),
+    ];
+    for (text, title) in cases {
+        assert_eq!(derived_title(&[message("user", text)]).as_deref(), Some(title), "{text:?}");
+    }
+}
+
 #[test]
 fn the_first_snapshot_is_silent() {
     assert!(decide(None, &snap(session())).is_empty());

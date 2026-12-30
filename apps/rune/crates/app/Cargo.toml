@@ -12,7 +12,7 @@ url = "2"
 troupe-editor = { path = "../editor" }
 troupe-flow = { path = "../flow" }
 model = { path = "../model" }
-rune = { workspace = true, features = ["tooling"] }
+rune = { workspace = true }
 rune-kit = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
@@ -22,18 +22,26 @@ troupe-term = { path = "../term" }
 regex-lite = "0.1"
 ui = { path = "../ui" }
 base64 = "0.22"
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Rune's headless flags (`--snap`, `--tree`, ...) for troupe-rune. The browser has no command
+# line, so the web bundle leaves them out.
+rune = { workspace = true, features = ["tooling"] }
 dirs = "6"
 troupe-canvas = { path = "../canvas" }
 # The local time zone for the phone Recents times (`clock`: the system zone, nothing else).
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The IANA zone name automation suggestion matches send (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+iana-time-zone = "0.1"
+# The system locale a native date reads its order and clock from (the web reads the browser's).
+sys-locale = "0.3"
 
 [dev-dependencies]
+proptest = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 wasm-bindgen = { workspace = true }
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Request", "RequestInit", "RequestMode", "Response", "Storage", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "MessagePort", "MouseEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Performance", "PointerEvent", "PointerEventInit", "Request", "RequestInit", "RequestMode", "Response", "Screen", "Storage", "Url", "WheelEvent", "WheelEventInit", "Window"] }

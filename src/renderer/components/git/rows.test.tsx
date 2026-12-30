@@ -59,7 +59,8 @@ describe('git rows', () => {
     expect(input.className).toContain('h-7')
     expect(input.className).toContain('bg-card')
     expect(input.className).toContain('focus-visible:border-focus-ring')
-    expect(input.className).toContain('focus-visible:ring-focus-ring')
+    // A 1px edge: the hairline turns --focus-ring, with no ring around it.
+    expect(input.className).not.toContain('focus-visible:ring-1')
     expect(input.className).toContain('focus-visible:outline-hidden')
     expect(input.className).not.toContain('ring-primary')
   })

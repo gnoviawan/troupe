@@ -167,6 +167,11 @@ pub(crate) fn resolve_agent_spawn_env(
             continue;
         }
         let value = var.get("value").and_then(Value::as_str).unwrap_or_default();
+        let unloaded_secret = var.get("isSecret").and_then(Value::as_bool) == Some(true)
+            && value == crate::prefs::REDACTED;
+        if unloaded_secret {
+            continue;
+        }
         env.insert(key, Value::String(value.to_owned()));
     }
     let project_env = env.clone();

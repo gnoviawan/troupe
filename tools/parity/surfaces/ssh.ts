@@ -1,8 +1,12 @@
 import type { Surface } from '../types'
 
-/** SSH lives only in the desktop app, and the seeded world has no SSH host to connect to. */
+/**
+ * The seeded world has `matrix-bastion` (and two more hosts) in `ssh-profiles.json`
+ * and in `ssh/profiles`. React still draws this section only in the Tauri app.
+ * Rune web draws it only when the page carries `hostLocalToken` for that desktop server.
+ */
 const DESKTOP_ONLY =
-  'the SSH section renders only in the desktop app, and the seeded world has no SSH host or saved profile'
+  'React draws the SSH section only in the Tauri desktop app. The seeded world has the profile matrix-bastion. Rune web draws the section only when the page carries hostLocalToken for that desktop server.'
 const NO_SESSION =
   'needs a connected SSH session in the desktop app; the seeded world has no SSH host'
 

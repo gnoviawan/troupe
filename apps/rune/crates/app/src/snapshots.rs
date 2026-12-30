@@ -75,16 +75,16 @@ impl State {
     /// The page's list: the visible project's snapshots, newest first.
     pub(crate) fn snapshot_list(&self) -> Vec<&Snapshot> {
         let Some(project) = self.active_project() else { return Vec::new() };
-        self.snapshots.model.of(&project.id).collect()
+        self.session.snapshots.model.of(&project.id).collect()
     }
 
     /// `useSnapshotLoader`: read the list again when the page shows another project.
     pub(crate) fn load_snapshots(&mut self) {
         let Some(project) = self.active_project().map(|p| p.id.clone()) else { return };
-        if self.snapshots.loaded.as_deref() == Some(project.as_str()) {
+        if self.session.snapshots.loaded.as_deref() == Some(project.as_str()) {
             return;
         }
-        self.snapshots.loaded = Some(project.clone());
+        self.session.snapshots.loaded = Some(project.clone());
         self.snapshots_step(Event::Load(project));
     }
 
@@ -94,12 +94,12 @@ impl State {
         self.drawer_end_rename(true);
         self.close_drawer_raw();
         self.route = Route::Snapshots;
-        self.snapshots.loaded = None;
+        self.session.snapshots.loaded = None;
         self.load_snapshots();
     }
 
     pub(crate) fn snapshots_step(&mut self, event: Event) {
-        for effect in self.snapshots.model.step(event) {
+        for effect in self.session.snapshots.model.step(event) {
             self.snapshot_effect(effect);
         }
     }
@@ -128,7 +128,7 @@ impl State {
     }
 
     fn snapshot_settled(&mut self, op: Op, id: &str, error: Option<String>) {
-        let ui = &mut self.snapshots;
+        let ui = &mut self.session.snapshots;
         match (op, error) {
             (Op::Create, None) => {
                 ui.creating = false;
@@ -177,7 +177,7 @@ impl State {
                     Some(saved) => self.restore_from(&project_id, &saved),
                     None => {
                         log::error!("[snapshots] failed to restore snapshot {id}: Snapshot not found");
-                        self.snapshots.restoring = false;
+                        self.session.snapshots.restoring = false;
                     }
                 }
             }
@@ -185,7 +185,7 @@ impl State {
     }
 
     pub(crate) fn open_create_snapshot(&mut self) {
-        let ui = &mut self.snapshots;
+        let ui = &mut self.session.snapshots;
         ui.name = TextEdit::new("");
         ui.description = TextEdit::new("");
         ui.creating = false;
@@ -194,21 +194,21 @@ impl State {
 
     /// The Create button and Return in the dialog (`handleCreate`).
     pub(crate) fn create_snapshot(&mut self) {
-        let name = self.snapshots.name.text.trim().to_owned();
-        if name.is_empty() || self.snapshots.creating {
+        let name = self.session.snapshots.name.text.trim().to_owned();
+        if name.is_empty() || self.session.snapshots.creating {
             return;
         }
         let Some(project) = self.active_project().map(|p| p.id.clone()) else {
             log::error!("[snapshots] failed to create the snapshot: No active project");
             return;
         };
-        let description = Some(self.snapshots.description.text.trim().to_owned());
+        let description = Some(self.session.snapshots.description.text.trim().to_owned());
         let terminals = self.snapshot_terminals();
         let active = self.active_terminal();
         let now = crate::editor_host::epoch_ms();
         let id = format!("{now:.0}-{}", random_suffix());
         log::info!("[snapshots] creating a snapshot of {} terminals for {project}", terminals.len());
-        self.snapshots.creating = true;
+        self.session.snapshots.creating = true;
         self.snapshots_step(Event::Create {
             id,
             created_at: snapshots::iso(now),
@@ -223,10 +223,10 @@ impl State {
     /// The visible project's terminals as a snapshot keeps them (`PersistedTerminal`).
     fn snapshot_terminals(&self) -> Vec<Value> {
         let Some(project) = self.active_project().map(|p| p.id.clone()) else { return Vec::new() };
-        if self.workspace.project() != Some(project.as_str()) {
+        if self.session.workspace.project() != Some(project.as_str()) {
             return Vec::new();
         }
-        model::workspace::leaves(self.workspace.root())
+        model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
             .filter_map(|tab| match tab {
@@ -234,10 +234,10 @@ impl State {
                 _ => None,
             })
             .map(|id| {
-                let session = self.terms.sessions.get(&id);
+                let session = self.session.terms.sessions.get(&id);
                 let mut terminal = json!({
                     "id": id,
-                    "name": self.terms.names.get(&id).cloned().unwrap_or_else(|| "Terminal".to_owned()),
+                    "name": self.session.terms.names.get(&id).cloned().unwrap_or_else(|| "Terminal".to_owned()),
                     "shell": session.map(|s| s.shell.clone()).unwrap_or_default(),
                 });
                 if let Some(cwd) = session.map(|s| s.cwd.clone()).filter(|c| !c.is_empty()) {
@@ -252,7 +252,7 @@ impl State {
     /// The last [`SCROLLBACK_LINES`] lines a terminal shows, right-trimmed
     /// (`translateToString(true)`).
     fn scrollback(&self, id: &str) -> Vec<String> {
-        let Some(view) = self.terms.views.get(id) else { return Vec::new() };
+        let Some(view) = self.session.terms.views.get(id) else { return Vec::new() };
         let Ok(term) = view.cells.lock() else { return Vec::new() };
         let lines = term.lines();
         let from = lines.len().saturating_sub(SCROLLBACK_LINES);
@@ -260,7 +260,7 @@ impl State {
     }
 
     fn active_terminal(&self) -> Option<String> {
-        match model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab) {
+        match model::workspace::query(&self.session.workspace.store, model::workspace::Query::GetActiveTab) {
             model::workspace::Reply::Tab(Some(Tab::Terminal { terminal_id, .. })) => Some(terminal_id),
             _ => None,
         }
@@ -268,24 +268,24 @@ impl State {
 
     /// Whether the visible project runs any terminal (the restore warning).
     pub(crate) fn has_running_terminals(&self) -> bool {
-        self.active_project().is_some_and(|p| self.terms.sessions.of_project(&p.id).next().is_some())
+        self.active_project().is_some_and(|p| self.session.terms.sessions.of_project(&p.id).next().is_some())
     }
 
     pub(crate) fn ask_restore(&mut self, snapshot: Snapshot) {
-        self.snapshots.restore = Some(snapshot);
+        self.session.snapshots.restore = Some(snapshot);
         self.overlays.open(RESTORE);
     }
 
     pub(crate) fn ask_delete(&mut self, snapshot: Snapshot) {
-        self.snapshots.delete = Some(snapshot);
+        self.session.snapshots.delete = Some(snapshot);
         self.overlays.open(DELETE);
     }
 
     /// Cancel, ✕, Escape or the scrim on the restore or delete confirm: refused while it runs.
     pub(crate) fn close_snapshot_confirm(&mut self, key: &str) {
         let busy = match key {
-            RESTORE => self.snapshots.restoring,
-            DELETE => self.snapshots.deleting,
+            RESTORE => self.session.snapshots.restoring,
+            DELETE => self.session.snapshots.deleting,
             _ => false,
         };
         if !busy {
@@ -295,17 +295,17 @@ impl State {
 
     /// The confirm's Restore (`handleRestore`): read the picked snapshot's terminals.
     pub(crate) fn confirm_restore(&mut self) {
-        if self.snapshots.restoring {
+        if self.session.snapshots.restoring {
             return;
         }
-        let Some(snapshot) = self.snapshots.restore.clone() else { return };
+        let Some(snapshot) = self.session.snapshots.restore.clone() else { return };
         // A restore spawns into the shown project; a snapshot of another one restores nothing.
         let Some(project) = self.active_project().map(|p| p.id.clone()).filter(|p| *p == snapshot.project_id) else {
             log::error!("[snapshots] failed to restore snapshot {}: its project is not the one shown", snapshot.id);
             self.close(RESTORE);
             return;
         };
-        self.snapshots.restoring = true;
+        self.session.snapshots.restoring = true;
         let key = self.device_key(&snapshots::key(&snapshot.project_id));
         let call = Call::Restore { project_id: project, id: snapshot.id };
         self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::Snapshots(call));
@@ -315,14 +315,14 @@ impl State {
     /// the saved ones, then leave for the workspace.
     fn restore_from(&mut self, project_id: &str, saved: &Value) {
         let name = saved["name"].as_str().unwrap_or_default().to_owned();
-        if self.workspace.project() == Some(project_id) {
-            let tabs: Vec<String> = model::workspace::leaves(self.workspace.root())
+        if self.session.workspace.project() == Some(project_id) {
+            let tabs: Vec<String> = model::workspace::leaves(self.session.workspace.root())
                 .into_iter()
                 .flat_map(|leaf| leaf.tabs.iter())
                 .filter_map(|tab| matches!(tab, Tab::Terminal { .. }).then(|| tab.id().to_owned()))
                 .collect();
             for tab in tabs {
-                self.workspace.step(WorkspaceEvent::RemoveTab(tab));
+                self.session.workspace.step(WorkspaceEvent::RemoveTab(tab));
             }
         }
         let terminals = saved["terminals"].as_array().cloned().unwrap_or_default();
@@ -340,22 +340,22 @@ impl State {
                     .as_array()
                     .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                     .unwrap_or_default();
-                self.snapshots.names.insert(call, (tab_name, lines));
+                self.session.snapshots.names.insert(call, (tab_name, lines));
             }
         }
-        self.snapshots.restoring = false;
-        self.snapshots.restore = None;
+        self.session.snapshots.restoring = false;
+        self.session.snapshots.restore = None;
         self.close(RESTORE);
         self.route = Route::Workspace;
     }
 
     /// A spawn a restore asked for landed as terminal `id`: it takes the saved name.
     pub(crate) fn snapshot_terminal_named(&mut self, call: CallId, id: &str) {
-        if let Some((name, lines)) = self.snapshots.names.remove(&call) {
-            self.terms.names.insert(id.to_owned(), name);
+        if let Some((name, lines)) = self.session.snapshots.names.remove(&call) {
+            self.session.terms.names.insert(id.to_owned(), name);
             // `restoreScrollback`: the saved lines, then the shell's own output after them.
             if !lines.is_empty()
-                && let Some(view) = self.terms.views.get(id)
+                && let Some(view) = self.session.terms.views.get(id)
                 && let Ok(mut term) = view.cells.lock()
             {
                 term.advance(format!("{}\r\n", lines.join("\r\n")).as_bytes());
@@ -365,7 +365,7 @@ impl State {
 
     /// A dialog closed: drop what it held.
     pub(crate) fn snapshot_dialog_closed(&mut self, key: &str) {
-        let ui = &mut self.snapshots;
+        let ui = &mut self.session.snapshots;
         match key {
             CREATE => ui.creating = false,
             RESTORE => ui.restore = None,
@@ -377,31 +377,31 @@ impl State {
     /// back press leave it open.
     pub(crate) fn snapshot_confirm_busy(&self) -> bool {
         match self.overlays.top() {
-            Some(RESTORE) => self.snapshots.restoring,
-            Some(DELETE) => self.snapshots.deleting,
+            Some(RESTORE) => self.session.snapshots.restoring,
+            Some(DELETE) => self.session.snapshots.deleting,
             _ => false,
         }
     }
 
     pub(crate) fn confirm_delete(&mut self) {
-        if self.snapshots.deleting {
+        if self.session.snapshots.deleting {
             return;
         }
-        let Some(snapshot) = self.snapshots.delete.clone() else { return };
-        self.snapshots.deleting = true;
+        let Some(snapshot) = self.session.snapshots.delete.clone() else { return };
+        self.session.snapshots.deleting = true;
         self.snapshots_step(Event::Delete(snapshot.id));
     }
 
     pub(crate) fn start_snapshot_rename(&mut self, snapshot: &Snapshot) {
-        self.snapshots.renaming = Some(snapshot.id.clone());
-        self.snapshots.rename = TextEdit::new(&snapshot.name);
+        self.session.snapshots.renaming = Some(snapshot.id.clone());
+        self.session.snapshots.rename = TextEdit::new(&snapshot.name);
     }
 
     /// Return or leaving the field (`confirmRename`): an empty name renames nothing.
     pub(crate) fn confirm_snapshot_rename(&mut self) {
-        let Some(id) = self.snapshots.renaming.take() else { return };
-        let name = self.snapshots.rename.text.trim().to_owned();
-        self.snapshots.rename = TextEdit::new("");
+        let Some(id) = self.session.snapshots.renaming.take() else { return };
+        let name = self.session.snapshots.rename.text.trim().to_owned();
+        self.session.snapshots.rename = TextEdit::new("");
         if !name.is_empty() {
             self.snapshots_step(Event::Rename { id, name });
         }

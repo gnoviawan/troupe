@@ -36,7 +36,7 @@ fn a_dark_label_on_a_dark_surface_gets_readable_ink() {
     let surface = rune::color::hex("#18181b").unwrap();
     let (ink, _, _) = label_colors("1d1d5a", surface).unwrap();
     let chip = surface.mix(rune::color::hex("#1d1d5a").unwrap(), 0.14);
-    assert!(contrast(ink, chip) >= 4.5, "contrast {}", contrast(ink, chip));
+    assert!(crate::paint::contrast(ink, chip) >= 4.5, "contrast {}", crate::paint::contrast(ink, chip));
     assert_eq!(label_colors("zz", surface), None);
     assert_eq!(label_colors("1d1d5a", Color::WHITE).map(|(_, wash, _)| wash.a), Some(0.14));
 }

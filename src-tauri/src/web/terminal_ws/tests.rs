@@ -29,6 +29,7 @@ fn context_authorize_and_detach_roundtrip() {
     let mut ctx = ConnectionContext {
         challenge: None,
         device_cancellation: None,
+        remote_writes_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
@@ -40,6 +41,7 @@ fn context_authorize_and_detach_roundtrip() {
         capabilities: write_capabilities(),
         capability_policy: loopback_policy(),
         presence: None,
+        visibility: None,
         client_id: "test-conn-1".to_string(),
     };
     ctx.authorize("t1");
@@ -186,6 +188,7 @@ pub(super) fn gate_test_ctx(authed: bool) -> ConnectionContext {
     ConnectionContext {
         challenge: None,
         device_cancellation: None,
+        remote_writes_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
@@ -200,6 +203,7 @@ pub(super) fn gate_test_ctx(authed: bool) -> ConnectionContext {
         },
         capability_policy: loopback_policy(),
         presence: None,
+        visibility: None,
         client_id: format!("test-conn-{authed}"),
     }
 }
@@ -374,6 +378,98 @@ async fn legacy_terminal_auth_status_is_not_a_device() {
 }
 
 #[tokio::test]
+async fn signed_and_legacy_terminal_auth_honor_host_local_only_on_a_direct_peer() {
+    let view_only = crate::web::host_policy::RemotePolicy::ViewOnly;
+    let credential = "host-credential";
+    let cases = [
+        ("signed loopback", true, [127, 0, 0, 1], false, Some(credential), true),
+        ("signed wrong token", true, [127, 0, 0, 1], false, Some("guess"), false),
+        ("signed remote", true, [192, 168, 1, 50], false, Some(credential), false),
+        ("signed proxy", true, [0, 0, 0, 0], true, Some(credential), false),
+        ("legacy loopback", false, [127, 0, 0, 1], false, Some(credential), true),
+        ("legacy remote", false, [192, 168, 1, 50], false, Some(credential), false),
+    ];
+    for (label, signed, peer, proxied, token, expect_write) in cases {
+        let state = gate_test_state(Some("s3cret"));
+        state.web_auth.as_ref().unwrap().set_host_local_credential(
+            crate::web::auth::WebAuthToken::new(credential).unwrap(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let challenge = crate::web::auth::challenge::Challenge::new(dir.path().to_path_buf(), "terminal/ws")
+            .unwrap()
+            .with_policy_for_test(view_only);
+        let payload = if signed {
+            let key = crate::web::auth::challenge::TestClientKey::new();
+            let mut payload = key.payload(&challenge.payload(), "token", "s3cret", None);
+            if let Some(token) = token { payload["hostLocalToken"] = json!(token); }
+            payload
+        } else {
+            let mut payload = auth_payload(Some("s3cret"));
+            if let Some(token) = token { payload["hostLocalToken"] = json!(token); }
+            payload
+        };
+        let (tx, _rx) = mpsc::channel(8);
+        let mut ctx = gate_test_ctx(false);
+        ctx.challenge = signed.then_some(challenge);
+        ctx.capability_policy = capability_policy(peer, true, false);
+        ctx.capability_policy.token_gated = true;
+        ctx.capability_policy.proxied = proxied;
+        ctx.capability_policy.remote_policy = view_only;
+        let outcome = handle(gate_request("auth", "authenticate", payload), &state, &tx, &mut ctx).await;
+        assert!(outcome.is_ok(), "{label}: {outcome:?}");
+        assert_eq!(ctx.capabilities.write, expect_write, "{label}");
+        assert!(!ctx.capabilities.host_local, "{label}: terminal carrier has no host_local flag");
+        if signed {
+            assert!(
+                matches!(ctx.principal, Some(DevicePrincipal::Device { .. })),
+                "{label}: a signed client stays a device"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_revoked_compat_row_does_not_lock_out_the_direct_desktop_terminal() {
+    let open = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let credential = "host-credential";
+    let cases = [
+        ("desktop", [127, 0, 0, 1], Some(credential), true),
+        ("loopback without the credential", [127, 0, 0, 1], None, false),
+        ("remote with the credential", [192, 168, 1, 50], Some(credential), false),
+    ];
+    for (label, peer, token, admitted) in cases {
+        let state = gate_test_state(Some("s3cret"));
+        state.web_auth.as_ref().unwrap().set_host_local_credential(
+            crate::web::auth::WebAuthToken::new(credential).unwrap(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let challenge = crate::web::auth::challenge::Challenge::new(dir.path().to_path_buf(), "terminal/ws")
+            .unwrap()
+            .with_policy_for_test(open);
+        let auth = challenge.remote_auth();
+        auth.enroll_compat_device("device-a", crate::web::auth::registry::Access::FullControl, 1, open)
+            .unwrap();
+        auth.revoke("device-a").unwrap();
+        let mut payload = auth_payload(Some("s3cret"));
+        if let Some(token) = token {
+            payload["hostLocalToken"] = json!(token);
+        }
+        let (tx, _rx) = mpsc::channel(8);
+        let mut ctx = gate_test_ctx(false);
+        ctx.challenge = Some(challenge);
+        ctx.capability_policy = capability_policy(peer, true, false);
+        ctx.capability_policy.token_gated = true;
+        let outcome = handle(gate_request("auth", "authenticate", payload), &state, &tx, &mut ctx).await;
+        if admitted {
+            assert!(outcome.is_ok(), "{label}: the desktop app was locked out: {outcome:?}");
+            assert!(matches!(ctx.principal, Some(DevicePrincipal::HostLocal { .. })), "{label}");
+        } else {
+            assert_eq!(outcome, Err(("UNAUTHORIZED", "Unauthorized".to_string())), "{label}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn host_local_terminal_auth_status_is_not_a_device() {
     let state = gate_test_state(Some("s3cret"));
     state.web_auth.as_ref().unwrap().set_host_local_credential(
@@ -500,6 +596,7 @@ async fn connection_detach_aborts_attachment_and_clears_authorization() {
     let mut ctx = ConnectionContext {
         challenge: None,
         device_cancellation: None,
+        remote_writes_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
@@ -511,6 +608,7 @@ async fn connection_detach_aborts_attachment_and_clears_authorization() {
         capabilities: write_capabilities(),
         capability_policy: loopback_policy(),
         presence: None,
+        visibility: None,
         client_id: "test-conn-2".to_string(),
     };
     ctx.authorize("t1");
@@ -1697,6 +1795,37 @@ async fn authenticate_carrier(peer: &mut Peer) {
     assert_eq!(reply["success"], true, "{reply}");
 }
 
+/// An idle terminal socket still emits the WebSocket keepalive a proxy needs
+/// to keep the connection open: one Ping every 20 seconds with the shared
+/// `keepalive` payload. Browsers answer protocol pings automatically, so no
+/// client request or terminal output has to keep the wire busy.
+#[tokio::test(start_paused = true)]
+async fn idle_terminal_socket_receives_keepalive_ping() {
+    use crate::web::keepalive::{PING_INTERVAL, PING_PAYLOAD};
+
+    let state = gate_test_state(None);
+    let (mut peer, task) = serve_carrier(&state);
+
+    let payload = tokio::time::timeout(PING_INTERVAL + Duration::from_secs(1), async {
+        loop {
+            match peer.next_frame().await {
+                Some(Message::Ping(payload)) => break payload,
+                Some(_) => {}
+                None => panic!("terminal socket closed before its keepalive ping"),
+            }
+        }
+    })
+    .await
+    .expect("an idle terminal socket did not emit its scheduled keepalive ping");
+    assert_eq!(&payload[..], PING_PAYLOAD);
+
+    drop(peer);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("terminal socket task did not end after the peer disconnected")
+        .expect("terminal socket task did not panic");
+}
+
 /// Stopping the host closes an open terminal socket with `Close(1001)`, ends
 /// its task, and releases the live attachment exactly once (CAP-16): the
 /// cleanup after the interrupted read loop runs once, so the terminal reports
@@ -1931,6 +2060,311 @@ async fn signed_terminal_authentication_with_policy(
     )
     .await;
     (outcome, ctx)
+}
+
+async fn legacy_terminal_token_authentication(
+    dir: &std::path::Path,
+    key: &crate::web::auth::challenge::TestClientKey,
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (Result<Value, (&'static str, String)>, ConnectionContext) {
+    let state = gate_test_state(Some("legacy-token"));
+    let challenge = crate::web::auth::challenge::Challenge::new(
+        dir.to_path_buf(),
+        "terminal/ws",
+    )
+    .unwrap()
+    .with_policy_for_test(remote_policy);
+    let challenge_payload = challenge.payload();
+    let payload = key.payload(&challenge_payload, "token", "legacy-token", None);
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(false);
+    ctx.challenge = Some(challenge);
+    ctx.capability_policy = capability_policy(peer, allow_remote_writes, shared_live_writes_denied);
+    ctx.capability_policy.token_gated = true;
+    ctx.capability_policy.remote_policy = remote_policy;
+    let outcome = handle(
+        gate_request("legacy-token", "authenticate", payload),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    (outcome, ctx)
+}
+
+async fn compat_terminal_token_authentication(
+    dir: &std::path::Path,
+    device_id: &str,
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (Result<Value, (&'static str, String)>, ConnectionContext) {
+    let state = gate_test_state(Some("legacy-token"));
+    let challenge = crate::web::auth::challenge::Challenge::new(
+        dir.to_path_buf(),
+        "terminal/ws",
+    )
+    .unwrap()
+    .with_policy_for_test(remote_policy);
+    let payload = json!({
+        "protocolVersion": crate::web::ws::WS_PROTOCOL_VERSION,
+        "deviceId": device_id,
+        "clientInstanceId": "compat-tab",
+        "token": "legacy-token",
+    });
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(false);
+    ctx.challenge = Some(challenge);
+    ctx.capability_policy = capability_policy(peer, allow_remote_writes, shared_live_writes_denied);
+    ctx.capability_policy.token_gated = true;
+    ctx.capability_policy.remote_policy = remote_policy;
+    let outcome = handle(
+        gate_request("compat-token", "authenticate", payload),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    (outcome, ctx)
+}
+
+async fn terminal_compat_enrolled_access(
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+) -> crate::web::auth::registry::Access {
+    let dir = tempfile::tempdir().unwrap();
+    let (outcome, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-device",
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    )
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].origin, crate::web::auth::registry::DeviceOrigin::Compat);
+    registry.devices[0].access.clone()
+}
+
+async fn terminal_legacy_enrolled_access(
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+) -> crate::web::auth::registry::Access {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let (outcome, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    )
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    registry.devices[0].access.clone()
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_matches_the_write_predicate_on_terminal_ws() {
+    use crate::web::auth::registry::Access;
+    let cases = [
+        ("loopback peer without opt-in", [127, 0, 0, 1], false, false, Access::FullControl),
+        ("non-loopback peer without opt-in", [192, 168, 1, 50], false, false, Access::ViewOnly),
+        ("non-loopback peer with opt-in", [192, 168, 1, 50], true, false, Access::FullControl),
+        ("loopback peer on shared-live", [127, 0, 0, 1], false, true, Access::ViewOnly),
+        ("non-loopback peer on shared-live with opt-in", [192, 168, 1, 50], true, true, Access::ViewOnly),
+    ];
+    for (label, peer, allow_remote_writes, shared_live_writes_denied, expected) in cases {
+        assert_eq!(
+            terminal_legacy_enrolled_access(peer, allow_remote_writes, shared_live_writes_denied).await,
+            expected,
+            "signed legacy enrollment: {label}"
+        );
+        assert_eq!(
+            terminal_compat_enrolled_access(peer, allow_remote_writes, shared_live_writes_denied).await,
+            expected,
+            "compat enrollment: {label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_view_only_policy_caps_loopback_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let (outcome, ctx) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    )
+    .await;
+    let reply = outcome.expect("view-only administrator policy still authenticates");
+    assert_eq!(reply["device"]["access"], json!("view-only"));
+    assert!(!ctx.capabilities.write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn legacy_view_only_device_reenrolling_from_loopback_stays_view_only_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let first = first.expect("initial remote enrollment");
+    assert_eq!(first["device"]["access"], json!("view-only"));
+
+    let (second, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let second = second.expect("loopback re-enrollment");
+    assert_eq!(second["device"]["access"], json!("view-only"));
+    assert!(second.get("credential").is_none(), "credential minted twice: {second}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn legacy_full_control_device_reenrolling_as_view_only_downgrades_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let first = first.expect("initial loopback enrollment");
+    assert_eq!(first["device"]["access"], json!("full-control"));
+
+    let (second, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let second = second.expect("remote re-enrollment");
+    assert_eq!(second["device"]["access"], json!("view-only"));
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_full_control_device_reenrolling_as_view_only_downgrades_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-downgrade",
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    first.expect("initial loopback compat enrollment");
+
+    let (second, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-downgrade",
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    second.expect("remote compat re-enrollment");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_enrollment_view_only_policy_caps_loopback_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let (outcome, ctx) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-admin-view",
+        [127, 0, 0, 1],
+        false,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    )
+    .await;
+    outcome.expect("view-only administrator policy still authenticates");
+    assert!(!ctx.capabilities.write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_view_only_device_reenrolling_from_loopback_stays_view_only_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-reuse",
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    first.expect("initial remote compat enrollment");
+
+    let (second, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-reuse",
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    second.expect("loopback compat re-enrollment");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
 }
 
 #[tokio::test]
@@ -2347,4 +2781,84 @@ async fn revocation_cancels_only_target_terminal_and_detaches_without_killing_pt
     }).await.unwrap_or(false);
     assert!(saw_output, "survivor stopped receiving terminal output");
     survivor_task.abort();
+}
+
+#[tokio::test]
+async fn proxied_loopback_enrollment_matches_write_policy() {
+    use crate::web::auth::registry::Access;
+    use crate::web::capabilities::{effective_peer, write_decision_with_policy, WriteFlags};
+    use crate::web::host_policy::RemotePolicy;
+    for (header, opt_in, denied, expected_write, expected_access) in [
+        ("cf-connecting-ip", false, false, false, Access::ViewOnly),
+        ("x-forwarded-for", false, false, false, Access::ViewOnly),
+        ("cf-connecting-ip", true, false, true, Access::FullControl),
+        ("cf-connecting-ip", true, true, false, Access::ViewOnly),
+    ] {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header, "127.0.0.1".parse().unwrap());
+        let peer = effective_peer("127.0.0.1:1234".parse().unwrap(), &headers);
+        assert_eq!(write_decision_with_policy(peer, WriteFlags {
+            allow_remote_writes: opt_in,
+            shared_live_writes_denied: denied,
+        }, RemotePolicy::Unrestricted, false).is_allowed(), expected_write);
+        let std::net::IpAddr::V4(ip) = peer.ip() else { panic!("expected IPv4") };
+        assert_eq!(terminal_legacy_enrolled_access(ip.octets(), opt_in, denied).await, expected_access);
+        assert_eq!(terminal_compat_enrolled_access(ip.octets(), opt_in, denied).await, expected_access);
+    }
+}
+
+#[tokio::test]
+async fn set_visibility_casts_this_connections_vote_and_validates_the_payload() {
+    let state = gate_test_state(None);
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(true);
+    ctx.visibility = Some(
+        state
+            .connections
+            .terminal_visibility
+            .register(visibility::host_applier(&state)),
+    );
+
+    let hidden = handle(
+        gate_request("v1", "set_visibility", json!({ "isVisible": false })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert!(matches!(hidden, Ok(Value::Null)), "{hidden:?}");
+    assert!(state.connections.terminal_visibility.is_hidden());
+    assert!(state.pty.is_hidden(), "the only connection hidden pauses the host");
+
+    let shown = handle(
+        gate_request("v2", "set_visibility", json!({ "isVisible": true })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert!(shown.is_ok());
+    assert!(!state.pty.is_hidden());
+
+    let malformed = handle(
+        gate_request("v3", "set_visibility", json!({ "isVisible": "no" })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert!(matches!(&malformed, Err((code, _)) if *code == "VALIDATION_ERROR"), "{malformed:?}");
+
+    // Closing the connection withdraws its vote.
+    handle(
+        gate_request("v4", "set_visibility", json!({ "isVisible": false })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await
+    .expect("hidden");
+    assert!(state.pty.is_hidden());
+    drop(ctx);
+    assert!(!state.pty.is_hidden(), "a closed hidden connection cannot leave the host paused");
 }

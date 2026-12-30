@@ -1,4 +1,5 @@
-use model::chat_media::{ChatImage, ImageSource};
+use model::chat_media::{ChatClip, ChatImage, ClipKind, ClipSource, ImageSource};
+use ui::chat::playable::ClipFace;
 
 use crate::State;
 use crate::chat_images::{ChatImages, Wanted};
@@ -61,14 +62,14 @@ fn the_viewer_opens_pages_and_closes_with_its_overlay() {
     let mut s = State::default();
     let image = |n: &str| ChatImage { name: n.into(), source: ImageSource::File(format!("/w/{n}")) };
     s.open_lightbox(Vec::new(), 0);
-    assert!(s.chat.lightbox.is_none(), "no images, no viewer");
+    assert!(s.session.chat.lightbox.is_none(), "no images, no viewer");
     s.open_lightbox(vec![image("a.png"), image("b.png")], 1);
     assert!(s.overlays.is_open(ui::chat::lightbox::LIGHTBOX));
-    assert_eq!(s.chat.lightbox.as_ref().map(|v| v.index()), Some(1));
+    assert_eq!(s.session.chat.lightbox.as_ref().map(|v| v.index()), Some(1));
     s.lightbox_step(-1);
-    assert_eq!(s.chat.lightbox.as_ref().map(|v| v.index()), Some(0));
+    assert_eq!(s.session.chat.lightbox.as_ref().map(|v| v.index()), Some(0));
     s.close_lightbox();
-    assert!(s.chat.lightbox.is_none() && !s.overlays.is_open(ui::chat::lightbox::LIGHTBOX));
+    assert!(s.session.chat.lightbox.is_none() && !s.overlays.is_open(ui::chat::lightbox::LIGHTBOX));
 }
 
 #[test]
@@ -78,4 +79,46 @@ fn a_file_with_a_literal_percent_is_read_and_shows() {
     assert_eq!(images.take_wanted().files, vec!["/w/100%.png".to_owned()], "the resolved key is not decoded again");
     assert!(images.loaded("/w/100%.png", Some(PNG.to_vec())));
     assert!(images.get("/w/100%.png").is_some());
+}
+
+#[test]
+fn a_clip_with_no_host_says_it_could_not_be_read() {
+    let mut s = State::default();
+    let file = ChatClip {
+        name: "demo.mp4".into(),
+        kind: ClipKind::Video,
+        source: ClipSource::File("/tmp/demo.mp4".into()),
+    };
+    let web = ChatClip {
+        name: "remote.mp4".into(),
+        kind: ClipKind::Video,
+        source: ClipSource::Web("https://cdn.example/a.mp4".into()),
+    };
+    assert!(matches!(s.session.chat.clips.face(&file, ""), ClipFace::Prompt));
+    let _ = s.session.chat.clips.face(&web, "");
+    s.session.chat.clips.play("/tmp/demo.mp4");
+    s.session.chat.clips.play("https://cdn.example/a.mp4");
+    s.pump_chat_images();
+    let ClipFace::Failed(file_text) = s.session.chat.clips.face(&file, "") else {
+        panic!("the file clip stays on Loading")
+    };
+    let ClipFace::Failed(web_text) = s.session.chat.clips.face(&web, "") else {
+        panic!("the web clip stays on Loading")
+    };
+    assert_eq!(file_text, "demo.mp4 couldn't be read");
+    assert_eq!(web_text, "remote.mp4 couldn't be read");
+}
+
+/// While the viewer is open, the whole-UI zoom keys (whatever they are bound to) zoom the picture.
+#[test]
+fn the_ui_zoom_shortcuts_name_the_viewers_zoom() {
+    use rune::{Key, KeyEvent, Mods};
+    use ui::chat::lightbox::ZoomKey;
+    let s = State::default();
+    let mac = crate::keys::platform().mac;
+    let chord = |c: char| KeyEvent { key: Key::Command(c), mods: Mods { ctrl: !mac, cmd: true, ..Mods::default() } };
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('=')), Some(ZoomKey::In));
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('-')), Some(ZoomKey::Out));
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('0')), Some(ZoomKey::Fit));
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('l')), None, "other shortcuts stay the app's");
 }

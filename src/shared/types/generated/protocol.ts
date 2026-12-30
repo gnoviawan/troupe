@@ -6,6 +6,21 @@ export const MAX_COMMAND_ID_LEN = 128
 export const WS_PROTOCOL_VERSION = 7
 
 /**
+ * Signed claims inside a compact `<base64url(claims)>.<base64url(sig)>`
+ * `connectGrant` presented during `/ws` or `/terminal/ws` v2 challenge auth.
+ */
+export type AccountEnrollmentGrantClaims = {
+  devicePublicSpki: string
+  expiresAtMs: number
+  githubLogin: string
+  githubUserId: number
+  hostId: string
+  issuedAtMs: number
+  issuerUrl: string
+  version: number
+}
+
+/**
  * `authenticate` request payload. `token` is absent only when the host has
  * no web auth token. Neither id is a credential.
  */
@@ -246,11 +261,40 @@ export type ChatTurnEnd = {
   seq: number
 }
 
+/** Host-side Troupe Connect link status (`GET /connect/status`). */
+export type ConnectLinkStatus = {
+  activeHosts?: number
+  connectUrl: string
+  displayName: string
+  e2eeOnly: boolean
+  githubLogin?: string
+  githubUserId?: number
+  hostId: string
+  lastError?: string
+  /**
+   * Troupe Connect answered `HOST_NOT_LINKED`: it has no record of this
+   * linked host. Linking again restores it.
+   */
+  linkLost: boolean
+  linked: boolean
+  managedHostname?: string
+  maxHosts?: number
+  plan?: string
+  relayConnected: boolean
+  workspaceRoot: string
+}
+
 /**
  * `delete_session` request payload. The reply is `true` when the record was
  * deleted and `false` when it was already absent.
  */
 export type DeleteSessionPayload = {
+  /**
+   * Delete only a chat with no messages yet (the empty-chat discard after a
+   * first-send restart). A chat another client has sent to stays, and the
+   * reply is `{ "deleted": false, "kept": true }`.
+   */
+  onlyIfEmpty?: boolean
   sessionId: string
 }
 
@@ -285,6 +329,7 @@ export type DeviceAuthStatus = {
 
 export type DeviceAuthenticatePayload = {
   clientInstanceId: string
+  connectGrant?: string
   credential?: string
   cursor?: number
   deviceId?: string
@@ -299,9 +344,26 @@ export type DeviceAuthenticatePayload = {
 }
 
 export type DeviceAuthenticateReply = {
-  /** The six-digit human comparison code when enrollment is pending approval. */
+  /**
+   * The six-digit human comparison code when enrollment is pending approval,
+   * or, with `changes_requested`, when an approved view-only device waits for
+   * the owner to let it make changes.
+   */
   approvalCode?: string
+  /**
+   * This device is approved view-only, signed in through Troupe Connect and
+   * has no open request: it may ask to make changes with
+   * `devices.request_changes` (clients offer "Make changes").
+   */
+  canRequestChanges?: boolean
   capabilities: DeviceAuthCapabilities
+  /**
+   * This device is approved view-only and its request to make changes is
+   * waiting for the owner. The reply that created or renewed the request
+   * carries its code in `approval_code`; a later sign-in without a code
+   * gets the open request's code from `devices.request_changes`.
+   */
+  changesRequested?: boolean
   /**
    * The device credential, present only in the enrollment reply after a
    * pairing-code redemption (including its same-key lost-reply recovery).
@@ -317,12 +379,24 @@ export type DeviceAuthenticateReply = {
 }
 
 /**
+ * `device.enrolled` event payload: a device signed in through Troupe Connect
+ * and got a new registry row. Managers see a notice with a Revoke action.
+ */
+export type DeviceEnrolledEvent = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  deviceId: string
+  name: string
+  platform: string
+}
+
+/**
  * How a device entered the host trust registry. `paired` is the default
  * and is omitted on the wire so older clients can read new projections.
  */
-export type DeviceOrigin = 'paired' | 'legacy-enrolled' | 'compat'
+export type DeviceOrigin = 'paired' | 'legacy-enrolled' | 'connect' | 'compat'
 
-export const DeviceOriginValues = ['paired', 'legacy-enrolled', 'compat'] as const
+export const DeviceOriginValues = ['paired', 'legacy-enrolled', 'connect', 'compat'] as const
 
 /**
  * `device.paired` event payload. The six-digit approval code is for human
@@ -338,6 +412,20 @@ export type DevicePairedEvent = {
 export type DevicePublic = {
   access: DeviceAccess
   approval: DeviceApproval
+  /**
+   * Whether the device may answer permission requests now. The projection
+   * is the effective capability: owner-enabled, approved, non-revoked and
+   * full-control. A view-only device is always false here even when its
+   * stored owner preference is on for a later upgrade.
+   */
+  canApprove?: boolean
+  /**
+   * An approved view-only device that signed in through Troupe Connect and
+   * asks to make changes. The owner approves it with `devices.approve` and
+   * the six-digit code shown on the device, or declines it with
+   * `devices.reject`, which keeps the device view-only.
+   */
+  changesRequested?: boolean
   compat?: boolean
   firstSeen: number
   id: string
@@ -355,6 +443,17 @@ export type DeviceRevokedEvent = {
 }
 
 /**
+ * `device_set_can_approve` request payload: change whether an approved
+ * device may answer permission requests. The reply is the updated
+ * [`DevicePublic`]. The request is ledgered and therefore needs a
+ * `command_id` on the outer frame.
+ */
+export type DeviceSetCanApprovePayload = {
+  canApprove: boolean
+  deviceId: string
+}
+
+/**
  * `devices.approve` request payload. `approval_code` is the six-digit
  * human-comparison code issued at pairing, not an authentication secret.
  */
@@ -362,6 +461,17 @@ export type DevicesApprovePayload = {
   access: DeviceAccess
   approvalCode: string
   deviceId: string
+}
+
+/** `devices.forget` request payload. */
+export type DevicesForgetPayload = {
+  deviceId: string
+}
+
+/** `devices.forget` reply payload. */
+export type DevicesForgetReply = {
+  deviceId: string
+  forgotten: true
 }
 
 /** `devices.list` request payload: no fields. */
@@ -381,6 +491,29 @@ export type DevicesRejectReply = {
   rejected: true
 }
 
+/**
+ * `devices.request_changes` request payload: no fields. An approved view-only
+ * device that signed in through Troupe Connect asks the owner to let it make
+ * changes.
+ */
+export type DevicesRequestChangesPayload = Record<string, never>
+
+/**
+ * `devices.request_changes` reply payload. `approval_code` is the six-digit
+ * human comparison code the device shows. Asking again while the request is
+ * open returns the same code (for up to ten minutes); it is not an
+ * authentication secret.
+ */
+export type DevicesRequestChangesReply = {
+  approvalCode: string
+  deviceId: string
+}
+
+/** `devices.restore` request payload. */
+export type DevicesRestorePayload = {
+  deviceId: string
+}
+
 /** `devices.revoke` request payload. */
 export type DevicesRevokePayload = {
   deviceId: string
@@ -390,6 +523,50 @@ export type DevicesRevokePayload = {
 export type DevicesRevokeReply = {
   deviceId: string
   revoked: true
+}
+
+/**
+ * `devices.set_access` request payload: change an approved device's access.
+ * The reply is the updated [`DevicePublic`].
+ */
+export type DevicesSetAccessPayload = {
+  access: DeviceAccess
+  deviceId: string
+}
+
+/** `POST /projects/ensure-repo` response payload. */
+export type EnsureGithubRepoReply = {
+  cloned: boolean
+  defaultBranch?: string
+  projectId: string
+  projectName: string
+  projectPath: string
+  worktreeBranch?: string
+  worktreeId?: string
+  worktreePath?: string
+}
+
+/**
+ * `POST /projects/ensure-repo` request body: ensure `owner/repo` is cloned
+ * under the host workspace folder, registered in `ProjectRegistry`, and
+ * optionally prepared with an isolated worktree.
+ */
+export type EnsureGithubRepoRequest = {
+  baseBranch?: string
+  /** Optional git host override for self-hosted GitHub Enterprise or local test fixtures. */
+  cloneBaseUrl?: string
+  createWorktree: boolean
+  ephemeralCloneToken?: EphemeralGithubCloneToken
+  repoFullName: string
+}
+
+/**
+ * Short-lived single-repository GitHub App installation token forwarded in
+ * memory for automatic repository download without `gh auth login`.
+ */
+export type EphemeralGithubCloneToken = {
+  expiresAtMs: number
+  token: string
 }
 
 /** One debounced batch of changed paths under the project root. */
@@ -422,10 +599,61 @@ export type GitStatus = {
   untracked: number
 }
 
+/** One GitHub repository accessible to the user or already cloned on a host. */
+export type GithubAccessibleRepo = {
+  defaultBranch: string
+  description?: string
+  fullName: string
+  isPrivate: boolean
+  localPath?: string
+  localProjectId?: string
+  name: string
+  owner: string
+}
+
+/** `POST /github/repos` response payload. */
+export type GithubReposReply = {
+  login?: string
+  repos: Array<GithubAccessibleRepo>
+}
+
 /** Whether the host keeps session history. */
 export type HistoryMode = 'server' | 'live_only'
 
 export const HistoryModeValues = ['server', 'live_only'] as const
+
+/** The `http.invoke` reply payload: the route's own response. */
+export type HttpInvokeReply = {
+  /** The body, standard base64 (empty for no body). */
+  bodyB64: string
+  /** Lower-case header names from [`HTTP_INVOKE_RESPONSE_HEADERS`]. */
+  headers: {
+    [key: string]: string
+  }
+  status: number
+}
+
+/** The `http.invoke` request payload. */
+export type HttpInvokeRequest = {
+  /** The body, standard base64. Absent or empty: no body. */
+  bodyB64?: string
+  /** Lower-case header names; only [`HTTP_INVOKE_REQUEST_HEADERS`] are used. */
+  headers?: {
+    [key: string]: string
+  }
+  /** `GET`, `HEAD`, `POST`, `PUT` or `DELETE`. */
+  method: string
+  /** Path and query, e.g. `/fs/read?path=%2Ftmp%2Fa.txt`. */
+  path: string
+}
+
+/**
+ * What a listed chat with no project is: a quick chat, or a crew member's
+ * home chat, which belongs to Crew and to no list of quick chats.
+ */
+export type ListedChatKind = 'quick' | 'crew'
+
+export const ListedChatKindValues = ['quick', 'crew'] as const
 
 /** MCP transports the agent accepts. */
 export type McpCapabilities = {
@@ -461,7 +689,7 @@ export type PersistedSessionSummary = {
   createdAt: number
   cwd: string
   discovered?: boolean
-  kind?: 'quick'
+  kind?: ListedChatKind
   lastActivityAt: number
   lastSeq: number
   /** The session log's epoch. The hand-written type lacks it. */
@@ -506,6 +734,21 @@ export type PromptCapabilities = {
   image?: boolean
   [key: string]: unknown
 }
+
+/** What a turn the host sent to a crew member's chat is for. */
+export type PromptOrigin = {
+  /**
+   * The id of the routine, the idea or the group; of a hand-off, that of
+   * its turn.
+   */
+  id: string
+  kind: PromptOriginKind
+}
+
+/** Why the host sent a turn to a crew member's chat. */
+export type PromptOriginKind = 'routine' | 'idea' | 'group' | 'handoff'
+
+export const PromptOriginKindValues = ['routine', 'idea', 'group', 'handoff'] as const
 
 export type PushConfigPayload = Record<string, never>
 
@@ -577,9 +820,9 @@ export type Route = {
 }
 
 /** Address transport advertised by the host. */
-export type RouteKind = 'lan' | 'tailnet' | 'tunnel' | 'custom'
+export type RouteKind = 'lan' | 'tailnet' | 'tunnel' | 'relay' | 'custom'
 
-export const RouteKindValues = ['lan', 'tailnet', 'tunnel', 'custom'] as const
+export const RouteKindValues = ['lan', 'tailnet', 'tunnel', 'relay', 'custom'] as const
 
 /** Origin of a host route. */
 export type RouteSource = 'advertised'
@@ -610,9 +853,16 @@ export type SessionCursorReply = {
 
 /** Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`. */
 export type SessionSnapshotEvent = {
+  /** The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`. */
+  comuState?: unknown
   events: Array<WsEvent>
   headSeq: number
   logEpoch: string
+  /**
+   * The host's own browser and Computer Use requests still waiting. A host
+   * that leaves this out doesn't list them.
+   */
+  pendingConsents?: Array<unknown>
   pendingElicitations?: Array<unknown>
   /** MCP install approvals still waiting. The hand-written type lacks it. */
   pendingMcpInstalls?: Array<unknown>
@@ -627,8 +877,15 @@ export type SessionSnapshotEvent = {
  * still waiting for an answer, in queue order.
  */
 export type SessionSubscribeReply = {
+  /** The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`. */
+  comuState?: unknown
   headSeq: number
   logEpoch: string
+  /**
+   * The host's own browser and Computer Use requests still waiting. A host
+   * that leaves this out doesn't list them.
+   */
+  pendingConsents?: Array<unknown>
   pendingElicitations?: Array<unknown>
   /** MCP install approvals still waiting. The hand-written type lacks it. */
   pendingMcpInstalls?: Array<unknown>
@@ -743,6 +1000,25 @@ export type SshWatchState = {
   hostKeys: Array<SshHostKeyPrompt>
 }
 
+/** What the agent did with a steer. */
+export type SteerOutcome = 'injected' | 'promptRequired'
+
+/** `steer_prompt` request payload: `text` or `content`, like `send_prompt`. */
+export type SteerPromptPayload = {
+  agentId: string
+  content?: Array<unknown>
+  sessionId: string
+  steerId?: string
+  text?: string
+}
+
+/** `steer_prompt` reply payload. */
+export type SteerPromptReply = {
+  outcome: SteerOutcome
+  /** The agent's reason for `promptRequired` (e.g. `noRunningTurn`). */
+  reason?: string
+}
+
 /** `store_delete` request payload; shared keys follow the write preconditions. */
 export type StoreDeletePayload = {
   baseRevision?: number
@@ -759,6 +1035,19 @@ export type StoreDeleteReply = {
 /** `store_write` reply for a device key. */
 export type StoreDeviceWriteReply = {
   revision: number
+}
+
+/** `store_migrate_legacy_device` request payload. */
+export type StoreMigrateLegacyDevicePayload = {
+  legacyToken: string
+}
+
+/** `store_migrate_legacy_device` reply. */
+export type StoreMigrateLegacyDeviceReply = {
+  alreadyDone: boolean
+  copied: number
+  done: boolean
+  skipped: number
 }
 
 /** `store_read` request payload. */
@@ -889,7 +1178,27 @@ export type UpdateProjectPayload = {
 export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
+  /**
+   * Only on a turn the host sent for a routine, an idea, a group or a
+   * hand-off; never on one a person sent from the chat. Records of older
+   * hosts have none.
+   */
+  origin?: PromptOrigin
   sessionId: string
+  turnId?: string
+}
+
+/**
+ * The payload of a `user_steer` event: user input the agent took into its
+ * running turn. It belongs to the turn `turnId` and does not open a turn.
+ */
+export type UserSteerEvent = {
+  agentId: string
+  content: Array<unknown>
+  sessionId: string
+  /** Client id of this steer, echoed so the sender can match its draft. */
+  steerId?: string
+  /** The running turn the input joined (`None` for a turnless prompt). */
   turnId?: string
 }
 
@@ -1083,6 +1392,7 @@ export type WebTerminalRequestType =
   | 'get_git_status'
   | 'get_exit_code'
   | 'list_preserved'
+  | 'set_visibility'
 
 export const WebTerminalRequestTypeValues = [
   'authenticate',
@@ -1103,7 +1413,8 @@ export const WebTerminalRequestTypeValues = [
   'get_git_branch',
   'get_git_status',
   'get_exit_code',
-  'list_preserved'
+  'list_preserved',
+  'set_visibility'
 ] as const
 
 export type WebTerminalRoutesChanged = {
@@ -1207,8 +1518,12 @@ export type WsError = {
    * store and install handlers.
    */
   code: string
-  /** Set on `project_busy`: the live entities bound to the project. */
-  details?: ProjectBusyDetails
+  /**
+   * What else the client needs, shaped by `code`: `ProjectBusyDetails` on
+   * `project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`
+   * on `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted.
+   */
+  details?: unknown
   message: string
 }
 
@@ -1331,8 +1646,10 @@ export type WsEventType =
   | 'local_title_generated'
   | 'agent_working'
   | 'background_commands'
+  | 'prompt_suggestions'
   | 'gap'
   | 'heartbeat'
+  | 'user_steer'
   | 'question_request'
   | 'question_cancelled'
   | 'permission_resolved'
@@ -1349,6 +1666,7 @@ export type WsEventType =
   | 'device.paired'
   | 'device.approved'
   | 'device.revoked'
+  | 'device.enrolled'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1374,8 +1692,10 @@ export const WsEventTypeValues = [
   'local_title_generated',
   'agent_working',
   'background_commands',
+  'prompt_suggestions',
   'gap',
   'heartbeat',
+  'user_steer',
   'question_request',
   'question_cancelled',
   'permission_resolved',
@@ -1391,7 +1711,8 @@ export const WsEventTypeValues = [
   'routes.changed',
   'device.paired',
   'device.approved',
-  'device.revoked'
+  'device.revoked',
+  'device.enrolled'
 ] as const
 
 /**
@@ -1443,6 +1764,7 @@ export type WsRequest = {
 export type WsRequestType =
   | 'send_prompt'
   | 'cancel_prompt'
+  | 'steer_prompt'
   | 'stop_subagent'
   | 'set_config_option'
   | 'set_mode'
@@ -1473,6 +1795,11 @@ export type WsRequestType =
   | 'devices.revoke'
   | 'devices.approve'
   | 'devices.reject'
+  | 'devices.set_access'
+  | 'device_set_can_approve'
+  | 'devices.request_changes'
+  | 'devices.restore'
+  | 'devices.forget'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1487,6 +1814,7 @@ export type WsRequestType =
   | 'recover_session_snapshot'
   | 'get_session_cursor'
   | 'get_session_payload_tail'
+  | 'get_session_payload_before'
   | 'list_acp_catalog'
   | 'set_catalog_opt_in'
   | 'fetch_acp_registry_snapshot'
@@ -1504,6 +1832,7 @@ export type WsRequestType =
   | 'store_read'
   | 'store_write'
   | 'store_delete'
+  | 'store_migrate_legacy_device'
   | 'add_project'
   | 'update_project'
   | 'remove_project'
@@ -1514,6 +1843,54 @@ export type WsRequestType =
   | 'set_default_project'
   | 'subagent_settings_get'
   | 'subagent_settings_set'
+  | 'get_chat_mcp_servers'
+  | 'set_chat_mcp_servers'
+  | 'crew_list'
+  | 'crew_requests'
+  | 'crew_request_edit'
+  | 'crew_rules'
+  | 'crew_rule_set_enabled'
+  | 'crew_rule_delete'
+  | 'crew_rule_from_request'
+  | 'crew_always_asks'
+  | 'crew_routines'
+  | 'crew_routine_runs'
+  | 'crew_routine_save'
+  | 'crew_routine_approve'
+  | 'crew_routine_set_enabled'
+  | 'crew_routine_seen'
+  | 'crew_routine_run_now'
+  | 'crew_routine_cancel_run'
+  | 'crew_routine_delete'
+  | 'crew_routine_ask'
+  | 'crew_app_checks'
+  | 'crew_app_sample'
+  | 'crew_initiative'
+  | 'crew_initiative_set'
+  | 'crew_look_save'
+  | 'crew_look_delete'
+  | 'crew_idea_start'
+  | 'crew_idea_answer'
+  | 'crew_topic_unmute'
+  | 'crew_rule_offers'
+  | 'crew_rule_offer_answer'
+  | 'crew_done_alone'
+  | 'crew_member_upsert'
+  | 'crew_member_let_go'
+  | 'crew_group_upsert'
+  | 'crew_group_delete'
+  | 'crew_group_messages'
+  | 'crew_turn_steps'
+  | 'crew_group_send'
+  | 'crew_turn_stop'
+  | 'crew_turn_retry'
+  | 'crew_turn_continue'
+  | 'crew_handoffs'
+  | 'crew_set_paused'
+  | 'crew_member_open_chat'
+  | 'crew_member_memory'
+  | 'crew_member_memory_add'
+  | 'crew_member_memory_remove'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -1527,6 +1904,7 @@ export type WsRequestType =
   | 'start_claude_link_login'
   | 'finish_claude_link_login'
   | 'cancel_claude_login'
+  | 'claude_account_login'
   | 'list_codex_accounts'
   | 'list_codex_usage'
   | 'set_default_codex_account'
@@ -1579,10 +1957,18 @@ export type WsRequestType =
   | 'listeners_set_lan'
   | 'listeners_set_tunnel'
   | 'listeners_rotate_token'
+  | 'connect.status'
+  | 'connect.link'
+  | 'connect.unlink'
+  | 'connect.settings'
+  | 'connect.github_repos'
+  | 'projects.ensure_repo'
+  | 'http.invoke'
 
 export const WsRequestTypeValues = [
   'send_prompt',
   'cancel_prompt',
+  'steer_prompt',
   'stop_subagent',
   'set_config_option',
   'set_mode',
@@ -1613,6 +1999,11 @@ export const WsRequestTypeValues = [
   'devices.revoke',
   'devices.approve',
   'devices.reject',
+  'devices.set_access',
+  'device_set_can_approve',
+  'devices.request_changes',
+  'devices.restore',
+  'devices.forget',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',
@@ -1627,6 +2018,7 @@ export const WsRequestTypeValues = [
   'recover_session_snapshot',
   'get_session_cursor',
   'get_session_payload_tail',
+  'get_session_payload_before',
   'list_acp_catalog',
   'set_catalog_opt_in',
   'fetch_acp_registry_snapshot',
@@ -1644,6 +2036,7 @@ export const WsRequestTypeValues = [
   'store_read',
   'store_write',
   'store_delete',
+  'store_migrate_legacy_device',
   'add_project',
   'update_project',
   'remove_project',
@@ -1654,6 +2047,54 @@ export const WsRequestTypeValues = [
   'set_default_project',
   'subagent_settings_get',
   'subagent_settings_set',
+  'get_chat_mcp_servers',
+  'set_chat_mcp_servers',
+  'crew_list',
+  'crew_requests',
+  'crew_request_edit',
+  'crew_rules',
+  'crew_rule_set_enabled',
+  'crew_rule_delete',
+  'crew_rule_from_request',
+  'crew_always_asks',
+  'crew_routines',
+  'crew_routine_runs',
+  'crew_routine_save',
+  'crew_routine_approve',
+  'crew_routine_set_enabled',
+  'crew_routine_seen',
+  'crew_routine_run_now',
+  'crew_routine_cancel_run',
+  'crew_routine_delete',
+  'crew_routine_ask',
+  'crew_app_checks',
+  'crew_app_sample',
+  'crew_initiative',
+  'crew_initiative_set',
+  'crew_look_save',
+  'crew_look_delete',
+  'crew_idea_start',
+  'crew_idea_answer',
+  'crew_topic_unmute',
+  'crew_rule_offers',
+  'crew_rule_offer_answer',
+  'crew_done_alone',
+  'crew_member_upsert',
+  'crew_member_let_go',
+  'crew_group_upsert',
+  'crew_group_delete',
+  'crew_group_messages',
+  'crew_turn_steps',
+  'crew_group_send',
+  'crew_turn_stop',
+  'crew_turn_retry',
+  'crew_turn_continue',
+  'crew_handoffs',
+  'crew_set_paused',
+  'crew_member_open_chat',
+  'crew_member_memory',
+  'crew_member_memory_add',
+  'crew_member_memory_remove',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',
@@ -1667,6 +2108,7 @@ export const WsRequestTypeValues = [
   'start_claude_link_login',
   'finish_claude_link_login',
   'cancel_claude_login',
+  'claude_account_login',
   'list_codex_accounts',
   'list_codex_usage',
   'set_default_codex_account',
@@ -1718,7 +2160,14 @@ export const WsRequestTypeValues = [
   'listeners_status',
   'listeners_set_lan',
   'listeners_set_tunnel',
-  'listeners_rotate_token'
+  'listeners_rotate_token',
+  'connect.status',
+  'connect.link',
+  'connect.unlink',
+  'connect.settings',
+  'connect.github_repos',
+  'projects.ensure_repo',
+  'http.invoke'
 ] as const
 
 /** Any frame the host writes on `/ws`. */
@@ -1772,6 +2221,7 @@ export type WsWatchName =
   | 'ssh'
   | 'browser_screencast'
   | 'chat_activity'
+  | 'crew'
 
 export const WsWatchNameValues = [
   'projects',
@@ -1782,7 +2232,8 @@ export const WsWatchNameValues = [
   'terminals',
   'ssh',
   'browser_screencast',
-  'chat_activity'
+  'chat_activity',
+  'crew'
 ] as const
 
 /** `watch` reply payload. */

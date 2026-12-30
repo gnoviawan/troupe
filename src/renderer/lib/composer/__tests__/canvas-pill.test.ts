@@ -15,6 +15,8 @@ import {
   hasCanvasTokens,
   insertCanvasToken,
   isCanvasEnvelope,
+  isCanvasId,
+  normalizeCanvasIds,
   parseCanvasSegments,
   restoreCanvasLabels
 } from '@/lib/composer/canvas-tokens'
@@ -210,5 +212,22 @@ describe('canvas pill on the wire', () => {
         'Untitled'
       )
     ).toBe('Button and Card review')
+  })
+})
+
+describe('canvas ids', () => {
+  // An id goes into `node.get` params as a raw JSON number: only a canonical u64 is one.
+  it('accepts only canonical u64 decimals', () => {
+    expect(
+      normalizeCanvasIds(['012', '18446744073709551616', '18446744073709551615', '0'])
+    ).toEqual(['18446744073709551615', '0'])
+    expect(isCanvasId('7')).toBe(true)
+    expect(isCanvasId('007')).toBe(false)
+    expect(parseCanvasSegments(`${CANVAS_TOKEN_START}Hero\u001F012\uE00F`)).toEqual([
+      { kind: 'text', text: `${CANVAS_TOKEN_START}Hero\u001F012\uE00F` }
+    ])
+    expect(isCanvasEnvelope('<troupe-canvas ids="012" label="a">\nbody\n</troupe-canvas>')).toBe(
+      false
+    )
   })
 })

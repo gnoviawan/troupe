@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::origin::{CanonicalOrigin, OriginError, OriginPattern};
 use super::refusal::PolicyRefusal;
+use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
 
 /// Entries a policy list may hold. Bounds file size and UI length.
 pub const MAX_ALLOW_LIST: usize = 256;
@@ -140,6 +141,9 @@ pub struct AppPolicy {
     /// allow-listed. Off by default: public and local-network sites open
     /// without a prompt, but stay unvouched for sensitive actions.
     pub ask_before_opening_sites: bool,
+    /// Show the pixel effect over an agent's browser tab while the agent
+    /// works in it. On by default.
+    pub show_agent_overlay: bool,
     /// Pre-approvals honoured on global-profile tabs ("all projects").
     pub preapprovals: Vec<Preapproval>,
 }
@@ -152,6 +156,7 @@ impl Default for AppPolicy {
             global_profile_enabled: true,
             ask_before_password_submit: false,
             ask_before_opening_sites: false,
+            show_agent_overlay: true,
             preapprovals: Vec::new(),
         }
     }
@@ -171,6 +176,7 @@ pub enum AppPolicyOp {
     SetGlobalProfile(bool),
     SetAskBeforePasswordSubmit(bool),
     SetAskBeforeOpeningSites(bool),
+    SetShowAgentOverlay(bool),
     AddPreapproval(AppPreapproval),
     RemovePreapproval(Preapproval),
 }
@@ -277,6 +283,11 @@ impl AppPolicy {
                 self.ask_before_opening_sites = ask;
                 Ok(changed)
             }
+            AppPolicyOp::SetShowAgentOverlay(show) => {
+                let changed = self.show_agent_overlay != show;
+                self.show_agent_overlay = show;
+                Ok(changed)
+            }
             AppPolicyOp::AddPreapproval(AppPreapproval(item)) => {
                 set_membership(&mut self.preapprovals, item, true, MAX_PREAPPROVALS)
             }
@@ -308,9 +319,12 @@ pub fn preapproval_origin(
     }
 }
 
-/// Project ids name a file, so they are restricted to a safe charset.
+/// Project ids name a file, so they are restricted to a safe charset. Chats
+/// with no project share one id, which is refused: an approval saved under it
+/// would reach every such chat (#3547).
 pub fn validate_project_id(id: &str) -> Result<&str, PolicyRefusal> {
     let valid = !id.is_empty()
+        && id != UNASSIGNED_PROJECT_ID
         && id.len() <= 128
         && id
             .bytes()

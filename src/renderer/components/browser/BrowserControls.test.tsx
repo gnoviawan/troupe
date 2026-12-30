@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useBrowserSessionStore } from '@/stores/browser-session-store'
@@ -380,6 +380,10 @@ describe('BrowserControls', () => {
     fireEvent.click(visibleBtn)
     fireEvent.click(visibleBtn)
 
+    // The capture waits for the menu to stop covering the page and for two frames with the
+    // pins hidden before it asks: a fixed delay can end before that on a loaded runner.
+    await waitFor(() => expect(browserTabScreenshot).toHaveBeenCalledTimes(1))
+    fireEvent.click(visibleBtn)
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 60))
     })

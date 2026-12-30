@@ -29,7 +29,7 @@ interface MobileWorkspaceShellProps {
   handleAddGitHistoryTab: (paneId?: string) => void
   handleAddTerminal: (paneId: string | undefined) => void
   handleCloseTerminal: (id: string, tabId: string) => boolean
-  handleCloseEditorTab: (filePath: string) => boolean
+  handleCloseEditorTab: (filePath: string, paneId?: string) => boolean
   handleOpenProjectSettings: () => void
   handleOpenCommandHistory: () => void
   handleCreateTerminalInPane: (paneId: string, shellName?: string) => Promise<void>

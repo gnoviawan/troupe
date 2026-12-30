@@ -177,3 +177,15 @@ fn the_peeks_show_more_resets_when_the_peek_closes() {
     p.close();
     assert!(!p.shown_all());
 }
+
+#[test]
+fn a_held_panel_is_not_replaced_by_a_pending_one() {
+    let mut peek = Peek::default();
+    peek.open_now(chats("a"));
+    peek.hover(Target::Card("b".into()), true, 10.0);
+    assert!(!peek.tick(10.0 + OPEN_DELAY, true), "held: the open rename keeps project a's peek");
+    assert_eq!(peek.shown(), Some(&chats("a")));
+    assert_eq!(peek.next_wake(10.0 + OPEN_DELAY, true), None, "no busy wake while held");
+    assert!(peek.tick(10.0 + OPEN_DELAY + 0.1, false), "the hold ends: b's card opens");
+    assert_eq!(peek.shown(), Some(&Target::Card("b".into())));
+}

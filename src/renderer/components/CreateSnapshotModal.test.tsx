@@ -45,10 +45,10 @@ describe('CreateSnapshotModal', () => {
     const { rerender } = render(
       <CreateSnapshotModal isOpen onClose={vi.fn()} onCreateSnapshot={vi.fn()} />
     )
-    expect(screen.getByText('Create Snapshot')).toBeInTheDocument()
+    expect(screen.getByText('Create snapshot')).toBeInTheDocument()
 
     rerender(<CreateSnapshotModal isOpen={false} onClose={vi.fn()} onCreateSnapshot={vi.fn()} />)
-    await waitFor(() => expect(screen.queryByText('Create Snapshot')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Create snapshot')).not.toBeInTheDocument())
   })
 
   describe('mobile shell overlay back stack', () => {
@@ -62,7 +62,7 @@ describe('CreateSnapshotModal', () => {
       await pressSystemBack()
 
       expect(onClose).toHaveBeenCalledTimes(1)
-      await waitFor(() => expect(screen.queryByText('Create Snapshot')).not.toBeInTheDocument(), {
+      await waitFor(() => expect(screen.queryByText('Create snapshot')).not.toBeInTheDocument(), {
         timeout: 3000
       })
       expect(location.hash).toBe('#/base')

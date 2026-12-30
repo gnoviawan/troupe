@@ -7,14 +7,14 @@
           "key": "git/0",
           "name": "Changes",
           "role": "tab",
-          "states": ["checked"]
+          "states": ["selected"]
         },
         {
           "actions": ["click", "focus"],
           "key": "git/1",
           "name": "History",
           "role": "tab",
-          "states": ["unchecked"]
+          "states": ["unselected"]
         }
       ],
       "name": "Git view",

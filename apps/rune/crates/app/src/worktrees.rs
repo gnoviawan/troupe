@@ -45,6 +45,8 @@ pub enum WorktreeFetch {
     Remove { project: String, path: String },
     /// `/worktree/create-symlinks` after the switcher's create (non-blocking).
     SwitcherSymlinks,
+    /// `/worktree/create-symlinks` for a worktree the reconciler listed (best-effort).
+    ReconcilerSymlinks,
     /// `/worktree/resolve-base-branch` for a GitHub Start working's new worktree.
     HandoffBase,
 }
@@ -129,6 +131,8 @@ pub struct WorktreesUi {
     pub offline: bool,
     /// Each launcher's Workspace pick, by project.
     pub picks: crate::worktree_launch::Picks,
+    /// Empty chats' working-copy picks, by session (`useChatStartPickStore`).
+    pub start_picks: crate::chat_start_pick::StartPicks,
     /// A launch's worktree being made.
     pub launch: Option<crate::worktree_launch::LaunchCreate>,
     /// The progress card a chat launched into a new worktree shows, by session.
@@ -138,7 +142,28 @@ pub struct WorktreesUi {
     /// Launchers waiting for their agent's saved picks to restore the worktree choice: project
     /// to config.
     pub restore_waiting: BTreeMap<String, String>,
+    /// Empty chats whose first send makes a worktree and waits for their project's branch
+    /// list, by session, with what the Send captured.
+    pub start_waiting: BTreeMap<String, crate::chat_start_pick::StartWaiting>,
+    /// The empty chat whose waiting send is running again: it does not wait twice.
+    pub start_resuming: Option<String>,
+    /// The active project's re-list clock (`useWorktreeReconciler`).
+    pub reconciler: Reconciler,
 }
+
+/// `useWorktreeReconciler`: React re-lists the active project's worktrees when the Rail mounts
+/// and when the project changes, then every [`RECONCILE_EVERY_SECS`]. Here the clock is the
+/// project on screen and the poll's time.
+#[derive(Default)]
+pub struct Reconciler {
+    /// The project the clock runs for.
+    project: Option<String>,
+    /// When it lists again.
+    due: Option<f64>,
+}
+
+/// `RECONCILE_INTERVAL_MS`: the hook's re-list period.
+pub const RECONCILE_EVERY_SECS: f64 = 60.0;
 
 fn epoch_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
@@ -172,7 +197,7 @@ pub(crate) fn error_code(error: &HttpError) -> &str {
 
 impl State {
     pub(crate) fn project_by_id(&self, id: &str) -> Option<&Project> {
-        self.projects.store.projects.iter().find(|p| p.id == id)
+        self.session.projects.store.projects.iter().find(|p| p.id == id)
     }
 
     /// The New Worktree dialog for `project` (the rail's New worktree, the `worktreeCreate`
@@ -182,7 +207,7 @@ impl State {
             return;
         };
         // The project's create still running keeps its dialog: reopening shows it.
-        if self.worktrees.dialog.as_ref().is_some_and(|d| d.creating.is_some() && d.project == project) {
+        if self.session.worktrees.dialog.as_ref().is_some_and(|d| d.creating.is_some() && d.project == project) {
             self.overlays.open(NEW_WORKTREE);
             return;
         }
@@ -194,7 +219,7 @@ impl State {
             branches_loading: p.path.is_some(),
             ..Dialog::default()
         };
-        self.worktrees.dialog = Some(dialog);
+        self.session.worktrees.dialog = Some(dialog);
         self.overlays.open(NEW_WORKTREE);
         if p.path.is_some() {
             self.fetch_dialog_branches();
@@ -204,10 +229,10 @@ impl State {
 
     /// Reads the dialog project's branches (again, after a failed read).
     pub(crate) fn fetch_dialog_branches(&mut self) {
-        self.worktrees.branch_reads += 1;
-        let request = self.worktrees.branch_reads;
-        let Some(d) = &mut self.worktrees.dialog else { return };
-        let Some(path) = self.projects.store.projects.iter().find(|p| p.id == d.project).and_then(|p| p.path.clone()) else { return };
+        self.session.worktrees.branch_reads += 1;
+        let request = self.session.worktrees.branch_reads;
+        let Some(d) = &mut self.session.worktrees.dialog else { return };
+        let Some(path) = self.session.projects.store.projects.iter().find(|p| p.id == d.project).and_then(|p| p.path.clone()) else { return };
         d.branches_request = request;
         d.branches_loading = true;
         d.branches_failed = false;
@@ -229,7 +254,7 @@ impl State {
 
     pub(crate) fn close_new_worktree(&mut self) {
         self.overlays.close(NEW_WORKTREE);
-        self.worktrees.dialog = None;
+        self.session.worktrees.dialog = None;
     }
 
     pub(crate) fn worktree_request(&mut self, request: HttpRequest, tag: WorktreeFetch) {
@@ -245,8 +270,8 @@ impl State {
     /// reply that never comes.
     fn worktree_send(&mut self, request: HttpRequest, tag: WorktreeFetch, stream: bool) {
         #[cfg(test)]
-        self.worktrees.sent.push(request.clone());
-        if let Some(host) = &mut self.host {
+        self.session.worktrees.sent.push(request.clone());
+        if let Some(host) = &mut self.session.host {
             if stream {
                 host.stream(request, Fetch::Worktree(tag));
             } else {
@@ -255,7 +280,7 @@ impl State {
             return;
         }
         #[cfg(test)]
-        if !self.worktrees.offline {
+        if !self.session.worktrees.offline {
             return;
         }
         log::warn!("[worktree] no host link; {} fails", request.path);
@@ -270,12 +295,50 @@ impl State {
         self.reconcile_worktrees_at(project, root);
     }
 
+    /// `reconcileWorktreeOwnerOf`: after a branch switch in `cwd`, re-list the worktrees of the
+    /// project that lists it, so its chip and chats show the new branch now.
+    pub(crate) fn reconcile_worktree_owner_of(&mut self, cwd: &str) {
+        let key = model::workspace::normalize_path(cwd);
+        let lists = |p: &&Project| p.client.worktrees.as_deref().is_some_and(|ws| ws.iter().any(|w| model::workspace::normalize_path(&w.path) == key));
+        let Some(owner) = self.session.projects.store.projects.iter().find(lists).map(|p| p.id.clone()) else {
+            return;
+        };
+        log::info!("[worktree-reconciler] branch switch in a worktree of project {owner}: reconcile worktrees");
+        self.reconcile_worktrees(&owner);
+    }
+
+    /// `useWorktreeReconciler`: re-list the active project's worktrees when it comes on screen
+    /// (the hook's mount and project change) and every `RECONCILE_EVERY_SECS` after, so a
+    /// worktree made outside the app (`git worktree add`) shows up without a worktree action.
+    /// Returns when it lists next.
+    pub(crate) fn worktree_reconcile_tick(&mut self, now: f64) -> Option<f64> {
+        if self.session.status != client::link::Status::Live {
+            return None;
+        }
+        let Some(project) = self.active_project().map(|p| p.id.clone()) else {
+            return None;
+        };
+        if self.session.worktrees.reconciler.project.as_deref() != Some(project.as_str()) {
+            log::debug!("[worktree-reconciler] project on screen: re-list its worktrees");
+            self.session.worktrees.reconciler.project = Some(project.clone());
+            self.session.worktrees.reconciler.due = Some(now + RECONCILE_EVERY_SECS);
+            self.reconcile_worktrees(&project);
+            return self.session.worktrees.reconciler.due;
+        }
+        if self.session.worktrees.reconciler.due.is_some_and(|due| due <= now) {
+            log::debug!("[worktree-reconciler] minute up: re-list the active project's worktrees");
+            self.session.worktrees.reconciler.due = Some(now + RECONCILE_EVERY_SECS);
+            self.reconcile_worktrees(&project);
+        }
+        self.session.worktrees.reconciler.due
+    }
+
     /// `reconcileProjectWorktrees` when the caller already holds the root, as a group import does
     /// before the projects watch has listed the registration.
     pub(crate) fn reconcile_worktrees_at(&mut self, project: &str, root: String) {
-        self.worktrees.list_seq += 1;
-        let request = self.worktrees.list_seq;
-        self.worktrees.list_reads.insert(project.to_owned(), request);
+        self.session.worktrees.list_seq += 1;
+        let request = self.session.worktrees.list_seq;
+        self.session.worktrees.list_reads.insert(project.to_owned(), request);
         let http = HttpRequest {
             method: Method::Post,
             path: "/worktree/list".into(),
@@ -287,12 +350,12 @@ impl State {
 
     /// The name follows the branch while it is empty (`NewWorktreeModal`'s auto-fill effect).
     pub(crate) fn worktree_autoname(&mut self) -> bool {
-        let Some(d) = &mut self.worktrees.dialog else {
+        let Some(d) = &mut self.session.worktrees.dialog else {
             return false;
         };
         match d.form().auto_name() {
             Some(name) if name != d.name.text => {
-                d.name = TextEdit::new(&name);
+                d.name.replace_text(&name);
                 true
             }
             _ => false,
@@ -300,21 +363,21 @@ impl State {
     }
 
     pub(crate) fn worktree_pick_branch(&mut self, name: String) {
-        if let Some(d) = &mut self.worktrees.dialog {
+        if let Some(d) = &mut self.session.worktrees.dialog {
             d.selected_branch = name;
         }
     }
 
     pub(crate) fn worktree_dialog(&mut self, edit: impl FnOnce(&mut Dialog)) {
-        if let Some(d) = &mut self.worktrees.dialog {
+        if let Some(d) = &mut self.session.worktrees.dialog {
             edit(d);
         }
     }
 
     /// Create & open: validate, then stream the create with a live progress op.
     pub(crate) fn create_worktree(&mut self) {
-        let locked = self.projects.store.is_worktree_operation_locked;
-        let Some(d) = &self.worktrees.dialog else {
+        let locked = self.session.projects.store.is_worktree_operation_locked;
+        let Some(d) = &self.session.worktrees.dialog else {
             return;
         };
         if d.creating.is_some() || d.name.text.trim().is_empty() {
@@ -331,8 +394,8 @@ impl State {
         }
         let request = form.request(project.path.as_deref().unwrap_or_default());
         let progress = crate::ids::uuid();
-        self.worktrees.ops.insert(progress.clone(), Op::begin(Some(request.branch.clone())));
-        self.worktrees.dialog_create =
+        self.session.worktrees.ops.insert(progress.clone(), Op::begin(Some(request.branch.clone())));
+        self.session.worktrees.dialog_create =
             Some(DialogCreate { progress: progress.clone(), project: project.id.clone(), symlinks, root: request.project_path.clone() });
         self.worktree_dialog(|d| {
             d.creating = Some(progress.clone());
@@ -354,7 +417,7 @@ impl State {
         let WorktreeFetch::Create { progress } = tag else {
             return;
         };
-        let Some(op) = self.worktrees.ops.get_mut(progress) else {
+        let Some(op) = self.session.worktrees.ops.get_mut(progress) else {
             return;
         };
         match Frame::of(frame) {
@@ -378,7 +441,7 @@ impl State {
                 self.open_worktree_terminal(&project, path);
             }
             WorktreeFetch::List { project, root, request } => {
-                if self.worktrees.list_reads.get(&project) == Some(&request) {
+                if self.session.worktrees.list_reads.get(&project) == Some(&request) {
                     self.worktrees_listed(&project, &root, result);
                 }
             }
@@ -387,12 +450,18 @@ impl State {
             WorktreeFetch::Include { progress } => self.launch_include_copied(&progress, result),
             WorktreeFetch::Remove { project, path } => self.launch_worktree_removed(&project, &path, result),
             WorktreeFetch::SwitcherSymlinks => self.switcher_symlinked(result),
+            WorktreeFetch::ReconcilerSymlinks => {
+                // Best-effort, as the React reconciler's `ensureSymlinks` calls are.
+                if let Err(e) = &result {
+                    log::debug!("[worktree-reconciler] symlink setup failed code={}", error_code(e));
+                }
+            }
             WorktreeFetch::HandoffBase => self.github_handoff_base(result),
         }
     }
 
     fn worktree_branches(&mut self, project: &str, request: u64, result: Result<Value, HttpError>) {
-        let Some(d) = self.worktrees.dialog.as_mut().filter(|d| d.project == project && d.branches_request == request) else {
+        let Some(d) = self.session.worktrees.dialog.as_mut().filter(|d| d.project == project && d.branches_request == request) else {
             return;
         };
         d.branches_loading = false;
@@ -415,7 +484,7 @@ impl State {
         if self.is_launch_progress(progress) {
             return self.launch_created_worktree(result);
         }
-        if let Some((project, root)) = self.worktrees.abandoned.remove(progress) {
+        if let Some((project, root)) = self.session.worktrees.abandoned.remove(progress) {
             // A called-off launch's worktree landed after all: it goes (`removeLaunchWorktree`).
             return match result.and_then(|v| client::http::decode::<Listed>(v)) {
                 Ok(created) => self.remove_launch_worktree(&project, &root, &created.path),
@@ -423,15 +492,15 @@ impl State {
             };
         }
         let created = result.and_then(|v| client::http::decode::<Listed>(v));
-        self.worktrees.ops.remove(progress);
-        self.worktrees.collapsed.remove(progress);
+        self.session.worktrees.ops.remove(progress);
+        self.session.worktrees.collapsed.remove(progress);
         // Only the dialog's create holds the lock; any other reply leaves it.
-        let Some(job) = self.worktrees.dialog_create.take_if(|c| c.progress == progress) else {
+        let Some(job) = self.session.worktrees.dialog_create.take_if(|c| c.progress == progress) else {
             return;
         };
         self.projects_step(ProjectEvent::SetWorktreeOperationLock(false));
         // The dialog may have closed, or opened for another project, while git ran.
-        let shown = match self.worktrees.dialog.as_mut().filter(|d| d.creating.as_deref() == Some(progress)) {
+        let shown = match self.session.worktrees.dialog.as_mut().filter(|d| d.creating.as_deref() == Some(progress)) {
             Some(d) => {
                 d.creating = None;
                 true
@@ -552,6 +621,7 @@ impl State {
             Ok(listed) => listed,
             Err(e) => {
                 let c = error_code(&e);
+                log::debug!("[worktree-reconciler] list failed code={c}");
                 if (c == "NOT_A_GIT_REPO" || c == "GIT_NOT_FOUND") && p.client.is_git_repo != Some(false) {
                     self.update_client(project, ClientFields { is_git_repo: Some(false), ..ClientFields::default() });
                 }
@@ -560,10 +630,37 @@ impl State {
         };
         let stored = p.client.worktrees.clone().unwrap_or_default();
         let merged = wt::merge_worktrees(&stored, &listed, root, &model::snapshots::iso(epoch_ms()));
-        if merged != stored {
-            self.update_client(project, ClientFields { worktrees: Some(merged), ..ClientFields::default() });
+        // Only a repository has a listing: `git init` can have come after the last look, and one
+        // without a commit has no branch that would say so.
+        let is_git_repo = (p.client.is_git_repo != Some(true)).then_some(true);
+        let worktrees = (merged != stored).then_some(merged);
+        if is_git_repo.is_some() || worktrees.is_some() {
+            self.update_client(project, ClientFields { is_git_repo, worktrees, ..ClientFields::default() });
         }
         self.settle_pending_pick(project);
+        self.reconciler_symlinks(project, root);
+    }
+
+    /// `useWorktreeReconciler`'s `ensureSymlinks`: a worktree made outside Troupe (`git worktree
+    /// add`) gets the project's `symlinkDirs` on the next reconcile. Best-effort, as in React.
+    fn reconciler_symlinks(&mut self, project: &str, root: &str) {
+        let Some(p) = self.project_by_id(project) else {
+            return;
+        };
+        let dirs = p.client.symlink_dirs.clone().unwrap_or_default();
+        if p.client.is_git_repo != Some(true) || dirs.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = p.client.worktrees.clone().unwrap_or_default().into_iter().map(|w| w.path).collect();
+        for path in paths {
+            let request = HttpRequest {
+                method: Method::Post,
+                path: "/worktree/create-symlinks".into(),
+                body: Some(json!({ "projectPath": root, "worktreePath": path, "symlinkDirs": dirs.clone() })),
+                command_id: None,
+            };
+            self.worktree_request(request, WorktreeFetch::ReconcilerSymlinks);
+        }
     }
 
     fn update_client(&mut self, project: &str, client: ClientFields) {
@@ -575,8 +672,8 @@ impl State {
 
     /// Open or collapse a progress card.
     pub(crate) fn toggle_worktree_card(&mut self, progress: &str) {
-        if !self.worktrees.collapsed.remove(progress) {
-            self.worktrees.collapsed.insert(progress.to_owned());
+        if !self.session.worktrees.collapsed.remove(progress) {
+            self.session.worktrees.collapsed.insert(progress.to_owned());
         }
     }
 }

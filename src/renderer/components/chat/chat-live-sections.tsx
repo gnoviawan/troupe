@@ -1,4 +1,4 @@
-import { type ReactNode, useDeferredValue, useMemo } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { useAcpStoreVisible } from '@/hooks/use-acp-visible-store'
 import type { ContentBlock, SessionId, ToolCall } from '@/lib/acp-api'
 import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
@@ -7,14 +7,13 @@ import type { FilePathResolutionContext } from '@/lib/file-path-links'
 import { isPlanToolCall } from '@/lib/plan-session'
 import { type AcpState, type ChatMessage, useAcpStore } from '@/stores/acp-store'
 import { ChatMessageList } from './ChatMessageList'
-import { ChatStatusChips } from './ChatStatusChips'
 import { buildTimeline, consolidateThoughtGroups, spliceReloadMarker } from './chat-timeline'
 import { SubagentSurfaceProvider } from './SubagentSurface'
 
 /*
  * The parts of a chat that read its transcript (messages, tool calls, switch
  * markers). Each subscribes on its own, so a stream flush re-renders the
- * message list, the status rail and the subagent surface, and never the whole
+ * message list and the subagent surface, and never the whole
  * AgentChatPanel with its composer. Every selector is visibility-gated: a
  * hidden chat's flushes cost these nothing until its tab shows again.
  */
@@ -74,12 +73,17 @@ export function useChatTimelineEmpty(
 /**
  * The blocks of the latest user turn (drives Retry), as the same array the
  * store holds, so the panel re-renders only when the latest user turn changes.
+ * A steered message joined a running turn rather than opening one, so Retry
+ * re-sends the prompt that opened the turn.
  */
 export function useLastUserBlocks(sessionId: SessionId, isVisible: boolean): ContentBlock[] | null {
   return useAcpStoreVisible((s) => {
     const messages = s.messages?.[sessionId] ?? EMPTY_MESSAGES
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === 'user' && !messages[i].subagentUpdate) return messages[i].blocks
+      const message = messages[i]
+      if (message.role === 'user' && !message.subagentUpdate && !message.steered) {
+        return message.blocks
+      }
     }
     return null
   }, isVisible)
@@ -115,19 +119,8 @@ export function ChatTimelineView({
     isVisible
   )
   const reloadMark = useAcpStore((s) => s.agentReloadMarks?.[sessionId] ?? null)
-  // The transcript renders at low priority: a flush (or a replay's burst of
-  // updates) first commits nothing here, then React builds the timeline and
-  // the list in an interruptible background render. Typing, clicks and tab
-  // switches cut in ahead of it, and a newer flush restarts it instead of
-  // queueing behind it. On mount the values are not deferred, so a chat opens
-  // with its transcript on the first frame.
-  const deferredMessages = useDeferredValue(messages)
-  const deferredToolCalls = useDeferredValue(toolCalls)
-  const deferredSwitches = useDeferredValue(agentSwitches)
   const timeline = useMemo(() => {
-    const items = consolidateThoughtGroups(
-      buildTimeline(deferredMessages, deferredToolCalls, deferredSwitches)
-    )
+    const items = consolidateThoughtGroups(buildTimeline(messages, toolCalls, agentSwitches))
     // The worktree-creation progress row is a first-class timeline item
     // injected right after the FIRST user message (index 0 when no user
     // message exists — restart-without-prompt launches). `groupTurnActivity`
@@ -153,17 +146,10 @@ export function ChatTimelineView({
       )
     }
     return items
-  }, [
-    deferredMessages,
-    deferredToolCalls,
-    deferredSwitches,
-    worktreeProgressId,
-    reloadMark,
-    sessionId
-  ])
+  }, [messages, toolCalls, agentSwitches, worktreeProgressId, reloadMark, sessionId])
 
-  // The same element while nothing it reads changed, so the urgent render of
-  // a flush stops here and only the background render reaches the list.
+  // The same element while nothing it reads changed, so a flush that leaves
+  // the timeline unchanged stops here instead of reaching the list.
   return useMemo(
     () => (
       <ChatMessageList
@@ -186,14 +172,6 @@ export function ChatTimelineView({
       onRetry
     ]
   )
-}
-
-type StatusChipsProps = Omit<React.ComponentProps<typeof ChatStatusChips>, 'toolCalls' | 'messages'>
-
-/** The status rail (subagents, background commands, changes) fed from the live transcript. */
-export function LiveChatStatusChips(props: StatusChipsProps): React.JSX.Element | null {
-  const { messages, toolCalls } = useLiveTranscript(props.sessionId, props.isVisible ?? true)
-  return <ChatStatusChips {...props} toolCalls={toolCalls} messages={messages} />
 }
 
 type SubagentSurfaceProps = Omit<

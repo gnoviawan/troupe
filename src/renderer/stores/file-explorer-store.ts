@@ -12,7 +12,10 @@ function normalizePath(p: string): string {
 }
 
 function isPathWithinRoot(path: string, rootPath: string): boolean {
-  return path === rootPath || path.startsWith(`${rootPath}/`)
+  if (path === rootPath) return true
+  // A filesystem root (`/`, `C:/`) already ends with the separator.
+  const prefix = rootPath.endsWith('/') ? rootPath : `${rootPath}/`
+  return path.startsWith(prefix)
 }
 
 /**

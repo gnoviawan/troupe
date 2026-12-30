@@ -60,6 +60,46 @@ fn approval_is_refused_until_the_agent_is_known_on_this_host() {
     assert!(service.get(&created.id).unwrap().issues.is_empty());
 }
 
+#[test]
+fn only_a_claude_agent_node_may_start_sub_agents() {
+    let service = service();
+    let created = service.create("p1", "Review").unwrap();
+    let agent = |command: &str, args: &[&str]| AgentConfig {
+        config_id: Some("claude".to_string()),
+        name: "Claude".to_string(),
+        command: command.to_string(),
+        args: args.iter().map(|arg| (*arg).to_string()).collect(),
+        env: HashMap::new(),
+        allow_terminal: false,
+    };
+    service.engine().agents().record(&agent("codex-acp", &[]));
+    let graph = ops(json!([
+        { "op": "add_node", "node": { "id": "review", "label": "Review", "spec": {
+            "kind": "agent", "agent_id": "claude", "prompt": "Review the diff",
+            "output_schema": { "type": "string" }, "timeout_ms": 60_000, "max_attempts": 1,
+            "tools": ["read", "agents"] } } },
+        { "op": "connect", "edge": { "from": "trigger", "port": "out", "to": "review" } }
+    ]));
+    let applied = service.apply_ops(&created.id, 1, &graph).unwrap();
+    assert_eq!(
+        applied
+            .issues
+            .iter()
+            .map(|i| (i.code, i.message.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(
+            IssueCode::AgentSubagentsUnsupported,
+            "agent \"claude\" cannot start sub-agents; only Claude Agent can"
+        )]
+    );
+
+    service.engine().agents().record(&agent(
+        "npx",
+        &["-y", "@agentclientprotocol/claude-agent-acp@0.114.0"],
+    ));
+    assert_eq!(service.get(&created.id).unwrap().issues, vec![]);
+}
+
 #[tokio::test]
 async fn only_the_approved_revision_runs_and_a_rename_keeps_the_approval() {
     let service = service();

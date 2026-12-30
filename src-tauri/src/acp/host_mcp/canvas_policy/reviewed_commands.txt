@@ -25,14 +25,18 @@ arrange.roundToPixels
 arrange.spacing
 arrange.tidy
 board.addConnected
+board.codeBlock
 board.connector
 board.grid
 board.ink
 board.label
+board.mindMap
+board.mindMapAdd
 board.nextSticky
 board.reattach
 board.reshape
 board.setColor
+board.setLanguage
 board.setStyle
 board.shape
 board.stamp
@@ -74,6 +78,7 @@ collab.manageFile
 collab.openFile
 collab.peers
 collab.publish
+collab.reconnect
 collab.recoverFile
 collab.registerLinks
 collab.removePerson
@@ -104,6 +109,7 @@ component.bindProperty
 component.combineVariants
 component.create
 component.createMultiple
+component.createSet
 component.deleteProperty
 component.detach
 component.editProperty
@@ -222,6 +228,7 @@ image.savePreset
 inspect.assets
 inspect.code
 inspect.componentCode
+inspect.designContext
 inspect.properties
 inspect.readyForDev
 instance.create
@@ -303,6 +310,7 @@ page.move
 page.rename
 page.select
 page.setBackground
+page.setOpening
 paint.documentColors
 plugin.close
 plugin.directory.install
@@ -319,6 +327,7 @@ plugins.manage
 plugins.runLast
 pref.autoSave
 pref.highlightHover
+pref.invertZoom
 pref.keepTool
 pref.language
 pref.nudge
@@ -380,6 +389,7 @@ select.set
 selection.applyColorStyle
 selection.bindColorVariable
 selection.colors
+selection.createColorStyle
 selection.detachColor
 selection.selectColor
 selection.setPaint
@@ -426,6 +436,10 @@ text.caseTitle
 text.caseUpper
 text.create
 text.decoration
+text.direction
+text.directionAuto
+text.directionLtr
+text.directionRtl
 text.edit.begin
 text.edit.caret
 text.edit.end
@@ -471,9 +485,11 @@ text.underline
 text.weightDown
 text.weightUp
 text.wrapStyle
+tool.annotation
 tool.arrow
 tool.comment
 tool.connector
+tool.crosshair
 tool.ellipse
 tool.eraser
 tool.frame

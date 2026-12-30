@@ -41,7 +41,7 @@ fn label(rt: &Runtime<State>, key: &str) -> String {
 }
 
 /// Rests the pointer on `key` at app time `at`, then lets the hover intent run out.
-fn rest_on(rt: &mut Runtime<State>, key: &str, at: f64) {
+pub(crate) fn rest_on(rt: &mut Runtime<State>, key: &str, at: f64) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
     rt.state.now = at;
     rt.pointer_move(x, y);
@@ -55,7 +55,7 @@ fn leave(rt: &mut Runtime<State>) {
     rt.frame(0.1);
 }
 
-fn tick(rt: &mut Runtime<State>, now: f64) {
+pub(crate) fn tick(rt: &mut Runtime<State>, now: f64) {
     tick_focused(rt, now, None);
 }
 
@@ -138,7 +138,7 @@ fn the_project_card_shows_the_uncommitted_diff_stat_and_a_crash() {
     let mut rt = collapsed(0, json!({}));
     rt.update_if(|s, _| {
         let key = model::workspace::normalize_path("/w/alpha");
-        s.git.cache.diff_stats.insert(key, DiffStat { added: 13, removed: 3, files: None, root: None });
+        s.session.git.cache.diff_stats.insert(key, DiffStat { added: 13, removed: 3, files: None, root: None });
         true
     });
     rest_on(&mut rt, "project-item-p-a", 5.0);
@@ -148,7 +148,7 @@ fn the_project_card_shows_the_uncommitted_diff_stat_and_a_crash() {
     assert!(!present(&rt, "rail-project-card-crashed"));
     // A clean tree shows no stat.
     rt.update_if(|s, _| {
-        s.git.cache.diff_stats.clear();
+        s.session.git.cache.diff_stats.clear();
         true
     });
     rt.frame(0.3);
@@ -171,7 +171,7 @@ fn leaving_the_project_icon_closes_its_card_after_the_close_delay() {
 #[test]
 fn the_collapsed_rail_watches_each_projects_diff_stat_and_releases_them_when_expanded() {
     let mut rt = collapsed(0, json!({}));
-    rt.state.status = client::link::Status::Live;
+    rt.state.session.status = client::link::Status::Live;
     tick(&mut rt, 1.0);
     let watched: Vec<&str> = rt.state.rail.stat_watches.iter().map(String::as_str).collect();
     assert_eq!(watched, ["/w/alpha", "/w/beta", "/w/gamma"]);
@@ -244,7 +244,7 @@ fn the_peeks_show_more_is_its_own_and_resets_when_the_peek_closes() {
     assert!(present(&rt, "rail-peek-chat-chat-6"));
     assert_eq!(label(&rt, "rail-peek-show-more-p-a"), "Show less");
     // The collapsed rail's own list stays folded.
-    assert!(!rt.state.rail.shown_all.contains("p-a"));
+    assert!(!rt.state.rail.shown_all.contains("project:p-a"));
     assert!(!present(&rt, "rail-chat-chat-6"));
     rt.state.rail.peek.close();
     leave(&mut rt);
@@ -253,7 +253,7 @@ fn the_peeks_show_more_is_its_own_and_resets_when_the_peek_closes() {
     // And the collapsed rail's "···" leaves the peek folded.
     rt.state.rail.peek.close();
     leave(&mut rt);
-    rt.state.rail.shown_all.insert("p-a".into());
+    rt.state.rail.shown_all.insert("project:p-a".into());
     rt.frame(0.2);
     rest_on(&mut rt, "rail-chat-chat-0", 30.0);
     assert_eq!(label(&rt, "rail-peek-show-more-p-a"), "Show 2 more");
@@ -287,4 +287,29 @@ fn a_chat_menu_on_one_of_the_peeked_projects_rows_holds_the_peek() {
     rt.state.overlays.close(crate::rail::CHAT_MENU);
     tick(&mut rt, 21.1);
     assert_eq!(rt.state.rail.peek.shown(), None);
+}
+
+#[test]
+fn f2_on_a_collapsed_chat_icon_renames_it_in_the_peek_which_stays_up() {
+    let mut rt = collapsed(3, json!({}));
+    rt.update(|_, tx| tx.focus_when_shown("rail-chat-chat-1", false));
+    rt.frame(0.016);
+    rt.frame(0.032);
+    rt.key(KeyEvent { key: Key::Function(2), mods: Mods::default() });
+    rt.frame(0.05);
+    assert_eq!(rt.state.rail.peek.shown(), Some(&Target::Chats("p-a".into())), "the peek opens at once");
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD), "the field is drawn in the peek");
+    // Focus on the field (not a trigger) and the pointer away: the rename holds the peek.
+    tick_focused(&mut rt, 10.0, Some(crate::rail_forms::RENAME_FIELD));
+    tick_focused(&mut rt, 12.0, Some(crate::rail_forms::RENAME_FIELD));
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD));
+}
+
+#[test]
+fn a_chat_past_show_more_stays_in_the_peek_while_it_is_renamed() {
+    let mut rt = collapsed(7, json!({}));
+    rt.update(|s, tx| s.start_chat_rename("chat-6", "Chat 6", tx));
+    rt.frame(0.05);
+    assert!(!rt.state.rail.peek.shown_all(), "the peek list stays folded");
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD), "but the renamed row is drawn");
 }

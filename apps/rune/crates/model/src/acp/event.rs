@@ -17,6 +17,7 @@ use super::mcp::McpError;
 use super::picks::PickOptions;
 use super::prompt::{PromptSettled, SendOptions};
 use super::roster::{AgentBrowserTabClosedEvent, BrowserAgentTabEvent};
+use super::steer::{SteerSettled, UserSteerEvent};
 use super::session::{SessionClosedEvent, SessionCreatedEvent};
 use super::transcript::{
     CommandsUpdateEvent, HistoryPayload, MessageChunkEvent, PlanUpdateEvent,
@@ -25,7 +26,7 @@ use super::transcript::{
 use super::turn::{AgentWorkingEvent, BackgroundCommandsEvent, PromptCompleteEvent, TurnEnd};
 use super::types::{LogPoint, Object};
 use super::window::PayloadReadOutcome;
-use super::{Effect, RunId, import, launch};
+use super::{Effect, RunId, import, launch, launch_failed};
 
 /// One store action. The variant names are the TypeScript action names; an
 /// optional trailing argument is the event's host seq or log point.
@@ -33,6 +34,8 @@ use super::{Effect, RunId, import, launch};
 pub enum Event {
     #[serde(rename = "_onUserPrompt")]
     UserPrompt(UserPromptEvent, #[serde(default)] Option<f64>),
+    #[serde(rename = "_onUserSteer")]
+    UserSteer(UserSteerEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onMessageChunk")]
     MessageChunk(MessageChunkEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onToolCall")]
@@ -102,6 +105,9 @@ pub enum Event {
     /// The persist a [`Effect::DropSessionTranscript`] waited for ran.
     #[serde(rename = "dropSessionTranscript")]
     DropSessionTranscript(String),
+    /// The last chat tab of the session closed, in every project's tree.
+    #[serde(rename = "chatTabsClosed")]
+    ChatTabsClosed(String),
     #[serde(rename = "applySessionIndexSnapshot")]
     ApplySessionIndexSnapshot(Vec<Object>),
     #[serde(rename = "setMode")]
@@ -127,6 +133,9 @@ pub enum Event {
     /// none are saved.
     #[serde(skip_deserializing)]
     ComposerOptionsRead(Effect, Value),
+    /// The saved picks an [`Effect::ReadComposerOptions`] asked for could not be read.
+    #[serde(skip_deserializing)]
+    ComposerOptionsUnread(Effect),
     /// The wait an [`Effect::WaitForReadvertisedOptions`] started ran out.
     #[serde(skip_deserializing)]
     ReadvertiseWaitOver(RunId),
@@ -156,6 +165,10 @@ pub enum Event {
     AbandonOneShot(super::import::RequestId),
     #[serde(rename = "openHistorySession")]
     OpenHistorySession(super::history::OpenHistoryRequest),
+    /// The window left for another computer, and nothing the host was asked is answered any
+    /// more: every open from history ends as failed, with this message.
+    #[serde(skip_deserializing)]
+    EndHistoryOpens(String),
     /// The replay window an [`Effect::EndReplay`] asked to close.
     #[serde(skip_deserializing)]
     ReplayEnd(Effect),
@@ -166,6 +179,14 @@ pub enum Event {
     ),
     #[serde(rename = "cancelAgentSwitch")]
     CancelAgentSwitch(String),
+    /// A chat was sent with these saved picks (the agent's record under the launcher's own). It
+    /// keeps them, and doesn't read the record later, when it can hold another chat's.
+    #[serde(skip_deserializing)]
+    ChatStartsWith(String, Value),
+    /// Whoever asked for `applyPendingLauncherOptions` with this request went on without it:
+    /// what it did not set yet is not set any more.
+    #[serde(skip_deserializing)]
+    AbandonLauncherPicks(super::import::RequestId),
     /// Answered by `actionResolved` once every pick was tried.
     #[serde(rename = "applyPendingLauncherOptions")]
     ApplyPendingLauncherOptions(
@@ -184,6 +205,9 @@ pub enum Event {
     SetSelectedAgentConfigId(Option<String>),
     #[serde(rename = "retargetWarmPool")]
     RetargetWarmPool(String, String, String),
+    /// Rune only: the config, the folder and its project (`list_agent_models`).
+    #[serde(rename = "listAgentModels")]
+    ListAgentModels(String, String, Option<String>),
     #[serde(rename = "_onBrowserStopChanged")]
     BrowserStopChanged(Value),
     #[serde(rename = "setSwitchPendingOption")]
@@ -288,6 +312,10 @@ pub enum Event {
     RetryCrashedSession(String, #[serde(default)] Option<super::RetryWire>),
     #[serde(rename = "sendPrompt")]
     SendPrompt(String, String),
+    /// A new chat's first prompt waits for the launcher's picks; it comes with
+    /// [`SendOptions::leads_queue`].
+    #[serde(rename = "holdForLaunch")]
+    HoldForLaunch(String),
     #[serde(rename = "sendPromptBlocks")]
     SendPromptBlocks(String, Vec<Value>, #[serde(default)] Option<SendOptions>),
     #[serde(rename = "cancelPrompt")]
@@ -303,6 +331,9 @@ pub enum Event {
     /// The command an [`Effect::DispatchPrompt`] sent has settled.
     #[serde(rename = "promptSettled")]
     PromptSettled(PromptSettled),
+    /// The command an [`Effect::SteerPrompt`] sent has settled.
+    #[serde(rename = "steerSettled")]
+    SteerSettled(SteerSettled),
     /// The timer an [`Effect::RetryQueueAfter`] started ran out.
     #[serde(rename = "queueRetryDue")]
     QueueRetryDue(String, u64),
@@ -348,6 +379,15 @@ pub enum Event {
     CreateLaunchPlaceholder(launch::LaunchPlaceholder),
     #[serde(rename = "discardLaunchPlaceholder")]
     DiscardLaunchPlaceholder(String),
+    /// A launch failed to start its chat: the placeholder stays, stamped `error`.
+    #[serde(rename = "failChatLaunch")]
+    FailChatLaunch(launch_failed::FailedLaunch),
+    /// `retryFailedLaunch`'s first step; the app runs the launch.
+    #[serde(rename = "retryFailedLaunch")]
+    RetryFailedLaunch(String),
+    /// A retried launch ended with no verdict from the host: the chat is failed again.
+    #[serde(rename = "restampFailedLaunch")]
+    RestampFailedLaunch(String, String),
     #[serde(rename = "seedLaunchUserMessage")]
     SeedLaunchUserMessage(String, Vec<Value>),
     #[serde(rename = "clearLaunchingSession")]
@@ -411,6 +451,9 @@ pub enum Event {
     /// What an [`Effect::ReadSessionPayload`] read.
     #[serde(skip_deserializing)]
     SessionPayloadRead(Effect, PayloadReadOutcome),
+    /// An [`Effect::ReadAgentConfigs`] for this history open is over.
+    #[serde(skip_deserializing)]
+    AgentConfigsRead(super::history::OpenId),
     /// The user picked a permission option; none cancels the request.
     #[serde(rename = "respondPermission")]
     RespondPermission(String, #[serde(default)] Option<String>),

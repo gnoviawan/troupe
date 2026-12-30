@@ -28,9 +28,69 @@ def chunk(text, sid="mock-1"):
         "update": {"sessionUpdate": "agent_message_chunk",
                    "content": {"type": "text", "text": text}}}})
 
+# MOCK_MODES="<start>;<id>,<id>": the mode every new process starts in, also
+# for a chat it resumes, and the modes it offers. MOCK_MODE_OPTION=1 offers
+# them as a config option, "both" as modes too, where a switch of the mode does
+# not update the option. MOCK_SET_MODE_FAIL=1 refuses every switch. With
+# MOCK_SET_MODE_STAY the agent takes a switch and stays where it is, and says
+# so by its "mode" or by its "option". While the file MOCK_SET_MODE_HOLD exists
+# a switch waits, after writing the file with ".seen" added; it is refused if
+# one with ".fail" added exists, and taken without effect if one with ".stay"
+# does. If one with ".late" does, a switch of the mode writes that ".seen" and is
+# answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
+# second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
+# value an option of that kind starts with. MOCK_EFFORT="<start>;<id>,<id>"
+# offers an effort option every new process starts at <start>, also for a chat
+# it resumes; MOCK_EFFORT_FAIL=1 refuses to set it. MOCK_MODEL does the same for
+# the model, after it in the list. While the file MOCK_AUTO_APPROVE_FAIL exists
+# no switch of auto_approve is taken. With MOCK_RESUME_RESETS=1 a resumed session
+# starts with the first mode and those values again, and while the file
+# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=<n> it
+# answers resume number <n> a second after the next one, or refuses it when that
+# file exists by then, and with MOCK_LOAD_LATE=1 so each load. With
+# MOCK_REQUEST_LOG each request that opens or closes a session, or sets its mode
+# or an option, is added to that file, one per line.
+mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
+closes = []
+offered = [m for m in offered.split(",") if m]
+
+effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
+model, _, models = os.environ.get("MOCK_MODEL", "").partition(";")
+start_effort, start_model = effort, model
+
+def controls():
+    found = mode_controls()
+    for id, category, value, values in (
+            ("effort", "thought_level", effort, efforts), ("model", "model", model, models)):
+        if values:
+            found["configOptions"] = found.get("configOptions", []) + [{
+                "id": id, "name": id.title(), "category": category, "type": "select",
+                "currentValue": value, "options": [{"value": v, "name": v} for v in values.split(",")]}]
+    return found
+
+def mode_controls():
+    if not offered:
+        return {}
+    by_option = {"configOptions": [{
+        "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": mode, "options": [{"value": m, "name": m} for m in offered]}]}
+    by_mode = {"modes": {"currentModeId": mode,
+                         "availableModes": [{"id": m, "name": m} for m in offered]}}
+    if auto_approve is not None:
+        by_mode["configOptions"] = [{
+            "id": "auto_approve", "name": "Auto-approve", "type": "select",
+            "currentValue": auto_approve, "options": [{"value": v, "name": v} for v in ("true", "false")]}]
+    kind = os.environ.get("MOCK_MODE_OPTION")
+    return by_option if kind == "1" else dict(by_mode, **by_option) if kind == "both" else by_mode
+
 hung = None
+late = None
 auth = None
+client_caps = {}
 sessions = 0
+late_resumes = []
+until_late = int(os.environ.get("MOCK_RESUME_LATE", "0"))
 elicit_prompt = None
 for line in sys.stdin:
     line = line.strip()
@@ -38,6 +98,11 @@ for line in sys.stdin:
         continue
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
+    if "MOCK_REQUEST_LOG" in os.environ and method in (
+            "session/new", "session/load", "session/resume", "session/close",
+            "session/set_mode", "session/set_config_option"):
+        with open(os.environ["MOCK_REQUEST_LOG"], "a") as requests:
+            requests.write(json.dumps({"method": method, "params": msg["params"]}) + "\n")
     if method is None and rid == 950:
         # Codex device-code sign-in: accept waits for the login, then
         # completes the elicitation and resolves authenticate.
@@ -60,6 +125,7 @@ for line in sys.stdin:
             "url": "https://auth.example.com/device",
             "message": "Sign in and enter this code: ABCD-1234"}})
     elif method == "initialize":
+        client_caps = msg["params"].get("clientCapabilities", {})
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": True,
@@ -70,23 +136,87 @@ for line in sys.stdin:
         sessions += 1
         ids = os.environ.get("MOCK_SESSION_IDS")
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+        send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "auto_approve":
+        if os.path.exists(os.environ.get("MOCK_AUTO_APPROVE_FAIL", "")):
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock auto-approve refused"}})
+        else:
+            auto_approve = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": dict({"configOptions": []}, **controls())})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "model":
+        model = msg["params"]["value"]
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "effort":
+        if os.environ.get("MOCK_EFFORT_FAIL") == "1":
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock effort refused"}})
+        else:
+            time.sleep(float(os.environ.get("MOCK_EFFORT_DELAY", "0")))
+            effort = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+    elif method in ("session/set_mode", "session/set_config_option"):
+        wanted = msg["params"].get("modeId") or msg["params"].get("value")
+        hold = os.environ.get("MOCK_SET_MODE_HOLD", "")
+        if hold and os.path.exists(hold):
+            open(hold + ".seen", "w").close()
+            while os.path.exists(hold):
+                time.sleep(0.02)
+        failed = os.environ.get("MOCK_SET_MODE_FAIL") == "1" or (hold and os.path.exists(hold + ".fail"))
+        if failed or wanted not in offered:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock mode refused"}})
+        elif os.environ.get("MOCK_SET_MODE_STAY") or (hold and os.path.exists(hold + ".stay")):
+            says = {"mode": {"sessionUpdate": "current_mode_update", "currentModeId": mode},
+                    "option": dict(controls(), sessionUpdate="config_option_update")}
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"],
+                "update": says[os.environ.get("MOCK_SET_MODE_STAY", "mode")]}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        elif method == "session/set_mode" and hold and os.path.exists(hold + ".late"):
+            mode, late = wanted, rid
+            open(hold + ".seen", "w").close()
+        else:
+            asked, _, taken = os.environ.get("MOCK_SET_MODE_AS", "").partition("=")
+            mode = taken if wanted == asked else wanted
+            if mode != wanted:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": msg["params"]["sessionId"], "update": {
+                        "sessionUpdate": "current_mode_update", "currentModeId": mode}}})
+            send({"jsonrpc": "2.0", "id": rid,
+                  "result": {} if method == "session/set_mode" else controls()})
+            if late is not None:
+                time.sleep(0.2)
+                send({"jsonrpc": "2.0", "id": late, "result": {}})
+                late = None
     elif method == "session/prompt":
         text = msg["params"]["prompt"][0].get("text", "")
         if text == "ok":
             chunk("hello")
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "suggest":
+            # Claude Agent ACP: the predicted next prompt follows the turn's
+            # result, only for a client that advertised the capability.
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            if (client_caps.get("session") or {}).get("promptSuggestions") is not None:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": msg["params"]["sessionId"], "update": {
+                        "sessionUpdate": "prompt_suggestions_update",
+                        "suggestions": [{"prompt": [{"type": "text", "text": "Run the tests"}]}]}}})
+            else:
+                chunk("no prompt suggestions capability", msg["params"]["sessionId"])
         elif text == "autonomous":
             # Ends the turn, then keeps working with no prompt open.
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             time.sleep(0.3)
-            chunk("on my own")
+            chunk("on my own", msg["params"]["sessionId"])
         elif text == "background":
             # Claude Code's run_in_background: the call completes without
             # terminal_exit, which arrives after the turn ended.
             def tool(update):
                 send({"jsonrpc": "2.0", "method": "session/update", "params": {
-                    "sessionId": "mock-1", "update": dict(update, toolCallId="bg-1")}})
+                    "sessionId": msg["params"]["sessionId"],
+                    "update": dict(update, toolCallId="bg-1")}})
             tool({"sessionUpdate": "tool_call", "status": "pending", "title": "Terminal",
                   "kind": "execute", "_meta": {"terminal_info": {"terminal_id": "bg-1"}}})
             tool({"sessionUpdate": "tool_call_update",
@@ -101,7 +231,7 @@ for line in sys.stdin:
             # running, or a Claude Bash call waiting on its permission.
             status = "pending" if text == "ask-shell" else "in_progress"
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
-                "sessionId": "mock-1", "update": {
+                "sessionId": msg["params"]["sessionId"], "update": {
                     "sessionUpdate": "tool_call", "toolCallId": "sh-1", "status": status,
                     "title": "npm run watch", "kind": "execute",
                     "rawInput": {"command": "npm run watch"},
@@ -140,6 +270,53 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "Internal error",
                             "data": {"status": 400}}})
+        elif text == "oauthlock":
+            # Fail once with Claude Code's transient cross-process OAuth
+            # refresh lock wording, then answer the resend (issue #1471).
+            if not hasattr(sys, "oauth_lock_failed"):
+                sys.oauth_lock_failed = True
+                send({"jsonrpc": "2.0", "id": rid,
+                      "error": {"code": -32603,
+                                "message": "Internal error: Failed to refresh OAuth token: "
+                                           "another Claude Code process is refreshing it or "
+                                           "exited mid-refresh. This is usually transient; "
+                                           "retry in a minute, and if it persists close other "
+                                           "Claude Code processes or sign in again",
+                                "data": {"errorKind": "server_error"}}})
+            else:
+                chunk("recovered")
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "oauthlock-always":
+            # Always fail with Claude Code's OAuth refresh lock error and count
+            # attempts so budget exhaustion tests verify retries occurred.
+            marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oauthlock_always.count")
+            count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1
+            open(marker, "w").write(str(count))
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603,
+                            "message": "Internal error: Failed to refresh OAuth token: "
+                                       "another Claude Code process is refreshing it or "
+                                       "exited mid-refresh. This is usually transient; "
+                                       "retry in a minute, and if it persists close other "
+                                       "Claude Code processes or sign in again",
+                            "data": {"errorKind": "server_error"}}})
+        elif text == "oauthlock-cancel":
+            # Fail once with the OAuth refresh lock error and write a marker so
+            # the test can cancel during retry backoff and verify no resend occurs.
+            marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oauthlock_cancel.count")
+            count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1
+            open(marker, "w").write(str(count))
+            if count == 1:
+                send({"jsonrpc": "2.0", "id": rid,
+                      "error": {"code": -32603,
+                                "message": "Internal error: Failed to refresh OAuth token: "
+                                           "another Claude Code process is refreshing it or "
+                                           "exited mid-refresh. This is usually transient; "
+                                           "retry in a minute",
+                                "data": {"errorKind": "server_error"}}})
+            else:
+                chunk("unexpected-resend")
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text.startswith("codexlimit"):
             send({"jsonrpc": "2.0", "id": rid, "error": {
                 "code": -32603, "message": "Codex reached its usage limit",
@@ -195,6 +372,12 @@ for line in sys.stdin:
         elif text == "crash":
             chunk("partial")
             sys.exit(3)
+        elif text == "mode" or text.endswith("\nmode"):
+            chunk("mode=" + mode, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "effort":
+            chunk("effort=" + effort, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "pid":
             chunk("pid=%d" % os.getpid(), msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -213,10 +396,40 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": hung, "result": {"stopReason": "cancelled"}})
             hung = None
     elif method == "session/close":
+        time.sleep(float(os.environ.get("MOCK_CLOSE_DELAY", "0")))
+        # MOCK_CLOSE_HOLD=1: the first close waits, the second is refused, and
+        # the third answers both itself and the first.
+        closes.append(rid)
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 1:
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 2:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock close refused"}})
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1":
+            send({"jsonrpc": "2.0", "id": closes[0], "result": {}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
-    elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
+    elif (method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1"
+          and not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", ""))):
+        until_late -= 1
+        if until_late == 0:
+            late_resumes.append(rid)
+            continue
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
-        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        if os.environ.get("MOCK_RESUME_RESETS") == "1":
+            mode, auto_approve = start_mode, os.environ.get("MOCK_AUTO_APPROVE")
+            effort, model = start_effort, start_model
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+        if late_resumes:
+            time.sleep(1)
+            refused = {"error": {"code": -32603, "message": "mock resume refused"}}
+            if not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", "")):
+                refused = {"result": controls()}
+            send(dict({"jsonrpc": "2.0", "id": late_resumes.pop()}, **refused))
+    elif method == "session/load" and os.environ.get("MOCK_LOAD_LATE") == "1":
+        late_resumes.append(rid)
+    elif method == "session/load" and os.environ.get("MOCK_LOAD_OK") == "1":
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/load", "session/resume"):
         send({"jsonrpc": "2.0", "id": rid,
               "error": {"code": -32603, "message": "reopen reached the agent"}})
@@ -248,10 +461,10 @@ pub(crate) fn find_python() -> Option<&'static str> {
 }
 
 /// Applies the 1 s idle window for the lifetime of the guard.
-struct IdleTimeoutGuard;
+pub(crate) struct IdleTimeoutGuard;
 
 impl IdleTimeoutGuard {
-    fn set(secs: u64) -> Self {
+    pub(crate) fn set(secs: u64) -> Self {
         set_turn_idle_timeout_override(Some(secs));
         Self
     }
@@ -260,6 +473,22 @@ impl IdleTimeoutGuard {
 impl Drop for IdleTimeoutGuard {
     fn drop(&mut self) {
         set_turn_idle_timeout_override(None);
+    }
+}
+
+/// Applies a short OAuth-lock retry `(delay, budget)` for the lifetime of the guard.
+struct OauthLockRetryGuard;
+
+impl OauthLockRetryGuard {
+    fn set(delay: Duration, budget: Duration) -> Self {
+        set_oauth_lock_retry_override(Some((delay, budget)));
+        Self
+    }
+}
+
+impl Drop for OauthLockRetryGuard {
+    fn drop(&mut self) {
+        set_oauth_lock_retry_override(None);
     }
 }
 
@@ -377,9 +606,10 @@ struct Harness {
     dir: PathBuf,
     /// Durable store shared by relay and manager (`start_with_persistence`).
     persistence: Option<Arc<SessionPersistence>>,
-    // Field order matters: the override is cleared and the env restored before
+    // Field order matters: overrides are cleared and the env restored before
     // the serialization lock is released.
     _idle_timeout: Option<IdleTimeoutGuard>,
+    _oauth_lock_retry: Option<OauthLockRetryGuard>,
     _env: TurnTimeoutEnvGuard,
     _serial: tokio::sync::MutexGuard<'static, ()>,
 }
@@ -478,6 +708,7 @@ impl Harness {
             dir,
             persistence,
             _idle_timeout: None,
+            _oauth_lock_retry: None,
             _env: env,
             _serial: serial,
         })
@@ -486,6 +717,13 @@ impl Harness {
     /// Bound the next turns' idle window (cleared when the harness drops).
     fn set_idle_timeout(&mut self, secs: u64) {
         self._idle_timeout = Some(IdleTimeoutGuard::set(secs));
+    }
+
+    /// Shrink the OAuth refresh lock retry cadence and budget for the harness
+    /// lifetime (cleared before `TIMEOUT_TEST_LOCK` is released on drop).
+    fn set_oauth_lock_retry(&mut self, delay: Duration, budget: Duration) {
+        self._oauth_lock_retry = None;
+        self._oauth_lock_retry = Some(OauthLockRetryGuard::set(delay, budget));
     }
 
     fn request(&self, text: &str, turn_id: &str) -> PromptTurnRequest {
@@ -498,6 +736,7 @@ impl Harness {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some(turn_id.to_string()),
+            origin: crate::web::prompt_turn::TurnOrigin::User,
         }
     }
 
@@ -698,6 +937,158 @@ async fn provider_failure_carries_a_stable_code_on_the_event_and_the_reply() {
         .find(|(kind, _)| kind == "agent_error")
         .expect("agent_error event");
     assert!(payload.get("providerCode").is_none());
+    h.finish().await;
+}
+
+/// Issue #1471: a prompt the agent rejects with Claude Code's transient
+/// cross-process OAuth refresh lock error ("another Claude Code process is
+/// refreshing it") is resent inside the same accepted turn once the lock
+/// clears, so the message still goes through with no `agent_error` and one
+/// `end_turn` terminator.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_lock_failure_is_retried_and_the_turn_completes() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    h.set_oauth_lock_retry(Duration::from_millis(50), Duration::from_secs(5));
+    assert_eq!(h.run("oauthlock", "t1").await.unwrap(), StopReason::EndTurn);
+    let events = h.events_through_terminator().await;
+    assert_eq!(
+        kinds(&events),
+        vec!["user_prompt", "message_chunk", "prompt_complete"]
+    );
+    let done = terminators(&events);
+    assert_eq!(done[0]["stopReason"], "end_turn");
+    assert_eq!(done[0]["turnId"], "t1");
+    h.finish().await;
+}
+
+/// Issue #1471: when the OAuth refresh lock error persists past the retry
+/// budget, the turn retries until the budget expires, fails with the agent's
+/// own wording (one `error` terminator), and releases the turn claim so the
+/// next prompt runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_oauth_lock_failure_fails_the_turn_after_the_budget() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    h.set_oauth_lock_retry(Duration::from_millis(25), Duration::from_millis(75));
+    let error = h.run("oauthlock-always", "t1").await.unwrap_err();
+    assert!(
+        error.contains("Claude Code process is refreshing it"),
+        "{error}"
+    );
+    assert!(error.contains("Failed to refresh OAuth token"), "{error}");
+    let attempts: u32 = std::fs::read_to_string(h.dir.join("oauthlock_always.count"))
+        .expect("attempt counter written")
+        .trim()
+        .parse()
+        .expect("numeric attempt count");
+    assert!(
+        attempts >= 2,
+        "expected at least one retry before exhausting budget, got {attempts}"
+    );
+    let events = h.events_through_terminator().await;
+    assert_eq!(
+        kinds(&events),
+        vec!["user_prompt", "agent_error", "prompt_complete"]
+    );
+    assert_eq!(terminators(&events)[0]["stopReason"], "error");
+    assert_eq!(terminators(&events)[0]["turnId"], "t1");
+
+    // Turn claim was released cleanly so the next prompt runs.
+    assert_eq!(h.run("ok", "t2").await.unwrap(), StopReason::EndTurn);
+    h.finish().await;
+}
+
+/// Issue #1471: cancelling a turn while it is sleeping between OAuth refresh
+/// lock retries must end promptly as `cancelled` without waiting for
+/// `CANCEL_GRACE` (5 s) or resending the prompt to the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_during_oauth_lock_retry_backoff_ends_promptly_without_resending() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    // 600 ms is shorter than `CANCEL_GRACE` (5 s), so a retry sleep that
+    // ignored cancellation would fire during cancel grace and resend.
+    h.set_oauth_lock_retry(Duration::from_millis(600), Duration::from_secs(90));
+    let waiter = spawn_turn(&h, "oauthlock-cancel", "t1").await;
+
+    let marker = h.dir.join("oauthlock_cancel.count");
+    let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(
+            tokio::time::Instant::now() < wait_deadline,
+            "first oauthlock-cancel attempt never reached mock agent"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Let the driver task process the `-32603` error and enter the 600 ms backoff.
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    let cancelled_at = std::time::Instant::now();
+    h.acp
+        .cancel_prompt(&h.agent_id, h.session_id.clone())
+        .await
+        .expect("cancel prompt");
+    let outcome = tokio::time::timeout(RUN_TIMEOUT, waiter)
+        .await
+        .expect("cancelled turn resolves")
+        .expect("turn task joined");
+    let cancel_elapsed = cancelled_at.elapsed();
+    assert_eq!(outcome, Ok(StopReason::Cancelled));
+    assert!(
+        cancel_elapsed < Duration::from_millis(400),
+        "cancel during retry backoff should finish promptly, took {cancel_elapsed:?}"
+    );
+
+    let events = h.events_through_terminator().await;
+    assert_eq!(kinds(&events), vec!["user_prompt", "prompt_complete"]);
+    assert_eq!(terminators(&events)[0]["stopReason"], "cancelled");
+    assert_eq!(terminators(&events)[0]["turnId"], "t1");
+
+    // Even after the original 600 ms retry delay elapses, no resend reached the agent.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let attempts: u32 = std::fs::read_to_string(&marker)
+        .expect("attempt counter written")
+        .trim()
+        .parse()
+        .expect("numeric attempt count");
+    assert_eq!(attempts, 1, "cancelled retry must never resend the prompt");
+
+    // Turn claim was released cleanly so the next prompt runs.
+    assert_eq!(h.run("ok", "t2").await.unwrap(), StopReason::EndTurn);
+    h.finish().await;
+}
+
+/// A cancel that names a turn never hits the one that runs after it, nor the
+/// approval that one waits for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_that_names_a_turn_leaves_every_other_turn_alone() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    let cancel = |turn: &str| {
+        let (acp, turn) = (h.acp.clone(), turn.to_string());
+        let (agent, session) = (h.agent_id.clone(), h.session_id.clone());
+        async move { acp.cancel_turn(&agent, session, turn).await }
+    };
+    assert_eq!(cancel("t1").await, Ok(false), "nothing runs");
+    let waiter = spawn_turn(&h, "ask", "t2").await;
+    wait_for_activity(&h, |a| a.pending_permissions == 1).await;
+
+    assert_eq!(cancel("t1").await, Ok(false));
+    let activity = h.acp.agent_activity(&h.agent_id).await.expect("probe");
+    assert_eq!(activity.active_turns, 1);
+    assert_eq!(activity.pending_permissions, 1);
+
+    assert_eq!(cancel("t2").await, Ok(true));
+    let outcome = tokio::time::timeout(RUN_TIMEOUT, waiter)
+        .await
+        .expect("cancelled turn resolves")
+        .expect("turn task joined");
+    assert_eq!(outcome, Ok(StopReason::Cancelled));
+    let _ = h.events_through_terminator().await;
     h.finish().await;
 }
 
@@ -1670,3 +2061,68 @@ mod sign_in;
 
 #[path = "real_loop_elicitation_tests.rs"]
 mod elicitation;
+
+#[cfg(windows)]
+#[path = "real_loop_windows_tests.rs"]
+mod windows;
+
+/// The `suggestions` of every `prompt_suggestions` event in `log`, in order.
+fn suggestion_events(log: &EventLog) -> Vec<serde_json::Value> {
+    log.0
+        .lock()
+        .iter()
+        .filter(|(type_, _)| type_ == crate::acp::events::EVENT_PROMPT_SUGGESTIONS)
+        .map(|(_, payload)| payload["suggestions"].clone())
+        .collect()
+}
+
+/// An agent that predicts the next prompt (Claude Agent ACP 0.109+) sees the
+/// capability in `initialize` and sends `prompt_suggestions_update` after the
+/// turn. The raw router claims it before the typed handler: every sink hears
+/// one live `prompt_suggestions` event, and nothing of it reaches the durable
+/// log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_predicted_next_prompt_reaches_every_sink_and_is_never_persisted() {
+    let Some(h) = Harness::start_with_persistence().await else {
+        return;
+    };
+    let persistence = h.persistence.clone().expect("durable harness");
+    let turn = spawn_turn(&h, "suggest", "t1").await;
+    tokio::time::timeout(RUN_TIMEOUT, turn)
+        .await
+        .expect("the turn ends")
+        .expect("turn task")
+        .expect("turn ok");
+    let want = vec![serde_json::json!([{ "text": "Run the tests" }])];
+    for log in &h.logs {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while suggestion_events(log) != want {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "prompt_suggestions events {:?}, want {want:?}",
+                suggestion_events(log)
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    persistence.flush_all().await.unwrap();
+    let records = persistence
+        .replay_after_async(h.session_id.0.clone(), 0)
+        .await
+        .unwrap();
+    assert!(
+        records.iter().any(|r| r.type_ == "prompt_complete"),
+        "the turn is durable: {records:?}"
+    );
+    assert!(
+        !records.iter().any(|r| r.type_ == "prompt_suggestions"),
+        "a suggestion is never persisted: {records:?}"
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|r| r.payload.to_string().contains("no prompt suggestions capability")),
+        "the agent saw the capability"
+    );
+    h.finish().await;
+}

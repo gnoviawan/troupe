@@ -11,7 +11,6 @@ import { BrowserAgentIndicator } from '@/components/browser/BrowserAgentStop'
 import { armModelPick } from '@/components/chat/agent-model-selector/use-agent-switch'
 import { MODEL_CATEGORY } from '@/components/chat/chat-input-bar-config'
 import { SkillFilesProvider } from '@/components/chat/skill-file-links'
-import { openChangesTab } from '@/components/shell/column-tab-focus'
 import { TermulMark } from '@/components/TermulMark'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -24,6 +23,7 @@ import { useOskViewport } from '@/hooks/use-osk-viewport'
 import type { AvailableCommand, ContentBlock, PlanEntry, SessionId } from '@/lib/acp-api'
 import { formatAcpAgentError } from '@/lib/agents/acp-spawn-errors'
 import { CODEX_CLI_SIGNED_OUT_MESSAGE } from '@/lib/agents/codex-cli-auth'
+import { useChatOpenTiming } from '@/lib/chat-open-timing'
 import { retryWireBlocks } from '@/lib/composer/retry-wire'
 import type { SelectionContext } from '@/lib/composer/selection-context'
 import { logFrontendError } from '@/lib/log-api'
@@ -33,12 +33,12 @@ import { prepareChatKey, useAcpSession, useAcpStore, usePromptQueue } from '@/st
 import type { OptionValues } from '@/stores/acp-store/composer-options'
 import { isResumeFailureError } from '@/stores/acp-store/helpers'
 import { isLaunchPlaceholderSessionId } from '@/stores/acp-store/live-turn'
+import { sessionCanSteer } from '@/stores/acp-store/slices/prompt-steer'
 import { useConsentCardHost } from '@/stores/browser-consent-card-store'
 import { useIsConsentStripHosting } from '@/stores/browser-consent-strip-store'
 import { useSessionDrivesBrowser } from '@/stores/browser-control-store'
 import { useComuControlStore, useSessionDrivesComu } from '@/stores/comu-control-store'
 import { useConnectionStatusStore } from '@/stores/connection-status-store'
-import { useGitSheetStore } from '@/stores/git-sheet-store'
 import { hydrateGithubChatLinks } from '@/stores/github-chat-links-store'
 import { useProjectStore } from '@/stores/project-store'
 import { isAgentDeadError, sessionTurnBusy } from '@/stores/prompt-queue-orchestration'
@@ -55,12 +55,11 @@ import {
 import { BrowserConsentCard } from './BrowserConsentCard'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatErrorNotice } from './ChatErrorNotice'
-import { ChatInputBar } from './ChatInputBar'
+import { ChatInputBar, type ComposerSendResult } from './ChatInputBar'
 import { ChatStartContextRow } from './ChatStartContextRow'
-import { CHAT_GUTTER_X, COMPOSER_CARD_CLASS, STATUS_RAIL_GUTTER_X } from './chat-layout'
+import { CHAT_GUTTER_X, COMPOSER_CARD_CLASS } from './chat-layout'
 import {
   ChatTimelineView,
-  LiveChatStatusChips,
   LiveSubagentSurface,
   useChatTimelineEmpty,
   useLastUserBlocks
@@ -81,6 +80,7 @@ import { PlanPanel } from './PlanPanel'
 import { PromptReconcileNotice } from './PromptReconcileNotice'
 import { ReloadChatConfirmDialog } from './ReloadChatConfirmDialog'
 import { StoppedChatDock } from './StoppedChatDock'
+import { trackComposerSend } from './track-composer-send'
 import { useAdoptedLaunchSession } from './use-adopted-launch-session'
 import { useApprovalDock } from './use-approval-dock'
 import { useChatRehydrate } from './use-chat-rehydrate'
@@ -181,6 +181,7 @@ export function AgentChatPanel({
   )
   const promptAgentId = switching ? switchPreparedSession.agentId : (session?.agentId ?? null)
   const promptSessionId = switching ? switchPreparedSessionId : sessionId
+  const queueSteerJoinsTurn = useAcpStore((s) => sessionCanSteer(s, sessionId))
   const imageCapable = useAcpStore((s) =>
     promptAgentId
       ? Boolean(s.agents[promptAgentId]?.capabilities?.promptCapabilities?.image)
@@ -361,6 +362,7 @@ export function AgentChatPanel({
     session,
     hasHistoryEntry,
     hasDiscoveredReopenContext: discoveredReopenContext != null,
+    isAgentGone: agentRetired,
     isOpeningHistory,
     isRestoringChat,
     isLaunchingSession,
@@ -453,46 +455,51 @@ export function AgentChatPanel({
     [clearQueuedPrompts, sessionId]
   )
 
+  // Like a send (below), it first gets a stopped or crashed chat a new agent:
+  // the item then waits at the head of the queue for the open to dispatch it.
   const handleSendQueuedNow = useCallback(
     (queueId: string) => {
+      startAutoResume()
       void sendQueuedPromptNow(sessionId, queueId).catch((err) => {
         if (isAgentDeadError(err)) return
         toast.error('Could not send the queued message. Try again.')
       })
     },
-    [sendQueuedPromptNow, sessionId]
+    [sendQueuedPromptNow, sessionId, startAutoResume]
   )
 
-  // A send into a cleanly stopped chat starts the resume FIRST: the open marks
+  // A send into a cleanly stopped or crashed chat starts the resume FIRST: the open marks
   // `openingHistoryIds` synchronously, so `runPromptTurn` queues the prompt
   // and the open dispatches it once the agent is back.
   // An empty chat's first send applies its context-row pick (another folder
   // or a new worktree): the chat starts again there with this message.
   // `false` tells the composer nothing was sent, so it keeps the draft.
   const handleSend = useCallback(
-    (text: string): false | undefined => {
+    (text: string): ComposerSendResult => {
       const start = sendFromChatStart({ sessionId, blocks: [{ type: 'text', text }] })
+      if (typeof start !== 'string') {
+        return start.then((result) => (result === 'blocked' ? false : undefined))
+      }
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      void sendPrompt(sessionId, text).catch((err) => {
-        if (isAgentDeadError(err)) return
-        toast.error('Could not send your message. Try again.')
-      })
+      return trackComposerSend(sessionId, () => sendPrompt(sessionId, text))
     },
     [sendPrompt, sessionId, startAutoResume]
   )
 
   const handleSendBlocks = useCallback(
-    (blocks: ContentBlock[], displayBlocks?: ContentBlock[]): false | undefined => {
+    (blocks: ContentBlock[], displayBlocks?: ContentBlock[]): ComposerSendResult => {
       const start = sendFromChatStart({ sessionId, blocks, displayBlocks })
+      if (typeof start !== 'string') {
+        return start.then((result) => (result === 'blocked' ? false : undefined))
+      }
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      void sendPromptBlocks(sessionId, blocks, { displayBlocks }).catch((err) => {
-        if (isAgentDeadError(err)) return
-        toast.error('Could not send your message. Try again.')
-      })
+      return trackComposerSend(sessionId, () =>
+        sendPromptBlocks(sessionId, blocks, { displayBlocks })
+      )
     },
     [sendPromptBlocks, sessionId, startAutoResume]
   )
@@ -708,11 +715,10 @@ export function AgentChatPanel({
 
   // Desktop + web parity: the open-in-editor chain is transport-agnostic —
   // where `/fs/info` is loopback-guarded on remote peers, resolution falls
-  // back to the deliberately unguarded `/fs/read` open path (the same one
-  // the changed-files list in ChatStatusChips uses).
+  // back to the deliberately unguarded `/fs/read` open path.
   const projects = useProjectStore((state) => state.projects)
   const indexQuick = useAcpStore((state) =>
-    state.sessionIndex.some((entry) => entry.id === sessionId && entry.kind === 'quick')
+    state.sessionIndex.some((entry) => entry.id === sessionId && entry.kind !== undefined)
   )
   const quickChat = session?.kind === 'quick' || indexQuick
   const olderReadOnly = useQuickChatStore(
@@ -764,39 +770,16 @@ export function AgentChatPanel({
     questionId: approvalsLive ? (pendingQuestion?.questionId ?? null) : null,
     elicitationId: approvalsLive ? (pendingElicitation?.requestId ?? null) : null
   })
-  const openGitSheet = useGitSheetStore((s) => s.openGitSheet)
   // The mobile dock (prompts, or the composer)
   // reports its top edge so the toast stack clears it. The wrapper is a plain
   // box on the mobile shell and `display: contents` on desktop, so desktop
   // layout (the spacer's `flex-1`) is unchanged. The hook is also above the
   // early returns: the wrapper may mount long after the first render.
   const dockRef = useDockClearance(isMobileShell && isVisible)
-  // The status rail (subagents, background commands, changes) at the top right
-  // of the chat root. While it shows, the root says so (`data-status-rail`) and
-  // narrow desktop panes keep a right gutter clear of it. On the phone shell it
-  // floats below the plan bar with no gutter, so it never shifts the layout.
-  const [statusRailShown, setStatusRailShown] = useState(false)
-  const statusRail = session ? (
-    <LiveChatStatusChips
-      sessionId={session.id}
-      cwd={session.cwd}
-      projectId={session.projectId}
-      turnActive={session.activeTurn}
-      hideChanges={quickChat}
-      onOpenGitChanges={
-        quickChat
-          ? undefined
-          : (opener) =>
-              isMobileShell
-                ? openGitSheet(session.cwd, opener)
-                : openChangesTab(session.projectId, session.cwd)
-      }
-      hidden={(isMobileShell && osk.isOskOpen) || showTransportOverlay}
-      isVisible={isVisible}
-      onShownChange={setStatusRailShown}
-    />
-  ) : null
   const dockClassName = isMobileShell ? 'flex shrink-0 flex-col' : 'contents'
+
+  const showsPreload = isRestoringChat && !(session && (autoResumeActive || adoptedLaunch))
+  useChatOpenTiming(sessionId, isVisible && session != null && !showsPreload)
 
   // An automatic resume keeps the composer (and the draft being typed)
   // mounted; the "Resuming chat…" strip covers the reconnect instead. So does
@@ -819,7 +802,7 @@ export function AgentChatPanel({
     )
   }
 
-  if (isRestoringChat && !(session && (autoResumeActive || adoptedLaunch))) {
+  if (showsPreload) {
     return <ChatRestorePreload />
   }
 
@@ -933,7 +916,6 @@ export function AgentChatPanel({
       ref={rootRef}
       onFocus={onFocus}
       onBlur={onBlur}
-      data-status-rail={statusRailShown && !isMobileShell ? 'shown' : undefined}
       className="@container relative isolate flex h-full flex-col bg-terminal-bg"
       // Story 5.3 (T2.1): apply OSK spacer as bottom padding so the sticky
       // composer card stays visible above the on-screen keyboard. iOS Safari
@@ -955,7 +937,7 @@ export function AgentChatPanel({
         <div
           role="status"
           aria-live="polite"
-          className={`flex items-center gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground ${STATUS_RAIL_GUTTER_X}`}
+          className="flex items-center gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
         >
           <Spinner size={12} decorative />
           Resuming chat…
@@ -966,9 +948,7 @@ export function AgentChatPanel({
         !isLaunchingSession &&
         discoveredReopenContext &&
         session.lastError && (
-          <div
-            className={`flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive ${STATUS_RAIL_GUTTER_X}`}
-          >
+          <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
             <span>Failed to restore agent chat.</span>
             <button
               type="button"
@@ -995,20 +975,12 @@ export function AgentChatPanel({
           <span>{hostOffline ? 'Host offline' : 'Reconnecting…'}</span>
         </div>
       )}
-      {!isMobileShell && statusRail}
       <PlanPanel
         key={`plan-${session.id}`}
         entries={plan}
         defaultCollapsed={isMobileShell}
         forceCollapsed={compactDock}
       />
-      {isMobileShell && (
-        // Phone: the rail floats over the transcript just below the plan bar.
-        // A zero-height anchor, so it takes no layout and no gutter.
-        <div data-status-rail-anchor="" className="relative h-0 shrink-0">
-          {statusRail}
-        </div>
-      )}
       <ChatTimelineStage
         isEmptyChat={isEmptyChat}
         isMobileShell={isMobileShell}
@@ -1155,6 +1127,7 @@ export function AgentChatPanel({
             permission={pendingPermission && !isClosed ? pendingPermission : null}
             onRemoveQueued={handleRemoveQueued}
             onSendQueuedNow={handleSendQueuedNow}
+            queueSteerJoinsTurn={queueSteerJoinsTurn}
             onMoveQueued={handleMoveQueued}
             onClearQueued={handleClearQueued}
             commands={commands}

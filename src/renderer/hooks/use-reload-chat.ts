@@ -3,6 +3,7 @@ import { runningBackgroundCommands } from '@/components/chat/background-commands
 import { runningBackgroundSubagents } from '@/components/chat/subagent-strip'
 import { logFrontendError } from '@/lib/log-api'
 import { useAcpStore } from '@/stores/acp-store'
+import { isSessionAgentLive } from '@/stores/acp-store/subagent-lifecycle'
 import { reloadAgentChat, reloadChatBlockedReason } from '@/stores/reload-chat'
 import { useReloadConfirmStore } from '@/stores/reload-confirm-store'
 
@@ -35,7 +36,8 @@ export function useReloadChat(sessionId: string | null): {
       const state = useAcpStore.getState()
       const backgroundAgents = runningBackgroundSubagents(
         state.toolCalls[sessionId],
-        state.messages[sessionId]
+        state.messages[sessionId],
+        isSessionAgentLive(state, sessionId)
       ).length
       const backgroundCommands = runningBackgroundCommands(state.sessions[sessionId])
       if (backgroundAgents > 0 || backgroundCommands > 0) {

@@ -61,5 +61,133 @@
     "state": null
    }
   ]
+ },
+ {
+  "store": "settings-routes",
+  "name": "acp_time_limits",
+  "initial": null,
+  "steps": [
+   {
+    "event": {
+     "action": "getTimeLimits",
+     "args": []
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "GET",
+     "path": "/host/acp-time-limits",
+     "body": null,
+     "commandId": false
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setTurnTimeout",
+     "args": [
+      7200
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "POST",
+     "path": "/host/acp-time-limits",
+     "body": {
+      "limit": "turn",
+      "secs": 7200
+     },
+     "commandId": false
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setTurnIdleTimeout",
+     "args": [
+      600
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "POST",
+     "path": "/host/acp-time-limits",
+     "body": {
+      "limit": "turnIdle",
+      "secs": 600
+     },
+     "commandId": false
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setSessionNewTimeout",
+     "args": [
+      120
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "POST",
+     "path": "/host/acp-time-limits",
+     "body": {
+      "limit": "sessionNew",
+      "secs": 120
+     },
+     "commandId": false
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setSessionReopenTimeout",
+     "args": [
+      300
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "POST",
+     "path": "/host/acp-time-limits",
+     "body": {
+      "limit": "sessionReopen",
+      "secs": 300
+     },
+     "commandId": false
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setTurnTimeout",
+     "args": [
+      null
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "POST",
+     "path": "/host/acp-time-limits",
+     "body": {
+      "limit": "turn",
+      "secs": null
+     },
+     "commandId": false
+    },
+    "state": null
+   }
+  ]
  }
 ]

@@ -15,7 +15,7 @@ fn host() -> Host {
 }
 
 fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -28,13 +28,17 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
 /// A chat tab showing chat-1, at `size` (a phone below 768 points).
 fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
+        // The field stays disabled until a host is set. A quiet host starts no socket thread.
+        if s.session.host.is_none() {
+            s.session.host = Some(crate::host::Host::quiet());
+        }
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -54,7 +58,7 @@ fn message(id: &str, role: &str, text: &str) -> model::acp::types::ChatMessage {
 fn with_history(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
         let messages = vec![message("1", "user", "first"), message("2", "agent", "reply"), message("3", "user", "second")];
-        s.chat.acp.messages.insert("chat-1".into(), messages);
+        s.session.chat.acp.messages.insert("chat-1".into(), messages);
         true
     });
     rt.frame(0.06);
@@ -72,16 +76,37 @@ fn typed(rt: &mut Runtime<State>, text: &str) {
     rt.frame(0.1);
 }
 
-/// ArrowUp or ArrowDown in the chat's field, as its key hook gets it. The view hands the key to
-/// the hook only while the field is enabled, which needs a host link these tests do not open.
-fn recall(rt: &mut Runtime<State>, key: Key) -> bool {
-    let mut took = false;
-    rt.update_if(|s, tx| {
-        took = s.composer_history_key(&host(), &KeyEvent { key: key.clone(), mods: Mods::default() }, tx);
-        took
+fn field_focused(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && e.focused)
+}
+
+/// Focus the field without a click, so the caret stays where the text left it.
+fn focus_field(rt: &mut Runtime<State>, key: &str) {
+    if field_focused(rt, key) {
+        return;
+    }
+    let key = key.to_owned();
+    rt.update_if(move |_, tx| {
+        tx.focus(key.clone(), true);
+        true
     });
-    rt.frame(0.1);
-    took
+    rt.frame(0.02);
+}
+
+fn history_hits(rt: &Runtime<State>, host: &Host) -> u32 {
+    rt.state.draft(host).map(|d| d.history_hits).unwrap_or(0)
+}
+
+/// ArrowUp or ArrowDown through the focused field's live key path.
+fn recall(rt: &mut Runtime<State>, key: Key) -> bool {
+    focus_field(rt, FIELD);
+    let before = history_hits(rt, &host());
+    press(rt, key);
+    history_hits(rt, &host()) != before
+}
+
+fn caret_at(rt: &Runtime<State>) -> usize {
+    rt.state.draft(&host()).map(|d| d.edit.range().1).unwrap_or(0)
 }
 
 fn draft(rt: &Runtime<State>) -> String {
@@ -191,7 +216,7 @@ fn a_send_or_a_queue_edit_ends_the_browse_for_good() {
 fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        s.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", "see @")]);
+        s.session.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", "see @")]);
         true
     });
     assert!(recall(&mut rt, Key::Up));
@@ -199,12 +224,103 @@ fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
     let chat = ui::composer::menu::Item {
         label: "Other".into(),
         description: None,
-        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None }),
+        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None, age: "now".into() }),
     };
     let mut tx = rune::Tx::default();
     rt.state.composer_pick(&host(), &chat, &mut tx);
     assert_eq!(rt.state.history_position(&host()), None);
     assert!(rt.state.draft(&host()).is_some_and(|d| d.history.nav.index.is_none()), "nothing for an undo to revive");
+}
+
+#[test]
+fn a_prompt_that_lands_mid_browse_does_not_shift_it() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    rt.update_if(|s, _| {
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(message("4", "user", "third"));
+        true
+    });
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "first", "the next older one, not the same again");
+    assert_eq!(rt.state.history_position(&host()), Some((2, 2)));
+    assert!(recall(&mut rt, Key::Down) && recall(&mut rt, Key::Down));
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "third", "a new browse has it");
+}
+
+#[test]
+fn two_arrows_in_one_frame_read_the_recalled_prompts_own_lines() {
+    let mut rt = desktop();
+    let long = wrapped_prompt();
+    rt.update_if(|s, _| {
+        let messages = vec![message("1", "user", "first"), message("2", "user", &long)];
+        s.session.chat.acp.messages.insert("chat-1".into(), messages);
+        true
+    });
+    rt.frame(1.0);
+    focus_field(&mut rt, FIELD);
+    for _ in 0..2 {
+        rt.key(KeyEvent { key: Key::Up, mods: Mods::default() });
+    }
+    rt.frame(0.1);
+    assert_eq!(rt.state.history_position(&host()), Some((1, 2)), "the second Up goes up a line of the long prompt");
+    assert!(caret_at(&rt) < draft(&rt).len(), "and it did move the caret");
+}
+
+#[test]
+fn undoing_a_note_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "second");
+    rt.update_if(|s, tx| {
+        s.session.chat.notes.by_chat.insert(
+            "chat-1".into(),
+            vec![model::notes::ThreadNote { id: "n1".into(), comment: "Remember this".into(), ..Default::default() }],
+        );
+        s.mention_note("chat-1", "n1", tx);
+        true
+    });
+    assert_ne!(draft(&rt), "second", "the note pill is in the field");
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        // The field reports the undo as a change, as a keystroke does.
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown does not walk the old browse");
+    assert_eq!(draft(&rt), "second");
+}
+
+#[test]
+fn undoing_a_selection_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    rt.update_if(|s, tx| {
+        s.session.chat.selection.held = Some(crate::chat_selection::Held {
+            session: "chat-1".into(),
+            context: ui::composer::Context { text: "selected line".into(), language: None },
+            source: None,
+            dragging: false,
+            cleared: false,
+        });
+        s.session.chat.selection.laid_out.replace(Some("chat-1".into()));
+        assert!(s.add_selection_context(tx), "the selection becomes a pill");
+        true
+    });
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
 }
 
 #[test]
@@ -218,6 +334,80 @@ fn arrow_up_off_the_first_line_moves_the_caret_instead() {
     assert!(!recall(&mut rt, Key::Up), "the caret is on the second line");
     assert!(!recall(&mut rt, Key::Down), "no browse runs");
     assert_eq!(draft(&rt), "one\ntwo");
+}
+
+/// Long enough to wrap in the desktop composer, which is wide.
+fn wrapped_prompt() -> String {
+    "alpha bravo charlie delta echo foxtrot ".repeat(40)
+}
+
+#[test]
+fn arrow_up_on_a_wrapped_line_with_a_pill_moves_by_the_visual_line_first() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    rt.update_if(|s, tx| {
+        s.draft_mut(&host()).edit.insert(&wrapped_prompt());
+        let note = model::notes::ThreadNote { id: "n1".into(), comment: "Remember this".into(), ..Default::default() };
+        s.session.chat.notes.by_chat.insert("chat-1".into(), vec![note]);
+        s.mention_note("chat-1", "n1", tx);
+        true
+    });
+    rt.frame(1.0);
+    let (text, end) = (draft(&rt), caret_at(&rt));
+    assert!(!recall(&mut rt, Key::Up), "the caret is on the last line, not the first");
+    assert_eq!(draft(&rt), text);
+    assert!(caret_at(&rt) < end, "it goes up a line");
+}
+
+#[test]
+fn arrow_up_on_a_soft_wrapped_line_moves_by_the_visual_line_first() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    let long = wrapped_prompt();
+    typed(&mut rt, &long);
+    let (line, lines) = rt.input_visual_line(FIELD).expect("the field is laid out");
+    assert!(lines > 1 && line + 1 == lines, "the prompt wraps, and the caret is on its last line");
+    let end = caret_at(&rt);
+    assert!(!recall(&mut rt, Key::Up), "ArrowUp moves up a visual line");
+    assert_eq!(draft(&rt), long, "history stays put");
+    assert_eq!(rt.state.history_position(&host()), None);
+    assert!(caret_at(&rt) < end, "the caret left the last visual line");
+    let mut recalled = false;
+    for _ in 0..48 {
+        if recall(&mut rt, Key::Up) {
+            recalled = true;
+            break;
+        }
+    }
+    assert!(recalled, "ArrowUp on the first visual line recalls");
+    assert_eq!(draft(&rt), "second");
+    assert_eq!(rt.state.history_position(&host()), Some((1, 2)));
+}
+
+#[test]
+fn arrow_down_on_a_soft_wrapped_line_moves_by_the_visual_line_first() {
+    let mut rt = desktop();
+    let long = wrapped_prompt();
+    rt.update_if(|s, _| {
+        s.session.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", &long)]);
+        true
+    });
+    rt.frame(0.06);
+    crate::tests::tap(&mut rt, FIELD);
+    assert!(recall(&mut rt, Key::Up), "ArrowUp on the empty field recalls the long prompt");
+    assert_eq!(draft(&rt), long);
+    assert_eq!(rt.state.history_position(&host()), Some((1, 1)));
+    assert!(!recall(&mut rt, Key::Up), "ArrowUp moves up a visual line inside the prompt");
+    assert_eq!(draft(&rt), long);
+    let at = caret_at(&rt);
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown moves down a visual line");
+    assert_eq!(draft(&rt), long);
+    assert!(caret_at(&rt) > at, "the caret moved down");
+    assert_eq!(rt.state.history_position(&host()), Some((1, 1)));
+    assert!(recall(&mut rt, Key::Down), "ArrowDown on the last visual line restores the draft");
+    assert_eq!(draft(&rt), "");
+    assert_eq!(rt.state.history_position(&host()), None);
 }
 
 #[test]
@@ -257,6 +447,64 @@ fn queued() -> Runtime<State> {
     }
     assert_eq!(queue_ids(&rt.state), ["second", "third"]);
     rt
+}
+
+fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}")).opacity
+}
+
+/// Issue 3335: an agent that steers mid-turn shows Steer without a hover; Edit and Remove, and
+/// Steer on an agent it would stop, still wait for one.
+#[test]
+fn steer_shows_at_rest_when_the_agent_joins_the_running_turn() {
+    let steer = "composer-chat-chat-1-queue-steer-0";
+    let remove = "composer-chat-chat-1-queue-remove-0";
+    let mut rt = queued();
+    rt.pointer_move(1.0, 1.0);
+    rt.settle_all();
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (0.0, 0.0), "a Steer that stops the turn waits for a hover");
+
+    rt.update_if(|s, _| {
+        let agent = s.session.chat.acp.sessions["chat-1"].agent_id.clone();
+        s.session.chat.acp.agents.insert(agent.clone(), json!({ "id": agent, "capabilities": { "_meta": { "steering": { "supported": true } } } }));
+        true
+    });
+    rt.frame(0.2);
+    rt.settle_all();
+    assert!(rt.state.session.chat.acp.session_can_steer("chat-1"));
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (1.0, 0.0));
+
+    let (x, y) = rt.find(steer).expect("Steer");
+    rt.pointer_move(x, y);
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (1.0, 1.0), "the row's hover shows the rest");
+}
+
+/// The handle waits with Edit and Remove: for the row's hover, or for keyboard focus.
+#[test]
+fn a_queue_handle_shows_on_the_rows_hover_or_its_own_focus() {
+    let mut rt = queued();
+    let grip = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("composer-chat-chat-1-queue-grip-")).expect("a handle");
+    rt.pointer_move(1.0, 1.0);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 0.0);
+
+    let (x, y) = rt.find("composer-chat-chat-1-queue-steer-0").expect("the row");
+    rt.pointer_move(x, y);
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 1.0);
+
+    rt.pointer_move(1.0, 1.0);
+    let to = grip.clone();
+    rt.update_if(|_, tx| {
+        tx.focus(to, true);
+        true
+    });
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 1.0, "keyboard focus shows it too");
 }
 
 #[test]
@@ -300,7 +548,7 @@ fn the_handle_moves_a_prompt_by_arrow_keys_and_by_drag() {
 fn escape_stops_the_agents_own_work_outside_a_turn() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
         session.agent_working = Some(true);
         session.active_turn = false;
         session.open_turn_id = None;
@@ -323,20 +571,20 @@ fn a_chat_switch_ends_the_browse_and_keeps_the_recalled_text() {
     assert!(recall(&mut rt, Key::Up));
     assert_eq!(draft(&rt), "second");
     let tab = |s: &State| {
-        let leaf = model::workspace::leaves(s.workspace.root()).into_iter().next().expect("a pane");
+        let leaf = model::workspace::leaves(s.session.workspace.root()).into_iter().next().expect("a pane");
         (leaf.id.clone(), leaf.active_tab_id.clone().expect("a tab"))
     };
     let (pane, chat_tab) = tab(&rt.state);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-2", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
         s.end_unseen_history();
         true
     });
     rt.frame(0.2);
     assert_ne!(tab(&rt.state).1, chat_tab, "chat-2 shows");
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::SetActiveTab(pane.clone(), chat_tab.clone()));
+        s.session.workspace.step(model::workspace::Event::SetActiveTab(pane.clone(), chat_tab.clone()));
         s.end_unseen_history();
         true
     });
@@ -358,7 +606,7 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     let show = |rt: &mut Runtime<State>, id: &str, t: f64| {
         let id = id.to_string();
         rt.update_if(move |s, _| {
-            if !s.chat.acp.sessions.contains_key(&id) {
+            if !s.session.chat.acp.sessions.contains_key(&id) {
                 s.install_new_chat(&id, "agent-1");
             }
             s.new_chat.quick = Some(crate::new_chat::QuickView::Chat(id.clone()));
@@ -375,20 +623,15 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     show(&mut rt, "quick-a", 0.1);
     rt.update_if(|s, _| {
         let messages = vec![message("1", "user", "first"), message("2", "agent", "reply"), message("3", "user", "second")];
-        s.chat.acp.messages.insert("quick-a".into(), messages);
+        s.session.chat.acp.messages.insert("quick-a".into(), messages);
         true
     });
     rt.frame(0.15);
     crate::tests::tap(&mut rt, field);
     typed(&mut rt, "dr");
-    let mut took = false;
-    let up = KeyEvent { key: Key::Up, mods: Mods::default() };
-    rt.update_if(|s, tx| {
-        took = s.composer_history_key(&a, &up, tx);
-        took
-    });
-    rt.frame(0.2);
-    assert!(took, "ArrowUp recalls in the quick chat");
+    let before = history_hits(&rt, &a);
+    press(&mut rt, Key::Up);
+    assert!(history_hits(&rt, &a) > before, "ArrowUp recalls in the quick chat");
     let text = |rt: &Runtime<State>| rt.state.draft(&a).map(|d| d.edit.text.clone()).unwrap_or_default();
     assert_eq!(text(&rt), "second");
     assert!(crate::tests::present(&rt, hint), "the History hint shows while browsing");
@@ -398,13 +641,10 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     assert_eq!(text(&rt), "second", "the recalled prompt stays as an ordinary draft");
     assert_eq!(rt.state.history_position(&a), None, "the browse ended");
     assert!(!crate::tests::present(&rt, hint), "no History hint");
-    let down = KeyEvent { key: Key::Down, mods: Mods::default() };
-    rt.update_if(|s, tx| {
-        took = s.composer_history_key(&a, &down, tx);
-        took
-    });
-    rt.frame(0.5);
-    assert!(!took, "ArrowDown no longer walks back to the old draft");
+    focus_field(&mut rt, field);
+    let before = history_hits(&rt, &a);
+    press(&mut rt, Key::Down);
+    assert_eq!(history_hits(&rt, &a), before, "ArrowDown no longer walks back to the old draft");
     assert_eq!(text(&rt), "second");
 }
 
@@ -475,3 +715,28 @@ fn a_reorder_says_its_new_place_in_a_polite_live_region() {
     assert_eq!(queue_ids(&rt.state), ["second", "third"]);
     assert_eq!(queue_live(&rt).as_deref(), Some("Moved to place 2 of 2"), "a drag says them too");
 }
+
+/// An empty chat of a git project shows the launcher's strip under its composer; on the phone
+/// Return still adds a line there, as in any chat.
+#[test]
+fn the_phone_adds_a_line_on_return_under_the_start_screen_strip() {
+    let mut rt = chat_at((390.0, 844.0));
+    rt.update_if(|s, _| {
+        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        project.client.is_git_repo = Some(true);
+        let cwd = project.path.clone().unwrap_or_default();
+        s.session.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd });
+        true
+    });
+    rt.frame(0.06);
+    assert!(matches!(rt.state.foot(&host()), ui::composer::view::Foot::Launcher { workspace: Some(_), .. }), "the strip shows");
+    crate::tests::tap(&mut rt, FIELD);
+    typed(&mut rt, "a");
+    press(&mut rt, Key::Enter);
+    typed(&mut rt, "b");
+    assert_eq!(draft(&rt), "a\nb", "Return adds a new line");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "nothing is sent");
+}
+
+#[path = "composer_keys_props_tests.rs"]
+mod props;

@@ -12,6 +12,7 @@ import { OUTSIDE_PROJECT_ROOT_REASON } from '@/lib/active-worktree'
 import { cn } from '@/lib/utils'
 import { worktreeLabel } from '@/lib/workspace-rows'
 import type { Worktree } from '@/types/project'
+import { ConnectTargetPickers, useHasConnectTargetPickers } from './ConnectTargetPickers'
 import {
   CONTEXT_ROW_CLASS,
   ROW_ITEM_CLASS,
@@ -68,7 +69,8 @@ export function ContextRowBranch({ branch }: { branch: string | null }): React.J
  * left-aligned row of 24px ghost buttons, pt 6px, pl 2px, gap 2px), the same
  * row in the launcher and an empty chat (`ChatStartContextRow`). Only a git
  * project has a row: a folder that is not a git repo has no worktree or
- * branch to pick, so nothing shows under the composer. When worktree launches
+ * branch to pick, so nothing shows under the composer (unless Troupe Connect
+ * has linked computers or GitHub repositories to target). When worktree launches
  * are available (`interactive`) it carries the Workspace chip (Current
  * checkout, Existing worktree or New worktree) and, per mode, the checkout's
  * branch, the worktree picker or the base-branch picker. Otherwise it shows
@@ -106,7 +108,7 @@ export function LauncherContextStrip({
   newWorktreeDisabledReason?: string
   /** Reactive project branch (the same fallback the empty chat row reads). */
   gitBranch: string | null
-  /** A project that is not a git repo has no row. */
+  /** A project that is not a git repo has no worktree row. */
   isGitRepo: boolean
   /** Which surface hosts the row (its data hook): the launcher or an empty chat. */
   surface?: 'launcher' | 'chat-start'
@@ -115,7 +117,8 @@ export function LauncherContextStrip({
 }): React.JSX.Element | null {
   const { isolationMode, setIsolationMode, existingWorktreeId, setExistingWorktreeId } = workspace
   const existingReason = existingDisabledReason(worktrees)
-  if (!isGitRepo) return null
+  const hasConnectPickers = useHasConnectTargetPickers()
+  if (!isGitRepo && !hasConnectPickers) return null
 
   return (
     <div
@@ -124,137 +127,143 @@ export function LauncherContextStrip({
         : { 'data-agent-launcher-context-strip': 'true' })}
       className={cn(CONTEXT_ROW_CLASS, className)}
     >
-      {interactive ? (
-        <>
-          <Select
-            value={isolationMode}
-            onValueChange={(value) =>
-              value === 'current' || value === 'existing' || value === 'worktree'
-                ? setIsolationMode(value)
-                : undefined
-            }
-          >
-            <SelectTrigger aria-label="Workspace" className={ROW_TRIGGER_CLASS}>
-              {isolationMode === 'current' ? (
-                <Folder />
-              ) : isolationMode === 'existing' ? (
-                <FolderGit2 />
-              ) : (
-                <FolderPlus />
-              )}
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="current" className={STRIP_MENU_ITEM_CLASS}>
-                Current checkout
-              </SelectItem>
-              <div title={existingReason} className="flex w-full">
-                <SelectItem
-                  value="existing"
-                  className={STRIP_MENU_ITEM_CLASS}
-                  disabled={!!existingReason}
-                  aria-description={existingReason}
-                >
-                  Existing worktree
-                </SelectItem>
-              </div>
-              <WriteGate
-                gated={!!newWorktreeDisabledReason}
-                focusable={false}
-                className="flex w-full"
-              >
-                <SelectItem
-                  value="worktree"
-                  className={STRIP_MENU_ITEM_CLASS}
-                  disabled={!!newWorktreeDisabledReason}
-                  aria-description={newWorktreeDisabledReason}
-                >
-                  New worktree
-                </SelectItem>
-              </WriteGate>
-            </SelectContent>
-          </Select>
-
-          {isolationMode === 'current' && <ContextRowBranch branch={gitBranch} />}
-
-          {isolationMode === 'existing' && (
+      <ConnectTargetPickers />
+      {isGitRepo &&
+        (interactive ? (
+          <>
             <Select
-              value={existingWorktreeId ?? ''}
-              onValueChange={(value) => setExistingWorktreeId(value)}
+              value={isolationMode}
+              onValueChange={(value) =>
+                value === 'current' || value === 'existing' || value === 'worktree'
+                  ? setIsolationMode(value)
+                  : undefined
+              }
             >
-              <SelectTrigger
-                aria-label="Worktree"
-                className={cn(ROW_TRIGGER_CLASS, 'min-w-0 shrink [&>span]:truncate')}
-              >
-                <GitBranch className="text-muted-foreground" />
-                <SelectValue placeholder="Select worktree" />
+              <SelectTrigger aria-label="Workspace" className={ROW_TRIGGER_CLASS}>
+                {isolationMode === 'current' ? (
+                  <Folder />
+                ) : isolationMode === 'existing' ? (
+                  <FolderGit2 />
+                ) : (
+                  <FolderPlus />
+                )}
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {worktrees.map((w) => (
-                  <div
-                    key={w.id}
-                    title={w.outsideProjectRoot ? OUTSIDE_PROJECT_ROOT_REASON : w.path}
-                    className="flex w-full"
+                <SelectItem value="current" className={STRIP_MENU_ITEM_CLASS}>
+                  Current checkout
+                </SelectItem>
+                <div title={existingReason} className="flex w-full">
+                  <SelectItem
+                    value="existing"
+                    className={STRIP_MENU_ITEM_CLASS}
+                    disabled={!!existingReason}
+                    aria-description={existingReason}
                   >
-                    <SelectItem
-                      value={w.id}
-                      className={STRIP_MENU_ITEM_CLASS}
-                      disabled={w.outsideProjectRoot === true}
-                      aria-description={
-                        w.outsideProjectRoot ? OUTSIDE_PROJECT_ROOT_REASON : undefined
-                      }
-                    >
-                      {worktreeLabel(w)}
-                    </SelectItem>
-                  </div>
-                ))}
+                    Existing worktree
+                  </SelectItem>
+                </div>
+                <WriteGate
+                  gated={!!newWorktreeDisabledReason}
+                  focusable={false}
+                  className="flex w-full"
+                >
+                  <SelectItem
+                    value="worktree"
+                    className={STRIP_MENU_ITEM_CLASS}
+                    disabled={!!newWorktreeDisabledReason}
+                    aria-description={newWorktreeDisabledReason}
+                  >
+                    New worktree
+                  </SelectItem>
+                </WriteGate>
               </SelectContent>
             </Select>
-          )}
 
-          {isolationMode === 'worktree' && (
-            <>
-              <Select value={baseBranch ?? ''} onValueChange={(value) => setBaseBranch(value)}>
+            {isolationMode === 'current' && <ContextRowBranch branch={gitBranch} />}
+
+            {isolationMode === 'existing' && (
+              <Select
+                value={existingWorktreeId ?? ''}
+                onValueChange={(value) => setExistingWorktreeId(value)}
+              >
                 <SelectTrigger
-                  aria-label="Base branch"
+                  aria-label="Worktree"
                   className={cn(ROW_TRIGGER_CLASS, 'min-w-0 shrink [&>span]:truncate')}
                 >
                   <GitBranch className="text-muted-foreground" />
-                  <SelectValue placeholder="Base branch">
-                    {baseBranch ? (
-                      <>
-                        <span className="font-normal text-muted-foreground">from </span>
-                        {baseBranch}
-                      </>
-                    ) : undefined}
-                  </SelectValue>
+                  <SelectValue placeholder="Select worktree" />
                 </SelectTrigger>
                 <SelectContent>
-                  {baseOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value} className={STRIP_MENU_ITEM_CLASS}>
-                      {opt.label}
-                    </SelectItem>
+                  {worktrees.map((w) => (
+                    <div
+                      key={w.id}
+                      title={w.outsideProjectRoot ? OUTSIDE_PROJECT_ROOT_REASON : w.path}
+                      className="flex w-full"
+                    >
+                      <SelectItem
+                        value={w.id}
+                        className={STRIP_MENU_ITEM_CLASS}
+                        disabled={w.outsideProjectRoot === true}
+                        aria-description={
+                          w.outsideProjectRoot ? OUTSIDE_PROJECT_ROOT_REASON : undefined
+                        }
+                      >
+                        {worktreeLabel(w)}
+                      </SelectItem>
+                    </div>
                   ))}
                 </SelectContent>
               </Select>
-              {!baseBranch && baseBranchInfo?.isDetached && (
-                <span className="truncate px-2 text-xs text-destructive">
-                  Detached HEAD - pick a base
-                </span>
-              )}
-            </>
-          )}
-        </>
-      ) : (
-        <>
-          <ContextRowWorkspace
-            isWorktree={false}
-            label="Local"
-            title="Agent edits files in your project folder directly"
-          />
-          <ContextRowBranch branch={gitBranch} />
-        </>
-      )}
+            )}
+
+            {isolationMode === 'worktree' && (
+              <>
+                <Select value={baseBranch ?? ''} onValueChange={(value) => setBaseBranch(value)}>
+                  <SelectTrigger
+                    aria-label="Base branch"
+                    className={cn(ROW_TRIGGER_CLASS, 'min-w-0 shrink [&>span]:truncate')}
+                  >
+                    <GitBranch className="text-muted-foreground" />
+                    <SelectValue placeholder="Base branch">
+                      {baseBranch ? (
+                        <>
+                          <span className="font-normal text-muted-foreground">from </span>
+                          {baseBranch}
+                        </>
+                      ) : undefined}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {baseOptions.map((opt) => (
+                      <SelectItem
+                        key={opt.value}
+                        value={opt.value}
+                        className={STRIP_MENU_ITEM_CLASS}
+                      >
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {!baseBranch && baseBranchInfo?.isDetached && (
+                  <span className="truncate px-2 text-xs text-destructive">
+                    Detached HEAD - pick a base
+                  </span>
+                )}
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <ContextRowWorkspace
+              isWorktree={false}
+              label="Local"
+              title="Agent edits files in your project folder directly"
+            />
+            <ContextRowBranch branch={gitBranch} />
+          </>
+        ))}
     </div>
   )
 }

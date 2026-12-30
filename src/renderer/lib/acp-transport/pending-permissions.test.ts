@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('@/lib/web-auth-gate', () => ({
+  flagDeviceAuthenticated: vi.fn(),
+  flagDeviceRejected: vi.fn(),
+  flagDeviceWaiting: vi.fn(),
   flagWebAuthUnauthorized: vi.fn(),
   getWebAuthGateState: () => ({ status: 'ok', submitting: false })
 }))
@@ -108,6 +111,16 @@ describe('readPendingPrompts', () => {
       ]
     }
     expect(readPendingPrompts(SID, reply).mcpInstalls).toEqual([card])
+  })
+
+  it('reads the host requests of this session, which have no agent id', () => {
+    const consent = { sessionId: SID, requestId: 'host:1', options: [] }
+    const reply = {
+      pendingConsents: [consent, { ...consent, sessionId: 'other' }, request('perm-1'), null]
+    }
+    expect(readPendingPrompts(SID, reply).consents).toEqual([consent])
+    expect(readPendingPrompts(SID, { pendingConsents: [] }).consents).toEqual([])
+    expect(readPendingPrompts(SID, {}).consents).toBeUndefined()
   })
 
   it('reads an empty list as authoritative and an absent one as no list', () => {

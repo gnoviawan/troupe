@@ -24,7 +24,7 @@ import { useBrowserSessionStore } from '@/stores/browser-session-store'
 import { useCanvasStore } from '@/stores/canvas-store'
 import { useEditorStore } from '@/stores/editor-store'
 import { useTerminalStore } from '@/stores/terminal-store'
-import type { WorkspaceTab } from '@/stores/workspace-store'
+import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace-store'
 
 /** Inline row actions (close, rename) hold the 44px touch floor. */
 const INLINE_ACTION_BUTTON = 'size-11 shrink-0 rounded-full'
@@ -137,7 +137,7 @@ interface MobileDrawerSectionListProps {
   onCloseTerminal?: (terminalId: string, tabId: string) => boolean
   onRenameTerminal?: (terminalId: string, name: string) => void
   /** Close an editor tab through the dirty-file guard. Returns `true` only when it opened the confirm. */
-  onCloseEditorTab?: (filePath: string) => boolean
+  onCloseEditorTab?: (filePath: string, paneId?: string) => boolean
   /**
    * `onCloseTerminal` or `onCloseEditorTab` opened a confirm. The drawer hands
    * off to it: it closes, so the confirm is not covered by the drawer's overlay.
@@ -218,7 +218,10 @@ export function MobileDrawerSectionList({
     return 'Browser'
   }
 
-  const rowIds = (section === 'terminals' ? terminalTabs : editorTabs).map(({ tab }) => tab.id)
+  const activePaneId = useWorkspaceStore((s) => s.activePaneId)
+  const rowIds = (section === 'terminals' ? terminalTabs : editorTabs).map(
+    ({ tab, paneId }) => `${paneId}:${tab.id}`
+  )
 
   // L-18: after a row is gone (or a rename ends) focus would fall to <body>
   // inside the drawer's focus trap: the next row's select button, else the
@@ -256,14 +259,15 @@ export function MobileDrawerSectionList({
     }
   })
 
-  const closeRow = (tab: WorkspaceTab): void => {
-    const index = rowIds.indexOf(tab.id)
+  const closeRow = (tab: WorkspaceTab, paneId: string): void => {
+    const rowId = `${paneId}:${tab.id}`
+    const index = rowIds.indexOf(rowId)
     pendingFocusRef.current = {
       kind: 'removal',
-      rowId: tab.id,
+      rowId,
       nextRowId: (index >= 0 ? rowIds[index + 1] : undefined) ?? null
     }
-    if (closePaneTab(tab)) {
+    if (closePaneTab(tab, paneId)) {
       // The drawer closes under the confirm: nothing left here to focus.
       pendingFocusRef.current = null
       onConfirmOpened?.()
@@ -304,18 +308,19 @@ export function MobileDrawerSectionList({
         ) : (
           <div role="group" aria-labelledby={headingId} className="flex flex-col gap-0.5">
             {terminalTabs.map(({ tab, paneId }) => {
+              const rowKey = `${paneId}:${tab.id}`
               const terminalName = terminals.find((item) => item.id === tab.terminalId)?.name
               const name = terminalName ?? 'terminal'
-              const isActive = tab.id === activeTabId
+              const isActive = tab.id === activeTabId && (!activePaneId || paneId === activePaneId)
               const isRenaming = renamingId === tab.terminalId
               return (
-                <div key={tab.id} className="flex min-w-0 items-center gap-1">
+                <div key={rowKey} className="flex min-w-0 items-center gap-1">
                   <Button
                     type="button"
                     variant="ghost"
                     className={rowButtonClass(isActive)}
                     aria-current={isActive ? 'page' : undefined}
-                    data-section-row-select={tab.id}
+                    data-section-row-select={rowKey}
                     onClick={() => choose(paneId, tab.id)}
                   >
                     <TerminalSquare size={16} />
@@ -366,7 +371,7 @@ export function MobileDrawerSectionList({
                     size="icon"
                     className={INLINE_ACTION_BUTTON}
                     aria-label={`Close ${name}`}
-                    onClick={() => closeRow(tab)}
+                    onClick={() => closeRow(tab, paneId)}
                   >
                     <X size={14} />
                   </Button>
@@ -394,19 +399,20 @@ export function MobileDrawerSectionList({
       ) : (
         <div role="group" aria-labelledby={headingId} className="flex flex-col gap-0.5">
           {editorTabs.map(({ tab, paneId }) => {
-            const isActive = tab.id === activeTabId
+            const rowKey = `${paneId}:${tab.id}`
+            const isActive = tab.id === activeTabId && (!activePaneId || paneId === activePaneId)
             const rowLabel = editorTabLabel(tab, browserLabel)
             const dirty =
               (tab.type === 'editor' && isEditorFileDirty(tab.filePath)) ||
               (tab.type === 'canvas' && isCanvasDirty(tab.projectId))
             return (
-              <div key={tab.id} className="flex min-w-0 items-center gap-1">
+              <div key={rowKey} className="flex min-w-0 items-center gap-1">
                 <Button
                   type="button"
                   variant="ghost"
                   className={rowButtonClass(isActive)}
                   aria-current={isActive ? 'page' : undefined}
-                  data-section-row-select={tab.id}
+                  data-section-row-select={rowKey}
                   onClick={() => choose(paneId, tab.id)}
                 >
                   {tab.type === 'editor' && (
@@ -443,7 +449,7 @@ export function MobileDrawerSectionList({
                   size="icon"
                   className={INLINE_ACTION_BUTTON}
                   aria-label={`Close ${rowLabel}`}
-                  onClick={() => closeRow(tab)}
+                  onClick={() => closeRow(tab, paneId)}
                 >
                   <X size={14} />
                 </Button>

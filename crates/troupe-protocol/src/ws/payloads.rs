@@ -84,6 +84,11 @@ pub struct AcpRuntimePolicy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteSessionPayload {
     pub session_id: String,
+    /// Delete only a chat with no messages yet (the empty-chat discard after a
+    /// first-send restart). A chat another client has sent to stays, and the
+    /// reply is `{ "deleted": false, "kept": true }`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_if_empty: bool,
 }
 
 /// `record_agent_switch` request payload: the host appends one durable
@@ -140,6 +145,13 @@ pub struct SessionSubscribeReply {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
+    /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_state: Option<Value>,
 }
 
 /// Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`.
@@ -160,6 +172,13 @@ pub struct SessionSnapshotEvent {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
+    /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_state: Option<Value>,
 }
 
 /// `get_session_cursor` reply. An unknown session has no epoch and no head.
@@ -193,10 +212,14 @@ wire_enum! {
     }
 }
 
-literal!(
-    /// `kind` of a chat that has no project.
-    QuickKind = str "quick"
-);
+wire_enum! {
+    /// What a listed chat with no project is: a quick chat, or a crew member's
+    /// home chat, which belongs to Crew and to no list of quick chats.
+    pub enum ListedChatKind {
+        Quick = "quick",
+        Crew = "crew",
+    }
+}
 
 /// One entry of `list_persisted_sessions`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -247,7 +270,27 @@ pub struct PersistedSessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<QuickKind>,
+    pub kind: Option<ListedChatKind>,
+}
+
+wire_enum! {
+    /// Why the host sent a turn to a crew member's chat.
+    pub enum PromptOriginKind {
+        Routine = "routine",
+        Idea = "idea",
+        Group = "group",
+        Handoff = "handoff",
+    }
+}
+
+/// What a turn the host sent to a crew member's chat is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptOrigin {
+    pub kind: PromptOriginKind,
+    /// The id of the routine, the idea or the group; of a hand-off, that of
+    /// its turn.
+    pub id: String,
 }
 
 /// The payload of a `user_prompt` event: the user input the host recorded.
@@ -259,6 +302,61 @@ pub struct UserPromptEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub content: Vec<Value>,
+    /// Only on a turn the host sent for a routine, an idea, a group or a
+    /// hand-off; never on one a person sent from the chat. Records of older
+    /// hosts have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PromptOrigin>,
+}
+
+/// The payload of a `user_steer` event: user input the agent took into its
+/// running turn. It belongs to the turn `turnId` and does not open a turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSteerEvent {
+    pub agent_id: String,
+    pub session_id: String,
+    /// The running turn the input joined (`None` for a turnless prompt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    /// Client id of this steer, echoed so the sender can match its draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_id: Option<String>,
+    pub content: Vec<Value>,
+}
+
+/// `steer_prompt` request payload: `text` or `content`, like `send_prompt`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SteerPromptPayload {
+    pub agent_id: String,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_id: Option<String>,
+}
+
+/// What the agent did with a steer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SteerOutcome {
+    /// The input joined the running turn.
+    Injected,
+    /// No turn was running: the client sends the input as a prompt instead.
+    PromptRequired,
+}
+
+/// `steer_prompt` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerPromptReply {
+    pub outcome: SteerOutcome,
+    /// The agent's reason for `promptRequired` (e.g. `noRunningTurn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// `store_read` request payload.
@@ -331,6 +429,31 @@ pub struct StoreDeletePayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StoreDeleteReply {
     pub existed: bool,
+}
+
+/// `store_migrate_legacy_device` request payload.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StoreMigrateLegacyDevicePayload {
+    pub legacy_token: String,
+}
+
+impl std::fmt::Debug for StoreMigrateLegacyDevicePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreMigrateLegacyDevicePayload")
+            .field("legacy_token", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// `store_migrate_legacy_device` reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreMigrateLegacyDeviceReply {
+    pub done: bool,
+    pub already_done: bool,
+    pub copied: u64,
+    pub skipped: u64,
 }
 
 /// `add_project` request payload.
@@ -468,6 +591,8 @@ pub struct DeviceAuthenticatePayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairing_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_grant: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -515,13 +640,20 @@ pub enum DeviceOrigin {
     Paired,
     #[serde(rename = "legacy-enrolled")]
     LegacyEnrolled,
+    #[serde(rename = "connect")]
+    Connect,
     #[serde(rename = "compat")]
     Compat,
 }
 
 impl DeviceOrigin {
     /// Every value, in declaration order.
-    pub const ALL: &'static [Self] = &[Self::Paired, Self::LegacyEnrolled, Self::Compat];
+    pub const ALL: &'static [Self] = &[
+        Self::Paired,
+        Self::LegacyEnrolled,
+        Self::Connect,
+        Self::Compat,
+    ];
 
     /// The wire string.
     #[must_use]
@@ -529,6 +661,7 @@ impl DeviceOrigin {
         match self {
             Self::Paired => "paired",
             Self::LegacyEnrolled => "legacy-enrolled",
+            Self::Connect => "connect",
             Self::Compat => "compat",
         }
     }
@@ -610,6 +743,18 @@ pub struct DevicePublic {
     pub compat: bool,
     #[serde(default, skip_serializing_if = "bool_is_false")]
     pub requires_token_rotation: bool,
+    /// Whether the device may answer permission requests now. The projection
+    /// is the effective capability: owner-enabled, approved, non-revoked and
+    /// full-control. A view-only device is always false here even when its
+    /// stored owner preference is on for a later upgrade.
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub can_approve: bool,
+    /// An approved view-only device that signed in through Troupe Connect and
+    /// asks to make changes. The owner approves it with `devices.approve` and
+    /// the six-digit code shown on the device, or declines it with
+    /// `devices.reject`, which keeps the device view-only.
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub changes_requested: bool,
 }
 
 /// `device.paired` event payload. The six-digit approval code is for human
@@ -669,6 +814,53 @@ impl std::fmt::Debug for DevicesApprovePayload {
     }
 }
 
+/// `devices.set_access` request payload: change an approved device's access.
+/// The reply is the updated [`DevicePublic`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesSetAccessPayload {
+    pub device_id: String,
+    pub access: DeviceAccess,
+}
+
+/// `device_set_can_approve` request payload: change whether an approved
+/// device may answer permission requests. The reply is the updated
+/// [`DevicePublic`]. The request is ledgered and therefore needs a
+/// `command_id` on the outer frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceSetCanApprovePayload {
+    pub device_id: String,
+    pub can_approve: bool,
+}
+
+/// `devices.request_changes` request payload: no fields. An approved view-only
+/// device that signed in through Troupe Connect asks the owner to let it make
+/// changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesRequestChangesPayload {}
+
+/// `devices.request_changes` reply payload. `approval_code` is the six-digit
+/// human comparison code the device shows. Asking again while the request is
+/// open returns the same code (for up to ten minutes); it is not an
+/// authentication secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesRequestChangesReply {
+    pub device_id: String,
+    pub approval_code: String,
+}
+
+impl std::fmt::Debug for DevicesRequestChangesReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DevicesRequestChangesReply")
+            .field("device_id", &self.device_id)
+            .field("approval_code", &"<redacted>")
+            .finish()
+    }
+}
+
 /// `devices.reject` request payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -684,6 +876,28 @@ pub struct DevicesRejectReply {
     pub rejected: True,
 }
 
+/// `devices.restore` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesRestorePayload {
+    pub device_id: String,
+}
+
+/// `devices.forget` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesForgetPayload {
+    pub device_id: String,
+}
+
+/// `devices.forget` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesForgetReply {
+    pub device_id: String,
+    pub forgotten: True,
+}
+
 /// `device.approved` event payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -697,6 +911,18 @@ pub struct DeviceApprovedEvent {
 #[serde(rename_all = "camelCase")]
 pub struct DeviceRevokedEvent {
     pub device_id: String,
+}
+
+/// `device.enrolled` event payload: a device signed in through Troupe Connect
+/// and got a new registry row. Managers see a notice with a Revoke action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceEnrolledEvent {
+    pub device_id: String,
+    pub name: String,
+    pub platform: String,
+    pub access: DeviceAccess,
+    pub approval: DeviceApproval,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -718,9 +944,22 @@ pub struct DeviceAuthenticateReply {
     /// pairing-code redemption (including its same-key lost-reply recovery).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
-    /// The six-digit human comparison code when enrollment is pending approval.
+    /// The six-digit human comparison code when enrollment is pending approval,
+    /// or, with `changes_requested`, when an approved view-only device waits for
+    /// the owner to let it make changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_code: Option<String>,
+    /// This device is approved view-only and its request to make changes is
+    /// waiting for the owner. The reply that created or renewed the request
+    /// carries its code in `approval_code`; a later sign-in without a code
+    /// gets the open request's code from `devices.request_changes`.
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub changes_requested: bool,
+    /// This device is approved view-only, signed in through Troupe Connect and
+    /// has no open request: it may ask to make changes with
+    /// `devices.request_changes` (clients offer "Make changes").
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub can_request_changes: bool,
 }
 
 impl std::fmt::Debug for DeviceAuthenticateReply {
@@ -735,13 +974,15 @@ impl std::fmt::Debug for DeviceAuthenticateReply {
             .field("protocol_version", &self.protocol_version)
             .field("credential", &self.credential.as_ref().map(|_| "<redacted>"))
             .field("approval_code", &self.approval_code.as_ref().map(|_| "<redacted>"))
+            .field("changes_requested", &self.changes_requested)
+            .field("can_request_changes", &self.can_request_changes)
             .finish()
     }
 }
 
 wire_enum! {
     /// Address transport advertised by the host.
-    pub enum RouteKind { Lan = "lan", Tailnet = "tailnet", Tunnel = "tunnel", Custom = "custom", }
+    pub enum RouteKind { Lan = "lan", Tailnet = "tailnet", Tunnel = "tunnel", Relay = "relay", Custom = "custom", }
 }
 wire_enum! {
     /// Origin of a host route.

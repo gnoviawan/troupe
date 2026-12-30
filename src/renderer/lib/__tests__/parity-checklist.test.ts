@@ -412,7 +412,8 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/acp_factory_key_status/)
       expect(content).toMatch(/acp_factory_key_save/)
       expect(content).toMatch(/\/acp\/factory-key/)
-      expect(content).toMatch(/authHeader\(\)/)
+      // fetchServerWithAuth delegates to deviceFetch off the Connect relay route.
+      expect(content).toMatch(/deviceFetch\(|fetchServerWithAuth\(/)
       expect(content).not.toMatch(/localStorage|sessionStorage/)
     })
 
@@ -423,6 +424,49 @@ describe('Parity Checklist Automation', () => {
       expect(tauri).toMatch(/acp_factory_key_status/)
       expect(tauri).toMatch(/acp_factory_key_save/)
       expect(router).toMatch(/\/acp\/factory-key/)
+    })
+  })
+
+  describe('ACP time limits parity', () => {
+    const root = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
+
+    it('the desktop commands and the web route reach the same shared setters', () => {
+      const tauri = readFileSync(join(root, 'lib.rs'), 'utf-8')
+      const router = readFileSync(join(root, 'web', 'router', 'mod.rs'), 'utf-8')
+      const routes = readFileSync(join(root, 'web', 'router', 'time_limits_routes.rs'), 'utf-8')
+      const limits = readFileSync(join(root, 'acp', 'manager', 'time_limits.rs'), 'utf-8')
+      for (const command of [
+        'acp_set_turn_timeout',
+        'acp_set_turn_idle_timeout',
+        'acp_set_session_new_timeout',
+        'acp_set_session_reopen_timeout'
+      ]) {
+        expect(tauri).toMatch(new RegExp(command))
+      }
+      expect(router).toMatch(/\/host\/acp-time-limits/)
+      expect(routes).toMatch(/set_time_limit\(body\.limit, body\.secs\)/)
+      // The route writes the same four overrides the desktop commands write.
+      for (const setter of [
+        'set_turn_timeout_override',
+        'set_turn_idle_timeout_override',
+        'set_session_new_timeout_override',
+        'set_session_reopen_timeout_override'
+      ]) {
+        expect(limits).toMatch(new RegExp(`${setter}\\(secs\\)`))
+      }
+    })
+
+    it('the web transport sends every setter to the route, and none is a no-op', () => {
+      const web = readTsModule(join(LIB_DIR, 'acp-transport', 'ws-transport'))
+      expect(web).toMatch(/\/host\/acp-time-limits/)
+      for (const [method, limit] of [
+        ['setTurnTimeout', 'turn'],
+        ['setTurnIdleTimeout', 'turnIdle'],
+        ['setSessionNewTimeout', 'sessionNew'],
+        ['setSessionReopenTimeout', 'sessionReopen']
+      ]) {
+        expect(web).toMatch(new RegExp(`async ${method}\\(secs: number \\| null\\)[^}]*'${limit}'`))
+      }
     })
   })
 
@@ -479,12 +523,13 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/export\s*\{[^}]*\bacpCatalogApi\b[^}]*\}/)
     })
 
-    it('Web adapter hits the catalog routes (GET /acp/catalog + POST /acp/catalog/opt-in)', () => {
+    it('Web adapter uses catalog HTTP routes directly and the control socket on the relay', () => {
       const content = readFileSync(WebAdapter, 'utf-8')
       expect(content).toMatch(/\/acp\/catalog/)
       expect(content).toMatch(/\/acp\/catalog\/opt-in/)
-      // Network/parse failures must map to `NETWORK_ERROR`.
-      expect(content).toMatch(/NETWORK_ERROR/)
+      expect(content).toMatch(/getActiveRemoteRoute\(\)\?\.route\.kind === 'relay'/)
+      expect(content).toMatch(/getAcpTransport\(\)\.listCatalog\(/)
+      expect(content).toMatch(/getAcpTransport\(\)\.setCatalogOptIn\(/)
     })
 
     it('shared types file exists with expected exports', () => {
@@ -1422,7 +1467,7 @@ describe('Parity Checklist Automation', () => {
       // second implementation).
       expect(content).toMatch(/build_file_name_search_args/)
       expect(content).toMatch(/collect_file_hits\(/)
-      expect(content).toMatch(/assemble_final_batch\(/)
+      expect(content).toMatch(/start_dir_search\(/)
       // IpcBody contract + spawn_blocking + tracing boundary logs.
       expect(content).toMatch(/IpcBody/)
       expect(content).toMatch(/spawn_blocking/)
@@ -1451,7 +1496,7 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/isTauriContext\(\)/)
       expect(content).toMatch(/invoke<ArrayBuffer>\('read_media_bytes'/)
       expect(content).toMatch(/\/fs\/raw\?path=/)
-      expect(content).toMatch(/authHeader\(\)/)
+      expect(content).toMatch(/fetchServerWithAuth\(/)
       expect(content).toMatch(/boundedFsRequest\(/)
     })
 
@@ -1651,10 +1696,12 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/browserTabOpenDevtools/)
     })
 
-    it('ProjectSidebar.tsx handleRowContextMenu calls stopPropagation so the global trigger does not fire', () => {
-      const sidebar = join(LIB_DIR, '..', 'components', 'ProjectSidebar.tsx')
-      expect(existsSync(sidebar), 'ProjectSidebar.tsx should exist').toBe(true)
-      const content = readFileSync(sidebar, 'utf-8')
+    // ProjectSidebar's handlers live in its controller hook (`useRailController`).
+    const railController = join(LIB_DIR, '..', 'components', 'sidebar', 'use-rail-controller.tsx')
+
+    it('useRailController handleRowContextMenu calls stopPropagation so the global trigger does not fire', () => {
+      expect(existsSync(railController), 'use-rail-controller.tsx should exist').toBe(true)
+      const content = readFileSync(railController, 'utf-8')
       // One handler serves project and group rows. It must stopPropagation so
       // the global Radix trigger doesn't double-fire over the sidebar menus.
       // It must NOT call preventDefault (F1): Radix would skip opening the menu.
@@ -1666,9 +1713,12 @@ describe('Parity Checklist Automation', () => {
     })
 
     it('ProjectSidebar.tsx routes project and group rows through handleRowContextMenu', () => {
+      // The controller hands the handler to ProjectList's props, which ProjectSidebar spreads.
+      expect(readFileSync(railController, 'utf-8')).toMatch(
+        /onRowContextMenu: handleRowContextMenu/
+      )
       const sidebar = join(LIB_DIR, '..', 'components', 'ProjectSidebar.tsx')
-      const content = readFileSync(sidebar, 'utf-8')
-      expect(content).toMatch(/onRowContextMenu=\{handleRowContextMenu\}/)
+      expect(readFileSync(sidebar, 'utf-8')).toMatch(/<ProjectList\s+\{\.\.\.list\}/)
     })
 
     it('FileExplorer.tsx handleContextMenu calls stopPropagation (pre-existing pattern)', () => {
@@ -1845,8 +1895,10 @@ describe('Parity Checklist Automation', () => {
         readFileSync(join(RENDERER, 'components', 'canvas', 'CanvasMountLayer.tsx'), 'utf-8')
       ).toMatch(/CanvasShell/)
       const layout = readFileSync(join(RENDERER, 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')
-      // Both shells and the mid-session token screen keep the layer.
-      expect(layout.match(/<CanvasMountLayer /g)?.length).toBe(3)
+      // The mid-session token screen renders its own copy; the single
+      // top-level copy in the loaded tail covers both shells and survives
+      // the mid-session offline screen's hidden-shell swap.
+      expect(layout.match(/<CanvasMountLayer /g)?.length).toBe(2)
       expect(
         readFileSync(join(RENDERER, 'components', 'canvas', 'CanvasShell.tsx'), 'utf-8')
       ).toMatch(/createCanvasBridge/)
@@ -2120,7 +2172,7 @@ describe('Client identity boot parity (AD-4)', () => {
     for (const client of [
       join('acp-transport', 'ws-transport.ts'),
       'web-terminal-api.ts',
-      'web-persistence-api.ts'
+      'web-store-socket.ts'
     ]) {
       const content = readFileSync(join(LIB_DIR, client), 'utf-8')
       expect(content, client).toMatch(/buildAuthenticatePayload\(/)
@@ -2212,7 +2264,9 @@ describe('Host-owned chat activity parity (chat list status on every surface)', 
   })
 
   it('the protocol declares the watch and its payloads', () => {
-    expect(protocol).toMatch(/'chat_activity'\n\] as const/)
+    expect(protocol).toMatch(
+      /export const WsWatchNameValues = \[[^\]]*'chat_activity'[^\]]*\] as const/
+    )
     expect(protocol).toMatch(/type ChatActivityRecord = \{/)
     expect(protocol).toMatch(/type ChatActivityWatchState = \{/)
   })
@@ -2747,6 +2801,7 @@ describe('Browser policy parity', () => {
       set_global_profile: 'SetGlobalProfile',
       set_ask_before_password_submit: 'SetAskBeforePasswordSubmit',
       set_ask_before_opening_sites: 'SetAskBeforeOpeningSites',
+      set_show_agent_overlay: 'SetShowAgentOverlay',
       clear_global_profile: 'ClearGlobalProfile'
     }
     for (const [name, variant] of Object.entries(variants)) {
@@ -3410,7 +3465,7 @@ describe('MCP catalog icon parity (spine AD-1, AD-15)', () => {
     expect(desktop).toMatch(/getAcpTransport\(\)\.getMcpCatalogIcon\(name\)/)
     const web = readFileSync(join(LIB_DIR, 'web-mcp-catalog-api.ts'), 'utf-8')
     expect(web).toMatch(/\/mcp-catalog\/icon\/\$\{encodeURIComponent\(name\)\}/)
-    expect(web).toMatch(/headers: authHeader\(\)/)
+    expect(web).toMatch(/deviceFetch\(/)
     const transport = readTsModule(join(LIB_DIR, 'acp-transport'))
     expect(transport).toMatch(/'get_mcp_catalog_icon'/)
     const types = readFileSync(join(SHARED_TYPES, 'mcp-catalog.types.ts'), 'utf-8')
@@ -3756,14 +3811,16 @@ describe('Sidebar V2 shell parity (tool strip, palette Chats, Projects menu)', (
   const components = join(LIB_DIR, '..', 'components')
   const read = (...parts: string[]): string => readFileSync(join(components, ...parts), 'utf-8')
 
-  it('the tool strip gates Remote access and the Browser button to the desktop app', () => {
+  it('the tool strip gates the Browser button to the desktop app and ends on one Remote button', () => {
     const strip = read('shell', 'tool-strip', 'ShellToolStrip.tsx')
     expect(strip).toMatch(/const desktop = isTauriContext\(\)/)
     // Browser tabs are native webviews: no button on the web.
     expect(strip).toMatch(/\{desktop && \(\s*<ToolStrip\.Button\s+label="New browser tab"/)
-    // The shared-live host is desktop only; the web shows its connection lamp.
-    expect(strip).toMatch(/\{desktop \? \(\s*<RemoteAccessPopover \/>\s*\) : \(/)
-    expect(strip).toMatch(/<ConnectionStatusIndicator \/>/)
+    // One Remote button on every surface (build contract 2026-12-18): no host
+    // picker, server QR or connection dot beside it.
+    expect(strip).toMatch(/<RemoteAccessPopover \/>\s*<\/ToolStrip\.Group>/)
+    expect(strip).not.toMatch(/desktop \? \(\s*<RemoteAccessPopover/)
+    expect(strip).not.toMatch(/HostSwitcher|ServerQrPopover|ConnectionStatusIndicator/)
     // The other ways to open a browser tab are gated the same way.
     expect(read('CommandPalette.tsx')).toMatch(/onNewBrowserTab && isTauriContext\(\)/)
     expect(
@@ -3824,7 +3881,7 @@ describe('Orchestrated sub-agents parity', () => {
     const dispatch = read('web', 'ws', 'dispatch.rs')
     expect(dispatch).toMatch(/"subagent_settings_get" => handle_subagent_settings_get\(id\)/)
     expect(dispatch).toMatch(
-      /"subagent_settings_set" => handle_subagent_settings_set\(id, &req\.payload\)/
+      /"subagent_settings_set" => \{[^}]*handle_subagent_settings_set\(id, &req\.payload, refusal\)/
     )
     expect(read('web', 'ws', 'subagents.rs')).toMatch(/orchestrator::installed\(\)/)
     const classes = read('web', 'command_ledger', 'class.rs')
@@ -3873,16 +3930,17 @@ describe('Standalone troupe-server QR parity (CLI, Web tool strip, Settings -> S
     expect(readRust('server_qr.rs')).toMatch(/target\.has_token && !is_tty/)
   })
 
-  it('the Web UI mounts ServerQrPopover in the tool strip (explicitly desktop-gated) and ServerQrPanel in Settings -> Server', () => {
-    const popover = readUi('ServerQrPopover.tsx')
-    expect(popover).toMatch(/if \(isTauriContext\(\) \|\| !isStandalone\) return null/)
-    expect(readUi('shell', 'tool-strip', 'ShellToolStrip.tsx')).toMatch(/<ServerQrPopover \/>/)
+  it('the Web UI pairs a device from Settings -> Remote access (ServerQrPanel), which the Remote popover opens', () => {
+    expect(existsSync(join(LIB_DIR, '..', 'components', 'ServerQrPopover.tsx'))).toBe(false)
+    expect(readUi('RemoteAccessPopover.tsx')).toMatch(/openPage\(\{ kind: 'add-device' \}\)/)
     const serverSection = readFileSync(
       join(LIB_DIR, '..', 'pages', 'app-preferences', 'server-section.tsx'),
       'utf-8'
     )
     expect(serverSection).toMatch(/if \(isTauriContext\(\)\) return null/)
-    expect(serverSection).toMatch(/<ServerQrPanel/)
+    // #2840: pairing moved to Remote access > Add a device, on every runtime.
+    expect(serverSection).not.toMatch(/<ServerQrPanel/)
+    expect(readUi('settings', 'remote-access', 'AddDeviceSheet.tsx')).toMatch(/<ServerQrPanel/)
   })
 })
 
@@ -4085,5 +4143,334 @@ describe('Troupe MCP settings parity', () => {
 
   it('commands run only from the main webview', () => {
     expect(readFileSync(CommandsRust, 'utf-8')).toMatch(/webview\.label\(\) == "main"/)
+  })
+})
+
+describe('Saved host switcher parity (desktop, web, mobile)', () => {
+  const components = join(LIB_DIR, '..', 'components')
+  const readUi = (...parts: string[]): string => readFileSync(join(components, ...parts), 'utf-8')
+
+  it('lists computers in the Remote popover (both roots) and the mobile drawer without killing PTYs', () => {
+    expect(readUi('RemoteAccessPopover.tsx')).toMatch(/useHostPicker\(open\)/)
+    expect(readUi('mobile', 'MobileShellDrawer.tsx')).toMatch(/<HostSwitcher \/>/)
+
+    const picker = readUi('use-host-picker.ts')
+    expect(picker).toContain("from '@/lib/host-context'")
+    expect(picker).toContain('switchHost(')
+    for (const file of ['use-host-picker.ts', 'HostSwitcher.tsx', 'RemoteAccessPopover.tsx']) {
+      expect(readUi(file)).not.toContain('terminalApi')
+      expect(readUi(file)).not.toContain('.kill(')
+    }
+
+    const management = readFileSync(join(LIB_DIR, 'host-management.ts'), 'utf-8')
+    expect(management).toContain("export const LOCAL_HOST_LABEL = 'This computer'")
+    expect(management).toContain(
+      "export const OFFLINE_SAVED_CHATS_LABEL = 'Offline - showing saved chats'"
+    )
+  })
+})
+
+describe('Remote access copy and status parity (React, Rune)', () => {
+  const ROOT = join(LIB_DIR, '..', '..', '..')
+  const RUNE_REMOTE_ACCESS = join(
+    ROOT,
+    'apps',
+    'rune',
+    'crates',
+    'model',
+    'src',
+    'remote_access.rs'
+  )
+  const rustCopyPairs = (src: string): Map<string, string> => {
+    const out = new Map<string, string>()
+    const table = src.match(/REMOTE_ACCESS_COPY[^=]*=\s*&\[([\s\S]*?)\n\s*\];/)
+    if (!table) return out
+    const pair = /\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)/g
+    for (const m of table[1].matchAll(pair)) {
+      out.set(m[1], m[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\'))
+    }
+    return out
+  }
+
+  it('the status vectors live in src/shared/remote-access and cover every input', () => {
+    const vectors = JSON.parse(
+      readFileSync(join(ROOT, 'src', 'shared', 'remote-access', 'status-vectors.json'), 'utf-8')
+    ) as { cases: { input: Record<string, boolean> }[] }
+    const keys = [
+      'isThisComputer',
+      'adminOff',
+      'linked',
+      'online',
+      'directRoute',
+      'needsYou',
+      'linkLost'
+    ]
+    expect(vectors.cases).toHaveLength(2 ** keys.length)
+    const seen = new Set(
+      vectors.cases.map(({ input }) => {
+        expect(Object.keys(input).sort()).toEqual([...keys].sort())
+        return keys.map((key) => (input[key] ? '1' : '0')).join('')
+      })
+    )
+    expect(seen.size).toBe(2 ** keys.length)
+  })
+
+  it.skipIf(!existsSync(RUNE_REMOTE_ACCESS))(
+    'Rune REMOTE_ACCESS_COPY matches remote-access-copy.ts string for string',
+    async () => {
+      const { REMOTE_ACCESS_COPY } = await import(
+        '../../components/settings/remote-access/remote-access-copy'
+      )
+      const rust = rustCopyPairs(readFileSync(RUNE_REMOTE_ACCESS, 'utf-8'))
+      expect(Object.fromEntries(rust)).toEqual({ ...REMOTE_ACCESS_COPY })
+      expect(readFileSync(RUNE_REMOTE_ACCESS, 'utf-8')).toContain('status-vectors.json')
+    }
+  )
+
+  // #2840 R2 + N2: the setup flow, the first-run phone card and the host
+  // picker draw every key they added, in both clients.
+  const RUNE_APP = join(ROOT, 'apps', 'rune', 'crates', 'app', 'src')
+  it.skipIf(!existsSync(join(RUNE_APP, 'remote_access_setup_view.rs')))(
+    'Rune draws every setup flow, first-run and picker key React added',
+    async () => {
+      const { REMOTE_ACCESS_COPY } = await import(
+        '../../components/settings/remote-access/remote-access-copy'
+      )
+      // Every key the redesign's slices added is drawn (build contract 2026-12-18).
+      const added = Object.keys(REMOTE_ACCESS_COPY).filter(
+        (key) =>
+          key.startsWith('setup.') ||
+          key.startsWith('firstRun.phone.') ||
+          key.startsWith('picker.') ||
+          key.startsWith('popover.')
+      )
+      expect(added).toHaveLength(38)
+      const rune = [
+        'remote_access_setup_view.rs',
+        'host_switcher_view.rs',
+        'remote_access_popover.rs',
+        'remote_access_popover_view.rs',
+        'remote_access_popover_open_view.rs'
+      ]
+        .map((file) => readFileSync(join(RUNE_APP, file), 'utf-8'))
+        .join('\n')
+      for (const key of added) expect(rune, key).toContain(`"${key}"`)
+      // The flow's QR is the Connect host link, never a pairing code.
+      const view = readFileSync(join(RUNE_APP, 'remote_access_setup_view.rs'), 'utf-8')
+      expect(view).toContain('remote_access_host_link()')
+      expect(view).not.toContain('pairing_panel')
+    }
+  )
+})
+
+describe('Device trust parity (desktop, web, shared-live, standalone server)', () => {
+  const SRC_TAURI = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
+
+  it('protocol and transport declare pairing.create, devices.* requests, and device.* events', () => {
+    const protocol = readWsProtocol()
+    for (const name of [
+      'pairing.create',
+      'devices.list',
+      'devices.approve',
+      'devices.reject',
+      'devices.revoke',
+      'devices.set_access',
+      'devices.request_changes',
+      'devices.restore',
+      'devices.forget',
+      'device.paired',
+      'device.approved',
+      'device.revoked'
+    ]) {
+      expect(protocol, name).toContain(`'${name}'`)
+    }
+    const transport = readTsModule(join(LIB_DIR, 'acp-transport'))
+    for (const method of [
+      'createPairing',
+      'listDevices',
+      'approveDevice',
+      'rejectDevice',
+      'revokeDevice',
+      'setDeviceAccess',
+      'requestDeviceChanges',
+      'restoreDevice',
+      'forgetDevice',
+      'getAuthenticatedDeviceId',
+      'cancelPendingDevice'
+    ]) {
+      expect(transport, method).toMatch(new RegExp(`\\b${method}\\b`))
+    }
+    expect(readFileSync(join(SRC_TAURI, 'web', 'ws', 'pairing.rs'), 'utf-8')).toContain(
+      'handle_pairing_create'
+    )
+    expect(readFileSync(join(SRC_TAURI, 'web', 'ws', 'devices.rs'), 'utf-8')).toContain(
+      'handle_devices_list'
+    )
+  })
+
+  it('mounts device trust listeners in both renderer roots and pending screen in WorkspaceLayout', () => {
+    expect(readFileSync(join(LIB_DIR, '..', 'App.tsx'), 'utf-8')).toContain(
+      'useDeviceTrustEvents()'
+    )
+    expect(readFileSync(join(LIB_DIR, '..', 'TauriApp.tsx'), 'utf-8')).toContain(
+      'useDeviceTrustEvents()'
+    )
+    const layout = readFileSync(join(LIB_DIR, '..', 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')
+    expect(layout).toContain('<DevicePendingScreen />')
+    expect(layout).toContain(
+      "webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected'"
+    )
+  })
+
+  it('mounts Devices in Remote access for both desktop and web and uses pairing.create across all QR surfaces', () => {
+    const remoteAccess = join(LIB_DIR, '..', 'components', 'settings', 'remote-access')
+    const page = readFileSync(join(remoteAccess, 'RemoteAccessSettings.tsx'), 'utf-8')
+    expect(page).toContain('<DevicesGroup')
+    expect(page).toContain('<AddDeviceSheet')
+    const about = readFileSync(
+      join(LIB_DIR, '..', 'pages', 'app-preferences', 'about-section.tsx'),
+      'utf-8'
+    )
+    expect(about).not.toContain('DevicesSection')
+    const qrPanel = readFileSync(join(LIB_DIR, '..', 'components', 'ServerQrPanel.tsx'), 'utf-8')
+    expect(qrPanel).toContain('useDevicePairing')
+    const remotePopover = readFileSync(
+      join(LIB_DIR, '..', 'components', 'RemoteAccessPopover.tsx'),
+      'utf-8'
+    )
+    // #2840 R2: the popover is the compact status popover. Pairing codes are
+    // made only by Add a device; the setup flow's QR is the Connect host link.
+    expect(remotePopover).not.toContain('<ServerQrPanel')
+    expect(remotePopover).not.toContain('QRCodeSVG')
+    const steps = readFileSync(join(remoteAccess, 'setup-steps.tsx'), 'utf-8')
+    expect(steps).toContain('<QRCodeSVG value={props.hostLink}')
+    expect(steps).not.toContain('<ServerQrPanel')
+    const sheet = readFileSync(join(remoteAccess, 'AddDeviceSheet.tsx'), 'utf-8')
+    expect(sheet).toContain('<ServerQrPanel')
+    expect(readFileSync(join(remoteAccess, 'DevicesGroup.tsx'), 'utf-8')).toContain('useDeviceList')
+  })
+})
+
+describe('Privacy consent parity (React, Rune)', () => {
+  const ROOT = join(LIB_DIR, '..', '..', '..')
+  const SRC_TAURI = join(ROOT, 'src-tauri', 'src')
+  const RUNE_PRIVACY = join(ROOT, 'apps', 'rune', 'crates', 'model', 'src', 'privacy.rs')
+  const RUNE_APP = join(ROOT, 'apps', 'rune', 'crates', 'app', 'src')
+  const rustCopyPairs = (src: string): Map<string, string> => {
+    const out = new Map<string, string>()
+    const table = src.match(/PRIVACY_COPY[^=]*=\s*&\[([\s\S]*?)\n\s*\];/)
+    if (!table) return out
+    const pair = /\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)/g
+    for (const m of table[1].matchAll(pair)) {
+      out.set(m[1], m[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\'))
+    }
+    return out
+  }
+
+  it('the facade reads and changes consent through telemetry_get/telemetry_set and /api/telemetry', () => {
+    const facade = readFileSync(join(LIB_DIR, 'telemetry-api.ts'), 'utf-8')
+    expect(facade).toContain("invokeIpc('telemetry_get')")
+    expect(facade).toContain("invokeIpc('telemetry_set', { change })")
+    expect(facade).toContain("const ROUTE = '/api/telemetry'")
+    expect(facade).toMatch(/isTauriContext\(\) \? desktopTelemetryApi : webTelemetryApi/)
+    const lib = readFileSync(join(SRC_TAURI, 'lib.rs'), 'utf-8')
+    expect(lib).toContain('commands::telemetry_get,')
+    expect(lib).toContain('commands::telemetry_set,')
+    expect(lib).toContain('commands::telemetry_chats_opened,')
+    expect(readFileSync(join(SRC_TAURI, 'web', 'telemetry_api.rs'), 'utf-8')).toContain(
+      '"/api/telemetry"'
+    )
+  })
+
+  it('React asks in onboarding, on the notice card and in Settings > Privacy', () => {
+    const components = join(LIB_DIR, '..', 'components')
+    expect(readFileSync(join(components, 'onboarding', 'OnboardingFrame.tsx'), 'utf-8')).toContain(
+      "['welcome', 'agents', 'privacy', 'project']"
+    )
+    expect(readFileSync(join(LIB_DIR, '..', 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')).toContain(
+      '<PrivacyNoticeCard />'
+    )
+    expect(
+      readFileSync(join(LIB_DIR, '..', 'pages', 'app-preferences', 'categories.tsx'), 'utf-8')
+    ).toContain('id: PRIVACY_PAGE_ID')
+    expect(readFileSync(join(components, 'setup', 'ServerSetupWizard.tsx'), 'utf-8')).toContain(
+      '<ServerSetupPrivacy'
+    )
+  })
+
+  it('the CLI wizard prints the same privacy sentences as privacy-copy.ts', async () => {
+    const copy = await import('../../components/settings/privacy/privacy-copy')
+    const cli = readFileSync(join(SRC_TAURI, 'onboard', 'privacy.rs'), 'utf-8')
+    for (const sentence of [
+      copy.NEVER_IN_PING_OR_USAGE,
+      copy.PING,
+      copy.ERROR_REPORTS,
+      copy.OFF_SWITCHES
+    ]) {
+      expect(cli).toContain(`"${sentence}"`)
+    }
+  })
+
+  it('Rune PRIVACY_COPY matches privacy-copy.ts string for string', async () => {
+    const { PRIVACY_COPY } = await import('../../components/settings/privacy/privacy-copy')
+    const rust = rustCopyPairs(readFileSync(RUNE_PRIVACY, 'utf-8'))
+    expect(Object.fromEntries(rust)).toEqual({ ...PRIVACY_COPY })
+  })
+
+  it('Rune asks where the user heard about Troupe with the same options', async () => {
+    const { ACQUISITION_OPTIONS } = await import('../../components/settings/privacy/privacy-copy')
+    const model = readFileSync(RUNE_PRIVACY, 'utf-8')
+    const table = model.match(/ACQUISITION_OPTIONS[^=]*=\s*\[([\s\S]*?)\n\];/)?.[1] ?? ''
+    const rows = [...table.matchAll(/\((?:Some\(AcquisitionSource::(\w+)\)|None), "([^"]+)"\)/g)]
+    expect(
+      rows.map(([, source, label]) => ({ value: source?.toLowerCase() ?? 'none', label }))
+    ).toEqual([...ACQUISITION_OPTIONS])
+    const step = readFileSync(join(RUNE_APP, 'first_run_privacy.rs'), 'utf-8')
+    expect(step).toContain('if p.asks_acquisition()')
+  })
+
+  it('Rune reads and changes consent through /api/telemetry with the same fields', () => {
+    const model = readFileSync(RUNE_PRIVACY, 'utf-8')
+    expect(model).toContain('ROUTE: &str = "/api/telemetry"')
+    for (const field of [
+      'noticed',
+      'usage',
+      'errors',
+      'anonymous',
+      'reset_install_id',
+      'consent_count',
+      'heard_from'
+    ]) {
+      expect(model).toMatch(new RegExp(`pub ${field}: Option<`))
+    }
+    const key = '"troupe.telemetry.unsavedUsageRefusal"'
+    expect(model).toContain(`UNSAVED_REFUSAL_KEY: &str = ${key}`)
+    expect(readFileSync(join(LIB_DIR, 'telemetry-api.ts'), 'utf-8')).toContain(
+      `UNSAVED_REFUSAL_KEY = ${key.replaceAll('"', "'")}`
+    )
+    const app = readFileSync(join(RUNE_APP, 'privacy.rs'), 'utf-8')
+    expect(app).toContain('HttpRequest::get(ROUTE)')
+    expect(app).toContain('method: Method::Put')
+    expect(app).toContain('format!("{ROUTE}/onboarding-step")')
+  })
+
+  it('Rune asks in the setup wizard, in onboarding, on the notice and in Settings > Privacy', () => {
+    const setup = join(ROOT, 'apps', 'rune', 'crates', 'model', 'src', 'setup', 'mod.rs')
+    expect(readFileSync(setup, 'utf-8')).toContain('["welcome", "agents", "privacy", "project"]')
+    expect(readFileSync(join(RUNE_APP, 'first_run_view.rs'), 'utf-8')).toContain(
+      'crate::first_run_privacy::step('
+    )
+    expect(readFileSync(join(RUNE_APP, 'first_run_view.rs'), 'utf-8')).toContain(
+      'crate::first_run_privacy::setup_questions('
+    )
+    expect(readFileSync(RUNE_PRIVACY, 'utf-8')).toContain(
+      '{ "usageStats": self.usage, "errorReports": self.errors }'
+    )
+    expect(readFileSync(join(RUNE_APP, 'view.rs'), 'utf-8')).toContain(
+      'crate::privacy_notice::build('
+    )
+    expect(readFileSync(join(RUNE_APP, 'settings_pages.rs'), 'utf-8')).toContain(
+      'model::privacy::PAGE => crate::settings_privacy::page('
+    )
   })
 })

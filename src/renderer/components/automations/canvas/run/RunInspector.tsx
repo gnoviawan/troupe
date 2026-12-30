@@ -12,6 +12,7 @@ import {
   formatDateTime,
   formatDuration,
   NODE_KIND_PRESENTATION,
+  stopReasonText,
   TRIGGER_LABEL
 } from '../../automation-format'
 import { InspectorPanel } from '../inspector/NodeInspector'
@@ -211,7 +212,7 @@ function StepFacts({
       )}
       {step.error && !decision && (
         <p className="rounded-lg bg-destructive/10 px-3 py-2 font-mono text-xs break-words text-destructive">
-          {step.error}
+          {stopReasonText(step.error)}
         </p>
       )}
       {hasOutput && <Output value={step.output} />}

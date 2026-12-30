@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 /**
  * CLI args for the suite's isolated termul-server. Every persisted path is
@@ -8,8 +8,13 @@ import { join } from 'node:path'
  * missing flag would let an exported `TERMUL_STORE_FILE` (or similar) point
  * the seeded server at the developer's real file (issue #1624).
  */
-export function seededServerArgs(opts: { port: number; stateDir: string }): string[] {
-  return [
+export function seededServerArgs(opts: {
+  port: number
+  stateDir: string
+  /** Serve host-local SSH (`troupe-server --desktop`). The parity world uses this. */
+  desktop?: boolean
+}): string[] {
+  const args = [
     '--host',
     '127.0.0.1',
     '--port',
@@ -23,4 +28,16 @@ export function seededServerArgs(opts: { port: number; stateDir: string }): stri
     '--store-file',
     join(opts.stateDir, 'store.json')
   ]
+  if (opts.desktop) args.push('--desktop')
+  return args
+}
+
+export function resolveServerBinary(
+  repoRoot: string,
+  binName: string,
+  overridePath = process.env.TROUPE_SERVER_BIN
+): string {
+  const trimmed = overridePath?.trim()
+  if (trimmed) return resolve(repoRoot, trimmed)
+  return join(repoRoot, 'src-tauri', 'target', 'release', binName)
 }

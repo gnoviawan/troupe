@@ -108,7 +108,8 @@ describe('CommandPalette', () => {
     expect(screen.getByText('Tools')).toBeInTheDocument()
     expect(screen.getByText('Open a new shell in the active pane')).toBeInTheDocument()
     expect(screen.getByText('Start a new chat in the active pane')).toBeInTheDocument()
-    expect(screen.getByText('Ctrl+T')).toBeInTheDocument()
+    // Key chips read their keys spelled out: "Ctrl+T" is "Control T".
+    expect(screen.getByText('Control T')).toBeInTheDocument()
     expect(screen.getByText('Move')).toBeInTheDocument()
     expect(screen.getByText('Run')).toBeInTheDocument()
     expect(screen.getByText('Close')).toBeInTheDocument()
@@ -121,11 +122,11 @@ describe('CommandPalette', () => {
     expect(item?.className).toContain("data-[selected='true']:bg-foreground/[0.06]")
     expect(item?.className).not.toContain('bg-background')
     expect(item?.className).not.toContain('bg-accent')
-    const shortcut = screen.getByText('Ctrl+T')
-    expect(shortcut.className).not.toContain('bg-secondary')
-    const kbd = screen.getByText('Esc')
-    expect(kbd.tagName).toBe('KBD')
-    expect(kbd.className).not.toContain('bg-secondary')
+    const shortcut = screen.getByText('Control T').closest('kbd')
+    expect(shortcut?.className).not.toContain('bg-secondary')
+    const kbd = screen.getByText('Escape').closest('kbd')
+    expect(kbd?.tagName).toBe('KBD')
+    expect(kbd?.className).not.toContain('bg-secondary')
   })
 
   it('orders the Projects group above Workspace, Navigation, and Tools', () => {
@@ -156,14 +157,14 @@ describe('CommandPalette', () => {
       getProjectShortcutLabel: (index) => `Alt+${index + 1}`
     })
 
-    expect(screen.getByText('Alt+T')).toBeInTheDocument()
-    expect(screen.getByText('Alt+B')).toBeInTheDocument()
-    expect(screen.getByText('Alt+H')).toBeInTheDocument()
-    expect(screen.getByText('Alt+Shift+T')).toBeInTheDocument()
-    expect(screen.getByText('Alt+1')).toBeInTheDocument()
-    expect(screen.queryByText('Ctrl+T')).not.toBeInTheDocument()
-    expect(screen.queryByText('Ctrl+Shift+N')).not.toBeInTheDocument()
-    expect(screen.queryByText('Ctrl+R')).not.toBeInTheDocument()
+    expect(screen.getByText('Alt T')).toBeInTheDocument()
+    expect(screen.getByText('Alt B')).toBeInTheDocument()
+    expect(screen.getByText('Alt H')).toBeInTheDocument()
+    expect(screen.getByText('Alt Shift T')).toBeInTheDocument()
+    expect(screen.getByText('Alt 1')).toBeInTheDocument()
+    expect(screen.queryByText('Control T')).not.toBeInTheDocument()
+    expect(screen.queryByText('Control Shift N')).not.toBeInTheDocument()
+    expect(screen.queryByText('Control R')).not.toBeInTheDocument()
   })
 
   it('searches settings, prefs, and history keywords', async () => {
@@ -239,7 +240,7 @@ describe('CommandPalette', () => {
         callback: 'onOpenCommandHistory'
       },
       {
-        label: 'Open Shortcut Menu',
+        label: 'Open shortcut menu',
         commandId: 'open-shortcut-menu',
         callback: 'onOpenShortcutMenu'
       },
@@ -286,7 +287,7 @@ describe('CommandPalette', () => {
     expect(screen.queryByText('Project Settings')).not.toBeInTheDocument()
     expect(screen.queryByText('App Preferences')).not.toBeInTheDocument()
     expect(screen.queryByText('Command History')).not.toBeInTheDocument()
-    expect(screen.queryByText('Open Shortcut Menu')).not.toBeInTheDocument()
+    expect(screen.queryByText('Open shortcut menu')).not.toBeInTheDocument()
     expect(screen.queryByText('Change Color Theme')).not.toBeInTheDocument()
     expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
@@ -302,7 +303,7 @@ describe('CommandPalette', () => {
       const { props } = renderPalette()
 
       expect(screen.queryByText('New Browser Tab')).not.toBeInTheDocument()
-      expect(screen.queryByText('Ctrl+Shift+N')).not.toBeInTheDocument()
+      expect(screen.queryByText('Control Shift N')).not.toBeInTheDocument()
       expect(screen.getByText('New Terminal')).toBeInTheDocument()
       expect(screen.getByText('Save Workspace Snapshot')).toBeInTheDocument()
       expect(props.onNewBrowserTab).not.toHaveBeenCalled()
@@ -347,14 +348,14 @@ describe('CommandPalette', () => {
     }
   })
 
-  it('lists Open Shortcut Menu and omits New Project on the desktop palette', async () => {
+  it('lists Open shortcut menu and omits New Project on the desktop palette', async () => {
     mobileRef.current = false
     const { props } = renderPalette()
 
-    expect(screen.getByText('Open Shortcut Menu')).toBeInTheDocument()
+    expect(screen.getByText('Open shortcut menu')).toBeInTheDocument()
     expect(screen.queryByText('New Project')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('Open Shortcut Menu'))
+    fireEvent.click(screen.getByText('Open shortcut menu'))
     await waitFor(() => {
       expect(props.onOpenShortcutMenu).toHaveBeenCalledTimes(1)
     })
@@ -503,13 +504,13 @@ describe('CommandPalette', () => {
       })
     })
 
-    it('does not list Open Shortcut Menu, including under Pinned and Recent', () => {
+    it('does not list Open shortcut menu, including under Pinned and Recent', () => {
       pinnedCommandIds = ['open-shortcut-menu', 'new-terminal']
       recentCommandIds = ['open-shortcut-menu']
 
       const { props } = renderPalette({ onNewProject: vi.fn() })
 
-      expect(screen.queryByText('Open Shortcut Menu')).not.toBeInTheDocument()
+      expect(screen.queryByText('Open shortcut menu')).not.toBeInTheDocument()
       expect(screen.queryByText('View and edit common keyboard shortcuts')).not.toBeInTheDocument()
       // The pinned id that still resolves keeps its group; the unresolved
       // shortcut id and the recent-only entry produce no rows.

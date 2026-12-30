@@ -147,6 +147,12 @@ impl State {
         self.book.loading_older.remove(target);
     }
 
+    /// The band's source could not be read or placed: the reader gets Try again.
+    fn older_band_failed(&mut self, target: &str) {
+        self.older_done(target);
+        self.book.older_error.insert(target.to_owned());
+    }
+
     /// The host's re-read of a band source answered.
     pub(crate) fn on_band_reload(&mut self, read: OlderBand, outcome: PayloadReadOutcome, fx: &mut Vec<Effect>) {
         let outcome = match outcome {
@@ -197,7 +203,7 @@ impl State {
                             origin.source_id
                         ),
                     ));
-                    return self.older_done(&target);
+                    return self.older_band_failed(&target);
                 };
                 let anchor_seq = rows[index].seq.unwrap_or(0.0);
                 let head_seq = head.seq.unwrap_or(0.0);
@@ -238,7 +244,7 @@ impl State {
                             origin.source_id
                         ),
                     ));
-                    return self.older_done(&target);
+                    return self.older_band_failed(&target);
                 };
                 let rows = renderable_rows(&payload);
                 if rows.is_empty() {

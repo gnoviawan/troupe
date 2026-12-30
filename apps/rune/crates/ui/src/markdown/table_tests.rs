@@ -111,6 +111,13 @@ fn table_download_keeps_empty_edge_cells_in_their_columns() {
 }
 
 #[test]
+fn a_newline_entity_in_a_cell_stays_in_its_cell() {
+    let src = "| A | B | C |\n| --- | --- | --- |\n| one&#10;two | x | y |\n";
+    assert_eq!(super::table::table_csv(src), "\u{FEFF}A,B,C\n\"one\ntwo\",x,y");
+    assert_eq!(super::table::table_markdown(src), "| A | B | C |\n| --- | --- | --- |\n| one<br>two | x | y |");
+}
+
+#[test]
 fn table_download_keeps_empty_single_column_rows() {
     let header = "| |\n| --- |\n| value |\n";
     assert_eq!(super::table::table_csv(header), "\u{FEFF}\nvalue");

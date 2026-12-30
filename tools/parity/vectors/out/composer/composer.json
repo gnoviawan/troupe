@@ -433,27 +433,30 @@
      "text": " then "
     },
     {
+     "tool": "comu"
+    },
+    {
      "tool": "orchestrate"
     },
     {
      "tool": "automations"
     }
    ],
-   "display": "canvas then orchestrateautomations",
-   "copy": "(Use the canvas tools from the troupe MCP server) then (Use the subagent tools from the troupe MCP server)(Use the automation tools from the troupe MCP server)",
-   "queuePreview": "(Use the canvas tools from the troupe MCP server) then (Use the subagent tools from the troupe MCP server)(Use the automation tools from the troupe MCP server)",
+   "display": "canvas then comuorchestrateautomations",
+   "copy": "(Use the canvas tools from the troupe MCP server) then (Use the computer use tools from the troupe MCP server)(Use the subagent tools from the troupe MCP server)(Use the automation tools from the troupe MCP server)",
+   "queuePreview": "(Use the canvas tools from the troupe MCP server) then (Use the computer use tools from the troupe MCP server)(Use the subagent tools from the troupe MCP server)(Use the automation tools from the troupe MCP server)",
    "send": {
     "kind": "blocks",
     "wire": [
      {
       "type": "text",
-      "text": "(Use the canvas tools from the troupe MCP server) then (Use the subagent tools from the troupe MCP server)(Use the automation tools from the troupe MCP server)"
+      "text": "(Use the canvas tools from the troupe MCP server) then (Use the computer use tools from the troupe MCP server)(Use the subagent tools from the troupe MCP server)(Use the automation tools from the troupe MCP server)"
      }
     ],
     "display": [
      {
       "type": "text",
-      "text": "canvas then orchestrateautomations"
+      "text": "canvas then comuorchestrateautomations"
      }
     ]
    }

@@ -1,6 +1,7 @@
 //! Settings → About (`AboutSection`). The desktop app: its version card and the Experimental
-//! group. The web client: the server's version, then Connect another device and Server
-//! (`settings_server`). Both: Logs and bug reports, then the full reset.
+//! group. The web client: the server's version, then Server (`settings_server`). Both: Logs
+//! and bug reports, then the full reset. Tunnel address, pairing and devices live in Remote
+//! access (#2840).
 //!
 //! A desktop build whose platform has published Rune archives sets the updater
 //! (`updater`), and the version card carries the update flow, followed by the Updates group
@@ -13,7 +14,7 @@ use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem, Placement};
 use ui::settings::{Tone, card, described, notice, setting, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -85,7 +86,7 @@ fn small(t: &'static Tokens, words: &str, key: &str) -> El {
 /// About's Experimental group (React's `ExperimentalGroup`), on a Rune the classic app opened.
 fn experimental(t: &'static Tokens) -> Option<El> {
     let switch_back = *SWITCH_BACK.get()?;
-    let button = small(t, "Switch back", "switch-back-button").on_press_tx(move |s: &mut State, tx: &mut Tx| switch_back(s, tx));
+    let button = small(t, "Switch back", "switch-back-button").on_press(move |s: &mut State, tx: &mut Tx| switch_back(s, tx));
     let row = setting(
         t,
         "switch-back",
@@ -128,12 +129,12 @@ fn version_card(t: &'static Tokens) -> El {
             row()
                 .gap(6.0)
                 .items_end()
-                .child(text("Troupe").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-                .child(text(version.clone()).key("app-version").font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground)),
+                .child(text("Troupe").font(TEXT_SM_MEDIUM).color(c.foreground))
+                .child(text(version.clone()).key("app-version").font(MONO_XS).color(c.secondary_foreground)),
         )
         .child(
             text("Automatic updates are not available in this build yet.")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
@@ -153,14 +154,14 @@ fn version_card(t: &'static Tokens) -> El {
 /// The web client's Version group: the server's build.
 fn server_version(s: &State, t: &'static Tokens) -> El {
     let server = match s.server_version() {
-        Some(v) => format!("termul-server {v}"),
-        None => "termul-server".to_owned(),
+        Some(v) => format!("Troupe server {v}"),
+        None => "Troupe server".to_owned(),
     };
     let version = setting(
         t,
         "server-version",
         &server,
-        "The web client is served by the termul-server and updates together with it. Reload the page after the server updates.",
+        "The web client is served by the Troupe server and updates together with it. Reload the page after the server updates.",
         None,
     );
     described(t, "version", "Version", "Current server build.", vec![], vec![card(t, "version-card", vec![version])])
@@ -178,7 +179,7 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
     let desktop = LOG_ACTIONS.get().copied().filter(|_| !web);
     let copy = small(t, "Copy", "copy-log-button")
         .label("Copy log contents")
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| match desktop {
+        .on_press(move |s: &mut State, tx: &mut Tx| match desktop {
             Some(actions) => (actions.copy)(s, tx),
             None => s.copy_server_log(),
         });
@@ -213,7 +214,7 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
             .build(t)
             .key("reveal-log-button")
             .label("Show log folder")
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| (actions.reveal)(s, tx));
+            .on_press(move |s: &mut State, tx: &mut Tx| (actions.reveal)(s, tx));
         controls = controls.child(export).child(reveal);
     }
     let description = if web { "Copy the log. It lives on the server host." } else { "Copy the log, save a copy, or open the folder that holds it." };
@@ -239,10 +240,10 @@ fn reset(t: &'static Tokens) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text("Reset all settings").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                .child(text("Reset all settings").font(TEXT_XS_MEDIUM).color(c.foreground))
                 .child(
                     text("Every setting goes back to its default, including keyboard shortcuts. Terminal profiles stay.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap(),
                 ),
@@ -273,12 +274,14 @@ pub fn about(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) ->
                 out.push(crate::updater_view::version_card(s, t, &hooks));
                 out.push(crate::updater_view::updates_group(s, t));
             }
-            None => out.push(version_card(t)),
+            None => {
+                out.push(version_card(t));
+                out.push(crate::updater_view::automatic_group(s, t));
+            }
         }
         // The classic app's way back when it opened this Rune, otherwise the client switch's.
         out.extend(experimental(t).or_else(|| crate::client_switch::OFFERED.then(|| crate::client_switch::about_group(s, t))));
     }
-    if !web { out.push(crate::settings_tunnel::view(s, t, phone, layer)); }
     out.push(logs(s, t, web, layer));
     out.push(reset(t));
     out

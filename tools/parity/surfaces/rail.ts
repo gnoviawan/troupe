@@ -1,7 +1,8 @@
 import type { Surface } from '../types'
-import { ensureProject } from '../world'
+import { ensureProject, seedQuickChat } from '../world'
 import {
   AGENT_PICKED,
+  CHAT_TITLE,
   click,
   css,
   DASHBOARD,
@@ -9,15 +10,18 @@ import {
   hover,
   id,
   label,
+  press,
   rclick,
   see,
   step,
-  txt
+  txt,
+  type
 } from './dsl'
 
 const betaMenu = rclick(id('project-item-matrix-beta'))
 const collapse = click(label('Expand or collapse projects'))
 const addMenu = click(label('Add project or folder group'))
+const viewMenu = click(label('View options'))
 const switchWorktree = [
   rclick(id('project-item-matrix-alpha')),
   click(txt('Switch worktree', false))
@@ -25,7 +29,26 @@ const switchWorktree = [
 const NO_GROUP =
   'needs a project group, which the seeded world does not hold (seeding groups is a follow-up)'
 
+const POP_OUT = {
+  id: 'rail.pop-out',
+  area: 'rail',
+  title: 'Open a chat in its own window',
+  source: { journey: 'thread-window' },
+  steps: [
+    DASHBOARD,
+    step(
+      'b-menu',
+      [
+        hover(txt(CHAT_TITLE, false)),
+        click(label('More actions for How does the web client decide which routes rend…'))
+      ],
+      see('Open in new window', 'Copy chat ID')
+    )
+  ]
+} satisfies Surface
+
 export const RAIL: Surface[] = [
+  POP_OUT,
   {
     id: 'rail.project-list',
     area: 'rail',
@@ -90,13 +113,13 @@ export const RAIL: Surface[] = [
     id: 'rail.delete-project',
     area: 'rail',
     title: 'Delete project confirm',
-    source: { overlay: ['components/ProjectSidebar.tsx'] },
+    source: { overlay: ['components/sidebar/rail-dialogs.tsx'] },
     steps: [
       DASHBOARD,
       step(
         'b-confirm',
         [betaMenu, click(label('Delete', 'menuitem'))],
-        see('Delete Project', 'Are you sure you want to delete "beta"?')
+        see('Delete project', 'Delete "beta"?')
       )
     ]
   },
@@ -104,7 +127,7 @@ export const RAIL: Surface[] = [
     id: 'rail.delete-group',
     area: 'rail',
     title: 'Delete group confirm',
-    source: { overlay: ['components/ProjectSidebar.tsx'] },
+    source: { overlay: ['components/sidebar/rail-dialogs.tsx'] },
     blocked: NO_GROUP,
     steps: []
   },
@@ -117,6 +140,39 @@ export const RAIL: Surface[] = [
     steps: []
   },
   {
+    id: 'rail.view-menu',
+    area: 'rail',
+    title: 'View options menu (sorts, Show only, folds, Mark all as read, Reset)',
+    source: { overlay: ['components/sidebar/rail-view-menu.tsx'] },
+    roi: '[role="menu"]',
+    steps: [
+      DASHBOARD,
+      step(
+        'b-menu',
+        [viewMenu],
+        see('Sort projects', 'Sort chats', 'Show only', 'Collapse all', 'Reset to defaults')
+      ),
+      step('c-sort-projects', [hover(txt('Sort projects', false))], see('Manual', 'Name'))
+    ]
+  },
+  {
+    id: 'rail.view-filtered-empty',
+    area: 'rail',
+    title: 'Show only with no match: the empty state and Show all',
+    source: { journey: 'rail-view-options' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      step(
+        'b-running',
+        [viewMenu, hover(txt('Show only', false)), click(txt('Running', false))],
+        see('Nothing running', 'Show all')
+      ),
+      // Show only is shared on the host: put it back for the surfaces after this one.
+      step('c-show-all', [click(txt('Show all', false))], gone('Nothing running'))
+    ]
+  },
+  {
     id: 'rail.new-project',
     area: 'rail',
     title: 'Add project menu and new project modal',
@@ -127,7 +183,7 @@ export const RAIL: Surface[] = [
       step(
         'c-modal',
         [click(txt('New project', false))],
-        see('Create New Project', 'Root Directory')
+        see('Create new project', 'Root directory')
       )
     ]
   },
@@ -138,7 +194,7 @@ export const RAIL: Surface[] = [
     source: { overlay: ['components/NewProjectModal.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create New Project'))
+      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create new project'))
     ]
   },
   {
@@ -148,7 +204,7 @@ export const RAIL: Surface[] = [
     source: { overlay: ['components/DirectoryPicker.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create New Project')),
+      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create new project')),
       step('c-picker', [click(txt('Browse'))], see('Select'))
     ]
   },
@@ -159,7 +215,7 @@ export const RAIL: Surface[] = [
     source: { overlay: ['components/NewGroupModal.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-modal', [addMenu, click(id('header-new-group'))], see('Create New Group'))
+      step('b-modal', [addMenu, click(id('header-new-group'))], see('Create new group'))
     ]
   },
   {
@@ -196,6 +252,66 @@ export const RAIL: Surface[] = [
         [click(css('button[aria-label^="More actions for How does"]'))],
         see('Copy chat ID', 'Delete chat')
       )
+    ]
+  },
+  {
+    id: 'rail.chat-folder-menu',
+    area: 'rail',
+    title: 'Chat folder row and its menu',
+    source: { overlay: ['components/shell/rail/rail-chat-folders.tsx'] },
+    steps: [
+      DASHBOARD,
+      step(
+        'b-folder',
+        [
+          rclick(id('project-item-matrix-alpha')),
+          click(txt('New chat folder', false)),
+          type('Specs'),
+          press('Enter')
+        ],
+        see('Specs')
+      ),
+      step(
+        'b-menu',
+        [click(label('More actions for folder Specs'))],
+        see('Rename', 'Delete folder')
+      )
+    ]
+  },
+  {
+    id: 'rail.keyboard',
+    area: 'rail',
+    title: 'Rail row keys: Up and Down between rows, P pins, E archives',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      // A click on the seeded chat's row opens it and leaves the row focused.
+      step(
+        'b-chat-row',
+        [click(css('[data-testid="rail-project-chats"] button[aria-label^="How does the web"]'))],
+        see('Where else is the chat route parsed?')
+      ),
+      // Up goes to alpha's row, Down comes back to the chat (the focus ring shows where).
+      step('c-up', [press('ArrowUp')]),
+      step('d-down', [press('ArrowDown')]),
+      // The pin shows as the row's pin mark (its name says "pinned", which no check reads).
+      step('e-pin', [press('p')]),
+      step('f-archive', [press('e')], see('Archived (1)'))
+    ]
+  },
+  {
+    id: 'rail.section-fold',
+    area: 'rail',
+    title: 'Fold the Projects and Quick chats sections from their headers',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      // Folded, the header keeps its project count; the rows are gone.
+      step('b-fold-projects', [click(label('Projects', 'button'))], [gone('gamma'), ...see('4')]),
+      step('c-fold-quick-chats', [click(label('Quick chats', 'button'))]),
+      step('d-unfold-projects', [click(label('Projects', 'button'))], see('gamma'))
     ]
   },
   {
@@ -240,16 +356,32 @@ export const RAIL: Surface[] = [
     area: 'rail',
     title: 'Quick chats peek',
     source: { overlay: ['components/shell/rail/rail-unassigned-chats.tsx'] },
-    blocked: 'needs a quick chat (a chat with no project), which the seeded world does not hold',
-    steps: []
+    prepare: seedQuickChat,
+    steps: [
+      DASHBOARD,
+      step('b-collapsed', [collapse], [gone('Automations')]),
+      step(
+        'c-peek',
+        [hover(css('ul[aria-label="Quick chats"] button'))],
+        [{ text: 'How does the web client', within: 'quick-chats-group-peek' }]
+      )
+    ]
   },
   {
     id: 'rail.quick-chat-delete',
     area: 'rail',
     title: 'Delete quick chat confirm',
     source: { overlay: ['components/shell/rail/rail-unassigned-chats.tsx'] },
-    blocked: 'needs a quick chat (a chat with no project), which the seeded world does not hold',
-    steps: []
+    prepare: seedQuickChat,
+    steps: [
+      DASHBOARD,
+      step(
+        'b-menu',
+        [click(css('ul[aria-label="Quick chats"] button[aria-label^="More actions for"]'))],
+        see('Delete chat')
+      ),
+      step('c-confirm', [click(txt('Delete chat'))], see('Delete quick chat', 'Cancel'))
+    ]
   },
   {
     id: 'rail.worktree-switcher',

@@ -66,8 +66,15 @@ function findIn<T>(value: unknown, accept: (obj: Json) => T | null, depth: numbe
 
 /** The tool's JSON result: its text content first, then its raw output. */
 function findResult<T>(toolCall: ToolCall, accept: (obj: Json) => T | null): T | null {
-  for (const item of toolCall.content ?? []) {
-    if (item.type !== 'content') continue
+  // Host data: `content` may be missing, not a list, or hold a null; fall back to the raw output.
+  const content: unknown = toolCall.content
+  for (const item of Array.isArray(content) ? (content as unknown[]) : []) {
+    if (
+      item === null ||
+      typeof item !== 'object' ||
+      (item as { type?: unknown }).type !== 'content'
+    )
+      continue
     const block = (item as { content?: { type?: string; text?: unknown } }).content
     if (block?.type !== 'text' || typeof block.text !== 'string') continue
     const obj = parseObject(block.text)

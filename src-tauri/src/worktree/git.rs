@@ -33,7 +33,7 @@ pub(super) fn worktree_add_args<'a>(
 /// Variables that point git at a repository other than its working directory.
 /// A host started from a git hook or a `GIT_DIR=… troupe` shell inherits
 /// them, and `current_dir` does not override them.
-const REPOSITORY_LOCATION_ENV: [&str; 8] = [
+pub(crate) const REPOSITORY_LOCATION_ENV: [&str; 8] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",

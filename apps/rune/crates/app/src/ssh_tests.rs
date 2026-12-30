@@ -9,7 +9,7 @@ use crate::ssh::{DELETE_HOST, REMOTE_CONFIRM, RemoteConfirm};
 use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap};
 
 fn sent(s: &State, kind: WsRequestType) -> Vec<(u64, Value, bool)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -37,10 +37,10 @@ fn ssh_workspace() -> Runtime<State> {
     let mut s = showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "How does the web client decide", "lastActivityAt": 0.0 });
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat]))) });
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.install_new_chat("chat-0", "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
     s.ssh.model.set_profiles(hosts());
     s.first_run.config = Some(Config {
         base_url: "http://localhost".into(),
@@ -48,7 +48,9 @@ fn ssh_workspace() -> Runtime<State> {
         device_id: "device".into(),
         client_instance_id: "client".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: Some(HostLocalCredential::new(|| None)),
+        device: None,
     });
     s.ssh.model.select_profile(Some("p1"));
     let rt = runtime_with(s, (1280.0, 800.0));
@@ -57,7 +59,7 @@ fn ssh_workspace() -> Runtime<State> {
 }
 
 fn project_tabs(s: &State) -> Vec<model::workspace::Tab> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter().cloned())
         .collect()
@@ -178,7 +180,7 @@ fn an_upload_conflict_from_a_stale_listing_requires_explicit_replace() {
 #[test]
 fn the_rails_new_chat_leaves_the_ssh_workspace_and_shows_the_launcher() {
     let mut rt = ssh_workspace();
-    let pane = rt.state.workspace.tree().active_pane_id.clone();
+    let pane = rt.state.session.workspace.tree().active_pane_id.clone();
     let launcher = ui::workspace::launcher_key(&pane);
     tap(&mut rt, "rail-new-chat");
     assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
@@ -277,7 +279,7 @@ fn chat_menu_project_actions_leave_the_ssh_workspace() {
     });
     rt.frame(0.1);
     assert!(!rt.state.ssh.model.workspace_open, "Open terminal here closes the SSH workspace");
-    assert_eq!(rt.state.terms.sessions.spawning.len(), 1, "the terminal spawn targets the mounted project tree");
+    assert_eq!(rt.state.session.terms.sessions.spawning.len(), 1, "the terminal spawn targets the mounted project tree");
 }
 
 #[test]
@@ -341,7 +343,7 @@ fn the_palettes_new_terminal_leaves_the_ssh_workspace_before_spawning() {
         "the project workspace is visible again"
     );
     assert_eq!(
-        rt.state.terms.sessions.spawning.len(),
+        rt.state.session.terms.sessions.spawning.len(),
         1,
         "the terminal spawn targets the mounted project tree"
     );
@@ -386,7 +388,7 @@ fn the_palettes_new_terminal_leaves_the_quick_chat_view_as_classic_does() {
         "the quick chat view does not cover the new terminal"
     );
     assert_eq!(
-        rt.state.terms.sessions.spawning.len(),
+        rt.state.session.terms.sessions.spawning.len(),
         1,
         "the terminal spawn targets the mounted project tree"
     );
@@ -433,7 +435,7 @@ fn the_terminal_and_browser_shortcuts_leave_the_ssh_workspace_before_adding_tabs
         );
         match id {
             "worktreeOpenTerminal" => assert_eq!(
-                rt.state.terms.sessions.spawning.len(),
+                rt.state.session.terms.sessions.spawning.len(),
                 1,
                 "a terminal spawn starts"
             ),
@@ -451,8 +453,8 @@ fn the_terminal_and_browser_shortcuts_leave_the_ssh_workspace_before_adding_tabs
 fn a_terminal_notification_click_for_the_active_project_leaves_the_ssh_workspace() {
     let mut rt = ssh_workspace();
     rt.update_if(|s, _| {
-        s.terms.sessions.spawn(42, "p-a", None);
-        s.terms.sessions.spawned(
+        s.session.terms.sessions.spawn(42, "p-a", None);
+        s.session.terms.sessions.spawned(
             42,
             model::terminal::Spawned {
                 id: "pty-1".into(),
@@ -464,7 +466,7 @@ fn a_terminal_notification_click_for_the_active_project_leaves_the_ssh_workspace
                 claim: "c".into(),
             },
         );
-        s.workspace.step(model::workspace::Event::AddTerminalTab(
+        s.session.workspace.step(model::workspace::Event::AddTerminalTab(
             "pty-1".into(),
             None,
         ));
@@ -480,9 +482,9 @@ fn a_terminal_notification_click_for_the_active_project_leaves_the_ssh_workspace
         !present(&rt, "ssh-workspace"),
         "the terminal tab is visible in the project workspace"
     );
-    let pane = rt.state.workspace.tree().active_pane_id.clone();
+    let pane = rt.state.session.workspace.tree().active_pane_id.clone();
     let leaf =
-        model::workspace::find_leaf(rt.state.workspace.root(), &pane).expect("the active pane");
+        model::workspace::find_leaf(rt.state.session.workspace.root(), &pane).expect("the active pane");
     let active = leaf
         .tabs
         .iter()
@@ -657,7 +659,7 @@ fn the_new_chat_shortcut_selects_the_ssh_hosts_tab() {
         "the SSH workspace stays open"
     );
     assert_eq!(
-        rt.state.workspace.launcher_pane(),
+        rt.state.session.workspace.launcher_pane(),
         None,
         "the hidden project launcher does not open"
     );
@@ -675,7 +677,9 @@ fn the_desktop_launch_config_makes_ssh_available_only_with_its_host_local_creden
         device_id: "d".into(),
         client_instance_id: "i".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: own.then(|| client::HostLocalCredential::new(|| Some("t".to_owned()))),
+        device: None,
     };
     let mut s = State::default();
     assert!(!s.ssh_available(), "no launch config yet");

@@ -1,17 +1,17 @@
 //! Troupe's own modal card (`NewGroupModal`, `NewProjectModal`, `NewWorktreeModal`): a `card`
 //! panel 400 px wide at most, an 8 px radius and a hairline border, over a 60 % `overlay`
 //! wash. The header row (`px-4 py-3`, `secondary/50`) holds the 14 px semibold title and a
-//! 14 px ✕; the body is `p-4`; the footer row repeats the header's fill with its buttons at the
+//! 28 px ghost ✕; the body is `p-4`; the footer row repeats the header's fill with its buttons at the
 //! end. This is not the shadcn `Dialog`, whose panel has no header or footer bands.
 
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use theme::Tokens;
 
-use super::{Close, scrim};
-use crate::paint::shadows;
+use super::{Close, centred_layer, scrim_animated, window_height};
+use crate::paint::{clipped, shadows};
 use crate::type_::sans;
 
-/// `Modal::new("new-group", "Create New Group").child(body).footer(buttons).open(..)
+/// `Modal::new("new-group", "Create new group").child(body).footer(buttons).open(..)
 /// .on_close(..).build(t, &mut layer)`. The card is keyed `{key}-dialog`.
 pub struct Modal {
     key: String,
@@ -51,7 +51,8 @@ impl Modal {
         self
     }
     /// A card taller than the window (`window_h`) scrolls in its layer instead of running off
-    /// screen; one that fits stays centred.
+    /// screen; one that fits stays centred. Unset, the overlay root's last laid-out height is
+    /// used.
     pub fn max_height(mut self, window_h: f32) -> Self {
         self.max_h = Some(window_h);
         self
@@ -70,15 +71,8 @@ impl Modal {
             return;
         };
         let c = &t.colors;
-        let x = theme::icons::named("X").expect("bundled icon");
-        let close_button = close.press(
-            row()
-                .key("close")
-                .role("button")
-                .label("Close")
-                .size(14.0, 14.0)
-                .child(icon(x, 14.0).color(c.muted_foreground)),
-        );
+        // A 28 px ghost ✕: hover and pressed washes, focusable.
+        let close_button = close.press(super::close_button(t, "Close", 28.0));
         let band = |key: &str| {
             row()
                 .key(key.to_owned())
@@ -88,7 +82,11 @@ impl Modal {
                 .items_center()
                 .fill(c.secondary.alpha(0.5))
         };
+        // 8 px of padding around the 28 px ✕ keeps the header band at its 44 px (`py-3` around
+        // the 20 px title line).
         let header = band("header")
+            .py(8.0)
+            .pr(8.0)
             .justify_between()
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
             .child(
@@ -99,21 +97,18 @@ impl Modal {
                     .role("heading"),
             )
             .child(close_button);
-        let mut card = col()
+        let card = col()
             .key(format!("{}-dialog", self.key))
             .role("dialog")
             .label(self.title)
             .w_full()
             .max_w(self.width)
-            .radius(8.0)
-            .clip_rounded(8.0)
             .fill(c.card)
-            .border(1.0, c.border)
-            .child(header);
+            .border(1.0, c.border);
         let body = col().key("body").w_full().padding(16.0).gap(16.0).children(self.body);
-        card = card.child(body);
+        let mut content = col().child(header).child(body);
         if !self.footer.is_empty() {
-            card = card.child(
+            content = content.child(
                 band("footer")
                     .justify_end()
                     .gap(8.0)
@@ -121,14 +116,9 @@ impl Modal {
                     .children(self.footer),
             );
         }
-        let card = close.modal(shadows(card, &t.shadows.elevation_2xl));
-        layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        let layer_el = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full();
-        layer.push(match self.max_h {
-            Some(h) => layer_el
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(col().key("fit").w_full().min_h(h).padding(16.0).center().child(card)),
-            None => layer_el.padding(16.0).center().child(card),
-        });
+        let card = clipped(card, 8.0, content);
+        let card = close.surface(shadows(card, &t.shadows.elevation_lg));
+        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
     }
 }

@@ -2,11 +2,12 @@
 //! and Worktree symlinks, and the footer that holds Save and Discard while the draft is dirty.
 //! Accounts and Browser are later units' pages. The window frame is `settings_view`.
 
+use ui::overlay::FieldMenu as _;
 use model::settings::project::{self, NO_SHELL};
 use rune::{El, TextEdit, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::settings::{Tone, card, described, empty_state, group, setting, setting_stacked, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_XS, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -33,12 +34,13 @@ pub(crate) fn field(t: &Tokens, edit: &TextEdit, label: String, placeholder: &st
     let c = &t.colors;
     let font = match (code, coarse) {
         (true, true) => mono(16.0, 400.0, 24.0),
-        (true, false) => mono(12.0, 400.0, 16.0),
-        (false, true) => sans(16.0, 400.0, 24.0),
-        (false, false) => sans(12.0, 400.0, 16.0),
+        (true, false) => MONO_XS,
+        (false, true) => TEXT_BASE,
+        (false, false) => TEXT_XS,
     };
     text_input(edit, font)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label)
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -48,7 +50,7 @@ pub(crate) fn field(t: &Tokens, edit: &TextEdit, label: String, placeholder: &st
         .radius(8.0)
         .fill(c.card)
         .border(1.0, c.border.alpha(0.6))
-        .focus_ring(2.0, -1.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 /// A `SettingsRow` that stacks under 35rem, as on a phone.
@@ -57,23 +59,33 @@ fn responsive(t: &Tokens, phone: bool, key: &str, label: &str, description: &str
 }
 
 fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
-    let ui = &s.project_ui;
+    let ui = &s.session.project_ui;
     let sized = |e: El| if phone { e.grow(1.0).min_w(0.0) } else { e.w(240.0) };
-    let name = sized(field(t, &ui.name, "Name".into(), "", false, phone).key("project-name").on_edit(|s: &mut State| &mut s.project_ui.name));
-    let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit(|s: &mut State| &mut s.project_ui.path));
+    let name = sized(field(t, &ui.name, "Name".into(), "", false, phone).key("project-name").on_edit_menu(|s: &mut State| &mut s.session.project_ui.name));
+    let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit_menu(|s: &mut State| &mut s.session.project_ui.path));
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Outline)
-        .size(ButtonSize::Sm)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
         .build(t)
         .key("browse")
-        .h(if phone { 44.0 } else { 32.0 })
-        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
-    let colours = crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| s.project_ui.color = colour.to_owned());
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
+    let colours = crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| s.session.project_ui.color = colour.to_owned());
+    let mut rows = vec![];
+    if let Some(project) = s.settings_project() {
+        rows.push(responsive(
+            t,
+            phone,
+            "project-icon-row",
+            "Icon",
+            "PNG, JPG, WebP, SVG or ICO, up to 1 MB. Shown on every device.",
+            icon_field(s, t, project, phone),
+        ));
+    }
     vec![described(
         t,
         "project",
         "Project",
-        "Name, folder on disk, and sidebar color.",
+        "Name, folder on disk, and how the sidebar marks it.",
         vec![],
         vec![card(
             t,
@@ -82,21 +94,71 @@ fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 responsive(t, phone, "project-name-row", "Name", "", name),
                 responsive(t, phone, "project-root-row", "Root directory", "Changing it only affects new terminals.", row().key("root").gap(8.0).grow(1.0).items_center().child(root).child(browse)),
                 responsive(t, phone, "project-color-row", "Color", "Marks this project in the sidebar.", colours),
-            ],
+            ]
+            .into_iter()
+            .chain(rows)
+            .collect(),
         )],
     )]
 }
 
+/// `ProjectIconField`: the 40 px preview (the Rail's tile, with the draft name and colour),
+/// Upload image… (Change… once a custom icon is set), Reset to default, and the inline error.
+/// The icon applies at once on every device, not through the footer Save.
+fn icon_field(s: &State, t: &'static Tokens, project: &model::projects::Project, phone: bool) -> El {
+    let ui = &s.session.project_ui;
+    let custom = crate::project_custom_icons::is_custom(project);
+    let height = if phone { 44.0 } else { 32.0 };
+    let preview = crate::project_icons::tile(s, t, crate::project_icons::data_uri(project), &ui.name.text, &ui.color, 40.0).key("project-icon-preview");
+    let upload = Button::new(if custom { "Change…" } else { "Upload image…" })
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .disabled(ui.icon_busy)
+        .build(t)
+        .key("project-icon-upload")
+        .h(height)
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.project_icon_upload(tx));
+    // The buttons wrap rather than run past the card when the row is narrow.
+    let mut buttons = row().key("project-icon-actions").flex_wrap().min_w(0.0).gap(8.0).items_center().child(preview).child(upload);
+    if custom {
+        buttons = buttons.child(
+            Button::new("Reset to default")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .disabled(ui.icon_busy)
+                .build(t)
+                .key("project-icon-reset")
+                .h(height)
+                .on_press(|s: &mut State| s.project_icon_reset()),
+        );
+    }
+    // At least the 240 px of the fields above, growing to fit Reset to default.
+    let mut field = col().key("project-icon-field").gap(6.0).child(buttons);
+    // On the phone the field takes the card's width (the buttons row stretches to it, so it can
+    // wrap); on the desktop it sizes to its content.
+    field = if phone { field.grow(1.0).min_w(0.0).items_stretch() } else { field.min_w(240.0).items_start() };
+    if let Some(error) = &ui.icon_error {
+        field = field.child(
+            text(error.clone())
+                .key("project-icon-error")
+                .font(TEXT_XS)
+                .color(t.colors.destructive)
+                .role("alert"),
+        );
+    }
+    field
+}
+
 fn shell(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
-    let value = project::shell_value(&s.project_ui.shell, s.shells());
+    let value = project::shell_value(&s.session.project_ui.shell, s.shells());
     let options = project::shell_options(&value, s.shells(), "App default");
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
     let chosen = options.iter().position(|o| o.value == value);
-    let select = crate::settings_pages::select(s, t, layer, ("project-default-shell", "Shell"), &labels, chosen, |s, i| {
-        let value = project::shell_value(&s.project_ui.shell, s.shells());
+    let select = crate::settings_pages::select(s, t, phone, layer, ("project-default-shell", "Shell"), &labels, chosen, |s, i| {
+        let value = project::shell_value(&s.session.project_ui.shell, s.shells());
         let options = project::shell_options(&value, s.shells(), "App default");
         if let Some(picked) = options.get(i) {
-            s.project_ui.shell = project::shell_from_value(&picked.value);
+            s.session.project_ui.shell = project::shell_from_value(&picked.value);
         }
     });
     debug_assert_eq!(options[0].value, NO_SHELL);
@@ -117,11 +179,11 @@ fn remove_button(t: &Tokens, label: String, phone: bool) -> El {
 }
 
 fn small(t: &'static Tokens, label: &str, icon_name: &str, variant: ButtonVariant, key: &str) -> El {
-    Button::new(label.to_owned()).variant(variant).size(ButtonSize::Sm).icon(glyph(icon_name)).build(t).key(key.to_owned()).h(32.0)
+    Button::new(label.to_owned()).variant(variant).size(ButtonSize::Sm).icon(glyph(icon_name)).build(t).key(key.to_owned())
 }
 
 fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
-    let ui = &s.project_ui;
+    let ui = &s.session.project_ui;
     let actions = || {
         vec![
             small(t, "Import from .env", "Upload", ButtonVariant::Outline, "import-env").on_press(|s: &mut State| s.import_env()),
@@ -162,17 +224,17 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .items_center()
                 .child(
                     field(t, &v.key, format!("Name of {name}"), "KEY", true, phone)
-                        .key("key")
+                        .key(format!("env-key-{i}"))
                         .w_frac(0.4)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.env[i].key),
+                        .on_edit_menu(move |s: &mut State| &mut s.session.project_ui.env[i].key),
                 )
                 .child(
                     field(t, &v.value, format!("Value of {name}"), "value", true, phone)
-                        .key("value")
+                        .key(format!("env-value-{i}"))
                         .grow(1.0)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.env[i].value),
+                        .on_edit_menu(move |s: &mut State| &mut s.session.project_ui.env[i].value),
                 )
                 .child(remove_button(t, format!("Remove {name}"), phone).on_press(move |s: &mut State| s.remove_env_var(i)))
         })
@@ -185,7 +247,7 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
 
 /// The rows stay 32 px on touch too, as `symlinks-section.tsx` draws them.
 fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
-    let ui = &s.project_ui;
+    let ui = &s.session.project_ui;
     let can_sync = s.settings_project().is_some_and(|p| p.client.is_git_repo == Some(true));
     let actions = || {
         let sync = Button::new("Sync from .gitignore")
@@ -195,7 +257,6 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
             .disabled(ui.syncing || !can_sync)
             .build(t)
             .key("sync-gitignore")
-            .h(32.0)
             .on_press(|s: &mut State| s.sync_gitignore());
         vec![sync, small(t, "Add directory", "Plus", ButtonVariant::Default, "add-dir").on_press(|s: &mut State| s.add_symlink_dir())]
     };
@@ -224,10 +285,10 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
                 .items_center()
                 .child(
                     field(t, d, format!("Path of {name}"), "node_modules", true, false)
-                        .key("path")
+                        .key(format!("dir-path-{i}"))
                         .grow(1.0)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.dirs[i]),
+                        .on_edit_menu(move |s: &mut State| &mut s.session.project_ui.dirs[i]),
                 )
                 .child(remove_button(t, format!("Remove {name}"), false).on_press(move |s: &mut State| s.remove_symlink_dir(i)))
         })
@@ -246,9 +307,9 @@ pub fn footer(t: &'static Tokens, phone: bool) -> El {
         .items_center()
         .grow(1.0)
         .child(icon(glyph("Info"), 14.0).color(c.warning).a11y_hidden())
-        .child(text("Unsaved changes").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
-    let discard = Button::new("Discard").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("discard").h(32.0).on_press(|s: &mut State| s.discard_project_settings());
-    let save = Button::new("Save changes").size(ButtonSize::Sm).build(t).key("save").h(32.0).on_press(|s: &mut State| s.save_project_settings());
+        .child(text("Unsaved changes").font(TEXT_XS).color(c.muted_foreground));
+    let discard = Button::new("Discard").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("discard").on_press(|s: &mut State| s.discard_project_settings());
+    let save = Button::new("Save changes").size(ButtonSize::Sm).build(t).key("save").on_press(|s: &mut State| s.save_project_settings());
     row()
         .key("settings-footer")
         .w_full()

@@ -57,6 +57,7 @@ fn start_refusal(error: &StartError) -> FrameReply {
         StartError::InvalidInput(_) => "invalid_input",
         StartError::WorkspaceUnavailable(_) => "workspace_failed",
         StartError::SpawnFailed(_) => "spawn_failed",
+        StartError::CallerStopped => "stopped",
     };
     refusal(code, error.to_string())
 }
@@ -84,6 +85,7 @@ fn state_name(state: RunState) -> &'static str {
         RunState::Completed => "completed",
         RunState::Cancelled => "cancelled",
         RunState::Failed => "failed",
+        RunState::Interrupted => "interrupted",
     }
 }
 

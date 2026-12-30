@@ -118,7 +118,7 @@ async function run(client: Client, world: World): Promise<{ seen: string[]; stat
     else await client.click('feature/login')
   })
   await settle(800)
-  await act('bring changes', () => client.click('Bring Changes'))
+  await act('bring changes', () => client.click('Bring changes'))
   await settle(2500)
   await step(
     'switched',

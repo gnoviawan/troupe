@@ -38,6 +38,11 @@ Both macOS architecture jobs also require:
 
 The macOS jobs check these categories immediately after checkout, before dependency installation. Missing values fail with names only; values are never printed. The same job imports the `.p12` into a temporary keychain, then passes the signing identity, Apple ID, app-specific password, and Team ID into the macOS build so Tauri can sign and notarize the app and the DMG. The `codesign`, `spctl`, and `stapler` checks run on every macOS build.
 
+Nightly and release builds also upload debug symbols when both of these are set. Without them the upload is skipped with a warning and the build still passes:
+
+- `POSTHOG_CLI_TOKEN` (secret) — PostHog personal API key with only the `error_tracking:write` scope
+- `POSTHOG_PROJECT_ID` (repository variable) — the PostHog project that receives the symbols
+
 Stable Homebrew publication additionally requires:
 
 - `HOMEBREW_TAP_TOKEN` — write access to `gnoviawan/homebrew-termul`
@@ -114,7 +119,18 @@ chmod +x troupe-server
 
 `releases/latest/download/` resolves to the latest stable release only. For the nightly channel use `https://github.com/gnoviawan/troupe/releases/download/nightly/$asset`. Each asset has a minisign signature next to it (`$asset.sig`) and is listed in the release's `SHA256SUMS.txt`. The arm64 binary is built on Ubuntu 22.04 (glibc 2.35 or newer required), so musl-based distributions such as Alpine are not supported.
 
+The server is one file and does not carry ripgrep, which file search, content search and `@` mentions run. Install it from the distribution (`sudo apt install ripgrep`, `sudo dnf install ripgrep`) so `rg` is on the server's `PATH`, or point `TROUPE_RG_PATH` at the binary. Without it the server logs one warning at startup and searches answer `RG_NOT_INSTALLED`. A search after the install works without a restart. The Docker image and the desktop packages include ripgrep.
+
 The opt-in self-updater selects its manifest key from the architecture the binary was built for (`linux-x86_64-server` or `linux-aarch64-server`), so each host updates to its own binary and keeps the installed filename.
+
+#### Agent browser host
+
+`troupe-server` serves the agent `browser` tool and the browser pane from a headless Chrome, Edge or Chromium on the host, on by default. It looks in the standard install paths and on `PATH` (`TROUPE_CHROMIUM_PATH` picks a binary). Without a browser it logs one info line and starts without the host; the tool then answers `capability_unavailable`. Chromium is only started when a tab is opened, so startup is not slower.
+
+- Turn it off with `--no-browser-host` or `TROUPE_BROWSER_HOST=0`. `--browser-host` is still accepted: it beats `TROUPE_BROWSER_HOST=0`, and as root it turns the host on without `--browser-host-no-sandbox` (a startup warning then says every tab will fail until that switch is given). `--no-browser-host` beats both.
+- Tabs cannot reach loopback or private networks unless `--browser-host-allow-internal` is given. Rune desktop (`--desktop`) allows them, since it runs on the user's own machine.
+- Chromium refuses its sandbox as root. A server running as root leaves the host off unless `--browser-host-no-sandbox` is given; Rune desktop passes it implicitly as root. Whenever Chromium runs without its sandbox, a warning is logged at startup.
+- On Windows the browser host is now on by default too. It drives Chromium over a loopback CDP port, which other local users' processes could attach to. On shared Windows machines, start the server with `--no-browser-host`.
 
 #### Connect QR
 
@@ -236,17 +252,29 @@ The desktop app talks to the host through Tauri IPC, not these HTTP or WebSocket
 
 ## Rune web client preview
 
-The Rune web client is a wasm build of the new UI. It is experimental and off by default. While it is off, `/rune/` answers `404` and `/?ui=rune` loads the React client as usual. Nothing is embedded in the binary yet, so the operator builds the bundle and names its directory:
+The Rune web client is a wasm build of the new UI. It is a preview in 0.8.0, and it is the client that `/` hands off to whenever a bundle exists.
+
+The desktop app and the standalone `troupe-server` embed the Rune bundle in nightly builds and in stable builds from 0.7.0, so they serve it at `/rune/` without any setting. From 0.8.0, the `troupe-server` packed in the Rune archives embeds it too, so Rune on a desktop can serve phones the Rune client. An operator can also build the bundle and name its directory:
 
 ```bash
-troupe-server --experimental-rune-client --rune-web-dir /path/to/rune-web
+troupe-server --rune-web-dir /path/to/rune-web
 ```
 
-`TROUPE_EXPERIMENTAL_RUNE_CLIENT=true` and `TROUPE_RUNE_WEB_DIR` do the same. The server then serves that directory at `/rune/` (`*_bg.wasm` as `application/wasm`) and redirects `/?ui=rune` there. Either setting alone leaves the client off and logs a startup warning. The desktop shared-live server never serves it.
+`TROUPE_RUNE_WEB_DIR` does the same. A named directory takes priority over an embedded bundle. To turn the client off on a server that embeds the bundle, set `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` (or `0`). `--experimental-rune-client` overrides that. The server logs a startup warning when a bundle directory is set but `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` turns the client off, and when `--experimental-rune-client` is on with no embedded bundle and no directory. It does not check that the named directory exists. When the directory has no `index.html`, `/` keeps serving the React client and only `/rune/` answers `404`, so check the path yourself. While the client is off, `/rune/` answers `404`, every `/` request gets the React client, and `/health` reports `runeClient: false`.
+
+When the client is on, each device picks its own client:
+
+- With no cookie, `/` redirects to `/rune/` when the bundle has an `index.html`.
+- `/?ui=react` keeps this device on the React client for a year, and sets the `troupe_ui` cookie. `/?ui=rune` switches it back to Rune. `/?ui=react&fallback=1` keeps React for this browser session only; the Rune page uses it when it cannot start.
+- In Rune, **Settings** > **About** has **Switch back**, which opens `/?ui=react`. In the React client, **Settings** > **Experimental** has **Try the Rune client**, which opens `/?ui=rune`.
+
+<!-- Depends on W1 (unmerged when this was written): the year-long `?ui=react` cookie and the session-only `fallback=1` cookie replace today's clear-the-cookie behaviour, and `/` serves Rune with no cookie. The Rune page's boot-failure redirect that sets `fallback=1` ships in the same change. -->
+
+The choice lives only in that browser's cookie, not in synced settings, so other devices keep their own client. The cookie only picks which client loads. The auth token check is the same for both. The desktop remote-access host and the onboarded server use the same rules, so phones on remote access can reach `/rune/` when the build embeds the bundle.
 
 ## Run in Docker
 
-`Dockerfile` and `docker-compose.yml` at the repository root run `troupe-server` in a container as the non-root user `termul`. The image holds the published release binary for `linux/amd64` or `linux/arm64`, plus `bash`, `git`, `ssh`, and `curl`. The build checks the binary's minisign signature against the updater public key in `src-tauri/tauri.conf.json`. Release tags publish the image to `ghcr.io/gnoviawan/troupe-server`, and the nightly workflow publishes the `nightly` tag. For the 0.5 release cycle every tag is also pushed to the old name `ghcr.io/gnoviawan/termul-server`. Inside the image `/usr/local/bin/termul-server` is a link to `/usr/local/bin/troupe-server`, so a Compose file whose `entrypoint` names the old binary keeps working. The image's own entrypoint is `/usr/bin/tini -- /usr/local/bin/troupe-server`, so keep `tini` in an override, and `command` holds only server options, as before. The Compose project, the `termul-server` service, and the `termul-home` volume keep their names, so `docker compose up -d` with the new file replaces the running container and keeps its state.
+`Dockerfile` and `docker-compose.yml` at the repository root run `troupe-server` in a container as the non-root user `termul`. The image holds the published release binary for `linux/amd64` or `linux/arm64`, plus `bash`, `git`, `ssh`, `curl`, and `rg` (ripgrep, for search). The build checks the binary's minisign signature against the updater public key in `src-tauri/tauri.conf.json`. Release tags publish the image to `ghcr.io/gnoviawan/troupe-server`, and the nightly workflow publishes the `nightly` tag. For the 0.5 release cycle every tag is also pushed to the old name `ghcr.io/gnoviawan/termul-server`. Inside the image `/usr/local/bin/termul-server` is a link to `/usr/local/bin/troupe-server`, so a Compose file whose `entrypoint` names the old binary keeps working. The image's own entrypoint is `/usr/bin/tini -- /usr/local/bin/troupe-server`, so keep `tini` in an override, and `command` holds only server options, as before. The Compose project, the `termul-server` service, and the `termul-home` volume keep their names, so `docker compose up -d` with the new file replaces the running container and keeps its state.
 
 ### Start the server
 

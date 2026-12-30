@@ -8,6 +8,7 @@ import {
   isOsFulfilledCap,
   MAX_CLIENT_ID_LEN,
   MAX_COMMAND_ID_LEN,
+  type ProjectBusyDetails,
   type ReliabilityTier,
   type RemoveProjectPayload,
   type UpdateProjectPayload,
@@ -32,8 +33,8 @@ import {
 import { WEB_TERMINAL_ERROR_CODES } from './web-terminal-protocol.types'
 
 describe('web-protocol.types — event/request type registries (AC2)', () => {
-  it('exports exactly 25 event types including durable user prompts, host records, switch markers, legacy model switches, the live agent_working and background_commands states + delivery frames', () => {
-    expect(WS_EVENT_TYPES).toHaveLength(25)
+  it('exports exactly 27 event types including durable user prompts and steers, host records, switch markers, legacy model switches, the live agent_working, background_commands and prompt_suggestions states + delivery frames', () => {
+    expect(WS_EVENT_TYPES).toHaveLength(27)
     // The 16 from events.rs (prefix-dropped) + auth_required.
     const expected16FromEvents = [
       'agent_spawned',
@@ -95,11 +96,20 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 138 request types including chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, and the agent overlay', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(138)
+  it('exports exactly 202 request types, including Crew approvals, routines, group chats, hand-offs, initiative and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(202)
     const expected = [
+      'connect.status',
+      'connect.link',
+      'connect.unlink',
+      'connect.settings',
+      'connect.github_repos',
+      'projects.ensure_repo',
+      'http.invoke',
       'send_prompt',
       'cancel_prompt',
+      // Send input into the running turn (`_session/steering`).
+      'steer_prompt',
       'stop_subagent',
       'set_config_option',
       'set_mode',
@@ -128,6 +138,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'get_session_payload',
       'recover_session_snapshot',
       'get_session_payload_tail',
+      'get_session_payload_before',
       'get_session_cursor',
       'register_discovered_session',
       'import_agent_session',
@@ -145,6 +156,13 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'devices.revoke',
       'devices.approve',
       'devices.reject',
+      'devices.set_access',
+      // The owner toggles whether one approved device may answer permissions.
+      'device_set_can_approve',
+      // An approved view-only Troupe Connect device asks to make changes.
+      'devices.request_changes',
+      'devices.restore',
+      'devices.forget',
       // A signed device polls its own approval state while it is pending.
       'get_auth_status',
       'authenticate_agent',
@@ -169,6 +187,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'store_read',
       'store_write',
       'store_delete',
+      'store_migrate_legacy_device',
       // Option B: project-list mutations.
       'add_project',
       'update_project',
@@ -189,6 +208,56 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       // Orchestrated sub-agents: the settings view read and its write.
       'subagent_settings_get',
       'subagent_settings_set',
+      // A chat's saved MCP server ids: read and replace.
+      'get_chat_mcp_servers',
+      'set_chat_mcp_servers',
+      // Crew: the host-owned record of members and groups.
+      'crew_list',
+      'crew_requests',
+      'crew_request_edit',
+      'crew_rules',
+      'crew_rule_set_enabled',
+      'crew_rule_delete',
+      'crew_rule_from_request',
+      'crew_always_asks',
+      'crew_routines',
+      'crew_routine_runs',
+      'crew_routine_save',
+      'crew_routine_approve',
+      'crew_routine_set_enabled',
+      'crew_routine_seen',
+      'crew_routine_run_now',
+      'crew_routine_cancel_run',
+      'crew_routine_delete',
+      'crew_routine_ask',
+      'crew_app_checks',
+      'crew_app_sample',
+      'crew_initiative',
+      'crew_initiative_set',
+      'crew_look_save',
+      'crew_look_delete',
+      'crew_idea_start',
+      'crew_idea_answer',
+      'crew_topic_unmute',
+      'crew_rule_offers',
+      'crew_rule_offer_answer',
+      'crew_done_alone',
+      'crew_member_upsert',
+      'crew_member_let_go',
+      'crew_group_upsert',
+      'crew_group_delete',
+      'crew_group_messages',
+      'crew_turn_steps',
+      'crew_group_send',
+      'crew_turn_stop',
+      'crew_turn_retry',
+      'crew_turn_continue',
+      'crew_handoffs',
+      'crew_set_paused',
+      'crew_member_open_chat',
+      'crew_member_memory',
+      'crew_member_memory_add',
+      'crew_member_memory_remove',
       // Claude Accounts: view, choose, add, rename, remove and link sign-in.
       'list_claude_accounts',
       'list_claude_usage',
@@ -203,6 +272,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'start_claude_link_login',
       'finish_claude_link_login',
       'cancel_claude_login',
+      'claude_account_login',
       'list_codex_accounts',
       'list_codex_usage',
       'set_default_codex_account',
@@ -496,13 +566,14 @@ describe('web-protocol.types — envelope shapes (AC2 + AC3)', () => {
   })
 
   it('a project_busy WsError carries the bound entity ids in details', () => {
+    const details: ProjectBusyDetails = { sessions: ['s-1'], terminals: ['t-1', 't-2'] }
     const e: WsError = {
       code: 'project_busy',
       message: "project 'p-1' has live sessions or terminals",
-      details: { sessions: ['s-1'], terminals: ['t-1', 't-2'] }
+      details
     }
     const reply: WsReply = { id: 'r1', ok: false, err: e }
-    expect(reply.ok === false && reply.err.details?.terminals).toEqual(['t-1', 't-2'])
+    expect(reply.ok === false && reply.err.details).toEqual(details)
   })
 
   it('remove_project / update_project payloads take an optional cascade', () => {
@@ -539,11 +610,12 @@ describe('web-protocol.types — command classes (AD-5)', () => {
     }
   })
 
-  it('keeps the credential-bearing kinds receipt-only and the prompt on its turn id', () => {
+  it('keeps the kinds with credentials or drafts receipt-only and the prompt on its turn id', () => {
     for (const type of [
       'authenticate_agent',
       'respond_elicitation',
-      'acp_deliver_auth_redirect'
+      'acp_deliver_auth_redirect',
+      'crew_request_edit'
     ] as const) {
       expect(WS_COMMAND_CLASSES[type]).toEqual(['command', 'receipt-only'])
     }
@@ -555,6 +627,7 @@ describe('web-protocol.types — command classes (AD-5)', () => {
     expect(WS_COMMAND_CLASSES.commit_mcp_install).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['pairing.create']).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['devices.approve']).toEqual(['command', 'never'])
+    expect(WS_COMMAND_CLASSES['devices.request_changes']).toEqual(['command', 'never'])
   })
 
   it('accepts 1-128 chars of [A-Za-z0-9_-] as a commandId and nothing else', () => {

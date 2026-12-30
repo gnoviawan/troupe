@@ -44,25 +44,18 @@ pub(super) const CELL_ROW: char = '\u{f0002}';
 fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Rendered {
     let src = agent_prose(raw, false);
     let mut out = Out { cell_sep: if cell_break.is_some() { CELL_SPLIT } else { '\t' }, row_mark: cell_break.map(|_| CELL_ROW), ..Out::default() };
-    let mut depth = 0usize;
-    let (mut top_blocks, mut code_blocks, mut in_code, mut in_image, mut in_cell) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut code_blocks, mut in_code, mut in_image, mut in_cell) = (0usize, 0usize, 0usize, 0usize);
     let mut outside_code = false;
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     for event in Parser::new_ext(&src, options) {
         match event {
             Event::Start(tag) => {
-                if depth == 0 {
-                    top_blocks += 1;
-                }
-                depth += 1;
                 match tag {
                     Tag::Paragraph => out.block(2),
                     Tag::CodeBlock(_) => {
                         out.block(1);
                         in_code += 1;
-                        if depth == 1 {
-                            code_blocks += 1;
-                        }
+                        code_blocks += 1;
                     }
                     Tag::TableCell => {
                         in_cell += 1;
@@ -74,7 +67,6 @@ fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Render
                 }
             }
             Event::End(tag) => {
-                depth = depth.saturating_sub(1);
                 match tag {
                     TagEnd::Paragraph => out.block(2),
                     TagEnd::CodeBlock => {
@@ -92,7 +84,13 @@ fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Render
                 if in_code == 0 && !t.trim().is_empty() {
                     outside_code = true;
                 }
-                out.push(&t, in_code > 0);
+                match cell_break {
+                    // A newline in a cell's own text (`&#10;`) stays in its cell. Streamdown's
+                    // `textContent` keeps it there. A raw newline would end the row and drop
+                    // the cells after it (#2479).
+                    Some(break_) if in_cell > 0 && t.contains('\n') => out.push(&t.replace('\n', &break_.to_string()), in_code > 0),
+                    _ => out.push(&t, in_code > 0),
+                }
             }
             Event::SoftBreak if in_image == 0 => out.push(" ", false),
             Event::HardBreak if in_image == 0 => line_break(&mut out, in_cell > 0, cell_break),
@@ -102,7 +100,9 @@ fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Render
         }
     }
     let text = out.text.trim().to_owned();
-    let is_code = !text.is_empty() && top_blocks == 1 && code_blocks == 1 && !outside_code;
+    // `messageExcerpt`: the only code block's text is the whole bubble's, wherever it sits
+    // (a quote or list around it adds no text).
+    let is_code = !text.is_empty() && code_blocks == 1 && !outside_code;
     Rendered { text, is_code }
 }
 

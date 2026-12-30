@@ -15,7 +15,7 @@ const CLAUDE: &str = "acp-registry:claude-acp";
 const ANTIGRAVITY: &str = "acp-registry:antigravity-acp";
 
 pub(crate) fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -64,8 +64,8 @@ pub(crate) fn claude_snapshot(chat_accounts: Value, project_accounts: Value) -> 
 /// A launched Claude chat in `/work` with its tab open, and its account list read.
 pub(crate) fn claude_chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.agents_loaded(Some(json!([
         { "id": CLAUDE, "name": "Claude Code", "command": "claude-acp" },
         { "id": ANTIGRAVITY, "name": "Antigravity", "command": "antigravity" },
@@ -77,16 +77,17 @@ pub(crate) fn claude_chat() -> Runtime<State> {
             project_id: "p-a".into(),
             pane: None,
             spawn: serde_json::Value::Null,
-            worktree_progress: None, worktree: None, handoff: None,
+            worktree_progress: None, worktree: None, handoff: None, replaces: None,
             config_id: CLAUDE.into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat(CHAT, "agent-1", &launch);
         // As `launch_created` records a launched chat.
-        s.composer.namespaces.insert(CHAT.into(), format!("config:{CLAUDE}"));
-        s.composer.launched.insert(CHAT.into(), crate::composer::Launched { project_id: "p-a".into(), cwd: "/work".into() });
-        s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+        s.session.composer.namespaces.insert(CHAT.into(), format!("config:{CLAUDE}"));
+        s.session.composer.launched.insert(CHAT.into(), crate::composer::Launched { project_id: "p-a".into(), cwd: "/work".into() });
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
         s.sync_chats();
         true
     });
@@ -100,18 +101,31 @@ pub(crate) fn claude_chat() -> Runtime<State> {
     rt
 }
 
+/// The chat's model chip, and the account in the panel it opens.
+const CHIP: &str = "composer-chat-chat-1-agent";
+const ACCOUNT: &str = "composer-chat-chat-1-account";
+
+/// Picks Work from the panel's account list.
+fn pick_work(rt: &mut Runtime<State>) {
+    crate::tests::tap(rt, CHIP);
+    crate::tests::tap(rt, ACCOUNT);
+    crate::tests::tap(rt, &format!("{ACCOUNT}-row-work"));
+}
+
 fn chip_label(rt: &Runtime<State>, key: &str) -> Option<String> {
     rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label.clone())
 }
 
 #[test]
 fn a_claude_chat_shows_the_account_it_runs_with_its_five_hour_use() {
-    let rt = claude_chat();
-    let label = chip_label(&rt, "composer-chat-chat-1-account-claude").expect("the chat shows a Claude account chip");
+    let mut rt = claude_chat();
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with(ACCOUNT))), "the toolbar has no chip of its own");
+    crate::tests::tap(&mut rt, CHIP);
+    let label = chip_label(&rt, ACCOUNT).expect("the model panel shows the chat's Claude account");
     assert_eq!(label, "Claude account: Personal, 5-hour 42% used. Change account");
-    let views = rt.state.account_chip_views(&Host::Chat(CHAT.into()), ui::composer::view::Place::Chat);
+    let view = rt.state.account_view(&Host::Chat(CHAT.into())).expect("an account");
     let rows: Vec<(Option<&str>, &str, bool, bool)> =
-        views[0].rows.iter().map(|r| (r.id.as_deref(), r.detail.as_str(), r.checked, r.disabled)).collect();
+        view.rows.iter().map(|r| (r.id.as_deref(), r.detail.as_str(), r.checked, r.disabled)).collect();
     assert_eq!(
         rows,
         [
@@ -127,13 +141,11 @@ fn a_claude_chat_shows_the_account_it_runs_with_its_five_hour_use() {
 #[test]
 fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
     let mut rt = claude_chat();
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude");
-    assert!(crate::tests::present(&rt, "composer-chat-chat-1-account-claude-row-work"), "the chip opens its menu");
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude-row-work");
+    pick_work(&mut rt);
     let (_, set) = calls(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick goes to the host");
     assert_eq!(set, json!({ "projectId": "p-a", "sessionId": CHAT, "accountId": "work", "expectedAccountId": "personal" }));
     answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
-    assert!(rt.state.chat.acp.book.own_account_chats.contains(CHAT), "the chat's next agent is keyed to it");
+    assert!(rt.state.session.chat.acp.book.own_account_chats.contains(CHAT), "the chat's next agent is keyed to it");
 
     // The idle chat closes its session on the old agent and stops it.
     let (_, close) = calls(&rt.state, WsRequestType::CloseSession).pop().expect("the session closes");
@@ -153,8 +165,9 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
         if !calls(&rt.state, WsRequestType::SpawnAgent).is_empty() {
             break;
         }
-        answer(&mut rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
     }
+    assert!(calls(&rt.state, WsRequestType::ListAgents).is_empty(), "the agent it leaves may still have the chat, so nobody asks for it");
     let (_, spawn) = calls(&rt.state, WsRequestType::SpawnAgent).pop().expect("the reopen starts a fresh agent");
     assert_eq!(spawn["config"]["configId"], CLAUDE);
     assert_eq!(spawn["sessionId"], CHAT, "the agent belongs to the chat, so the host starts it on the chat's Account");
@@ -165,7 +178,37 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
         .expect("the chat resumes its session");
     answer(&mut rt, resumed, json!({}));
     settle(&mut rt);
-    assert!(rt.state.composer.account_chips.restarts.is_empty(), "the restart finished");
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty(), "the restart finished");
+}
+
+/// The model panel's account and its list do all the toolbar chip did.
+#[test]
+fn the_model_panel_picks_and_manages_the_chats_account() {
+    let mut rt = claude_chat();
+    crate::tests::tap(&mut rt, CHIP);
+    assert_eq!(chip_label(&rt, ACCOUNT).as_deref(), Some("Claude account: Personal, 5-hour 42% used. Change account"));
+    crate::tests::tap(&mut rt, ACCOUNT);
+    let work = format!("{ACCOUNT}-row-work");
+    assert!(crate::tests::present(&rt, &work), "the accounts take the models' place");
+    crate::tests::tap(&mut rt, &work);
+    let (_, set) = calls(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick goes to the host");
+    assert_eq!(set["accountId"], "work");
+    assert!(!crate::tests::present(&rt, &work), "and the models come back");
+
+    // Closing the panel leaves the list, so it opens on the models again.
+    let mut rt = claude_chat();
+    crate::tests::tap(&mut rt, CHIP);
+    crate::tests::tap(&mut rt, ACCOUNT);
+    let host = Host::Chat(CHAT.into());
+    let open = |rt: &mut Runtime<State>, open: bool| rt.update(|s, tx| s.selector_act(&host, ui::composer::selector::SelectorAct::Open(open), tx));
+    open(&mut rt, false);
+    open(&mut rt, true);
+    settle(&mut rt);
+    assert!(crate::tests::present(&rt, ACCOUNT));
+    crate::tests::tap(&mut rt, ACCOUNT);
+    crate::tests::tap(&mut rt, &format!("{ACCOUNT}-manage"));
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "Manage accounts closes the panel");
+    assert!(rt.state.session.composer.account_chips.open.is_none());
 }
 
 #[test]
@@ -210,14 +253,14 @@ fn the_launcher_picks_the_projects_account_and_restarts_its_open_chats() {
     let mut rt = claude_chat();
     let launcher = Host::Launcher("p-a".into());
     rt.update_if(|s, _| {
-        s.composer.picked = Some(CLAUDE.into());
+        s.session.composer.picked = Some(CLAUDE.into());
         s.draft_mut(&launcher);
         true
     });
     settle(&mut rt);
-    let views = rt.state.account_chip_views(&launcher, ui::composer::view::Place::Start);
-    assert_eq!(views[0].heading, "Account for this project");
-    assert_eq!((views[0].rows[0].title.as_str(), views[0].rows[0].detail.as_str()), ("Follow default", "Uses Personal"));
+    let view = rt.state.account_view(&launcher).expect("an account");
+    assert_eq!(view.heading, "Account for this project");
+    assert_eq!((view.rows[0].title.as_str(), view.rows[0].detail.as_str()), ("Follow default", "Uses Personal"));
     rt.update_if(|s, _| {
         s.account_chip_act(&launcher, "claude", ui::composer::account_chip::AccountAct::Choose(Some("work".into())));
         true
@@ -240,7 +283,7 @@ fn the_antigravity_chip_lists_each_accounts_tier() {
     let mut rt = claude_chat();
     let launcher = Host::Launcher("p-a".into());
     rt.update_if(|s, _| {
-        s.composer.picked = Some(ANTIGRAVITY.into());
+        s.session.composer.picked = Some(ANTIGRAVITY.into());
         s.draft_mut(&launcher);
         true
     });
@@ -257,10 +300,10 @@ fn the_antigravity_chip_lists_each_accounts_tier() {
         json!({ "usage": [{ "accountId": "g1", "status": "ok", "planType": "Google AI Pro", "checkedAt": 0, "message": null,
             "windows": [{ "kind": "model", "label": "Gemini 3 Pro", "modelId": "g3", "percent": 40, "resetsAt": null }] }] }),
     );
-    let views = rt.state.account_chip_views(&launcher, ui::composer::view::Place::Start);
-    assert_eq!(views[0].provider, "antigravity");
-    assert_eq!(views[0].rows[1].detail, "Google AI Pro · Gemini 3 Pro 40%", "the tier and the most used model");
-    assert_eq!(views[0].readings.iter().map(|r| (r.short.as_str(), r.percent)).collect::<Vec<_>>(), [("Gemini 3 Pro", 40)]);
+    let view = rt.state.account_view(&launcher).expect("an account");
+    assert_eq!(view.provider, "antigravity");
+    assert_eq!(view.rows[1].detail, "Google AI Pro · Gemini 3 Pro 40%", "the tier and the most used model");
+    assert_eq!(view.readings.iter().map(|r| (r.short.as_str(), r.percent)).collect::<Vec<_>>(), [("Gemini 3 Pro", 40)]);
 }
 
 /// The reopen of a restarted chat, answered until it resumes on `agent`.
@@ -277,7 +320,10 @@ pub(crate) fn reopen(rt: &mut Runtime<State>, agent: &str) {
         if calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns {
             break;
         }
-        answer(rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     assert!(calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns, "the reopen starts a fresh agent");
     answer(rt, WsRequestType::SpawnAgent, json!({ "agentId": agent, "capabilities": { "loadSession": true }, "authMethods": [] }));
@@ -299,7 +345,7 @@ fn choose(rt: &mut Runtime<State>, host: &Host, account: &str) {
 }
 
 fn switching(rt: &Runtime<State>, host: &Host) -> bool {
-    rt.state.composer.account_chips.switching.contains(&(host.clone(), "claude"))
+    rt.state.session.composer.account_chips.switching.contains(&(host.clone(), "claude"))
 }
 
 fn toasts(rt: &Runtime<State>) -> Vec<String> {
@@ -313,9 +359,11 @@ fn the_chip_stays_disabled_until_the_restart_finished_and_refuses_a_second_pick(
     choose(&mut rt, &chat, "work");
     answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
     assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), 1, "the idle chat restarts");
-    assert!(switching(&rt, &chat), "the chip stays disabled through the restart");
-    let label = chip_label(&rt, "composer-chat-chat-1-account-claude").unwrap_or_default();
-    assert!(!label.is_empty());
+    assert!(switching(&rt, &chat), "the account stays disabled through the restart");
+    crate::tests::tap(&mut rt, CHIP);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(ACCOUNT) && e.label.as_deref().is_some_and(|l| l.ends_with("Changing account"))));
+    crate::tests::tap(&mut rt, ACCOUNT);
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.ends_with("-account-list"))), "a press opens no list");
 
     // A second pick while the chat restarts is refused: the host never records it.
     choose(&mut rt, &chat, "personal");
@@ -323,7 +371,7 @@ fn the_chip_stays_disabled_until_the_restart_finished_and_refuses_a_second_pick(
 
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     reopen(&mut rt, "agent-2");
-    assert!(rt.state.composer.account_chips.restarts.is_empty(), "the restart finished");
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty(), "the restart finished");
     assert!(!switching(&rt, &chat), "the chip is free again");
     assert!(toasts(&rt).iter().any(|t| t.contains("Work")), "the toast names the account the host recorded: {:?}", toasts(&rt));
     assert!(!toasts(&rt).iter().any(|t| t.contains("Personal")), "{:?}", toasts(&rt));
@@ -346,7 +394,7 @@ fn a_restart_asked_for_after_the_session_closed_runs_once_more() {
     assert!(switching(&rt, &chat), "the chip waits for the queued restart too");
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     reopen(&mut rt, "agent-3");
-    assert!(rt.state.composer.account_chips.restarts.is_empty());
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty());
     assert!(!switching(&rt, &chat));
 }
 
@@ -374,9 +422,9 @@ fn a_failed_pick_frees_the_chip_and_restarts_nothing() {
     settle(&mut rt);
     assert!(!switching(&rt, &chat), "the chip is free again");
     assert!(calls(&rt.state, WsRequestType::CloseSession).is_empty(), "nothing restarts");
-    assert!(rt.state.composer.account_chips.restarts.is_empty());
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty());
     assert!(toasts(&rt).contains(&"Could not switch the account".to_owned()), "{:?}", toasts(&rt));
-    assert!(!rt.state.chat.acp.book.own_account_chats.contains(CHAT));
+    assert!(!rt.state.session.chat.acp.book.own_account_chats.contains(CHAT));
 }
 
 #[test]
@@ -386,17 +434,17 @@ fn a_project_pick_prepares_warm_sessions_again_but_leaves_ones_with_an_mcp_set()
     let plain = format!("{CLAUDE}\0/work");
     let with_mcp = format!("{CLAUDE}\0/work\0mcp-1");
     rt.update_if(|s, _| {
-        s.chat.acp.prepared_sessions.insert(plain.clone(), CHAT.into());
-        s.chat.acp.prepared_sessions.insert(with_mcp.clone(), CHAT.into());
-        s.composer.picked = Some(CLAUDE.into());
+        s.session.chat.acp.prepared_sessions.insert(plain.clone(), CHAT.into());
+        s.session.chat.acp.prepared_sessions.insert(with_mcp.clone(), CHAT.into());
+        s.session.composer.picked = Some(CLAUDE.into());
         s.draft_mut(&launcher);
         true
     });
     settle(&mut rt);
     choose(&mut rt, &launcher, "work");
     answer(&mut rt, WsRequestType::SetProjectClaudeAccount, json!({ "applied": true }));
-    assert_eq!(rt.state.chat.acp.prepared_sessions.get(&with_mcp).map(String::as_str), Some(CHAT), "the MCP warm session stays");
-    assert_ne!(rt.state.chat.acp.prepared_sessions.get(&plain).map(String::as_str), Some(CHAT), "the plain one is prepared again");
+    assert_eq!(rt.state.session.chat.acp.prepared_sessions.get(&with_mcp).map(String::as_str), Some(CHAT), "the MCP warm session stays");
+    assert_ne!(rt.state.session.chat.acp.prepared_sessions.get(&plain).map(String::as_str), Some(CHAT), "the plain one is prepared again");
 }
 
 #[test]
@@ -412,7 +460,7 @@ fn a_chat_reopening_from_history_when_the_project_account_changes_restarts_once_
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     rt.update_if(|s, _| {
         s.reopen_chat(CHAT);
-        s.composer.picked = Some(CLAUDE.into());
+        s.session.composer.picked = Some(CLAUDE.into());
         s.draft_mut(&launcher);
         true
     });
@@ -426,16 +474,19 @@ fn a_chat_reopening_from_history_when_the_project_account_changes_restarts_once_
         if !calls(&rt.state, WsRequestType::SpawnAgent).is_empty() {
             break;
         }
-        answer(&mut rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(&mut rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": [] }));
-    assert!(rt.state.chat.acp.history_opening(CHAT), "the chat is still opening");
+    assert!(rt.state.session.chat.acp.history_opening(CHAT), "the chat is still opening");
     let closes = calls(&rt.state, WsRequestType::CloseSession).len();
 
     choose(&mut rt, &launcher, "work");
     answer(&mut rt, WsRequestType::SetProjectClaudeAccount, json!({ "applied": true }));
     assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), closes, "nothing restarts while the chat opens");
-    assert!(rt.state.composer.account_chips.restarts.contains_key(CHAT), "the chat waits to restart");
+    assert!(rt.state.session.composer.account_chips.restarts.contains_key(CHAT), "the chat waits to restart");
 
     let resumed = [WsRequestType::LoadSession, WsRequestType::ResumeSession]
         .into_iter()
@@ -456,7 +507,7 @@ fn a_chat_and_its_launcher_holding_one_restart_are_both_freed_when_it_finishes()
     let chat = Host::Chat(CHAT.into());
     let launcher = Host::Launcher("p-a".into());
     rt.update_if(|s, _| {
-        s.composer.picked = Some(CLAUDE.into());
+        s.session.composer.picked = Some(CLAUDE.into());
         s.draft_mut(&launcher);
         true
     });
@@ -468,7 +519,7 @@ fn a_chat_and_its_launcher_holding_one_restart_are_both_freed_when_it_finishes()
     });
     settle(&mut rt);
     answer(&mut rt, WsRequestType::ListClaudeAccounts, claude_snapshot(json!({ CHAT: "work" }), json!({})));
-    assert!(rt.state.composer.account_chips.restarts.is_empty(), "its agent was not the model's: no restart");
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty(), "its agent was not the model's: no restart");
     // The chat goes back to following its Project while the launcher picks the Project's.
     rt.update_if(|s, _| {
         s.account_chip_act(&chat, "claude", ui::composer::account_chip::AccountAct::Choose(None));
@@ -489,7 +540,7 @@ fn a_chat_and_its_launcher_holding_one_restart_are_both_freed_when_it_finishes()
     assert!(switching(&rt, &chat) && switching(&rt, &launcher), "both chips wait for it");
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     reopen(&mut rt, "agent-2");
-    assert!(rt.state.composer.account_chips.restarts.is_empty());
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty());
     assert!(!switching(&rt, &chat), "the chat chip is free");
     assert!(!switching(&rt, &launcher), "the launcher chip is free");
 }
@@ -508,12 +559,12 @@ fn a_close_that_outlives_the_restart_frees_the_chip_and_still_reopens_the_chat()
     });
     settle(&mut rt);
     assert!(!switching(&rt, &chat), "the chip is free once the restart stops waiting");
-    let payloads = calls(&rt.state, WsRequestType::GetSessionPayload).len();
+    let payloads = calls(&rt.state, WsRequestType::GetSessionPayloadTail).len();
     // The close lands late: the chat is not left closed, it reopens.
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
-    assert!(calls(&rt.state, WsRequestType::GetSessionPayload).len() > payloads, "the closed chat opens again from its history");
+    assert!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).len() > payloads, "the closed chat opens again from its history");
     reopen(&mut rt, "agent-2");
-    assert!(rt.state.composer.account_chips.restarts.is_empty());
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty());
 }
 
 #[test]
@@ -542,13 +593,13 @@ fn a_chat_found_to_own_an_account_after_it_opened_on_the_projects_agent_restarts
     });
     settle(&mut rt);
     answer(&mut rt, WsRequestType::ListClaudeAccounts, claude_snapshot(json!({ CHAT: "work" }), json!({})));
-    assert!(rt.state.chat.acp.book.own_account_chats.contains(CHAT));
+    assert!(rt.state.session.chat.acp.book.own_account_chats.contains(CHAT));
     assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), closes + 1, "the chat restarts onto an agent keyed to it");
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     reopen(&mut rt, "agent-3");
     let (_, spawn) = calls(&rt.state, WsRequestType::SpawnAgent).pop().expect("spawned");
     assert_eq!(spawn["sessionId"], CHAT);
-    assert!(rt.state.composer.account_chips.restarts.is_empty());
+    assert!(rt.state.session.composer.account_chips.restarts.is_empty());
 
     // A later read with the same answer restarts nothing.
     rt.update_if(|s, _| {
@@ -569,21 +620,20 @@ fn an_older_account_list_does_not_undo_a_chat_pick_the_host_applied() {
         true
     });
     let (older, _) = calls(&rt.state, WsRequestType::ListClaudeAccounts).pop().expect("a list read");
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude");
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude-row-work");
+    pick_work(&mut rt);
     answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
-    assert!(rt.state.chat.acp.book.own_account_chats.contains(CHAT));
+    assert!(rt.state.session.chat.acp.book.own_account_chats.contains(CHAT));
     rt.update_if(|s, _| {
         s.apply(Output::Reply { call: older, result: Ok(Some(claude_snapshot(json!({}), json!({})))) });
         true
     });
     settle(&mut rt);
-    assert!(rt.state.chat.acp.book.own_account_chats.contains(CHAT), "the older list keeps the applied pick");
+    assert!(rt.state.session.chat.acp.book.own_account_chats.contains(CHAT), "the older list keeps the applied pick");
     let snapshot = rt.state.account_group(model::settings::accounts::Provider::Claude).snapshot.clone().expect("a snapshot");
     assert_eq!(snapshot["chatAccounts"][CHAT], json!("work"));
     // A list asked for after the ack is the host's word.
     answer(&mut rt, WsRequestType::ListClaudeAccounts, claude_snapshot(json!({}), json!({})));
-    assert!(!rt.state.chat.acp.book.own_account_chats.contains(CHAT), "a newer list wins");
+    assert!(!rt.state.session.chat.acp.book.own_account_chats.contains(CHAT), "a newer list wins");
 }
 
 /// The project window's Accounts page saves Work for p-a; the host answers `reply`.

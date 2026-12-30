@@ -9,22 +9,35 @@ use rune::{El, row};
 use theme::Tokens;
 use ui::shell;
 
-use crate::rail_live::ProjectStatus;
+use crate::rail_arrange::ListRow;
+use crate::rail_live::{ProjectStatus, RailIndex};
 use crate::{State, ids};
 
 /// A project row's status for the rail: the full count when its list is folded or it lists no
-/// chat, else only the requests its drawn rows do not show (`attentionOutsideRows`).
-pub(crate) fn row_status(s: &State, project: &Project, chats: &[&Chat], hidden: bool) -> ProjectStatus {
-    let mut status = s.project_status(&project.id);
-    if hidden || chats.is_empty() {
+/// row, else only the requests its drawn rows do not show (`attentionOutsideRows`). `rows` is
+/// the list as `chat_list` draws it: folder rows take places under the limit, and a folded
+/// folder's chats have no row, so both stay in the count. `filtered`: the filter draws every row.
+/// `archived` are the chats of the Archived shelf, whose rows show while it is open.
+pub(crate) fn row_status(ix: &RailIndex, project: &Project, rows: &[ListRow<'_>], archived: &[&Chat], filtered: bool, hidden: bool) -> ProjectStatus {
+    let mut status = ix.project_status(&project.id);
+    let s = ix.s;
+    let shelf = if s.archived_shelf_open(&project.id) { archived } else { &[] };
+    if hidden || (rows.is_empty() && shelf.is_empty()) {
         return status;
     }
-    let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
-    let all = s.rail.shown_all.contains(&project.id);
-    let rows: Vec<&str> = chats.iter().map(|c| c.session_id.as_str()).collect();
-    let (count, first) = model::chat_activity::attention_outside_rows(&project.id, &s.needs_you_chats(), &rows, |i| {
-        crate::rail_view::row_shown(i, pinned, all)
+    let pinned = crate::rail_view::open_row(s, rows);
+    let all = filtered || s.chats_shown_all(&project.id);
+    // A folder row covers no chat: its empty id matches no needs-you session.
+    let ids: Vec<&str> = rows
+        .iter()
+        .map(|r| match r {
+            ListRow::Chat(c) => c.session_id.as_str(),
+            ListRow::Folder { .. } => "",
+        })
+        .chain(shelf.iter().map(|c| c.session_id.as_str()))
+        .collect();
+    let (count, first) = model::chat_activity::attention_outside_rows(&project.id, ix.needs_you(), &ids, |i| {
+        i >= rows.len() || crate::rail_view::row_shown(i, pinned, all)
     });
     status.attention = count;
     status.first = first;
@@ -69,20 +82,26 @@ pub(crate) fn project_label(project: &Project, active: bool, crashed: bool) -> S
 /// A chat row's 14 px icon box (`RailChatIcon`, `RailChatAgents`): the one agent's 12 px glyph,
 /// or the stack of a chat that ran with two or more. `cutout` is the row's surface; `phone`
 /// draws the stack's "+N" at the phone's 15 px.
-pub(crate) fn chat_icon(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune::Color, size: f32, phone: bool) -> El {
-    chat_icon_in(s, t, chat, cutout, size, phone, false)
+pub(crate) fn chat_icon(s: &State, t: &'static Tokens, chat: &Chat, cutout: impl Into<ui::shell::Cutout>, size: f32, phone: bool) -> El {
+    icon_box(s, t, chat, &s.row_agents(chat), cutout, size, phone, false)
 }
 
-/// [`chat_icon`]; `collapsed` (the collapsed rail) drops a big stack's "+N".
-pub(crate) fn chat_icon_in(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune::Color, size: f32, phone: bool, collapsed: bool) -> El {
-    let agents = s.chat_agents(&chat.session_id);
+/// [`chat_icon`] in a rail build; `collapsed` (the collapsed rail) drops a big stack's "+N".
+pub(crate) fn chat_icon_in(ix: &RailIndex, t: &'static Tokens, chat: &Chat, cutout: impl Into<ui::shell::Cutout>, size: f32, collapsed: bool) -> El {
+    icon_box(ix.s, t, chat, &ix.row_agents(chat), cutout, size, false, collapsed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_box(s: &State, t: &'static Tokens, chat: &Chat, agents: &[String], cutout: impl Into<ui::shell::Cutout>, size: f32, phone: bool, collapsed: bool) -> El {
     if agents.len() < 2 {
         let data = crate::agent_icons::chat_data(s, &chat.session_id);
-        return row().size(14.0, 14.0).shrink().center().child(crate::agent_icons::view(s, t, &data, size));
+        // `RailChatIcon` is an `AgentGlyph`: lucide `Bot` when the agent has no icon, never a
+        // letter tile.
+        return row().size(14.0, 14.0).shrink().center().child(crate::agent_icons::glyph(s, t, &data, size));
     }
     shell::agent_stack(t, agents.len(), collapsed, if phone { 15.0 } else { 12.0 }, cutout, |i, px| {
         let data = crate::agent_icons::agent_ref_data(s, &agents[i], None);
-        crate::agent_icons::view(s, t, &data, px)
+        crate::agent_icons::glyph(s, t, &data, px)
     })
 }
 
@@ -97,8 +116,18 @@ pub(crate) struct ChatFacts {
 pub(crate) fn chat_facts(s: &State, chat: &Chat) -> ChatFacts {
     ChatFacts {
         state: s.chat_live_state(&chat.session_id),
-        started_by: s.chat_started_by(&chat.session_id),
-        agents: s.chat_agents(&chat.session_id).len(),
+        started_by: chat.absorbed.iter().chain([&chat.session_id]).find_map(|id| s.chat_started_by(id)),
+        agents: s.row_agents(chat).len(),
+        age: ids::age(ids::now_ms(), chat.last_activity_at),
+    }
+}
+
+/// [`chat_facts`] in a rail build.
+pub(crate) fn chat_facts_in(ix: &RailIndex, chat: &Chat) -> ChatFacts {
+    ChatFacts {
+        state: ix.live_state(&chat.session_id),
+        started_by: chat.absorbed.iter().chain([&chat.session_id]).find_map(|id| ix.started_by(id)),
+        agents: ix.row_agents(chat).len(),
         age: ids::age(ids::now_ms(), chat.last_activity_at),
     }
 }

@@ -17,6 +17,7 @@ import {
   TOOL_PILL_NODE
 } from '@/lib/composer/doc-to-prompt'
 import { draftFromTokens } from '@/lib/composer/draft-from-tokens'
+import { isLeavingLauncher } from '@/lib/composer/launch-focus'
 import { logFrontendError } from '@/lib/log-api'
 import { cn } from '@/lib/utils'
 import { CanvasPill } from './CanvasPillNode'
@@ -518,10 +519,15 @@ export function ChatComposerEditor({
     if (disabled || !focusWhenEditableRef.current || editor.isDestroyed) return
     focusWhenEditableRef.current = false
     const active = document.activeElement
+    // The launcher that started this chat may still hold focus while its exit
+    // animation plays: that is the hand-off, not the user typing elsewhere.
+    // Another launcher the user is typing in is (launch-focus.ts).
+    const leavingLauncher = isLeavingLauncher(active)
     const typingElsewhere =
-      active instanceof HTMLInputElement ||
-      active instanceof HTMLTextAreaElement ||
-      (active instanceof HTMLElement && active.isContentEditable)
+      !leavingLauncher &&
+      (active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable))
     if (!typingElsewhere) editor.view.focus()
   }, [editor, disabled])
 

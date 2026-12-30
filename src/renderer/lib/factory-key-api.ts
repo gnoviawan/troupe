@@ -1,7 +1,17 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
+import { getActiveRemoteHttpBase } from '@/lib/active-remote-route'
+import { hasHttpAuth } from '@/lib/device-session'
+import {
+  E2EE_ONLY_CODE,
+  fetchServerWithAuth,
+  InsecureTransportError,
+  isSecureOrLoopbackUrl,
+  RELAY_ADMISSION_UNKNOWN_CODE,
+  resolveRemoteOrLocalAuthHeaders,
+  serverBase
+} from '@/lib/ipc/http'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { authHeader } from '@/lib/web-auth-token'
 
 function saveError(reason: unknown): Error {
   if (
@@ -19,16 +29,48 @@ function saveError(reason: unknown): Error {
   )
 }
 
+/**
+ * A fixed message for a request the Troupe Connect relay path kept back (an
+ * E2EE-only computer, or admission not confirmed yet); never response text.
+ */
+async function relayRefusal(response: Response): Promise<Error | null> {
+  let body: { code?: unknown } | null = null
+  try {
+    body = (await response.clone().json()) as { code?: unknown } | null
+  } catch {
+    body = null
+  }
+  if (body?.code === E2EE_ONLY_CODE) {
+    return new Error(
+      'This computer only accepts end-to-end encrypted connections, so a Factory API key cannot be checked or sent through the Troupe Connect relay.'
+    )
+  }
+  if (body?.code === RELAY_ADMISSION_UNKNOWN_CODE) {
+    return new Error(
+      'Could not confirm that the Troupe Connect relay accepts this request yet. Try again in a moment.'
+    )
+  }
+  return null
+}
+
 /** The key is sent only to the host; it is never persisted in renderer storage. */
 export const factoryKeyApi = {
   async status(): Promise<boolean> {
     if (isTauriContext()) {
       return invoke<boolean>('acp_factory_key_status')
     }
-    const headers = authHeader()
-    if (!headers?.Authorization) return false
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, { headers })
+    const isRemote = Boolean(getActiveRemoteHttpBase())
+    const authed = isRemote
+      ? Boolean(await resolveRemoteOrLocalAuthHeaders(true))
+      : await hasHttpAuth()
+    if (!authed) return false
+    const response = await fetchServerWithAuth('/acp/factory-key', (auth) => ({
+      headers: auth
+    }))
     if (!response.ok) {
+      const refusal = await relayRefusal(response)
+      if (refusal) throw refusal
+      if (isRemote && (response.status === 401 || response.status === 403)) return false
       throw new Error(`Could not check Factory API key status (HTTP ${response.status})`)
     }
     const body = (await response.json()) as { configured: boolean }
@@ -46,24 +88,36 @@ export const factoryKeyApi = {
       return
     }
     // Never send a credential to an unsecured or unauthenticated web host.
-    if (
-      window.location.protocol !== 'https:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1' &&
-      window.location.hostname !== '[::1]'
-    ) {
-      throw new Error('Connect to Troupe over HTTPS to send a Factory API key.')
-    }
-    const headers = authHeader()
-    if (!headers?.Authorization) {
+    // Checked early for a quick answer, and again by the dispatch itself on
+    // the base it sends to, since the active route can change in between.
+    const insecure = new Error('Connect to Troupe over HTTPS to send a Factory API key.')
+    if (!isSecureOrLoopbackUrl(`${serverBase()}/acp/factory-key`)) throw insecure
+    const isRemote = Boolean(getActiveRemoteHttpBase())
+    const authed = isRemote
+      ? Boolean(await resolveRemoteOrLocalAuthHeaders(true))
+      : await hasHttpAuth()
+    if (!authed) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ config, key: key.trim() })
-    })
+    let response: Response
+    try {
+      response = await fetchServerWithAuth(
+        '/acp/factory-key',
+        (auth) => ({
+          method: 'POST',
+          headers: { ...auth, 'content-type': 'application/json' },
+          body: JSON.stringify({ config, key: key.trim() })
+        }),
+        null,
+        { requireSecureTransport: true }
+      )
+    } catch (err) {
+      if (err instanceof InsecureTransportError) throw insecure
+      throw err
+    }
     if (!response.ok) {
+      const refusal = await relayRefusal(response)
+      if (refusal) throw refusal
       if (response.status === 401 || response.status === 403) {
         throw new Error('Sign in to the Troupe server before entering an API key.')
       }

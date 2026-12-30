@@ -184,3 +184,38 @@ fn the_shared_watch_starts_once() {
     }
     assert_eq!(watches, 1);
 }
+
+#[test]
+fn a_registry_read_asked_while_one_is_in_flight_runs_after_it() {
+    let mut state = State::default();
+    let first = action(&mut state, json!({ "loadMcpServers": [] }));
+    assert!(matches!(first.as_slice(), [Effect::LoadMcpServers { reload: false }]));
+    assert!(state.mcp_read_pending);
+    let second = action(&mut state, json!({ "loadMcpServers": [] }));
+    assert!(second.is_empty(), "the ask waits for the read in flight");
+    let after = apply(
+        &mut state,
+        Event::McpCommandDone(first[0].clone(), json!([server("a", "https://a")])),
+    );
+    assert!(
+        after.iter().any(|e| matches!(e, Effect::LoadMcpServers { reload: false })),
+        "the re-read runs after the read in flight rather than being dropped"
+    );
+    assert!(state.mcp_read_pending, "the re-read is in flight now");
+    assert!(!state.book.mcp.reread, "and the ask is consumed");
+}
+
+#[test]
+fn a_failed_registry_read_may_be_asked_again() {
+    let mut state = State::default();
+    let first = action(&mut state, json!({ "loadMcpServers": [] }));
+    assert!(matches!(first.as_slice(), [Effect::LoadMcpServers { reload: false }]));
+    assert!(state.mcp_read_pending);
+    apply(
+        &mut state,
+        Event::McpCommandFailed(first[0].clone(), McpError { message: "disk gone".into(), code: None }),
+    );
+    assert!(!state.mcp_read_pending, "a failed read may be retried");
+    let retry = action(&mut state, json!({ "loadMcpServers": [] }));
+    assert!(matches!(retry.as_slice(), [Effect::LoadMcpServers { reload: false }]));
+}

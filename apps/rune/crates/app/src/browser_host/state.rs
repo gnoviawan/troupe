@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use model::browser::{ControlState, LocalDevServer, SessionState};
 use rune::{Pixels, PointerPress, TextEdit};
 use serde_json::Value;
+use ui::browser::DragBox;
 
+use super::annotate_drag::AnnotateDrag;
 use super::console_gate::ReloadGate;
 /// One CSS-pixel rectangle selected in the page overlay, with the viewport data needed to scale it into screenshot pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +30,27 @@ pub enum ScreenshotPurpose {
 
 use super::controls::{FilePick, FindBar};
 
+/// Why a loopback port probe was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeKind {
+    /// Open or navigate once the port accepts a connection.
+    Gate,
+    /// Clear the offline page and load the page once the port accepts one.
+    Recover,
+}
+
+/// One `browser_check_local_port` call. `seq` drops a reply after a newer probe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortProbe {
+    pub tab_id: String,
+    pub url: String,
+    pub host: String,
+    pub port: u16,
+    pub seq: u64,
+    pub notify: bool,
+    pub kind: ProbeKind,
+}
+
 /// Pending `/ws` calls made by the browser pane host.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrowserWsPending {
@@ -39,13 +62,17 @@ pub enum BrowserWsPending {
     Clipboard { tab_id: String, action: String },
     Close { host_tab_id: String },
     Resize { tab_id: String },
-    Input,
+    /// `tracked_move` is this call's id when it holds the pane's move slot.
+    Input { tab_id: String, tracked_move: Option<u64> },
     Console { tab_id: String, generation: u64 },
     Zoom { tab_id: String },
     Find { tab_id: String, query: String },
     Dialog { tab_id: String },
     FileChooser { tab_id: String },
     LocalServers,
+    /// `browser_check_local_port` before a loopback navigation, or while the
+    /// offline page waits for that port.
+    CheckPort(PortProbe),
     DebugEval {
         tab_id: String,
         expression: String,
@@ -166,6 +193,30 @@ pub struct PaneRuntime {
     pub annotation_next_poll_ms: u64,
     /// Latest applied ruler-guide stream snapshot `(stream, revision)`.
     pub guide_revision: Option<(String, f64)>,
+    /// Bumped by each loopback port probe so an older reply cannot win.
+    pub probe_seq: u64,
+    /// A `browser_check_local_port` call is in flight.
+    pub probe_inflight: bool,
+    /// `State::now` (seconds) when the offline page may probe again.
+    pub next_probe_at: f64,
+    /// The address the host was already showing when the offline page opened.
+    /// A later view of that same address is stale. Any other address is a
+    /// real navigation (Back, a redirect, an agent) and replaces the page.
+    pub stale_host_url: Option<String>,
+    /// The call id of the pointer or touch move to this tab that awaits its
+    /// reply. Moves go one at a time so a press never queues behind a backlog
+    /// of hover moves, and only this call's reply frees the slot.
+    pub in_flight_move: Option<u64>,
+    /// The newest move made while one was in flight, sent when it settles.
+    /// Any other input sends it first, untracked, so the page sees the final position.
+    pub queued_move: Option<Value>,
+    /// The newest screencast frame of this pump, still encoded: a newer frame
+    /// replaces it, so only the one that gets shown is decoded.
+    pub pending_frame: Option<String>,
+    /// The drag of a box-drawing annotation tool, while one is held.
+    pub annotate_drag: Option<AnnotateDrag>,
+    /// Where the pane draws `annotate_drag`'s box.
+    pub drag_box: DragBox,
 }
 
 impl PaneRuntime {
@@ -209,7 +260,23 @@ impl PaneRuntime {
             page_focus_seq: 0,
             annotation_next_poll_ms: 0,
             guide_revision: None,
+            probe_seq: 0,
+            probe_inflight: false,
+            next_probe_at: 0.0,
+            stale_host_url: None,
+            in_flight_move: None,
+            queued_move: None,
+            pending_frame: None,
+            annotate_drag: None,
+            drag_box: DragBox::default(),
         }
+    }
+
+    /// Forgets the moves sent to a host tab that is gone or unreachable: their
+    /// replies may never come, and a queued one must not reach the next page.
+    pub fn forget_moves(&mut self) {
+        self.in_flight_move = None;
+        self.queued_move = None;
     }
 }
 
@@ -238,15 +305,15 @@ pub struct BrowserUi {
     pub(crate) pending_copy_rich: Vec<rune::ClipboardContent>,
     /// External URLs queued to open in the system browser on the next `pump_browsers(tx)`.
     pub(crate) pending_open_url: Vec<String>,
-    /// When (State::now, ms) each consent ticket first showed in a pane strip;
-    /// its answers arm [`controls::CONSENT_ARM_DELAY_MS`] later.
-    pub(crate) consent_shown: BTreeMap<String, f64>,
     /// Embedded panes drawn in the latest `view` pass; `sync_browser_panes` adds them to
     /// the visible set.
     pub(crate) embedded_now: RefCell<BTreeSet<String>>,
     /// Panes closed while their `browser_tab_open` was on its way, with the owner
     /// `(projectId, sessionId)` the host needs to close the tab its reply names.
     pub(crate) closed_opening: BTreeMap<String, (String, Option<String>)>,
+    /// The page each restored browser tab was saved at, by browser label, until its pane
+    /// exists and the tab is shown, when it opens the page (`createTab(id, tab.url)`).
+    pub(crate) restored: BTreeMap<String, String>,
 }
 
 impl BrowserUi {
@@ -261,6 +328,12 @@ impl BrowserUi {
             .find(|(_, rt)| rt.host_tab_id.as_deref() == Some(host_tab_id))
             .map(|(id, _)| id.clone())
     }
+}
+
+/// Whether `event` is a pointer or touch move, which a newer move supersedes.
+pub(super) fn is_move(event: &Value) -> bool {
+    matches!(event.get("kind").and_then(Value::as_str), Some("pointer" | "touch"))
+        && event.get("action").and_then(Value::as_str) == Some("move")
 }
 
 /// Whether forwarding `event` to the page can move its focus: a pointer or

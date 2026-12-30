@@ -331,6 +331,41 @@ describe('the run canvas', () => {
     )
   })
 
+  it('says in words that Troupe stopped mid-run, on the run and on the step it stopped', async () => {
+    api.getAutomationRunSteps.mockResolvedValue(
+      ok([
+        step('fetch', null, 'failed', { error: 'host_stopped' }),
+        step('alert', null, 'skipped'),
+        step('each', null, 'skipped'),
+        step('summary', null, 'skipped')
+      ])
+    )
+    renderRun({ ...failed, stop_reason: 'host_stopped' })
+
+    await waitFor(() => expect(cardStatus('fetch')).toBe('Failed'))
+    expect(screen.getByText('Troupe stopped during this run')).toHaveClass('text-destructive')
+    fireEvent.click(card('fetch'))
+    expect(inspector().getByText('Troupe stopped during this run')).toBeInTheDocument()
+    expect(screen.queryByText('host_stopped')).toBeNull()
+  })
+
+  it('shows a fail message that names an Object property as written', async () => {
+    api.getAutomationRunSteps.mockResolvedValue(
+      ok([
+        step('fetch', null, 'failed', { error: 'toString' }),
+        step('alert', null, 'skipped'),
+        step('each', null, 'skipped'),
+        step('summary', null, 'skipped')
+      ])
+    )
+    renderRun({ ...failed, stop_reason: '__proto__' })
+
+    await waitFor(() => expect(cardStatus('fetch')).toBe('Failed'))
+    expect(screen.getByText('__proto__')).toHaveClass('text-destructive')
+    fireEvent.click(card('fetch'))
+    expect(inspector().getByText('toString')).toBeInTheDocument()
+  })
+
   it('follows a running run live and redraws only the cards whose status moved', async () => {
     vi.useFakeTimers()
     api.getAutomationRunSteps.mockResolvedValue(ok(midRun))

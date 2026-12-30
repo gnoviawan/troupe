@@ -29,8 +29,8 @@ document; change it only through these tools, never by editing files): ";
 /// own guide to its tools.
 const CANVAS_GUIDE: &str = "Design canvas (Troupe Canvas, a Figma-class editor on design.figcraft): \
 for designs, mockups, wireframes or screens \"on the canvas\", use create_node, set_properties, \
-list_commands, run_command, batch, list_issues, inspect_document, get_node, select, screenshot, \
-export, undo and redo (pointer, key, type_text and inspect_ui need the canvas on screen). \
+list_commands, run_command, batch, list_issues, inspect_document, get_node, design_context, \
+select, screenshot, export, undo and redo (pointer, key, type_text and inspect_ui need the canvas on screen). \
 wait_for_changes returns new comment events only (up to `timeoutMs`, 20 s default / 25 s max; \
 pass `cursor` as `after`). save_file saves the document (path ignored). Do not create or edit \
 .figcraft, .pen or .op files on disk, do not call open_file, and do not look for other design tools: \

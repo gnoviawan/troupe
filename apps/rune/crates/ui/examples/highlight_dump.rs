@@ -20,7 +20,7 @@ fn main() {
             let lang = sample["lang"].as_str().unwrap_or("");
             let code = sample["code"].as_str().unwrap_or("");
             let mut colours = vec![t.colors.foreground; code.len()];
-            for (range, paint) in ui::markdown::recut(code, syntax::builtin(Some(lang), code)) {
+            for (range, paint) in ui::markdown::recut(code, syntax::Highlighter::builtin().highlight(Some(lang), code).to_vec()) {
                 let colour = match paint {
                     Paint::Kind(kind) => ui::markdown::syntax_colour(t, kind),
                     Paint::Color(c) => c,

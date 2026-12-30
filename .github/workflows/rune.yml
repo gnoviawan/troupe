@@ -1,14 +1,17 @@
 name: Rune
 
 # Builds and tests the apps/rune workspace and renders the `hello` window
-# headless on Linux, macOS and Windows, uploading each `hello --snap` PNG as an
-# artifact. On Linux it also opens `hello` under Xvfb and drives the real
-# window through the live driver (scripts/rune/drive-hello.sh), and snapshots one
+# headless, uploading each `hello --snap` PNG as an artifact. Linux runs on every
+# PR; macOS and Windows run on dev after the merge, on a PR that changes a file
+# with platform code (scripts/ci/native-legs.mjs), and on a dispatch with
+# `all_os`. On Linux it also opens `hello` under Xvfb and drives the real
+# window through the live driver (scripts/rune/drive-hello.sh), does the same with
+# the FigCraft canvas (scripts/rune/drive-canvas.sh), and snapshots one
 # scene of the design-system gallery. A wasm job builds hello and the gallery for
 # wasm32-unknown-unknown, and the Troupe shell (troupe-dev natively, troupe-web
 # as a web bundle).
-# check-pin keeps the `rune` dependency and the six [patch.crates-io] revs in
-# apps/rune/Cargo.toml equal to apps/rune/rune.pin. Linux draws through Mesa's
+# check-pin keeps every Rune dependency's rev under apps/rune equal to
+# apps/rune/rune.pin. Linux draws through Mesa's
 # lavapipe Vulkan driver, Windows through WARP and macOS through a virtual
 # Metal adapter — the runners have no GPU.
 #
@@ -19,15 +22,20 @@ name: Rune
 # bundle tarball. It
 # publishes nothing; nightly.yml's publish-rune job uploads them. A dispatch
 # with `smoke` also runs each archive on its own runner and uploads a frame.
+# `require_notarized` fails the macOS build when the Apple secrets are missing
+# (and is what turns on the smoke's Gatekeeper check); stable releases set it.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, develop, dev, "rune/r4b-fix-*", "rune/r4c-overlays*", "rune/r6a-acp-model-*", "rune/r6a2-acp-model-*", "rune/r7a-terminal-*", "rune/r7b-terminal-*", "rune/r8a-editor-*", "rune/r10a-*", "rune/r9c-*"]
     paths:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
+      - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
       # tools/parity/vectors/out/). A change to one runs the model's
@@ -45,6 +53,7 @@ on:
       - 'src/renderer/components/chat/tool-call-results.ts'
       - 'src/renderer/components/chat/tool-call-summary.ts'
       - 'src/renderer/lib/composer/**'
+      - 'src/renderer/lib/sidebar-layout/**'
       - 'src/renderer/lib/conversation-envelope.ts'
       - 'src/renderer/lib/media-kind.ts'
       - 'src/renderer/lib/path-basename.ts'
@@ -150,6 +159,7 @@ on:
       - 'src/renderer/stores/acp-store/slices/session.ts'
       - 'src/renderer/stores/acp-store/slices/transcript.ts'
       - 'src/renderer/stores/acp-store/subagent-lifecycle.ts'
+      - 'src/renderer/stores/acp-store/older-tool-calls.ts'
       - 'src/renderer/stores/acp-store/subagent-transcript.ts'
       - 'src/renderer/stores/keyboard-shortcuts-store.ts'
       - 'src/renderer/stores/overlay-stack-store.ts'
@@ -185,9 +195,18 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
+      - 'crates/troupe-fuzzy/**'
+      - 'crates/troupe-protocol/**'
+      - 'crates/troupe-update/**'
       - 'tools/parity/vectors/**'
   workflow_dispatch:
     inputs:
+      all_os:
+        description: Run the checks on macOS and Windows too, whatever the diff from dev changes.
+        type: boolean
+        default: false
       archives:
         description: Build the signed nightly Rune archives instead of the checks. Nothing is published.
         type: boolean
@@ -200,6 +219,10 @@ on:
         description: With archives, the version to stamp (default 0.0.0-dispatch.<run number>).
         type: string
         default: ''
+      require_notarized:
+        description: With archives, fail when the Apple signing secrets are missing instead of shipping ad-hoc signed macOS binaries.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       archives:
@@ -211,6 +234,11 @@ on:
       version:
         type: string
         default: ''
+      # Stable releases set this so a missing Apple secret fails the release
+      # instead of shipping macOS binaries Gatekeeper blocks.
+      require_notarized:
+        type: boolean
+        default: false
       # The commit to build; the caller's commit when empty.
       commit_sha:
         type: string
@@ -222,6 +250,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 concurrency:
   # An archive run never queues behind, or cancels, another run.
@@ -235,11 +266,16 @@ jobs:
     if: ${{ !inputs.archives }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      rune_code: ${{ steps.scope.outputs.rune_code }}
+      native_os: ${{ steps.scope.outputs.native_os }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Check the Rune pin
         run: node scripts/rune/check-pin.mjs
@@ -248,17 +284,109 @@ jobs:
         run: node scripts/rune/apply-patches.mjs
 
       - name: Test the Rune scripts
-        run: node --test scripts/rune/*.test.mjs
+        run: node --test scripts/rune/*.test.mjs scripts/ci/native-legs.test.mjs
+
+      - name: Detect Rune scope
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ALL_OS: ${{ inputs.all_os }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA=$(bash scripts/ci/pr-base.sh "$BASE_SHA")
+          fi
+          # A push to dev runs every OS. The macOS and Windows legs a PR skipped
+          # run there, one dev run at a time, so many merges share one run.
+          if [ "$EVENT_NAME" = "push" ] || [ "$ALL_OS" = "true" ]; then
+            legs=all
+          elif [ "$EVENT_NAME" = "pull_request" ] && [ "$IS_DRAFT" = "true" ]; then
+            legs=linux
+          else
+            legs=$(node scripts/ci/native-legs.mjs --base "${BASE_SHA:-origin/dev}" \
+              apps/rune crates scripts/rune .github/workflows/rune.yml)
+          fi
+          echo "OS legs: $legs"
+          if [ "$legs" = "linux" ]; then
+            echo 'native_os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'native_os=["ubuntu-latest","macos-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "$EVENT_NAME" != "pull_request" ] ||
+             ! [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] ||
+             ! git cat-file -e "${BASE_SHA}^{commit}"; then
+            echo "rune_code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          rune_code=false
+          while IFS= read -r -d '' file; do
+            [ -n "$file" ] || continue
+            case "$file" in
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
+                echo "rune code path: $file"
+                rune_code=true
+                ;;
+            esac
+          done < <(git -c core.quotePath=false diff --name-only --no-renames -z "$BASE_SHA" HEAD)
+          echo "Rune code changes: $rune_code"
+          echo "rune_code=$rune_code" >> "$GITHUB_OUTPUT"
+
+  vectors:
+    name: Rune vector replay
+    needs: check-pin
+    if: ${{ !inputs.archives && needs.check-pin.outputs.rune_code == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+
+      # Both jobs that restore the `native` cache need the same profile, or the
+      # cached crates do not match and compile again.
+      - name: Optimize the layout and paint crates
+        run: cat scripts/rune/test-profile.toml >> "$HOME/.cargo/config.toml"
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/rune
+          # v1: scripts/rune/test-profile.toml optimizes some dependencies. A new prefix keeps the
+          # unoptimized copies in v0 caches from being restored and saved again.
+          prefix-key: v1-rust
+          shared-key: native
+          save-if: false
+
+      - name: Replay parity vectors and check source hashes
+        working-directory: apps/rune
+        run: cargo test -p model -p ui
 
   native:
     name: hello (${{ matrix.os }})
-    if: ${{ !inputs.archives }}
+    needs: check-pin
+    if: ${{ !inputs.archives && needs.check-pin.outputs.rune_code == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.check-pin.outputs.native_os) }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -269,7 +397,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libxkbcommon-x11-0 xvfb
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libxkbcommon-x11-0 xvfb xdotool imagemagick
 
       # Keep `toolchain` equal to apps/rune/rust-toolchain.toml's channel.
       - name: Setup Rust
@@ -277,20 +405,46 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      # Both jobs that restore the `native` cache need the same profile, or the
+      # cached crates do not match and compile again.
+      - name: Optimize the layout and paint crates (Linux)
+        if: runner.os == 'Linux'
+        run: cat scripts/rune/test-profile.toml >> "$HOME/.cargo/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          # v1: scripts/rune/test-profile.toml optimizes some dependencies. A new prefix keeps the
+          # unoptimized copies in v0 caches from being restored and saved again.
+          prefix-key: v1-rust
+          shared-key: native
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
+          # The macOS and Windows caches (4.7 GB) would evict the Linux ones that
+          # every PR restores, to speed up legs that run a few times a day.
+          save-if: ${{ github.ref == 'refs/heads/dev' && runner.os == 'Linux' }}
 
-      - name: Build hello (release)
+      # Linux only. macOS and Windows have no saved cache, so a release build there
+      # compiles Rune a second time, for 12 minutes, to draw one frame. They
+      # snapshot the debug binary the Test step builds. The nightly's archive
+      # jobs build and run release binaries on both.
+      - name: Build hello (release, Linux)
+        if: runner.os == 'Linux'
         working-directory: apps/rune
         run: cargo build --release -p hello --features tooling
 
       - name: Test
         working-directory: apps/rune
+        # libtest starts its threads at 2 MiB (1 MiB on Windows) unless
+        # RUST_MIN_STACK says otherwise; the 8 MiB main-thread stack does not
+        # apply. A debug build of the full shell overflows 2 MiB in
+        # composer_selector_tests (the model-pick slide) on Linux too, so every
+        # OS gets 8 MiB.
+        env:
+          RUST_MIN_STACK: '8388608'
+          # The canvas and glow GPU tests fail, instead of skipping, without an adapter.
+          TROUPE_REQUIRE_GPU: '1'
         run: cargo test --workspace --all-features
 
       # GitHub's Ubuntu image names lavapipe's ICD lvp_icd.<arch>.json.
@@ -303,13 +457,28 @@ jobs:
 
       # Waits for the window, clicks the button, reads "Pressed 1" back from the
       # element tree and saves a frame through the driver's `snap`.
+      # RUNE_CPU_FIRST=off: on lavapipe Rune keeps a software-GPU window on its
+      # CPU renderer, and under Xvfb that path never presents a frame, so the
+      # driver times out on an empty tree. Forcing the GPU path draws it.
       - name: Drive hello (Linux)
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          VK_ICD_FILENAMES="$icd" xvfb-run -a -s '-screen 0 1280x800x24' \
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
             bash ../../scripts/rune/drive-hello.sh ./target/release/hello hello-drive-Linux.png
+
+      # `cargo test` built the example. Opens a FigCraft document in a real window,
+      # creates a node through the live driver and checks that both are drawn, then
+      # clicks with xdotool. A Rune pin bump that breaks the canvas or the driver
+      # fails here.
+      - name: Drive the FigCraft canvas (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: |
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
+            bash ../../scripts/rune/drive-canvas.sh ./target/debug/examples/canvas-live canvas-drive-Linux
 
       # `cargo test` built the example; renders Troupe dark's token swatches.
       - name: Snapshot theme swatches (Linux)
@@ -319,14 +488,20 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/examples/theme-swatches --scene termul --snap theme-swatches-Linux.png
 
-      # `cargo test` builds troupe-dev's libraries but not its binary (it has no
-      # integration tests). With no TROUPE_SERVER_URL it draws the shell frame
-      # unconnected.
+      # `cargo test` builds the libraries of troupe-dev and troupe-rune but not their
+      # binaries (they have no integration tests). The same package and feature
+      # selection only links them; `-p troupe-dev` resolves other features and
+      # compiles the shell again.
+      - name: Build the snapshot binaries (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: cargo build --workspace --all-features --bins
+
+      # With no TROUPE_SERVER_URL it draws the shell frame unconnected.
       - name: Snapshot the Troupe shell (Linux)
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-dev
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --snap troupe-dev-Linux.png
 
@@ -336,7 +511,6 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-desktop
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           TROUPE_RUNE_DATA_DIR="$RUNNER_TEMP/troupe-rune" VK_ICD_FILENAMES="$icd" \
             ./target/debug/troupe-rune --snap troupe-rune-Linux.png
@@ -353,12 +527,12 @@ jobs:
       - name: Snapshot hello (macOS)
         if: runner.os == 'macOS'
         working-directory: apps/rune
-        run: ./target/release/hello --snap "hello-snap-${{ runner.os }}.png"
+        run: ./target/debug/hello --snap "hello-snap-${{ runner.os }}.png"
 
       - name: Snapshot hello (Windows)
         if: runner.os == 'Windows'
         working-directory: apps/rune
-        run: .\target\release\hello.exe --snap "hello-snap-${{ runner.os }}.png"
+        run: .\target\debug\hello.exe --snap "hello-snap-${{ runner.os }}.png"
 
       - name: Upload snapshot
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -403,9 +577,18 @@ jobs:
           name: hello-drive-Linux
           path: apps/rune/hello-drive-Linux.png
 
+      - name: Upload the FigCraft canvas frames (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: canvas-drive-Linux
+          path: apps/rune/canvas-drive-Linux
+          if-no-files-found: ignore
+
   wasm:
     name: hello (wasm32)
-    if: ${{ !inputs.archives }}
+    needs: check-pin
+    if: ${{ !inputs.archives && needs.check-pin.outputs.rune_code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -424,38 +607,45 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          shared-key: wasm
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
-      - name: Check client, the terminal and editor models and the flow canvas (wasm32)
+      - name: Check workspace web crates (wasm32)
         working-directory: apps/rune
-        run: cargo check --target wasm32-unknown-unknown -p client -p troupe-term -p troupe-editor -p troupe-flow
+        run: >-
+          cargo check --target wasm32-unknown-unknown
+          -p client -p troupe-term -p troupe-editor -p troupe-flow
+          -p theme -p ui -p gallery -p troupe-app -p troupe-web
 
       # Off Unix the live driver is a no-op; this proves it still builds.
       - name: Check hello with the live driver (wasm32)
         working-directory: apps/rune
         run: cargo check -p hello --features tooling --target wasm32-unknown-unknown
 
-      - name: Check the theme, ui and gallery crates (wasm32)
-        working-directory: apps/rune
-        run: cargo check -p theme -p ui -p gallery --target wasm32-unknown-unknown
-
-      - name: Check the Troupe app root and web entry (wasm32)
-        working-directory: apps/rune
-        run: cargo check -p troupe-app -p troupe-web --target wasm32-unknown-unknown
-
       # web-build.sh requires a wasm-bindgen CLI whose version equals the one in
       # this workspace's Cargo.lock.
       - name: Install wasm-bindgen-cli (Cargo.lock version)
-        working-directory: apps/rune
-        run: |
-          version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
-          cargo install wasm-bindgen-cli --version "$version" --locked
+        run: bash scripts/rune/install-wasm-bindgen.sh apps/rune/Cargo.lock
 
+      # The bundle Troupe ships. The script fails when app_bg.wasm is over its budget.
+      - name: Build the Troupe web bundle
+        run: bash scripts/rune/web-bundle.sh apps/rune/target/web-troupe
+
+      - name: Upload the Troupe web bundle
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: troupe-web
+          path: apps/rune/target/web-troupe/
+
+      # The demo bundles, on dev and by dispatch only. They use other release flags than
+      # the bundle above, so they compile every dependency a second time. On a PR
+      # the checks above still compile both crates for wasm32.
       # Rune's build script lives in the git checkout Cargo made of the pinned
       # rev; `cargo metadata` reports it, and the script writes a static folder
       # (app.js, app_bg.wasm, index.html, Inter faces) under target/web.
-      - name: Build the web bundle
+      - name: Build the hello and gallery web bundles
+        if: github.event_name != 'pull_request'
         working-directory: apps/rune
         run: |
           rune_root=$(node -e "
@@ -467,26 +657,21 @@ jobs:
           ")
           bash "$rune_root/scripts/web-build.sh" hello --out target/web
           bash "$rune_root/scripts/web-build.sh" gallery --out target/web-gallery
-          bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
-          cp crates/web/index.html target/web-troupe/
-
-      - name: Upload the Troupe web bundle
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
-        with:
-          name: troupe-web
-          path: apps/rune/target/web-troupe/
 
       # The CJK and emoji faces the gallery loads after its first frame, pinned by SHA-256.
       - name: Fetch the gallery's web fonts
+        if: github.event_name != 'pull_request'
         run: node scripts/rune/fetch-web-fonts.mjs --out apps/rune/target/web-gallery/fonts
 
       - name: Upload the gallery web bundle
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: gallery-web
           path: apps/rune/target/web-gallery/
 
       - name: Upload web bundle
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: hello-web
@@ -517,7 +702,14 @@ jobs:
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          # Same list, in the same order, as the Rust Checks job that saves this cache.
+          # The paths are part of the cache's identity: a different list finds nothing.
+          # scripts/ci/rust-cache-paths.test.ts checks it.
+          workspaces: |
+            src-tauri
+            crates/troupe-update
+            crates/troupe-fuzzy
+          shared-key: rust-checks
           cache-on-failure: true
           save-if: false
 
@@ -566,14 +758,20 @@ jobs:
 
   # One job per target: troupe-rune and troupe-server build side by side (the
   # desktop build runs in the background while the server's web bundle is
-  # prepared and built), then pack, sign and upload. macOS x64 cross-compiles
+  # downloaded and built), then pack, sign and upload. macOS x64 cross-compiles
   # on the arm runner, so the Rune archives take two macOS runners: the Tauri
   # build and cargo-test hold three of the five a nightly gets.
+  #
+  # The archive's troupe-server embeds the troupe-web bundle archive-web builds
+  # (`rune-web`), so a Rune desktop host serves Rune to phones instead of
+  # falling back to React; it waits for archive-web to hand that bundle over.
   archive:
     name: Rune archive (${{ matrix.target }})
-    needs: archive-version
+    needs: [archive-version, archive-web]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # Builds are cold (restore-only cache): on macOS the two release builds
+    # side by side take 82-88 min, so 90 cut off signing (2026-12-14).
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -669,15 +867,27 @@ jobs:
               echo $? > "$RUNNER_TEMP/desktop-build.exit"
             fi ) > "$RUNNER_TEMP/desktop-build.log" 2>&1 &
 
-      # troupe-server embeds dist-web/, the figcraft bundle and the MCP catalog,
-      # as nightly.yml's standalone-server job builds it.
+      # troupe-server embeds dist-web/, the figcraft bundle, the Rune web bundle
+      # and the MCP catalog, as nightly.yml's standalone-server job builds it.
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.3.x
 
       - name: Install Bun dependencies
-        run: bun install --frozen-lockfile
+        shell: bash
+        # A nightly runner occasionally stalls a registry tarball and reports
+        # IntegrityCheckFailed on an otherwise good lockfile (#2317). Retry with
+        # the download cache cleared before failing the lane.
+        run: |
+          for attempt in 1 2 3; do
+            if bun install --frozen-lockfile; then
+              exit 0
+            fi
+            echo "bun install failed (attempt $attempt of 3); clearing the bun cache" >&2
+            bun pm cache rm || true
+          done
+          exit 1
 
       - name: Bypass strict version alignment (nightly)
         run: bun scripts/align-version.ts --nightly
@@ -703,23 +913,35 @@ jobs:
           bun scripts/canvas/fetch-figcraft-bundle.mjs
           test -s dist-web/index.html && test -s canvas/bundle/index.html
 
+      # The `rune-web` feature embeds this folder (see src-tauri/build.rs): the
+      # same troupe-web bundle archive-web packs into the web archive.
+      - name: Download the Rune web bundle (apps/rune/target/web-troupe)
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: rune-archive-web-bundle
+          path: apps/rune/target/web-troupe
+
+      - name: Assert the Rune web bundle exists
+        shell: bash
+        run: test -s apps/rune/target/web-troupe/index.html && test -s apps/rune/target/web-troupe/app_bg.wasm
+
       - name: Build troupe-server (release)
         working-directory: src-tauri
         shell: bash
         # The signing pubkey lets the server's opt-in self-update verify downloads.
         env:
           TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
-        run: cargo build --release --bin troupe-server --features standalone-server --target "$RUST_TARGET"
+        run: cargo build --release --bin troupe-server --features standalone-server,rune-web --target "$RUST_TARGET"
 
       - name: Wait for the troupe-rune build
         shell: bash
         run: |
-          # 80 minutes after the build started, inside the job's 90, so a build
+          # 135 minutes after the build started, inside the job's 150, so a build
           # that never reports a status still prints its log before the job is killed.
-          deadline=$(( $(cat "$RUNNER_TEMP/desktop-build.start") + 80 * 60 ))
+          deadline=$(( $(cat "$RUNNER_TEMP/desktop-build.start") + 135 * 60 ))
           while [[ ! -s "$RUNNER_TEMP/desktop-build.exit" ]]; do
             if (( $(date +%s) >= deadline )); then
-              echo "::error::the troupe-rune build wrote no exit status within 80 minutes"
+              echo "::error::the troupe-rune build wrote no exit status within 135 minutes"
               tail -n 80 "$RUNNER_TEMP/desktop-build.log" || true
               exit 1
             fi
@@ -743,6 +965,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         env:
+          REQUIRE_NOTARIZED: ${{ inputs.require_notarized }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -758,6 +981,10 @@ jobs:
             echo "apple_ok=true" >> "$GITHUB_OUTPUT"
           else
             printf 'Apple signing secrets missing (%s); the Rune binaries stay ad-hoc signed and Gatekeeper blocks them.\n' "${missing[*]}" >&2
+            if [[ "${REQUIRE_NOTARIZED:-false}" == "true" ]]; then
+              echo "require_notarized is set: failing instead of shipping ad-hoc signed binaries." >&2
+              exit 1
+            fi
             echo "apple_ok=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -781,7 +1008,9 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security default-keychain -s "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -t 3600 -u "$keychain"
+          # No auto-lock. A 3600 s timeout locked the keychain while macos-x64
+          # was still compiling, and codesign then hung on an unlock prompt.
+          security set-keychain-settings "$keychain"
           security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
           for bin in part/troupe-rune part/troupe-server; do
@@ -791,12 +1020,39 @@ jobs:
           # Bare binaries cannot be stapled; Gatekeeper finds the ticket online.
           zip="$RUNNER_TEMP/notarize.zip"
           ditto -c -k --keepParent part "$zip"
-          result=$(xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" --wait --output-format json)
+          # Submit once, then poll separately: a runner can lose its connection
+          # while notarytool waits, and retrying the submission would upload the
+          # archive again (#2317).
+          submit=$(xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --output-format json)
+          id=$(node -e 'console.log(JSON.parse(process.argv[1]).id)' "$submit")
+          for attempt in 1 2 3; do
+            if xcrun notarytool wait "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID"; then
+              break
+            fi
+            echo "Notarization wait failed (attempt $attempt of 3); retrying." >&2
+            sleep "$((attempt * 15))"
+          done
+          # Read the final status; the wait's own network error says nothing
+          # about the submission, so this gets its own bounded retry.
+          result=
+          for attempt in 1 2 3; do
+            if result=$(xcrun notarytool info "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" --output-format json); then
+              break
+            fi
+            result=
+            echo "Notarization status read failed (attempt $attempt of 3); retrying." >&2
+            sleep "$((attempt * 15))"
+          done
+          if [[ -z "$result" ]]; then
+            echo "Could not read notarization status after 3 attempts." >&2
+            exit 1
+          fi
           status=$(node -e 'console.log(JSON.parse(process.argv[1]).status)' "$result")
           echo "Notarization: $status"
           if [[ "$status" != Accepted ]]; then
-            id=$(node -e 'console.log(JSON.parse(process.argv[1]).id)' "$result")
             xcrun notarytool log "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
             exit 1
           fi
@@ -864,16 +1120,34 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          shared-key: wasm
           save-if: false
 
       - name: Install wasm-bindgen-cli (Cargo.lock version)
-        working-directory: apps/rune
         run: |
-          version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
-          cargo install wasm-bindgen-cli --version "$version" --locked
+          if [ -f scripts/rune/install-wasm-bindgen.sh ]; then
+            bash scripts/rune/install-wasm-bindgen.sh apps/rune/Cargo.lock
+          else
+            version="$(node -e '
+              const text = require("node:fs").readFileSync("apps/rune/Cargo.lock", "utf8");
+              const match = text.match(/name = "wasm-bindgen"\r?\nversion = "([^"]+)"/);
+              if (!match) { console.error("wasm-bindgen not found in Cargo.lock"); process.exit(1); }
+              console.log(match[1]);
+            ')"
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
 
       - name: Build the troupe-web bundle
         run: bash scripts/rune/web-bundle.sh web-bundle
+
+      # The desktop archive's troupe-server embeds this same folder (rune-web).
+      - name: Upload the Rune web bundle
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-archive-web-bundle
+          path: web-bundle/
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -881,7 +1155,19 @@ jobs:
           bun-version: 1.3.x
 
       - name: Install Bun dependencies
-        run: bun install --frozen-lockfile
+        shell: bash
+        # A nightly runner occasionally stalls a registry tarball and reports
+        # IntegrityCheckFailed on an otherwise good lockfile (#2317). Retry with
+        # the download cache cleared before failing the lane.
+        run: |
+          for attempt in 1 2 3; do
+            if bun install --frozen-lockfile; then
+              exit 0
+            fi
+            echo "bun install failed (attempt $attempt of 3); clearing the bun cache" >&2
+            bun pm cache rm || true
+          done
+          exit 1
 
       - name: Pack and sign the web archive
         env:
@@ -908,7 +1194,7 @@ jobs:
   archive-smoke:
     name: Rune archive smoke (${{ matrix.target }})
     if: ${{ inputs.smoke }}
-    needs: archive
+    needs: [archive-version, archive]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -953,8 +1239,10 @@ jobs:
           Expand-Archive -Path (Get-Item archive/troupe-rune-*.zip).FullName -DestinationPath app
           Get-ChildItem app
 
+      # Ad-hoc signed binaries fail spctl, so this only runs when the caller
+      # required notarization (stable releases).
       - name: Gatekeeper assessment (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && inputs.require_notarized
         run: |
           for bin in app/troupe-rune app/troupe-server; do
             codesign -dvv "$bin" 2>&1 | grep -E 'Authority=Developer ID Application|TeamIdentifier|Runtime Version|flags='
@@ -962,27 +1250,31 @@ jobs:
           done
           grep -c 'source=Notarized Developer ID' spctl.txt | grep -qx 2
 
+      # RUNE_CPU_FIRST=off for the same reason as "Drive hello (Linux)".
       - name: Run the app (Linux)
         if: runner.os == 'Linux'
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.archive-version.outputs.version }}
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          VK_ICD_FILENAMES="$icd" xvfb-run -a -s '-screen 0 1280x800x24' \
-            bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
+            bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png" "$VERSION"
 
       - name: Run the app (macOS)
         if: runner.os == 'macOS'
         env:
           TARGET: ${{ matrix.target }}
-        run: bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
+          VERSION: ${{ needs.archive-version.outputs.version }}
+        run: bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png" "$VERSION"
 
       - name: Run the app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           TARGET: ${{ matrix.target }}
-        run: ./scripts/rune/smoke-archive.ps1 -Dir app -Png "rune-smoke-$env:TARGET.png"
+          VERSION: ${{ needs.archive-version.outputs.version }}
+        run: ./scripts/rune/smoke-archive.ps1 -Dir app -Png "rune-smoke-$env:TARGET.png" -Version $env:VERSION
 
       - name: Upload the frame
         if: always()
@@ -993,4 +1285,23 @@ jobs:
             rune-smoke-*
             spctl.txt
           if-no-files-found: warn
+          retention-days: 7
+
+      # A macOS abort leaves its stack in a crash report; ReportCrash may write it a few
+      # seconds after the process dies.
+      - name: Collect crash reports (macOS)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          sleep 10
+          mkdir -p crash-reports
+          cp ~/Library/Logs/DiagnosticReports/troupe-rune*.ips crash-reports/ 2>/dev/null || true
+          ls -l crash-reports
+
+      - name: Upload crash reports (macOS)
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-smoke-crash-${{ matrix.target }}
+          path: crash-reports/
+          if-no-files-found: ignore
           retention-days: 7

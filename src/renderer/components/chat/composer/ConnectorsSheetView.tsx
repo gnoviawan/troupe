@@ -1,9 +1,10 @@
 import { Settings2 } from '@/components/icons'
 import { SheetGroup, SheetIconWell, SheetRow, SheetSwitchRow } from '@/components/ui/mobile-sheet'
+import { useMcpServerIcons } from '@/hooks/use-mcp-server-icons'
 import type { ProbeStatus } from '@/lib/acp-api'
-import { cn } from '@/lib/utils'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import type { McpServerListProps } from '../McpServerList'
+import { ConnectorMark } from './connector-logos'
 import {
   type ConnectorsFootnote,
   type ConnectorsHost,
@@ -30,23 +31,6 @@ export function connectorsNeedingAttention(
   probeStatus: McpServerListProps['probeStatus']
 ): number {
   return servers.filter((server) => attentionOf(probeStatus?.[server.id]) !== null).length
-}
-
-/** A 6px status dot in the row's 18px icon slot. */
-function StatusDot({ tone }: { tone: 'on' | 'off' | 'error' | 'warning' }): React.JSX.Element {
-  return (
-    <SheetIconWell>
-      <span
-        className={cn(
-          'size-1.5 rounded-full',
-          tone === 'on' && 'bg-success',
-          tone === 'off' && 'bg-muted-foreground',
-          tone === 'error' && 'bg-destructive',
-          tone === 'warning' && 'bg-warning'
-        )}
-      />
-    </SheetIconWell>
-  )
 }
 
 function toolCount(tools: readonly unknown[] | undefined): string | undefined {
@@ -89,6 +73,12 @@ export function ConnectorsSheetView({
   host: ConnectorsHost
 }): React.JSX.Element {
   const { onCount, footnote } = connectorsMenuModel(servers, probeStatus, host)
+  const icons = useMcpServerIcons()
+  const mark = (server: (typeof servers)[number]): React.JSX.Element => (
+    <SheetIconWell>
+      <ConnectorMark name={server.name} size={18} src={icons.byId(server.id)} />
+    </SheetIconWell>
+  )
   const needing = servers.filter((server) => attentionOf(probeStatus?.[server.id]) !== null)
   const healthy = servers.filter((server) => attentionOf(probeStatus?.[server.id]) === null)
   const on = healthy.filter(connectorIsOn)
@@ -99,7 +89,7 @@ export function ConnectorsSheetView({
     return (
       <SheetSwitchRow
         key={server.id}
-        icon={<StatusDot tone={enabled ? 'on' : 'off'} />}
+        icon={mark(server)}
         title={server.name}
         subtitle={toolCount(tools?.[server.id])}
         checked={enabled}
@@ -130,7 +120,7 @@ export function ConnectorsSheetView({
             return (
               <SheetRow
                 key={server.id}
-                icon={<StatusDot tone={disconnected ? 'error' : 'warning'} />}
+                icon={mark(server)}
                 title={server.name}
                 subtitle={
                   <span className={disconnected ? 'text-destructive' : 'text-warning'}>

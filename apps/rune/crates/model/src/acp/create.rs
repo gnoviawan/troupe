@@ -95,6 +95,9 @@ pub(crate) struct CreateBook {
     evicting: BTreeMap<CreateId, HostError>,
 }
 
+/// The warning a new chat shows when its agent can't take enabled registry servers.
+pub const MCP_SKIPPED: &str = "Some MCP servers were skipped";
+
 /// `selectMcpServersForAgent`: the enabled registry servers the agent can
 /// start, as the wire sends them, and the names of the ones it cannot.
 pub(crate) fn select_mcp_servers(
@@ -156,6 +159,17 @@ fn is_absolute(path: &str) -> bool {
 }
 
 impl State {
+    /// The enabled registry servers a new chat on `agent_id` starts with, as
+    /// `createSession` picks them when its caller names none, and the names of
+    /// the enabled servers the agent's known capabilities can't take.
+    pub fn registry_mcp_servers(&self, agent_id: &str) -> (Vec<Value>, Vec<String>) {
+        let capabilities = self
+            .agents
+            .get(agent_id)
+            .and_then(|agent| agent.get("capabilities"));
+        select_mcp_servers(&self.mcp_servers, capabilities)
+    }
+
     /// `additionalWorkspaceRoots`: the Project's folder and its worktrees,
     /// for an agent that advertises `additionalDirectories`.
     pub(crate) fn additional_workspace_roots(
@@ -216,23 +230,27 @@ impl State {
         let servers = match mcp_servers {
             Some(servers) => servers,
             None => {
-                let capabilities = self
-                    .agents
-                    .get(&agent_id)
-                    .and_then(|agent| agent.get("capabilities"));
-                let pending = capabilities.is_none_or(Value::is_null);
-                let (servers, skipped) = select_mcp_servers(&self.mcp_servers, capabilities);
-                if !pending && !skipped.is_empty() {
+                let (servers, skipped) = self.registry_mcp_servers(&agent_id);
+                if !skipped.is_empty() {
+                    // The warm prepare is the user-visible createSession this entry serves; a
+                    // launch shows this toast itself with the names. React's createSession gives
+                    // the skipped names as the toast's description, and so does the prepare.
+                    let detail = matches!(by, CreateCaller::Prepare(_))
+                        .then(|| format!("{} require HTTP or SSE support from this agent.", skipped.join(", ")));
                     fx.push(Effect::Toast {
                         level: "warning".into(),
-                        message: "Some MCP servers were skipped".into(),
+                        message: MCP_SKIPPED.into(),
+                        detail,
                     });
                 }
                 servers
             }
         };
-        let additional_directories =
-            self.additional_workspace_roots(&agent_id, &cwd, project_id.as_deref());
+        let additional_directories = if self.lists_models_only(&by) {
+            Vec::new()
+        } else {
+            self.additional_workspace_roots(&agent_id, &cwd, project_id.as_deref())
+        };
         let book = &mut self.book.creates;
         book.seq += 1;
         let create = book.seq;
@@ -401,6 +419,7 @@ impl State {
             models: advertised("models"),
             config_options: advertised("configOptions")
                 .and_then(|options| options.as_array().cloned()),
+            registry_mcp_servers: None,
         };
         add_advertised_options(&mut session, &created);
         let defaults = carried("creationOptionDefaults").unwrap_or_else(|| {
@@ -412,6 +431,7 @@ impl State {
                 })
                 .unwrap_or_default();
             creation_option_defaults(
+                &created.agent_id,
                 created.modes.clone().or_else(|| carried("modes")).as_ref(),
                 created
                     .models
@@ -481,8 +501,11 @@ impl State {
             return;
         };
         let agent_id = call.agent_id.clone();
+        // A start for a model list may share its process with a chat, whose turn a kill would end.
+        // The host's idle reaper stops the process when nobody uses it.
+        let keeps_process = self.lists_models_only(&call.by);
         match setup_category(&error, None) {
-            SetupCategory::Transport => {
+            SetupCategory::Transport if !keeps_process => {
                 // `evictAgentForTransport`: forget the sign-in, then kill.
                 let book = &mut self.book;
                 book.authenticated_agents.remove(&agent_id);
@@ -490,10 +513,7 @@ impl State {
                 book.auth_flights.retain(|key, _| !key.starts_with(&prefix));
                 book.last_auth_attempt.remove(&agent_id);
                 book.creates.evicting.insert(create, error);
-                return fx.push(Effect::KillAgent {
-                    agent_id,
-                    by: super::Killer::Evict(create),
-                });
+                return self.kill_agent(agent_id, super::Killer::Evict(create), fx);
             }
             SetupCategory::Auth => {
                 self.book.authenticated_agents.remove(&agent_id);
@@ -529,3 +549,7 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "create_props_tests.rs"]
+mod props_tests;

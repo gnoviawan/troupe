@@ -3,7 +3,7 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
-use super::{KEY, rows};
+use super::{KEY, glyph, rows};
 use crate::State;
 use crate::tests::{present, read_reply, runtime_at, tap};
 
@@ -14,7 +14,7 @@ fn desktop() -> Runtime<State> {
 /// The values written under `key`, oldest first, with the shared revision they went out over.
 fn writes(rt: &Runtime<State>, key: &str) -> Vec<(Value, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -70,7 +70,7 @@ fn down_then_return_runs_the_second_row() {
 fn the_pinned_list_shows_on_top_and_a_pin_writes_it_over_the_read_revision() {
     let mut rt = desktop();
     tap(&mut rt, "rail-search");
-    let recent = rt.state.sync.last_call();
+    let recent = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         s.apply(read_reply(recent - 1, json!(["open-app-preferences"])));
         s.apply(read_reply(recent, json!(["new-terminal"])));
@@ -121,7 +121,7 @@ fn the_phone_palette_offers_new_project_and_hides_the_canvas_and_shortcut_menu()
 /// Opens the palette; returns the call ids of the pinned read and the recent read.
 fn open_palette(rt: &mut Runtime<State>) -> (u64, u64) {
     tap(rt, "rail-search");
-    let recent = rt.state.sync.last_call();
+    let recent = rt.state.session.sync.last_call();
     (recent - 1, recent)
 }
 
@@ -136,7 +136,7 @@ fn answer(rt: &mut Runtime<State>, call: u64, reply: Value) {
 /// The call id of the newest write to `key`.
 fn last_write(rt: &Runtime<State>, key: &str) -> u64 {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
@@ -177,7 +177,7 @@ fn a_pin_another_device_saves_shows_without_a_reload() {
     let (pins, recent) = open_palette(&mut rt);
     answer(&mut rt, pins, read_value(json!(["a"]), 2));
     answer(&mut rt, recent, read_value(json!([]), 0));
-    assert!(rt.state.sync.sent.iter().any(|c| matches!(
+    assert!(rt.state.session.sync.sent.iter().any(|c| matches!(
         c,
         Command::Watch { watch: troupe_protocol::ws::WsWatchName::Store, scope } if scope == "shared/lww/settings/pinned-commands"
     )));
@@ -237,7 +237,7 @@ fn with_chats(rt: &mut Runtime<State>) {
     let list: Vec<model::chats::Chat> = list.into_iter().map(|c| serde_json::from_value(c).unwrap()).collect();
     rt.update_if(move |s, _| {
         s.select_project("p-a");
-        s.chats.replace(list.clone());
+        s.session.chats.replace(list.clone());
         true
     });
     rt.frame(0.016);
@@ -275,9 +275,9 @@ fn a_chat_row_names_its_agent_branch_and_parent_chat() {
     let mut rt = desktop();
     with_chats(&mut rt);
     rt.update_if(|s, _| {
-        s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
-        s.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
-        if let Some(chat) = s.chats.list.iter_mut().find(|chat| chat.session_id == "c-new") {
+        s.session.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
+        s.session.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
+        if let Some(chat) = s.session.chats.list_mut().iter_mut().find(|chat| chat.session_id == "c-new") {
             chat.worktree_path = Some("/w/alpha-wt".into());
             chat.worktree_branch = Some("feature/login".into());
             chat.started_by = Some("c-old".into());
@@ -299,7 +299,7 @@ fn picking_a_chat_opens_it_and_saves_no_recent_command() {
     typed(&mut rt, "redirect");
     press(&mut rt, Key::Enter);
     assert!(!rt.state.overlays.is_open(KEY));
-    let tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
+    let tabs: Vec<String> = model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -307,7 +307,7 @@ fn picking_a_chat_opens_it_and_saves_no_recent_command() {
             _ => None,
         })
         .collect();
-    let deferred = rt.state.chat.open_when_shown.as_ref().map(|(_, session)| session.clone());
+    let deferred = rt.state.session.chat.open_when_shown.as_ref().map(|(_, session)| session.clone());
     assert!(tabs.contains(&"c-new".to_owned()) || deferred.as_deref() == Some("c-new"), "{tabs:?} {deferred:?}");
     assert!(writes(&rt, "settings/recent-commands").is_empty());
 }
@@ -325,4 +325,70 @@ fn the_phone_palette_searches_quick_chats_but_not_project_chats() {
     let shown = ids_shown(&rt);
     assert_eq!(shown.first().map(String::as_str), Some("Quick chats/quick-chat:q-1"), "{shown:?}");
     assert!(!shown.iter().any(|id| id.starts_with("Chats/")));
+}
+
+/// #2788 items 1a and 11: React's palette says "Report a bug" and "Launch agent", and its three
+/// agent commands wear the plain `Bot` glyph rather than the first agent's own icon.
+#[test]
+fn the_palette_agent_commands_use_sentence_case_and_the_bot_glyph() {
+    let rt = desktop();
+    let rows = rows(&rt.state, false);
+    let label = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.label.as_str());
+    assert_eq!(label("report-bug"), Some("Report a bug"));
+    assert_eq!(label("launch-agent"), Some("Launch agent"));
+    for id in ["new-chat", "new-quick-chat", "launch-agent"] {
+        assert_eq!(glyph(id).name, "Bot", "{id} wears the plain Bot glyph, as React's CommandPalette does");
+    }
+}
+
+/// A quick chat has one home, wherever it is opened from.
+#[test]
+fn a_quick_chat_opens_in_the_quick_chat_view_and_never_as_a_tab_of_the_project() {
+    let mut rt = desktop();
+    with_chats(&mut rt);
+    let tabs = |s: &State| model::workspace::leaves(s.session.workspace.root()).iter().map(|leaf| leaf.tabs.len()).sum::<usize>();
+    let open: [fn(&mut State); 3] = [
+        |s| {
+            s.run_command("quick-chat:q-1");
+        },
+        |s| s.open_chat("q-1"),
+        |s| s.notification_clicked(&model::notify::Target::Chat("q-1".into()).encode()),
+    ];
+    for open in open {
+        rt.update_if(|s, _| {
+            s.new_chat.quick = None;
+            s.route = crate::Route::Snapshots;
+            s.open_new_chat(Some("p-b"), None, "test");
+            s.session.worktrees.switcher.terminal_when_shown = Some(("p-b".into(), "/w/beta".into()));
+            s.route = crate::Route::Snapshots;
+            true
+        });
+        let before = tabs(&rt.state);
+        rt.update_if(|s, _| {
+            open(s);
+            true
+        });
+        assert_eq!(rt.state.new_chat.quick, Some(crate::new_chat::QuickView::Chat("q-1".into())));
+        assert_eq!(rt.state.route, crate::Route::Workspace, "from another page too");
+        assert_eq!(rt.state.new_chat.when_shown, None, "the older pick that still waits is dropped");
+        assert_eq!(rt.state.session.worktrees.switcher.terminal_when_shown, None, "a terminal too");
+        assert_eq!(tabs(&rt.state), before);
+    }
+    rt.update_if(|s, _| {
+        s.select_project("p-a");
+        s.open_chat("c-old");
+        true
+    });
+    assert_eq!(rt.state.new_chat.quick, None, "a project's chat is a tab");
+}
+
+#[test]
+fn the_palette_offers_no_archived_project() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("a project").is_archived = Some(true);
+        true
+    });
+    let projects: Vec<String> = rows(&rt.state, false).into_iter().map(|r| r.id).filter(|id| id.starts_with("project-")).collect();
+    assert_eq!(projects, ["project-p-a", "project-p-c"]);
 }

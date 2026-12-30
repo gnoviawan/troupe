@@ -32,7 +32,7 @@ fn view(_: &Refusal, _: &mut Cx<Refusal>) -> El {
                     .variant(ButtonVariant::Default)
                     .build(t)
                     .key("refusal-quit")
-                    .on_press_tx(|_: &mut Refusal, tx: &mut Tx| tx.quit()),
+                    .on_press(|_: &mut Refusal, tx: &mut Tx| tx.quit()),
             ),
         )
 }

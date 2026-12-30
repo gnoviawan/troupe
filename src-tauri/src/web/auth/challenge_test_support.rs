@@ -93,6 +93,7 @@ impl SignedTestDevice {
                     platform: "test".into(),
                     first_seen: 0,
                     last_seen: 0,
+                    can_approve: None,
                     access,
                     approval,
                     public_spki: public.clone(),
@@ -100,6 +101,7 @@ impl SignedTestDevice {
                     revoked: false,
                     approval_code_hash: None,
                     origin: crate::web::auth::registry::DeviceOrigin::Paired,
+                    legacy_device_id: None,
                 },
             )
             .unwrap();

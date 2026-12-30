@@ -25,3 +25,5 @@ mod fixtures_tests;
 mod literal_tests;
 #[cfg(test)]
 mod schema_tests;
+#[cfg(test)]
+mod wire_names_tests;

@@ -5,7 +5,8 @@
 use serde::de::DeserializeOwned;
 use troupe_protocol::ws::{
     AcpAuthenticateReply, ChatReadMark, DeleteSessionPayload, RecordAgentSwitchPayload,
-    StoreDeletePayload, StoreReadPayload, StoreWritePayload,
+    SteerPromptPayload, StoreDeletePayload, StoreMigrateLegacyDevicePayload, StoreReadPayload,
+    StoreWritePayload,
 };
 
 use super::*;
@@ -98,8 +99,12 @@ fn every_ws_request_parses_as_its_handler_reads_it() {
             "store_read" => parses::<StoreReadPayload>(&request.payload),
             "store_write" => parses::<StoreWritePayload>(&request.payload),
             "store_delete" => parses::<StoreDeletePayload>(&request.payload),
+            "store_migrate_legacy_device" => {
+                parses::<StoreMigrateLegacyDevicePayload>(&request.payload)
+            }
             "delete_session" => parses::<DeleteSessionPayload>(&request.payload),
             "record_agent_switch" => parses::<RecordAgentSwitchPayload>(&request.payload),
+            "steer_prompt" => parses::<SteerPromptPayload>(&request.payload),
             _ => Ok(()),
         };
         if let Err(error) = typed {
@@ -146,6 +151,20 @@ fn every_ws_reply_is_written_as_recorded() {
         let reply = host_reply(&name, &frame);
         assert_wire(&name, serde_json::to_string(&reply).ok(), &frame, recorded);
     }
+}
+
+/// `reply`, as a handler wrote it, is the refusal the fixture `name` records,
+/// and the contract type reads it.
+pub(crate) fn assert_refusal(name: &str, reply: &WsReply) {
+    let (_, frame, _) = fixtures("ws-reply.json")
+        .into_iter()
+        .find(|(known, ..)| known == name)
+        .unwrap_or_else(|| panic!("no fixture {name}"));
+    let text = serde_json::to_string(reply).expect("the host writes JSON");
+    let written: Value = serde_json::from_str(&text).expect("the host writes JSON");
+    assert_eq!(written["err"], frame["err"], "{name}");
+    serde_json::from_str::<troupe_protocol::ws::WsServerFrame>(&text)
+        .unwrap_or_else(|e| panic!("{name}: a client cannot read the refusal: {e}"));
 }
 
 fn sequenced(frame: &Value) -> SequencedEvent {

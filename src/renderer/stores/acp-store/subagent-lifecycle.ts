@@ -287,10 +287,29 @@ export function isSubagentActive(subagent: Subagent): boolean {
 }
 
 /**
+ * Whether the agent process that runs `sessionId` may still be live. The
+ * store marks a chat `closed` or `error` when its agent process goes (crash,
+ * disconnect, stop) and opens history chats `closed`, so those have no live
+ * owner: none of their subagents can report an end. An agent in `error` does
+ * not count: a timed-out turn or an auth error sets it while the process may
+ * still run background children. A chat the store does not hold cannot be
+ * judged and counts as live.
+ */
+export function isSessionAgentLive(state: Pick<AcpState, 'sessions'>, sessionId: string): boolean {
+  const session = state.sessions?.[sessionId]
+  if (!session) return true
+  return session.status !== 'closed' && session.status !== 'error'
+}
+
+/** The error the host persists on a subagent whose agent process exited. */
+export const AGENT_EXITED_ERROR = 'the agent process exited before finishing'
+
+/**
  * The agent process is gone, so a running subagent will never receive its
  * end: one its source reports live, or a background launch that never
- * reported one. Ends those records as `unexplained`. Returns the same map when
- * nothing was running.
+ * reported one. Ends those records as `failed` with the error the host's
+ * teardown persists for the same records, so the in-memory end matches what
+ * a reload reads back. Returns the same map when nothing was running.
  *
  * Orchestrated runs end here too: when the chat's agent goes, the host stops
  * their children, and no settle card can reach this chat without its agent.
@@ -305,7 +324,8 @@ export function cancelRunningSubagents(
   for (const sessionId of sessionIds) {
     const calls = toolCalls[sessionId]
     if (!calls) continue
-    const background = new Set(runningBackgroundSubagents(calls, state.messages[sessionId]))
+    // The agent is already gone: ask which were running while it was live.
+    const background = new Set(runningBackgroundSubagents(calls, state.messages[sessionId], true))
     let count = 0
     const settled = calls.map((call): ToolCall => {
       const record = call.subagent
@@ -317,7 +337,7 @@ export function cancelRunningSubagents(
         subagent: {
           ...record,
           activity: 'idle',
-          end: { reason: 'unexplained' },
+          end: { reason: 'failed', error: AGENT_EXITED_ERROR },
           endedAt: record.endedAt ?? endedAt
         }
       }

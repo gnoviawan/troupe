@@ -12,7 +12,7 @@ use super::subagent::{Reader, SubagentState};
 use super::types::Object;
 use super::{Effect, State, clamp, js};
 
-const HOST_TICKET_PREFIX: &str = "host:";
+pub const HOST_TICKET_PREFIX: &str = "host:";
 const OPTION_IDS: [&str; 3] = ["allow_session", "allow_project", "deny"];
 const ACTIONS: [&str; 7] = [
     "navigate",
@@ -279,6 +279,10 @@ impl State {
             self.on_browser_consent_ticket(ticket, fx);
             return;
         }
+        if let Some(ticket) = super::comu_consent::comu_ticket(&event) {
+            self.on_comu_consent_ticket(ticket, fx);
+            return;
+        }
         let asked = Err("Error: The ACP agent requested permission".to_owned());
         if self.settle_collector(&event.session_id, asked) {
             return;
@@ -320,8 +324,19 @@ impl State {
         }
     }
 
+    /// The host no longer waits for this request: an answer that fails later leaves its card gone.
+    pub fn note_request_closed(&mut self, request_id: &str) {
+        self.closed_consents.retain(|id| id != request_id);
+        self.closed_consents.push_back(request_id.to_owned());
+        if self.closed_consents.len() > 512 {
+            self.closed_consents.pop_front();
+        }
+    }
+
     pub(crate) fn on_browser_ticket_closed(&mut self, event: BrowserTicketClosedEvent) {
         if let Some(request_id) = event.request_id.as_str() {
+            self.note_request_closed(request_id);
+            self.pending_comu_consents.remove(request_id);
             self.pending_browser_consents.remove(request_id);
         }
     }
@@ -355,10 +370,12 @@ impl State {
     }
 
     pub(crate) fn on_permission_resolved(&mut self, event: PermissionResolvedEvent) {
+        self.note_request_closed(&event.request_id);
         self.pending_permissions.remove(&event.request_id);
     }
 
     pub(crate) fn on_question_cancelled(&mut self, event: QuestionCancelledEvent) {
+        self.note_request_closed(&event.question_id);
         self.pending_questions.remove(&event.question_id);
     }
 
@@ -484,6 +501,7 @@ impl State {
         fx.push(Effect::Toast {
             level: "error".into(),
             message: message.into(),
+            detail: None,
         });
         if let Some(result) = result {
             fx.push(Effect::warn(

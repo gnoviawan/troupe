@@ -9,7 +9,7 @@ use rune::{El, PointerPress, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::shell;
-use ui::type_::sans;
+use ui::type_::{LABEL_SECTION, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 
@@ -27,11 +27,11 @@ fn scene_project(id: &str, name: &str, archived: bool) -> Project {
 }
 
 fn scene_shell(s: &mut State, projects: Vec<Project>) {
-    s.status = Status::Live;
+    s.session.status = Status::Live;
     s.layout.status = shell_layout::Status::Ready;
-    s.projects.store.projects = projects;
-    s.projects.store.active_project_id = "alpha".into();
-    s.projects.store.is_loaded = true;
+    s.session.projects.store.projects = projects;
+    s.session.projects.store.active_project_id = "alpha".into();
+    s.session.projects.store.is_loaded = true;
 }
 
 /// `--scene rail-archived`: two active projects and one archived project, with the section open.
@@ -50,7 +50,7 @@ pub fn archived_scene(s: &mut State) {
 /// `--scene rail-empty`: the first-run guidance in an empty project rail.
 pub fn empty_scene(s: &mut State) {
     scene_shell(s, Vec::new());
-    s.projects.store.active_project_id.clear();
+    s.session.projects.store.active_project_id.clear();
 }
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -69,13 +69,13 @@ pub fn empty_projects(t: &'static Tokens) -> El {
         .opacity(0.6)
         .child(
             text("No projects yet")
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground),
         )
         .child(el().h(4.0))
         .child(
             text("Create your first project to get started")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
 }
@@ -83,14 +83,14 @@ pub fn empty_projects(t: &'static Tokens) -> El {
 /// What belongs after the active project rows: the empty guidance when the registry has no
 /// projects at all, otherwise the archived section when it has archived rows.
 pub fn projects_tail(s: &State, t: &'static Tokens) -> El {
-    if s.status != Status::Live || !s.projects.store.is_loaded {
+    if s.session.status != Status::Live || !s.session.projects.store.is_loaded {
         return el();
     }
-    if s.projects.store.projects.is_empty() {
+    if s.session.projects.store.projects.is_empty() {
         return empty_projects(t);
     }
     let archived = s
-        .projects
+        .session.projects
         .store
         .projects
         .iter()
@@ -121,6 +121,7 @@ pub fn section(s: &State, t: &'static Tokens, archived: Vec<&Project>) -> El {
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -134,7 +135,7 @@ pub fn section(s: &State, t: &'static Tokens, archived: Vec<&Project>) -> El {
         )
         .child(
             text(format!("Archived ({count})"))
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(c.muted_foreground)
                 .group_color(c.foreground)
                 .single_line(),
@@ -177,7 +178,7 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
         )
         .child(
             text(project.name.clone())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.secondary_foreground)
                 .group_color(c.foreground)
                 .single_line()
@@ -197,6 +198,7 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)

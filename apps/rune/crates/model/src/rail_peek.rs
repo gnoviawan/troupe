@@ -100,6 +100,17 @@ impl Peek {
         self.closing = if on { None } else { Some(now + CLOSE_DELAY) };
     }
 
+    /// Shows `target`'s panel at once, with no open delay: a rename started from a collapsed
+    /// chat icon needs its row, drawn expanded, on screen now.
+    pub fn open_now(&mut self, target: Target) {
+        if self.shown.as_ref() != Some(&target) {
+            self.shown_all = false;
+        }
+        self.shown = Some(target);
+        self.pending = None;
+        self.closing = None;
+    }
+
     /// Closes at once (a chat opened from the peek, the rail expanded, Escape). Focus stays
     /// where it was, so it does not reopen the panel until it moves.
     pub fn close(&mut self) {
@@ -123,8 +134,9 @@ impl Peek {
         dropped
     }
 
-    /// Opens or closes what came due. `hold` keeps the shown panel up past its close (a row
-    /// menu opened from it). True when what shows changed.
+    /// Opens or closes what came due. `hold` keeps the shown panel up past its close and in
+    /// place of a pending one (a row menu or a rename field open in it). True when what shows
+    /// changed.
     pub fn tick(&mut self, now: f64, hold: bool) -> bool {
         let before = self.shown.clone();
         if self.closing.is_some_and(|at| now >= at) && !hold {
@@ -132,7 +144,9 @@ impl Peek {
             self.shown = None;
         }
         if let Some((target, at)) = self.pending.take() {
-            if now >= at {
+            // A held panel (a row menu or a rename field open in it) is not replaced by another
+            // trigger's panel; that one waits until the hold ends.
+            if now >= at && !(hold && self.shown.is_some()) {
                 self.shown = Some(target);
                 self.closing = None;
             } else {
@@ -157,7 +171,9 @@ impl Peek {
     /// already due, so it is no wake time (the menu closing redraws and ticks again).
     #[must_use]
     pub fn next_wake(&self, now: f64, hold: bool) -> Option<f64> {
-        let pending = self.pending.as_ref().map(|(_, at)| *at);
+        // A due panel waiting on a hold has nothing to do until the hold ends.
+        let held = hold && self.shown.is_some();
+        let pending = self.pending.as_ref().map(|(_, at)| *at).filter(|at| !held || *at > now);
         let closing = self.closing.filter(|at| !hold || *at > now);
         [pending, closing].into_iter().flatten().reduce(f64::min)
     }

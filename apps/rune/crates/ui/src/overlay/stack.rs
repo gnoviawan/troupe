@@ -83,6 +83,9 @@ pub struct HistorySentinels {
     pushed: usize,
     /// `popstate` events still to come from our own `history.go(-n)`.
     expected: usize,
+    /// Whether the last `popstate` was our own back step: it lands on the entry under the
+    /// sentinels, whose URL predates whatever the closing overlay navigated to.
+    own_pop: bool,
 }
 
 impl HistorySentinels {
@@ -111,6 +114,7 @@ impl HistorySentinels {
     /// Returns how many overlays to close: none for our own step or a Forward, one per entry
     /// for a Back.
     pub fn popstate(&mut self, landed: usize) -> usize {
+        self.own_pop = self.expected > 0;
         let closes = if self.expected > 0 {
             self.expected -= 1;
             0
@@ -125,6 +129,11 @@ impl HistorySentinels {
     pub fn failed(&mut self, pushed: usize) {
         self.pushed = pushed;
         self.expected = 0;
+    }
+
+    /// Whether the last `popstate` came from our own back step, not from the user.
+    pub fn last_pop_was_own(&self) -> bool {
+        self.own_pop
     }
 
     /// Whether the page sits on one of this session's sentinel entries. A reload starts the

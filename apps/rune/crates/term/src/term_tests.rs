@@ -124,6 +124,21 @@ fn dropped_counts_lines_the_scrollback_lets_go() {
     assert_eq!(t.dropped(), 2);
 }
 
+/// `ED 3`, which `clear` sends after `ED 2`, trims the saved lines: xterm.js's `trimStart` counts
+/// them, so a position taken earlier (a selection, the prompt mark) moves up with the rows that
+/// stayed instead of highlighting the ones that took their place.
+#[test]
+fn erase_saved_lines_drops_the_scrollback_it_removes() {
+    let mut t = Term::with_scrollback(20, 3, 10);
+    t.advance(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+    let saved = t.screen_start();
+    let before = t.dropped();
+    assert!(saved > 0, "the print left saved lines");
+    t.advance(b"\x1b[3J");
+    assert_eq!(t.dropped(), before + saved, "every saved line counts as dropped");
+    assert_eq!(t.screen_start(), 0);
+}
+
 #[test]
 fn a_million_marks_after_a_resize_to_two_columns_stay_bounded() {
     // Both R7a findings at once: the mark run lands right after the 2-column resize.

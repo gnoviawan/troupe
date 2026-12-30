@@ -10,12 +10,15 @@
 
 mod blit;
 mod engine;
+mod fonts;
 mod host;
 pub mod input;
 mod slot;
 
 #[cfg(test)]
 mod engine_tests;
+#[cfg(test)]
+mod paint_tests;
 #[cfg(test)]
 mod pin_tests;
 
@@ -29,7 +32,7 @@ pub const PIN_TAG: &str = pin_tag(include_str!("../../../../../canvas/figcraft.p
 
 /// The figcraft workspace version at that tag, which the web bundle's `host.describe` reports as
 /// its engine version.
-pub const ENGINE_VERSION: &str = "0.15.0";
+pub const ENGINE_VERSION: &str = "0.18.1";
 
 const fn pin_tag(pin: &str) -> &str {
     let bytes = pin.as_bytes();

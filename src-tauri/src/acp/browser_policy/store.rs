@@ -61,6 +61,8 @@ struct AppFile {
     ask_before_password_submit: bool,
     #[serde(default)]
     ask_before_opening_sites: bool,
+    #[serde(default = "default_true")]
+    show_agent_overlay: bool,
     #[serde(default)]
     preapprovals: Vec<PreapprovalFile>,
 }
@@ -171,6 +173,7 @@ impl AppFile {
             global_profile_enabled: self.global_profile_enabled,
             ask_before_password_submit: self.ask_before_password_submit,
             ask_before_opening_sites: self.ask_before_opening_sites,
+            show_agent_overlay: self.show_agent_overlay,
             preapprovals: preapproval_entries(&self.preapprovals, app_preapproval),
         }
     }
@@ -182,6 +185,7 @@ impl AppFile {
             global_profile_enabled: policy.global_profile_enabled,
             ask_before_password_submit: policy.ask_before_password_submit,
             ask_before_opening_sites: policy.ask_before_opening_sites,
+            show_agent_overlay: policy.show_agent_overlay,
             preapprovals: preapproval_files(&policy.preapprovals),
         }
     }

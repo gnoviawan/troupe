@@ -16,7 +16,7 @@ Troupe is a free, open-source desktop app for AI coding agents. Plan, review and
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-[Getting Started](#-getting-started) · [Features](#-features) · [Documentation](#-documentation) · [Contributing](CONTRIBUTING.md) · [Report Bug](https://github.com/gnoviawan/troupe/issues/new?template=bug_report.md) · [Request Feature](https://github.com/gnoviawan/troupe/issues/new?template=feature_request.md)
+[Getting Started](#-getting-started) · [Features](#-features) · [Documentation](#-documentation) · [Privacy](#-privacy) · [Contributing](CONTRIBUTING.md) · [Report Bug](https://github.com/gnoviawan/troupe/issues/new?template=bug_report.md) · [Request Feature](https://github.com/gnoviawan/troupe/issues/new?template=feature_request.md)
 
 </div>
 
@@ -412,6 +412,12 @@ Design and decisions: [`docs/ssh-native.md`](docs/ssh-native.md).
 
 [![Star History Chart](https://api.star-history.com/chart?repos=gnoviawan/troupe&type=date&legend=top-left)](https://www.star-history.com/?type=date&repos=gnoviawan%2Ftroupe)
 
+## 🔒 Privacy
+
+From its first start, the desktop app or `troupe-server` sends an anonymous daily ping. After it has shown you a notice once, it also sends usage stats tied to a random install ID. Both are on by default. Error reports are sent only if you turn them on. The ping and usage stats never contain your code, prompts, file paths, repository names, host names, emails or access tokens. An error report contains an error message and a stack trace, with your home folder, project paths, emails and tokens replaced by placeholders before it leaves your computer. A message can still contain text that Troupe does not recognise, such as a key or part of a file. A crash report also contains Troupe's build ID and memory addresses. Turn each one off in **Settings** > **Privacy**, or turn all of them off with `DO_NOT_TRACK=1` or `TROUPE_TELEMETRY=off`. CI runs send nothing.
+
+Read the full event list in [What Troupe sends](https://usetroupe.dev/docs/telemetry), and the website's policy on the [privacy page](https://usetroupe.dev/privacy/).
+
 ## 🤝 Contributing
 
 Contributions are welcome! Please read the [Contributing Guide](CONTRIBUTING.md) for details on our code of conduct and the process for submitting pull requests.
@@ -431,6 +437,7 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 - [Cua](https://github.com/trycua/cua) — Computer Use (`Troupe Comu`) native desktop driver engine adapted from `cua-driver` by TryCua, MIT ([licence](comu/licenses/MIT-cua.txt))
 - [Inter](https://github.com/rsms/inter) — Font embedded in the canvas, Copyright (c) 2016 The Inter Project Authors, SIL Open Font License 1.1 ([licence](canvas/licenses/OFL-inter.txt))
 - [Noto Sans Georgian](https://github.com/notofonts/georgian) — Font embedded in the canvas, Copyright 2022 The Noto Project Authors, SIL Open Font License 1.1 ([licence](canvas/licenses/OFL-noto-sans-georgian.txt)). The canvas bundle also ships the SIL OFL 1.1 licence of each family in FigCraft's font catalog as `OFL-<family>.txt`
+- [Noto Sans Arabic](https://github.com/notofonts/arabic) — Font embedded in the canvas, Copyright 2022 The Noto Project Authors, SIL Open Font License 1.1 ([licence](canvas/licenses/OFL-noto-sans-arabic.txt)).
 - [Ubuntu](https://design.ubuntu.com/font), [Hack](https://github.com/source-foundry/Hack), [Noto Emoji](https://github.com/googlefonts/noto-emoji) and [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) — egui's interface fonts, embedded in the canvas editor: Ubuntu Light, Copyright 2011 Canonical Ltd., Ubuntu Font Licence 1.0 ([licence](canvas/licenses/UFL-ubuntu.txt)); Hack, Copyright 2018 Source Foundry Authors, MIT, with Bitstream Vera Sans Mono, Copyright 2003 Bitstream Inc., Bitstream Vera License ([licence](canvas/licenses/LICENSE-hack.txt)); Noto Emoji, Copyright 2013 Google Inc., SIL Open Font License 1.1 ([licence](canvas/licenses/OFL-noto-emoji.txt)); emoji-icon-font, Copyright (c) 2014 John Slegers, MIT ([licence](canvas/licenses/MIT-emoji-icon-font.txt))
 
 ---

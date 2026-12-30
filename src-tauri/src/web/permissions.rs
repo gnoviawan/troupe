@@ -340,6 +340,16 @@ impl PermissionRendezvous {
         *self.host.lock() = Some(host);
     }
 
+    /// The attached host ticket resolver, attaching `make()` when there is
+    /// none. Answers reach only the attached one, so every host capability
+    /// on `troupe-server` (the browser host, Computer Use) shares it.
+    pub fn host_tickets_or_attach(
+        &self,
+        make: impl FnOnce() -> Arc<HostTickets>,
+    ) -> Arc<HostTickets> {
+        Arc::clone(self.host.lock().get_or_insert_with(make))
+    }
+
     /// Whether `request_id` names a host ticket rather than an agent's.
     #[must_use]
     pub fn is_host_ticket(request_id: &str) -> bool {
@@ -350,6 +360,14 @@ impl PermissionRendezvous {
     #[must_use]
     pub fn host_ticket_session(&self, request_id: &str) -> Option<String> {
         self.host.lock().as_ref()?.session_of(request_id)
+    }
+
+    /// The open host tickets of a session, oldest first, as published. A
+    /// process without a host resolver has none.
+    #[must_use]
+    pub fn pending_host_requests(&self, session_id: &str) -> Vec<Value> {
+        let host = self.host.lock().clone();
+        host.map_or_else(Vec::new, |host| host.pending_requests(session_id))
     }
 
     /// Answer a host ticket. A process without a host resolver has no host
@@ -376,6 +394,17 @@ impl PermissionRendezvous {
             .tickets
             .get(request_id)
             .map(|t| t.session_id.clone())
+    }
+
+    /// Whether `request_id` waits behind another permission of its session and
+    /// cannot be answered yet.
+    #[must_use]
+    pub fn is_queued(&self, request_id: &str) -> bool {
+        self.state
+            .lock()
+            .sessions
+            .values()
+            .any(|queue| queue.queued.iter().any(|ticket| ticket.request_id == request_id))
     }
 
     /// The agent id a pending `request_id` belongs to, or `None` if there is no
@@ -608,6 +637,11 @@ impl PermissionRendezvous {
             .respond_permission(&agent_id, request_id.to_string(), outcome)
             .await
         {
+            if let Some(store) = crate::crew::installed() {
+                if store.requests.expire(&[request_id.to_string()]).is_err() {
+                    warn!("[crew-approvals] failed handoff expiry could not be saved");
+                }
+            }
             if e.contains("unknown permission request") {
                 warn!(
                     "[permissions] respond_permission {request_id} — agent has no outstanding request: {e}"
@@ -769,3 +803,5 @@ mod pending_tests;
 mod question_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tickets_props_tests;

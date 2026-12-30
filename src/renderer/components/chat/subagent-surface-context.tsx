@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/shallow'
 import type { ToolCall } from '@/lib/acp-api'
 import type { FilePathResolutionContext } from '@/lib/file-path-links'
 import { useAcpStore } from '@/stores/acp-store'
+import { isSessionAgentLive } from '@/stores/acp-store/subagent-lifecycle'
 import { subagentChildCalls } from './subagent-strip'
 
 /**
@@ -48,6 +49,11 @@ export function useSubagentSurface(): SubagentSurface {
 }
 
 const NO_CALLS: readonly ToolCall[] = []
+
+/** Whether the chat's agent process is live; rows outside a chat count as live. */
+export function useSessionAgentLive(sessionId: string | null): boolean {
+  return useAcpStore((s) => sessionId === null || isSessionAgentLive(s, sessionId))
+}
 
 /** The tool calls a subagent made, live from the chat's store. */
 export function useSubagentChildCalls(dispatchId: string): readonly ToolCall[] {

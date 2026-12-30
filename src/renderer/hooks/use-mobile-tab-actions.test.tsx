@@ -12,6 +12,7 @@ const { workspaceRef } = vi.hoisted(() => ({
       activePaneId: 'pane-1',
       fullscreenPaneId: null as string | null,
       removeTab: vi.fn(),
+      closeTab: vi.fn(),
       setActiveTab: vi.fn(),
       clearFullscreenPane: vi.fn()
     }
@@ -36,6 +37,7 @@ function actions(options: Parameters<typeof useMobileTabActions>[0] = {}) {
 
 beforeEach(() => {
   workspaceRef.current.removeTab.mockReset()
+  workspaceRef.current.closeTab.mockReset()
 })
 
 describe('useMobileTabActions closePaneTab', () => {
@@ -45,6 +47,20 @@ describe('useMobileTabActions closePaneTab', () => {
 
     expect(closePaneTab({ type: 'editor', id: 'e1', filePath: '/a.ts' })).toBe(true)
     expect(onCloseEditorTab).toHaveBeenCalledWith('/a.ts')
+    expect(workspaceRef.current.removeTab).not.toHaveBeenCalled()
+  })
+
+  it('forwards the target paneId when closing an editor or duplicate tab in a specific pane', () => {
+    const onCloseEditorTab = vi.fn(() => false)
+    const { closePaneTab } = actions({ onCloseEditorTab })
+
+    expect(closePaneTab({ type: 'editor', id: 'edit-/a.ts', filePath: '/a.ts' }, 'pane-2')).toBe(
+      false
+    )
+    expect(onCloseEditorTab).toHaveBeenCalledWith('/a.ts', 'pane-2')
+
+    expect(closePaneTab({ type: 'git', id: 'git-/repo', cwd: '/repo' }, 'pane-2')).toBe(false)
+    expect(workspaceRef.current.closeTab).toHaveBeenCalledWith('pane-2', 'git-/repo')
     expect(workspaceRef.current.removeTab).not.toHaveBeenCalled()
   })
 

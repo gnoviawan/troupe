@@ -38,10 +38,12 @@ fn metadata() -> SessionMetadata {
         log_epoch: None,
         head_ahead_of_durable: false,
         sweep_checkpoint: None,
+        open_work_checkpoint: None,
         continued_from: None,
         kind: crate::acp::session_persistence::SessionKind::Project,
         quick_chat_id: None,
         started_by: None,
+        mcp_server_ids: None,
     }
 }
 

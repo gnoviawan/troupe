@@ -54,6 +54,11 @@ fn effective_bind_mode_for_start(
 mod server_main_tests;
 
 fn main() -> ExitCode {
+    let malloc_tuning = termul_manager_lib::malloc_tuning::apply();
+    termul_manager_lib::telemetry::crash::install_panic_hook(|panic| {
+        error!("[PANIC] {}", panic.log_line());
+    });
+    termul_manager_lib::telemetry::mark_process_start();
     // Marks this process as the headless server. Windows agent spawns read it
     // to hide browser login (`NO_BROWSER=1`). Desktop builds never set it.
     for name in brand_env::names("SERVER") {
@@ -96,6 +101,16 @@ fn main() -> ExitCode {
     if raw_args.first().is_some_and(|arg| arg == "qr") {
         init_tracing();
         return termul_manager_lib::server_qr::run(&raw_args[1..]);
+    }
+    // `devices`: owner-only local trust administration. Like `qr`, this is a
+    // pre-bind control path and must not be parsed as server startup flags.
+    if raw_args.first().is_some_and(|arg| arg == "devices") {
+        init_tracing();
+        return termul_manager_lib::server_devices::run(&raw_args[1..]);
+    }
+    if raw_args.first().is_some_and(|arg| arg == "connect") {
+        init_tracing();
+        return termul_manager_lib::server_connect::run(&raw_args[1..]);
     }
     // `--internal-mcp-plan-server`: self-spawned child of the host-injected
     // `plan` MCP tool. The agent spawns `current_exe()` with this flag
@@ -186,6 +201,7 @@ fn main() -> ExitCode {
     };
 
     init_tracing();
+    malloc_tuning.log();
     let remote_policy = termul_manager_lib::web::host_policy::load_at_startup();
     info!(
         policy = remote_policy.as_str(),
@@ -327,9 +343,6 @@ fn main() -> ExitCode {
                     warn_plaintext_transport();
                 }
             }
-            if launch.desktop {
-                issue_host_local_credential(&auth, &data_paths.state_dir);
-            }
             Some(auth)
         }
     };
@@ -461,7 +474,8 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-        let persistence = match SessionPersistence::open(sessions_dir).await {
+        termul_manager_lib::heap_trim::start();
+        let persistence = match SessionPersistence::open(sessions_dir.clone()).await {
             Ok(persistence) => persistence,
             Err(error) => {
                 error!("troupe-server: failed to open sessions store: {error}");
@@ -476,6 +490,10 @@ fn main() -> ExitCode {
             );
             tokio::task::spawn_blocking(desktop_mode::keychain_self_test);
         }
+        // MCP server icons (gh-2533) persist next to the catalog's icons.
+        termul_manager_lib::mcp_server_icon::init(
+            data_paths.state_dir.join("mcp-catalog").join("server-icons"),
+        );
         tokio::spawn(termul_manager_lib::mcp_catalog::McpCatalogService::run(
             data_paths.state_dir.join("mcp-catalog"),
         ));
@@ -545,6 +563,7 @@ fn main() -> ExitCode {
         let (antigravity_limit, antigravity_limit_inbox) =
             termul_manager_lib::antigravity_limit::AntigravityLimitHandle::channel();
         let orchestrator_wake = termul_manager_lib::orchestrator::wake_sink();
+        let crew_rooms = termul_manager_lib::crew::rooms::RoomsSink::new();
         let acp = Arc::new(
             AcpManager::with_persistence_and_host_agents(
                 vec![
@@ -553,6 +572,7 @@ fn main() -> ExitCode {
                     codex_limit.sink(),
                     antigravity_limit.sink(),
                     orchestrator_wake.clone(),
+                    crew_rooms.clone(),
                 ],
                 Arc::clone(&persistence),
                 claude_agent,
@@ -649,10 +669,23 @@ fn main() -> ExitCode {
             );
             Arc::new(ProjectRegistry::new())
         };
-        // `--browser-host`: agent browser tabs on a Chromium of this host.
+        // Agent browser tabs on a Chromium of this host: on by default,
+        // off with --no-browser-host or TROUPE_BROWSER_HOST=0. No browser on
+        // the host is one info line, not an error.
+        if let Some(reason) = launch.browser_host_off {
+            info!("troupe-server: browser host off ({reason})");
+        }
+        if launch.browser_host_tabs_will_fail {
+            warn!(
+                "troupe-server: --browser-host as root without --browser-host-no-sandbox: \
+                 every browser tab will fail, since Chromium refuses its sandbox as root; \
+                 pass --browser-host-no-sandbox or run the server as another user"
+            );
+        }
         if let Some(options) = launch.browser_host {
             if let Err(error) = termul_manager_lib::web::hosted_browser::install(
                 options,
+                launch.browser_host_no_sandbox_because,
                 &data_paths.state_dir,
                 &ws_relay,
                 &persistence,
@@ -661,6 +694,19 @@ fn main() -> ExitCode {
             .await
             {
                 warn!("troupe-server: browser host not started: {error}");
+            }
+        }
+        // Computer Use: Rune desktop runs this server in the user's desktop
+        // session, so it hosts the `comu_*` tools as the Tauri app does. A
+        // headless server leaves them failing closed.
+        if launch.desktop {
+            match termul_manager_lib::comu::server::install(
+                &data_paths.state_dir,
+                &ws_relay,
+                &persistence,
+            ) {
+                Ok(()) => info!("troupe-server: desktop Computer Use host registered"),
+                Err(error) => warn!("troupe-server: Computer Use host not started: {error}"),
             }
         }
         // The MCP server list is one host-wide store value; a host that kept
@@ -695,6 +741,28 @@ fn main() -> ExitCode {
             sweep_roots,
             tokio::runtime::Handle::current(),
         );
+        // The Crew record: members, groups and their home folders, in the
+        // same state dir as the orchestrator settings.
+        let crew_store = termul_manager_lib::crew::install(
+            &cfg.service_account_state_dir(),
+            Arc::clone(&ws_relay),
+        );
+        termul_manager_lib::crew::rooms::install(
+            &cfg.service_account_state_dir(),
+            Arc::clone(&acp),
+            Arc::clone(&ws_relay),
+            crew_rooms,
+        );
+        termul_manager_lib::crew::follow_up::resume_queued(
+            &acp,
+            &ws_relay,
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
+        termul_manager_lib::crew::rule_uses::save_regularly(
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and
         // never reaches that cleanup path.
@@ -716,6 +784,7 @@ fn main() -> ExitCode {
         // The `/canvas/<id>/` figcraft bundle route rides the same web router,
         // same-origin; there is no separate listener to start here.
         termul_manager_lib::canvas::static_server::log_bundle_status();
+        tokio::task::spawn_blocking(termul_manager_lib::web::search_api::warn_if_rg_missing);
         // Opt-in self-update loop (default off): enablement + channel +
         // interval resolve via `resolve_update_settings` — the
         // `server-config.json` file written by onboarding wins over the
@@ -728,6 +797,22 @@ fn main() -> ExitCode {
         if !launch.desktop {
             spawn_periodic_update_loop(&data_paths.state_dir);
         }
+        let telemetry = termul_manager_lib::telemetry::start(
+            &data_paths.state_dir,
+            &sessions_dir,
+            if launch.desktop {
+                termul_manager_lib::telemetry::catalog::Surface::Desktop
+            } else {
+                termul_manager_lib::telemetry::catalog::Surface::Server
+            },
+            server_config_file::telemetry_config(&data_paths.state_dir)
+                .is_some_and(|config| !config.enabled),
+        );
+        if !launch.desktop {
+            telemetry.print_notice_if_unrecorded();
+        }
+        tokio::spawn(telemetry.run());
+        termul_manager_lib::telemetry::crash::test_panic_if_requested();
         match serve(
             acp,
             pty,
@@ -753,24 +838,6 @@ fn main() -> ExitCode {
             }
         }
     })
-}
-
-/// The Rune desktop app proves it runs on this host, as this user, by
-/// reading the owner-only credential file `web::host_local` writes here.
-fn issue_host_local_credential(
-    auth: &termul_manager_lib::web::auth::WebAuth,
-    state_dir: &Path,
-) {
-    match termul_manager_lib::web::host_local::issue(state_dir) {
-        Ok((credential, path)) => {
-            auth.set_host_local_credential(credential);
-            info!(
-                "troupe-server: host-local credential written to {}",
-                path.display()
-            );
-        }
-        Err(error) => warn!("troupe-server: no host-local clients this run: {error}"),
-    }
 }
 
 /// Durable plaintext-transport warning for gated public binds (AGENTS.md
@@ -1144,6 +1211,7 @@ USAGE:
     troupe-server [OPTIONS]
     troupe-server onboard          Guided setup + background launch
     troupe-server qr [OPTIONS]     Show a scannable QR code for connecting a phone
+    troupe-server devices <cmd>    List, approve, reject, revoke, or reset devices
     troupe-server openapi          Print the OpenAPI spec to stdout
     troupe-server --check-update   One-shot self-update
 
@@ -1254,26 +1322,37 @@ OPTIONS:
                                   warning is logged at startup).
 
   Experimental:
-    --browser-host                Serve the agent browser tool from a Chrome,
-                                  Edge or Chromium on this host (headless,
-                                  driven over CDP). Off by default. Tabs
-                                  cannot reach loopback or private addresses.
-                                  [env: TROUPE_CHROMIUM_PATH picks the binary]
+    --no-browser-host             Do not serve the agent browser tool. The
+                                  browser host is on by default when a
+                                  Chrome, Edge or Chromium is found on this
+                                  host (headless, driven over CDP); without
+                                  one the server starts without it. Tabs
+                                  cannot reach loopback or private addresses
+                                  unless --desktop or
+                                  --browser-host-allow-internal is given. As
+                                  root it stays off unless
+                                  --browser-host-no-sandbox is given.
+                                  [env: TROUPE_BROWSER_HOST=0 turns it off;
+                                  TROUPE_CHROMIUM_PATH picks the binary]
+    --browser-host                Accepted for existing launch commands: the
+                                  browser host is already on by default.
     --browser-host-allow-internal Let browser-host tabs reach loopback and
                                   private networks.
     --browser-host-no-sandbox     Run Chromium without its sandbox, which it
                                   needs when the server runs as root.
-    --experimental-rune-client    Serve the Rune web client preview at /rune/
-                                  even when TROUPE_EXPERIMENTAL_RUNE_CLIENT is
+    --experimental-rune-client    Serve the Rune web client preview at / even
+                                  when TROUPE_EXPERIMENTAL_RUNE_CLIENT is
                                   false. The client is on whenever a bundle
                                   exists (--rune-web-dir, or the one a release
-                                  build embeds); /?ui=rune then switches this
-                                  device to it and /?ui=react switches back.
+                                  build embeds): / hands off to /rune/ by
+                                  default, /?ui=react keeps this device on the
+                                  classic client, and /?ui=rune switches back.
                                   [env: TROUPE_EXPERIMENTAL_RUNE_CLIENT=true|1,
                                   false|0 turns the client off]
     --rune-web-dir <DIR>          The built Rune web bundle (index.html, *.js,
-                                  *_bg.wasm, fonts) to serve at /rune/, in
-                                  place of an embedded one.
+                                  *_bg.wasm, fonts) to serve at /rune/ and as
+                                  the default at /, in place of an embedded
+                                  one.
                                   [env: TROUPE_RUNE_WEB_DIR]
 
   Desktop app:
@@ -1341,6 +1420,9 @@ OPTIONS:
                                   Embeds #token=... when auth is active (TTY
                                   only; pass --no-token for non-TTY output).
                                   Run `troupe-server qr --help` for options.
+    devices <cmd>                 Manage paired remote devices through
+                                  owner-only local control. Run
+                                  `troupe-server devices --help` for options.
     openapi [OPTIONS]             Print the OpenAPI 3.1 spec to stdout.
                                   Default yaml; `--format json` for JSON.
                                   Needs no running server.

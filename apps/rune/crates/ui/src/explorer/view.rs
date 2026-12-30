@@ -3,6 +3,8 @@
 //! actions (`explorer-header.tsx`), the row menu (`FileTreeContextMenu.tsx`) and the delete
 //! confirm.
 
+use crate::ThinBar as _;
+use crate::overlay::FieldMenu as _;
 use std::hash::{Hash, Hasher};
 
 use model::explorer::{Entry, Event, Inline, Kind, Listing, Nav, Row, Selection};
@@ -12,7 +14,7 @@ use theme::Tokens;
 
 use super::{Explorer, FileDrag, MenuAt};
 use crate::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem};
-use crate::type_::sans;
+use crate::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
 type Get<S> = fn(&S) -> &Explorer;
 type Lens<S> = fn(&mut S) -> &mut Explorer;
@@ -103,7 +105,7 @@ fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks
                 .size(crate::ButtonSize::Sm)
                 .build(t)
                 .key("explorer-retry")
-                .on_press_tx(move |s: &mut S, tx| act(s, lens, Event::Refresh, tx));
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| act(s, lens, Event::Refresh, tx));
             return state(t, "AlertTriangle", c.destructive, "Couldn\u{2019}t read this folder", message, Some(retry));
         }
         _ => return loading(t),
@@ -112,6 +114,9 @@ fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks
     let mut viewport = col().key("explorer-viewport").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
     if search.shows_tree() {
         viewport = viewport.child(tree_list(x, get, lens, t, hooks));
+    } else if let Some(row) = detached_name(x, lens, t) {
+        // The tree is hidden (a search). Keep the open create or rename on screen.
+        viewport = viewport.child(row);
     }
     if search.is_active() {
         viewport = viewport.child(super::search::results(x, lens, t, hooks));
@@ -125,7 +130,7 @@ fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks
         .min_h(0.0)
         .focusable(true)
         .on_key(move |s: &mut S, key, tx| on_key(s, lens, key, tx))
-        .child(viewport)
+        .child(viewport.thin_bar(t))
 }
 
 fn tree_list<S: 'static>(x: &Explorer, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks: Hooks<S>) -> El {
@@ -242,8 +247,8 @@ fn state(t: &Tokens, glyph_name: &str, ink: rune::Color, title: &str, line: &str
         .px(24.0)
         .py(40.0)
         .child(tile)
-        .child(text(title.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-        .child(text(line.to_owned()).font(sans(11.0, 400.0, 16.0)).color(c.muted_foreground).align(rune::Align::Center));
+        .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground))
+        .child(text(line.to_owned()).font(TEXT_XS).color(c.muted_foreground).align(rune::Align::Center));
     if let Some(action) = action {
         out = out.child(action.mt(4.0));
     }
@@ -262,7 +267,7 @@ fn loading(t: &Tokens) -> El {
                 .items_center()
                 .gap(6.0)
                 .pl(indent(depth) + 16.0)
-                .child(el().size(14.0, 14.0).radius(2.0).fill(bar))
+                .child(el().size(14.0, 14.0).radius(4.0).fill(bar))
                 .child(el().size(width, 8.0).radius(4.0).fill(bar)),
         );
     }
@@ -275,7 +280,7 @@ fn tree_style(t: &Tokens, k: &rune_kit::Kit) -> TreeStyle {
         .hover(c.foreground.alpha(0.03))
         .radius(6.0)
         .gap(6.0)
-        .label(sans(12.0, 400.0, 16.0), c.secondary_foreground, c.foreground)
+        .label(TEXT_XS, c.secondary_foreground, c.foreground)
         .chevron_colors(c.muted_foreground.alpha(0.7), c.muted_foreground.alpha(0.7));
     style.row_height = ROW;
     style.indent = 14.0;
@@ -313,7 +318,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
             item = item.trailing(
                 text(mark.letter())
                     .key("git")
-                    .font(crate::type_::mono(crate::type_::MICRO, 400.0, 16.0))
+                    .font(MONO_XS)
                     .color(mark_color(t, mark))
                     .w(14.0)
                     .ml(4.0)
@@ -345,7 +350,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
         .build(k, &state, &tree_style(t, k))
         .label(said)
         .key(row_key(&entry.path))
-        .on_press_tx(move |s: &mut S, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             // Ctrl/Cmd click toggles the row, Shift click selects a range (`handleNodeClick`).
             let m = tx.mods();
             let event = if m.cmd || m.ctrl {
@@ -364,7 +369,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
             x.menu = Some(MenuAt { path: menu_path.clone(), at });
         });
     if selection == Selection::Multi {
-        e = e.fill(c.foreground.alpha(0.06)).radius(6.0);
+        e = e.fill(c.foreground.alpha(0.1)).radius(6.0);
     }
     if !entry.dir {
         e = e.on_drag(move |s: &mut S, d: &mut Drag, _tx| {
@@ -400,6 +405,16 @@ fn mark_color(t: &Tokens, mark: model::explorer::git::Mark) -> rune::Color {
     }
 }
 
+/// `DetachedInlineInputRow`: the name field above the results while the tree is hidden.
+fn detached_name<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens) -> Option<El> {
+    let (dir, key) = match &x.tree.inline {
+        Some(Inline::Rename { entry }) => (entry.dir, row_key(&entry.path)),
+        Some(Inline::Create { kind, .. }) => (*kind == Kind::Folder, "explorer-create".to_owned()),
+        None => return None,
+    };
+    Some(name_row(x, lens, t, 0, dir, &key))
+}
+
 /// The create or rename row (`InlineCreateRow`, `InlineNameInput`).
 fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: u32, dir: bool, key: &str) -> El {
     let c = &t.colors;
@@ -408,9 +423,10 @@ fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: 
         Some(Inline::Create { kind: Kind::Folder, .. }) => ("New folder name", "Folder name..."),
         _ => ("New file name", "File name..."),
     };
-    let field = text_input(&x.name, sans(12.0, 400.0, 16.0))
+    let field = text_input(&x.name, TEXT_XS)
         .key(NAME_KEY)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground.alpha(0.7))
         .color(c.foreground)
@@ -421,7 +437,7 @@ fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: 
         .radius(4.0)
         .border(1.0, c.border)
         .fill(c.card)
-        .on_edit(move |s: &mut S| &mut lens(s).name)
+        .on_edit_menu(move |s: &mut S| &mut lens(s).name)
         .on_input_key(move |s: &mut S, key, tx| match key.key {
             Key::Enter => {
                 let x = lens(s);
@@ -466,9 +482,9 @@ pub fn header_actions<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     let create = |kind: Kind| move |s: &mut S, tx: &mut Tx| act(s, lens, Event::StartCreate { parent: None, kind }, tx);
     let mut out = vec![button("FilePlus", "New File"), button("FolderPlus", "New Folder"), button("ChevronsDownUp", "Collapse All")];
     if !disabled {
-        out[0] = std::mem::replace(&mut out[0], el()).on_press_tx(create(Kind::File));
-        out[1] = std::mem::replace(&mut out[1], el()).on_press_tx(create(Kind::Folder));
-        out[2] = std::mem::replace(&mut out[2], el()).on_press_tx(move |s: &mut S, tx| act(s, lens, Event::CollapseAll, tx));
+        out[0] = std::mem::replace(&mut out[0], el()).on_press(create(Kind::File));
+        out[1] = std::mem::replace(&mut out[1], el()).on_press(create(Kind::Folder));
+        out[2] = std::mem::replace(&mut out[2], el()).on_press(move |s: &mut S, tx: &mut rune::Tx| act(s, lens, Event::CollapseAll, tx));
     }
     let more = button("MoreHorizontal", "More explorer actions");
     let more = if disabled { more } else { more.on_press(move |s: &mut S| lens(s).more = !lens(s).more) };

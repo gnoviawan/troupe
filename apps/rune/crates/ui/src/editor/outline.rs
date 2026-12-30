@@ -7,17 +7,27 @@ use model::editor::outline::{self, Heading, Row};
 use rune::{Color, Cursor, Drag, El, Phase, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::Editors;
+use super::outline_progress::{BAR_H, BAR_W};
 use super::view::Lens;
-use crate::type_::sans;
+use crate::type_::{LABEL_SECTION, TEXT_XS, TEXT_XS_MEDIUM};
 
 pub(super) const MIN_WIDTH: f32 = 180.0;
 pub(super) const MAX_WIDTH: f32 = 360.0;
 pub(super) const DEFAULT_WIDTH: f32 = 240.0;
 pub(super) const NARROW_PANE: f32 = 720.0;
 
-fn all_headings(doc: &model::editor::Doc) -> Vec<Heading> {
+pub(super) fn all_headings(doc: &model::editor::Doc) -> Vec<Heading> {
     outline::headings(doc.editor.rope())
+}
+
+impl Editors {
+    /// `isLoading={!isReady}`: the source view's outline waits for the editor's first layout.
+    /// The document view (React's BlockNote outline) never loads.
+    pub(super) fn outline_loading(&self, path: &str) -> bool {
+        self.panes.get(path).is_some_and(|pane| !pane.preview && pane.columns == 0)
+    }
 }
 
 fn rows(doc: &model::editor::Doc, editors: &Editors, path: &str) -> (Vec<Row>, usize) {
@@ -44,47 +54,8 @@ fn jump<S: 'static>(lens: Lens<S>, path: String, line: usize) -> impl Fn(&mut S,
         let editors = lens(s);
         editors.focused = Some(path.clone());
         editors.reveal_line(&path, line + 1);
-        if let Some(doc) = editors.docs.docs.get(&path) {
-            let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
-            tx.scroll_into_view(super::view::caret_key(&path, caret));
-        }
+        editors.show_revealed(&path, tx);
     }
-}
-
-fn icon_button<S: 'static>(
-    t: &Tokens,
-    glyph: &'static rune::Icon,
-    label: impl Into<String>,
-    pressed: bool,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let c = &t.colors;
-    row()
-        .role("button")
-        .label(label)
-        .w(24.0)
-        .h(24.0)
-        .center()
-        .radius(6.0)
-        .fill(if pressed {
-            c.row_hover
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(c.foreground.alpha(0.03))
-        .checked(pressed)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .on_press(on_press)
-        .child(
-            icon(glyph, 12.0)
-                .color(if pressed {
-                    c.foreground
-                } else {
-                    c.muted_foreground
-                })
-                .a11y_hidden(),
-        )
 }
 
 /// The toolbar's outline toggle (`PanelRight`, aria-pressed).
@@ -95,48 +66,63 @@ pub(super) fn toggle<S: 'static>(
     phone: bool,
     open: bool,
 ) -> El {
+    let p = path.to_owned();
+    tool_toggle(t, &theme::icons::PANEL_RIGHT, "Outline", phone, open)
+        .key(format!("editor-outline-toggle-{path}"))
+        .help(if open { "Hide outline" } else { "Show outline" })
+        .on_press(move |s: &mut S| lens(s).toggle_toc(&p))
+}
+
+/// The toolbar's full-width toggle. It stays in the bar, dimmed, over the source view, so the
+/// Preview / Source switch beside it does not move under the pointer.
+pub(super) fn width_toggle<S: 'static>(
+    t: &'static Tokens,
+    path: &str,
+    full: bool,
+    preview: bool,
+    set: fn(&mut S, bool),
+) -> El {
+    let button = tool_toggle(t, &theme::icons::FULL_WIDTH, "Full width", false, full)
+        .key(format!("editor-full-width-{path}"))
+        .help(if full { "Use a boxed column" } else { "Use the full width" });
+    if preview {
+        button.on_press(move |s: &mut S| set(s, !full))
+    } else {
+        button.disabled(true).focusable(false).opacity(0.5)
+    }
+}
+
+/// An icon toggle at the end of the toolbar.
+fn tool_toggle(t: &'static Tokens, glyph: &'static rune::Icon, label: &'static str, phone: bool, on: bool) -> El {
     let c = &t.colors;
     let side = if phone { 44.0 } else { 28.0 };
-    let glyph = if phone { 16.0 } else { 14.0 };
-    let p = path.to_owned();
+    let size = if phone { 16.0 } else { 14.0 };
     row()
-        .key(format!("editor-outline-toggle-{path}"))
         .role("button")
-        .label("Outline")
-        .checked(open)
+        .label(label)
+        .checked(on)
         .w(side)
         .h(side)
         .center()
         .radius(8.0)
-        .fill(if open {
-            c.row_hover
-        } else {
-            Color::TRANSPARENT
-        })
+        .fill(if on { c.row_hover } else { Color::TRANSPARENT })
         .hover(c.secondary)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .help(if open { "Hide outline" } else { "Show outline" })
-        .on_press(move |s: &mut S| lens(s).toggle_toc(&p))
-        .child(
-            icon(&theme::icons::PANEL_RIGHT, glyph)
-                .color(if open {
-                    c.foreground
-                } else {
-                    c.muted_foreground
-                })
-                .a11y_hidden(),
-        )
+        .child(icon(glyph, size).color(if on { c.foreground } else { c.muted_foreground }).a11y_hidden())
 }
 
-fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8) -> El {
+/// `OutlineDepthMenu`'s trigger: the depth label and a chevron; it opens the menu
+/// (`outline_menu::layer`) below its end.
+fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8, open: bool) -> El {
     let c = &t.colors;
     let label = outline::depth_label(depth);
     let p = path.to_owned();
     row()
-        .key(format!("toc-depth-{path}"))
+        .key(depth_key(path))
         .role("button")
         .label(format!("Heading depth {label}"))
+        .expanded(open)
         .h(24.0)
         .px(8.0)
         .gap(4.0)
@@ -146,17 +132,22 @@ fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8) ->
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .help("Outline depth")
-        .on_press(move |s: &mut S| lens(s).cycle_toc_depth(&p))
+        .on_press(move |s: &mut S| lens(s).toggle_toc_menu(&p))
         .child(
             text(label)
-                .font(sans(12.0, 500.0, 16.0))
-                .color(c.muted_foreground),
+                .font(TEXT_XS_MEDIUM)
+                .color(if open { c.foreground } else { c.muted_foreground }),
         )
         .child(
             icon(&theme::icons::CHEVRON_DOWN, 12.0)
-                .color(c.muted_foreground)
+                .color(if open { c.foreground } else { c.muted_foreground })
                 .a11y_hidden(),
         )
+}
+
+/// The depth menu's trigger key, which the menu anchors to.
+pub(super) fn depth_key(path: &str) -> String {
+    format!("toc-depth-{path}")
 }
 
 fn heading_row<S: 'static>(
@@ -176,7 +167,6 @@ fn heading_row<S: 'static>(
     } else {
         c.muted_foreground
     };
-    let weight = if item.depth == 1 { 500.0 } else { 400.0 };
     let jump_path = path.to_owned();
     let toggle_path = path.to_owned();
     let toggle_key = key.clone();
@@ -233,11 +223,11 @@ fn heading_row<S: 'static>(
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .help(text_value)
-        .on_press_tx(jump(lens, jump_path, line))
+        .on_press(jump(lens, jump_path, line))
         .child(disclosure)
         .child(
             text(item.heading.text)
-                .font(sans(12.0, weight, 16.0))
+                .font(if item.depth == 1 { TEXT_XS_MEDIUM } else { TEXT_XS })
                 .color(ink)
                 .single_line()
                 .truncate()
@@ -253,7 +243,7 @@ fn heading_row<S: 'static>(
     if item.collapsed && item.hidden > 0 {
         e = e.child(
             text(item.hidden.to_string())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground.alpha(0.6)),
         );
     }
@@ -267,6 +257,23 @@ fn heading_row<S: 'static>(
         );
     }
     e
+}
+
+/// `OutlineSkeleton`: six dim bars at fixed widths and indents, so the list does not jump when
+/// the headings parse. React pulses them; Rune draws them still.
+fn skeleton(t: &Tokens, path: &str) -> El {
+    const ROWS: [(f32, f32); 6] = [(0.0, 96.0), (12.0, 72.0), (24.0, 56.0), (24.0, 56.0), (12.0, 84.0), (24.0, 60.0)];
+    let mut list = col()
+        .key(format!("toc-loading-{path}"))
+        .role("status")
+        .label("Loading outline")
+        .w_full()
+        .px(8.0)
+        .pb(8.0);
+    for (indent, width) in ROWS {
+        list = list.child(row().w_full().h(28.0).items_center().pl(22.0 + indent).child(el().w(width).h(6.0).radius(3.0).fill(t.colors.muted)));
+    }
+    list
 }
 
 fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
@@ -286,18 +293,18 @@ fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
                     .border(1.0, c.border)
                     .child(
                         text("H")
-                            .font(sans(12.0, 500.0, 16.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(c.muted_foreground),
                     ),
             )
             .child(
                 text("No headings yet")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.foreground),
             )
             .child(
                 text("Start a line with # and it shows up here.")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .align(rune::Align::Center),
             )
@@ -322,12 +329,12 @@ fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
                 } else {
                     format!("{hidden} headings are hidden")
                 })
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground),
             )
             .child(
                 text(format!("They are H{} and deeper.", depth + 1))
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
     }
@@ -375,15 +382,8 @@ pub(super) fn panel<S: 'static>(
     let (rows, hidden) = rows(doc, editors, path);
     let active = active_key(doc, &rows);
     let width = editors.toc.width.clamp(MIN_WIDTH, MAX_WIDTH);
-    let close_path = path.to_owned();
-    let depth = depth_button(t, lens, path, editors.toc.depth);
-    let close = icon_button(
-        t,
-        &theme::icons::X,
-        "Hide outline",
-        false,
-        move |s: &mut S| lens(s).toggle_toc(&close_path),
-    );
+    let menu_open = editors.toc_menu.as_deref() == Some(path);
+    let depth = depth_button(t, lens, path, editors.toc.depth, menu_open);
     let header = row()
         .key(format!("toc-header-{path}"))
         .h(40.0)
@@ -394,11 +394,11 @@ pub(super) fn panel<S: 'static>(
         .pr(8.0)
         .child(
             text("On this page")
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(c.foreground)
                 .role("heading"),
         )
-        .child(row().items_center().gap(2.0).child(depth).child(close));
+        .child(depth);
     let list_rows: Vec<El> = rows
         .into_iter()
         .map(|item| {
@@ -411,7 +411,11 @@ pub(super) fn panel<S: 'static>(
             )
         })
         .collect();
-    let body = if list_rows.is_empty() {
+    let has_rows = !list_rows.is_empty();
+    let loading = editors.outline_loading(path);
+    let body = if loading {
+        col().key(format!("toc-skeleton-{path}")).w_full().grow(1.0).min_h(0.0).child(skeleton(t, path))
+    } else if list_rows.is_empty() {
         col()
             .key(format!("toc-empty-{path}"))
             .w_full()
@@ -441,13 +445,13 @@ pub(super) fn panel<S: 'static>(
                     .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
                     .children(list_rows),
             )
+            .thin_bar(t)
     };
-    // The React footer follows the scroller. Rune's editor does not expose viewport scroll
-    // progress to this panel yet, so the caret position is the closest available progress.
-    let total = doc.editor.len_lines().max(1) as f32;
-    let percent = ((doc.editor.line_col().0 as f32 / total) * 100.0)
-        .round()
-        .clamp(0.0, 100.0) as u32;
+    // `TableOfContents` shows the footer once the outline has loaded, has headings, and the
+    // document scrolls; its percent follows the viewport's scroll (`use-scroll-progress.ts`).
+    let progress = &editors.panes[path].toc.progress;
+    progress.paint(c.muted_foreground);
+    let show_footer = !loading && has_rows && progress.shows();
     let footer = row()
         .key(format!("toc-footer-{path}"))
         .h(36.0)
@@ -462,16 +466,17 @@ pub(super) fn panel<S: 'static>(
                 .items_center()
                 .gap(8.0)
                 .child(
-                    el().w(56.0).h(3.0).radius(2.0).fill(c.border).child(
-                        el().w(56.0 * percent as f32 / 100.0)
-                            .h_full()
-                            .radius(2.0)
-                            .fill(c.muted_foreground),
-                    ),
+                    el().key(format!("toc-bar-{path}"))
+                        .w(BAR_W)
+                        .h(BAR_H)
+                        .radius(2.0)
+                        .fill(c.border)
+                        .live_shape(&progress.bar),
                 )
                 .child(
-                    text(format!("{percent}% read"))
-                        .font(sans(12.0, 400.0, 16.0))
+                    text(progress.label.get().to_string())
+                        .live_text(&progress.label)
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         )
@@ -489,12 +494,11 @@ pub(super) fn panel<S: 'static>(
                 .hover(c.secondary)
                 .focusable(true)
                 .focus_ring(2.0, 0.0, c.focus_ring)
-                .cursor(Cursor::Pointer)
-                .on_press_tx(jump(lens, path.to_owned(), 0))
+                .on_press(jump(lens, path.to_owned(), 0))
                 .child(icon(&theme::icons::ARROW_UP, 12.0).color(c.muted_foreground).a11y_hidden())
                 .child(
                     text("Top")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         );
@@ -513,7 +517,7 @@ pub(super) fn panel<S: 'static>(
                 .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
                 .child(header)
                 .child(body)
-                .child(footer),
+                .children(show_footer.then_some(footer)),
         )
 }
 
@@ -555,7 +559,7 @@ pub(super) fn strip<S: 'static>(
                 .justify_end()
                 .center()
                 .focusable(true)
-                .on_press_tx(jump(lens, p, line))
+                .on_press(jump(lens, p, line))
                 .child(el().w(width).h(2.0).radius(1.0).fill(if is_active {
                     c.foreground
                 } else {
@@ -607,7 +611,8 @@ pub(super) fn strip<S: 'static>(
                         .focus_group()
                         .w_full()
                         .children(list_rows),
-                ),
+                )
+                .thin_bar(t),
         );
     }
     strip

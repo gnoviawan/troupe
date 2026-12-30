@@ -29,6 +29,10 @@ pub struct SessionCreatedEvent {
     pub models: Option<Value>,
     #[serde(default)]
     pub config_options: Option<Vec<Value>>,
+    /// The registry servers the app's launch started the session with
+    /// (`recordRegistryMcpServers`); the host's own event names none.
+    #[serde(default)]
+    pub registry_mcp_servers: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -42,6 +46,7 @@ pub struct SessionClosedEvent {
 /// `creationOptionDefaultsFrom`: the option values a session was created
 /// with, the baseline the stale-echo guards compare against.
 pub(super) fn creation_option_defaults(
+    agent_id: &str,
     modes: Option<&Value>,
     models: Option<&Value>,
     config_options: &[Value],
@@ -69,7 +74,26 @@ pub(super) fn creation_option_defaults(
         defaults.insert("modelId".into(), id.clone());
     }
     defaults.insert("configValues".into(), Value::Object(config_values));
+    if !agent_id.is_empty() {
+        defaults.insert("agentId".into(), json!(agent_id));
+    }
     Value::Object(defaults)
+}
+
+/// `creationValuesFor`: the option values the session was created with, for
+/// judging a snapshot from `agent_id`. None for another agent than the one
+/// that created the session: a process the chat reopened on reports what it
+/// runs with, not a stale echo (#3503).
+pub(super) fn creation_values_for<'a>(session: &'a Session, agent_id: &str) -> Option<&'a Value> {
+    let defaults = session.rest.get("creationOptionDefaults")?;
+    let creator = defaults
+        .get("agentId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !creator.is_empty() && !agent_id.is_empty() && creator != agent_id {
+        return None;
+    }
+    defaults.get("configValues")
 }
 
 /// `appendUnseen`: `current` with each item enriched from its namesake in
@@ -254,8 +278,15 @@ fn running_after_turn(call: &Object, record: &Value, latest_turn: bool) -> bool 
 }
 
 /// `runningBackgroundSubagents`: the background subagents of a chat that
-/// have not ended, by call id.
-fn running_background(calls: &[Object], boundary: Option<&Boundary>) -> Vec<String> {
+/// have not ended, by call id. None when its agent is gone (`agent_live`).
+fn running_background(
+    calls: &[Object],
+    boundary: Option<&Boundary>,
+    agent_live: bool,
+) -> Vec<String> {
+    if !agent_live {
+        return Vec::new();
+    }
     calls
         .iter()
         .filter_map(|call| {
@@ -270,7 +301,18 @@ fn running_background(calls: &[Object], boundary: Option<&Boundary>) -> Vec<Stri
         .collect()
 }
 
+/// `AGENT_EXITED_ERROR`: the end of a subagent whose agent process exited.
+const AGENT_EXITED_ERROR: &str = "the agent process exited before finishing";
+
 impl State {
+    /// `isSessionAgentLive`: a chat held `closed` or `error` has no live
+    /// owner; one not held cannot be judged.
+    pub fn session_agent_live(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .is_none_or(|session| !matches!(session.status, SessionStatus::Closed | SessionStatus::Error))
+    }
+
     /// `runningBackgroundSubagents(...).length > 0` for the session.
     /// `runningBackgroundSubagents(...).length`.
     pub(crate) fn running_background_subagent_count(&self, session_id: &str) -> usize {
@@ -287,7 +329,7 @@ impl State {
                     timestamp: Some(message.timestamp),
                 })
         });
-        running_background(calls, boundary.as_ref()).len()
+        running_background(calls, boundary.as_ref(), self.session_agent_live(session_id)).len()
     }
 
     pub(crate) fn runs_background_subagents(&self, session_id: &str) -> bool {
@@ -304,7 +346,12 @@ impl State {
                     timestamp: Some(message.timestamp),
                 })
         });
-        !running_background(calls, boundary.as_ref()).is_empty()
+        !running_background(
+            calls,
+            boundary.as_ref(),
+            self.session_agent_live(session_id),
+        )
+        .is_empty()
     }
 
     pub(crate) fn on_session_created(
@@ -314,6 +361,11 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         let id = event.session_id.clone();
+        if let Some(servers) = &event.registry_mcp_servers {
+            self.book
+                .registry_mcp
+                .insert(id.clone(), super::warm::mcp_fingerprint(servers));
+        }
         if let Some(session) = self.sessions.get_mut(&id) {
             add_advertised_options(session, &event);
             if session
@@ -322,6 +374,7 @@ impl State {
                 .is_none_or(Value::is_null)
             {
                 let defaults = creation_option_defaults(
+                    &event.agent_id,
                     event.modes.as_ref(),
                     event.models.as_ref(),
                     event.config_options.as_deref().unwrap_or_default(),
@@ -332,6 +385,7 @@ impl State {
             }
         } else {
             let defaults = creation_option_defaults(
+                &event.agent_id,
                 event.modes.as_ref(),
                 event.models.as_ref(),
                 event.config_options.as_deref().unwrap_or_default(),
@@ -370,6 +424,13 @@ impl State {
             );
             self.messages.entry(id.clone()).or_default();
         }
+        if let (Some(servers), Some(session)) =
+            (&event.registry_mcp_servers, self.sessions.get_mut(&id))
+        {
+            session
+                .rest
+                .insert("mcpServerCount".into(), json!(servers.len()));
+        }
         self.cache_options_from_session(&id, env, fx);
         self.refresh_index(env, fx);
     }
@@ -398,9 +459,13 @@ impl State {
             return;
         }
         self.invalidate_session_reopen(&id);
-        // The app's staged files for the chat (pasted images) go with it.
+        // The app's staged files for the chat (pasted images) go with it. The queue
+        // outlives this close, so the files its prompts link stay for the next
+        // agent (#3652).
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: id.clone(),
+            deleted: false,
+            queued: self.queued_file_uris(&id),
         });
         if self.book.ephemeral_sessions.remove(&id)
             && self.messages.get(&id).is_none_or(Vec::is_empty)
@@ -430,11 +495,11 @@ impl State {
                 session_id: id.clone(),
             });
         }
-        let keep_transcript = self
-            .sessions
-            .get(&id)
-            .is_some_and(|session| session.status != SessionStatus::Error)
-            && self.book.open_chat_tabs.contains(&id);
+        // A crashed chat keeps it too (#3570): emptied, it showed only the
+        // error, and its next prompt counted as its first and renamed it.
+        let has_tab = self.book.open_chat_tabs.contains(&id)
+            || self.book.chat_tabs_anywhere.contains(&id);
+        let keep_transcript = self.sessions.contains_key(&id) && has_tab;
         if keep_transcript {
             self.drop_session_bookkeeping(&id, true);
         } else if self.sessions.contains_key(&id) {
@@ -459,8 +524,11 @@ impl State {
     pub(crate) fn drop_session_bookkeeping(&mut self, session_id: &str, keep_switch_links: bool) {
         self.book.history_watermarks.remove(session_id);
         self.forget_prompt_turn(session_id);
+        self.set_other_turn(session_id, None);
         self.book.backfill_counts.remove(session_id);
+        self.book.backfill_calls.remove(session_id);
         self.book.loading_older.remove(session_id);
+        self.book.older_from.remove(session_id);
         self.book.at_oldest.remove(session_id);
         self.book.durability_probes.remove(session_id);
         self.book.untrimmable.remove(session_id);
@@ -475,10 +543,27 @@ impl State {
         links.retain(|_, (source, _)| source != session_id);
     }
 
+    /// `evictClosedSessionTranscript`: the last tab of `session_id` closed. A stopped or crashed
+    /// chat frees its transcript, which was persisted when it stopped. A live or reopening chat
+    /// keeps it, and so does a failed launch, which exists nowhere else.
+    pub(crate) fn evict_stopped_transcript(&mut self, session_id: &str) {
+        let stopped = self.sessions.get(session_id).is_some_and(|s| match s.status {
+            SessionStatus::Closed => true,
+            SessionStatus::Error => super::launch_failed::launch_config_id(s).is_none(),
+            _ => false,
+        });
+        if stopped && !self.book.history.opening(session_id) {
+            self.drop_session_transcript(session_id);
+        }
+    }
+
     /// `dropSessionTranscriptState`: free the transcript maps of a session
     /// whose last tab closed, and forget its clamp logs.
     pub(crate) fn drop_session_transcript(&mut self, session_id: &str) {
         self.drop_session_bookkeeping(session_id, false);
+        self.book.restarts.set_continued(session_id, false);
+        self.book.older_error.remove(session_id);
+        self.book.host_heads.remove(session_id);
         for call in self.tool_calls.get(session_id).into_iter().flatten() {
             let key = clamp::log_key(&js::string_of(call.get("toolCallId")));
             self.book.clamp_logged.retain(|logged| *logged != key);
@@ -493,8 +578,8 @@ impl State {
     }
 
     /// `cancelRunningSubagents`: the agent process is gone, so a subagent it
-    /// reports live, or a background launch that never ended, ends as
-    /// `unexplained`.
+    /// reports live, or a background launch that never ended, ends `failed`
+    /// with the error the host persists for it.
     pub(crate) fn cancel_running_subagents(
         &mut self,
         session_ids: &[String],
@@ -515,7 +600,7 @@ impl State {
                         timestamp: Some(message.timestamp),
                     })
             });
-            let background_ids = running_background(calls, boundary.as_ref());
+            let background_ids = running_background(calls, boundary.as_ref(), true);
             let mut count = 0;
             for call in calls.iter_mut() {
                 let call_id = js::string_of(call.get("toolCallId"));
@@ -535,7 +620,7 @@ impl State {
                     .cloned()
                     .unwrap_or(json!(ended_at));
                 record["activity"] = json!("idle");
-                record["end"] = json!({ "reason": "unexplained" });
+                record["end"] = json!({ "reason": "failed", "error": AGENT_EXITED_ERROR });
                 record["endedAt"] = ended;
             }
             if count > 0 {
@@ -572,3 +657,7 @@ impl State {
         session.last_error_data = None;
     }
 }
+
+#[cfg(test)]
+#[path = "session_props_tests.rs"]
+mod props_tests;

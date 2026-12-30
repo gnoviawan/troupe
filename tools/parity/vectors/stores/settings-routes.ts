@@ -10,7 +10,12 @@ export function settingsRoutesRecorder(): StoreRecorder {
   const transport = new WsAcpTransport({ url: 'ws://capture.invalid/ws' })
   const api: Api = {
     getAgentIdleWindow: () => transport.getAgentIdleWindow(),
-    setAgentIdleWindow: (secs) => transport.setAgentIdleWindow(secs as number | null)
+    setAgentIdleWindow: (secs) => transport.setAgentIdleWindow(secs as number | null),
+    getTimeLimits: () => transport.getTimeLimits(),
+    setTurnTimeout: (secs) => transport.setTurnTimeout(secs as number | null),
+    setTurnIdleTimeout: (secs) => transport.setTurnIdleTimeout(secs as number | null),
+    setSessionNewTimeout: (secs) => transport.setSessionNewTimeout(secs as number | null),
+    setSessionReopenTimeout: (secs) => transport.setSessionReopenTimeout(secs as number | null)
   }
   return routesRecorder(
     'settings-routes',
@@ -28,6 +33,17 @@ export const settingsRoutesScenarios: Scenario[] = [
       ev('getAgentIdleWindow'),
       ev('setAgentIdleWindow', 3600),
       ev('setAgentIdleWindow', null)
+    ]
+  },
+  {
+    name: 'acp_time_limits',
+    steps: [
+      ev('getTimeLimits'),
+      ev('setTurnTimeout', 7200),
+      ev('setTurnIdleTimeout', 600),
+      ev('setSessionNewTimeout', 120),
+      ev('setSessionReopenTimeout', 300),
+      ev('setTurnTimeout', null)
     ]
   }
 ]

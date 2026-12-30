@@ -14,6 +14,9 @@
 //!
 //! - `user_prompt` → a `user` bubble with id `turn:<turnId>` (fallback
 //!   `user:seq-<seq>` when the record carries no turn id).
+//! - `user_steer` → a `user` bubble with `steered: true` and id
+//!   `steer:<steerId>` (fallback `steer:seq-<seq>`). It closes the open
+//!   chunk run but is not a turn boundary.
 //! - `message_chunk` runs fold into `agent` / `thought` bubbles with id
 //!   `snapshot:<role>:<firstSeq>` — the same dialect as the renderer's
 //!   `installTransportRecovery`. A run splits on role change, `tool_call`, or
@@ -23,20 +26,20 @@
 //! - Message `seq` = the run's first record seq; `timestamp` = the run's
 //!   first `recorded_at`; `streaming` is always `false` (restored transcripts
 //!   never shimmer).
-//! - Tool cards are intentionally NOT materialized as timeline cards. The
-//!   payload's sibling `toolCalls` array instead carries one durable
-//!   file-change SUMMARY per `toolCallId` (`fold_tool_call_summaries`):
-//!   `{toolCallId, kind, status?, locations: [{path}], diffStat?, seq,
-//!   timestamp, restoredSummary: true}`, folded with the renderer recovery
-//!   rule (latest event carrying a field wins; `seq`/`timestamp` from the
-//!   first record) and kept only when the final kind is edit/delete/move
-//!   with a path. They feed the Changed files panel; the timeline skips
-//!   `restoredSummary` records, so the restored chat renders as before.
-//!   The durable DTO only ever holds the path-only summary — never diff
-//!   text, titles, or raw input.
+//! - The payload's sibling `toolCalls` array carries the chat's tool calls,
+//!   one per `toolCallId` (`fold_tool_call_summaries`): `{toolCallId, kind,
+//!   status?, title?, locations?, diffStat?, seq, timestamp,
+//!   restoredSummary: false}`, folded with the renderer recovery rule (latest
+//!   event carrying a field wins; `seq`/`timestamp` from the first record).
+//!   Each renders as a timeline card. The durable DTO holds a masked, bounded
+//!   title and the paths — never diff text, output, or raw input. A call
+//!   recorded before titles were durable has only its kind and status.
+//! - A tail or a page carries the cards of its own message window
+//!   ([`keep_window_calls`]). A file change before the window stays as a
+//!   path-only SUMMARY (`restoredSummary: true`, no title): it feeds the
+//!   Changed files panel and the timeline skips it.
 //! - A subagent dispatch (a call whose durable `_meta` carries the host's
-//!   `termul/subagent` record) is the one tool call restored as a timeline
-//!   card: `{toolCallId, kind, status?, seq, timestamp, _meta, content?,
+//!   `termul/subagent` record) is restored for the whole session: `{toolCallId, kind, status?, seq, timestamp, _meta, content?,
 //!   subagentMessages?, restoredSummary: false}` with the latest record, its
 //!   bounded text result and the newest text its subagent wrote (subagent
 //!   `message_chunk`s) as `{seq, timestamp, text}` messages split at the
@@ -47,8 +50,9 @@
 //!   [`MAX_RESTORED_CHILD_CALLS`] per subagent, for the subagent panel's
 //!   Activity. The timeline hides them under their dispatch.
 
-use serde::Serialize;
+use serde::{Deserialize as _, Serialize};
 use serde_json::Value;
+use troupe_protocol::ws::PromptOrigin;
 
 use crate::acp::subagents::SUBAGENT_META_KEY;
 
@@ -128,6 +132,10 @@ pub struct SessionPayloadMetadata {
     /// `"quick"` when this session is a quick chat. Absent for a project chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// The chat lists show this chat as a crew chat. The fold does not know;
+    /// `crew::listing::mark_opened` says it. Absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub crew: bool,
 }
 
 /// The failure behind the last turn's terminator. `message` and the rest
@@ -163,6 +171,14 @@ pub struct MaterializedChatMessage {
     /// instead of treating it like a synthetic greeting turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff_boundary: bool,
+    /// A `user_steer`: input the agent took into its running turn. The
+    /// bubble belongs to that turn instead of opening one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steered: bool,
+    /// What the host sent this turn for, as its `user_prompt` says; `None`
+    /// for a person's own prompt and in records of older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PromptOrigin>,
 }
 
 /// One materialized agent-switch marker (CAP-2): rendered by the timeline as
@@ -199,9 +215,9 @@ pub struct MaterializedDiffStat {
     pub removed: u64,
 }
 
-/// One restored durable file-change summary (renderer `ToolCall` with
-/// `restoredSummary: true`), or a restored subagent dispatch card. camelCase
-/// keys; `status`/`diffStat` are omitted when no record carried them.
+/// One restored tool call: a card of the chat's own call, a subagent dispatch
+/// or a subagent's call, or a file-change summary (renderer `ToolCall` with
+/// `restoredSummary: true`). camelCase keys; `status`/`diffStat` are omitted when no record carried them.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MaterializedToolCallSummary {
@@ -209,12 +225,12 @@ pub struct MaterializedToolCallSummary {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// Empty (omitted) only on a subagent dispatch.
+    /// Empty (omitted) when no record carried a path.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub locations: Vec<MaterializedToolCallLocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff_stat: Option<MaterializedDiffStat>,
-    /// A subagent's own tool call: its masked title.
+    /// The masked title; absent on a dispatch and on a file-change summary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// A subagent dispatch: the text result it returned (bounded).
@@ -233,7 +249,7 @@ pub struct MaterializedToolCallSummary {
     #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
     /// `true` for a file-change summary the timeline never renders as a
-    /// card; `false` for a subagent dispatch, which renders as one.
+    /// card; `false` for a call that renders as one.
     pub restored_summary: bool,
 }
 
@@ -248,8 +264,8 @@ pub struct MaterializedSessionPayload {
     /// absent) so both transports carry a byte-identical shape; pre-feature
     /// payloads simply materialize an empty array.
     pub switches: Vec<MaterializedAgentSwitch>,
-    /// Restored file-change summaries for the WHOLE session (never just a
-    /// tail window), in first-seq order. Always serialized (as `[]` when
+    /// Restored tool calls in first-seq order: every file change and subagent
+    /// dispatch of the session, and the other calls of the payload's window. Always serialized (as `[]` when
     /// none) — legacy sessions recorded before the summary fields existed
     /// materialize an empty array.
     pub tool_calls: Vec<MaterializedToolCallSummary>,
@@ -261,6 +277,12 @@ pub struct MaterializedSessionPayload {
     /// are absent when no record carried any.
     #[serde(flatten)]
     pub controls: Option<SessionControls>,
+    /// A cursor page reached the first stored message (`Some(true)`), or a
+    /// page that still has older stored messages (`Some(false)`). Absent on a
+    /// full payload and on a tail. A page always serializes this flag,
+    /// including false, so a hidden-only page can keep scrolling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exhausted: Option<bool>,
 }
 
 /// The newest `commands_update` record's `availableCommands` and seq. The
@@ -340,6 +362,7 @@ pub fn materialize_session_payload(
         continued_from: metadata.continued_from.clone(),
         kind: (metadata.kind == crate::acp::session_persistence::SessionKind::Quick)
             .then(|| "quick".to_string()),
+        crew: false,
     };
     MaterializedSessionPayload {
         metadata: payload_metadata,
@@ -348,6 +371,7 @@ pub fn materialize_session_payload(
         tool_calls,
         commands: last_command_list(records),
         controls: ControlsFold::of_records(records).controls(),
+        exhausted: None,
     }
 }
 
@@ -371,6 +395,8 @@ struct ToolSummaryFold {
     subagent: Option<Value>,
     /// The first durable `claudeCode.parentToolUseId`.
     parent: Option<Value>,
+    /// A plan or todo write: the sticky plan panel shows it, not a card.
+    plan: bool,
     title: Option<String>,
     content: Option<SummaryContent>,
     /// Subagent text written under this dispatch.
@@ -403,6 +429,7 @@ pub(crate) struct ToolSummaryFields<'a> {
     pub locations: Option<&'a Value>,
     pub diff_stat: Option<&'a Value>,
     pub title: Option<&'a Value>,
+    pub plan_tool: bool,
     /// Only array content (the fold ignores any other shape).
     pub content: Option<SummaryContent>,
     pub meta: Option<&'a Value>,
@@ -410,6 +437,59 @@ pub(crate) struct ToolSummaryFields<'a> {
 
 /// Newest restored tool calls kept per subagent.
 pub(crate) const MAX_RESTORED_CHILD_CALLS: usize = 100;
+
+/// The live tool calls a client keeps per session (`MAX_LIVE_TOOL_CALLS` in
+/// the React and the Rune store).
+pub(crate) const CLIENT_LIVE_TOOL_CALLS: usize = 500;
+
+/// `trimLiveToolCalls`, as both clients run it on an installed payload: over
+/// the bound, the oldest finished calls that are not subagent dispatches go,
+/// and a file-changing one leaves its summary. A tail runs it on the host, so a
+/// chat with hundreds of subagents does not ship tens of thousands of calls
+/// that the client drops as soon as it parses them.
+pub(crate) fn trim_to_client_bound(calls: &mut Vec<MaterializedToolCallSummary>) {
+    let live = calls.iter().filter(|call| !call.restored_summary).count();
+    let mut drop = live.saturating_sub(CLIENT_LIVE_TOOL_CALLS);
+    calls.retain_mut(|call| {
+        let dispatch = call
+            .meta
+            .as_ref()
+            .is_some_and(|meta| meta.get(SUBAGENT_META_KEY).is_some());
+        let finished = matches!(call.status.as_deref(), Some("completed" | "failed"));
+        if drop == 0 || call.restored_summary || dispatch || !finished {
+            return true;
+        }
+        drop -= 1;
+        reduce_to_file_change(call)
+    });
+}
+
+/// Turn a file-changing call into its path-only summary. `false`, with the
+/// call untouched, when it changed no file.
+fn reduce_to_file_change(call: &mut MaterializedToolCallSummary) -> bool {
+    if !is_file_change_kind(Some(call.kind.as_str())) || call.locations.is_empty() {
+        return false;
+    }
+    call.restored_summary = true;
+    call.title = None;
+    call.content = None;
+    call.subagent_messages.clear();
+    call.meta = None;
+    true
+}
+
+/// Keep the chat's own calls from `first_seq` on, the oldest message the
+/// payload carries: an earlier card would render above the window without its
+/// turn, and comes with the page that holds it. An earlier file change stays
+/// as its summary. Subagent dispatches and their calls are session-wide.
+pub(crate) fn keep_window_calls(calls: &mut Vec<MaterializedToolCallSummary>, first_seq: u64) {
+    calls.retain_mut(|call| {
+        call.seq >= first_seq
+            || call.meta.is_some()
+            || call.restored_summary
+            || reduce_to_file_change(call)
+    });
+}
 
 /// Incremental form of [`fold_tool_call_summaries`]: feed seq-sorted records
 /// (or light-parsed tool fields) one at a time, then [`Self::finish`].
@@ -446,6 +526,7 @@ impl ToolSummaryFolder {
                 locations: tool.get("locations"),
                 diff_stat: tool.get("diffStat"),
                 title: tool.get("title"),
+                plan_tool: tool.get("planTool").and_then(Value::as_bool) == Some(true),
                 content: tool
                     .get("content")
                     .filter(|content| content.is_array())
@@ -480,6 +561,7 @@ impl ToolSummaryFolder {
                     diff_stat: None,
                     subagent: None,
                     parent: None,
+                    plan: false,
                     title: None,
                     content: None,
                     messages: SubagentMessages::default(),
@@ -504,6 +586,7 @@ impl ToolSummaryFolder {
         if let Some(diff_stat) = summary_diff_stat(tool.diff_stat) {
             fold.diff_stat = Some(diff_stat);
         }
+        fold.plan |= tool.plan_tool;
         if let Some(title) = tool.title.and_then(Value::as_str) {
             fold.title = Some(title.to_string());
         }
@@ -557,15 +640,17 @@ impl ToolSummaryFolder {
     }
 }
 
-/// Fold seq-sorted durable tool records into restored file-change summaries.
+/// Fold seq-sorted durable tool records into the restored tool calls.
 ///
 /// Mirrors the renderer's recovery fold (`installTransportRecovery`): a
 /// `tool_call` upserts by `toolCallId`, a `tool_call_update` folds into an
 /// already-seen id (updates for unknown ids are dropped), and per id the
 /// LATEST event carrying a field wins (`kind`, `status`, `locations`,
 /// `diffStat`, the subagent record) while `seq`/`timestamp` stay those of
-/// the first record. Only subagent dispatches and summaries whose final kind
-/// is edit/delete/move and that carry a path are emitted. Non-tool records are ignored, so callers may pass the full
+/// the first record. Left out: plan writes, a finished `subagent_start` (its
+/// run has a dispatch card), and a subagent's calls past
+/// [`MAX_RESTORED_CHILD_CALLS`] that changed no file. Non-tool records are
+/// ignored, so callers may pass the full
 /// record set or just the tool-call log. Malformed fields degrade (skipped),
 /// never fail the fold.
 #[must_use]
@@ -610,6 +695,7 @@ fn finish_tool_summaries(folds: Vec<ToolSummaryFold>) -> Vec<MaterializedToolCal
         .into_iter()
         .zip(keep)
         .filter_map(|(fold, keep)| {
+            let launched = launched_subagent(&fold);
             if let Some(subagent) = fold.subagent {
                 let mut meta = serde_json::json!({ SUBAGENT_META_KEY: subagent });
                 if let Some(parent) = fold.parent {
@@ -634,7 +720,8 @@ fn finish_tool_summaries(folds: Vec<ToolSummaryFold>) -> Vec<MaterializedToolCal
                 });
             }
             // A child past the cap still restores as a file-change summary.
-            if keep && children.contains(&fold.tool_call_id) {
+            let child = children.contains(&fold.tool_call_id);
+            if keep && child {
                 let parent = fold.parent.unwrap_or(Value::Null);
                 return Some(MaterializedToolCallSummary {
                     tool_call_id: fold.tool_call_id,
@@ -648,6 +735,28 @@ fn finish_tool_summaries(folds: Vec<ToolSummaryFold>) -> Vec<MaterializedToolCal
                     seq: fold.seq,
                     timestamp: fold.timestamp,
                     meta: Some(serde_json::json!({ "claudeCode": { "parentToolUseId": parent } })),
+                    restored_summary: false,
+                });
+            }
+            if !child && !fold.plan && !launched {
+                let kind = fold.kind.unwrap_or_else(|| "other".to_string());
+                // A call recorded before titles were durable says what it did
+                // by its kind, which `other` does not.
+                let title = fold
+                    .title
+                    .or_else(|| (kind == "other").then(|| "Tool call".to_string()));
+                return Some(MaterializedToolCallSummary {
+                    tool_call_id: fold.tool_call_id,
+                    kind,
+                    status: fold.status,
+                    locations: fold.locations.unwrap_or_default(),
+                    diff_stat: fold.diff_stat,
+                    title,
+                    content: None,
+                    subagent_messages: Vec::new(),
+                    seq: fold.seq,
+                    timestamp: fold.timestamp,
+                    meta: None,
                     restored_summary: false,
                 });
             }
@@ -671,6 +780,24 @@ fn finish_tool_summaries(folds: Vec<ToolSummaryFold>) -> Vec<MaterializedToolCal
             })
         })
         .collect()
+}
+
+/// A finished call of Troupe's `subagent_start` tool. The run it launched has
+/// its own dispatch card, and the run id that pairs the two is in the call's
+/// output, which is not durable.
+fn launched_subagent(fold: &ToolSummaryFold) -> bool {
+    let Some(title) = fold.title.as_deref().map(str::trim) else {
+        return false;
+    };
+    let name = title.split(" (").next().unwrap_or(title);
+    fold.status.as_deref() == Some("completed")
+        && matches!(
+            name,
+            "subagent_start"
+                | "mcp__troupe__subagent_start"
+                | "troupe: subagent_start"
+                | "troupe.subagent_start"
+        )
 }
 
 /// The dispatch a subagent's own call belongs to: its parent, when that
@@ -865,6 +992,12 @@ pub(crate) fn strip_handoff_display_text(text: &str) -> Option<HandoffText> {
     })
 }
 
+/// The `origin` of a `user_prompt` record. One this build cannot read counts
+/// as none: the prompt itself is still shown.
+fn prompt_origin(payload: &Value) -> Option<PromptOrigin> {
+    PromptOrigin::deserialize(payload.get("origin")?).ok()
+}
+
 /// Fold seq-sorted durable records into renderer bubbles + switch markers
 /// (CAP-2). The message fold is unchanged from the pre-switch semantics; the
 /// `agent_switch` arm additionally collects the marker into the sibling
@@ -968,6 +1101,8 @@ pub(crate) fn fold_session_records(
                                 timestamp: record.recorded_at,
                                 seq: record.seq,
                                 handoff_boundary: true,
+                                steered: false,
+                                origin: None,
                             });
                             continue;
                         }
@@ -982,6 +1117,39 @@ pub(crate) fn fold_session_records(
                     timestamp: record.recorded_at,
                     seq: record.seq,
                     handoff_boundary: false,
+                    steered: false,
+                    origin: prompt_origin(&record.payload),
+                });
+            }
+            // Steered input joins the running turn: a user bubble that closes
+            // the open agent run, so the reply after it opens a new bubble.
+            "user_steer" => {
+                open_role = None;
+                let id = record
+                    .payload
+                    .get("steerId")
+                    .and_then(Value::as_str)
+                    .filter(|steer_id| !steer_id.is_empty())
+                    .map_or_else(
+                        || format!("steer:seq-{}", record.seq),
+                        |steer_id| format!("steer:{steer_id}"),
+                    );
+                let blocks = record
+                    .payload
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                messages.push(MaterializedChatMessage {
+                    id,
+                    role: "user",
+                    blocks,
+                    streaming: false,
+                    timestamp: record.recorded_at,
+                    seq: record.seq,
+                    handoff_boundary: false,
+                    steered: true,
+                    origin: None,
                 });
             }
             "message_chunk" if is_subagent_chunk(&record.payload) => {}
@@ -1004,7 +1172,7 @@ pub(crate) fn fold_session_records(
                     // Same run still open: coalesce into the trailing bubble
                     // (`appendBlocks` semantics).
                     if let Some(last) = messages.last_mut() {
-                        append_block(&mut last.blocks, content.clone());
+                        append_block(&mut last.blocks, content);
                     }
                     continue;
                 }
@@ -1022,6 +1190,8 @@ pub(crate) fn fold_session_records(
                     timestamp: record.recorded_at,
                     seq: record.seq,
                     handoff_boundary: false,
+                    steered: false,
+                    origin: None,
                 });
             }
             // Split boundaries: a tool card or a completed turn forces the
@@ -1044,19 +1214,22 @@ pub(crate) fn fold_session_records(
 
 /// `appendBlocks` semantics: text coalesces into a trailing text block; every
 /// other block appends.
-fn append_block(blocks: &mut Vec<Value>, incoming: Value) {
-    if is_text_block(&incoming) {
+fn append_block(blocks: &mut Vec<Value>, incoming: &Value) {
+    if is_text_block(incoming) {
         if let Some(last) = blocks.last_mut() {
             if is_text_block(last) {
-                let merged = format!("{}{}", block_text(last), block_text(&incoming));
-                if let Some(object) = last.as_object_mut() {
-                    object.insert("text".to_string(), Value::String(merged));
-                    return;
+                // Grow the text in place: rebuilding it for every chunk made a
+                // long reply cost quadratic time to fold.
+                let addition = block_text(incoming);
+                match last.get_mut("text") {
+                    Some(Value::String(text)) => text.push_str(addition),
+                    _ => last["text"] = Value::String(addition.to_string()),
                 }
+                return;
             }
         }
     }
-    blocks.push(incoming);
+    blocks.push(incoming.clone());
 }
 
 fn is_text_block(block: &Value) -> bool {
@@ -1069,7 +1242,7 @@ fn block_text(block: &Value) -> &str {
 
 /// True for a text block whose text is absent or empty (the renderer ignores
 /// such a chunk when it would open a new bubble).
-fn is_empty_text_block(block: &Value) -> bool {
+pub(crate) fn is_empty_text_block(block: &Value) -> bool {
     is_text_block(block) && block_text(block).is_empty()
 }
 
@@ -1081,5 +1254,7 @@ pub(crate) fn is_interrupted_marker(record: &PersistedEventRecord) -> bool {
         && record.payload.get("stopReason").and_then(Value::as_str) == Some("interrupted")
 }
 
+#[cfg(test)]
+mod last_turn_error_props_tests;
 #[cfg(test)]
 mod tests;

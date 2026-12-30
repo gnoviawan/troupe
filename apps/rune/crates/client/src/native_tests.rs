@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use rune_core::machine::Attempt;
 use tungstenite::Message;
 
-use super::{connect, run_socket};
-use crate::machine::SocketEvent;
+use super::{connect, http_send, run_socket};
+use crate::http::{HttpError, HttpRequest, Method};
+use crate::machine::{Config, SocketEvent};
 
 #[test]
 fn wss_to_an_ipv6_literal_starts_tls() {
@@ -110,4 +111,121 @@ fn a_zero_timeout_still_takes_a_ready_socket_event() {
         driver.next(Duration::ZERO),
         Some(SocketEvent::Opened(Attempt(3)))
     );
+}
+
+#[test]
+fn a_host_message_over_16_mib_reaches_the_machine() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let (events_tx, events) = mpsc::channel();
+    let (outgoing_tx, outgoing) = mpsc::channel();
+    let client = thread::spawn(move || run_socket(Attempt(1), &url, &events_tx, &outgoing));
+    let (stream, _) = listener.accept().unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut host = tungstenite::accept(stream).unwrap();
+    let payload = "x".repeat(33 << 20);
+
+    let sent = host.send(Message::text(payload.clone()));
+
+    assert_eq!(events.recv().unwrap(), SocketEvent::Opened(Attempt(1)));
+    let received = match events.recv_timeout(Duration::from_secs(30)).unwrap() {
+        SocketEvent::Text(Attempt(1), text) => text.len(),
+        other => panic!("expected the text, got {other:?} (host send: {sent:?})"),
+    };
+    drop(outgoing_tx);
+    client.join().unwrap();
+    assert_eq!(received, payload.len());
+}
+
+/// Two plain requests in a row share one keep-alive socket, as React's `fetch` does: that is
+/// what a git-panel refresh chain (status, commit context, diff stat) saves.
+#[test]
+fn two_http_requests_reuse_the_pooled_connection() {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    use crate::http::Method;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/health", listener.local_addr().unwrap().port());
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("the first connection");
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        for _ in 0..2 {
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    return false;
+                }
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            if content_length > 0 {
+                let mut body = vec![0_u8; content_length];
+                reader.read_exact(&mut body).unwrap();
+            }
+            stream
+                .try_clone()
+                .unwrap()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+        }
+        // A third request would have to open a second socket; the pool keeps this one instead.
+        listener.set_nonblocking(true).unwrap();
+        listener.accept().is_err()
+    });
+
+    assert_eq!(super::http_send_raw(&url, Method::Get, &[], None).map(|(status, body)| (status, body.len())), Ok((200, 2)));
+    assert_eq!(super::http_send_raw(&url, Method::Get, &[], None).map(|(status, body)| (status, body.len())), Ok((200, 2)));
+    assert!(server.join().unwrap(), "both requests came over one connection");
+}
+
+/// The link can move a computer's HTTP to a plain `http:` address on the local network. A typed
+/// key goes over `https:` or to this machine only, as in React.
+#[test]
+fn a_factory_key_never_crosses_the_network_unencrypted() {
+    let save = |base_url: &str| {
+        let config = Config {
+            base_url: base_url.to_owned(),
+            token: None,
+            device_id: "device".to_owned(),
+            client_instance_id: "tab".to_owned(),
+            seed: 1,
+            expected_host_id: None,
+            host_local: None,
+            device: None,
+        };
+        let request = HttpRequest {
+            method: Method::Post,
+            path: "/acp/factory-key".to_owned(),
+            body: Some(serde_json::json!({ "config": {}, "key": "fk-1" })),
+            command_id: None,
+        };
+        http_send(&config, &request).unwrap_err()
+    };
+
+    for plain in ["http://lan.invalid:4317", "http://localhost.invalid", "http://127.0.0.1@lan.invalid"] {
+        let error = save(plain);
+        assert!(
+            matches!(&error, HttpError::Refused { code, .. } if code == "INSECURE_TRANSPORT"),
+            "{plain}: {error:?}"
+        );
+    }
+
+    // A host that hangs up: the request was sent and failed on the network.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let here = format!("http://{}", listener.local_addr().unwrap());
+    let dialled = thread::spawn(move || listener.accept().is_ok());
+    for sent in [here.as_str(), "https://lan.invalid"] {
+        let error = save(sent);
+        assert!(matches!(error, HttpError::Network(_)), "{sent}: {error:?}");
+    }
+    assert!(dialled.join().unwrap());
 }

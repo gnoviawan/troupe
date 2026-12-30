@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::draft::LayoutPatch;
-use super::layout::place_nodes;
+use super::layout::{CARD_HEIGHT, CARD_WIDTH, SLOT_DEPTH, place_nodes};
 use super::types::{AutomationNode, Edge, Graph, Layout, NodePosition, Op, Port};
 
 /// Stored positions for every card the canvas placed itself. A stored position moves the
@@ -117,3 +117,23 @@ pub fn add_gesture(
     patch.insert(node.id.clone(), Some(placement.at));
     (ops, patch)
 }
+
+/// `at`, moved down past any card it would cover, slots included (`freeSpot`), so a new step
+/// lands in the clear.
+pub fn free_spot(at: NodePosition, cards: &BTreeMap<String, NodePosition>) -> NodePosition {
+    let covers = |y: f64| {
+        cards.values().any(|card| {
+            (card.x - at.x).abs() < CARD_WIDTH + 16.0
+                && (card.y - y).abs() < CARD_HEIGHT + SLOT_DEPTH
+        })
+    };
+    let mut y = at.y;
+    while covers(y) {
+        y += CARD_HEIGHT + SLOT_DEPTH;
+    }
+    NodePosition { x: at.x, y }
+}
+
+#[cfg(test)]
+#[path = "gestures_tests.rs"]
+mod tests;

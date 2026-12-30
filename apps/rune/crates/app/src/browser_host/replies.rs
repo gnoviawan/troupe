@@ -1,6 +1,7 @@
 //! `/ws` reply handling for server-hosted browser panes.
 
 use crate::sync::Pending;
+use client::ws::Output;
 use model::browser::{BrowserLoadError, BrowserTabView, SessionEvent, step_session};
 use serde_json::Value;
 use troupe_protocol::ws::WsError;
@@ -9,6 +10,29 @@ use super::{BrowserWsPending, ReloadGate, now_u64};
 use crate::State;
 
 impl State {
+    /// Whether `output` answers a browser request with nothing the view shows:
+    /// an input ack, or an annotation outbox poll that found no items. These
+    /// come several times a second while the pointer moves or a tab annotates,
+    /// so they must not rebuild the view.
+    pub(crate) fn browser_reply_is_quiet(&self, output: &Output) -> bool {
+        let Output::Reply { call, result } = output else {
+            return false;
+        };
+        match self.session.sync.pending.get(call) {
+            Some(Pending::Browser(BrowserWsPending::Input { .. })) => true,
+            Some(Pending::Browser(BrowserWsPending::AnnotationOutbox { .. })) => {
+                let items = result
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .and_then(|reply| reply.get("items"))
+                    .and_then(Value::as_array);
+                items.is_none_or(Vec::is_empty)
+            }
+            _ => false,
+        }
+    }
+
     /// Handles `/ws` replies for browser pane requests.
     pub(crate) fn browser_ws_reply(
         &mut self,
@@ -56,7 +80,10 @@ impl State {
                             self.raw_call(
                                 "browser_tab_navigate",
                                 payload,
-                                Pending::Browser(BrowserWsPending::Navigate { tab_id: tab_id.clone(), generation }),
+                                Pending::Browser(BrowserWsPending::Navigate {
+                                    tab_id: tab_id.clone(),
+                                    generation,
+                                }),
                             );
                         }
                         if let Some(tab_val) = v.get("tab")
@@ -64,11 +91,16 @@ impl State {
                                 serde_json::from_value::<BrowserTabView>(tab_val.clone())
                         {
                             view.tab_id = tab_id.clone();
-                            step_session(
-                                &mut self.browser.session,
-                                SessionEvent::ApplyView(view),
-                                now_u64(),
-                            );
+                            // A newer loopback navigation that is already showing the
+                            // offline page must keep its url. Applying the open's page
+                            // would replace it with the url the open started on.
+                            if !self.offline_keeps_url(&tab_id, &view.url) {
+                                step_session(
+                                    &mut self.browser.session,
+                                    SessionEvent::ApplyView(view),
+                                    now_u64(),
+                                );
+                            }
                         }
                         log::info!("[browser] opened host tab");
                         self.sync_browser_watch(&tab_id, true);
@@ -129,6 +161,9 @@ impl State {
                         rt.host_tab_id = None;
                         rt.watching = false;
                         rt.has_frame = false;
+                        rt.pending_frame = None;
+                        rt.forget_moves();
+                        rt.annotate_drag = None;
                     }
                     step_session(
                         &mut self.browser.session,
@@ -224,15 +259,25 @@ impl State {
                 self.browser_debug_eval_reply(&tab_id, &expression, result);
             }
             BrowserWsPending::LocalServers => self.browser_local_servers_reply(result),
+            BrowserWsPending::CheckPort(probe) => self.browser_port_probe_reply(probe, result),
             // Capture, injection and outbox replies return early through
             // `browser_capture_ws_reply`; these arms only document that routing.
             BrowserWsPending::AnnotationInject { .. }
             | BrowserWsPending::AnnotationCmd { .. }
             | BrowserWsPending::AnnotationOutbox { .. }
             | BrowserWsPending::Screenshot { .. } => {}
-            BrowserWsPending::Close { .. }
-            | BrowserWsPending::Resize { .. }
-            | BrowserWsPending::Input => {
+            BrowserWsPending::Input {
+                tab_id,
+                tracked_move,
+            } => {
+                if let Err(e) = result {
+                    log::warn!("[browser] browser_tab_input failed: {}", e.code);
+                }
+                if let Some(call) = tracked_move {
+                    self.browser_move_settled(&tab_id, call);
+                }
+            }
+            BrowserWsPending::Close { .. } | BrowserWsPending::Resize { .. } => {
                 if let Err(e) = result {
                     log::warn!("[browser] pane request failed: {}", e.code);
                 }

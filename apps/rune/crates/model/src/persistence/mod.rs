@@ -11,7 +11,7 @@
 pub mod pane_tree;
 pub mod terminal_layout;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -174,16 +174,19 @@ pub fn record(workspace: &ProjectWorkspace, files: &Files) -> Record {
     }
 }
 
-/// `filterExpandedDirsByRoot`: the folders under the project's root, with `/` separators.
+/// `filterExpandedDirsByRoot`: the folders under the project's root, with `/` separators. A
+/// project at a filesystem root (`/`, `C:\`) keeps every folder under it.
 #[must_use]
 pub fn filter_expanded_dirs(dirs: &[String], root: Option<&str>) -> Vec<String> {
     let Some(root) = root.filter(|root| !root.is_empty()) else {
         return Vec::new();
     };
     let root = root.replace('\\', "/");
+    // `/` and `C:/` end with the separator already; a second one would match nothing.
+    let base = root.trim_end_matches('/');
     dirs.iter()
         .map(|dir| dir.replace('\\', "/"))
-        .filter(|dir| *dir == root || dir.starts_with(&format!("{root}/")))
+        .filter(|dir| *dir == root || *dir == base || (*dir).starts_with(&format!("{base}/")))
         .collect()
 }
 
@@ -192,6 +195,8 @@ pub fn filter_expanded_dirs(dirs: &[String], root: Option<&str>) -> Vec<String> 
 pub struct Hydrated {
     pub tree: ProjectWorkspace,
     pub files: Files,
+    /// The page each restored browser tab was saved at, by its browser label.
+    pub browser_urls: BTreeMap<String, String>,
     /// The device holds a record that did not decode: the tree is a fresh one, and writing
     /// it would replace the stored record.
     pub unreadable: bool,
@@ -211,6 +216,7 @@ pub fn hydrate(
     let mut fresh = |unreadable| Hydrated {
         tree: tree::create_project_workspace(ids),
         files: Files::default(),
+        browser_urls: BTreeMap::new(),
         unreadable,
     };
     let Some(raw) = raw.map(unwrap_stored).filter(|v| !v.is_null()) else {
@@ -232,9 +238,10 @@ pub fn hydrate(
         active: record.active_file_path.clone(),
         expanded_dirs: filter_expanded_dirs(&record.expanded_dirs, root_path),
     };
+    let mut browser_urls = BTreeMap::new();
     let tree = match &record.pane_layout {
         Some(layout) => {
-            let restored = pane_tree::deserialize(layout, ids, fx);
+            let restored = pane_tree::deserialize_with_urls(layout, ids, fx, &mut browser_urls);
             let open: BTreeSet<String> = files.open.iter().map(|f| f.file_path.clone()).collect();
             let clean = pane_tree::reconcile_terminal_tabs(
                 &restored,
@@ -250,6 +257,7 @@ pub fn hydrate(
     Hydrated {
         tree,
         files,
+        browser_urls,
         unreadable: false,
     }
 }

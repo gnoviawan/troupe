@@ -37,12 +37,7 @@
  * ESM-first. Strict-typed (no `any`).
  */
 
-import type {
-  ProjectBusyDetails,
-  ReliabilityTier,
-  WsErrorCode,
-  WsRequestType
-} from './generated/protocol'
+import type { ReliabilityTier, WsErrorCode, WsRequestType } from './generated/protocol'
 import { WsRequestTypeValues, WsWatchNameValues } from './generated/protocol'
 
 export type {
@@ -64,12 +59,18 @@ export type {
   DevicePublic,
   DeviceRevokedEvent,
   DevicesApprovePayload,
+  DevicesForgetPayload,
+  DevicesForgetReply,
   DevicesListPayload,
   DevicesListReply,
   DevicesRejectPayload,
   DevicesRejectReply,
+  DevicesRequestChangesPayload,
+  DevicesRequestChangesReply,
+  DevicesRestorePayload,
   DevicesRevokePayload,
   DevicesRevokeReply,
+  DevicesSetAccessPayload,
   FsWatchChangeDelta,
   FsWatchDelta,
   FsWatchEndedDelta,
@@ -85,6 +86,8 @@ export type {
   StoreDeletePayload,
   StoreDeleteReply,
   StoreDeviceWriteReply,
+  StoreMigrateLegacyDevicePayload,
+  StoreMigrateLegacyDeviceReply,
   StoreReadPayload,
   StoreReadReply,
   StoreSharedWriteReply,
@@ -174,6 +177,9 @@ export const WS_EVENT_TYPES = [
   // Live-only, never persisted: the session's whole list of commands the agent
   // left running, replacing the previous one (reliable tier).
   'background_commands',
+  // Live-only, never persisted: the prompts the agent predicts the user will
+  // send next, replacing the previous list; `[]` withdraws them (reliable tier).
+  'prompt_suggestions',
   // Top-level frame `{ type: 'gap', sid }` (no `seq`): LOSSY events of `sid`
   // were dropped for this connection because it could not keep up. The client
   // installs an atomic snapshot of the session.
@@ -181,7 +187,10 @@ export const WS_EVENT_TYPES = [
   // Top-level frame `{ type: 'heartbeat' }` (no `seq`): the host writes one
   // every 10 s straight to the socket, so the client judges liveness from any
   // host frame instead of a ping round trip.
-  'heartbeat'
+  'heartbeat',
+  // Durable: user input the agent took into its running turn
+  // (`steer_prompt`). Belongs to that turn; opens no turn (reliable tier).
+  'user_steer'
 ] as const
 
 /** Union of all WS event `type` strings. */
@@ -221,6 +230,7 @@ export const WS_COMMAND_CLASSES: Readonly<
 > = {
   send_prompt: ['command', 'entity'],
   cancel_prompt: ['idempotent', null],
+  steer_prompt: ['command', 'payload'],
   stop_subagent: ['idempotent', null],
   set_config_option: ['idempotent', null],
   set_mode: ['idempotent', null],
@@ -252,6 +262,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   start_claude_link_login: ['idempotent', null],
   finish_claude_link_login: ['command', 'receipt-only'],
   cancel_claude_login: ['idempotent', null],
+  claude_account_login: ['idempotent', null],
   list_codex_accounts: ['read', null],
   list_codex_usage: ['read', null],
   set_default_codex_account: ['idempotent', null],
@@ -286,7 +297,12 @@ export const WS_COMMAND_CLASSES: Readonly<
   'devices.list': ['read', null],
   'devices.revoke': ['idempotent', null],
   'devices.approve': ['command', 'never'],
+  'devices.set_access': ['idempotent', null],
+  device_set_can_approve: ['command', 'payload'],
   'devices.reject': ['idempotent', null],
+  'devices.request_changes': ['command', 'never'],
+  'devices.restore': ['idempotent', null],
+  'devices.forget': ['idempotent', null],
   authenticate_agent: ['command', 'receipt-only'],
   logout_agent: ['idempotent', null],
   delete_agent_session: ['idempotent', null],
@@ -301,6 +317,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   recover_session_snapshot: ['read', null],
   get_session_cursor: ['read', null],
   get_session_payload_tail: ['read', null],
+  get_session_payload_before: ['read', null],
   list_acp_catalog: ['read', null],
   set_catalog_opt_in: ['idempotent', null],
   fetch_acp_registry_snapshot: ['read', null],
@@ -318,12 +335,61 @@ export const WS_COMMAND_CLASSES: Readonly<
   store_read: ['read', null],
   store_write: ['idempotent', null],
   store_delete: ['idempotent', null],
+  store_migrate_legacy_device: ['idempotent', null],
   add_project: ['idempotent', null],
   update_project: ['idempotent', null],
   remove_project: ['idempotent', null],
   set_default_project: ['idempotent', null],
   subagent_settings_get: ['read', null],
   subagent_settings_set: ['idempotent', null],
+  get_chat_mcp_servers: ['read', null],
+  set_chat_mcp_servers: ['idempotent', null],
+  crew_requests: ['read', null],
+  crew_rules: ['read', null],
+  crew_always_asks: ['read', null],
+  crew_request_edit: ['command', 'receipt-only'],
+  crew_rule_set_enabled: ['command', 'payload'],
+  crew_rule_delete: ['command', 'payload'],
+  crew_rule_from_request: ['command', 'payload'],
+  crew_routines: ['read', null],
+  crew_routine_runs: ['read', null],
+  crew_routine_save: ['command', 'payload'],
+  crew_routine_approve: ['command', 'payload'],
+  crew_routine_set_enabled: ['idempotent', null],
+  crew_routine_seen: ['idempotent', null],
+  crew_routine_run_now: ['command', 'payload'],
+  crew_routine_cancel_run: ['idempotent', null],
+  crew_routine_delete: ['idempotent', null],
+  crew_routine_ask: ['command', 'payload'],
+  crew_app_checks: ['read', null],
+  crew_app_sample: ['read', null],
+  crew_initiative: ['read', null],
+  crew_initiative_set: ['command', 'payload'],
+  crew_look_save: ['command', 'payload'],
+  crew_look_delete: ['idempotent', null],
+  crew_idea_start: ['command', 'payload'],
+  crew_idea_answer: ['idempotent', null],
+  crew_topic_unmute: ['idempotent', null],
+  crew_rule_offers: ['read', null],
+  crew_rule_offer_answer: ['command', 'payload'],
+  crew_done_alone: ['read', null],
+  crew_list: ['read', null],
+  crew_member_upsert: ['idempotent', null],
+  crew_member_let_go: ['command', 'payload'],
+  crew_group_upsert: ['idempotent', null],
+  crew_group_delete: ['idempotent', null],
+  crew_group_messages: ['read', null],
+  crew_turn_steps: ['read', null],
+  crew_group_send: ['command', 'payload'],
+  crew_turn_stop: ['idempotent', null],
+  crew_turn_retry: ['command', 'payload'],
+  crew_turn_continue: ['command', 'payload'],
+  crew_handoffs: ['read', null],
+  crew_set_paused: ['idempotent', null],
+  crew_member_open_chat: ['idempotent', null],
+  crew_member_memory: ['read', null],
+  crew_member_memory_add: ['command', 'payload'],
+  crew_member_memory_remove: ['command', 'payload'],
   record_agent_switch: ['command', 'payload'],
   mark_chat_read: ['idempotent', null],
   watch: ['read', null],
@@ -356,7 +422,14 @@ export const WS_COMMAND_CLASSES: Readonly<
   listeners_status: ['read', null],
   listeners_set_lan: ['idempotent', null],
   listeners_set_tunnel: ['idempotent', null],
-  listeners_rotate_token: ['command', 'receipt-only']
+  listeners_rotate_token: ['command', 'receipt-only'],
+  'connect.status': ['read', null],
+  'connect.link': ['idempotent', null],
+  'connect.unlink': ['idempotent', null],
+  'connect.settings': ['idempotent', null],
+  'connect.github_repos': ['read', null],
+  'projects.ensure_repo': ['command', 'payload'],
+  'http.invoke': ['read', null]
 }
 
 /** A well-formed `commandId`: 1-128 characters of `[A-Za-z0-9_-]`. */
@@ -525,10 +598,12 @@ export const WS_EVENT_TIERS: Readonly<Record<WsEventType, ReliabilityTier>> = {
   local_title_generated: WS_RELAY_TIERS.RELIABLE,
   agent_working: WS_RELAY_TIERS.RELIABLE,
   background_commands: WS_RELAY_TIERS.RELIABLE,
+  prompt_suggestions: WS_RELAY_TIERS.RELIABLE,
   // Frames about delivery itself: a gap must reach the client in order, and a
   // heartbeat is never queued, so neither may be a lossy event.
   gap: WS_RELAY_TIERS.RELIABLE,
-  heartbeat: WS_RELAY_TIERS.RELIABLE
+  heartbeat: WS_RELAY_TIERS.RELIABLE,
+  user_steer: WS_RELAY_TIERS.RELIABLE
 }
 
 /**
@@ -550,6 +625,8 @@ export interface SessionSnapshotEvent {
   pendingQuestions?: unknown[]
   /** The session's still-pending elicitations, always present (see `SessionSubscribeReply`). */
   pendingElicitations?: unknown[]
+  /** The host's open browser and Computer Use requests; an older host leaves this out. */
+  pendingConsents?: unknown[]
 }
 
 /**
@@ -661,7 +738,7 @@ export type WsReply<T = unknown> =
       id: string
       ok: false
       payload?: never
-      err: { code: WsErrorCode; message: string; details?: ProjectBusyDetails }
+      err: { code: WsErrorCode; message: string; details?: unknown }
       visible_at?: unknown
     }
 
@@ -671,6 +748,6 @@ export type WsReply<T = unknown> =
 export interface WsError {
   code: WsErrorCode
   message: string
-  /** Structured context for the code (additive): set on `project_busy`. */
-  details?: ProjectBusyDetails
+  /** Structured context, shaped by `code`: a `ProjectBusyDetails` on `project_busy`. */
+  details?: unknown
 }

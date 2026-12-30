@@ -12,11 +12,13 @@ import { useClaudeLimitActions } from '@/components/chat/claude-account/limit-ac
 import { useCodexLimitActions } from '@/components/chat/codex-account/limit-actions'
 import { useCodexLimitProbe } from '@/components/chat/codex-account/limit-probe'
 import { ComuConsentCardHost } from '@/components/comu/ComuConsentCardHost'
+import { DeviceChangesBanner } from '@/components/DeviceChangesBanner'
 import { DirectoryPicker } from '@/components/DirectoryPicker'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
 import { GlobalContextMenu } from '@/components/GlobalContextMenu'
 import { McpOAuthPasteDialogHost } from '@/components/settings/McpOAuthPasteDialog'
+import { RemoteAccessSetupHost } from '@/components/settings/remote-access/SetupRemoteAccessDialog'
 import { ServerSetupGate } from '@/components/setup/ServerSetupGate'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/sonner'
@@ -30,14 +32,17 @@ import { useAutomationProposals } from './hooks/use-automation-proposals'
 import { useAppliedColorThemeSync } from './hooks/use-color-theme'
 import { useCrashRecovery } from './hooks/use-crash-recovery'
 import { useCwd } from './hooks/use-cwd'
+import { useDeviceTrustEvents } from './hooks/use-device-trust'
 import { useExitCode } from './hooks/use-exit-code'
 import { useGitBranch } from './hooks/use-git-branch'
 import { useGitStatus } from './hooks/use-git-status'
 import { useGitStatusRefresh } from './hooks/use-git-status-refresh'
+import { useNewDeviceNotice } from './hooks/use-new-device-notice'
 import { useProjectGitBranch } from './hooks/use-project-git-branch'
 import { useProjectIcon } from './hooks/use-project-icon'
 import { useRemoteProjects } from './hooks/use-remote-projects'
 import { useRenameNotice } from './hooks/use-rename-notice'
+import { useRuneBootFallbackNotice } from './hooks/use-rune-boot-fallback-notice'
 import { useSSHSessionEvents } from './hooks/use-ssh-session-events'
 import { useTerminalDetachedOutput } from './hooks/use-terminal-detached-output'
 import { useTerminalExitNotification } from './hooks/use-terminal-exit-notification'
@@ -64,6 +69,8 @@ function RouteFallback(): React.JSX.Element {
 
 import { isWindows } from '@/lib/platform'
 import { isTauriContext, primeServerCapability } from '@/lib/tauri-runtime'
+import { consumeConnectSessionFragment } from '@/lib/troupe-connect/client'
+import { captureHostLinkCode } from '@/lib/troupe-connect/host-link-code'
 import { getWebAuthToken } from '@/lib/web-auth-token'
 import { ensureClientIdentity } from '@/lib/web-client-identity'
 import { checkWebSetupGate } from '@/lib/web-setup-gate'
@@ -80,14 +87,16 @@ import { usePersistenceErrorToasts } from './hooks/use-persistence-error-toasts'
 import { usePreventFileDropNavigation } from './hooks/use-prevent-file-drop-navigation'
 import { usePreventNativeContextMenu } from './hooks/use-prevent-native-context-menu'
 import { useProjectRegistry } from './hooks/use-project-registry'
+import { usePushDeepLink } from './hooks/use-push-deep-link'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
+import { useSidebarLayoutSync } from './hooks/use-sidebar-layout-sync'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useTranslucentRailSync } from './hooks/use-translucent-rail'
+import { useTroupeConnectBoot } from './hooks/use-troupe-connect-boot'
 import { useAppliedUiZoomSync } from './hooks/use-ui-zoom'
 import { useUpdateCheck } from './hooks/use-updater'
 import { useVisibilityState } from './hooks/use-visibility-state'
 import { useWorktreeBranchRenamed } from './hooks/use-worktree-branch-renamed'
-import { useRuneFallbackNotice } from './pages/app-preferences/rune-fallback-notice'
 
 // Hook to prevent Alt key from showing the default browser menu bar.
 // Only needed on Windows — on macOS, Alt/Option is used for typing special characters.
@@ -181,12 +190,15 @@ function AppEffects(): null {
   useTranslucentRailSync()
   useKeyboardShortcutsLoader()
   useProjectRegistry()
+  useSidebarLayoutSync()
   useShellLayoutHydration()
   useMenuUpdaterListener()
   useUpdateCheck()
   useUpdateToast()
   useRenameNotice()
-  useRuneFallbackNotice()
+  // A Rune web client that could not boot sent this browser back to React.
+  // The server made that choice session-only; this reports it once.
+  useRuneBootFallbackNotice()
   useVisibilityState()
   useTerminalExitNotification()
   useTerminalIdleNotification()
@@ -202,6 +214,7 @@ function AppEffects(): null {
   // waiting), gated on the user not already watching the chat. Mounted on
   // both renderer roots for parity.
   useChatNotifications()
+  usePushDeepLink()
   // A Claude chat at its account's limit continues on another account, even
   // off screen. Mounted on both renderer roots for parity.
   useClaudeLimitActions()
@@ -214,6 +227,9 @@ function AppEffects(): null {
   useAntigravityLimitProbe()
   // A chat agent's proposed automation opens for review. Both roots.
   useAutomationProposals()
+  // Live device-trust events (device.paired approval codes, approvals, revocations). Both roots.
+  useDeviceTrustEvents()
+  useNewDeviceNotice()
   useAcpMcp()
   usePreventFileDropNavigation()
   // Suppress the native browser context menu app-wide (BUBBLE phase) for web
@@ -229,6 +245,7 @@ function AppEffects(): null {
   // inert under prefers-reduced-motion. Wheel input only — touch, keyboard,
   // and scrollbar drags stay native. Mounted on both roots for parity.
   useSmoothWheelScroll()
+  useTroupeConnectBoot()
 
   // Notification permission is NOT requested at web load (issue #843):
   // `Notification.requestPermission()` outside a user gesture is blocked or
@@ -248,6 +265,8 @@ function AppEffects(): null {
 // `getWebAuthToken` persists the token and removes it from the URL in one
 // call; the module-scope call must stay above the router creation below.
 getWebAuthToken()
+consumeConnectSessionFragment()
+captureHostLinkCode()
 
 const router = createHashRouter(
   [
@@ -331,6 +350,9 @@ const App = () => {
                   dialog (spec-acp-terminal-auth) — auth can be triggered from a
                   chat panel or warm pool, not just the launcher. */}
                 <BrowserAuthDialogHost />
+                {/* "Set up remote access" (#2840): opened from the Remote access
+                  status card, the tool-strip popover or first run. */}
+                <RemoteAccessSetupHost />
                 <CodexCliAuthSync />
                 {/* Web MCP OAuth paste-back (spec-mcp-oauth-web-paste-back): the
                   loopback redirect the host registered is unreachable from a
@@ -351,6 +373,7 @@ const App = () => {
                   onClose={whatsNew.close}
                 />
               </ServerSetupGate>
+              <DeviceChangesBanner />
               <Toaster />
             </ErrorBoundary>
           </GlobalContextMenu>

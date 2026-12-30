@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { ToolCall } from '@/lib/acp-api'
 import { logFrontendError } from '@/lib/log-api'
-import type { ChatMessage } from '@/stores/acp-store/types'
 import {
   countSubagents,
   lastUserBoundary,
@@ -11,8 +10,12 @@ import {
   selectCurrentTurnSubagents,
   subagentParentTurn,
   subagentStatus,
+  type TurnBoundary,
   withRunningBackground
 } from './subagent-strip'
+
+/** What the turn rules read of a chat message: the latest user message is the boundary. */
+export type BoundaryMessage = TurnBoundary & { role: string; subagentUpdate?: unknown }
 
 export interface CurrentTurnSubagents {
   /** The current turn's subagents, then older-turn ones still running in the background. */
@@ -26,11 +29,12 @@ export interface CurrentTurnSubagents {
   counts: SubagentCounts
 }
 
-/** The pill's subagents and their statuses. */
+/** The pill's subagents and their statuses; none runs once the chat's agent is gone (`agentLive`). */
 export function useCurrentTurnSubagents(
   toolCalls: readonly ToolCall[],
-  messages: readonly ChatMessage[],
-  turnActive: boolean
+  messages: readonly BoundaryMessage[],
+  turnActive: boolean,
+  agentLive: boolean
 ): CurrentTurnSubagents {
   const lastUser = lastUserBoundary(messages)
   const lastUserSeq = lastUser?.seq
@@ -45,8 +49,8 @@ export function useCurrentTurnSubagents(
     [toolCalls, hasUser, lastUserSeq, lastUserTimestamp]
   )
   const background = useMemo(
-    () => runningBackgroundSubagents(toolCalls, messages),
-    [toolCalls, messages]
+    () => runningBackgroundSubagents(toolCalls, messages, agentLive),
+    [toolCalls, messages, agentLive]
   )
   const subagents = useMemo(() => withRunningBackground(current, background), [current, background])
   const statuses = useMemo(
@@ -58,10 +62,11 @@ export function useCurrentTurnSubagents(
             tc,
             hasUser ? { seq: lastUserSeq, timestamp: lastUserTimestamp } : null,
             turnActive
-          )
+          ),
+          agentLive
         )
       ),
-    [subagents, hasUser, lastUserSeq, lastUserTimestamp, turnActive]
+    [subagents, hasUser, lastUserSeq, lastUserTimestamp, turnActive, agentLive]
   )
   const counts = countSubagents(statuses)
 

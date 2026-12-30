@@ -328,10 +328,15 @@ for (const phone of PHONES) {
 
       // Add project: the path and name fields (raw `text-sm` inputs).
       await runPaletteCommand(page, touch, 'New Project')
-      await expectSafeFocus(page.getByPlaceholder('My Project'), touch, 'Add project name', {
-        text: 'zoom-check'
-      })
-      await dismiss(page, page.getByPlaceholder('My Project'))
+      await expectSafeFocus(
+        page.getByPlaceholder('My project', { exact: true }),
+        touch,
+        'Add project name',
+        {
+          text: 'zoom-check'
+        }
+      )
+      await dismiss(page, page.getByPlaceholder('My project', { exact: true }))
 
       // Files sheet: `ui/Input`, the field that dropped to 14px where `md:` applies.
       const newFile = await openNewFileField(page, touch)
@@ -359,7 +364,7 @@ for (const phone of PHONES) {
       // keyboard opens it; the dialog's field is what this test measures, not how it was opened.
       await page.getByRole('button', { name: 'Stash changes' }).focus()
       await page.keyboard.press('Enter')
-      const stashDialog = page.getByRole('dialog', { name: 'Stash Changes' })
+      const stashDialog = page.getByRole('dialog', { name: 'Stash changes' })
       await expect(stashDialog).toBeVisible()
       await expectSafeFocus(
         stashDialog.getByPlaceholder('WIP on current branch...'),
@@ -372,7 +377,7 @@ for (const phone of PHONES) {
       // Create branch: the branch menu's first row.
       await touch(page.getByRole('button', { name: 'main', exact: true }))
       await touch(page.getByRole('menuitem', { name: 'Create new branch...' }))
-      const branchDialog = page.getByRole('dialog', { name: 'Create New Branch' })
+      const branchDialog = page.getByRole('dialog', { name: 'Create new branch' })
       await expect(branchDialog).toBeVisible()
       await expectSafeFocus(
         branchDialog.getByPlaceholder('e.g. feature/new-login'),
@@ -462,10 +467,11 @@ for (const phone of PHONES) {
       await dismiss(page, palette)
 
       await runPaletteCommand(page, mouse, 'New Project')
-      expect(await fontSizeOf(page.getByPlaceholder('My Project')), 'Add project name').toBe(
-        FINE_POINTER_SIZES.rawTextSm
-      )
-      await dismiss(page, page.getByPlaceholder('My Project'))
+      expect(
+        await fontSizeOf(page.getByPlaceholder('My project', { exact: true })),
+        'Add project name'
+      ).toBe(FINE_POINTER_SIZES.rawTextSm)
+      await dismiss(page, page.getByPlaceholder('My project', { exact: true }))
 
       // `ui/Input` is `text-base md:text-sm`: 16px on a narrow window, 14px once `md:` applies.
       const newFile = await openNewFileField(page, mouse)

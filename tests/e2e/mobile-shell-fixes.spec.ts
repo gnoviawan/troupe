@@ -318,11 +318,11 @@ async function seedPaletteLists(commandIds: string[]): Promise<void> {
   }
 }
 
-test('palette lists New Project, never Open Shortcut Menu, and New Project opens its modal', async ({
+test('palette lists New Project, never Open shortcut menu, and New Project opens its modal', async ({
   page
 }) => {
   const project = await createProject()
-  // "Open Shortcut Menu" is pinned and recent from an earlier desktop session:
+  // "Open shortcut menu" is pinned and recent from an earlier desktop session:
   // the stale ids must not bring the command back under either group.
   await seedPaletteLists(['open-shortcut-menu', 'new-terminal'])
   try {
@@ -348,7 +348,7 @@ test('palette lists New Project, never Open Shortcut Menu, and New Project opens
       await expect(group.getByRole('option')).toHaveCount(1)
     }
     await expect(page.getByRole('option', { name: /^New Project/ })).toHaveCount(1)
-    await expect(page.getByRole('option', { name: /Open Shortcut Menu/ })).toHaveCount(0)
+    await expect(page.getByRole('option', { name: /Open shortcut menu/ })).toHaveCount(0)
 
     // Search cannot surface it either: nothing matches the command's own name.
     await search.fill('open shortcut menu')
@@ -358,7 +358,7 @@ test('palette lists New Project, never Open Shortcut Menu, and New Project opens
     await page.getByRole('option', { name: /^New Project/ }).tap()
 
     // Selecting closes the palette and opens the New Project modal.
-    await expect(page.getByRole('heading', { name: 'Create New Project' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Create new project' })).toBeVisible()
     await expect(search).toBeHidden()
   } finally {
     await seedPaletteLists([])
@@ -807,11 +807,11 @@ test.describe('desktop layout is unchanged', () => {
       await expect(page.locator('[data-pane-content="leaf-b"]')).toHaveClass(/ring-1/)
       await expect(page.getByRole('button', { name: 'Outline', exact: true })).toHaveCount(2)
 
-      // The palette keeps "Open Shortcut Menu" and has no "New Project".
+      // The palette keeps "Open shortcut menu" and has no "New Project".
       await page.keyboard.press('ControlOrMeta+k')
       await expect(page.getByPlaceholder('Search commands, projects, settings…')).toBeVisible()
       await expect(page.getByRole('option', { name: /^New Terminal/ })).toBeVisible()
-      await expect(page.getByRole('option', { name: /^Open Shortcut Menu/ })).toBeVisible()
+      await expect(page.getByRole('option', { name: /^Open shortcut menu/ })).toBeVisible()
       await expect(page.getByRole('option', { name: /^New Project/ })).toHaveCount(0)
     } finally {
       await context.close()

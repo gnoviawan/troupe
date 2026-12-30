@@ -24,14 +24,19 @@ export interface TurnBoundary {
   timestamp?: number
 }
 
-/** The latest user message as a turn boundary, or null when the chat has none. */
+/**
+ * The latest user message that opened a turn as a turn boundary, or null when
+ * the chat has none. A steered message joined the running turn: not a boundary.
+ */
 export function lastUserBoundary(
-  messages: readonly (TurnBoundary & { role: string; subagentUpdate?: unknown })[] | undefined
+  messages:
+    | readonly (TurnBoundary & { role: string; subagentUpdate?: unknown; steered?: boolean })[]
+    | undefined
 ): TurnBoundary | null {
   if (!messages) return null
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
-    if (message?.role === 'user' && !message.subagentUpdate) {
+    if (message?.role === 'user' && !message.subagentUpdate && !message.steered) {
       return { seq: message.seq, timestamp: message.timestamp }
     }
   }
@@ -76,13 +81,14 @@ const NO_SUBAGENTS: ToolCall[] = []
  * Background subagents of a chat that have not ended: one its source reports
  * running live (any turn), or a background launch of the latest turn that has
  * not ended. They outlive the turn, so a restart of the agent process would
- * kill them.
+ * kill them. None when the chat's agent process is not live (`agentLive`).
  */
 export function runningBackgroundSubagents(
   toolCalls: readonly ToolCall[] | undefined,
-  messages: readonly (TurnBoundary & { role: string })[] | undefined
+  messages: readonly (TurnBoundary & { role: string })[] | undefined,
+  agentLive: boolean
 ): ToolCall[] {
-  if (!toolCalls) return NO_SUBAGENTS
+  if (!toolCalls || !agentLive) return NO_SUBAGENTS
   const launches = toolCalls.filter((tc) => {
     const record = tc.subagent
     if (!record) return false
@@ -96,7 +102,8 @@ export function runningBackgroundSubagents(
       !tc.restoredSummary &&
       isSubagentRunning(
         tc,
-        boundary === null || isAfterBoundary(tc, boundary) ? 'ended' : 'superseded'
+        boundary === null || isAfterBoundary(tc, boundary) ? 'ended' : 'superseded',
+        agentLive
       )
   )
 }
@@ -136,11 +143,15 @@ export function subagentParentTurn(
 
 /**
  * An `unknown` record is not a failure. A record still running that the turn
- * rules no longer count lost its end: a background launch reads as done, a
- * foreground one as stopped.
+ * rules or a gone agent process (`agentLive` false) no longer count lost its
+ * end: a background launch reads as done, a foreground one as stopped.
  */
-export function subagentStatus(toolCall: ToolCall, parentTurn: ParentTurn): SubagentStatus {
-  if (isSubagentRunning(toolCall, parentTurn)) return 'running'
+export function subagentStatus(
+  toolCall: ToolCall,
+  parentTurn: ParentTurn,
+  agentLive: boolean
+): SubagentStatus {
+  if (isSubagentRunning(toolCall, parentTurn, agentLive)) return 'running'
   const record = toolCall.subagent
   if (!record) return 'stopped'
   switch (record.activity) {
@@ -150,7 +161,7 @@ export function subagentStatus(toolCall: ToolCall, parentTurn: ParentTurn): Suba
       return 'stopped'
     case 'running':
     case 'requires_action':
-      return record.background ? 'done' : 'stopped'
+      return record.background && agentLive ? 'done' : 'stopped'
   }
 }
 

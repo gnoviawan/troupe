@@ -224,6 +224,26 @@ async fn an_app_file_without_the_site_prompt_field_opens_sites_unasked() {
     assert!(files.read_app().await.unwrap().ask_before_opening_sites);
 }
 
+/// An app file written before the agent-effect switch existed shows the
+/// effect; turning it off is saved and read back.
+#[tokio::test]
+async fn an_app_file_without_the_agent_effect_field_shows_the_effect() {
+    let (dir, files) = files();
+    let path = dir.path().join("app.json");
+    std::fs::write(&path, br#"{"version":1,"revision":4,"globalProfileEnabled":true}"#).unwrap();
+    assert!(files.read_app().await.unwrap().show_agent_overlay);
+
+    let (saved, changed) = files
+        .edit_app(4, |p| p.apply(AppPolicyOp::SetShowAgentOverlay(false)))
+        .await
+        .unwrap();
+    assert!(changed);
+    assert!(!saved.show_agent_overlay);
+    let stored = std::fs::read_to_string(&path).unwrap();
+    assert!(stored.contains(r#""showAgentOverlay": false"#), "{stored}");
+    assert!(!files.read_app().await.unwrap().show_agent_overlay);
+}
+
 #[tokio::test]
 async fn entries_a_scope_cannot_hold_are_dropped_on_load() {
     let (dir, files) = files();

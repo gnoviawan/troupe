@@ -1,0 +1,72 @@
+---
+title: Rune and the classic app
+description: Which client Troupe opens in 0.8.0, how to switch back, and the known differences in the Rune preview.
+---
+
+From version 0.8.0, Troupe opens **Rune** by default on macOS, Windows, and Linux x64. Rune is the native Troupe client. The classic app is the React app that Troupe used before it. Troupe still labels Rune as **Preview** in this release, and the classic app stays installed and updated, so you can switch back at any time.
+
+On a computer, both clients use the same projects, chats, files, and settings. Your choice of client is per device, and per browser.
+
+## Which client opens
+
+- On the first start after you install 0.8.0, the classic app opens while Rune downloads. See [the first start](#the-first-start-after-install-or-update).
+- If you never chose a client, Rune opens.
+- If you switched back to the classic app, the classic app keeps opening until you switch to Rune again.
+- If Rune failed to start twice, the classic app opens, with a way back to Rune in **Settings** > **Experimental**.
+- If there is no Rune build for your computer, the classic app opens. See [Linux on arm64](#linux-on-arm64).
+
+## The first start after install or update
+
+{/* Depends on U3, unmerged when this page was written: the classic app shows "Getting Rune ready" while it downloads Rune, then "Rune is ready" with Restart into Rune and Later. */}
+
+The first start after you install Troupe 0.8.0, or update to it, has no Rune yet. The classic app opens and downloads Rune in the background, about 120 MB. A **Getting Rune ready** message shows the progress.
+
+When the download finishes, the message says **Rune is ready**, with **Restart into Rune** and **Later**. Troupe never restarts on its own. Select **Later** to stay in the classic app, or **Restart into Rune** to open Rune now. Every later start opens Rune directly.
+
+Each Troupe update keeps Rune in step with the app, so the first start after an update can download a new Rune build the same way.
+
+## Go back to the classic app
+
+- In Rune, open **Settings** > **About** and select **Switch back**. On macOS, **Switch back to the classic app** is also in the app menu. Rune closes, and the classic app opens now and on later starts.
+- Start Troupe with `--classic`. On macOS and Windows, you can also hold `Shift` while Troupe starts. This start only: the saved choice stays as it was.
+- In the browser, open `/?ui=react`.
+
+{/* Depends on W1, unmerged when this page was written: `/?ui=react` sets the `troupe_ui=react` cookie for a year, so the choice holds. `/?ui=rune` switches back. */}
+
+To open Rune again from the classic app, open **Settings** > **Experimental** and select **Use Rune on this computer**.
+
+## In the browser
+
+The server serves Rune at `/` when its build includes the Rune client. Open `/?ui=react` to keep a browser on the classic app, and `/?ui=rune` to go back to Rune. The choice is kept in that browser only.
+
+## Known differences
+
+These are the desktop differences you may notice in the Rune preview.
+
+### Linux on arm64
+
+There is no Rune build for Linux on arm64 in 0.8.0. On those computers, Troupe keeps opening the classic app, and there is nothing to turn on.
+
+### File drop on Wayland
+
+On a Wayland session, Rune does not take files that you drop into its window. Switch back to the classic app when you need to drop a file.
+
+### Drag files out to other apps
+
+Rune drags files out to other apps on macOS only. On Windows and Linux, you cannot drag a file out of Rune.
+
+### The first download
+
+Rune is not inside the installer. Troupe downloads it on the first start after you install or update, so that first start can take longer. See [The first start after install or update](#the-first-start-after-install-or-update).
+
+## If Rune does not start
+
+If Rune stops within about ten seconds of starting, twice in a row, Troupe opens the classic app with a message that Rune failed to start. Open **Settings** > **Experimental** and select **Use Rune on this computer** to try Rune again, or keep using the classic app.
+
+A later Troupe update brings a new Rune build, and Troupe tries it again by itself. You do not stay on the classic app because of one bad build.
+
+## Learn more
+
+- [Install Troupe](/docs/getting-started/install)
+- [Settings](/docs/settings)
+- [Browser and phone](/docs/remote)

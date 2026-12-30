@@ -1,10 +1,12 @@
 import { useEffect } from 'react'
+import { ACP_EVENTS, acpApi, type PromptCompleteEvent } from '@/lib/acp-api'
 import {
   type AgentChatNotifyEvent,
   type AgentChatNotifySnapshot,
   decideAgentChatNotifications,
   isNotifiableStopReason
 } from '@/lib/agent-chat-notify'
+import { claimNotificationEventId } from '@/lib/chat-notify'
 import { logFrontendError } from '@/lib/log-api'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { sendDesktopNotification } from '@/lib/tauri-notification-api'
@@ -93,11 +95,48 @@ export function useAgentChatNotification(): void {
     // Finished turns that left a background command running.
     const deferred = new Set<string>()
     const settleTimers = new Map<string, ReturnType<typeof setTimeout>>()
+    // Track correlation turnIds so turn-finished notifications share eventId
+    // dedupe and tag matching with useChatNotifications and Web Push.
+    const lastOpenTurnIds = new Map<string, string>()
+    const completedTurnIds = new Map<string, string>()
+    const deferredTurnIds = new Map<string, string>()
+
+    const recordOpenTurnIds = (): void => {
+      for (const [sessionId, session] of Object.entries(useAcpStore.getState().sessions ?? {})) {
+        if (session.openTurnId) lastOpenTurnIds.set(sessionId, session.openTurnId)
+      }
+    }
+
+    const resolveTurnEventId = (
+      sessionId: string,
+      deferredFinish?: boolean
+    ): string | undefined => {
+      if (deferredFinish) {
+        const id = deferredTurnIds.get(sessionId)
+        deferredTurnIds.delete(sessionId)
+        if (id) return id
+      }
+      const completed = completedTurnIds.get(sessionId)
+      completedTurnIds.delete(sessionId)
+      const open = lastOpenTurnIds.get(sessionId)
+      lastOpenTurnIds.delete(sessionId)
+      return completed ?? open
+    }
 
     const send = (event: AgentChatNotifyEvent): void => {
+      const eventId =
+        event.kind === 'needs-approval'
+          ? event.requestId
+          : event.kind === 'has-question'
+            ? event.questionId
+            : event.kind === 'turn-finished'
+              ? resolveTurnEventId(event.sessionId, event.deferred)
+              : undefined
+      if (!claimNotificationEventId(eventId)) return
       const copy = notificationCopy(event)
       // Click opens the chat in its own project (switching if needed).
       void sendDesktopNotification(copy.title, copy.body, {
+        ...(eventId ? { tag: eventId } : {}),
         onClick: () => openAgentChatInOwnProject(event.sessionId, 'useAgentChatNotification')
       })
     }
@@ -128,6 +167,7 @@ export function useAgentChatNotification(): void {
     }
 
     const emit = (): void => {
+      recordOpenTurnIds()
       const next = readSnapshot()
       for (const sessionId of deferred) {
         const session = next.sessions[sessionId]
@@ -140,6 +180,7 @@ export function useAgentChatNotification(): void {
           !isNotifiableStopReason(session.stopReason)
         if (!session || !next.notifyTurnFinished || superseded) {
           deferred.delete(sessionId)
+          deferredTurnIds.delete(sessionId)
           cancelSettle(sessionId)
         } else if (session.busy) {
           // The agent woke up: the next idle stretch gets a full settle window.
@@ -152,6 +193,9 @@ export function useAgentChatNotification(): void {
       for (const event of events) {
         if (event.kind === 'turn-finish-deferred') {
           deferred.add(event.sessionId)
+          const turnId =
+            completedTurnIds.get(event.sessionId) ?? lastOpenTurnIds.get(event.sessionId)
+          if (turnId) deferredTurnIds.set(event.sessionId, turnId)
           void logFrontendError({
             level: 'info',
             message: `agent chat finished ping deferred: background command running, sessionId=${event.sessionId}`,
@@ -163,17 +207,27 @@ export function useAgentChatNotification(): void {
           settle(event)
           continue
         }
-        if (event.kind === 'turn-finished') deferred.delete(event.sessionId)
+        if (event.kind === 'turn-finished') {
+          deferred.delete(event.sessionId)
+          deferredTurnIds.delete(event.sessionId)
+        }
         send(event)
       }
     }
 
     emit()
+    const unsubscribePromptComplete = acpApi.onEvent<PromptCompleteEvent>(
+      ACP_EVENTS.promptComplete,
+      (e) => {
+        if (e.turnId) completedTurnIds.set(e.sessionId, e.turnId)
+      }
+    )
     const unsubscribeAcp = useAcpStore.subscribe(emit)
     const unsubscribeWorkspace = useWorkspaceStore.subscribe(emit)
     const unsubscribeSettings = useAppSettingsStore.subscribe(emit)
     return () => {
       for (const timer of settleTimers.values()) clearTimeout(timer)
+      unsubscribePromptComplete()
       unsubscribeAcp()
       unsubscribeWorkspace()
       unsubscribeSettings()

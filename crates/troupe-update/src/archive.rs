@@ -1,7 +1,7 @@
-//! Verifying and unpacking a Rune desktop archive from `rune-nightly.json`
-//! (`scripts/rune/rune-nightly-manifest.mjs` writes it). An archive is checked against the
-//! manifest's size and sha256 and its minisign signature (the updater key in
-//! `tauri.conf.json`) before a byte of it is unpacked. The unpacker takes only the three
+//! Verifying and unpacking a Rune desktop archive from `rune-nightly.json` or a stable
+//! release's `rune-stable.json` (`scripts/rune/rune-nightly-manifest.mjs` writes both). An
+//! archive is checked against the manifest's size and sha256 and its minisign signature (the
+//! updater key in `tauri.conf.json`) before a byte of it is unpacked. The unpacker takes only the three
 //! regular files the packer puts at the archive root, so a path that climbs out, a link or any
 //! other entry fails the install. Installs land in `<root>/<version>/` through a staging
 //! folder and a rename, so a failed install leaves the folder as it was.
@@ -16,11 +16,38 @@ use minisign_verify::PublicKey;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::signature::verify_signature;
+use crate::signature::{verify_signature, verify_signature_file};
 
-/// The manifest beside the nightly release's Rune archives.
-pub const MANIFEST_URL: &str =
-    "https://github.com/gnoviawan/troupe/releases/download/nightly/rune-nightly.json";
+/// The project's release downloads; each release carries its Rune manifest.
+const RELEASES_URL: &str = "https://github.com/gnoviawan/troupe/releases/download";
+
+/// The shell's update channel (`updater.updateChannel` in `updater-preferences.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Nightly,
+}
+
+impl Channel {
+    /// `nightly` is nightly; anything else (absent, `stable`, `insider`, unknown) is stable,
+    /// the classic updater's default.
+    pub fn parse(value: Option<&str>) -> Channel {
+        match value.map(|v| v.trim().to_ascii_lowercase()) {
+            Some(v) if v == "nightly" => Channel::Nightly,
+            _ => Channel::Stable,
+        }
+    }
+}
+
+/// The Rune manifest for `version` on `channel`. Stable reads the immutable
+/// `rune-stable.json` on the `v<version>` release, so a shell fetches the archive of its own
+/// version; nightly reads the moving `rune-nightly.json` on the `nightly` release.
+pub fn rune_manifest_url(channel: Channel, version: &str) -> String {
+    match channel {
+        Channel::Stable => format!("{RELEASES_URL}/v{version}/rune-stable.json"),
+        Channel::Nightly => format!("{RELEASES_URL}/nightly/rune-nightly.json"),
+    }
+}
 /// The marker the install writes last; a version folder without it is not installed.
 pub const INSTALLED_MARKER: &str = ".installed";
 /// The largest archive the install downloads (a nightly Linux archive is about 120 MB).
@@ -41,6 +68,10 @@ pub struct Manifest {
     pub schema: u32,
     pub version: String,
     pub platforms: HashMap<String, Asset>,
+    /// The client a device with no explicit choice gets (`"rune"` or `"react"`): the fleet-wide
+    /// kill switch on a stable release. Absent in nightly and older manifests.
+    #[serde(default, alias = "defaultClient")]
+    pub default_client: Option<String>,
 }
 
 /// The manifest's key for this build's OS and CPU; None where no archive is published.
@@ -141,6 +172,43 @@ pub fn verify(bytes: &[u8], asset: &Asset, key: &PublicKey) -> Result<()> {
     verify_signature(bytes, &asset.signature, key)
 }
 
+/// Checks the archive file at `path` against the manifest's size, sha256 and minisign
+/// signature. Size and sha256 stream the file, so a 116 MB archive is never buffered whole.
+pub fn verify_file(path: &Path, asset: &Asset, key: &PublicKey) -> Result<()> {
+    let len = fs::metadata(path)
+        .context("cannot read the archive")?
+        .len();
+    if len != asset.size {
+        bail!(
+            "the archive is {len} bytes, the manifest says {}",
+            asset.size
+        );
+    }
+    let mut file = fs::File::open(path).context("cannot read the archive")?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut read: u64 = 0;
+    loop {
+        let n = file.read(&mut buf).context("cannot read the archive")?;
+        if n == 0 {
+            break;
+        }
+        read += n as u64;
+        hasher.update(&buf[..n]);
+    }
+    if read != asset.size {
+        bail!(
+            "the archive is {read} bytes, the manifest says {}",
+            asset.size
+        );
+    }
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if !hex.eq_ignore_ascii_case(asset.sha256.trim()) {
+        bail!("the archive's sha256 does not match the manifest");
+    }
+    verify_signature_file(path, &asset.signature, key)
+}
+
 /// The files an archive may hold, all at its root: the two binaries and `VERSION`.
 fn allowed_entry(name: &str) -> bool {
     archive_names().contains(&name)
@@ -199,9 +267,19 @@ fn write_entry(
 /// Unpacks a verified archive (`.tar.gz`, or `.zip` when `zip`) into the empty folder `dest`.
 /// Only regular files named by `allowed_entry` are taken; anything else fails the unpack.
 pub fn unpack(bytes: &[u8], zip: bool, dest: &Path) -> Result<()> {
+    unpack_from(Cursor::new(bytes), zip, dest)
+}
+
+/// Unpacks the verified archive file at `path` into the empty folder `dest`, streaming it.
+pub fn unpack_file(path: &Path, zip: bool, dest: &Path) -> Result<()> {
+    let file = fs::File::open(path).context("cannot read the archive")?;
+    unpack_from(file, zip, dest)
+}
+
+fn unpack_from<R: Read + std::io::Seek>(source: R, zip: bool, dest: &Path) -> Result<()> {
     let mut seen = Vec::new();
     if zip {
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).context("not a zip archive")?;
+        let mut archive = zip::ZipArchive::new(source).context("not a zip archive")?;
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
             if entry.is_dir() || entry.is_symlink() || !entry.is_file() {
@@ -214,7 +292,7 @@ pub fn unpack(bytes: &[u8], zip: bool, dest: &Path) -> Result<()> {
             write_entry(dest, &name, entry, &mut seen)?;
         }
     } else {
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(Cursor::new(bytes)));
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(source));
         for entry in archive.entries().context("not a tar.gz archive")? {
             let entry = entry.context("the archive is damaged")?;
             if entry.header().entry_type() != tar::EntryType::Regular {
@@ -255,13 +333,44 @@ pub fn install(
     bytes: &[u8],
     key: &PublicKey,
 ) -> Result<Installed> {
+    install_with(
+        root,
+        version,
+        || verify(bytes, asset, key),
+        |dest| unpack(bytes, asset.file.ends_with(".zip"), dest),
+    )
+}
+
+/// Installs `version` into `<root>/<version>/` from the archive file at `archive`, after
+/// [`verify_file`]. The archive streams into the install, so it is never held in memory.
+pub fn install_file(
+    root: &Path,
+    version: &str,
+    asset: &Asset,
+    archive: &Path,
+    key: &PublicKey,
+) -> Result<Installed> {
+    install_with(
+        root,
+        version,
+        || verify_file(archive, asset, key),
+        |dest| unpack_file(archive, asset.file.ends_with(".zip"), dest),
+    )
+}
+
+fn install_with(
+    root: &Path,
+    version: &str,
+    check: impl FnOnce() -> Result<()>,
+    unpack_into: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Installed> {
     if !is_version(version) {
         bail!("not a semver version");
     }
     if is_installed(root, version) {
         return Ok(Installed::Already);
     }
-    verify(bytes, asset, key)?;
+    check()?;
     fs::create_dir_all(root).context("cannot create the Rune folder")?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -269,7 +378,7 @@ pub fn install(
         .unwrap_or_default();
     let staging = root.join(format!(".staging-{version}-{}-{nanos}", std::process::id()));
     fs::create_dir(&staging).context("cannot create the staging folder")?;
-    let result = place(root, version, asset, bytes, &staging);
+    let result = place(root, version, &staging, unpack_into);
     if staging.exists() {
         let _ = fs::remove_dir_all(&staging);
     }
@@ -280,11 +389,10 @@ pub fn install(
 fn place(
     root: &Path,
     version: &str,
-    asset: &Asset,
-    bytes: &[u8],
     staging: &Path,
+    unpack_into: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<Installed> {
-    unpack(bytes, asset.file.ends_with(".zip"), staging)?;
+    unpack_into(staging)?;
     fs::write(staging.join(INSTALLED_MARKER), version)?;
     let target = root.join(version);
     if target.exists() {
@@ -315,12 +423,26 @@ pub fn installed_versions(root: &Path) -> Vec<String> {
     versions
 }
 
-/// Removes every install under `root` but `keep`, and leftover staging folders. Best effort: a
-/// file still in use stays for a later start.
-pub fn remove_other_versions(root: &Path, keep: &str) {
+/// A staging folder touched more recently than this may belong to an install still unpacking.
+const STAGING_GRACE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Removes every install under `root` older than `keep`, and leftover staging folders. `keep`
+/// and anything newer stay: a newer one may be an update waiting for the next start. A staging
+/// folder modified within [`STAGING_GRACE`] stays too. Best effort: a file still in use stays
+/// for a later start.
+pub fn remove_older_versions(root: &Path, keep: &str) {
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let stale = (is_version(&name) && name != keep) || name.starts_with(".staging-");
+        let stale = if name.starts_with(".staging-") {
+            entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age >= STAGING_GRACE)
+        } else {
+            is_version(&name) && crate::version::is_newer(keep, &name)
+        };
         if stale && entry.path().is_dir() {
             let _ = fs::remove_dir_all(entry.path());
         }

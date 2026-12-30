@@ -71,33 +71,33 @@ fn the_description_matches_whether_the_browser_opens_here() {
 #[test]
 fn a_granted_prompt_auto_opens_once_per_url() {
     let mut s = loaded();
-    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
-    s.chat.acp.auto_open_browser_url.insert("agent-1".into(), json!(URL));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
+    s.session.chat.acp.auto_open_browser_url.insert("agent-1".into(), json!(URL));
     assert_eq!(s.agent_auth_due_opens(), vec![URL.to_owned()]);
     assert!(s.agent_auth_due_opens().is_empty(), "never twice for the same URL");
-    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/b" }));
-    s.chat.acp.auto_open_browser_url.insert("agent-1".into(), json!("https://login.example/b"));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/b" }));
+    s.session.chat.acp.auto_open_browser_url.insert("agent-1".into(), json!("https://login.example/b"));
     assert_eq!(s.agent_auth_due_opens(), vec!["https://login.example/b".to_owned()]);
-    s.chat.acp.pending_sign_in.insert("agent-2".into(), json!({ "kind": "browser", "url": URL }));
+    s.session.chat.acp.pending_sign_in.insert("agent-2".into(), json!({ "kind": "browser", "url": URL }));
     assert!(s.agent_auth_due_opens().is_empty(), "no grant, no auto-open");
     // A device-code prompt in between forgets the mark, so the same URL opens again later.
-    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "elicitation", "requestId": "r", "url": URL, "message": "Sign in" }));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "elicitation", "requestId": "r", "url": URL, "message": "Sign in" }));
     assert!(s.agent_auth_due_opens().is_empty());
-    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/b" }));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/b" }));
     assert_eq!(s.agent_auth_due_opens(), vec!["https://login.example/b".to_owned()]);
 }
 
 #[test]
 fn the_desktop_dialog_drops_paste_back_for_an_agent_opened_url() {
     let mut s = loaded();
-    s.chat.acp.agents.insert("agent-1".into(), json!({ "id": "agent-1" }));
-    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL, "agentOpened": true, "agentName": "Codex" }));
+    s.session.chat.acp.agents.insert("agent-1".into(), json!({ "id": "agent-1" }));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL, "agentOpened": true, "agentName": "Codex" }));
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "open"), "Open stays as the fallback");
     assert!(!present(&rt, "redirect"), "no paste-back field");
     assert!(!present(&rt, "complete"), "no Complete sign-in");
     let mut s = loaded();
-    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "redirect") && present(&rt, "complete"), "a shim capture keeps paste-back");
 }

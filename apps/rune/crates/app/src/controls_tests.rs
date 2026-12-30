@@ -9,8 +9,8 @@ use crate::tests::{present, tap};
 
 fn chat_with_options() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
@@ -27,7 +27,7 @@ fn chat_with_options() -> Runtime<State> {
                 "options": [{ "value": "matrix-large", "name": "Matrix Large" }, { "value": "matrix-fast", "name": "Matrix Fast" }] }],
         });
         s.acp_step(Event::SessionCreated(serde_json::from_value(created).expect("created")));
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -35,7 +35,7 @@ fn chat_with_options() -> Runtime<State> {
 }
 
 fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -46,7 +46,7 @@ fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
 }
 
 fn reply(rt: &mut Runtime<State>, result: Value) {
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         s.apply(Output::Reply { call, result: Ok(Some(result.clone())) });
         true
@@ -59,13 +59,13 @@ fn the_mode_chip_switches_the_chat_mode_through_the_model() {
     let mut rt = chat_with_options();
     assert!(present(&rt, "composer-chat-chat-1-mode"), "the chat shows its mode chip");
     tap(&mut rt, "composer-chat-chat-1-mode");
-    tap(&mut rt, "composer-chat-chat-1-mode-acceptEdits");
+    tap(&mut rt, "composer-chat-chat-1-mode-item3");
     assert_eq!(
         sent(&rt.state, WsRequestType::SetMode),
         [json!({ "agentId": "agent-1", "sessionId": "chat-1", "modeId": "acceptEdits" })]
     );
     reply(&mut rt, Value::Null);
-    let modes = &rt.state.chat.acp.sessions["chat-1"].rest["modes"];
+    let modes = &rt.state.session.chat.acp.sessions["chat-1"].rest["modes"];
     assert_eq!(modes["currentModeId"], "acceptEdits", "the acknowledged mode is the chat's");
 }
 
@@ -105,6 +105,98 @@ fn the_context_ring_shows_once_the_conversation_uses_the_window() {
     rt.frame(0.2);
     tap(&mut rt, "composer-chat-chat-1-context");
     assert!(present(&rt, "composer-chat-chat-1-context-card"), "the ring opens the context card");
+}
+
+/// `RollingText`: the card's "N% used" and "N left" are rolling labels, so a new usage report
+/// changes the label the card shows and the digits roll to it instead of swapping.
+#[test]
+fn the_context_card_shows_its_percent_and_tokens_left() {
+    let mut rt = chat_with_options();
+    let usage = |used: f64| json!({ "_onUsageUpdate": { "agentId": "agent-1", "sessionId": "chat-1", "used": used, "size": 200000.0 } });
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] })).expect("prompt"));
+        s.acp_step(serde_json::from_value(usage(18000.0)).expect("usage"));
+        s.acp_step(serde_json::from_value(usage(66000.0)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    tap(&mut rt, "composer-chat-chat-1-context");
+    let label = |rt: &rune::Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.text)
+    };
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-percent").as_deref(), Some("33% used"));
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-left").as_deref(), Some("134K left"));
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(usage(70000.0)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-percent").as_deref(), Some("35% used"), "the label follows the report");
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-left").as_deref(), Some("130K left"));
+}
+
+/// `motion.md`: a value changing in a figure does not animate, so the card's digits land on the
+/// frame of the report, with or without reduced motion.
+#[test]
+fn the_context_card_digits_land_at_once() {
+    // The reels of the percent label: where each is drawn against where it is headed.
+    fn in_flight(reduced: bool) -> bool {
+        let mut rt = chat_with_options();
+        let usage = |used: f64| json!({ "_onUsageUpdate": { "agentId": "agent-1", "sessionId": "chat-1", "used": used, "size": 200000.0 } });
+        rt.update_if(|s, _| {
+            s.acp_step(serde_json::from_value(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] })).expect("prompt"));
+            s.acp_step(serde_json::from_value(usage(18000.0)).expect("usage"));
+            s.acp_step(serde_json::from_value(usage(66000.0)).expect("usage"));
+            true
+        });
+        rt.frame(0.2);
+        tap(&mut rt, "composer-chat-chat-1-context");
+        rt.frame(1.0);
+        rt.set_system_reduced_motion(reduced);
+        rt.update_if(|s, _| {
+            s.acp_step(serde_json::from_value(usage(110000.0)).expect("usage"));
+            true
+        });
+        rt.frame(0.016);
+        let moving = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.key.as_deref() == Some("composer-chat-chat-1-context-percent"))
+            .any(|e| e.moving || e.text.as_deref() != Some("55% used"));
+        moving
+    }
+    assert!(!in_flight(false), "the new value shows at once");
+    assert!(!in_flight(true), "and the same under reduced motion");
+}
+
+/// `ContextUsageIndicator`: a meaningful reported cost adds "Reported cost" to the card, and the
+/// selector's Context row names it in its hover text (`ContextSummary`).
+#[test]
+fn the_context_card_shows_the_reported_cost() {
+    let mut rt = chat_with_options();
+    let usage = |used: f64, amount: f64| {
+        json!({ "_onUsageUpdate": { "agentId": "agent-1", "sessionId": "chat-1", "used": used, "size": 200000.0,
+            "cost": { "amount": amount, "currency": "USD" } } })
+    };
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] })).expect("prompt"));
+        s.acp_step(serde_json::from_value(usage(18000.0, 0.0)).expect("usage"));
+        s.acp_step(serde_json::from_value(usage(66000.0, 0.0)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    tap(&mut rt, "composer-chat-chat-1-context");
+    assert!(present(&rt, "composer-chat-chat-1-context-card"));
+    assert!(!present(&rt, "composer-chat-chat-1-context-cost"), "a zero cost is not shown");
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(usage(70000.0, 0.4215)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    assert!(present(&rt, "composer-chat-chat-1-context-cost"), "a reported cost shows under the card");
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Reported cost"));
+    assert!(texts.iter().any(|t| t == "$0.4215"), "formatted as Intl en-US with up to 4 digits: {texts:?}");
 }
 
 #[test]
@@ -150,7 +242,7 @@ fn a_failed_read_writes_nothing_and_the_next_pick_reads_again() {
         s.save_picks("cfg-1".into(), json!({ "modeId": "acceptEdits" }));
         true
     });
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         let error = troupe_protocol::ws::WsError { code: "internal".into(), message: "store down".into(), details: None };
         s.apply(Output::Reply { call, result: Err(error) });
@@ -171,4 +263,31 @@ fn a_failed_read_writes_nothing_and_the_next_pick_reads_again() {
         json!({ "modelValues": { "matrix-large": { "effort": "high" } }, "modeId": "acceptEdits", "modelId": "matrix-fast" }),
         "both picks merge into the saved record, which keeps its model values"
     );
+}
+
+/// `AgentChatPanel`'s `olderReadOnly`: an older chat's composer is off and says why.
+#[test]
+fn an_older_chats_composer_is_disabled_and_reads_read_only() {
+    let mut rt = chat_with_options();
+    // Until a host is set every composer is disabled.
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    rt.frame(0.05);
+    let field = "composer-chat-chat-1-field";
+    let info = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(field) && !e.exiting).expect("the composer field");
+    assert!(info(&rt).focusable, "a project chat's field takes focus");
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.rest.insert("projectId".into(), json!("__unassigned__"));
+        true
+    });
+    rt.frame(0.1);
+    assert!(!info(&rt).focusable, "an older chat's field is disabled");
+    // The placeholder outranks a stopped chat's and the launcher's.
+    for short in [false, true] {
+        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), true, short), "This older chat is read-only");
+    }
+    assert_ne!(crate::composer_view::placeholder(false, false, None, false, false), "This older chat is read-only");
 }

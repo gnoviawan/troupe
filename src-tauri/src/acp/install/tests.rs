@@ -1,5 +1,6 @@
 use super::*;
 use crate::acp::catalog::{CatalogSource, HostCapability, PlatformTarget};
+use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1213,4 +1214,84 @@ fn archive_host_for_log_extracts_host_only() {
         "example.com"
     );
     assert_eq!(archive_host_for_log("not-a-url"), "not-a-url");
+}
+
+// ---- restart keeps a hand-registered binary and the readable records (#2775) ----
+
+async fn reopen(root: &Path) -> Arc<AcpInstallService> {
+    let catalog = crate::acp::AcpCatalogService::open(root.join("catalog"))
+        .await
+        .unwrap();
+    AcpInstallService::open(root.join("installs"), catalog)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn reopen_keeps_a_hand_registered_binary_that_exists() {
+    let root = temp_dir("hand-registered");
+    let installs = root.join("installs");
+    let agent_dir = installs.join("antigravity-acp");
+    fs::create_dir_all(&agent_dir).unwrap();
+    let binary = agent_dir.join("agy_acp_server.par");
+    fs::write(&binary, b"binary").unwrap();
+    // Only agent id, version and command: no sha256, target or timestamp.
+    let manifest = json!({
+        "schemaVersion": 1,
+        "agents": {
+            "antigravity-acp": {
+                "agentId": "antigravity-acp",
+                "version": "1.5.2",
+                "command": binary.to_string_lossy(),
+            }
+        }
+    });
+    fs::write(
+        installs.join(INSTALLED_MANIFEST_FILENAME),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let service = reopen(&root).await;
+    let installed = service.installed_agents();
+    assert_eq!(installed.len(), 1, "the hand-registered record survives a restart");
+    assert_eq!(installed[0].agent_id, "antigravity-acp");
+    assert_eq!(installed[0].version, "1.5.2");
+    assert!(binary.exists(), "the binary is never deleted");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn one_unreadable_record_does_not_reset_the_other_installs() {
+    let root = temp_dir("salvage");
+    let installs = root.join("installs");
+    let dir = installs.join("claude-acp");
+    fs::create_dir_all(&dir).unwrap();
+    let binary = dir.join("claude");
+    fs::write(&binary, b"binary").unwrap();
+    let manifest = json!({
+        "schemaVersion": 1,
+        "agents": {
+            "claude-acp": {
+                "agentId": "claude-acp",
+                "version": "0.78.0",
+                "command": binary.to_string_lossy(),
+            },
+            "broken": { "agentId": "broken" }
+        }
+    });
+    fs::write(
+        installs.join(INSTALLED_MANIFEST_FILENAME),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let service = reopen(&root).await;
+    let ids: Vec<String> = service
+        .installed_agents()
+        .into_iter()
+        .map(|a| a.agent_id)
+        .collect();
+    assert_eq!(ids, vec!["claude-acp".to_string()]);
+    let _ = fs::remove_dir_all(root);
 }

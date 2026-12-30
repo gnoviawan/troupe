@@ -9,7 +9,11 @@ use rune::{Drag, El, Key, KeyEvent, Phase, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::sans;
+use crate::base::{IconActionButton, IconActionSize};
+use crate::base::diff_stat_counts::tabular;
+use crate::pointer;
+use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS};
+use crate::{Button, ButtonSize, ButtonVariant};
 
 pub type OnQueue<S> = Rc<dyn Fn(&mut S, QueueAct, &mut Tx)>;
 
@@ -19,7 +23,7 @@ pub enum QueueAct {
     /// Collapse or expand the list.
     Toggle,
     Clear,
-    /// Stop the turn and send this one now.
+    /// Send this one now: into the running turn, or stop it first.
     Steer(String),
     /// Take a text-only prompt back into the draft.
     Edit(String),
@@ -44,21 +48,25 @@ pub struct QueueSpec<'a> {
     pub phone: bool,
     /// The last reorder's words for the panel's live region (`aria-live="polite"`).
     pub announcement: &'a str,
+    /// Steer's offer, none while the chat reopens (nothing can be sent yet): whether the agent
+    /// takes input into its running turn, so Steer does not stop it.
+    pub steer_joins_turn: Option<bool>,
 }
 
-/// The row pitch a drag steps by: the row's height and the list's 2-point gap.
-pub fn row_pitch(phone: bool) -> f32 {
-    row_height(phone) + 2.0
+/// The Steer button's tooltip (`PromptQueuePanel`'s `hint`).
+pub fn steer_hint(steer_joins_turn: bool) -> &'static str {
+    if steer_joins_turn { "Send this into the running turn" } else { "Stop the turn and send this now" }
 }
 
-fn row_height(phone: bool) -> f32 {
-    if phone { 44.0 } else { 28.0 }
+/// A row's height, which a drag steps by.
+pub fn row_height(phone: bool) -> f32 {
+    if phone { 44.0 } else { 36.0 }
 }
 
 /// The place a handle drag lands on: the place it started from, moved by whole rows of pointer
 /// travel, inside the list.
 pub fn drag_target(from: usize, dy: f32, count: usize, phone: bool) -> usize {
-    let moved = (from as f32 + (dy / row_pitch(phone)).round()).max(0.0);
+    let moved = (from as f32 + (dy / row_height(phone)).round()).max(0.0);
     (moved as usize).min(count.saturating_sub(1))
 }
 
@@ -72,22 +80,24 @@ pub fn key_target(key: &KeyEvent, at: usize, count: usize) -> Option<usize> {
     }
 }
 
-/// A 22-point icon action of a queue row.
+/// Between a row's actions with a mouse.
+const ACTION_GAP: f32 = 2.0;
+
+/// How far an action's hit box reaches past its 24-point slot. Actions stand that much further
+/// apart, as in `icon_action_group`, so that no box covers another.
+fn finger_reach() -> f32 {
+    if pointer::coarse() { (pointer::TOUCH_TARGET - 24.0) / 2.0 } else { 0.0 }
+}
+
+/// An icon action of a queue row: `IconActionButton` at its 24 px `sm` slot.
 fn queue_icon<S: 'static>(t: &Tokens, key: String, glyph: &'static rune::Icon, label: String, hint: &str, act: QueueAct, on: &OnQueue<S>) -> El {
-    let c = &t.colors;
     let on = on.clone();
-    row()
+    IconActionButton::new(glyph, label)
+        .size(IconActionSize::Sm)
+        .build(t)
         .key(key)
-        .w(22.0)
-        .h(22.0)
-        .center()
-        .radius(6.0)
-        .role("button")
-        .label(label)
         .help(hint.to_owned())
-        .hover(c.foreground.alpha(0.08))
-        .child(icon(glyph, 14.0).color(c.muted_foreground))
-        .on_press_tx(move |s: &mut S, tx| on(s, act.clone(), tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on(s, act.clone(), tx))
 }
 
 /// The row's drag handle (`GripVertical`), shown with two or more prompts.
@@ -130,27 +140,27 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
     let key = spec.key;
     // On the phone the actions always show, so each names its row.
     let named = |verb: &str| if spec.phone { format!("{verb}: {}", item.summary) } else { verb.to_owned() };
-    let steer = on.clone();
-    let id = item.id.clone();
-    let mut actions = row().gap(2.0).items_center().child(
-        row()
+    // Hidden until the row's hover or keyboard focus; always shown on the phone.
+    let on_hover = |action: El| if spec.phone { action } else { action.group_opacity(0.0, 1.0) };
+    let steer = spec.steer_joins_turn.map(|joins| {
+        let (steer, id) = (on.clone(), item.id.clone());
+        let button = Button::new("Steer").variant(ButtonVariant::Ghost).icon(&super::glyphs::CORNER_DOWN_RIGHT).glyph(12.0);
+        let button = if spec.phone { button.size(ButtonSize::Touch) } else { button.size(ButtonSize::Xs).fill(c.foreground.alpha(0.1)) };
+        let button = button
+            .build(t)
             .key(format!("{key}-queue-steer-{n}"))
-            .h(22.0)
-            .px(8.0)
-            .center()
-            .radius(6.0)
-            .fill(c.muted)
-            .border(0.5, c.border)
-            .role("button")
             .label(named("Steer"))
-            .help("Stop the turn and send this now")
-            .child(text("Steer").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-            .on_press_tx(move |s: &mut S, tx| steer(s, QueueAct::Steer(id.clone()), tx)),
-    );
+            .help(steer_hint(joins))
+            .help_side(rune::Side::Top)
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx));
+        // An agent that takes input mid-turn shows Steer at rest: nothing else says it can.
+        if joins { button } else { on_hover(button) }
+    });
+    let mut actions = row().gap(ACTION_GAP + 2.0 * finger_reach()).items_center().children(steer);
     if item.editable {
-        actions = actions.child(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on));
+        actions = actions.child(on_hover(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on)));
     }
-    actions = actions.child(queue_icon(
+    actions = actions.child(on_hover(queue_icon(
         t,
         format!("{key}-queue-remove-{n}"),
         &i::TRASH2,
@@ -158,21 +168,19 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         "Remove",
         QueueAct::Remove(item.id.clone()),
         on,
-    ));
+    )));
     let lead = if spec.rows.len() > 1 {
-        let handle = grip(t, spec, n, item, on);
-        if spec.phone { handle } else { handle.group_opacity(0.0, 1.0) }
+        on_hover(grip(t, spec, n, item, on))
     } else {
         el().w(16.0).h(16.0)
     };
-    let actions = if spec.phone { actions } else { actions.group_opacity(0.0, 1.0) };
     // Keyed by queue id, so a row being dragged keeps its handle as it changes place.
     row()
         .key(format!("{key}-queue-row-{}", item.id))
         .w_full()
         .min_h(row_height(spec.phone))
-        .pl(8.0)
-        .pr(3.0)
+        .pl(6.0)
+        .pr(4.0)
         .gap(6.0)
         .items_center()
         .radius(8.0)
@@ -181,8 +189,8 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         .child(lead)
         .child(
             text(item.summary.clone())
-                .font(sans(12.0, 400.0, 20.0))
-                .color(c.muted_foreground)
+                .font(if spec.phone { TEXT_TOUCH } else { TEXT_SM })
+                .color(c.foreground)
                 .truncate()
                 .shrink()
                 .grow(1.0),
@@ -200,20 +208,21 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
     let count = spec.rows.len();
     let toggle = on.clone();
     let clear = queue_icon(t, format!("{key}-queue-clear"), &i::X, "Clear queue".to_owned(), "Clear queue", QueueAct::Clear, on);
+    let head = if spec.phone { row_height(true) } else { 32.0 };
     let header = row()
         .key(format!("{key}-queue-head"))
         .w_full()
-        .min_h(28.0)
-        .pr(3.0)
-        .gap(6.0)
+        .h(head)
+        .pr(4.0)
+        .gap(finger_reach())
         .items_center()
         .child(
             row()
                 .key(format!("{key}-queue-toggle"))
                 .grow(1.0)
                 .min_w(0.0)
-                .h(28.0)
-                .pl(8.0)
+                .h_full()
+                .pl(6.0)
                 .gap(6.0)
                 .items_center()
                 .role("button")
@@ -223,8 +232,8 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
                         icon(if spec.open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground),
                     ),
                 )
-                .child(text(format!("{count} queued")).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
-                .on_press_tx(move |s: &mut S, tx| toggle(s, QueueAct::Toggle, tx)),
+                .child(text(format!("{count} queued")).font(tabular(if spec.phone { TEXT_TOUCH } else { TEXT_XS })).color(c.muted_foreground))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| toggle(s, QueueAct::Toggle, tx)),
         )
         .child(clear);
     // `PromptQueuePanel`'s polite live region: no paint, only the words a reorder says.
@@ -235,11 +244,11 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
         .live_region(rune::LiveRegion::Polite)
         .size(0.0, 0.0);
     let mut panel =
-        crate::paint::pad(col().key(format!("{key}-queue")).w_full().gap(2.0), [6.0; 4]).child(header).child(live);
+        crate::paint::pad(col().key(format!("{key}-queue")).w_full(), [8.0, 8.0, 6.0, 8.0]).child(header).child(live);
     if spec.open {
         for (n, item) in spec.rows.iter().enumerate() {
             panel = panel.child(queue_row(t, spec, n, item, on));
         }
     }
-    Some(col().w_full().child(panel).child(el().w_full().h(0.5).fill(c.border)))
+    Some(col().w_full().child(panel).child(row().w_full().px(8.0).child(el().w_full().h(0.5).fill(c.border))))
 }

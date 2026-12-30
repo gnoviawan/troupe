@@ -22,7 +22,7 @@ export const SNAPSHOTS: Surface[] = [
     source: { overlay: ['components/CreateSnapshotModal.tsx'] },
     start,
     prepare: seedSnapshot,
-    steps: [LIST, step('b-modal', [click(txt('Create New Snapshot'))], see('Create Snapshot'))]
+    steps: [LIST, step('b-modal', [click(txt('Create new snapshot'))], see('Create snapshot'))]
   },
   {
     id: 'snapshots.delete',

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 64bcad775a2600418ac8a4bb2fd03473e881f6f626c34b7c9b976d1fbeca97b9 # shrinks to vars = [EnvVar { key: "_", value: "", is_secret: Some(true) }]

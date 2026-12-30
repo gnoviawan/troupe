@@ -7,6 +7,26 @@ The desktop app is called **Troupe**. Every release has builds for macOS, Window
 
 If you want to run Troupe on a server and open it in a browser or on your phone, install `troupe-server` instead. See [Browser and phone](/docs/remote).
 
+## Rune, the new client
+
+From version 0.8.0, Troupe opens **Rune** by default on macOS, Windows, and Linux x64, unless you already chose the classic app. Rune is the native Troupe client. Troupe still labels Rune as **Preview** in this release. The classic app stays installed and updated, so you can switch back at any time.
+
+{/* Depends on U3, unmerged when this page was written: the classic app shows "Getting Rune ready" while it downloads Rune, then "Rune is ready" with Restart into Rune and Later. Keep this page in sync with the toast. */}
+
+The first start after you install Troupe 0.8.0, or update to it, has no Rune yet. The classic app opens and downloads Rune for you. A **Getting Rune ready** message shows the progress. When the download finishes, the message says **Rune is ready**. Select **Restart into Rune** to open Rune, or **Later** to keep working in the classic app. Troupe never restarts on its own. Every later start opens Rune directly.
+
+To go back to the classic app:
+
+- In Rune, open **Settings** > **About** and select **Switch back**.
+- Start Troupe with `--classic`. On macOS and Windows, you can also hold `Shift` while Troupe starts.
+- In the browser version, open `/?ui=react`. That device stays on the classic app until you open `/?ui=rune` there.
+
+{/* Depends on W1, unmerged when this page was written: `/?ui=react` sets the `troupe_ui=react` cookie for a year, so the choice holds on that device. */}
+
+To open Rune again from the classic app, open **Settings** > **Experimental** and select **Use Rune on this computer**.
+
+For the differences between the two clients, see [Rune and the classic app](/docs/rune).
+
 ## macOS
 
 You can install Troupe with Homebrew, with the install script, or from a disk image. All three give you the same app.

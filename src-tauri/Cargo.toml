@@ -1,6 +1,6 @@
 [package]
 name = "termul-manager"
-version = "0.7.0"
+version = "0.8.0"
 description = "Project-aware terminal that treats workspaces as first-class citizens"
 authors = ["gnoviawan", "mannnrachman (Tauri port)"]
 edition = "2021"
@@ -18,7 +18,7 @@ default-run = "termul-manager"
 
 [lib]
 name = "termul_manager_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 # Standalone headless server (Story 1.2). Gated so default `cargo build` / `tauri
 # build` do NOT build or bundle it (Tauri bundler copies every [[bin]] it
@@ -94,6 +94,8 @@ serde_json = { version = "1", features = ["raw_value"] }
 # The /ws and /terminal/ws wire types, shared with the Rune client.
 troupe-protocol = { path = "../crates/troupe-protocol" }
 troupe-update = { path = "../crates/troupe-update" }
+# cmdk's command-score, so file name search ranks as the client menus do.
+troupe-fuzzy = { path = "../crates/troupe-fuzzy" }
 # Derives JSON Schemas from the serde types for the OpenAPI spec (web::openapi);
 # already in the tree via rmcp.
 schemars = "1"
@@ -105,13 +107,16 @@ chrono = { version = "0.4", features = ["serde"] }
 cron = "0.17"
 chrono-tz = "0.10"
 url = "2"
+# MCP server icons: the registrable ("main") domain of a server host, from the
+# embedded Public Suffix List (no network lookup).
+psl = "2"
 
 # ADR-004.6: opt-in, read-only fetch of the ACP Registry (identity/discovery
 # only). rustls-tls matches the backend already pulled in by the updater plugin.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2", "stream"] }
 
 # ACP registry binary install (zip / tar.gz archives)
-zip = "2"
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma", "time"] }
 tar = "0.4"
 flate2 = "1"
 
@@ -125,7 +130,6 @@ parking_lot = "0.12"
 raw-window-handle = "0.6"
 futures = "0.3"
 futures-concurrency = "7"
-async-process = "2"
 
 # ACP (Agent Client Protocol) — ADR-003 P0.
 # Upgraded from vendored 0.12.1 to crates.io 1.3.0:
@@ -136,7 +140,7 @@ async-process = "2"
 #    0.14.0, so the feature flags are dropped.
 #  - 1.3.0 adds Unix process-group teardown on ChildGuard drop and correct EOF
 #    handling, improving agent-subprocess reliability on all platforms.
-agent-client-protocol = { version = "1.3", features = ["unstable_auth_methods", "unstable_elicitation"] }
+agent-client-protocol = { version = "1.3", features = ["unstable_auth_methods", "unstable_elicitation", "unstable_end_turn_token_usage"] }
 
 # rmcp (Rust MCP SDK). Two consumers in this crate:
 #  1. `src/acp/mcp_probe.rs` — on-demand CLIENT probe (`initialize` + `tools/list`
@@ -172,11 +176,11 @@ rmcp = { version = "3.5.0", features = [
 # `Headless` or `Attached` backends or a figcraft `Session` (AD-17). Pinned by
 # the fork's `termul-*` release tag, which `scripts/canvas/check-figcraft-pin.mjs`
 # compares with canvas/figcraft.pin.
-figcraft-mcp = { git = "https://github.com/gnoviawan/figcraft", tag = "termul-v0.6.0" }
+figcraft-mcp = { git = "https://github.com/gnoviawan/figcraft", tag = "termul-v0.7.0" }
 # figcraft-mcp's engine, for its default key bindings: the canvas policy routes
 # a `ui.key` call as the command its key runs (`acp/host_mcp/canvas_policy.rs`).
 # Same tag as figcraft-mcp; a test checks the lock holds one figcraft-engine.
-figcraft-engine = { git = "https://github.com/gnoviawan/figcraft", tag = "termul-v0.6.0" }
+figcraft-engine = { git = "https://github.com/gnoviawan/figcraft", tag = "termul-v0.7.0" }
 # Troupe Comu local Computer Use engine (MIT crates extracted from trycua/cua).
 # Pinned by `troupe-*` release tag, checked by `scripts/comu/check-comu-pin.mjs`.
 troupe-comu-engine = { git = "https://github.com/naddrzz/troupe-comu", tag = "troupe-v0.1.1" }
@@ -205,6 +209,7 @@ russh-sftp = "3.0"
 # HMAC-SHA1 for hashed `known_hosts` entries (`|1|salt|hash`); same versions
 # russh already uses.
 hmac = "0.13"
+hmac-sha256 = { package = "hmac", version = "0.12" }
 sha1 = "0.11"
 
 # Secure storage (OS keychain for secure credential storage).
@@ -220,6 +225,7 @@ log = "0.4"
 # Remote terminal server (embedded Axum HTTP + WebSocket)
 # Reuses the existing tokio + hyper 1.x + tower stack already in the dep tree.
 axum = { version = "0.8", features = ["ws"] }
+tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip"] }
 
 # Cryptographic random generation for auth tokens
@@ -280,10 +286,15 @@ qrcode = { version = "0.14", default-features = false }
 hkdf = "0.12"
 aes-gcm = "0.11"
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8", "ecdh"] }
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = "1"
+webpki-roots = "1"
 
 [dev-dependencies]
+proptest = "1"
 tauri = { version = "2.12.3", features = ["test"] }
-tower = { version = "0.5", features = ["util"] }
 # Swap/rollback file tests in `server_update` use a temp dir so they never
 # touch the real binary path.
 tempfile = "3"
@@ -386,3 +397,27 @@ winapi = { version = "0.3", features = [
 
 
 
+
+# File and line tables for our own code, nothing for third-party crates, so
+# `target/` stays small. Backtraces still name file:line in our code. For a
+# debugger that must show variables, pass
+# `--config 'profile.dev.debug="full"'` to cargo.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Ours, but outside this workspace, so "*" matches them.
+[profile.dev.package.troupe-fuzzy]
+debug = "line-tables-only"
+[profile.dev.package.troupe-protocol]
+debug = "line-tables-only"
+[profile.dev.package.troupe-update]
+debug = "line-tables-only"
+
+# figcraft's craft-pdf needs craft-libs' vendored krilla 0.8.2 (print colour, optional content,
+# unwind without abort). A dependency's own [patch] does not apply here, so it is repeated; keep the
+# rev in step with figcraft's root Cargo.toml at the pinned tag.
+[patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "a49329e71e32ad93794ab595c41f33209a7d2220" }

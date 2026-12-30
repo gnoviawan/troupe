@@ -295,6 +295,9 @@ struct RemoteServer {
     /// is reaped via `kill_on_drop` — the child is NOT held here directly,
     /// which keeps `status()` sync (no try_wait-across-`.await` dance).
     tunnel_watchdog: Option<tokio::task::JoinHandle<()>>,
+    /// Withdraws the tunnel when End-to-end encrypted only is switched on
+    /// while it runs. Aborted with the server.
+    e2ee_guard: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl RemoteServer {
@@ -333,7 +336,37 @@ impl Drop for RemoteServer {
         if let Some(handle) = self.tunnel_watchdog.take() {
             handle.abort();
         }
+        if let Some(handle) = self.e2ee_guard.take() {
+            handle.abort();
+        }
     }
+}
+
+/// Kill the attached tunnel child and drop its URL and routes, keeping the
+/// listener (the Troupe Connect relay still forwards to it). `true` when a
+/// tunnel was attached.
+fn withdraw_tunnel(
+    inner: &std::sync::Mutex<Option<RemoteServer>>,
+    tunnel_active: &AtomicBool,
+    route_source: usize,
+) -> bool {
+    let mut slot = inner.lock().unwrap();
+    let Some(server) = slot.as_mut() else {
+        return false;
+    };
+    let had_tunnel = server.tunnel_url.is_some() || server.tunnel_watchdog.is_some();
+    if !had_tunnel {
+        return false;
+    }
+    if let Some(handle) = server.tunnel_watchdog.take() {
+        handle.abort();
+    }
+    server.tunnel_url = None;
+    server.tunnel_dead = None;
+    server.tunnel_generation = 0;
+    tunnel_active.store(false, Ordering::Relaxed);
+    crate::web::auth::routes::publish_source(&server.route_dir, route_source, Vec::new());
+    true
 }
 
 /// Longest [`RemoteServerState::stop`] waits for the serve task to drain.
@@ -558,11 +591,8 @@ impl RemoteServerState {
             // The shared-live store is the desktop's single instance, passed to
             // `serve_router` below; this path override is never consulted.
             store_file: None,
-            // The `--allow-remote-writes` opt-in admits NON-loopback peers;
-            // the desktop host binds loopback and the tunnel arrives from
-            // loopback, so it stays off. Desktop write access is decided by
-            // `access` (the shared-live deny flag passed to `serve_router`).
-            allow_remote_writes: false,
+            // Full control explicitly admits tunnelled peers classified as remote.
+            allow_remote_writes: access.allows_writes(),
             // The bearer token reaches `serve_router` as the resolved
             // `WebAuth` (see `web_auth` above), not through the config.
             web_auth_token: None,
@@ -615,11 +645,7 @@ impl RemoteServerState {
             acp_catalog,
             acp_install,
             Arc::clone(&data.store),
-            // Desktop shared-live: the cloudflared tunnel forwards public
-            // traffic to a loopback source, so view-only access denies ALL
-            // writes before peer evaluation regardless of
-            // allow_remote_writes. Full control lifts the denial; tunnelled
-            // peers are then loopback and pass, behind the bearer token.
+            // View-only denies writes even when a peer is directly local.
             !access.allows_writes(),
             // Bearer gate: `Some` whenever the host advertises a tunnel or
             // binds beyond loopback (AD-3); `None` only for loopback-only.
@@ -657,6 +683,7 @@ impl RemoteServerState {
             return Err("Remote server is already running".to_string());
         }
         let listener_task = serve_handle.id();
+        let e2ee_guard = self.spawn_e2ee_guard(route_dir.clone());
         let weak = Arc::downgrade(&self.inner);
         let source = self.route_source;
         tokio::spawn(async move {
@@ -688,10 +715,35 @@ impl RemoteServerState {
             tunnel_dead: None,
             tunnel_generation: 0,
             tunnel_watchdog: None,
+            e2ee_guard: Some(e2ee_guard),
         });
         drop(slot);
         self.publish_routes();
         Ok(status)
+    }
+
+    /// Every Connect config change (`notify_config_changed`) re-reads
+    /// End-to-end encrypted only; switching it on withdraws a running tunnel.
+    fn spawn_e2ee_guard(&self, dir: PathBuf) -> tokio::task::JoinHandle<()> {
+        let mut changes = crate::remote::connect_service::runtime_for_dir(&dir)
+            .wake
+            .subscribe();
+        let inner = Arc::downgrade(&self.inner);
+        let tunnel_active = Arc::clone(&self.cloudflared_tunnel_active);
+        let route_source = self.route_source;
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let Some(inner) = inner.upgrade() else { break };
+                if super::tunnel_config::public_address_blocked(&dir)
+                    && withdraw_tunnel(&inner, &tunnel_active, route_source)
+                {
+                    info!(
+                        target: "termul::remote::host",
+                        "End-to-end encrypted only switched on: public tunnel stopped"
+                    );
+                }
+            }
+        })
     }
 
     /// Stop the in-process web server if running.
@@ -799,6 +851,17 @@ impl RemoteServerState {
     pub fn attach_tunnel(&self, url: String, child: Option<Child>) -> Result<(), String> {
         let mut child = child;
         let mut slot = self.inner.lock().unwrap();
+        // Checked under the slot lock: a switch saved after this check wakes
+        // the guard, which needs the same lock and then withdraws this tunnel.
+        if slot
+            .as_ref()
+            .is_some_and(|server| super::tunnel_config::public_address_blocked(&server.route_dir))
+        {
+            if let Some(c) = child.as_mut() {
+                let _ = c.start_kill();
+            }
+            return Err(super::tunnel_config::E2EE_ONLY_NO_PUBLIC_ADDRESS.to_string());
+        }
         match slot.as_mut() {
             Some(server) if server.listener_live() => {
                 let generation = self

@@ -1,10 +1,12 @@
-import type { TunnelMode } from '@shared/types/ipc.types'
+import type { ConnectTunnelChoice, TunnelMode } from '@shared/types/ipc.types'
 import { useEffect, useState } from 'react'
+import { deviceFetch } from '@/lib/device-session'
+import { hostLocalCredential } from '@/lib/host-local-credential'
 import { bodyToResult, postJson, serverBase } from '@/lib/ipc/http'
 import { logFrontendError } from '@/lib/log-api'
 import { remoteServerApi } from '@/lib/tauri-remote-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { authHeader, getWebAuthToken } from '@/lib/web-auth-token'
+import { getWebAuthToken } from '@/lib/web-auth-token'
 import { useRemoteStatusStore } from '@/stores/remote-status-store'
 
 interface TunnelStatus {
@@ -12,6 +14,7 @@ interface TunnelStatus {
   tunnelMode?: TunnelMode | null
   tunnelConfigError?: string | null
   tunnel?: string | null
+  connectTunnel?: ConnectTunnelChoice | null
 }
 
 /**
@@ -33,31 +36,12 @@ function shareUrlFromStatus(status: TunnelStatus, previous: string | null): stri
   }
   return null
 }
-// A host launcher may bootstrap its private credential in the fragment.
-// Keep it tab-local; ordinary bearer-authenticated browsers never receive it.
-function hostLocalCredential(): string | undefined {
-  try {
-    const fragment = new URLSearchParams(window.location.hash.slice(1))
-    const supplied = fragment.get('hostLocalToken')
-    if (supplied) {
-      window.sessionStorage.setItem('troupe.hostLocalToken', supplied)
-      fragment.delete('hostLocalToken')
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname +
-          window.location.search +
-          (fragment.size ? '#' + fragment.toString() : '')
-      )
-    }
-    return supplied ?? window.sessionStorage.getItem('troupe.hostLocalToken') ?? undefined
-  } catch {
-    return undefined
-  }
-}
 export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCredential()) {
   const [saved, setSaved] = useState<TunnelMode>({ mode: 'quick' })
   const [shareUrl, setShareUrl] = useState<string | null>(null)
+  // The bare address the host reports (never a `#token=` fragment).
+  const [publicUrl, setPublicUrl] = useState<string | null>(null)
+  const [connectTunnel, setConnectTunnel] = useState<ConnectTunnelChoice | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -87,10 +71,10 @@ export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCrede
           if (!result.success) throw new Error(result.error)
           status = result.data
           if (hostLocalProof && status.tunnel && status.tunnelMode?.mode !== 'external') {
-            const response = await fetch(`${serverBase()}/server/tunnel/share`, {
+            const response = await deviceFetch(`${serverBase()}/server/tunnel/share`, (auth) => ({
               method: 'POST',
-              headers: { ...authHeader(), 'x-troupe-host-local': hostLocalProof }
-            })
+              headers: { ...auth, 'x-troupe-host-local': hostLocalProof }
+            }))
             const shared = bodyToResult<TunnelStatus>(await response.json())
             if (shared?.success) status = shared.data
           }
@@ -109,6 +93,11 @@ export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCrede
             JSON.stringify(previous) === JSON.stringify(mode) ? previous : mode
           )
           setShareUrl((previous) => shareUrlFromStatus(status, previous))
+          setPublicUrl((status.tunnel ?? status.tunnelUrl ?? null)?.split('#')[0] || null)
+          const connect = status.connectTunnel ?? null
+          setConnectTunnel((previous) =>
+            JSON.stringify(previous) === JSON.stringify(connect) ? previous : connect
+          )
         }
       } catch {
         if (!cancelled) {
@@ -159,5 +148,14 @@ export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCrede
       throw error
     }
   }
-  return { saved, shareUrl, loading, error, save, retry: () => setAttempt((n) => n + 1) }
+  return {
+    saved,
+    shareUrl,
+    publicUrl,
+    connectTunnel,
+    loading,
+    error,
+    save,
+    retry: () => setAttempt((n) => n + 1)
+  }
 }

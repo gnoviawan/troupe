@@ -2,8 +2,11 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use subtle::ConstantTimeEq;
+use crate::web::capabilities::WriteFlags;
+use crate::web::host_policy::RemotePolicy;
 use super::{identity::HostIdentity, registry::{Access, Approval, Credential, Device, DeviceOrigin, DeviceRegistry}, principal::RemoteAuth, WebAuthToken};
 use troupe_protocol::ws::{AuthDevice, AuthHost, DeviceAccess, DeviceApproval, DeviceAuthCapabilities, DeviceAuthenticateReply};
 
@@ -44,26 +47,69 @@ pub struct Challenge {
     host: HostIdentity,
     auth: std::sync::Arc<RemoteAuth>,
     carrier: String,
-    peer: String,
+    rate_peer: String,
+    write_peer: SocketAddr,
+    write_flags: WriteFlags,
     nonce: String,
     expires: u64,
     consumed: bool,
-    policy_override: Option<super::super::host_policy::RemotePolicy>,
+    policy: RemotePolicy,
 }
 impl Challenge {
+    #[cfg(test)]
     pub fn new(dir: PathBuf, carrier: &str) -> Result<Self, Error> {
-        Self::new_for_peer(dir, carrier, "unknown")
+        // Fail closed: the default write peer is a non-loopback TEST-NET-1
+        // address, so `redeem_pairing` caps FullControl grants to view-only.
+        // Tests that need a write-capable redemption opt in explicitly via
+        // `new_for_peer` with a loopback peer.
+        Self::new_for_peer(
+            dir,
+            carrier,
+            "unknown",
+            SocketAddr::from(([192, 0, 2, 1], 0)),
+            WriteFlags {
+                allow_remote_writes: false,
+                shared_live_writes_denied: false,
+            },
+            crate::web::host_policy::current(),
+        )
     }
 
-    pub fn new_for_peer(dir: PathBuf, carrier: &str, peer: impl Into<String>) -> Result<Self, Error> {
+    pub fn new_for_peer(
+        dir: PathBuf,
+        carrier: &str,
+        rate_peer: impl Into<String>,
+        write_peer: SocketAddr,
+        write_flags: WriteFlags,
+        policy: RemotePolicy,
+    ) -> Result<Self, Error> {
         let auth = RemoteAuth::shared(dir.clone()).map_err(|_| Error::Unavailable)?;
         let host = auth.host().clone();
         let mut bytes = [0; 32];
         getrandom::getrandom(&mut bytes).map_err(|_| Error::Unavailable)?;
-        Ok(Self { host, auth, carrier: carrier.into(), peer: peer.into(), nonce: B64.encode(bytes), expires: now() + 30_000, consumed: false, policy_override: None })
+        Ok(Self {
+            host,
+            auth,
+            carrier: carrier.into(),
+            rate_peer: rate_peer.into(),
+            write_peer,
+            write_flags,
+            nonce: B64.encode(bytes),
+            expires: now() + 30_000,
+            consumed: false,
+            policy,
+        })
     }
-    pub(crate) fn http(dir: PathBuf, nonce: String, expires: u64) -> Result<Self, Error> {
-        let mut challenge = Self::new(dir, "http")?;
+    pub(crate) fn http(
+        dir: PathBuf,
+        nonce: String,
+        expires: u64,
+        write_peer: SocketAddr,
+        write_flags: WriteFlags,
+        policy: RemotePolicy,
+    ) -> Result<Self, Error> {
+        let mut challenge =
+            Self::new_for_peer(dir, "http", "unknown", write_peer, write_flags, policy)?;
         challenge.nonce = nonce;
         challenge.expires = expires;
         Ok(challenge)
@@ -74,8 +120,8 @@ impl Challenge {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_policy_for_test(mut self, policy: super::super::host_policy::RemotePolicy) -> Self {
-        self.policy_override = Some(policy);
+    pub(crate) fn with_policy_for_test(mut self, policy: RemotePolicy) -> Self {
+        self.policy = policy;
         self
     }
 
@@ -98,7 +144,12 @@ impl Challenge {
         }) {
             return Err(Error::Unavailable);
         }
-        if ["credential", "pairingCode", "token"].iter().filter(|k| payload.get(**k).is_some()).count() != 1 {
+        if ["credential", "pairingCode", "token", "connectGrant"]
+            .iter()
+            .filter(|k| payload.get(**k).is_some())
+            .count()
+            != 1
+        {
             return Err(Error::InvalidSecret);
         }
         let (device, credential, approval_code) = if payload.get("pairingCode").is_some() {
@@ -107,6 +158,22 @@ impl Challenge {
                 self.auth.emit_device_paired(&device, approval_code.clone(), false);
             }
             (device, Some(credential), approval_code)
+        } else if payload.get("connectGrant").is_some() {
+            let enrolled = self.verify_connect_grant(payload, now(), legacy_access)?;
+            let device = enrolled.device;
+            // A new device, or a new code for this computer to compare. A
+            // retry or an open request keeping its code tells nobody again.
+            if enrolled.created || enrolled.fresh_code {
+                self.auth
+                    .emit_device_paired(&device, enrolled.approval_code.clone(), false);
+            }
+            if enrolled.created {
+                self.auth.emit_device_enrolled(&device);
+            }
+            if enrolled.upgraded {
+                self.auth.emit_device_approved(&device);
+            }
+            (device, Some(enrolled.credential), enrolled.approval_code)
         } else if payload.get("token").is_some() {
             let (device, credential, created) = self.verify_legacy_token(payload, now(), legacy_token, legacy_access)?;
             if created {
@@ -116,6 +183,10 @@ impl Challenge {
         } else {
             let auth = std::sync::Arc::clone(&self.auth);
             let device = auth.with_registry(|registry| self.verify(payload, registry, now()))?;
+            // The other branches write `last_seen` as they enroll or refresh the row.
+            auth.note_seen(&device.id, now());
+            // A stored credential never raises access: only a freshly verified
+            // owner grant (the `connectGrant` branch) can.
             (device, None, None)
         };
         let reply = DeviceAuthenticateReply {
@@ -138,6 +209,8 @@ impl Challenge {
             protocol_version: None,
             credential,
             approval_code,
+            changes_requested: device.changes_requested(),
+            can_request_changes: device.can_request_changes(),
         };
         Ok((device, reply))
     }
@@ -190,9 +263,10 @@ impl Challenge {
             key,
             p["name"].as_str(),
             p["platform"].as_str(),
+            p["deviceId"].as_str(),
             access,
             time,
-            self.policy_override.unwrap_or_else(crate::web::host_policy::current),
+            self.policy,
         )?;
         log::info!("Remote legacy token challenge accepted");
         Ok((enrollment.device, enrollment.credential, enrollment.created))
@@ -211,16 +285,55 @@ impl Challenge {
             key,
             p["name"].as_str(),
             p["platform"].as_str(),
-            &self.peer,
+            &self.rate_peer,
+            self.write_peer,
+            self.write_flags,
             time,
-            self.policy_override.unwrap_or_else(crate::web::host_policy::current),
+            self.policy,
         )?;
         log::info!("Remote pairing redemption accepted");
         Ok((redemption.device, redemption.credential, redemption.approval_code, redemption.recovered))
     }
+
+    fn verify_connect_grant(
+        &mut self,
+        p: &Value,
+        time: u64,
+        access: Access,
+    ) -> Result<super::connect_grant::ConnectEnrollment, Error> {
+        if self.carrier == "http" {
+            return Err(Error::InvalidSecret);
+        }
+        self.check_open(time)?;
+        let grant = p["connectGrant"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::InvalidSecret)?;
+        let key = p["publicSpki"].as_str().ok_or(Error::InvalidKey)?;
+        let public_key = valid_spki(key)?;
+        let sig = valid_signature(p)?;
+        let connect_cfg = super::connect_grant::ConnectConfigFile::load_or_default(&self.auth.storage_dir);
+        super::connect_grant::verify_connect_grant_claims(&connect_cfg, &self.host.id, key, grant, time)?;
+        self.consumed = true;
+        verify_signature(
+            &public_key,
+            &transcript(&self.host.id, &self.carrier, &self.nonce, grant, key),
+            &sig,
+        )?;
+        let enrolled = self.auth.enroll_connect_device(
+            key,
+            p["name"].as_str(),
+            p["platform"].as_str(),
+            access,
+            time,
+            self.policy,
+        )?;
+        log::info!("Remote Troupe Connect grant accepted");
+        Ok(enrolled)
+    }
 }
 
-fn valid_spki(key: &str) -> Result<Vec<u8>, Error> {
+pub(crate) fn valid_spki(key: &str) -> Result<Vec<u8>, Error> {
     let der = B64.decode(key).map_err(|_| Error::InvalidKey)?;
     if der.len() != 91 || !der.starts_with(SPKI_PREFIX) || der[26] != 4 { return Err(Error::InvalidKey); }
     Ok(der[26..].to_vec())
@@ -232,7 +345,7 @@ fn valid_signature(p: &Value) -> Result<Vec<u8>, Error> {
     Ok(sig)
 }
 
-fn verify_signature(public_key: &[u8], transcript: &str, signature: &[u8]) -> Result<(), Error> {
+pub(crate) fn verify_signature(public_key: &[u8], transcript: &str, signature: &[u8]) -> Result<(), Error> {
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public_key)
         .verify(transcript.as_bytes(), signature)
         .map_err(|_| Error::InvalidSignature)

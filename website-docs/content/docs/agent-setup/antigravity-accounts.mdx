@@ -26,7 +26,10 @@ The first account is called **Default**. It is the Antigravity login on this com
 3. Troupe asks how to sign in. Pick one:
    - **Log in with Google** signs in with a personal Google account.
    - **Log in with Gemini Enterprise** signs in with a work account that has Gemini Enterprise.
-4. A sign-in window opens the Google page. Sign in with the account you want to add. When the sign-in finishes, Troupe says the account is signed in.
+4. Troupe starts the Antigravity agent for the account. While it starts, the dialog says **Starting Antigravity… this can take up to a minute on Windows.**
+5. A sign-in window opens the Google page. Sign in with the account you want to add. When the sign-in finishes, Troupe says the account is signed in. The dialog shows the account's usage as **not checked yet**: Troupe reads usage only when you click **Check usage** on the account's row.
+
+On Windows, the Antigravity agent opens the Google page in your browser itself. Troupe also shows a dialog, titled **Finish signing in to** and the agent's name, with the sign-in link, and does not open the page a second time. If the page did not open, click **Open** or **Copy** in that dialog. In the browser version, the dialog also asks you to paste back the localhost address your browser lands on after you sign in.
 
 The sign-in works in the desktop app and in the browser version. If the sign-in does not finish, the account stays in the list, signed out. Click **Sign in** in the account's **⋯** menu to try again.
 
@@ -69,7 +72,7 @@ Each account row shows the plan the Antigravity agent reports for that account, 
 
 To see how much quota an account has left, click **Check usage** on its row. Troupe starts the Antigravity agent for that account and runs the agent's own `/usage` command. The row then shows one bar per quota the agent lists, for example **Gemini Models · Weekly Limit Remaining**, and the time of the check. The `/usage` command does not run the model, so a check uses no tokens. When the agent has no quota to report, for example "Not applicable for current authentication method.", the row shows the agent's words instead of bars.
 
-Troupe checks only when you click **Check usage**. It never checks in the background, when you open Settings, on a timer, or when a chat reaches a limit. The bars and the account button in the chat box show the last check until you check again. They clear when Troupe restarts, when you sign in to the account again, and when you remove it. **Check usage** needs a connection that can make changes and a signed-in account.
+Troupe checks only when you click **Check usage**. It never checks in the background, when you open Settings, on a timer, or when a chat reaches a limit. The bars and the account button in the chat box show the last check until you check again. They clear when Troupe restarts, when you sign in to the account again, and when you remove it. **Check usage** needs a connection that can make changes and a signed-in account. On Windows the agent can take up to a minute to start, so a check can take a while.
 
 A check is only for you to read. Troupe never uses it to decide that an account reached its limit, to pick an account for a chat, or to choose when a chat continues.
 

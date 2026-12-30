@@ -123,7 +123,7 @@ export function CreateSnapshotModal({
             {/* Header */}
             <div className="px-4 py-3 border-b border-border flex justify-between items-center bg-secondary/50 shrink-0">
               <h3 id={`${dialogId}-title`} className="text-sm font-semibold text-foreground">
-                Create Snapshot
+                Create snapshot
               </h3>
               <button
                 type="button"
@@ -142,7 +142,7 @@ export function CreateSnapshotModal({
                   htmlFor={`${dialogId}-name`}
                   className="block text-xs font-medium text-muted-foreground mb-1"
                 >
-                  Snapshot Name
+                  Snapshot name
                 </label>
                 <input
                   ref={nameRef}

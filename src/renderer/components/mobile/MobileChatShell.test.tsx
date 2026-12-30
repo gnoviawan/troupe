@@ -1027,7 +1027,7 @@ describe('MobileChatShell', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Close tab' }))
 
-      expect(onCloseEditorTab).toHaveBeenCalledWith('/demo/a.ts')
+      expect(onCloseEditorTab).toHaveBeenCalledWith('/demo/a.ts', 'pane-1')
       expect(workspaceRef.current.removeTab).not.toHaveBeenCalled()
     })
 

@@ -1,4 +1,8 @@
 import {
+  ConnectTargetPickers,
+  useHasConnectTargetPickers
+} from '@/components/agents/launcher/ConnectTargetPickers'
+import {
   ContextRowBranch,
   ContextRowWorkspace,
   LauncherContextStrip
@@ -45,6 +49,7 @@ export function ChatStartContextRow({
     useChatIsolationContext({ projectId, worktreePath, worktreeBranch })
   const project = useProjectStore((s) => s.projects.find((p) => p.id === projectId))
   const start = useChatStartPick(session)
+  const hasConnectPickers = useHasConnectTargetPickers()
 
   // A worktree chat prefers the listed worktree's branch (the reconciler keeps
   // it fresh after a checkout) over the branch recorded at launch.
@@ -55,7 +60,21 @@ export function ChatStartContextRow({
       : undefined
   const branch = (isWorktree ? listedBranch : undefined) || isolationBranch
 
-  if (!project?.isGitRepo) return null
+  if (!project?.isGitRepo) {
+    if (!hasConnectPickers) return null
+    return (
+      <div
+        data-chat-start-context-row="true"
+        className={cn(
+          CONTEXT_ROW_CLASS,
+          inFootRow && FOOT_ROW_CLASS,
+          phone && PHONE_CONTEXT_ROW_CLASS
+        )}
+      >
+        <ConnectTargetPickers />
+      </div>
+    )
+  }
 
   if (start.interactive) {
     return (
@@ -85,6 +104,7 @@ export function ChatStartContextRow({
         phone && PHONE_CONTEXT_ROW_CLASS
       )}
     >
+      <ConnectTargetPickers />
       <ContextRowWorkspace
         isWorktree={isWorktree}
         label={isWorktree ? 'Worktree' : 'Current checkout'}

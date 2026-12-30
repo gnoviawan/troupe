@@ -3,6 +3,8 @@
 //! folder's rows. A folder row goes into the folder, a file row opens the file, and each row's
 //! ⋯ opens its actions (the app's bottom sheet: Rename, Duplicate, Delete).
 
+use crate::ThinBar as _;
+use crate::overlay::FieldMenu as _;
 use model::explorer::{Entry, Event, Inline, Kind, Listing, parent_of};
 use rune::{El, Key, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -10,7 +12,8 @@ use theme::Tokens;
 use super::Explorer;
 use crate::mobile::TOUCH;
 use crate::overlay::{Close, scrim};
-use crate::type_::sans;
+use crate::type_::{TEXT_SM, TEXT_XS, TITLE};
+use crate::{Button, ButtonSize, ButtonVariant};
 
 type Get<S> = fn(&S) -> &Explorer;
 type Lens<S> = fn(&mut S) -> &mut Explorer;
@@ -69,16 +72,15 @@ impl Explorer {
     }
 }
 
+/// The sheet's 44 px ghost icon button (`Button variant="ghost" size="icon-lg"`); a finger has
+/// no hover, so the ghost's press wash answers the tap.
 fn ghost(t: &Tokens, name: &str, label: &str, size: f32, disabled: bool) -> El {
-    let c = &t.colors;
-    let b = row()
-        .role("button")
-        .label(label.to_owned())
-        .size(TOUCH, TOUCH)
-        .center()
-        .radius(8.0)
-        .child(icon(glyph(name), size).color(c.foreground).a11y_hidden());
-    if disabled { b.opacity(0.5) } else { b.hover(c.foreground.alpha(0.06)).focusable(true) }
+    Button::icon_only(glyph(name), label.to_owned(), ButtonSize::IconLg)
+        .variant(ButtonVariant::Ghost)
+        .side(TOUCH)
+        .glyph(size)
+        .disabled(disabled)
+        .build(t)
 }
 
 /// The Files sheet, onto `layer`.
@@ -109,7 +111,7 @@ pub fn files_sheet<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static To
         .child(
             col()
                 .min_w(0.0)
-                .child(text(title.clone()).font(sans(16.0, 600.0, 24.0)).color(c.foreground).single_line().truncate())
+                .child(text(title.clone()).font(TITLE).color(c.foreground).single_line().truncate())
                 .child(crumbs(t, lens, root.as_deref(), dir.as_deref())),
         );
     let busy = dir.is_none();
@@ -125,8 +127,8 @@ pub fn files_sheet<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static To
                 x.step(Event::Browse(d.clone()));
             }
         });
-        new_file = new_file.on_press_tx(move |s: &mut S, tx: &mut Tx| start_create(s, lens, file_dir.clone(), Kind::File, tx));
-        new_folder = new_folder.on_press_tx(move |s: &mut S, tx: &mut Tx| start_create(s, lens, folder_dir.clone(), Kind::Folder, tx));
+        new_file = new_file.on_press(move |s: &mut S, tx: &mut Tx| start_create(s, lens, file_dir.clone(), Kind::File, tx));
+        new_folder = new_folder.on_press(move |s: &mut S, tx: &mut Tx| start_create(s, lens, folder_dir.clone(), Kind::Folder, tx));
     }
     let toolbar = row()
         .key("phone-files-toolbar")
@@ -140,13 +142,14 @@ pub fn files_sheet<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static To
         .child(new_folder);
     let body = body(x, lens, t, dir.as_deref(), hooks);
     let x_button = close.press(
-        row()
-            .key("phone-files-close")
-            .role("button")
-            .label("Close")
-            .size(TOUCH, TOUCH)
-            .center()
-            .child(icon(glyph("X"), 16.0).color(c.foreground).opacity(0.7)),
+        // The sheet's close (`opacity-70 hover:opacity-100`): a 44 px ghost whose ink lights
+        // from 70 % to full under the pointer, with the ghost's press wash and focus ring.
+        Button::icon_only(glyph("X"), "Close", ButtonSize::IconLg)
+            .variant(ButtonVariant::Ghost)
+            .side(TOUCH)
+            .rest_ink(c.foreground.alpha(0.7))
+            .build(t)
+            .key("phone-files-close"),
     );
     let width = window.0.min(416.0);
     let panel = col()
@@ -160,10 +163,10 @@ pub fn files_sheet<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static To
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
         .child(header)
         .child(toolbar)
-        .child(col().key("phone-files-body").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).pt(4.0).child(body))
+        .child(col().key("phone-files-body").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).pt(4.0).child(body).thin_bar(t))
         .child(row().key("phone-files-corner").absolute(0.0, 6.0).w_full().pr(4.0).justify_end().child(x_button));
     layer.push(scrim("phone-files-scrim".into(), c.overlay.alpha(0.8)));
-    layer.push(row().key("phone-files-layer").absolute(0.0, 0.0).w_full().h_full().justify_end().child(close.modal(panel)));
+    layer.push(row().key("phone-files-layer").absolute(0.0, 0.0).w_full().h_full().justify_end().child(close.surface(panel)));
 }
 
 fn start_create<S>(s: &mut S, lens: Lens<S>, dir: Option<String>, kind: Kind, tx: &mut Tx) {
@@ -176,7 +179,7 @@ fn start_create<S>(s: &mut S, lens: Lens<S>, dir: Option<String>, kind: Kind, tx
 /// The folder path: at the root "Project files", else each folder above as a button.
 fn crumbs<S: 'static>(t: &Tokens, lens: Lens<S>, root: Option<&str>, dir: Option<&str>) -> El {
     let c = &t.colors;
-    let line = |s: &str| text(s.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line();
+    let line = |s: &str| text(s.to_owned()).font(TEXT_XS).color(c.muted_foreground).single_line();
     let (Some(root), Some(dir)) = (root, dir) else { return line("") };
     if root == dir {
         return line("Project files");
@@ -195,11 +198,11 @@ fn crumbs<S: 'static>(t: &Tokens, lens: Lens<S>, root: Option<&str>, dir: Option
             .child(line(name_of(&path)).px(4.0).role("button").on_press(move |s: &mut S| lens(s).browse(to.clone())))
             .child(icon(glyph("ChevronRight"), 12.0).color(c.muted_foreground).a11y_hidden());
     }
-    out.child(text(name_of(dir).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).px(4.0).single_line())
+    out.child(text(name_of(dir).to_owned()).font(TEXT_XS).color(c.foreground).px(4.0).single_line())
 }
 
 fn note(t: &Tokens, s: &str) -> El {
-    row().w_full().justify_center().px(16.0).py(32.0).child(text(s.to_owned()).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground))
+    row().w_full().justify_center().px(16.0).py(32.0).child(text(s.to_owned()).font(TEXT_SM).color(t.colors.muted_foreground))
 }
 
 fn body<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, dir: Option<&str>, hooks: PhoneHooks<S>) -> El {
@@ -225,7 +228,7 @@ fn body<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, dir: Option
             .gap(8.0)
             .px(16.0)
             .py(32.0)
-            .child(text(message.clone()).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground))
+            .child(text(message.clone()).font(TEXT_SM).color(t.colors.muted_foreground))
             .child({
                 let d = dir.to_owned();
                 crate::Button::new("Retry")
@@ -244,9 +247,10 @@ fn body<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, dir: Option
 
 fn name_field<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, label: &str, placeholder: &str) -> El {
     let c = &t.colors;
-    text_input(&x.name, sans(14.0, 400.0, 20.0))
+    text_input(&x.name, TEXT_SM)
         .key(PHONE_NAME_KEY)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -255,7 +259,7 @@ fn name_field<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, label
         .px(12.0)
         .radius(6.0)
         .border(1.0, c.input)
-        .on_edit(move |s: &mut S| &mut lens(s).name)
+        .on_edit_menu(move |s: &mut S| &mut lens(s).name)
         .on_input_key(move |s: &mut S, key, _tx| match key.key {
             Key::Enter => {
                 lens(s).submit();
@@ -288,7 +292,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
         .child(icon(glyph_icon, 18.0).a11y_hidden())
         .child(
             text(entry.name.clone())
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(if entry.ignored { c.muted_foreground } else { c.foreground })
                 .grow(1.0)
                 .min_w(0.0)

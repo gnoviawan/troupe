@@ -43,6 +43,16 @@ impl State {
         env: &mut Env<'_>,
     ) {
         let session_id = env.new_id("launch");
+        self.insert_launch_placeholder(session_id, &launch, env);
+    }
+
+    /// The placeholder `create_launch_placeholder` makes, under an id the caller chose.
+    pub(crate) fn insert_launch_placeholder(
+        &mut self,
+        session_id: String,
+        launch: &LaunchPlaceholder,
+        env: &mut Env<'_>,
+    ) {
         let blocks: Vec<Value> = launch
             .get("initialUserBlocks")
             .and_then(Value::as_array)
@@ -103,9 +113,20 @@ impl State {
         self.messages.remove(session_id);
         self.launching_session_ids.remove(session_id);
         self.prompt_queues.remove(session_id);
+        // Held steers live outside the queue: they go with it.
+        self.book.parked_steers.remove(session_id);
+        self.book.steers.remove(session_id);
         if self.active_session_id.as_deref() == Some(session_id) {
             self.active_session_id = None;
         }
+    }
+
+    /// `finalizeChatLaunch`: what was queued behind the launch waits in the chat that replaced it.
+    pub fn move_prompt_queue(&mut self, from: &str, to: &str) {
+        let Some(mut queue) = self.prompt_queues.remove(from) else { return };
+        let into = self.prompt_queues.entry(to.to_owned()).or_default();
+        queue.append(into);
+        *into = queue;
     }
 
     /// `seedLaunchUserMessage`: the launcher's first prompt opens the turn,

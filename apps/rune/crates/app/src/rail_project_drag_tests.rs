@@ -46,12 +46,6 @@ fn grouped_collapsed() -> Runtime<State> {
     grouped_collapsed_with_fold(false)
 }
 
-/// `grouped_collapsed`, with Work itself folded. The narrow rail still flattens and draws its
-/// rows, while expanding the rail hides them inside the folded group.
-fn grouped_collapsed_folded() -> Runtime<State> {
-    grouped_collapsed_with_fold(true)
-}
-
 fn grouped_collapsed_with_fold(folded: bool) -> Runtime<State> {
     let mut s = connected();
     s.apply(read_reply(1, json!({ "version": 3, "railExpanded": false, "sidePanelVisible": true, "sidePanelWidth": 420 })));
@@ -70,7 +64,7 @@ fn grouped_collapsed_with_fold(folded: bool) -> Runtime<State> {
 
 fn order(rt: &Runtime<State>) -> Vec<&str> {
     rt.state
-        .projects
+        .session.projects
         .store
         .projects
         .iter()
@@ -80,7 +74,7 @@ fn order(rt: &Runtime<State>) -> Vec<&str> {
 
 fn prefs_writes(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -282,7 +276,7 @@ fn the_fallback_clears_a_lift_whose_row_is_gone() {
     };
     // The row leaves the tree mid-settle (its project was removed elsewhere): only the
     // React-compatible 1.2 s fallback may clear the lift.
-    rt.state.projects.store.projects.retain(|p| p.id != "p-a");
+    rt.state.session.projects.store.projects.retain(|p| p.id != "p-a");
     let (changed, wake) = tick(&mut rt.state, fallback_at - 0.5);
     assert!(!changed && wake == Some(fallback_at), "a missing row waits for the fallback");
     let (changed, _) = tick(&mut rt.state, fallback_at + 0.01);
@@ -298,10 +292,10 @@ fn a_project_dragged_into_a_group_joins_it_and_persists() {
     let beta = center(&rt, "project-item-p-b");
     let to = (beta.0, beta.1 + 4.0);
     drag(&mut rt, from, to, |_| {});
-    let group = &rt.state.projects.store.groups[0];
+    let group = &rt.state.session.projects.store.groups[0];
     assert_eq!(group.project_ids, ["p-a", "p-b", "p-c"], "gamma joins the group at the end");
     assert_eq!(
-        rt.state.projects.store.projects.iter().filter(|p| !group.project_ids.contains(&p.id)).count(),
+        rt.state.session.projects.store.projects.iter().filter(|p| !group.project_ids.contains(&p.id)).count(),
         0
     );
     assert_eq!(prefs_writes(&rt).len(), 1);
@@ -314,7 +308,7 @@ fn reordering_within_a_group_commits_the_group_order() {
     let beta = center(&rt, "project-item-p-b");
     let to = (from.0, beta.1 + 8.0);
     drag(&mut rt, from, to, |_| {});
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-b", "p-a"]);
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-b", "p-a"]);
     assert_eq!(order(&rt), ["p-a", "p-b", "p-c"], "the registry order is untouched");
     assert_eq!(prefs_writes(&rt).len(), 1);
 }
@@ -326,7 +320,7 @@ fn a_project_dragged_out_of_a_group_lands_in_the_root() {
     let gamma = center(&rt, "project-item-p-c");
     let to = (gamma.0, gamma.1 + 8.0);
     drag(&mut rt, from, to, |_| {});
-    let group = &rt.state.projects.store.groups[0];
+    let group = &rt.state.session.projects.store.groups[0];
     assert_eq!(group.project_ids, ["p-b"], "alpha left the group");
     assert_eq!(order(&rt), ["p-c", "p-a", "p-b"], "the root order leads, grouped beta keeps its place after");
     assert_eq!(prefs_writes(&rt).len(), 1);
@@ -344,6 +338,23 @@ fn a_drag_in_the_collapsed_rail_reorders_and_persists() {
 }
 
 #[test]
+fn a_drag_in_the_collapsed_rail_reorders_while_a_filter_query_waits() {
+    // The collapsed rail lists every project whatever the query, so its rows still drag; the
+    // query stays for when the rail expands.
+    let mut rt = collapsed();
+    rt.update(|s, _| s.rail.filter = Some(rune::TextEdit::new("gamma")));
+    rt.frame(0.016);
+    assert!(rt.state.rail_filtering() && !rt.state.rail_filter_applied());
+    let from = center(&rt, "project-item-p-a");
+    let gamma = center(&rt, "project-item-p-c");
+    let to = (from.0, gamma.1 + 8.0);
+    drag(&mut rt, from, to, |_| {});
+    assert_eq!(order(&rt), ["p-b", "p-c", "p-a"]);
+    assert_eq!(prefs_writes(&rt).len(), 1);
+    assert_eq!(rt.state.rail.filter.as_ref().map(|f| f.text.as_str()), Some("gamma"));
+}
+
+#[test]
 fn a_small_downward_drag_on_a_collapsed_groups_last_row_stays_in_it() {
     let mut rt = grouped_collapsed();
     let (x, y) = center(&rt, "project-item-p-b");
@@ -352,7 +363,7 @@ fn a_small_downward_drag_on_a_collapsed_groups_last_row_stays_in_it() {
     drag(&mut rt, from, to, |rt| {
         assert!(rt.state.rail.project_drag.as_ref().is_some_and(|d| d.moving), "five points engages the drag");
     });
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a", "p-b"], "beta never leaves Work");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a", "p-b"], "beta never leaves Work");
     assert_eq!(order(&rt), ["p-a", "p-b", "p-c"]);
     assert!(prefs_writes(&rt).is_empty(), "a no-op drop inside the same group writes nothing");
 }
@@ -364,7 +375,7 @@ fn a_collapsed_root_project_appends_to_the_end_of_a_group() {
     let beta = center(&rt, "project-item-p-b");
     let to = (beta.0, beta.1 + 8.0);
     drag(&mut rt, from, to, |_| {});
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a", "p-b", "p-c"], "gamma appends to Work");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a", "p-b", "p-c"], "gamma appends to Work");
     assert_eq!(prefs_writes(&rt).len(), 1);
 }
 
@@ -382,7 +393,7 @@ fn removing_a_group_mid_drag_drops_its_rect_and_the_drop_still_commits() {
     rt.state.projects_step(ProjectEvent::RemoveGroup("g-1".to_owned(), false));
     rt.frame(0.048);
     rt.frame(0.064);
-    assert!(rt.state.projects.store.groups.is_empty(), "the group is gone");
+    assert!(rt.state.session.projects.store.groups.is_empty(), "the group is gone");
 
     let alpha = center(&rt, "project-item-p-a");
     let to = (alpha.0, alpha.1 - 5.0);
@@ -396,7 +407,7 @@ fn removing_a_group_mid_drag_drops_its_rect_and_the_drop_still_commits() {
 }
 
 #[test]
-fn a_density_change_mid_drag_drops_expanded_group_rects() {
+fn a_density_change_mid_drag_replaces_expanded_group_rects() {
     let mut rt = grouped();
     let stale = rt.state.rail.project_drag_geometry.groups.get("g-1").copied().expect("the group rect was measured");
     let from = center(&rt, "project-item-p-c");
@@ -407,6 +418,7 @@ fn a_density_change_mid_drag_drops_expanded_group_rects() {
     assert!(rt.state.rail.project_drag.as_ref().is_some_and(|d| d.moving), "the drag is in flight");
 
     rt.state.layout.record.rail_expanded = false;
+    rt.invalidate();
     rt.frame(0.048);
     rt.frame(0.064);
     let at = (stale[0] + stale[2] / 2.0, stale[1] + stale[3].min(45.0));
@@ -414,10 +426,13 @@ fn a_density_change_mid_drag_drops_expanded_group_rects() {
     rt.frame(0.080);
 
     assert!(rt.state.rail.project_drag.is_none(), "the density change cancels the gesture");
-    assert!(rt.state.rail.project_drag_geometry.groups.is_empty(), "undrawn group rects are forgotten");
+    // The collapsed rail draws its groups too (`RailGroupIconRow`), so the group's rect is
+    // measured again there, not kept from the expanded rail.
+    let group = rt.state.rail.project_drag_geometry.groups.get("g-1").copied();
+    assert!(group.is_some_and(|rect| rect != stale), "the collapsed block's rect replaces the expanded one: {group:?}");
     rt.pointer_up(at.0, at.1);
     settle(&mut rt);
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a", "p-b"], "the stale rect cannot re-home the root project");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a", "p-b"], "the stale rect cannot re-home the root project");
     assert!(prefs_writes(&rt).is_empty(), "dropping a lone root project in place writes nothing");
 }
 
@@ -436,34 +451,31 @@ fn an_expanded_grouped_drag_cancelled_by_collapsing_writes_nothing() {
     release_drag_at(&mut rt, "p-a", (28.0, 278.0));
     settle(&mut rt);
 
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a", "p-b"], "alpha stays in Work");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a", "p-b"], "alpha stays in Work");
     assert_eq!(order(&rt), ["p-a", "p-b", "p-c"], "the registry order is unchanged");
     assert!(prefs_writes(&rt).is_empty(), "a density-cancelled drop writes nothing");
 }
 
 #[test]
 fn a_collapsed_grouped_drag_cancelled_by_expanding_writes_nothing() {
-    let mut rt = grouped_collapsed_folded();
+    let mut rt = grouped_collapsed();
     let from = center(&rt, "project-item-p-a");
     rt.pointer_down(from.0, from.1);
     rt.frame(0.016);
     rt.pointer_move(from.0, from.1 + 5.0);
     rt.frame(0.032);
     assert!(rt.state.rail.project_drag.as_ref().is_some_and(|d| d.moving), "the drag is in flight");
-    assert!(rt.state.rail.project_drag_geometry.projects.contains_key("p-a"), "the flat row was measured");
+    assert!(rt.state.rail.project_drag_geometry.projects.contains_key("p-a"), "the collapsed row was measured");
 
     rt.state.layout.record.rail_expanded = true;
-    // In the expanded rail gamma draws at y 318 below folded Work.
-    release_drag_at(&mut rt, "p-a", (28.0, 318.0));
+    // Below the expanded rail's rows, under the last one.
+    let gamma = center(&rt, "project-item-p-c");
+    release_drag_at(&mut rt, "p-a", (28.0, gamma.1 + 40.0));
     settle(&mut rt);
 
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a", "p-b"], "alpha stays in folded Work");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a", "p-b"], "alpha stays in Work");
     assert_eq!(order(&rt), ["p-a", "p-b", "p-c"], "the registry order is unchanged");
     assert!(prefs_writes(&rt).is_empty(), "a density-cancelled drop writes nothing");
-    assert!(
-        !rt.state.rail.project_drag_geometry.projects.contains_key("p-a"),
-        "the folded group's undrawn row rect is forgotten"
-    );
 }
 
 #[test]
@@ -491,7 +503,7 @@ fn a_density_changed_release_without_an_intervening_move_writes_nothing() {
     settle(&mut rt);
 
     assert!(rt.state.rail.project_drag.is_none(), "the density change cancels the gesture");
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a", "p-b"], "alpha stays in Work");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a", "p-b"], "alpha stays in Work");
     assert_eq!(order(&rt), ["p-a", "p-b", "p-c"], "the registry order is unchanged");
     assert!(prefs_writes(&rt).is_empty(), "a density-cancelled drop writes nothing");
 }
@@ -561,8 +573,8 @@ fn a_collapsed_project_appends_across_groups() {
     let beta = center(&rt, "project-item-p-b");
     let to = (beta.0, beta.1 + 8.0);
     drag(&mut rt, from, to, |_| {});
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a", "p-b", "p-c"], "gamma appends to Work");
-    assert!(rt.state.projects.store.groups[1].project_ids.is_empty(), "gamma leaves Play");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a", "p-b", "p-c"], "gamma appends to Work");
+    assert!(rt.state.session.projects.store.groups[1].project_ids.is_empty(), "gamma leaves Play");
     assert_eq!(prefs_writes(&rt).len(), 1);
 }
 
@@ -630,7 +642,7 @@ fn groups_reorder_by_their_headers() {
     let first = center(&rt, "rail-group-g-1");
     let to = (from.0, first.1 - 8.0);
     drag(&mut rt, from, to, |_| {});
-    let ids: Vec<&str> = rt.state.projects.store.groups.iter().map(|g| g.id.as_str()).collect();
+    let ids: Vec<&str> = rt.state.session.projects.store.groups.iter().map(|g| g.id.as_str()).collect();
     assert_eq!(ids, ["g-2", "g-1"], "Play moves above Work");
     assert_eq!(prefs_writes(&rt).len(), 1);
 }

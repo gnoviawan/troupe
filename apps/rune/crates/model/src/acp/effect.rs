@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::picks_on_the_way::PickSeq;
 use super::answer::Answer;
 use super::auth_retry::{AuthRetryId, OnDemand};
 use super::create::CreateId;
@@ -54,6 +55,13 @@ pub enum Effect {
         #[serde(skip_serializing_if = "Option::is_none")]
         display_blocks: Option<Vec<Value>>,
     },
+    /// Send `steer_prompt`, then `Event::SteerSettled` with its outcome.
+    SteerPrompt {
+        agent_id: String,
+        session_id: String,
+        blocks: Vec<Value>,
+        steer_id: String,
+    },
     /// Send `session/cancel` for the session's turn or the agent's own work.
     CancelPrompt {
         agent_id: String,
@@ -88,6 +96,9 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
         mode_id: String,
+        /// The user picked it: it is saved for the agent and is the chat's own.
+        #[serde(skip_serializing)]
+        pick: Option<PickSeq>,
         /// The run that sent it, which its outcome moves on.
         #[serde(skip_serializing)]
         run: Option<RunId>,
@@ -100,8 +111,9 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
         model_id: String,
+        /// The user picked it: it is saved for the agent and is the chat's own.
         #[serde(skip_serializing)]
-        persist: bool,
+        pick: Option<PickSeq>,
         /// The id of the session's model-category option when it was sent.
         #[serde(skip_serializing)]
         model_option: Option<Value>,
@@ -119,15 +131,19 @@ pub enum Effect {
         session_id: String,
         config_id: String,
         value: Value,
+        /// The user picked it: it is saved for the agent and is the chat's own.
         #[serde(skip_serializing)]
-        persist: bool,
-        /// The model the session ran when the value was sent.
+        pick: Option<PickSeq>,
+        /// The models the session may run when the agent takes the value (`models_to_be`).
         #[serde(skip_serializing)]
-        model_at_request: Option<String>,
+        models_at_request: Vec<String>,
         #[serde(skip_serializing)]
         is_model: bool,
         #[serde(skip_serializing)]
         run: Option<RunId>,
+        /// Sent again after an authenticate on demand (`withAuthRetry`).
+        #[serde(skip_serializing)]
+        retried: bool,
     },
     /// Free the session's transcript once the `PersistSession` before this
     /// effect has read it: send `Event::DropSessionTranscript` before the
@@ -220,7 +236,13 @@ pub enum Effect {
     /// Save the remembered auth method per config.
     PersistAuthMethods { methods: BTreeMap<String, String> },
     /// Show a toast; `level` is `error`, `warning` or `success`.
-    Toast { level: String, message: String },
+    Toast {
+        level: String,
+        message: String,
+        /// The line under the message (`toast`'s `description`), when the toast has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
     /// Ask the browser policy views to re-read: a hint may have been lost.
     RequestBrowserPolicyResync,
     /// Hand a `browser_policy_changed` hint to the policy views.
@@ -238,10 +260,13 @@ pub enum Effect {
     /// No session drives this browser tab any more.
     UntrackAgentTab { tab_id: String },
     /// Open the agent's browser tab in the workspace (desktop only).
+    /// `project_id` is the event's project. `None` means the app uses the project on screen.
     OpenAgentBrowserTab {
         tab_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<String>,
     },
     /// Close the agent's browser tab and its browser session (desktop only).
     CloseAgentBrowserTab { tab_id: String },
@@ -251,8 +276,16 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
     },
-    /// Delete the files the app staged for the session (pasted images).
-    DeleteSessionTempFiles { session_id: String },
+    /// Delete the files the app staged for the session (pasted images), except
+    /// the ones a prompt that still waits links (`queued`, as `file://` URIs).
+    /// `deleted` when the chat itself is gone, not only closed.
+    DeleteSessionTempFiles {
+        session_id: String,
+        #[serde(default, skip_serializing)]
+        deleted: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        queued: Vec<String>,
+    },
     /// Send the user's answer to a prompt; hand a refusal back as
     /// `Event::AnswerFailed`.
     Answer(Answer),
@@ -348,6 +381,17 @@ pub enum Effect {
         session_id: String,
         #[serde(skip_serializing)]
         read: PayloadRead,
+    },
+    /// Read which agents run on the host and which chats each one has, then send
+    /// `Event::AgentCommandDone` with the list, or `AgentCommandFailed`.
+    ListHostAgents {
+        #[serde(skip_serializing)]
+        open: super::history::OpenId,
+    },
+    /// Read the agent configs again, send them with `Event::AgentConfigsChanged`, then
+    /// `Event::AgentConfigsRead` with `open`, also when the read failed.
+    ReadAgentConfigs {
+        open: super::history::OpenId,
     },
     /// Read the session's payload again from the host
     /// (`reloadSessionPayloadFromHost`), then send `Event::SessionPayloadRead`
@@ -520,6 +564,7 @@ impl Effect {
             self,
             Self::SetMode { retried: true, .. }
                 | Self::SetModel { retried: true, .. }
+                | Self::SetConfigOption { retried: true, .. }
                 | Self::ListSessions { retried: true, .. }
                 | Self::ImportAgentSession { retried: true, .. }
                 | Self::NewSession { retried: true, .. }

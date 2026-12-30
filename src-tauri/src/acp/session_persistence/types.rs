@@ -12,7 +12,7 @@ pub enum PersistedSessionStatus {
 /// (AD-1): `LocalAlias > BackgroundGenerated > AgentSupplied >
 /// DerivedFirstMessage > Untitled`. Once `title_source ==
 /// BackgroundGenerated`, subsequent `session_info_update` events do NOT
-/// overwrite the title. `LocalAlias` is a user rename of a quick chat; it is
+/// overwrite the title. `LocalAlias` is a user rename of a chat (project or quick); it is
 /// the highest precedence so a user-chosen name always wins.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +34,9 @@ pub enum SessionKind {
     #[default]
     Project,
     Quick,
+    /// A crew member's home chat, in the lists sent to clients only (see
+    /// [`crate::crew::listing`]). Never stored: a record keeps `Quick`.
+    Crew,
 }
 
 /// `true` when `kind` is a project chat, so the field is omitted on the wire.
@@ -161,6 +164,12 @@ pub struct SessionMetadata {
     /// loads with `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sweep_checkpoint: Option<SweepCheckpoint>,
+    /// `tool-calls.jsonl` length at which the host-start open-work reconcile
+    /// (see `open_work.rs`) left no sub-agent record or tool call open.
+    /// Host-internal: never on `SessionIndexEntry` or any wire type.
+    /// Additive: old metadata loads with `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_work_checkpoint: Option<u64>,
     /// The previous session id this session continues from, when it was
     /// created by an in-chat agent switch (the `agent_switch` marker's
     /// `newSessionId` target). Stamped by `record_agent_switch` on the NEW
@@ -184,9 +193,30 @@ pub struct SessionMetadata {
     /// tool. Absent on chats a person started and on old records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// The ids of the MCP servers this chat runs with, as entries of the
+    /// host's one MCP server list (`shared/lww/acp/mcp-servers`). Ids only:
+    /// a server's env and headers can hold secrets and never land here.
+    /// `None` when no open or client ever set a list (old records too);
+    /// `Some(vec![])` is a chat that runs with none. Checked on load (see
+    /// `mcp_list::deserialize_ids`). Host-internal: never on
+    /// `SessionIndexEntry`; clients read it with `get_chat_mcp_servers`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::mcp_list::deserialize_ids"
+    )]
+    pub mcp_server_ids: Option<Vec<String>>,
 }
 
 impl SessionMetadata {
+    /// Whether the chat holds a message, as far as is known. After a crash its
+    /// log can be ahead of the saved counts; it is not counted anew then until
+    /// the chat opens again, and may hold one.
+    #[must_use]
+    pub fn may_have_messages(&self) -> bool {
+        self.message_count > 0 || (!self.fold_counted && self.last_seq > 0)
+    }
+
     pub(super) fn adopt_fold_counts(&mut self, counts: FoldCounts) {
         self.message_count = counts.message_count;
         self.tool_count = counts.tool_count;
@@ -260,7 +290,8 @@ pub struct SessionIndexEntry {
     /// can collapse a switch chain into one conversation row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continued_from: Option<String>,
-    /// `quick` for a chat with no project. Absent on old records.
+    /// `quick` for a chat with no project, `crew` for a crew member's home
+    /// chat as a client's chat list gets it. Absent on old records.
     #[serde(default, skip_serializing_if = "is_project_kind")]
     pub kind: SessionKind,
     /// Host-minted folder id. See [`SessionMetadata::quick_chat_id`].

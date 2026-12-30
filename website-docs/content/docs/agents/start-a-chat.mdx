@@ -18,7 +18,7 @@ Use any of these:
 - Press `Ctrl+T` (`Cmd+T` on macOS). In a browser tab, the default key is `Alt+T`, because the browser keeps `Ctrl+T` for itself.
 - Click **New chat** at the top of the sidebar.
 - Click the **+** at the end of a project's row in the sidebar (**New chat in** _project_). The chat opens in that project.
-- Open the command palette with `Ctrl+K` (`Cmd+K` on macOS) and choose **New chat**. The palette also has **Launch Agent**. That item opens an agent's own text interface in a terminal instead of a chat.
+- Open the command palette with `Ctrl+K` (`Cmd+K` on macOS) and choose **New chat**. The palette also has **Launch agent**. That item opens an agent's own text interface in a terminal instead of a chat.
 
 A new chat opens as a tab in the active pane. It uses the agent you used last, with the model and options you picked for it. The middle of the tab asks "What should we do in _project_?" above the message box. When you send your first message, the message box moves to the bottom of the tab. If the pane already shows an empty chat of the project, Troupe goes to that chat instead of opening another one.
 
@@ -103,8 +103,20 @@ A quick chat starts on the agent you used last, the same as a new chat in a proj
 
 A quick chat has no project, so it has no terminals, Git, file explorer, snapshots, canvas, or automations. While it is open, the **Explorer**, **Changes**, and **GitHub** buttons at the right edge are hidden. A quick chat cannot open in a split pane.
 
-Right-click a quick chat in the sidebar, or click its **…** button, for its menu. **Rename** changes its title. **Delete chat** deletes the chat and its folder, with any files the agent made there. Troupe asks you to confirm first.
+Right-click a quick chat in the sidebar, or click its **…** button, for its menu. **Rename** changes its title (see [Rename a chat](#rename-a-chat)). **Delete chat** deletes the chat and its folder, with any files the agent made there. Troupe asks you to confirm first.
+
+## Rename a chat
+
+You can rename any chat in a project, and any quick chat:
+
+- Right-click the chat in the sidebar, or click its **…** button, and choose **Rename**.
+- Or select the chat in the sidebar with the keyboard and press **F2**.
+- On a phone, tap ⋯ at the right of the chat, or press and hold it, and tap **Rename chat**.
+
+Type the new title. Press **Enter**, or click away, to save it. Press **Escape** to keep the old title. A blank title changes nothing.
+
+A title you choose stays: the agent does not replace it later with a title of its own. If Troupe cannot save the new title, the chat keeps its old title and Troupe tells you.
 
 ### Older chats
 
-Chats that an older version of Troupe kept without a project are listed under **Older chats** at the bottom of the sidebar. Click **Older chats** to open the list. You can read these chats, but not continue them. **Delete chat** removes the chat but keeps the files in its folder.
+Chats that an older version of Troupe kept without a project are listed under **Older chats** at the bottom of the sidebar. Click **Older chats** to open the list. You can read these chats, but not continue or rename them. **Delete chat** removes the chat but keeps the files in its folder.

@@ -13,6 +13,8 @@ const SUBAGENT_META_KEY: &str = "termul/subagent";
 const SUBAGENT_CONTROL_META_KEY: &str = "termul/subagentControl";
 const MAX_PARENT_ID_CHARS: usize = 512;
 const MAX_MESSAGE_ID_CHARS: usize = 256;
+/// Longest parent sender label kept; matches host `subagents::MAX_TEXT_CHARS`.
+const MAX_SENDER_CHARS: usize = 512;
 const MAX_SUBAGENT_TEXT_CHARS: usize = 8_000;
 const MAX_SUBAGENT_MESSAGES: usize = 200;
 /// The warn log and the orphan log remember this many keys.
@@ -447,10 +449,22 @@ fn bounded_message_id(id: Option<&Value>) -> Option<String> {
     fits.then(|| id.to_owned())
 }
 
-fn message(seq: f64, timestamp: f64, text: &str, message_id: Option<String>) -> Value {
+/// `boundedSender`: the parent agent's label, trimmed and counted in code points.
+pub(crate) fn bounded_sender(sender: Option<&Value>) -> Option<String> {
+    let sender = sender?.as_str()?.trim();
+    let fits = !sender.is_empty()
+        && js::len(sender) <= 2 * MAX_SENDER_CHARS
+        && sender.chars().count() <= MAX_SENDER_CHARS;
+    fits.then(|| sender.to_owned())
+}
+
+fn message(seq: f64, timestamp: f64, text: &str, message_id: Option<String>, sender: Option<String>) -> Value {
     let mut message = json!({ "seq": seq, "timestamp": timestamp, "text": text });
     if let Some(id) = message_id {
         message["messageId"] = json!(id);
+    }
+    if let Some(sender) = sender {
+        message["sender"] = json!(sender);
     }
     message
 }
@@ -469,6 +483,7 @@ fn parse_messages(value: &Value) -> Option<Value> {
                 timestamp,
                 text,
                 bounded_message_id(entry.get("messageId")),
+                bounded_sender(entry.get("sender")),
             ))
         })
         .collect();
@@ -496,27 +511,33 @@ fn bound_messages(messages: Vec<Value>) -> Vec<Value> {
     kept
 }
 
-/// `subagentChunkText`: the text an agent text chunk adds.
-pub(crate) fn chunk_text(role_is_agent: bool, content: &Value) -> Option<&str> {
-    if !role_is_agent || content.get("type").and_then(Value::as_str) != Some("text") {
+/// `subagentChunkText`: the text a chunk adds: an agent text chunk, or a `user` text chunk
+/// stamped with a parent `sender` (`subagent_send`), with that sender. Thought, unattributed
+/// user echoes and non-text chunks add nothing.
+pub(crate) fn chunk_text<'a>(role_is_agent: bool, content: &'a Value, sender: Option<&Value>) -> Option<(&'a str, Option<String>)> {
+    if content.get("type").and_then(Value::as_str) != Some("text") {
         return None;
     }
-    content
-        .get("text")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
+    let text = content.get("text").and_then(Value::as_str).filter(|text| !text.is_empty())?;
+    match (role_is_agent, bounded_sender(sender)) {
+        (true, None) => Some((text, None)),
+        (false, Some(sender)) => Some((text, Some(sender))),
+        _ => None,
+    }
 }
 
 /// `withSubagentText`: add a chunk to the dispatch call's messages. It opens
 /// a new message on a new ACP message id, or when one of the subagent's
-/// calls arrived after the last message started.
+/// calls arrived after the last message started. A parent follow-up (with a
+/// `sender`) always opens its own message, and the next agent chunk opens a
+/// fresh one after it.
 pub(crate) fn with_text(
     call: &mut Object,
     text: &str,
-    stamp: (f64, f64, Option<&Value>),
+    stamp: (f64, f64, Option<&Value>, Option<String>),
     calls: &[Object],
 ) {
-    let (seq, timestamp, message_id) = stamp;
+    let (seq, timestamp, message_id, sender) = stamp;
     let mut messages = call
         .get("subagentMessages")
         .and_then(Value::as_array)
@@ -526,6 +547,8 @@ pub(crate) fn with_text(
     let own_id = call.get("toolCallId");
     let opens = match messages.last() {
         None => true,
+        Some(_) if sender.is_some() => true,
+        Some(last) if last.get("sender").is_some_and(|s| !s.is_null()) => true,
         Some(last) => {
             let last_seq = last["seq"].as_f64().unwrap_or(f64::NAN);
             message_id
@@ -542,7 +565,7 @@ pub(crate) fn with_text(
         }
     };
     if opens {
-        messages.push(message(seq, timestamp, text, message_id));
+        messages.push(message(seq, timestamp, text, message_id, sender));
     } else if let Some(last) = messages.last_mut() {
         let joined = format!("{}{text}", last["text"].as_str().unwrap_or_default());
         last["text"] = json!(joined);

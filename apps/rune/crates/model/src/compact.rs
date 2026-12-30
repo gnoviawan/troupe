@@ -148,3 +148,7 @@ impl CompactRequest {
 #[cfg(test)]
 #[path = "compact_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "compact_props_tests.rs"]
+mod props_tests;

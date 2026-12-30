@@ -34,7 +34,7 @@ mod imp {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
+    use rune::native_surface::{ByteFrame, ColorGamut, ColorInfo, Format, Matrix, Transfer};
     use rune::{El, NativeSurface, SurfaceFit, Waker};
 
     use super::Meta;
@@ -132,7 +132,7 @@ mod imp {
             width: meta.width,
             height: meta.height,
             format: Format::Nv12Video,
-            color: ColorInfo { matrix: Matrix::Bt709, transfer: Transfer::Bt709 },
+            color: ColorInfo { matrix: Matrix::Bt709, transfer: Transfer::Bt709, gamut: ColorGamut::Srgb },
             planes: [planes, uv],
         }
     }
@@ -253,8 +253,11 @@ mod imp {
             }
         }
 
-        /// `el` showing the picture.
+        /// `el` showing the picture. A surface has no image pixels, so the height
+        /// follows the frame. The caller still caps it with `max_h`.
         pub fn show(&self, el: El) -> El {
+            let ratio = self.0.meta.width as f32 / self.0.meta.height as f32;
+            let el = if ratio.is_finite() && ratio > 0.0 { el.aspect_ratio(ratio) } else { el };
             el.native_surface(&self.0.surface, SurfaceFit::Fit)
         }
     }

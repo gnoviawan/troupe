@@ -120,6 +120,49 @@ fn host_entry_to_desktop_maps_renderer_shape() {
         desktop.status,
         crate::acp::ChatHistoryStatus::Error
     ));
+    assert_eq!(desktop.local_alias, None, "an unnamed chat has no alias flag");
+}
+
+/// A user rename (`LocalAlias`) reaches the desktop history list as
+/// `localAlias: true`, so a folded chain shows "Untitled Chat 2" when the user
+/// chose it; any other title source omits the key.
+#[test]
+fn host_entry_to_desktop_carries_a_local_alias() {
+    let entry = crate::acp::SessionIndexEntry {
+        storage_key: "key".to_string(),
+        session_id: "s-1".to_string(),
+        stable_agent_namespace: None,
+        runtime_agent_id: None,
+        project_id: Some("p-1".to_string()),
+        cwd: "/work".to_string(),
+        title: Some("Untitled Chat 2".to_string()),
+        title_source: Some(crate::acp::session_persistence::TitleSource::LocalAlias),
+        created_at: 1,
+        last_activity_at: 2,
+        status: crate::acp::PersistedSessionStatus::Closed,
+        message_count: 0,
+        tool_count: 0,
+        last_seq: 0,
+        discovered: false,
+        resume_eligible: false,
+        worktree_path: None,
+        worktree_branch: None,
+        model_id: None,
+        model_name: None,
+        log_epoch: None,
+        continued_from: None,
+        kind: crate::acp::session_persistence::SessionKind::Project,
+        quick_chat_id: None,
+        started_by: None,
+    };
+    let json = serde_json::to_value(host_entry_to_desktop(entry.clone())).unwrap();
+    assert_eq!(json["localAlias"], true);
+    let generated = crate::acp::SessionIndexEntry {
+        title_source: Some(crate::acp::session_persistence::TitleSource::BackgroundGenerated),
+        ..entry
+    };
+    let json = serde_json::to_value(host_entry_to_desktop(generated)).unwrap();
+    assert!(json.get("localAlias").is_none());
 }
 
 /// CAP-3 reader parity: the desktop reader serializes the same `modelId` /
@@ -161,6 +204,19 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
     assert_eq!(desktop["modelId"], ws["modelId"]);
     assert_eq!(desktop["modelName"], ws["modelName"]);
 
+    use crate::acp::session_persistence::SessionKind;
+    for (kind, name) in [
+        (SessionKind::Project, serde_json::json!(null)),
+        (SessionKind::Quick, serde_json::json!("quick")),
+        (SessionKind::Crew, serde_json::json!("crew")),
+    ] {
+        entry.kind = kind;
+        let ws = serde_json::to_value(&entry).unwrap();
+        let desktop = serde_json::to_value(host_entry_to_desktop(entry.clone())).unwrap();
+        assert_eq!(ws["kind"], name);
+        assert_eq!(desktop["kind"], name);
+    }
+
     entry.model_id = None;
     entry.model_name = None;
     let ws = serde_json::to_value(&entry).unwrap();
@@ -168,6 +224,39 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
     for json in [&ws, &desktop] {
         assert!(json.get("modelId").is_none());
         assert!(json.get("modelName").is_none());
+    }
+}
+
+#[tokio::test]
+async fn the_desktop_list_and_the_opened_chat_say_a_members_chat_is_a_crew_chat() {
+    use tauri::Manager;
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = crate::crew::listing::listing_tests::sessions_with_member_chat(
+        dir.path(),
+        "desktop-list-ana",
+        "chat-desktop-list-ana",
+    )
+    .await;
+    let app = tauri::test::mock_app();
+    app.manage(HostHistoryStore(Some(sessions)));
+    app.manage(crate::acp::ChatHistoryStore::open(dir.path().join("legacy")).unwrap());
+
+    let reply = acp_history_list(app.state(), app.state()).await.unwrap();
+
+    let rows = serde_json::to_value(reply.data.unwrap().sessions).unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(1));
+    assert_eq!(rows[0]["id"], "chat-desktop-list-ana");
+    assert_eq!(rows[0]["kind"], "crew");
+    assert_eq!(rows[0]["projectId"], "");
+
+    let chat = || "chat-desktop-list-ana".to_string();
+    let full = acp_history_get(chat(), app.state()).await.unwrap();
+    let tail = acp_history_get_tail(chat(), None, app.state());
+    let tail = tail.await.unwrap();
+    for opened in [full, tail] {
+        let opened = opened.data.flatten().expect("the opened chat");
+        assert_eq!(opened["metadata"]["kind"], "quick");
+        assert_eq!(opened["metadata"]["crew"], true);
     }
 }
 
@@ -328,14 +417,14 @@ fn build_file_name_search_args_escapes_glob_metacharacters() {
     // A query containing `*`, `?`, `[`, `]`, `{`, `}`, `\` must not be
     // interpreted as a glob wildcard or alternation. Each metacharacter
     // should be prefixed with a backslash so rg treats it as a literal
-    // substring match.
-    let args = build_file_name_search_args("foo*bar?baz[qux]{a,b}\\z", "/tmp", false);
+    // character of the subsequence.
+    let args = build_file_name_search_args("fo*b?[q]{a,b}\\z", "/tmp", false);
     let iglob_idx = args
         .iter()
         .position(|a| a == "--iglob")
         .expect("--iglob present");
     let pattern = &args[iglob_idx + 1];
-    assert_eq!(pattern, r"**/*foo\*bar\?baz\[qux\]\{a,b\}\\z*");
+    assert_eq!(pattern, r"**/*f*o*\**b*\?*\[*q*\]*\{*a*,*b*\}*\\*z*");
     // The query should still be matched at any directory depth.
     assert!(pattern.starts_with("**/*"));
 }

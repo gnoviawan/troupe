@@ -18,7 +18,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 
 fn calls(rt: &Runtime<State>, want: WsRequestType) -> Vec<(u64, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -238,7 +238,7 @@ fn every_signed_out_refusal_keeps_its_open_accounts() {
     edit(&mut rt, move |s| s.run_refusal_toast(first));
     assert_eq!(rt.state.settings_page().id, "provider", "the first toast's action still opens Accounts");
     assert!(!rt.state.toasts.visible().iter().any(|t| t.id == first));
-    assert_eq!(rt.state.project_ui.accounts.refusal_toasts, vec![second], "the second toast's action is still live");
+    assert_eq!(rt.state.session.project_ui.accounts.refusal_toasts, vec![second], "the second toast's action is still live");
 }
 
 #[test]

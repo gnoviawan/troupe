@@ -165,6 +165,20 @@ pub struct ConnectionRuntime {
     /// Forwarding headers are never edge proof without it: a direct loopback
     /// client can write them itself.
     cloudflared_tunnel_active: Arc<AtomicBool>,
+    /// The durable remote host id `/health` reports, cached on first
+    /// successful load so every probe does not re-read and re-validate
+    /// `remote/identity.json`. Only a loaded id is cached: an absent identity
+    /// is re-checked so the first pairing's write surfaces on the next probe
+    /// (a later `HostIdentity::reset` keeps `old.id`, so a cached value stays
+    /// valid across resets).
+    remote_host_id: Arc<OnceLock<String>>,
+    /// The router this host serves, for `http.invoke` to replay a workspace
+    /// request through in-process. Installed after the router is built and
+    /// cleared when the host stops (the router holds this runtime, so a kept
+    /// handle would keep both alive).
+    http_bridge: Arc<parking_lot::RwLock<Option<axum::Router>>>,
+    /// The `/terminal/ws` connections' votes on whether the host is hidden.
+    pub terminal_visibility: crate::web::terminal_ws::HostVisibility,
 }
 
 impl ConnectionRuntime {
@@ -184,7 +198,30 @@ impl ConnectionRuntime {
             remote_auth_dir: None,
             remote_auth: Arc::new(OnceLock::new()),
             cloudflared_tunnel_active: Arc::new(AtomicBool::new(false)),
+            remote_host_id: Arc::new(OnceLock::new()),
+            http_bridge: Arc::new(parking_lot::RwLock::new(None)),
+            terminal_visibility: crate::web::terminal_ws::HostVisibility::default(),
         }
+    }
+
+    /// Install the router `http.invoke` replays requests through.
+    pub fn install_http_bridge(&self, router: axum::Router) {
+        *self.http_bridge.write() = Some(router);
+    }
+
+    /// Drop the installed router (host stop).
+    pub fn clear_http_bridge(&self) {
+        self.http_bridge.write().take();
+    }
+
+    /// The router to replay an `http.invoke` request through, while the host
+    /// serves one.
+    #[must_use]
+    pub fn http_bridge(&self) -> Option<axum::Router> {
+        if self.shutdown.is_stopping() {
+            return None;
+        }
+        self.http_bridge.read().clone()
     }
 
     #[must_use]
@@ -224,6 +261,24 @@ impl ConnectionRuntime {
         let opened = RemoteAuth::shared(dir.clone()).ok()?;
         let _ = self.remote_auth.set(opened.clone());
         Some(self.remote_auth.get().cloned().unwrap_or(opened))
+    }
+
+    /// The durable remote host id, when this host already carries one.
+    /// Read-only like [`HostIdentity::load_existing`]: a probe never creates
+    /// identity state. The loaded id is cached — it is stable for the life of
+    /// the identity file (a reset keeps `old.id`) — while `None` is never
+    /// cached, so an identity created after boot is picked up.
+    #[must_use]
+    pub fn remote_host_id(&self) -> Option<String> {
+        if let Some(cached) = self.remote_host_id.get() {
+            return Some(cached.clone());
+        }
+        let dir = self.remote_auth_dir.as_ref()?;
+        let id = crate::web::auth::identity::HostIdentity::load_existing(dir)
+            .ok()
+            .map(|identity| identity.id)?;
+        let _ = self.remote_host_id.set(id.clone());
+        Some(id)
     }
 }
 

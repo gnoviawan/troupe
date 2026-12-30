@@ -3,7 +3,7 @@
 //! for_each or a step in its body, timing, the decide actions while the run is parked on the
 //! step, the decision or the error, and the output, which folds away and copies.
 
-use model::automations::format::{format_date_time, trigger_label};
+use model::automations::format::{format_date_time, stop_reason_text, trigger_label};
 use model::automations::inspect::{
     OUTPUT_PREVIEW_BYTES, approval_message, output_preview, parked_here, step_decision, step_facts,
 };
@@ -11,8 +11,9 @@ use model::automations::run::{LoopRun, Overlay, StepView};
 use model::automations::{NodeKind, Run, RunTrigger, Step, TRIGGER, kinds};
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::automations::{glyph, kind_icon, step_glyph, step_tone, tone};
-use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, write_gate};
 
 use crate::State;
@@ -26,7 +27,7 @@ fn status_badge(t: &Tokens, status: StepView) -> El {
         .child(step_glyph(t, status, 14.0))
         .child(
             text(status.label())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(tone(t, step_tone(status))),
         )
 }
@@ -68,6 +69,8 @@ fn iteration_picker(t: &Tokens, loop_id: &str, lp: &LoopRun, in_body: bool, phon
             .radius(6.0)
             .items_center()
             .fill(if on { c.keycap_fill } else { c.background })
+            .hover(c.foreground.alpha(0.03))
+            .press(c.foreground.alpha(0.06))
             .child(step_glyph(t, *view, 12.0))
             .child(text(format!("{}", index + 1)).font(TEXT_XS).color(if on {
                 c.foreground
@@ -88,14 +91,14 @@ fn iteration_picker(t: &Tokens, loop_id: &str, lp: &LoopRun, in_body: bool, phon
         .gap(6.0)
         .child(
             text("Iteration")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         )
         .child(
             row()
                 .w_full()
                 .gap(4.0)
-                .wrap()
+                .flex_wrap()
                 .padding(4.0)
                 .radius(8.0)
                 .border(1.0, c.border)
@@ -123,7 +126,7 @@ fn approval_card(s: &State, t: &'static Tokens, run: &Run, steps: Option<&[Step]
     let c = &t.colors;
     let parked = run.parked.as_ref()?;
     let node = run.graph.node(&parked.node_id)?;
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let gated = !s.writes_admitted();
     let message = approval_message(run, steps);
     let failed = steps.is_none() && ui.steps.error.is_some();
@@ -146,13 +149,13 @@ fn approval_card(s: &State, t: &'static Tokens, run: &Run, steps: Option<&[Step]
                 .px(16.0)
                 .py(12.0)
                 .gap(8.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
                 .child(icon(glyph("Hand"), 16.0).color(c.warning))
                 .child(
                     text(node.label.clone())
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate()
                         .min_w(0.0),
@@ -174,7 +177,7 @@ fn approval_card(s: &State, t: &'static Tokens, run: &Run, steps: Option<&[Step]
                 .px(16.0)
                 .py(12.0)
                 .gap(8.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .child(
                     text("The message did not load, so it cannot be approved yet.")
@@ -278,7 +281,9 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                         .expanded(open)
                         .min_h(if phone { 44.0 } else { 28.0 })
                         .gap(4.0)
+                        .radius(6.0)
                         .items_center()
+                        .press(c.foreground.alpha(0.06))
                         .child(
                             icon(
                                 glyph(if open { "ChevronDown" } else { "ChevronRight" }),
@@ -288,7 +293,7 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                         )
                         .child(
                             text("Output")
-                                .font(sans(12.0, 500.0, 16.0))
+                                .font(TEXT_XS_MEDIUM)
                                 .color(c.muted_foreground),
                         )
                         .on_press(|s: &mut State| s.automation_toggle_output()),
@@ -301,7 +306,7 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                         .icon(glyph("Copy"))
                         .build(t)
                         .key("automation-output-copy")
-                        .on_press_tx(|s: &mut State, tx: &mut Tx| s.automation_copy_output(tx)),
+                        .on_press(|s: &mut State, tx: &mut Tx| s.automation_copy_output(tx)),
                 ),
         );
     if open && let Some((preview, cut)) = output_preview(&step.output, OUTPUT_PREVIEW_BYTES) {
@@ -336,7 +341,7 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                 .border(1.0, c.border)
                 .fill(c.background)
                 .child(content)
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t),
         );
     }
     section
@@ -374,7 +379,7 @@ fn step_body(s: &State, t: &'static Tokens, step: &Step, kind: NodeKind, phone: 
         .filter(|e| !e.is_empty() && decision.is_none())
     {
         out.push(
-            text(error.clone())
+            text(stop_reason_text(error).to_owned())
                 .key("automation-step-error")
                 .font(MONO_XS)
                 .color(c.destructive)
@@ -387,7 +392,7 @@ fn step_body(s: &State, t: &'static Tokens, step: &Step, kind: NodeKind, phone: 
         );
     }
     if !step.output.is_null() {
-        let ui = &s.automations;
+        let ui = &s.session.automations;
         let folded = ui.output_folded.is_some() && ui.output_folded == ui.inspected;
         out.push(output(t, step, !folded, phone));
     }
@@ -404,7 +409,7 @@ pub(crate) fn run_inspector(
     phone: bool,
 ) -> Option<El> {
     let c = &t.colors;
-    let id = s.automations.inspected.as_deref()?;
+    let id = s.session.automations.inspected.as_deref()?;
     let (glyph_of, title, kind, status, body): (_, String, &str, StepView, Vec<El>) =
         if id == TRIGGER {
             let fired = overlay.fired.by;
@@ -484,7 +489,7 @@ pub(crate) fn run_inspector(
                 .min_w(0.0)
                 .child(
                     text(title)
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate(),
                 )

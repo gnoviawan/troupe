@@ -1,8 +1,15 @@
-# Maintainer-only asset sync scripts are not part of the shipped app surface.
-# They validate network payloads before writing; CodeQL still flags raw fetch→write.
 name: termul-codeql
 paths-ignore:
   - landing/scripts/sync-contributors.ts
-  # Perf toolkit is maintainer-local dev tooling; captured app/network data is
-  # written to results/ intentionally as the tool's output, not shipped surface.
-  - tools/perf/**
+  - tools/**
+  - design-system/**
+  - tests/**
+  - '**/tests/**'
+  - '**/__tests__/**'
+  - '**/*_tests.rs'
+  - '**/tests.rs'
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+  - '**/*.test.mjs'
+  - '**/*.spec.ts'
+

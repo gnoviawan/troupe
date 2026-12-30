@@ -115,7 +115,21 @@ function quoteCandidate(text: string, quote: Quote, typed: string): string {
   // `~` candidate is always a file named `~`, never the home directory. zsh
   // expands a leading `=` to a command path (EQUALS); `\=` is plain in bash.
   const leading = text === '~' || !tilde ? /^[#~=]/ : /^[#=]/
-  return text.replace(UNQUOTED_SPECIAL, '\\$&').replace(leading, '\\$&')
+  // One typed as it is means a home folder too (`if=~/Doc`).
+  const bare =
+    ASSIGNED_TILDE.test(typed) && !/['"\\]/.test(typed)
+      ? text.replace(UNQUOTED_SPECIAL, '\\$&')
+      : escapeUnquoted(text)
+  return bare.replace(leading, '\\$&')
+}
+
+/** Bash expands a `~` after `=` or `:` in a word that reads as an assignment (`a=~`). */
+const ASSIGNED_TILDE = /[=:]~/
+
+/** `text` spelled outside quotes, after the character `before`. */
+function escapeUnquoted(text: string, before = ''): string {
+  const spelled = text.replace(UNQUOTED_SPECIAL, '\\$&').replace(/([=:])~/g, '$1\\~')
+  return ASSIGNED_TILDE.test(before + text.slice(0, 1)) ? `\\${spelled}` : spelled
 }
 
 /** What a typed word means to the shell, and how its spelling may go on. */
@@ -278,9 +292,9 @@ function continueTyped(text: string, quote: Quote, typed: string): string | null
     return `${typed}${junction}${quoteBody(tail, quote)}${close}`
   }
   if (word.backslash) {
-    return tail ? `${typed}${tail[0]}${tail.slice(1).replace(UNQUOTED_SPECIAL, '\\$&')}` : null
+    return tail ? `${typed}${tail[0]}${escapeUnquoted(tail.slice(1), tail[0])}` : null
   }
-  const spelled = tail.replace(UNQUOTED_SPECIAL, '\\$&')
+  const spelled = escapeUnquoted(tail, word.value.slice(-1))
   // `$\b` is a literal `$` and `b`; a bare `$b` would expand.
   return word.dollar && tail && !spelled.startsWith('\\')
     ? `${typed}\\${spelled}`

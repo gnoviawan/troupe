@@ -112,9 +112,10 @@ function logChannelTransition(
 }
 
 /**
- * User retry for the `host-offline` state: both channels ask the host's
- * `GET /health` now and reconnect when it answers. A no-op on Tauri desktop and
- * in any channel that is not `host-offline`.
+ * User retry for the `host-offline` state. The control channel opens its socket
+ * again through the route race; the terminal channel reconnects once that race
+ * adopts a route (a relay host) or its `GET /health` answers (any other host).
+ * A no-op on Tauri desktop and in any channel that is not `host-offline`.
  */
 export function retryHostOffline(): void {
   if (isTauriContext()) return

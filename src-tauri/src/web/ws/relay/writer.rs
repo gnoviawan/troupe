@@ -14,7 +14,8 @@ use crate::web::connection_runtime::{send_close, send_going_away};
 use super::super::*;
 use crate::web::watch::WS_WATCH_TYPE;
 use super::outbound::OutboundReceiver;
-use super::watchdog::{HEARTBEAT_INTERVAL, PING_INTERVAL, PING_PAYLOAD};
+use crate::web::keepalive::{PING_INTERVAL, PING_PAYLOAD};
+use super::watchdog::HEARTBEAT_INTERVAL;
 
 /// A socket send that gave way to the host stopping or failed.
 enum SendEnd {
@@ -169,9 +170,13 @@ where
                     send(sink, Message::Text(text.into()), stop).await?;
                 }
             }
-            Outbound::Watch(watch) => {
+            Outbound::Watch(mut watch) => {
+                let written = watch.take_written();
                 if let Some(text) = encode(&watch, || format!("{WS_WATCH_TYPE} frame")) {
                     send(sink, Message::Text(text.into()), stop).await?;
+                }
+                if let Some(written) = written {
+                    let _ = written.send(());
                 }
             }
             Outbound::Canvas(call) => {
@@ -201,3 +206,6 @@ where
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

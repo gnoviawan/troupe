@@ -119,6 +119,13 @@ pub fn derive_activity(tool: &str, method: &str, params: &Value, result: &str) -
             read(nodes(ids_in(params), Bounds::of_node(&node)))
         }
         ("inspect_document", "document.inspect", _) => read(page_layers(&parse(result))),
+        ("design_context", _, Some(("inspect.designContext", inner))) => {
+            let scope = inner.get("scope").and_then(Value::as_str);
+            read(match named_or_selection(inner) {
+                Targets::Selection if matches!(scope, Some("page" | "document")) => Targets::Page,
+                targets => targets,
+            })
+        }
         ("screenshot", "host.renderPng", _) => {
             let ids = ids_in(params);
             read(if ids.is_empty() {

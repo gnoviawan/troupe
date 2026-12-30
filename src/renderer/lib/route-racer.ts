@@ -6,6 +6,7 @@
  * accepts only an authenticated probe that reports the pinned host id.
  */
 import type { AcpRuntimePolicy, HistoryMode, Route } from '@shared/types/generated/protocol'
+import { pageOriginForHost } from './page-host'
 import { normalizeRouteUrl, type SavedHost, type SavedHostRoute } from './saved-hosts'
 
 export const ROUTE_FALLBACK_DELAY_MS = 250
@@ -40,6 +41,8 @@ export interface RouteProbeResult<TConnection> {
   historyMode?: HistoryMode
   /** Runtime policy negotiated by the probe's authenticate reply. */
   runtimePolicy?: AcpRuntimePolicy
+  /** Raw authenticate reply payload so newly enrolled device credentials can be persisted. */
+  rawAuthReply?: unknown
 }
 
 export type RouteProbe<TConnection> = (
@@ -68,6 +71,12 @@ function isDirect(route: SavedHostRoute): boolean {
   return route.kind === 'lan' || route.kind === 'tailnet'
 }
 
+function fallbackPriority(route: SavedHostRoute): number {
+  if (route.kind === 'tunnel') return 0
+  if (route.kind === 'custom') return 1
+  return 2
+}
+
 function withNormalizedUrl(route: SavedHostRoute): SavedHostRoute | null {
   const url = normalizeRouteUrl(route.url)
   return url ? { ...route, url } : null
@@ -76,10 +85,18 @@ function withNormalizedUrl(route: SavedHostRoute): SavedHostRoute | null {
 /**
  * Filter mixed-content-forbidden routes and order the rest. The network hint
  * changes order only; it never relaxes authentication or host pinning.
+ *
+ * `pageOrigin` is set only when the pinned host served this page: its origin
+ * then goes first with no delay and every other route, the hint included,
+ * waits the fallback delay behind it.
  */
 export function planRouteRace(
   routes: readonly SavedHostRoute[],
-  options: { pageProtocol?: string; lastSuccessfulUrl?: string | null } = {}
+  options: {
+    pageProtocol?: string
+    lastSuccessfulUrl?: string | null
+    pageOrigin?: string | null
+  } = {}
 ): RouteRacePlan {
   const blocked: BlockedRoute[] = []
   const permitted: SavedHostRoute[] = []
@@ -101,13 +118,32 @@ export function planRouteRace(
     ? permitted.find((route) => route.url === lastSuccessfulUrl)
     : undefined
   const direct = permitted.filter((route) => route !== last && isDirect(route))
-  const fallback = permitted.filter((route) => route !== last && !isDirect(route))
+  const fallback = permitted
+    .filter((route) => route !== last && !isDirect(route))
+    .sort((a, b) => fallbackPriority(a) - fallbackPriority(b))
   const candidates = [
     ...(last ? [{ route: last, delayed: false }] : []),
     ...direct.map((route) => ({ route, delayed: false })),
     ...fallback.map((route) => ({ route, delayed: true }))
   ]
-  return { candidates, blocked }
+  const pageOrigin = options.pageOrigin ? normalizeRouteUrl(options.pageOrigin) : null
+  if (!pageOrigin) return { candidates, blocked }
+  const pageRoute = permitted.find((route) => route.url === pageOrigin) ?? {
+    url: pageOrigin,
+    kind: 'custom' as const,
+    source: 'manual' as const,
+    firstSeenAt: 0,
+    lastSeenAt: 0
+  }
+  return {
+    candidates: [
+      { route: pageRoute, delayed: false },
+      ...candidates
+        .filter((candidate) => candidate.route !== pageRoute)
+        .map((candidate) => ({ ...candidate, delayed: true }))
+    ],
+    blocked
+  }
 }
 
 /** The newest successful route hint for this connectivity epoch. */
@@ -127,6 +163,8 @@ export function raceRoutes<TConnection>(options: {
   probe: RouteProbe<TConnection>
   pageProtocol?: string
   lastSuccessfulUrl?: string | null
+  /** Defaults to the page origin when `hostId` served this page. */
+  pageOrigin?: string | null
   close?: (connection: TConnection) => void
   maxConcurrent?: number
   fallbackDelayMs?: number
@@ -134,7 +172,9 @@ export function raceRoutes<TConnection>(options: {
 }): Promise<RouteRaceWinner<TConnection>> {
   const plan = planRouteRace(options.routes, {
     pageProtocol: options.pageProtocol,
-    lastSuccessfulUrl: options.lastSuccessfulUrl
+    lastSuccessfulUrl: options.lastSuccessfulUrl,
+    pageOrigin:
+      options.pageOrigin === undefined ? pageOriginForHost(options.hostId) : options.pageOrigin
   })
   const maxConcurrent =
     typeof options.maxConcurrent === 'number' && Number.isFinite(options.maxConcurrent)
@@ -315,9 +355,9 @@ export class ConnectivityEpoch {
 
 /**
  * Flap prevention for standby direct routes. Failure of the working route is
- * the only immediate voluntary replacement; a healthy tunnel is replaced only
- * by a direct route that stayed healthy through the stability window and only
- * outside the inter-switch dwell.
+ * the only immediate voluntary replacement; a healthy tunnel, relay, or custom
+ * fallback is replaced only by a direct route that stayed healthy through the
+ * stability window and only outside the inter-switch dwell.
  */
 export class RouteSwitchPolicy {
   private readonly healthySince = new Map<string, number>()
@@ -346,7 +386,13 @@ export class RouteSwitchPolicy {
     const now = input.now ?? Date.now()
     if (input.currentFailed) return true
     if (!isDirect(input.candidate)) return false
-    if (input.current.kind !== 'tunnel' && input.current.kind !== 'custom') return false
+    if (
+      input.current.kind !== 'tunnel' &&
+      input.current.kind !== 'custom' &&
+      input.current.kind !== 'relay'
+    ) {
+      return false
+    }
     const currentUrl = normalizeRouteUrl(input.current.url)
     const candidateUrl = normalizeRouteUrl(input.candidate.url)
     if (!candidateUrl || candidateUrl === currentUrl) return false

@@ -127,7 +127,7 @@ impl State {
         #[cfg(test)]
         self.mcp_ui.posted.push((path.to_owned(), body.clone()));
         let request = HttpRequest { method: Method::Post, path: path.to_owned(), body: Some(body), command_id: None };
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, tag);
         }
     }
@@ -270,6 +270,7 @@ impl State {
                         next: self.now + POLL_EVERY,
                         asking: false,
                     });
+                    self.mcp_ui.sign_in_pages.push(auth_url.clone());
                     self.acp_step(Event::McpOAuthAuthUrl(effect, auth_url, redirect));
                     self.mcp_after();
                 }
@@ -303,7 +304,7 @@ impl State {
             _ => Some(OnReject::Quiet),
         };
         let connected_before = match &effect {
-            Effect::StartMcpOAuth { server_id, .. } => Some((server_id.clone(), self.mcp_flag(&self.chat.acp.mcp_oauth_connecting, server_id))),
+            Effect::StartMcpOAuth { server_id, .. } => Some((server_id.clone(), self.mcp_flag(&self.session.chat.acp.mcp_oauth_connecting, server_id))),
             _ => None,
         };
         let ok = outcome.is_ok();
@@ -313,7 +314,7 @@ impl State {
         };
         self.mcp_step(event, on_reject, registry);
         if let Some((id, true)) = connected_before {
-            let acp = &self.chat.acp;
+            let acp = &self.session.chat.acp;
             if ok && !self.mcp_flag(&acp.mcp_oauth_connecting, &id) && self.mcp_flag(&acp.mcp_oauth_connected, &id) {
                 let name = acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned();
                 self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("Connected to {name}"), None);
@@ -337,6 +338,20 @@ impl State {
 
     pub(crate) fn mcp_flag(&self, map: &std::collections::BTreeMap<String, Value>, id: &str) -> bool {
         map.get(id).is_some_and(|v| v.as_bool() == Some(true))
+    }
+
+    /// Opens the page of a sign-in that just started, while its dialog waits. A browser may
+    /// block it; the dialog has Open and Copy.
+    pub(crate) fn mcp_open_sign_in(&mut self, tx: &mut rune::Tx) {
+        for url in std::mem::take(&mut self.mcp_ui.sign_in_pages) {
+            if !self.session.chat.acp.mcp_oauth_paste_back.values().any(|p| p["authUrl"] == url.as_str()) {
+                continue;
+            }
+            match tx.open_url(&url) {
+                Ok(()) => log::info!("[mcp] opening the sign-in page"),
+                Err(_) => log::warn!("[mcp] the sign-in page did not open; the dialog offers it"),
+            }
+        }
     }
 
     /// Asks each due sign-in poll for its token; returns when the next one is due.

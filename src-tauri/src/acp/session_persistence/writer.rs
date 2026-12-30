@@ -99,7 +99,7 @@ pub(super) fn writer_loop(
             }
         };
         if let Err(error) = result {
-            *unhealthy.lock() = Some(error.to_string());
+            latch_unhealthy(&unhealthy, &error);
         } else if let Some(message) = mark_unsaved.take() {
             // Retry once per command: the disk may have recovered.
             let snapshot = metadata.lock().clone();
@@ -148,7 +148,50 @@ fn close_writer(
         .and_then(|()| sync_session_files(&inner.root, metadata));
     let _ = reply.send(result.clone_for_reply());
     if let Err(error) = result {
-        *unhealthy.lock() = Some(error.to_string());
+        latch_unhealthy(unhealthy, &error);
+    }
+}
+
+pub(super) fn latch_unhealthy(
+    unhealthy: &Arc<Mutex<Option<String>>>,
+    error: &SessionPersistenceError,
+) {
+    use crate::telemetry::catalog::{TelemetryEvent, WriterFailure};
+    /// Once per reason per process: one full disk latches every open chat.
+    static REPORTED: [std::sync::atomic::AtomicBool; WriterFailure::VALUES.len()] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; WriterFailure::VALUES.len()];
+    let mut slot = unhealthy.lock();
+    if slot.is_none() {
+        let reason = writer_failure(error);
+        let reported = &REPORTED[reason as usize];
+        if !reported.swap(true, std::sync::atomic::Ordering::Relaxed)
+            && !crate::telemetry::record(TelemetryEvent::WriterUnhealthy { reason })
+        {
+            reported.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    *slot = Some(error.to_string());
+}
+
+pub(super) fn writer_failure(
+    error: &SessionPersistenceError,
+) -> crate::telemetry::catalog::WriterFailure {
+    use crate::telemetry::catalog::WriterFailure;
+    #[cfg(windows)]
+    const DISK_FULL_CODES: &[i32] = &[39, 112];
+    #[cfg(not(windows))]
+    const DISK_FULL_CODES: &[i32] = &[28];
+    match error {
+        SessionPersistenceError::Io(io)
+            if io.kind() == std::io::ErrorKind::StorageFull
+                || io
+                    .raw_os_error()
+                    .is_some_and(|code| DISK_FULL_CODES.contains(&code)) =>
+        {
+            WriterFailure::DiskFull
+        }
+        SessionPersistenceError::Io(_) => WriterFailure::Io,
+        _ => WriterFailure::Other,
     }
 }
 
@@ -345,7 +388,8 @@ fn append_record_then(
     // with a shorter one (and a rollback `set_len(len)` against a stale,
     // larger offset would zero-extend it). One `fstat` validates the cache;
     // any mismatch (or unknown state) falls back to the full tail probe.
-    let current_len = file.metadata()?.len();
+    let file_metadata = file.metadata()?;
+    let current_len = file_metadata.len();
     let len = match *slot {
         Some(cached) if cached == current_len => current_len,
         _ => {
@@ -390,6 +434,14 @@ fn append_record_then(
     }
     file.flush()?;
     *tails.slot(tool_event) = Some(len + bytes.len() as u64);
+    super::cursor_replay::note_append(
+        &path,
+        &file,
+        &file_metadata,
+        len,
+        len + bytes.len() as u64,
+        record.seq,
+    );
     current.last_seq = record.seq;
     current.last_activity_at = record.recorded_at;
     if is_tool_event(&record.type_) {
@@ -439,9 +491,18 @@ fn append_record_then(
             .get("title")
             .and_then(Value::as_str)
             .map(normalize_title);
+        // A user rename (`LocalAlias`) outranks it: a generated title that
+        // was queued before the rename landed must not replace the alias.
         if let Some(title) = bg_title {
-            current.title = Some(title);
-            current.title_source = Some(TitleSource::BackgroundGenerated);
+            if current.title_source == Some(TitleSource::LocalAlias) {
+                log::info!(
+                    "[chat-rename] kept the local alias over a queued generated title session_id={}",
+                    crate::logging::redact_session_id(&current.session_id)
+                );
+            } else {
+                current.title = Some(title);
+                current.title_source = Some(TitleSource::BackgroundGenerated);
+            }
         }
     }
     if record.type_ == "session_info_update" {
@@ -469,7 +530,7 @@ fn append_record_then(
         log::debug!(
             "[acp-history] model derived from {} changed={changed} session={}",
             record.type_,
-            crate::logging::redact_session_id(&record.session_id)
+            crate::logging::redact_session_id(&current.session_id)
         );
     }
     on_written();

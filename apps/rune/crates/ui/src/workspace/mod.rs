@@ -8,8 +8,13 @@
 //! record (`model::persistence`) and drains [`Workspace::requests`] for what needs the server.
 //! [`view`] draws it for an app state `S` reached through a lens.
 
+mod browser_mark;
+mod bulk_close;
 mod chat_drag;
+mod closing;
 mod chrome;
+#[cfg(test)]
+mod pane_close_props_tests;
 #[cfg(test)]
 mod context_menu_tests;
 mod dnd;
@@ -17,24 +22,33 @@ mod tab_scroll;
 mod view;
 
 #[cfg(test)]
+mod browser_mark_tests;
+#[cfg(test)]
 mod chat_drag_tests;
 #[cfg(test)]
 mod chrome_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
+mod new_tab_menu_tests;
+#[cfg(test)]
 mod tab_scroll_tests;
+#[cfg(test)]
+mod tab_switch_tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use model::persistence::{self, Files, Hydrated, Record};
 use model::workspace::{self as store, Event, PaneNode, Position, ProjectWorkspace, Tab};
-use model::{Effect, Ids, Level};
+use model::{Effect, Ids};
 use rune::{PointerPress, TextEdit, Tx};
 
+pub use browser_mark::{BrowserTab, TabStop};
+pub use bulk_close::BulkClose;
+use closing::ClosingTab;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
-pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, view};
+pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, swapped, view};
 
 /// The key of the agent launcher overlay over `pane` (`role="dialog"`, "Agent launcher").
 #[must_use]
@@ -63,6 +77,11 @@ pub enum Request {
     KillTerminal { terminal_id: String },
     /// A chat tab's Reload this chat.
     ReloadChat { session_id: String },
+    /// A chat tab's Open in new window.
+    PopOutChat { session_id: String },
+    /// A browser tab's Stop (`BrowserAgentTabStop`): end the agent's browsing for this chat
+    /// session until the user's next message.
+    StopBrowserAgent { session_id: String },
     /// The bulk-close dialog's Save & Close: save every dirty editor among these tabs, then
     /// close them all. Nothing closes when one save fails. The token ties this request to one
     /// pending dialog, so a late completion from another project cannot close its tabs.
@@ -122,24 +141,6 @@ pub struct TabRename {
     pub field: String,
     /// The input held focus at least once: before then its model flag starts false.
     pub focus_seen: bool,
-}
-
-/// The aggregate bulk-close confirmation (`useBulkTabClose`): every target, how many
-/// terminals and dirty editors it covers, and whether its saves are on the wire.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BulkClose {
-    /// The project these captured tabs belong to. A project switch must never let them
-    /// resolve against the newly visible project's tree.
-    pub project: String,
-    /// This operation's unique token, matched by the editor host when its saves finish.
-    pub token: u64,
-    pub tabs: Vec<Tab>,
-    pub terminal_count: usize,
-    pub dirty_paths: Vec<String>,
-    /// The dirty editors the confirm covered, recomputed when it was pressed. Editors dirtied
-    /// later are not in this set and are skipped rather than discarded.
-    pub approved_dirty_paths: BTreeSet<String>,
-    pub saving: bool,
 }
 
 /// A tab under the pointer, from press to release.
@@ -206,6 +207,13 @@ impl Ids for Uuids {
     }
 }
 
+/// A file closed in `project`, which may share the path with a file another project has open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedFile {
+    pub project: String,
+    pub path: String,
+}
+
 pub struct Workspace {
     pub store: store::State,
     pub files: Files,
@@ -230,12 +238,21 @@ pub struct Workspace {
     pub spare_rename: TextEdit,
     /// The file whose unsaved-changes dialog is open.
     pub confirm_close: Option<String>,
+    confirm_close_pane: Option<String>,
+    /// Tabs that close once their file is saved. The user may close others meanwhile.
+    closing: Vec<ClosingTab>,
     /// `confirmTerminalClose`: a terminal tab's close asks first. The app keeps it in step
     /// with the setting (on by default).
     pub confirm_terminal_close: bool,
     /// The terminal tab whose close waits for "Close Terminal" (`closeConfirmTerminal`).
     pub confirm_terminal: Option<String>,
     pub requests: Vec<Request>,
+    /// Files closed since the app last took them. Their unsaved text was discarded (Discard,
+    /// Don't Save) or already written, so a save that project still holds for one must not
+    /// write. A project switch parks its files instead of closing them.
+    pub closed_files: Vec<ClosedFile>,
+    /// Parked projects whose record changed off screen, for the app to write.
+    pub parked_changed: Vec<String>,
     /// Log lines the store produced, for the app to write.
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
@@ -262,9 +279,13 @@ impl Workspace {
             next_bulk_close_token: 1,
             spare_rename: TextEdit::new(""),
             confirm_close: None,
+            confirm_close_pane: None,
+            closing: Vec::new(),
             confirm_terminal_close: true,
             confirm_terminal: None,
             requests: Vec::new(),
+            closed_files: Vec::new(),
+            parked_changed: Vec::new(),
             logs: Vec::new(),
             revision: 0,
             seen_active_tabs: BTreeMap::new(),
@@ -295,7 +316,17 @@ impl Workspace {
 
     /// Run one store action and follow it with the open-file list.
     pub fn step(&mut self, event: Event) -> store::Out {
+        let before = self.closing_panes();
+        let renamed = match &event {
+            Event::RenameEditorTab(from, to) if from != to => Some((from.clone(), to.clone())),
+            _ => None,
+        };
         let out = store::step(&mut self.store, event, self.ids.as_mut());
+        if let Some((from, to)) = renamed {
+            self.rename_closing(&from, &to);
+        } else {
+            self.follow_closing(&before);
+        }
         self.logs.extend(out.effects.iter().cloned());
         self.files.follow(&self.store.tree);
         self.revision += 1;
@@ -323,8 +354,11 @@ impl Workspace {
         self.sizing = None;
         self.menu = None;
         self.confirm_close = None;
+        self.confirm_close_pane = None;
         self.confirm_terminal = None;
         if switching {
+            // How a save ends isn't told once its project is left: its tab stays open.
+            self.closing.clear();
             self.bulk_close = None;
         }
         self.step(Event::ActivateProject(project_id.to_owned(), tree));
@@ -374,10 +408,29 @@ impl Workspace {
         })
     }
 
+    fn tab_in(&self, pane: Option<&str>, tab_id: &str) -> Option<Tab> {
+        match pane {
+            Some(p) => store::leaves(&self.store.tree.root)
+                .into_iter()
+                .find(|leaf| leaf.id == p)
+                .and_then(|leaf| leaf.tabs.iter().find(|tab| tab.id() == tab_id).cloned()),
+            None => self.tab(tab_id),
+        }
+    }
+
     /// The tab bar's close: an editor with unsaved changes asks first, and so does a terminal
     /// while `confirm_terminal_close` is on (`handleCloseTerminal`).
     pub fn close(&mut self, tab_id: &str) {
-        let Some(tab) = self.tab(tab_id) else {
+        self.close_opt(None, tab_id);
+    }
+
+    /// Closes `tab_id` inside `pane` specifically so a duplicate tab in another pane stays open.
+    pub fn close_in_pane(&mut self, pane: &str, tab_id: &str) {
+        self.close_opt(Some(pane), tab_id);
+    }
+
+    fn close_opt(&mut self, pane: Option<&str>, tab_id: &str) {
+        let Some(tab) = self.tab_in(pane, tab_id) else {
             return;
         };
         if matches!(tab, Tab::Terminal { .. }) && self.confirm_terminal_close {
@@ -387,63 +440,109 @@ impl Workspace {
         if let Tab::Editor { file_path, .. } = &tab
             && self.files.get(file_path).is_some_and(|f| f.needs_attention())
         {
+            let first = || store::find_pane_containing_tab(&self.store.tree.root, tab_id).map(|leaf| leaf.id.clone());
+            self.confirm_close_pane = pane.map(str::to_owned).or_else(first);
             self.confirm_close = Some(file_path.clone());
             return;
         }
-        self.close_now(&tab);
+        self.close_now(pane, &tab);
     }
 
-    fn close_now(&mut self, tab: &Tab) {
-        if let Tab::Editor { file_path, .. } = tab {
-            self.files.close(file_path);
-        }
+    fn close_now(&mut self, pane: Option<&str>, tab: &Tab) {
         // A pane emptied by the close collapses and hands focus to its sibling; a close in a
         // pane that was not the active one keeps the active pane where it is.
         let active = self.store.tree.active_pane_id.clone();
-        self.step(Event::RemoveTab(tab.id().to_owned()));
+        let _ = match pane {
+            Some(p) => self.step(Event::CloseTab(p.to_owned(), tab.id().to_owned())),
+            None => self.step(Event::RemoveTab(tab.id().to_owned())),
+        };
+        if let Tab::Editor { file_path, .. } = tab
+            && self.tab(&store::editor_tab_id(file_path)).is_none()
+        {
+            self.close_file(file_path);
+        }
         let still_there = store::leaves(&self.store.tree.root).iter().any(|leaf| leaf.id == active);
         if still_there && self.store.tree.active_pane_id != active {
             self.step(Event::SetActivePane(active));
         }
     }
 
-    fn close_editor(&mut self, path: &str) {
+    fn close_editor(&mut self, path: &str, pane: Option<&str>) {
         let id = store::editor_tab_id(path);
-        match self.tab(&id) {
-            Some(tab) => self.close_now(&tab),
-            None => self.files.close(path),
+        match self.tab_in(pane, &id) {
+            Some(tab) => self.close_now(pane, &tab),
+            None if self.tab(&id).is_none() => self.close_file(path),
+            None => {}
         }
+    }
+
+    fn close_file(&mut self, path: &str) {
+        self.files.close(path);
+        self.closed_files.push(ClosedFile { project: self.store.active_project_id.clone(), path: path.to_owned() });
+    }
+
+    /// The explorer deleted `path`: one of its editor tabs closes without asking, and the last
+    /// one closes the file (`closeFile`), so a save a rename still holds for it never writes.
+    pub fn close_deleted(&mut self, path: &str) {
+        if let Some(tab) = self.tab(&store::editor_tab_id(path)) {
+            self.close_now(None, &tab);
+        }
+    }
+
+    /// An explorer rename that answered after `project` was left: its parked tabs and open
+    /// files follow the rename (`renameOpenFile`); `moved` maps a path to where it went.
+    pub fn rename_parked(&mut self, project: &str, moved: impl Fn(&str) -> Option<String>) {
+        let Some(tree) = self.store.parked_trees.remove(project) else {
+            return;
+        };
+        let mut parked = store::State { active_project_id: project.to_owned(), parked_trees: BTreeMap::new(), tree };
+        let files = self.parked_files.entry(project.to_owned()).or_default();
+        let mut paths: Vec<String> = files.open.iter().map(|f| f.file_path.clone()).collect();
+        for leaf in store::leaves(&parked.tree.root) {
+            for tab in &leaf.tabs {
+                if let Tab::Editor { file_path, .. } = tab
+                    && !paths.contains(file_path)
+                {
+                    paths.push(file_path.clone());
+                }
+            }
+        }
+        for path in paths {
+            let Some(to) = moved(&path) else { continue };
+            files.open.retain(|f| f.file_path != to);
+            if let Some(file) = files.open.iter_mut().find(|f| f.file_path == path) {
+                file.file_path.clone_from(&to);
+            }
+            let out = store::step(&mut parked, Event::RenameEditorTab(path, to), self.ids.as_mut());
+            self.logs.extend(out.effects);
+        }
+        files.follow(&parked.tree);
+        self.store.parked_trees.insert(project.to_owned(), parked.tree);
+        if !self.parked_changed.iter().any(|p| p == project) {
+            self.parked_changed.push(project.to_owned());
+        }
+    }
+
+    /// The record of a parked project, as [`Self::record`] is the visible one's.
+    #[must_use]
+    pub fn parked_record(&self, project: &str) -> Option<Record> {
+        let tree = self.store.parked_trees.get(project)?;
+        let empty = Files::default();
+        Some(persistence::record(tree, self.parked_files.get(project).unwrap_or(&empty)))
     }
 
     /// The unsaved-changes dialog's Discard.
     pub fn discard_and_close(&mut self) {
+        let pane = self.confirm_close_pane.take();
         if let Some(path) = self.confirm_close.take() {
-            self.close_editor(&path);
+            self.close_editor(&path, pane.as_deref());
         }
-    }
-
-    /// The unsaved-changes dialog's Save: the app writes the draft, then [`Self::saved`].
-    pub fn save_and_close(&mut self) {
-        let Some(path) = self.confirm_close.take() else {
-            return;
-        };
-        let content = self
-            .files
-            .get(&path)
-            .and_then(|f| f.draft_content.clone())
-            .unwrap_or_default();
-        self.requests.push(Request::SaveAndClose { path, content });
-    }
-
-    /// The draft of `path` reached the disk: the file is clean and its tab closes.
-    pub fn saved(&mut self, path: &str) {
-        self.close_editor(path);
     }
 
     /// "Close Terminal"'s Close: the terminal tab goes (its PTY is released with it).
     pub fn close_terminal_confirmed(&mut self) {
         if let Some(tab) = self.confirm_terminal.take().and_then(|id| self.tab(&id)) {
-            self.close_now(&tab);
+            self.close_now(None, &tab);
         }
     }
 
@@ -453,6 +552,7 @@ impl Workspace {
 
     pub fn cancel_close(&mut self) {
         self.confirm_close = None;
+        self.confirm_close_pane = None;
     }
 
     /// Open a tab's context menu. Opening it activates the tab, as the press that opened it did.
@@ -505,173 +605,6 @@ impl Workspace {
         }
         self.end_rename(true);
         true
-    }
-
-    /// `Close Other …` / `Close All …`: close these targets through one aggregate
-    /// confirmation when any terminal or dirty editor needs one; otherwise close them now.
-    pub fn close_many(&mut self, tab_ids: Vec<String>) {
-        self.tab_menu = None;
-        let tabs: Vec<Tab> = tab_ids.iter().filter_map(|id| self.tab(id)).collect();
-        self.logs.push(Effect::Log {
-            level: Level::Info,
-            source: "WorkspaceTabBar.bulkClose".to_owned(),
-            message: format!("bulk close requested: {} tab(s)", tabs.len()),
-        });
-        if tabs.is_empty() {
-            return;
-        }
-        let terminal_count = tabs.iter().filter(|tab| matches!(tab, Tab::Terminal { .. })).count();
-        let dirty_paths = self.dirty_editor_paths(&tabs);
-        if (self.confirm_terminal_close && terminal_count > 0) || !dirty_paths.is_empty() {
-            if self.bulk_close.is_some() {
-                self.logs.push(Effect::Log {
-                    level: Level::Warn,
-                    source: "WorkspaceLayout.bulkClose".to_owned(),
-                    message: "bulk close requested while an aggregate close dialog is already open".to_owned(),
-                });
-                return;
-            }
-            let token = self.next_bulk_close_token;
-            self.next_bulk_close_token += 1;
-            self.bulk_close = Some(BulkClose {
-                project: self.store.active_project_id.clone(),
-                token,
-                tabs,
-                terminal_count,
-                dirty_paths,
-                approved_dirty_paths: BTreeSet::new(),
-                saving: false,
-            });
-            return;
-        }
-        self.close_bulk_tabs_now(&tabs, &BTreeSet::new());
-    }
-
-    /// Currently dirty targeted editors, recomputed when a bulk action executes rather than
-    /// trusting the paths captured when its dialog opened (`bulkApprovedDirtyPaths`).
-    fn dirty_editor_paths(&self, tabs: &[Tab]) -> Vec<String> {
-        tabs.iter()
-            .filter_map(|tab| match tab {
-                Tab::Editor { file_path, .. } if self.files.get(file_path).is_some_and(|f| f.needs_attention()) => Some(file_path.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn close_bulk_tabs_now(&mut self, tabs: &[Tab], approved_dirty: &BTreeSet<String>) {
-        let mut skipped_dirty = false;
-        for tab in tabs {
-            if let Some(current) = self.tab(tab.id()) {
-                if let Tab::Editor { file_path, .. } = &current
-                    && self.files.get(file_path).is_some_and(|f| f.needs_attention())
-                    && !approved_dirty.contains(file_path)
-                {
-                    skipped_dirty = true;
-                    continue;
-                }
-                self.close_now(&current);
-            }
-        }
-        if skipped_dirty {
-            self.logs.push(Effect::Log {
-                level: Level::Warn,
-                source: "WorkspaceLayout.bulkClose".to_owned(),
-                message: "bulk close: skipped an editor that became dirty after confirmation".to_owned(),
-            });
-        }
-    }
-
-    fn clear_stale_bulk_close(&mut self) {
-        let stale = self
-            .bulk_close
-            .as_ref()
-            .is_some_and(|bulk| bulk.project != self.store.active_project_id);
-        if stale {
-            self.bulk_close = None;
-            self.logs.push(Effect::Log {
-                level: Level::Warn,
-                source: "WorkspaceLayout.bulkClose".to_owned(),
-                message: "discarded a bulk close belonging to another project".to_owned(),
-            });
-        }
-    }
-
-    /// The aggregate dialog's confirm. Dirty editors save first; everything else closes now.
-    pub fn bulk_close_confirm(&mut self) {
-        self.clear_stale_bulk_close();
-        let Some(snapshot) = self.bulk_close.as_ref().map(|bulk| (bulk.token, bulk.tabs.clone(), bulk.dirty_paths.is_empty(), bulk.saving)) else {
-            return;
-        };
-        let (token, tabs, terminal_only, saving) = snapshot;
-        if saving {
-            return;
-        }
-        if terminal_only {
-            if let Some(bulk) = self.bulk_close.take() {
-                // Nothing dirty was confirmed here: an editor dirtied while this dialog was open
-                // keeps its tab, as React's empty NO_APPROVED_DIRTY set does.
-                self.close_bulk_tabs_now(&bulk.tabs, &BTreeSet::new());
-            }
-            return;
-        }
-        let approved_dirty: BTreeSet<String> = self.dirty_editor_paths(&tabs).into_iter().collect();
-        if let Some(bulk) = self.bulk_close.as_mut() {
-            bulk.saving = true;
-            bulk.approved_dirty_paths = approved_dirty;
-        }
-        self.requests.push(Request::SaveAndCloseBulk { token, tabs });
-    }
-
-    /// The aggregate dialog's Don't Save: every target closes, dropping the dirty drafts it covered.
-    pub fn bulk_close_discard(&mut self) {
-        self.clear_stale_bulk_close();
-        let approved_dirty = self.bulk_close.as_ref().map(|bulk| {
-            if bulk.dirty_paths.is_empty() {
-                BTreeSet::new()
-            } else {
-                self.dirty_editor_paths(&bulk.tabs).into_iter().collect()
-            }
-        });
-        if let (Some(bulk), Some(approved_dirty)) = (self.bulk_close.take(), approved_dirty) {
-            self.close_bulk_tabs_now(&bulk.tabs, &approved_dirty);
-        }
-    }
-
-    pub fn bulk_close_cancel(&mut self) {
-        self.clear_stale_bulk_close();
-        if self.bulk_close.as_ref().is_some_and(|bulk| !bulk.saving) {
-            self.bulk_close = None;
-        }
-    }
-
-    /// Every bulk save landed: the confirmed tabs close together.
-    pub fn bulk_close_saved(&mut self, token: u64) {
-        self.clear_stale_bulk_close();
-        if self.bulk_close.as_ref().is_some_and(|bulk| bulk.token != token) {
-            self.logs.push(Effect::Log {
-                level: Level::Warn,
-                source: "WorkspaceLayout.bulkClose".to_owned(),
-                message: "ignored a bulk save completion that did not match the pending close".to_owned(),
-            });
-            return;
-        }
-        if let Some(bulk) = self.bulk_close.take() {
-            let approved_dirty = bulk.approved_dirty_paths.clone();
-            self.close_bulk_tabs_now(&bulk.tabs, &approved_dirty);
-        }
-    }
-
-    /// A bulk save failed before any tab closed.
-    pub fn bulk_close_failed(&mut self, token: u64) {
-        if self.bulk_close.as_ref().is_some_and(|bulk| bulk.token != token) {
-            self.logs.push(Effect::Log {
-                level: Level::Warn,
-                source: "WorkspaceLayout.bulkClose".to_owned(),
-                message: "ignored a bulk save failure that did not match the pending close".to_owned(),
-            });
-            return;
-        }
-        self.bulk_close = None;
     }
 
     /// `showAgentLauncher`: the launcher over `pane` (a pane with no tab shows it already).

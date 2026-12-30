@@ -92,3 +92,42 @@ fn a_secret_route_s_body_never_prints() {
     .route();
     assert!(format!("{plain:?}").contains("body: None"));
 }
+
+#[test]
+fn preview_schedule_posts_the_schedule_to_the_host_route() {
+    let route = Call::PreviewSchedule {
+        schedule: Schedule::At { at: 5 },
+    }
+    .route();
+    assert_eq!(route.method, Method::Post);
+    assert_eq!(route.path, "/api/automations/preview-schedule");
+    assert_eq!(
+        route.body,
+        Some(json!({ "schedule": { "kind": "at", "at": 5 } }))
+    );
+}
+
+#[test]
+fn the_suggestion_routes_match_the_web_facade() {
+    let list = Call::ListSuggestions {
+        project_id: "p a".into(),
+        timezone: "Europe/Berlin".into(),
+    }
+    .route();
+    assert_eq!(list.method, Method::Get);
+    assert_eq!(
+        list.path,
+        "/api/automation-suggestions?project_id=p%20a&timezone=Europe%2FBerlin"
+    );
+    let dismiss = Call::DismissSuggestion {
+        project_id: "p-a".into(),
+        fingerprint: "fp1".into(),
+    }
+    .route();
+    assert_eq!(dismiss.method, Method::Post);
+    assert_eq!(dismiss.path, "/api/automation-suggestions/dismiss");
+    assert_eq!(
+        dismiss.body,
+        Some(json!({ "project_id": "p-a", "fingerprint": "fp1" }))
+    );
+}

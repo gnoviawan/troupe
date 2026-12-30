@@ -16,7 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 
 use crate::web::auth;
@@ -40,6 +40,9 @@ pub(crate) struct ServerConfigResponse {
     /// phone-scannable QR code. Omitted on loopback binds or when undetectable.
     #[serde(skip_serializing_if = "Option::is_none")]
     lan_host: Option<String>,
+    /// Whether new Troupe Connect devices wait for the owner's approval
+    /// (`POST /server/device-approval`). Off: they get full access at once.
+    require_device_approval: bool,
 }
 
 /// `POST /server/config` validation-failure body — the `{ok, fieldErrors}`
@@ -137,9 +140,14 @@ pub(super) async fn server_config_get(State(state): State<AppState>) -> Response
     } else {
         None
     };
+    let require_device_approval = state
+        .connections
+        .remote_auth()
+        .is_some_and(|auth| auth.require_approval());
     Json(IpcBody::ok(ServerConfigResponse {
         config: admin.current.clone(),
         lan_host,
+        require_device_approval,
     }))
     .into_response()
 }
@@ -377,11 +385,33 @@ fn tunnel_policy_refusal(
     None
 }
 
+/// What a host-local-only admin route is called in its refusal log and copy.
+struct AdminRoute {
+    route: &'static str,
+    refusal: &'static str,
+}
+
+const TUNNEL_ADMIN: AdminRoute = AdminRoute {
+    route: "/server/tunnel",
+    refusal: "changing the public tunnel requires the host-local desktop client",
+};
+
+const REMOTE_WRITES_ADMIN: AdminRoute = AdminRoute {
+    route: "/server/remote-writes",
+    refusal: "changing Allow full control requires the host-local desktop client",
+};
+
+const DEVICE_APPROVAL_ADMIN: AdminRoute = AdminRoute {
+    route: "/server/device-approval",
+    refusal: "changing Require approval for new devices requires the host-local desktop client",
+};
+
 fn tunnel_admin_refusal(
     peer: SocketAddr,
     headers: &HeaderMap,
     state: &AppState,
     remote_policy: host_policy::RemotePolicy,
+    admin: &AdminRoute,
 ) -> Option<IpcBody<serde_json::Value>> {
     if let Some(refusal) = tunnel_policy_refusal(remote_policy) {
         return Some(refusal);
@@ -391,14 +421,11 @@ fn tunnel_admin_refusal(
     }
     tracing::warn!(
         target: "termul::web::router",
-        route = "/server/tunnel",
+        route = admin.route,
         peer = %peer,
-        "tunnel administration refused without direct host-local proof",
+        "host administration refused without direct host-local proof",
     );
-    Some(IpcBody::err(
-        "changing the public tunnel requires the host-local desktop client",
-        "FORBIDDEN",
-    ))
+    Some(IpcBody::err(admin.refusal, "FORBIDDEN"))
 }
 
 
@@ -414,6 +441,13 @@ pub(crate) struct TunnelStatusRead {
     tunnel: Option<String>,
     /// Whether the selected tunnel is currently advertised as running.
     tunnel_running: bool,
+    /// Whether the Troupe Connect address can be selected, and why not.
+    connect_tunnel: crate::remote::tunnel_config::ConnectTunnelChoice,
+    /// The host's remote-writes setting (`--allow-remote-writes`, capped by
+    /// administrator policy): whether remote and Connect devices may make
+    /// changes. Not this caller's own write admission, which `/health`
+    /// reports and which is always true over loopback. Non-secret.
+    remote_writes: bool,
 }
 
 fn bare_public_url(url: &str) -> String {
@@ -425,6 +459,8 @@ fn tunnel_status_read(status: crate::web::listeners_api::ListenersStatus) -> Tun
         tunnel_mode: status.tunnel_mode,
         tunnel: status.tunnel.as_deref().map(bare_public_url),
         tunnel_running: status.tunnel_running,
+        connect_tunnel: status.connect_tunnel,
+        remote_writes: status.remote_writes,
     }
 }
 
@@ -449,7 +485,7 @@ pub(super) async fn server_tunnel_share(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current()) {
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current(), &TUNNEL_ADMIN) {
         return Json(forbidden).into_response();
     }
     let Some(listeners) = state.relay.listeners() else {
@@ -470,13 +506,15 @@ pub(super) async fn server_tunnel_post(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current()) {
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current(), &TUNNEL_ADMIN) {
         return Json(forbidden).into_response();
     }
     let Some(listeners) = state.relay.listeners() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if let Err(error) = mode.public_url() {
+    // A managed request carries no token; `start_tunnel` resolves it from Connect.
+    let managed = matches!(mode, crate::remote::TunnelMode::Managed { .. });
+    if let (false, Err(error)) = (managed, mode.public_url()) {
         return Json(IpcBody::<serde_json::Value>::err(error, "REMOTE_TUNNEL_CONFIG_INVALID"))
             .into_response();
     }
@@ -490,6 +528,75 @@ pub(super) async fn server_tunnel_post(
             Json(IpcBody::<serde_json::Value>::err(error.into_message(), "REMOTE_TUNNEL_FAILED"))
                 .into_response()
         }
+    }
+}
+
+/// Body of `POST /server/remote-writes`: the host-wide "Allow full control".
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteWritesBody {
+    /// `true` lets remote and Troupe Connect devices make changes.
+    pub allow_writes: bool,
+}
+
+/// Change the host-wide remote-writes setting while the server runs (#2840).
+/// Same gate as tunnel administration: host-local proof and an unrestricted
+/// administrator policy. Answers the non-secret tunnel status.
+pub(super) async fn server_remote_writes_post(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<RemoteWritesBody>,
+) -> Response {
+    if state.web_auth.is_none() && !state.allow_remote_writes && !origin_is_loopback(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current(), &REMOTE_WRITES_ADMIN) {
+        return Json(forbidden).into_response();
+    }
+    let Some(listeners) = state.relay.listeners() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match listeners.set_remote_writes(body.allow_writes).await {
+        Ok(status) => Json(IpcBody::ok(tunnel_status_read(status))).into_response(),
+        Err(error) => {
+            tracing::warn!(target: "termul::web::router", "host remote-writes change failed");
+            let code = error.code();
+            Json(IpcBody::<serde_json::Value>::err(error.into_message(), code)).into_response()
+        }
+    }
+}
+
+/// Body of `POST /server/device-approval`, and its reply.
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeviceApprovalSetting {
+    /// `true`: new devices wait for the owner. `false`: a device signed in to
+    /// the owner's Troupe Connect account gets full access at once.
+    pub require_approval: bool,
+}
+
+/// Change "Require approval for new devices" while the server runs. Same
+/// gate as `POST /server/remote-writes`: host-local proof and an
+/// unrestricted administrator policy.
+pub(super) async fn server_device_approval_post(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<DeviceApprovalSetting>,
+) -> Response {
+    if state.web_auth.is_none() && !state.allow_remote_writes && !origin_is_loopback(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current(), &DEVICE_APPROVAL_ADMIN) {
+        return Json(forbidden).into_response();
+    }
+    let Some(auth) = state.connections.remote_auth() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match auth.set_require_approval(body.require_approval) {
+        Ok(require_approval) => Json(IpcBody::ok(DeviceApprovalSetting { require_approval })).into_response(),
+        Err(error) => Json(IpcBody::<serde_json::Value>::err(error.message, error.code)).into_response(),
     }
 }
 

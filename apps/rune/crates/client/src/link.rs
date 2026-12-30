@@ -18,8 +18,22 @@ pub const STABLE_S: f64 = 20.0;
 pub const SILENCE_S: f64 = 25.0;
 /// How long a probe `ping` may go unanswered before the socket is replaced.
 pub const PROBE_S: f64 = 5.0;
+/// Ticks on schedule are at most [`SILENCE_S`] apart while live. A longer gap
+/// since the machine last ran means the client itself was stalled (a blocked
+/// wasm main thread, a suspended process, a throttled hidden tab): frames may
+/// be queued behind the timer, so the gap alone does not fail the link. The
+/// late tick probes at once instead, and queued frames answer the probe.
+pub const STALL_S: f64 = SILENCE_S + PROBE_S;
 /// Keepalive `ping` cadence while live, under the host's 75 s idle timeout.
 pub const PING_EVERY_S: f64 = 30.0;
+/// The host's idle timeout for a socket that sent no `background` frame. A
+/// hidden page can go quiet longer: Chrome's budget throttling, when the page
+/// works in the background, stretched a 30 s ping to 76 s, and a frozen page
+/// sends nothing until it thaws. A direct socket survived a 2-minute freeze on
+/// the browser's protocol pongs; the relayed socket in #2983 did not.
+pub const HOST_IDLE_S: f64 = 75.0;
+/// WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`).
+pub const HOST_GOING_AWAY: u16 = 1001;
 
 /// Where the connection is.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,18 +62,26 @@ pub enum Link {
         due: f64,
     },
     /// The host refused this client for good (bad token, protocol mismatch).
-    /// Only a new [`LinkEvent::Start`] tries again.
+    /// Only a new [`LinkEvent::Start`], or another address ([`LinkEvent::Redial`]), tries again.
     Halted {
         code: String,
         message: String,
     },
+    /// The host closed the socket on purpose ([`HOST_GOING_AWAY`]). Nothing
+    /// reconnects until [`LinkEvent::Start`] (a health probe, or the user).
+    HostOffline,
 }
 
 /// Whether a silent host is being asked if it is still there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Probe {
     Quiet,
-    Waiting { deadline: f64 },
+    /// `stalled`: a late tick started this probe. A later late tick honors its
+    /// deadline, so a throttled tab with a dead socket still fails the link.
+    Waiting {
+        deadline: f64,
+        stalled: bool,
+    },
 }
 
 /// What the app shows about the connection.
@@ -76,6 +98,8 @@ pub enum Status {
         code: String,
         message: String,
     },
+    /// The host stopped on purpose. The lamp can ask the user to retry.
+    HostOffline,
     Stopped,
 }
 
@@ -85,6 +109,8 @@ pub enum LinkEvent {
     Stop,
     Opened(Attempt),
     Closed(Attempt),
+    /// The host closed `socket` with [`HOST_GOING_AWAY`].
+    HostGone(Attempt),
     /// Any frame from the host on `socket`.
     Heard(Attempt),
     AuthOk(Attempt),
@@ -95,6 +121,18 @@ pub enum LinkEvent {
         fatal: bool,
     },
     Tick,
+    /// The address to dial changed: a link that is dialing, waiting to dial or
+    /// refused starts over now. A live link, or one that stopped, stays as it is.
+    Redial,
+    /// The page was hidden (`true`) or shown again (`false`).
+    Visibility {
+        hidden: bool,
+    },
+    /// The page shows again after `away_s` seconds, by the wall clock: a timer may have stood
+    /// still while the device slept.
+    Returned {
+        away_s: f64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +143,14 @@ pub enum LinkEffect {
     Authenticate(Attempt),
     /// Send a `ping` request on `socket`.
     Ping(Attempt),
+    /// Send the id-less `background` (or `foreground`) frame on `socket`. While
+    /// a socket is backgrounded the host waits 5 minutes for a frame instead of
+    /// [`HOST_IDLE_S`]; any other frame ends that, so a hidden page sends
+    /// `background` again after each one.
+    Lifecycle {
+        socket: Attempt,
+        background: bool,
+    },
     WakeAt(f64),
     /// `socket` is authenticated: resubscribe everything.
     Up(Attempt),
@@ -112,6 +158,10 @@ pub enum LinkEffect {
     Down,
     Status(Status),
 }
+
+/// A page away for longer than this no longer trusts a socket it can't probe
+/// (`VISIBILITY_STALE_THRESHOLD_MS`).
+pub const AWAY_S: f64 = 30.0;
 
 /// How a live socket is judged alive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +181,10 @@ pub struct LinkMachine {
     liveness: Liveness,
     seq: Seq,
     rng: u64,
+    /// When the machine last ran a step, to tell a client stall from host silence.
+    stepped: f64,
+    /// The page is hidden, so its timers may be throttled.
+    hidden: bool,
 }
 
 impl LinkMachine {
@@ -141,7 +195,15 @@ impl LinkMachine {
             liveness,
             seq: Seq::default(),
             rng: seed | 1,
+            stepped: 0.0,
+            hidden: false,
         }
+    }
+
+    /// Whether the page is hidden.
+    #[must_use]
+    pub fn hidden(&self) -> bool {
+        self.hidden
     }
 
     /// The socket a frame must arrive on to count, while one is open.
@@ -151,7 +213,7 @@ impl LinkMachine {
             Link::Opening { socket, .. }
             | Link::Authenticating { socket, .. }
             | Link::Live { socket, .. } => Some(socket),
-            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } => None,
+            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } | Link::HostOffline => None,
         }
     }
 
@@ -165,6 +227,7 @@ impl LinkMachine {
     }
 
     pub fn step(&mut self, event: LinkEvent, now: f64) -> Effects<LinkEffect> {
+        let previous = std::mem::replace(&mut self.stepped, now);
         if let LinkEvent::Closed(s) = event {
             return if self.socket() == Some(s) {
                 self.fail(now)
@@ -172,8 +235,17 @@ impl LinkMachine {
                 Effects::none()
             };
         }
+        if let LinkEvent::HostGone(s) = event {
+            return if self.socket() == Some(s) {
+                self.host_offline()
+            } else {
+                Effects::none()
+            };
+        }
         match (&mut self.state, event) {
-            (Link::Idle | Link::Halted { .. }, LinkEvent::Start) => self.open(0, now, true),
+            (Link::Idle | Link::Halted { .. } | Link::HostOffline, LinkEvent::Start) => {
+                self.open(0, now, true)
+            }
             (_, LinkEvent::Start) => Effects::none(),
             (_, LinkEvent::Stop) => {
                 let mut fx = Effects::none();
@@ -242,6 +314,12 @@ impl LinkMachine {
                 fx.push(LinkEffect::Status(Status::Live));
                 fx.push(LinkEffect::Up(socket));
                 if self.liveness == Liveness::Heartbeat {
+                    if self.hidden {
+                        fx.push(LinkEffect::Lifecycle {
+                            socket,
+                            background: true,
+                        });
+                    }
                     fx.push(LinkEffect::WakeAt(next_ping.min(now + SILENCE_S)));
                 }
                 fx
@@ -268,12 +346,64 @@ impl LinkMachine {
                     LinkEffect::Status(Status::Halted { code, message }),
                 )
             }
-            (_, LinkEvent::Tick) => self.tick(now),
+            (
+                Link::Opening { socket, .. } | Link::Authenticating { socket, .. },
+                LinkEvent::Redial,
+            ) => {
+                let mut fx = Effects::one(LinkEffect::Close(*socket));
+                fx.extend(self.open(0, now, false));
+                fx
+            }
+            (Link::Backoff { .. }, LinkEvent::Redial) => self.open(0, now, false),
+            // The old address refused; the new one has not answered yet.
+            (Link::Halted { .. }, LinkEvent::Redial) => self.open(0, now, true),
+            (_, LinkEvent::Tick) => self.tick(now, previous),
+            (_, LinkEvent::Visibility { hidden }) => self.visibility(hidden, now),
+            // The network can have dropped the socket without a word, and there is no probe to
+            // ask with. A heartbeat link asks (`visibility`).
+            (Link::Live { .. }, LinkEvent::Returned { away_s })
+                if self.liveness == Liveness::CloseOnly && away_s > AWAY_S =>
+            {
+                log::info!("[client] the page was away for {away_s:.0}s; replacing the socket");
+                self.fail(now)
+            }
             _ => Effects::none(),
         }
     }
 
-    fn tick(&mut self, now: f64) -> Effects<LinkEffect> {
+    /// The page was hidden or shown. A live `/ws` socket tells the host, and a
+    /// page shown again asks the host at once whether the socket outlived the
+    /// throttled stretch, rather than waiting out [`SILENCE_S`].
+    fn visibility(&mut self, hidden: bool, now: f64) -> Effects<LinkEffect> {
+        if self.hidden == hidden {
+            return Effects::none();
+        }
+        self.hidden = hidden;
+        let heartbeat = self.liveness == Liveness::Heartbeat;
+        let Link::Live { socket, probe, .. } = &mut self.state else {
+            return Effects::none();
+        };
+        if !heartbeat {
+            return Effects::none();
+        }
+        let socket = *socket;
+        let mut fx = Effects::one(LinkEffect::Lifecycle {
+            socket,
+            background: hidden,
+        });
+        if !hidden && *probe == Probe::Quiet {
+            let deadline = now + PROBE_S;
+            *probe = Probe::Waiting {
+                deadline,
+                stalled: false,
+            };
+            fx.push(LinkEffect::Ping(socket));
+            fx.push(LinkEffect::WakeAt(deadline));
+        }
+        fx
+    }
+
+    fn tick(&mut self, now: f64, previous: f64) -> Effects<LinkEffect> {
         match &mut self.state {
             Link::Opening { deadline, .. } | Link::Authenticating { deadline, .. }
                 if now >= *deadline =>
@@ -294,8 +424,20 @@ impl LinkMachine {
             } if self.liveness == Liveness::Heartbeat => {
                 let socket = *socket;
                 let mut fx = Effects::none();
+                let stalled = now - previous;
+                if stalled > STALL_S && !matches!(*probe, Probe::Waiting { stalled: true, .. }) {
+                    log::info!(
+                        "[client] client did not run for {stalled:.0}s (stalled or throttled); probing the host now"
+                    );
+                    *probe = Probe::Waiting {
+                        deadline: now + PROBE_S,
+                        stalled: true,
+                    };
+                    fx.push(LinkEffect::Ping(socket));
+                    *next_ping = now + PING_EVERY_S;
+                }
                 match *probe {
-                    Probe::Waiting { deadline } if now >= deadline => {
+                    Probe::Waiting { deadline, .. } if now >= deadline => {
                         log::info!(
                             "[client] host silent for {:.0}s and the probe went unanswered",
                             now - *heard
@@ -305,6 +447,7 @@ impl LinkMachine {
                     Probe::Quiet if now - *heard >= SILENCE_S => {
                         *probe = Probe::Waiting {
                             deadline: now + PROBE_S,
+                            stalled: false,
                         };
                         fx.push(LinkEffect::Ping(socket));
                     }
@@ -315,7 +458,7 @@ impl LinkMachine {
                     fx.push(LinkEffect::Ping(socket));
                 }
                 let due = match *probe {
-                    Probe::Waiting { deadline } => deadline,
+                    Probe::Waiting { deadline, .. } => deadline,
                     Probe::Quiet => *heard + SILENCE_S,
                 };
                 fx.push(LinkEffect::WakeAt(due.min(*next_ping)));
@@ -342,6 +485,21 @@ impl LinkMachine {
         fx
     }
 
+    /// The host stopped on purpose: close the socket and wait. A backoff loop
+    /// would only burn battery until someone starts the host again.
+    fn host_offline(&mut self) -> Effects<LinkEffect> {
+        let mut fx = Effects::none();
+        if let Some(socket) = self.socket() {
+            fx.push(LinkEffect::Close(socket));
+        }
+        if self.live().is_some() {
+            fx.push(LinkEffect::Down);
+        }
+        self.state = Link::HostOffline;
+        fx.push(LinkEffect::Status(Status::HostOffline));
+        fx
+    }
+
     /// The socket failed or was given up: close it and wait out the backoff.
     fn fail(&mut self, now: f64) -> Effects<LinkEffect> {
         let mut fx = Effects::none();
@@ -354,7 +512,9 @@ impl LinkMachine {
                 if now - since >= STABLE_S { 0 } else { tries }
             }
             Link::Opening { tries, .. } | Link::Authenticating { tries, .. } => tries,
-            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } => return Effects::none(),
+            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } | Link::HostOffline => {
+                return Effects::none();
+            }
         };
         let delay_s = self.backoff(tries);
         let due = now + delay_s;

@@ -119,6 +119,15 @@ describe('NewTabMenu', () => {
     ])
   })
 
+  it('lets its rows set the width, so a long shortcut never wraps a label', async () => {
+    renderMenu(makeActions())
+    await openMenu()
+    const menu = screen.getByRole('menu')
+    // A fixed `w-56` broke "New terminal" onto two lines beside `Ctrl+Shift+Alt+T`.
+    expect(menu).toHaveClass('min-w-56')
+    expect(menu).not.toHaveClass('w-56')
+  })
+
   it('opens each kind in its own pane, for the project that owns the pane', async () => {
     const actions = makeActions()
     renderMenu(actions)

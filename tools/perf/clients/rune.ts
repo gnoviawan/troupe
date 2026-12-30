@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -222,6 +222,129 @@ export async function launchRuneDesktop(opts: ClientLaunchOptions): Promise<Rune
       if (socket) (await socket.catch(() => null))?.close()
       child.kill()
       if (child.exitCode === null) await new Promise((r) => child.once('exit', r))
+      rmSync(sockDir, { recursive: true, force: true })
+    }
+  }
+}
+
+/**
+ * The soak's build: a `troupe-rune` (an archive's or a local one) attached to
+ * the perf server through `TROUPE_SERVER_URL`, with the live driver on a
+ * private socket and every path the app writes under `stateDir`. Unlike
+ * `launchRuneDesktop`, the binary is not one of `RUNE_APPS`: the archive's
+ * `troupe-rune` is the shell itself, and a local build may have any name.
+ */
+export interface RuneSoakLaunchOptions {
+  /** The `troupe-rune` binary (the archive's, or a local build via --rune-bin). */
+  bin: string
+  /** The seeded server it attaches to instead of starting its own. */
+  serverUrl: string
+  serverToken: string
+  /** Device the seeded agent config and chats belong to (`TROUPE_DEVICE_ID`). */
+  deviceId: string
+  display: string
+  width: number
+  height: number
+  gl: 'lavapipe' | 'swiftshader' | 'cpu'
+  /** Scratch space: the app's data dir, HOME, XDG dirs and logs. */
+  stateDir: string
+}
+
+export interface RuneSoakHandle {
+  pid: number
+  /** `TROUPE_RUNE_DATA_DIR`, where the app keeps its logs and state. */
+  dataDir: string
+  /** The app's stdout/stderr. */
+  logPath: string
+  socket(): Promise<RuneSocket>
+  /** True while the app process still runs. */
+  alive(): boolean
+  /** Resolves once the app exits, whenever it exits. */
+  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
+  close(): Promise<void>
+}
+
+/**
+ * Starts `bin` against the seeded server and waits for nothing: the caller
+ * opens the live driver and waits for the first frame. The app owns no server
+ * in this mode, so the perf server and its fake agents are the only other
+ * processes in play (and the server sampler measures them separately).
+ */
+export async function launchRuneSoak(opts: RuneSoakLaunchOptions): Promise<RuneSoakHandle> {
+  if (!existsSync(opts.bin)) {
+    throw new Error(`no troupe-rune at ${opts.bin}: pass --rune-archive or --rune-bin`)
+  }
+  const dataDir = path.join(opts.stateDir, 'rune')
+  const home = path.join(opts.stateDir, 'home')
+  mkdirSync(dataDir, { recursive: true })
+  mkdirSync(home, { recursive: true })
+  const sockDir = mkdtempSync(path.join(os.tmpdir(), 'rune-soak-'))
+  const sock = path.join(sockDir, 'drive.sock')
+  const logPath = path.join(opts.stateDir, 'app.log')
+  const logFd = openSync(logPath, 'a')
+  const { WAYLAND_DISPLAY: _wayland, ...env } = process.env
+  const vulkan =
+    opts.gl === 'lavapipe' && existsSync(LAVAPIPE) ? { VK_ICD_FILENAMES: LAVAPIPE } : {}
+  let child: ChildProcess
+  try {
+    child = spawn(opts.bin, [], {
+      env: {
+        ...env,
+        ...vulkan,
+        DISPLAY: opts.display,
+        RUNE_DRIVE_SOCK: sock,
+        TROUPE_SERVER_URL: opts.serverUrl,
+        TROUPE_SERVER_TOKEN: opts.serverToken,
+        TROUPE_DEVICE_ID: opts.deviceId,
+        TROUPE_RUNE_DATA_DIR: dataDir,
+        HOME: home,
+        XDG_DATA_HOME: path.join(home, '.local/share'),
+        XDG_CONFIG_HOME: path.join(home, '.config'),
+        XDG_CACHE_HOME: path.join(home, '.cache'),
+        XDG_STATE_HOME: path.join(home, '.local/state')
+      },
+      stdio: ['ignore', logFd, logFd]
+    })
+  } finally {
+    // The child holds its own copy of the descriptor.
+    closeSync(logFd)
+  }
+  // A spawn failure (ENOENT, EACCES) arrives as an 'error' event on the next
+  // tick, and an unheard one would crash the runner before its cleanup.
+  const spawnError = new Promise<Error>((resolve) => child.once('error', resolve))
+  if (child.pid === undefined) {
+    const err = await spawnError
+    rmSync(sockDir, { recursive: true, force: true })
+    throw new Error(`could not start ${opts.bin}: ${err.message}`)
+  }
+  const pid = child.pid
+  let socket: Promise<RuneSocket> | null = null
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    child.once('exit', (code, signal) => resolve({ code, signal }))
+  })
+  return {
+    pid,
+    dataDir,
+    logPath,
+    socket: () => {
+      socket ??= openRuneSocket(sock, READY_MS * 2)
+      return socket
+    },
+    alive: () => child.exitCode === null && child.signalCode === null,
+    exited,
+    close: async () => {
+      if (socket) {
+        const opened = await Promise.race([socket.catch(() => null), sleep(2_000).then(() => null)])
+        opened?.close()
+      }
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM')
+        const done = await Promise.race([exited.then(() => true), sleep(10_000).then(() => false)])
+        if (!done) {
+          child.kill('SIGKILL')
+          await exited
+        }
+      }
       rmSync(sockDir, { recursive: true, force: true })
     }
   }

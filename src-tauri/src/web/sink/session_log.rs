@@ -27,7 +27,7 @@
 //! takes `sessions` too, so a client sees an event exactly once: in the
 //! replay it was registered behind, or live after registration.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -39,12 +39,13 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::acp::session_persistence::{
-    is_durable_event, now_millis, PersistedEventRecord, SeqAuthority, SessionPersistence,
-    SessionPersistenceError, SESSION_SCHEMA_VERSION,
+    is_durable_event, normalize_durable_payload, now_millis, PersistedEventRecord, SeqAuthority,
+    SessionPersistence, SessionPersistenceError, SESSION_SCHEMA_VERSION,
 };
 use crate::web::ws::{tier_of, ReliabilityTier, SequencedEvent};
 
 use super::fanout::Gaps;
+use super::ring_replay::completed_turn_ids;
 use super::{ClientId, EventStream, LogHead, ReplayResult, StreamItem, WsRelaySink};
 
 /// Per-session seq counter + append-only bounded ring (held under
@@ -116,6 +117,15 @@ impl SessionState {
     }
 }
 
+/// A record that waits for a writer (see `WsRelaySink::pre_registration_events`).
+pub(super) struct Waiting {
+    record: PersistedEventRecord,
+    /// A flush is handing it to the writer. It stays visible to readers until
+    /// the writer has it, but no other flush may take it: the writer refuses a
+    /// seq it already has and stops.
+    claimed: bool,
+}
+
 /// What the publish critical section does about durability.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Persist {
@@ -161,6 +171,10 @@ impl SeqAuthority for RelaySeqAuthority {
 /// keepalive watchdog drops the connection.
 const REPLAY_MAX_PASSES: u32 = 4;
 
+/// A durable cursor replay at least this slow is logged: it is the cost a
+/// reconnecting client waits through before its subscribe answers.
+const SLOW_DURABLE_REPLAY: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// One contiguous run of sequence numbers missing from `cursor+1..=frontier`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SeqRange {
@@ -203,6 +217,10 @@ pub(super) fn missing_seq_ranges(
     missing
 }
 
+
+fn sequenced(record: PersistedEventRecord) -> SequencedEvent {
+    SequencedEvent::new(Some(record.session_id), record.seq, record.type_, record.payload)
+}
 
 impl WsRelaySink {
     /// Durable (written) frontier of `sid`, `0` when unknown or unreadable.
@@ -275,22 +293,23 @@ impl WsRelaySink {
         let result = match &self.persistence {
             Some(persistence) if is_durable_event(type_) && !is_host_record_type(type_) => {
                 // Durable events take the session send lock BEFORE `sessions`.
-                // Inside it the pre-registration buffer drains first: those
-                // records already carry lower seqs and MUST reach the writer
-                // ahead of this one. A full writer queue diverts to the
+                // Records that still wait carry lower seqs and MUST reach the
+                // writer ahead of this one: it lines up behind them, and the
+                // buffer drains after it. A full writer queue diverts to the
                 // session's overflow forwarder instead of parking this
                 // thread, so holding the lock never wedges the agent driver
                 // runtime.
                 match persistence.with_ordered_sender(sid, payload, |payload| {
-                    self.flush_pre_registration_locked(persistence, sid);
-                    self.publish_locked(
+                    let published = self.publish_locked(
                         sid,
                         type_,
                         payload,
                         tier,
                         Persist::Enqueue,
                         Self::absorb_persist_error,
-                    )
+                    );
+                    self.flush_pre_registration_locked(persistence, sid);
+                    published
                 }) {
                     Ok(result) => result,
                     // No writer yet: buffer the record directly. Never call
@@ -370,8 +389,9 @@ impl WsRelaySink {
                     // Reject up front on an unhealthy writer: nothing may be
                     // allocated or delivered for a record that cannot persist.
                     persistence.ensure_writer_healthy(sid)?;
+                    let published = self.publish_locked(sid, type_, payload, tier, Persist::Enqueue, reject);
                     self.flush_pre_registration_locked(persistence, sid);
-                    self.publish_locked(sid, type_, payload, tier, Persist::Enqueue, reject)
+                    published
                 })
                 .map_err(|_| SessionPersistenceError::SessionNotFound)??
             }
@@ -432,17 +452,30 @@ impl WsRelaySink {
                 seq,
                 type_: type_.to_string(),
                 recorded_at: now_millis(),
-                payload: event.payload.clone(),
+                payload: Value::Null,
             };
             let outcome = match persist {
-                Persist::Enqueue => persistence.enqueue_event(record.clone()),
+                Persist::Enqueue if self.lines_up_behind_waiting(&record, &event) => Ok(()),
+                Persist::Enqueue => {
+                    persistence.enqueue_event_payload(record.clone(), &event.payload)
+                }
                 _ => Err(SessionPersistenceError::SessionNotFound),
             };
             if let Err(error) = outcome {
+                // The buffers keep the raw payload: the writer normalizes it
+                // once, when it takes the record.
+                let record = PersistedEventRecord {
+                    payload: event.payload.clone(),
+                    ..record
+                };
                 // `SessionNotFound` is a buffered pre-registration record (it
                 // reaches the disk unless the buffer is full) or a deleted
                 // session; any other error drops the record.
                 let mut dropped = !matches!(error, SessionPersistenceError::SessionNotFound);
+                // A session the catalog knows has lost its writer. If the host
+                // stops before the chat opens again, the record is gone, and
+                // its seq must not name another event under the same epoch.
+                dropped |= persistence.log_epoch(sid).is_some();
                 if !dropped {
                     // The bounded pre-registration buffer evicts its oldest
                     // record when full: that record never reaches the disk.
@@ -484,7 +517,7 @@ impl WsRelaySink {
     /// drains the buffer ahead of it, so the JSONL keeps a contiguous seq
     /// run. A session the catalog still knows had its writer finalized (agent
     /// killed or closed): its buffer lands once the chat reopens and records
-    /// again. A session the catalog does not know is either not registered
+    /// again, and a replay or snapshot reads it from here until then. A session the catalog does not know is either not registered
     /// yet (issue #836) or deleted; a deleted session's buffer is never
     /// flushed. Writer-stopped and I/O failures warn and drop the record. A
     /// full queue does not reject: `enqueue_event` diverts to the writer's
@@ -504,7 +537,7 @@ impl WsRelaySink {
         {
             let mut pending = self.pre_registration_events.lock();
             let queue = pending.entry(sid.clone()).or_default();
-            queue.push_back(record);
+            queue.push_back(Waiting { record, claimed: false });
             while queue.len() > self.pre_registration_capacity {
                 queue.pop_front(); // drop-oldest
             }
@@ -533,6 +566,13 @@ impl WsRelaySink {
     /// [`Self::flush_prompt_record`].
     pub fn record_user_prompt(&self, sid: &str, payload: Value) -> SequencedEvent {
         self.publish(sid, "user_prompt", payload, ReliabilityTier::Reliable)
+    }
+
+    /// User input the agent took into its running turn (`steer_prompt`):
+    /// sequenced, enqueued durably and fanned out like
+    /// [`Self::record_user_prompt`], but it opens no turn.
+    pub fn record_user_steer(&self, sid: &str, payload: Value) -> SequencedEvent {
+        self.publish(sid, "user_steer", payload, ReliabilityTier::Reliable)
     }
 
     /// Await the durable flush of everything queued for `sid` (including a
@@ -638,6 +678,14 @@ impl WsRelaySink {
 
         let gate = self.replay_gate(sid).await;
         let _replay_guard = gate.lock().await;
+        // The common reconnect misses a handful of events the ring still
+        // holds: answer from the ring with no disk read.
+        if let Some(subscribed) =
+            self.subscribe_from_ring(sid, cursor, log_epoch, client_id, &gaps, closing)
+        {
+            return subscribed;
+        }
+        let started = std::time::Instant::now();
         let mut by_seq = BTreeMap::new();
         // Issue #836 safety net: bound the durable re-read retry loop. A hole
         // that never fills (dropped-before-registration events) must terminate
@@ -645,6 +693,7 @@ impl WsRelaySink {
         let mut passes: u32 = 0;
         loop {
             if let Some(persistence) = &self.persistence {
+                self.add_waiting_events(sid, cursor, &mut by_seq);
                 // Writer barrier: the flush completes only after everything
                 // enqueued before it is on disk. The JSONL scan itself runs
                 // on spawn_blocking.
@@ -663,34 +712,16 @@ impl WsRelaySink {
                 // turns. This replaces the eager full-scan restoration that
                 // was removed from `with_persistence`; it reuses records
                 // already loaded for replay instead of scanning JSONL again.
-                let mut restored_turn_ids: Vec<String> = Vec::new();
-                for record in &durable {
-                    if record.type_ == "prompt_complete" {
-                        if let Some(turn_id) = record
-                            .payload
-                            .get("turnId")
-                            .and_then(serde_json::Value::as_str)
-                            .filter(|t| !t.is_empty())
-                        {
-                            restored_turn_ids.push(turn_id.to_string());
-                        }
-                    }
-                }
+                let restored_turn_ids = completed_turn_ids(
+                    durable
+                        .iter()
+                        .map(|record| (record.type_.as_str(), &record.payload)),
+                );
                 if !restored_turn_ids.is_empty() {
                     self.turn_watermark
                         .restore_completed(sid, restored_turn_ids);
                 }
-                for record in durable {
-                    by_seq.insert(
-                        record.seq,
-                        SequencedEvent::new(
-                            Some(record.session_id),
-                            record.seq,
-                            record.type_,
-                            record.payload,
-                        ),
-                    );
-                }
+                by_seq.extend(durable.into_iter().map(|record| (record.seq, sequenced(record))));
             }
 
             let mut sessions = self.sessions.lock();
@@ -726,8 +757,9 @@ impl WsRelaySink {
             {
                 return (client_id, no_stream(), ReplayResult::Stale, None);
             }
+            // What the log has, or will have, goes before the live event.
             for event in ring {
-                by_seq.insert(event.seq, event);
+                by_seq.entry(event.seq).or_insert(event);
             }
             // A high max sequence is not proof of coverage: validate every
             // sequence from cursor+1 through the observed frontier. A hole
@@ -774,32 +806,29 @@ impl WsRelaySink {
                 }
             }
 
-            // Re-validate under the still-held `sessions` lock: the session may
-            // have been forgotten while the durable replay was in flight.
-            if !self.session_known_locked(&sessions, sid) {
-                return (client_id, no_stream(), ReplayResult::NotFound, None);
-            }
-            let head = self.session_head_locked(&mut sessions, sid);
-            if log_epoch.is_some_and(|epoch| epoch != head.log_epoch) || cursor > head.head_seq {
-                info!(
-                    "[ws] subscribe cursor {cursor} does not belong to the log of session {} \
-                     (head {})",
-                    crate::logging::redact_session_id(sid),
-                    head.head_seq
-                );
-                return (client_id, no_stream(), ReplayResult::Stale, None);
-            }
-            // The replay drains through the connection queue at the peer's
-            // pace while live events keep arriving: room for what a long replay
-            // can overlap, so a healthy phone catching up is not closed and
-            // then replayed again forever. Bounded by the log capacity.
-            let (tx, rx) = mpsc::channel::<StreamItem>(
-                self.client_queue_capacity + by_seq.len().min(self.event_log_capacity),
+            let replayed = by_seq.len();
+            let subscribed = self.register_cursor_replay(
+                &mut sessions,
+                sid,
+                cursor,
+                log_epoch,
+                by_seq,
+                client_id,
+                &gaps,
+                closing,
             );
-            self.register(client_id, sid, tx, Arc::clone(&gaps), closing);
-            let count = by_seq.len() as u64;
-            let stream = EventStream::new(by_seq.into_values().collect(), rx, gaps);
-            return (client_id, stream, ReplayResult::Ok(count), Some(head));
+            drop(sessions);
+            let elapsed = started.elapsed();
+            if elapsed >= SLOW_DURABLE_REPLAY {
+                info!(
+                    "[ws] subscribe cursor {cursor} of session {} replayed {replayed} events \
+                     from disk in {} ms ({} passes)",
+                    crate::logging::redact_session_id(sid),
+                    elapsed.as_millis(),
+                    passes + 1
+                );
+            }
+            return subscribed;
         }
     }
 
@@ -839,6 +868,8 @@ impl WsRelaySink {
         let mut passes: u32 = 0;
         loop {
             let barrier = self.session_watermark(sid);
+            let mut by_seq = BTreeMap::new();
+            self.add_waiting_events(sid, 0, &mut by_seq);
             let _ = persistence.flush_session(sid).await;
             persistence
                 .last_seq(sid)
@@ -865,27 +896,17 @@ impl WsRelaySink {
                 }
                 continue;
             }
-            let mut by_seq: BTreeMap<u64, SequencedEvent> = records
-                .into_iter()
-                .map(|record| {
-                    (
-                        record.seq,
-                        SequencedEvent::new(
-                            Some(record.session_id),
-                            record.seq,
-                            record.type_,
-                            record.payload,
-                        ),
-                    )
-                })
-                .collect();
+            by_seq.extend(records.into_iter().map(|record| (record.seq, sequenced(record))));
             if let Some(state) = sessions.get(sid) {
                 for event in state
                     .events
                     .iter()
                     .filter(|event| event.seq > barrier && is_durable_event(&event.type_))
                 {
-                    by_seq.entry(event.seq).or_insert_with(|| event.clone());
+                    by_seq.entry(event.seq).or_insert_with(|| SequencedEvent {
+                        payload: normalize_durable_payload(&event.type_, &event.payload),
+                        ..event.clone()
+                    });
                 }
             }
             let head = self.session_head_locked(&mut sessions, sid);
@@ -896,6 +917,56 @@ impl WsRelaySink {
                 by_seq.into_values().collect(),
                 head,
             ));
+        }
+    }
+
+    /// Add `sid`'s records after `cursor` that still wait for a writer: they are
+    /// part of the log, though not on disk. Read them BEFORE the writer barrier.
+    /// A record leaves the buffer only once the writer has it, so it is found
+    /// here or on disk. The payload is what the writer would store.
+    fn add_waiting_events(&self, sid: &str, cursor: u64, by_seq: &mut BTreeMap<u64, SequencedEvent>) {
+        let pending = self.pre_registration_events.lock();
+        let waiting = pending.get(sid).into_iter().flatten().map(|waiting| &waiting.record);
+        by_seq.extend(waiting.filter(|record| record.seq > cursor).map(|record| {
+            let payload = normalize_durable_payload(&record.type_, &record.payload);
+            let event = SequencedEvent::new(Some(sid.to_string()), record.seq, record.type_.clone(), payload);
+            (record.seq, event)
+        }));
+    }
+
+    /// While records of the session wait, a new one goes behind them, for the
+    /// caller to hand over together. Called under `sessions`, as every record is
+    /// buffered under it: none with a lower seq can come later.
+    fn lines_up_behind_waiting(&self, record: &PersistedEventRecord, event: &SequencedEvent) -> bool {
+        let mut pending = self.pre_registration_events.lock();
+        let Some(queue) = pending.get_mut(&record.session_id) else {
+            return false;
+        };
+        let record = PersistedEventRecord {
+            payload: event.payload.clone(),
+            ..record.clone()
+        };
+        queue.push_back(Waiting { record, claimed: false });
+        true
+    }
+
+    /// Take `sid`'s waiting records for a flush, oldest first. They stay in the
+    /// buffer, claimed, until the flush is through with them.
+    pub(super) fn claim_waiting(&self, sid: &str) -> Vec<PersistedEventRecord> {
+        let mut pending = self.pre_registration_events.lock();
+        let free = pending.get_mut(sid).into_iter().flatten().filter(|waiting| !waiting.claimed);
+        free.map(|waiting| {
+            waiting.claimed = true;
+            waiting.record.clone()
+        })
+        .collect()
+    }
+
+    /// The writer did not get `seq`: another flush may take it.
+    fn release_waiting(&self, sid: &str, seq: u64) {
+        let mut pending = self.pre_registration_events.lock();
+        for waiting in pending.get_mut(sid).into_iter().flatten().filter(|w| w.record.seq == seq) {
+            waiting.claimed = false;
         }
     }
 
@@ -945,6 +1016,10 @@ impl WsRelaySink {
         let _ = persistence.with_ordered_sender(sid, (), |()| {
             self.flush_pre_registration_locked(&persistence, sid);
         });
+        // Still waiting, now for a session the catalog knows: see `publish_locked`.
+        if self.pre_registration_events.lock().contains_key(sid) {
+            persistence.note_head_ahead_of_durable(sid);
+        }
         // A turn end observed before registration stands under the persisted
         // epoch now: surfaces must read it there.
         self.refresh_chat_activity(sid);
@@ -955,30 +1030,22 @@ impl WsRelaySink {
     /// `SessionPersistence::with_ordered_sender`) — the lock is what keeps
     /// these already-sequenced records ahead of any emit racing registration.
     fn flush_pre_registration_locked(&self, persistence: &SessionPersistence, sid: &str) {
-        let drained: Vec<PersistedEventRecord> = {
-            let mut pending = self.pre_registration_events.lock();
-            pending
-                .remove(sid)
-                .map_or_else(Vec::new, |queue| queue.into_iter().collect::<Vec<_>>())
-        };
-        if drained.is_empty() {
+        let claimed = self.claim_waiting(sid);
+        if claimed.is_empty() {
             return;
         }
-        let mut requeued: Vec<PersistedEventRecord> = Vec::new();
+        let mut settled = HashSet::new();
         let mut enqueued = 0usize;
         let mut rejected = false;
-        for record in drained {
-            // Split the record so the enqueue (which consumes it) and the
-            // requeue path (which keeps it) never fight over ownership.
-            let (enqueue_record, requeue_record) = (record.clone(), record);
-            match persistence.enqueue_event(enqueue_record) {
+        for record in claimed {
+            let seq = record.seq;
+            match persistence.enqueue_event(record) {
                 Ok(()) => enqueued += 1,
+                // The writer went away after the `with_ordered_sender` check:
+                // the record waits for a later flush.
                 Err(SessionPersistenceError::SessionNotFound) => {
-                    // The writer vanished between the `with_ordered_sender`
-                    // check and this enqueue (a concurrent delete won the
-                    // race): keep the record buffered for a later flush
-                    // rather than dropping it.
-                    requeued.push(requeue_record);
+                    self.release_waiting(sid, seq);
+                    continue;
                 }
                 Err(error) => {
                     warn!(
@@ -986,6 +1053,16 @@ impl WsRelaySink {
                          session {sid}: {error}"
                     );
                     rejected = true;
+                }
+            }
+            settled.insert(seq);
+        }
+        {
+            let mut pending = self.pre_registration_events.lock();
+            if let Some(queue) = pending.get_mut(sid) {
+                queue.retain(|waiting| !settled.contains(&waiting.record.seq));
+                if queue.is_empty() {
+                    pending.remove(sid);
                 }
             }
         }
@@ -997,13 +1074,6 @@ impl WsRelaySink {
                 state.head_ahead_of_durable = true;
             }
             persistence.note_head_ahead_of_durable(sid);
-        }
-        if !requeued.is_empty() {
-            let mut pending = self.pre_registration_events.lock();
-            let queue = pending.entry(sid.to_string()).or_default();
-            for record in requeued {
-                queue.push_back(record);
-            }
         }
         if enqueued > 0 {
             info!("[sessions] flushed {enqueued} pre-registration event(s) for session {sid}");

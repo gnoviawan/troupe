@@ -1,23 +1,45 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::web::desktop_mode::{legacy_chat_history_dir, BrowserHostOptions, LaunchFlags};
+use crate::web::desktop_mode::{
+    env_says_off, legacy_chat_history_dir, BrowserHostOptions, LaunchEnv, LaunchFlags,
+};
 use crate::web::project_registry::ProjectRegistry;
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|arg| (*arg).to_string()).collect()
 }
 
+/// `LaunchFlags::take_with` on a non-root process without
+/// `TROUPE_BROWSER_HOST`, whatever the test runner's environment is.
+fn take(list: &[&str]) -> Result<(LaunchFlags, Vec<String>), String> {
+    LaunchFlags::take_with(args(list), LaunchEnv::default())
+}
+
+const SANDBOXED_EXTERNAL: BrowserHostOptions = BrowserHostOptions {
+    no_sandbox: false,
+    allow_internal: false,
+};
+
 #[test]
 fn no_launch_flags_leaves_the_arguments_untouched() {
-    let (flags, rest) =
-        LaunchFlags::take(args(&["--host", "127.0.0.1", "--port", "8190"])).unwrap();
-    assert_eq!(flags, LaunchFlags::default());
+    let (flags, rest) = take(&["--host", "127.0.0.1", "--port", "8190"]).unwrap();
+    assert_eq!(
+        flags,
+        LaunchFlags {
+            desktop: false,
+            parent_pid: None,
+            browser_host: Some(SANDBOXED_EXTERNAL),
+            browser_host_off: None,
+            browser_host_no_sandbox_because: None,
+            browser_host_tabs_will_fail: false,
+        }
+    );
     assert_eq!(rest, args(&["--host", "127.0.0.1", "--port", "8190"]));
 }
 
 #[test]
 fn desktop_and_parent_pid_are_taken_off_the_arguments() {
-    let (flags, rest) = LaunchFlags::take(args(&[
+    let (flags, rest) = take(&[
         "--desktop",
         "--host",
         "127.0.0.1",
@@ -25,14 +47,20 @@ fn desktop_and_parent_pid_are_taken_off_the_arguments() {
         "4242",
         "--port",
         "8190",
-    ]))
+    ])
     .unwrap();
     assert_eq!(
         flags,
         LaunchFlags {
             desktop: true,
             parent_pid: Some(4242),
-            browser_host: None,
+            browser_host: Some(BrowserHostOptions {
+                no_sandbox: false,
+                allow_internal: true,
+            }),
+            browser_host_off: None,
+            browser_host_no_sandbox_because: None,
+            browser_host_tabs_will_fail: false,
         }
     );
     assert_eq!(rest, args(&["--host", "127.0.0.1", "--port", "8190"]));
@@ -40,7 +68,7 @@ fn desktop_and_parent_pid_are_taken_off_the_arguments() {
 
 #[test]
 fn parent_pid_accepts_the_equals_form() {
-    let (flags, rest) = LaunchFlags::take(args(&["--parent-pid=17"])).unwrap();
+    let (flags, rest) = take(&["--parent-pid=17"]).unwrap();
     assert_eq!(flags.parent_pid, Some(17));
     assert!(!flags.desktop);
     assert!(rest.is_empty());
@@ -126,15 +154,17 @@ fn each_ssh_event_becomes_a_typed_ssh_watch_delta() {
 }
 
 #[test]
-fn browser_host_flags_come_off_argv_and_are_off_by_default() {
-    let (flags, _) = LaunchFlags::take(args(&["--port", "8190"])).unwrap();
-    assert_eq!(flags.browser_host, None);
-    let (flags, rest) = LaunchFlags::take(args(&[
+fn the_browser_host_is_on_by_default_and_its_flags_come_off_argv() {
+    let (flags, rest) = take(&["--port", "8190"]).unwrap();
+    assert_eq!(flags.browser_host, Some(SANDBOXED_EXTERNAL));
+    assert_eq!(flags.browser_host_off, None);
+    assert_eq!(rest, args(&["--port", "8190"]));
+    let (flags, rest) = take(&[
         "--browser-host",
         "--browser-host-allow-internal",
         "--port",
         "8190",
-    ]))
+    ])
     .unwrap();
     assert_eq!(
         flags.browser_host,
@@ -147,12 +177,126 @@ fn browser_host_flags_come_off_argv_and_are_off_by_default() {
 }
 
 #[test]
-fn a_browser_host_switch_without_the_browser_host_is_refused() {
-    let refused = LaunchFlags::take(args(&["--browser-host-no-sandbox"])).unwrap_err();
+fn a_browser_host_switch_alone_keeps_the_host_on_with_that_switch() {
+    let (flags, rest) = take(&["--browser-host-no-sandbox"]).unwrap();
     assert_eq!(
-        refused,
-        "--browser-host-no-sandbox and --browser-host-allow-internal need --browser-host"
+        flags.browser_host,
+        Some(BrowserHostOptions {
+            no_sandbox: true,
+            allow_internal: false,
+        })
     );
+    assert!(rest.is_empty());
+}
+
+#[test]
+fn no_browser_host_turns_it_off() {
+    let (flags, rest) = take(&["--no-browser-host", "--port", "8190"]).unwrap();
+    assert_eq!(flags.browser_host, None);
+    assert_eq!(flags.browser_host_off, Some("--no-browser-host"));
+    assert_eq!(rest, args(&["--port", "8190"]));
+    let (flags, _) = take(&["--desktop", "--browser-host", "--no-browser-host"]).unwrap();
+    assert_eq!(flags.browser_host, None);
+}
+
+#[test]
+fn the_env_opt_out_turns_it_off_unless_the_flag_asks_for_it() {
+    let env = LaunchEnv {
+        browser_host_disabled: true,
+        is_root: false,
+    };
+    let (flags, _) = LaunchFlags::take_with(args(&["--port", "8190"]), env).unwrap();
+    assert_eq!(flags.browser_host, None);
+    assert_eq!(flags.browser_host_off, Some("TROUPE_BROWSER_HOST=0"));
+    let (flags, _) = LaunchFlags::take_with(args(&["--desktop"]), env).unwrap();
+    assert_eq!(flags.browser_host, None);
+    let (flags, _) = LaunchFlags::take_with(args(&["--browser-host"]), env).unwrap();
+    assert_eq!(flags.browser_host, Some(SANDBOXED_EXTERNAL));
+}
+
+#[test]
+fn the_env_values_that_turn_the_browser_host_off() {
+    for off in ["0", "false", "FALSE", "off", "no", " 0 "] {
+        assert!(env_says_off(off), "{off:?} must turn it off");
+    }
+    for on in ["1", "true", "on", "yes", ""] {
+        assert!(!env_says_off(on), "{on:?} must keep it on");
+    }
+}
+
+#[test]
+fn rune_desktop_gets_the_browser_host_with_internal_access_and_no_sandbox_as_root() {
+    // Rune desktop's launcher (`apps/rune/crates/desktop/src/launcher/process.rs`)
+    // starts the server with `--desktop`; that alone yields the browser host.
+    let user = LaunchEnv::default();
+    let (flags, _) =
+        LaunchFlags::take_with(args(&["--desktop", "--parent-pid", "9"]), user).unwrap();
+    assert_eq!(
+        flags.browser_host,
+        Some(BrowserHostOptions {
+            no_sandbox: false,
+            allow_internal: true,
+        })
+    );
+    let root = LaunchEnv {
+        browser_host_disabled: false,
+        is_root: true,
+    };
+    let (flags, _) = LaunchFlags::take_with(args(&["--desktop"]), root).unwrap();
+    assert_eq!(
+        flags.browser_host,
+        Some(BrowserHostOptions {
+            no_sandbox: true,
+            allow_internal: true,
+        })
+    );
+    assert_eq!(flags.browser_host_off, None);
+    assert_eq!(
+        flags.browser_host_no_sandbox_because,
+        Some("desktop mode runs as root")
+    );
+    assert!(!flags.browser_host_tabs_will_fail);
+}
+
+#[test]
+fn a_standalone_root_server_needs_the_no_sandbox_switch_or_an_explicit_ask() {
+    let root = LaunchEnv {
+        browser_host_disabled: false,
+        is_root: true,
+    };
+    let (flags, _) = LaunchFlags::take_with(args(&["--port", "8190"]), root).unwrap();
+    assert_eq!(flags.browser_host, None);
+    assert_eq!(
+        flags.browser_host_off,
+        Some("the server runs as root; pass --browser-host-no-sandbox to turn it on")
+    );
+    let (flags, _) = LaunchFlags::take_with(args(&["--browser-host-no-sandbox"]), root).unwrap();
+    assert_eq!(
+        flags.browser_host,
+        Some(BrowserHostOptions {
+            no_sandbox: true,
+            allow_internal: false,
+        })
+    );
+    assert_eq!(
+        flags.browser_host_no_sandbox_because,
+        Some("--browser-host-no-sandbox was given")
+    );
+    assert!(!flags.browser_host_tabs_will_fail);
+    let (flags, _) = LaunchFlags::take_with(args(&["--browser-host"]), root).unwrap();
+    assert_eq!(flags.browser_host, Some(SANDBOXED_EXTERNAL));
+    assert_eq!(flags.browser_host_no_sandbox_because, None);
+    assert!(flags.browser_host_tabs_will_fail);
+}
+
+#[test]
+fn a_sandboxed_host_has_no_sandbox_warning_and_working_tabs() {
+    let (flags, _) = take(&["--desktop"]).unwrap();
+    assert_eq!(flags.browser_host_no_sandbox_because, None);
+    assert!(!flags.browser_host_tabs_will_fail);
+    let (flags, _) = take(&["--no-browser-host", "--browser-host-no-sandbox"]).unwrap();
+    assert_eq!(flags.browser_host, None);
+    assert_eq!(flags.browser_host_no_sandbox_because, None);
 }
 
 #[test]

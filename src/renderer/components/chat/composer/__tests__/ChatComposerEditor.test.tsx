@@ -8,6 +8,7 @@ import {
   docOffsetToDisplayOffset,
   SKILL_PAD_DEFAULT
 } from '@/lib/composer/doc-to-prompt'
+import { _resetLaunchFocusForTests, requestLaunchFocus } from '@/lib/composer/launch-focus'
 import { noteToken } from '@/lib/composer/note-tokens'
 import { commandToken, fileToken, skillToken } from '@/lib/skill-tokens'
 import { ChatComposerEditor } from '../ChatComposerEditor'
@@ -437,5 +438,54 @@ describe('ChatComposerEditor autoFocus', () => {
     await act(async () => {})
     expect(document.activeElement).toBe(input)
     input.remove()
+  })
+
+  it('takes focus from the launcher that started the chat (#2967)', async () => {
+    const launcher = document.createElement('div')
+    launcher.setAttribute('data-agent-launcher-composer', 'true')
+    // A textarea stands in for the launcher's ProseMirror: the test DOM does
+    // not report `isContentEditable`, and the guard treats both alike.
+    const launcherEditor = document.createElement('textarea')
+    launcher.append(launcherEditor)
+    document.body.append(launcher)
+    launcherEditor.focus()
+    requestLaunchFocus('chat-1')
+    const props = { value: '', onValueChange: vi.fn(), ariaLabel: 'Launched chat', autoFocus: true }
+    const { rerender } = render(<ChatComposerEditor {...props} disabled />)
+    launcherEditor.focus()
+
+    rerender(<ChatComposerEditor {...props} disabled={false} />)
+
+    const editorEl = document.querySelector<HTMLElement>('[aria-label="Launched chat"]')
+    await waitFor(() => expect(editorEl?.contains(document.activeElement)).toBe(true))
+    launcher.remove()
+    _resetLaunchFocusForTests()
+  })
+
+  it('leaves focus in another launcher the user is typing in', async () => {
+    const makeLauncher = (): HTMLTextAreaElement => {
+      const launcher = document.createElement('div')
+      launcher.setAttribute('data-agent-launcher-composer', 'true')
+      const field = document.createElement('textarea')
+      launcher.append(field)
+      document.body.append(launcher)
+      return field
+    }
+    const leaving = makeLauncher()
+    leaving.focus()
+    requestLaunchFocus('chat-1')
+    const props = { value: '', onValueChange: vi.fn(), ariaLabel: 'Waiting chat', autoFocus: true }
+    const { rerender } = render(<ChatComposerEditor {...props} disabled />)
+    // The user opens another pane's launcher and types in it while the chat waits.
+    const other = makeLauncher()
+    other.focus()
+
+    rerender(<ChatComposerEditor {...props} disabled={false} />)
+
+    await act(async () => {})
+    expect(document.activeElement).toBe(other)
+    leaving.parentElement?.remove()
+    other.parentElement?.remove()
+    _resetLaunchFocusForTests()
   })
 })

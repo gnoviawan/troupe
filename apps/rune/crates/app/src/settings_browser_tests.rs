@@ -79,6 +79,7 @@ fn the_app_page_reads_then_draws_reacts_groups() {
     redraw(&mut rt);
     assert!(present(&rt, "browser-site-prompt-switch"));
     assert!(present(&rt, "browser-password-prompt-switch"));
+    assert!(present(&rt, "browser-agent-effect-switch"));
     assert!(present(&rt, "browser-shared-profile-switch"));
     assert!(present(&rt, "clear-agent-profile"));
     let w = words(&rt);
@@ -94,6 +95,18 @@ fn a_switch_applies_its_op_over_the_loaded_revision() {
     let (path, body) = rt.state.policies.sent.last().cloned().expect("an apply");
     assert_eq!(path, "/host/browser-policy/app");
     assert_eq!(body, Some(json!({ "expectedRevision": 2, "op": { "op": "set_ask_before_password_submit", "enabled": true } })));
+}
+
+#[test]
+fn the_agent_effect_switch_turns_the_effect_off_and_older_hosts_read_as_on() {
+    let mut rt = app_page();
+    rt.state.policies.sent.clear();
+    tap(&mut rt, "browser-agent-effect-switch");
+    let (path, body) = rt.state.policies.sent.last().cloned().expect("an apply");
+    assert_eq!(path, "/host/browser-policy/app");
+    assert_eq!(body, Some(json!({ "expectedRevision": 2, "op": { "op": "set_show_agent_overlay", "enabled": false } })));
+    let older: model::browser::AppBrowserPolicy = serde_json::from_value(app_policy(2)).expect("parses");
+    assert!(older.show_agent_overlay, "a host without the field shows the effect");
 }
 
 #[test]
@@ -298,4 +311,22 @@ fn a_scope_for_another_project_draws_as_loading() {
     redraw(&mut rt);
     assert!(words(&rt).iter().any(|w| w == "Loading browser rules…"));
     assert!(!present(&rt, &format!("{PROJECT_ALLOW}-card")));
+}
+
+/// Audit S9: a host without a rules store says where the rules live and offers Try again,
+/// which reads them again, instead of a bare red line.
+#[test]
+fn unavailable_rules_explain_and_try_again_reads_again() {
+    let mut rt = runtime_with(loaded(), (1280.0, 800.0));
+    tap(&mut rt, "rail-settings");
+    tap(&mut rt, "page-browser");
+    rt.state.policy_fetched(read(Which::App, None, 1, false), Err(refused("policy_store_unavailable: no store")));
+    redraw(&mut rt);
+    let all = words(&rt).join(" ");
+    assert!(all.contains("Browser rules aren't available on this host."), "{all}");
+    assert!(all.contains("restart Troupe on that computer"), "the next step: {all}");
+    let before = rt.state.policies.sent.len();
+    tap(&mut rt, "browser-retry");
+    assert_eq!(rt.state.policies.sent.len(), before + 1, "Try again reads the rules again");
+    assert_eq!(rt.state.policies.sent.last().map(|(p, _)| p.as_str()), Some("/host/browser-policy/app"));
 }

@@ -22,7 +22,7 @@ If the server was started with its own idle time, the page shows **Using** follo
 
 These limits are on the **Agents** page, under **Advanced: time limits**. Click **Advanced: time limits** to open it.
 
-<Callout type="info">You can change these limits in the desktop app only. The browser version shows the server's limits and says **Set on the server**.</Callout>
+<Callout type="info">The browser version and the desktop app both change these limits, and the server applies the choice to the next answer or chat. If the server was started with its own value for a limit, the page shows **Using** followed by that time **from server setup**, and the server's value wins.</Callout>
 
 | Setting | What it does | Choices |
 | --- | --- | --- |
@@ -32,6 +32,8 @@ These limits are on the **Agents** page, under **Advanced: time limits**. Click 
 | **Open a saved chat** | How long Troupe waits for the agent to open a saved chat. A long chat can need more time. | 30 seconds to 5 minutes. The default is 1 minute. |
 
 If a slow agent fails to start, raise **Start a new chat** or **Open a saved chat**.
+
+Before it starts a chat, Troupe waits for the agent itself to start. It waits 30 seconds, or 2 minutes for Google Antigravity, which can take up to a minute to start on Windows. If an agent takes longer, the error says `initialize timed out after` and the time, for example `initialize timed out after 30s`. Settings has no choice for this wait. To change it for every agent, set `TROUPE_ACP_INIT_TIMEOUT_SECS`, as shown below. The browser version stops waiting for an agent to start after 2.5 minutes, even if you set a longer time.
 
 ## Set the limits on a server
 
@@ -44,5 +46,6 @@ If you run the Troupe server for the browser version, set the limits with enviro
 | `TROUPE_ACP_TURN_TIMEOUT_SECS` | **Longest one answer** |
 | `TROUPE_ACP_SESSION_NEW_TIMEOUT_SECS` | **Start a new chat** |
 | `TROUPE_ACP_SESSION_REOPEN_TIMEOUT_SECS` | **Open a saved chat** |
+| `TROUPE_ACP_INIT_TIMEOUT_SECS` | How long Troupe waits for any agent to start. There is no setting for it. |
 
-These variables also work for the desktop app, and they win over the choices in Settings. The older `TERMUL_*` name of each variable still works. If you set both, the `TROUPE_*` name wins unless it is blank (empty or only spaces). For more about the server, see [Browser and phone](/docs/remote).
+These variables also work for the desktop app, and they win over the choices in Settings. The order is: the variable, then your choice in Settings, then the default. A server keeps your choice in the shared app settings and applies it again when a client connects, so a restarted server uses it once the first page or app has loaded. The older `TERMUL_*` name of each variable still works. If you set both, the `TROUPE_*` name wins unless it is blank (empty or only spaces). For more about the server, see [Browser and phone](/docs/remote).

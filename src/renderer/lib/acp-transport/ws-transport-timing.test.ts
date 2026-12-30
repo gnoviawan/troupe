@@ -52,6 +52,11 @@ describe('requestTimeoutMs', () => {
     expect(requestTimeoutMs('check_antigravity_usage')).toBeGreaterThan(180_000)
   })
 
+  it('outlasts the host Git clone budget when provisioning a repository', () => {
+    // The host clone runs up to 180 s, then verifies the checkout and registers the project.
+    expect(requestTimeoutMs('projects.ensure_repo')).toBeGreaterThan(180_000)
+  })
+
   it('bounds the auth handshake request by the handshake timeout', () => {
     expect(requestTimeoutMs('authenticate')).toBe(HANDSHAKE_TIMEOUT_MS)
   })

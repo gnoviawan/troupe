@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "getting-started",
+    "rune",
     "terminals",
     "files",
     "git",
@@ -14,6 +15,7 @@
     "server-api",
     "browser",
     "settings",
+    "telemetry",
     "troubleshooting",
     "changelog"
   ]

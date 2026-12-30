@@ -253,7 +253,7 @@ export function ThemePicker(): React.JSX.Element | null {
         <header className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Palette size={16} className="text-primary shrink-0" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-medium text-foreground leading-none">Color Themes</h2>
+            <h2 className="text-sm font-medium text-foreground leading-none">Color themes</h2>
             <p className="text-2xs text-muted-foreground mt-0.5">
               <span className="pointer-coarse:hidden">Hover to preview · Enter to apply</span>
               <span className="hidden pointer-coarse:inline">Tap a theme to apply it</span>

@@ -3,7 +3,7 @@
 //! [`deserialize`] reads it back tolerating corrupt or legacy entries, and
 //! [`reconcile_terminal_tabs`] keeps the tabs the device can still show.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -113,7 +113,7 @@ fn tab_ref(tab: &Tab) -> Option<TabRef> {
     Some(match tab.clone() {
         Tab::Editor { file_path, .. } => TabRef::Editor { file_path },
         Tab::Terminal { terminal_id, .. } => TabRef::Terminal { terminal_id },
-        // The url lives in the browser session store, which Rune does not have yet.
+        // The page lives in the browser session, not in the tab: [`with_browser_urls`] adds it.
         Tab::Browser { browser_tab_id, .. } => TabRef::Browser {
             browser_tab_id,
             url: None,
@@ -182,6 +182,29 @@ pub fn serialize(node: &PaneNode) -> PersistedNode {
     }
 }
 
+/// `serializePaneTree`'s `browserTab?.url`: writes each browser tab's page, read from the
+/// browser session by the tab's label, into a serialized tree. A tab the session does not
+/// know keeps none (a blank tab stores its empty page).
+pub fn with_browser_urls(layout: &mut Value, url: &dyn Fn(&str) -> Option<String>) {
+    if let Some(children) = layout.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            with_browser_urls(child, url);
+        }
+    }
+    let Some(tabs) = layout.get_mut("tabs").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for tab in tabs.iter_mut().filter(|tab| text(tab, "type") == Some("browser")) {
+        let page = text(tab, "browserTabId").and_then(url);
+        if let Some(object) = tab.as_object_mut() {
+            match page {
+                Some(page) => object.insert("url".to_owned(), Value::String(page)),
+                None => object.remove("url"),
+            };
+        }
+    }
+}
+
 /// `describeKind` in `lib/workspace-tab-kinds.ts`: the kind as safe log text.
 fn describe_kind(kind: Option<&Value>) -> String {
     const MAX: usize = 40;
@@ -244,7 +267,12 @@ fn is_user_browser_tab_id(id: &str) -> bool {
         })
 }
 
-fn restore_tab(tab: &Value, ids_source: &mut dyn Ids, fx: &mut Vec<Effect>) -> Option<Tab> {
+fn restore_tab(
+    tab: &Value,
+    ids_source: &mut dyn Ids,
+    fx: &mut Vec<Effect>,
+    urls: &mut BTreeMap<String, String>,
+) -> Option<Tab> {
     match text(tab, "type") {
         Some("editor") => {
             let file_path = owned(tab, "filePath")?;
@@ -260,6 +288,11 @@ fn restore_tab(tab: &Value, ids_source: &mut dyn Ids, fx: &mut Vec<Effect>) -> O
             } else {
                 format!("tab-{}", ids_source.next_id().to_lowercase())
             };
+            // The page goes back into the browser session (`createTab(id, tab.url)`), under the
+            // label the tab now has.
+            if let Some(url) = text(tab, "url") {
+                urls.insert(browser_tab_id.clone(), url.to_owned());
+            }
             Some(Tab::Browser {
                 id: ids::browser(&browser_tab_id),
                 browser_tab_id,
@@ -392,6 +425,17 @@ fn restore_github_item(tab: &Value, fx: &mut Vec<Effect>) -> Option<Tab> {
 /// A stored tree as the workspace's tree. Corrupt tabs are dropped with one warn each; a
 /// legacy leaf (`editorFilePaths`) becomes editor tabs.
 pub fn deserialize(persisted: &Value, ids_source: &mut dyn Ids, fx: &mut Vec<Effect>) -> PaneNode {
+    deserialize_with_urls(persisted, ids_source, fx, &mut BTreeMap::new())
+}
+
+/// [`deserialize`], also giving the page each restored browser tab was saved at, by the tab's
+/// browser label.
+pub fn deserialize_with_urls(
+    persisted: &Value,
+    ids_source: &mut dyn Ids,
+    fx: &mut Vec<Effect>,
+    urls: &mut BTreeMap<String, String>,
+) -> PaneNode {
     let id = owned(persisted, "id").unwrap_or_default();
     if text(persisted, "type") != Some("split") {
         let mut tabs: Vec<Tab> = persisted
@@ -399,7 +443,7 @@ pub fn deserialize(persisted: &Value, ids_source: &mut dyn Ids, fx: &mut Vec<Eff
             .and_then(Value::as_array)
             .map(|tabs| {
                 tabs.iter()
-                    .filter_map(|tab| restore_tab(tab, ids_source, fx))
+                    .filter_map(|tab| restore_tab(tab, ids_source, fx, urls))
                     .collect()
             })
             .unwrap_or_default();
@@ -436,7 +480,7 @@ pub fn deserialize(persisted: &Value, ids_source: &mut dyn Ids, fx: &mut Vec<Eff
             .map(|children| {
                 children
                     .iter()
-                    .map(|child| deserialize(child, ids_source, fx))
+                    .map(|child| deserialize_with_urls(child, ids_source, fx, urls))
                     .collect()
             })
             .unwrap_or_default(),
@@ -594,3 +638,7 @@ fn sanitize(node: &PaneNode) -> Option<PaneNode> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "pane_tree_tests.rs"]
+mod tests;

@@ -68,6 +68,7 @@ export function createBrowserPolicyHost(): BrowserPolicyHost {
       effectiveGlobalProfile: true,
       askBeforePasswordSubmit: false,
       askBeforeOpeningSites: false,
+      showAgentOverlay: true,
       preapprovals: [],
       clearImpact: { sessions: 0, projects: 0 }
     },
@@ -197,6 +198,10 @@ export function createBrowserPolicyHost(): BrowserPolicyHost {
       case 'set_ask_before_opening_sites':
         changed = host.app.askBeforeOpeningSites !== op.enabled
         host.app.askBeforeOpeningSites = op.enabled
+        break
+      case 'set_show_agent_overlay':
+        changed = host.app.showAgentOverlay !== op.enabled
+        host.app.showAgentOverlay = op.enabled
         break
       case 'add_preapproval': {
         if (APP_REFUSED_ACTIONS.has(op.action)) {

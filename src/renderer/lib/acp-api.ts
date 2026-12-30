@@ -16,6 +16,7 @@
  */
 
 import type { ClaudeRateLimit } from '@shared/types/claude-accounts.types'
+import type { SteerPromptReply } from '@shared/types/generated/protocol'
 import type {
   Subagent,
   SubagentControl,
@@ -30,6 +31,7 @@ import {
 } from '@shared/types/web-protocol.types'
 import { invoke } from '@tauri-apps/api/core'
 import {
+  type AcpTimeLimitsStatus,
   type AgentIdleWindowStatus,
   type CommandCallOptions,
   getAcpTransport,
@@ -53,6 +55,7 @@ import { randomUUID } from '@/lib/uuid'
 import { webServerMcpOAuth } from '@/lib/web-server-api'
 
 export type {
+  AcpTimeLimitsStatus,
   AgentIdleWindowStatus,
   SubagentApprovals,
   SubagentProfile,
@@ -554,6 +557,15 @@ export interface UserPromptEvent {
   turnId?: string
   content: ContentBlock[]
 }
+/** User input the agent took into its running turn `turnId`; opens no turn. */
+export interface UserSteerEvent {
+  agentId: AgentId
+  sessionId: SessionId
+  turnId?: string
+  /** The sender's client id for this steer. */
+  steerId?: string
+  content: ContentBlock[]
+}
 
 export interface MessageChunkEvent {
   agentId: AgentId
@@ -782,6 +794,19 @@ export interface AgentWorkingEvent {
   sessionId: SessionId
   working: boolean
 }
+/** One prompt the agent predicts the user will send next (text only). */
+export interface PromptSuggestion {
+  text: string
+}
+/**
+ * The agent's whole list of predicted next prompts for a session, most likely
+ * first (ACP `prompt_suggestions_update`). Live only; `[]` withdraws them.
+ */
+export interface PromptSuggestionsEvent {
+  agentId: AgentId
+  sessionId: SessionId
+  suggestions: PromptSuggestion[]
+}
 /** The commands the agent left running in a session now (the whole list). */
 export interface BackgroundCommandsEvent extends BackgroundCommandList {
   agentId: AgentId
@@ -872,6 +897,7 @@ export const ACP_EVENTS = {
   agentSpawned: 'acp:agent_spawned',
   sessionCreated: 'acp:session_created',
   userPrompt: 'acp:user_prompt',
+  userSteer: 'acp:user_steer',
   messageChunk: 'acp:message_chunk',
   toolCall: 'acp:tool_call',
   toolCallUpdate: 'acp:tool_call_update',
@@ -901,6 +927,7 @@ export const ACP_EVENTS = {
   antigravityLimitAction: 'acp:antigravity_limit_action',
   agentWorking: 'acp:agent_working',
   backgroundCommands: 'acp:background_commands',
+  promptSuggestions: 'acp:prompt_suggestions',
   browserOpenRequest: 'acp:browser_open_request',
   agentSignInRequest: 'acp:agent_sign_in_request',
   agentSignInResolved: 'acp:agent_sign_in_resolved',
@@ -1264,13 +1291,18 @@ export async function acpListAgents(): Promise<AgentId[]> {
   return getAcpTransport().listAgents()
 }
 
-/** Rename a quick chat. The host stores a local alias and ignores project chats. */
-export async function acpRenameQuickChat(sessionId: string, title: string): Promise<void> {
+/**
+ * Rename a chat (project or quick). The host stores a local alias that agent
+ * titles never replace, and answers with the title it stored (trimmed and
+ * bounded), or nothing from an older host.
+ */
+export async function acpRenameChat(sessionId: string, title: string): Promise<string | undefined> {
   const transport = getAcpTransport()
   if (!transport.renameSession) {
-    throw new Error('This host cannot rename a quick chat')
+    throw new Error('This host cannot rename a chat')
   }
-  await transport.renameSession(sessionId, title)
+  const reply = await transport.renameSession(sessionId, title)
+  return typeof reply?.title === 'string' && reply.title ? reply.title : undefined
 }
 
 export async function acpNewSession(
@@ -1560,6 +1592,38 @@ export async function acpCancelPrompt(agentId: AgentId, sessionId: SessionId): P
   await getAcpTransport().cancelPrompt(agentId, sessionId)
 }
 
+/**
+ * Send input into the running turn (`steer_prompt`); see `AcpTransport.steerPrompt`.
+ * The host ledgers it with payload replay, so a lost reply is resent under the
+ * same `commandId` and the agent never takes the input twice.
+ */
+export async function acpSteerPrompt(
+  agentId: AgentId,
+  sessionId: SessionId,
+  content: ContentBlock[],
+  steerId: string
+): Promise<SteerPromptReply> {
+  const run = await ledgered('steer_prompt', `${agentId}|${sessionId}|${steerId}`, (call) =>
+    getAcpTransport().steerPrompt(agentId, sessionId, content, steerId, call)
+  )
+  return run.result
+}
+
+/**
+ * Whether the agent takes input into its running turn. The host copies the
+ * agent's `initialize` `_meta.steering` onto its capabilities' `_meta`.
+ */
+export function agentSupportsSteering(capabilities: AgentCapabilities | null | undefined): boolean {
+  const meta = capabilities?._meta
+  if (!meta || typeof meta !== 'object') return false
+  const steering = (meta as Record<string, unknown>).steering
+  return (
+    typeof steering === 'object' &&
+    steering !== null &&
+    (steering as Record<string, unknown>).supported === true
+  )
+}
+
 /** Stop one subagent of chat `rootSessionId` (desktop and web share the `/ws` request). */
 export async function acpStopSubagent(
   agentId: AgentId,
@@ -1686,29 +1750,30 @@ export async function acpDeliverAuthRedirect(agentId: AgentId, url: string): Pro
 }
 
 // Push the ACP turn (hard-cap) timeout override to the backend, in seconds,
-// or `null` to clear (fall back to the env var / default). Desktop-only: the
-// WS transport no-ops on the standalone server.
+// or `null` to clear (fall back to the default). Desktop: the in-process
+// override. Web: `POST /host/acp-time-limits`. A `TROUPE_ACP_*` env var on the
+// host wins over the choice.
 export async function acpSetTurnTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setTurnTimeout(secs)
 }
 
 // Push the ACP turn idle-timeout override to the backend, in seconds, or
-// `null` to clear (fall back to the env var / default). Desktop-only: the WS
-// transport no-ops on the standalone server.
+// `null` to clear (fall back to the default). Same carriers and env-var
+// precedence as `acpSetTurnTimeout`.
 export async function acpSetTurnIdleTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setTurnIdleTimeout(secs)
 }
 
 // Push the ACP session/new timeout override to the backend, in seconds, or
-// `null` to clear (fall back to the env var / default). Desktop-only: the WS
-// transport no-ops on the standalone server.
+// `null` to clear (fall back to the default). Same carriers and env-var
+// precedence as `acpSetTurnTimeout`.
 export async function acpSetSessionNewTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setSessionNewTimeout(secs)
 }
 
 // Push the ACP session reopen (load/resume) timeout override to the backend,
-// in seconds, or `null` to clear (fall back to the env var / default).
-// Desktop-only: the WS transport no-ops on the standalone server.
+// in seconds, or `null` to clear (fall back to the default). Same carriers and
+// env-var precedence as `acpSetTurnTimeout`.
 export async function acpSetSessionReopenTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setSessionReopenTimeout(secs)
 }
@@ -1718,6 +1783,11 @@ export async function acpSetSessionReopenTimeout(secs: number | null): Promise<v
 // window at startup.
 export async function acpSetAgentIdleWindow(secs: number | null): Promise<void> {
   await getAcpTransport().setAgentIdleWindow(secs)
+}
+
+// The ACP time limits the host uses now and who set each (web hosts only).
+export async function acpGetTimeLimits(): Promise<AcpTimeLimitsStatus> {
+  return getAcpTransport().getTimeLimits()
 }
 
 // The window the host is using now.
@@ -1771,6 +1841,7 @@ export const acpApi = {
   sendPrompt: acpSendPrompt,
   sendPromptBlocks: acpSendPromptBlocks,
   cancelPrompt: acpCancelPrompt,
+  steerPrompt: acpSteerPrompt,
   stopSubagent: acpStopSubagent,
   setConfigOption: acpSetConfigOption,
   setMode: acpSetMode,
@@ -1785,6 +1856,7 @@ export const acpApi = {
   setSessionReopenTimeout: acpSetSessionReopenTimeout,
   setAgentIdleWindow: acpSetAgentIdleWindow,
   getAgentIdleWindow: acpGetAgentIdleWindow,
+  getTimeLimits: acpGetTimeLimits,
   getSubagentSettings: acpGetSubagentSettings,
   setSubagentSettings: acpSetSubagentSettings,
   installRegistryBinary: acpInstallRegistryBinary,

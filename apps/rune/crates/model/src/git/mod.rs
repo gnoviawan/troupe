@@ -7,15 +7,18 @@
 //! (`Call::route`), and feeds the answer back as [`Event::Reply`]. A task that ends returns
 //! [`Effect::Settled`] with what the TypeScript promise resolved or rejected with.
 //!
-//! Not ported: `refreshTracked` (the all-repo refresh pool; the Rune client refreshes the
-//! working copy it shows), the write block for an unresolved managed worktree
-//! (`isGitWriteBlocked`; the Rune client has no worktree resolution yet), and
-//! `updateStoresWithBranch` (the project and terminal stores read the branch from the
-//! commit context here).
+//! Also here: `refreshTracked` ([`Event::RefreshTracked`], the all-repo refresh pool in
+//! `tracked.rs`), the write block for a working copy that is unresolved for its project
+//! (`isGitWriteBlocked`, in `write_block.rs`, applied by [`step_in`]) and
+//! `updateStoresWithBranch` ([`Effect::BranchSynced`], for the app to copy the new branch name
+//! into the project).
 
 pub mod graph;
+pub mod selection;
 mod selectors;
 mod tasks;
+mod tracked;
+mod write_block;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -27,6 +30,8 @@ use crate::workspace::normalize_path;
 
 pub use selectors::{Counts, changed_file_count, count_statuses, deepest_tracked_key};
 use tasks::Task;
+pub use tracked::{TRACKED_REFRESH_CONCURRENCY, TRACKED_REFRESH_TIMEOUT_MS};
+pub use write_block::{WRITE_BLOCKED_MESSAGE, is_write_blocked};
 
 /// `DIFF_STAT_MIN_INTERVAL_MS`: a watched diff stat is read at most this often.
 pub const DIFF_STAT_MIN_INTERVAL_MS: f64 = 30_000.0;
@@ -138,12 +143,42 @@ pub struct State {
     book: Book,
 }
 
+/// The reads of one kind, by working copy: how many started, and the newest that brought a value.
+#[derive(Clone, Debug, Default)]
+struct Requests(HashMap<String, (u64, u64)>);
+
+impl Requests {
+    fn start(&mut self, key: &str) -> u64 {
+        let entry = self.0.entry(key.to_owned()).or_default();
+        entry.0 += 1;
+        entry.0
+    }
+
+    /// Whether a newer read already brought its value: this answer is old then.
+    fn outdated(&self, key: &str, token: u64) -> bool {
+        self.0.get(key).is_some_and(|(_, brought)| *brought > token)
+    }
+
+    fn brought(&mut self, key: &str, token: u64) {
+        self.0.entry(key.to_owned()).or_default().1 = token;
+    }
+
+    /// A write changed what they read: the reads started so far are old.
+    fn outdate(&mut self, key: &str) {
+        let entry = self.0.entry(key.to_owned()).or_default();
+        entry.1 = entry.0 + 1;
+    }
+}
+
 /// What the store keeps outside its state: request tokens, the HEAD each commit expects,
 /// the diff-stat watchers and throttle, and the running tasks.
 #[derive(Clone, Debug, Default)]
 struct Book {
     status_requests: HashMap<String, u64>,
     context_requests: HashMap<String, u64>,
+    diff_stat_requests: Requests,
+    stash_requests: Requests,
+    branch_requests: Requests,
     diff_versions: HashMap<String, u64>,
     /// `Some("")`: unborn branch. `None`: HEAD could not be read.
     known_heads: HashMap<String, Option<String>>,
@@ -152,6 +187,7 @@ struct Book {
     trailing: HashSet<String>,
     tasks: BTreeMap<TaskId, Task>,
     next_task: TaskId,
+    tracked: tracked::Tracked,
     /// Bumped whenever `diffs` changes, so a reader rebuilds only then.
     diff_revision: u64,
     /// Bumped whenever a status list, a diff stat or a read error is stored.
@@ -227,12 +263,17 @@ pub enum Event {
     StashDrop(String, u32),
     BranchSwitch(String, String),
     BranchCreate(String, String),
+    /// `refreshTracked`: every tracked working copy, a few at a time.
+    RefreshTracked,
     /// The host answered a task's [`Call`].
     #[serde(skip)]
     Reply(TaskId, Result<Value, Failure>),
     /// The trailing diff-stat read [`Effect::ScheduleDiffStat`] asked for came due.
     #[serde(skip)]
     DiffStatDue(String),
+    /// The timeout [`Effect::ScheduleTrackedTimeout`] asked for came due.
+    #[serde(skip)]
+    TrackedTimeout(TaskId),
 }
 
 /// One `gitApi` call.
@@ -447,6 +488,12 @@ pub enum Effect {
     ReconcileWorktree { cwd: String },
     /// Send [`Event::DiffStatDue`] at `at` (milliseconds on the step clock).
     ScheduleDiffStat { cwd: String, at: f64 },
+    /// Send [`Event::TrackedTimeout`] for `task` at `at` (milliseconds on the step clock): a
+    /// tracked refresh still running then gives up its pool slot.
+    ScheduleTrackedTimeout { task: TaskId, at: f64 },
+    /// `updateStoresWithBranch`: the working copy `cwd` is on branch `name` now; the project
+    /// whose folder it is takes the name as its branch.
+    BranchSynced { cwd: String, name: String },
     /// An action's task ended.
     Settled { task: TaskId, outcome: Outcome },
 }
@@ -495,6 +542,14 @@ pub fn step(state: &mut State, event: Event, now: f64) -> Step {
             cx.reply(task, result);
             None
         }
+        Event::RefreshTracked => {
+            cx.refresh_tracked();
+            None
+        }
+        Event::TrackedTimeout(task) => {
+            cx.tracked_timeout(task);
+            None
+        }
         Event::DiffStatDue(cwd) => {
             let key = normalize_path(&cwd);
             if cx.state.book.trailing.remove(&key) {
@@ -505,6 +560,28 @@ pub fn step(state: &mut State, event: Event, now: f64) -> Step {
         action => Some(cx.start(Task::of(action), None)),
     };
     Step { task, effects: cx.effects }
+}
+
+/// [`step`] with `assertWritable`: a git write in a working copy that is unresolved for its
+/// project (a managed worktree folder no listed worktree holds) is refused before any call,
+/// its task settling with [`WRITE_BLOCKED_MESSAGE`]. Reads and writes elsewhere step as usual.
+pub fn step_in(state: &mut State, event: Event, now: f64, projects: &[crate::projects::Project]) -> Step {
+    let Some(cwd) = write_block::write_cwd(&event) else {
+        return step(state, event, now);
+    };
+    if !is_write_blocked(Some(cwd), projects) {
+        return step(state, event, now);
+    }
+    let task = state.book.next_task;
+    state.book.next_task += 1;
+    let message = format!("[git-status] write blocked for unresolved working copy {}", normalize_path(cwd));
+    Step {
+        task: Some(task),
+        effects: vec![
+            Effect::Log { level: Level::Warn, message },
+            Effect::Settled { task, outcome: Err(Failure::new(WRITE_BLOCKED_MESSAGE)) },
+        ],
+    }
 }
 
 impl State {
@@ -612,3 +689,11 @@ impl State {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod refresh_props_tests;
+#[cfg(test)]
+mod tracked_tests;
+#[cfg(test)]
+mod write_block_tests;
+#[cfg(test)]
+mod write_block_props_tests;

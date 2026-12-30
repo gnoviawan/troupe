@@ -87,7 +87,7 @@ impl Cell {
         Cell { ch: '\0', marks: None, width: 1, style }
     }
 
-    fn spacer(style: Style) -> Cell {
+    pub(crate) fn spacer(style: Style) -> Cell {
         Cell { ch: '\0', marks: None, width: 0, style }
     }
 
@@ -128,11 +128,18 @@ pub struct Line {
     pub rev: u64,
     /// The exit code of the command this row ran, from Troupe's shell marks (see `status.rs`).
     pub status: Option<i64>,
+    /// A line between commands runs along this row's top (see `separators.rs`).
+    pub separator: bool,
 }
 
 impl Line {
     pub fn new(cols: usize, fill: Style) -> Line {
-        Line { cells: vec![Cell::blank(fill); cols], wrapped: false, rev: next_rev(), status: None }
+        Line { cells: vec![Cell::blank(fill); cols], wrapped: false, rev: next_rev(), status: None, separator: false }
+    }
+
+    /// `getTrimmedLength`: the cells up to the end of the last one with a character.
+    pub(crate) fn text_width(&self) -> usize {
+        self.cells.iter().rposition(Cell::has_content).map_or(0, |at| at + usize::from(self.cells[at].width))
     }
 
     /// No cell shows anything but spaces (`translateToString(true).trim() === ''`).

@@ -6,7 +6,9 @@ license.workspace = true
 description = "Troupe's transport: HTTP, /ws and /terminal/ws as pure state machines with native and wasm socket backends"
 
 [dependencies]
+base64 = "0.22"
 log = "0.4"
+ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
 model = { path = "../model" }
 rune-core = { workspace = true }
 serde = { version = "1", features = ["derive"] }
@@ -32,6 +34,7 @@ web-sys = { version = "0.3", features = [
   "Event",
   "Headers",
   "MessageEvent",
+  "Navigator",
   "ReadableStream",
   "ReadableStreamDefaultReader",
   "Request",
@@ -40,3 +43,10 @@ web-sys = { version = "0.3", features = [
   "WebSocket",
   "Window",
 ] }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }

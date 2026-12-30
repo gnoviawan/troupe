@@ -128,10 +128,10 @@ const CHAT: &str = "chat-1";
 
 fn app(reduced: bool) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.install_new_chat(CHAT, "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
     let mut slot = Some(s);
     let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
     let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
@@ -182,4 +182,28 @@ fn under_reduced_motion_the_turn_label_swaps_at_once() {
     let after = turn_ends(&mut rt);
     assert!(!after.iter().any(|(k, _)| k == "think/Working…"), "the old label is gone at once: {after:?}");
     assert!(after.iter().any(|(k, _)| k.starts_with("think/Worked")), "{after:?}");
+}
+
+/// A chat's history and a live update in one poll: the transcript is there, not faded in.
+#[test]
+fn a_transcript_that_comes_with_a_live_update_is_shown_at_once() {
+    let mut rt = app(false);
+    let message = |n: u32, role: &str| json!({ "id": format!("m{n}"), "role": role, "seq": n, "timestamp": n, "streaming": false, "blocks": [{ "type": "text", "text": format!("message {n}") }] });
+    let history = json!({
+        "metadata": { "id": CHAT, "agentId": "agent-1", "cwd": "/w/alpha", "projectId": "p-a", "title": "Chat", "status": "active", "createdAt": 1, "lastSeq": 3 },
+        "messages": [message(1, "user"), message(2, "agent"), message(3, "user")],
+        "toolCalls": [],
+    });
+    rt.update_if(|s, _| {
+        s.chat_payload(CHAT.into(), Ok(Some(history)));
+        s.session.chat.motion.note();
+        true
+    });
+    rt.frame(0.0);
+    rt.frame(0.03);
+    for id in ["m1", "m2", "m3"] {
+        let (shown, _) = rt.presented(id).expect("a message");
+        let (row, _) = rt.presented(&format!("chat-row-{CHAT}-{id}")).expect("its row");
+        assert_eq!(shown[3], row[3], "{id} has its full height: it does not unfold");
+    }
 }

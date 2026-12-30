@@ -3,6 +3,8 @@
 //! `model::settings::custom_agents`; this module owns the in-dialog two-step arbitrary-command
 //! confirmation, icon selection and upload, and the optimistic save.
 
+use ui::ThinBar as _;
+use ui::overlay::FieldMenu as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,7 +14,7 @@ use serde_json::Value;
 use theme::Tokens;
 use ui::agent_icon::{AgentIconData, sanitize_svg};
 use ui::overlay::Dialog;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use crate::State;
@@ -127,7 +129,7 @@ impl State {
         let fresh = fresh_custom_id();
         let had_config_id = parsed.config_id.is_some();
         let config_id = parsed.config_id.clone().unwrap_or_else(|| fresh.clone());
-        let existing = self.composer.agents.iter().find(|agent| {
+        let existing = self.session.composer.agents.iter().find(|agent| {
             let key = agent.raw.get("configId").and_then(Value::as_str).unwrap_or(&agent.id);
             key == config_id
         });
@@ -313,7 +315,7 @@ fn add_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             "Paste an ACP agent config as JSON (flat or Zed agent_servers format). Env values must be $VAR placeholders."
         })
         .width(560.0)
-        .child(col().key("body-scroll").w_full().max_h(620.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(col().key("body-scroll").w_full().max_h(620.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
         .footer(cancel_button)
         .footer(action)
         .open(s.overlays.is_open(ADD_DIALOG))
@@ -351,22 +353,22 @@ fn edit_body(s: &State, t: &'static Tokens) -> El {
         .disabled(ui.saving)
         .build(t)
         .key("json-input")
-        .on_edit(|s: &mut State| {
-            s.settings_ui.custom_agent.error = None;
-            &mut s.settings_ui.custom_agent.json
-        });
+        .on_edit_menu(|s: &mut State| &mut s.settings_ui.custom_agent.json)
+        .on_input_change(|s: &mut State, _| s.settings_ui.custom_agent.error = None);
     let paste = theme::icons::named("ClipboardPaste").expect("bundled icon");
     let footnote = row()
         .key("note")
         .w_full()
         .gap(4.0)
-        .items_center()
-        .child(rune::icon(paste, 12.0).color(t.colors.muted_foreground).a11y_hidden())
+        .items_start()
+        .child(rune::icon(paste, 12.0).key("note-icon").color(t.colors.muted_foreground).a11y_hidden())
         .child(
             text("Saved agents appear in the ACP launcher and reattach to their session on restart. Use Copy JSON on a saved agent to share it.")
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(t.colors.muted_foreground)
-                .wrap(),
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
         );
     let mut body = col()
         .key("custom-agent-body")
@@ -378,12 +380,21 @@ fn edit_body(s: &State, t: &'static Tokens) -> El {
                 .key("icon-row")
                 .gap(6.0)
                 .items_start()
-                .child(text("Icon").font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground))
+                .child(text("Icon").font(TEXT_XS).color(t.colors.foreground))
                 .child(trigger),
         )
-        .child(area);
+        // `Label htmlFor="custom-acp-agent-json"`: the field's visible name above the box.
+        .child(
+            col()
+                .key("json-row")
+                .w_full()
+                .gap(6.0)
+                .items_stretch()
+                .child(text("Agent config JSON").font(TEXT_XS).color(t.colors.foreground))
+                .child(area),
+        );
     if let Some(error) = &ui.error {
-        body = body.child(text(error.clone()).key("error").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap());
+        body = body.child(text(error.clone()).key("error").font(TEXT_XS).color(t.colors.destructive).wrap());
     }
     body.child(footnote)
 }
@@ -392,7 +403,7 @@ fn confirm_body(s: &State, t: &'static Tokens) -> El {
     let ui = &s.settings_ui.custom_agent;
     let terminal = ui.step == Step::ConfirmTerminal;
     let pending = ui.pending.clone().unwrap_or_default();
-    let prompt = text(rules::confirm_prompt(terminal)).key("prompt").font(sans(14.0, 400.0, 20.0)).color(t.colors.destructive).wrap();
+    let prompt = text(rules::confirm_prompt(terminal)).key("prompt").font(TEXT_SM).color(t.colors.destructive).wrap();
     let mut details = col()
         .key("config-details")
         .w_full()
@@ -416,8 +427,8 @@ fn confirm_body(s: &State, t: &'static Tokens) -> El {
                 .key(format!("detail-{key}"))
                 .w_full()
                 .gap(12.0)
-                .child(text(label).w(96.0).font(mono(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
-                .child(text(value).font(mono(12.0, 400.0, 16.0)).color(t.colors.foreground).single_line().truncate().min_w(0.0)),
+                .child(text(label).w(96.0).font(MONO_XS).color(t.colors.muted_foreground))
+                .child(text(value).font(MONO_XS).color(t.colors.foreground).single_line().truncate().min_w(0.0)),
         );
     }
     if pending.get("allowTerminal").and_then(Value::as_bool) == Some(true) {
@@ -426,8 +437,8 @@ fn confirm_body(s: &State, t: &'static Tokens) -> El {
                 .key("detail-terminal")
                 .w_full()
                 .gap(12.0)
-                .child(text("allowTerminal").w(96.0).font(mono(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
-                .child(text("true").font(mono(12.0, 400.0, 16.0)).color(t.colors.warning)),
+                .child(text("allowTerminal").w(96.0).font(MONO_XS).color(t.colors.muted_foreground))
+                .child(text("true").font(MONO_XS).color(t.colors.warning)),
         );
     }
     let mut body = col().key("confirm-body").w_full().gap(12.0).items_stretch().child(prompt).child(details);
@@ -435,7 +446,7 @@ fn confirm_body(s: &State, t: &'static Tokens) -> El {
         body = body.child(
             text("This is the second confirmation: terminal capability lets the agent run arbitrary commands on your machine.")
                 .key("second-warning")
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(t.colors.warning)
                 .wrap(),
         );
@@ -450,7 +461,7 @@ fn icon_picker(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     }
     let current = ui.icon.as_str();
     let mut tiles = Vec::new();
-    tiles.push(icon_tile(t, "icon-none".into(), "No icon", text("—").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground), current.is_empty()).on_press(|s: &mut State| {
+    tiles.push(icon_tile(t, "icon-none".into(), "No icon", text("—").font(TEXT_XS).color(t.colors.muted_foreground), current.is_empty()).on_press(|s: &mut State| {
         s.custom_agent_icon_pick(String::new());
     }));
     let custom = (!current.is_empty() && s.agent_icons.catalog().by_svg(current).is_none()).then(|| current.to_owned());
@@ -478,10 +489,10 @@ fn icon_picker(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .icon(glyphs("Upload"))
         .build(t)
         .key("upload-svg")
-        .on_press_tx(|s: &mut State, tx| s.custom_agent_icon_upload(tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.custom_agent_icon_upload(tx));
     let mut upload_box = col().key("upload").w_full().pt(8.0).gap(6.0).items_stretch().child(upload);
     if let Some(error) = &ui.icon_error {
-        upload_box = upload_box.child(text(error.clone()).key("upload-error").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap());
+        upload_box = upload_box.child(text(error.clone()).key("upload-error").font(TEXT_XS).color(t.colors.destructive).wrap());
     }
     Dialog::new(ICON_PICKER, "Choose icon")
         .width(400.0)
@@ -490,7 +501,7 @@ fn icon_picker(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("icon-picker-body")
                 .w_full()
                 .gap(8.0)
-                .child(col().key("icon-scroll").w_full().max_h(320.0).child(grid).scroll(rune::ScrollSpec { stick_bottom: false }))
+                .child(col().key("icon-scroll").w_full().max_h(320.0).child(grid).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
                 .child(upload_box),
         )
         .open(true)

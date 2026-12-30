@@ -10,7 +10,7 @@ use super::model::{
     WAIT_MAX_MS,
 };
 use super::template::{self, ParsedTemplate, Reference};
-use super::{schedule, schema};
+use super::{events, schedule, schema, scope};
 
 /// Every rule the contract lists, except the agent registry lookup, which
 /// needs the service. Empty means the automation can be approved.
@@ -31,6 +31,8 @@ pub fn validate(automation: &Automation) -> Vec<Issue> {
         check_node(graph, &bodies, &node.id, &node.spec, &mut issues);
     }
     check_agent_tools(graph, &mut issues);
+    scope::check(automation, &mut issues);
+    events::check(automation, &mut issues);
     issues
 }
 
@@ -59,13 +61,14 @@ fn legal_ports(source: Option<NodeKind>) -> &'static [Port] {
     match source {
         None => &[Port::Out],
         Some(NodeKind::Condition) => &[Port::True, Port::False, Port::Error],
-        Some(NodeKind::Fail) => &[],
+        Some(NodeKind::Fail | NodeKind::Look) => &[],
         Some(
             NodeKind::Http
             | NodeKind::Agent
             | NodeKind::Transform
             | NodeKind::Approval
-            | NodeKind::McpTool,
+            | NodeKind::McpTool
+            | NodeKind::Chat,
         ) => {
             &[Port::Out, Port::Error]
         }
@@ -571,7 +574,8 @@ fn untrusted_outputs<'g>(
 /// Research rec 7. An agent whose prompt reads untrusted content may not use
 /// tools that send data out, or edit files (a planted hook or config runs
 /// later). An agent that fetches or uses other tools takes in untrusted
-/// content itself, so it may not also read or change files.
+/// content itself, so it may not also read or change files, unless it can
+/// run commands.
 fn check_agent_tools(graph: &Graph, issues: &mut Vec<Issue>) {
     let bodies = loop_bodies(graph);
     let tainted = untrusted_outputs(graph, &bodies);
@@ -601,9 +605,13 @@ fn check_agent_tools(graph: &Graph, issues: &mut Vec<Issue>) {
                 ),
             ));
         }
-        // A shell command already reads and writes every file the user can,
-        // so file tools listed beside execute grant nothing more.
-        let outbound = names(|t| t.reaches_out() && t != AgentTool::Execute);
+        // An agent that runs commands can already read every file and send it
+        // anywhere, so file tools listed beside fetch or other grant nothing
+        // more.
+        if tools.contains(&AgentTool::Execute) {
+            continue;
+        }
+        let outbound = names(AgentTool::reaches_out);
         let files = names(AgentTool::touches_files);
         if !outbound.is_empty() && !files.is_empty() {
             issues.push(issue(

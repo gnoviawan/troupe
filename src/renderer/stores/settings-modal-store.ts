@@ -16,7 +16,9 @@ export const APP_PAGE_ALIASES: Readonly<Record<string, string>> = {
   updates: 'about',
   server: 'about',
   diagnostics: 'about',
-  reset: 'about'
+  reset: 'about',
+  // #2840: Troupe Connect became Remote access.
+  'troupe-connect': 'remote-access'
 }
 
 /** The current page id for `page`, following {@link APP_PAGE_ALIASES}. */

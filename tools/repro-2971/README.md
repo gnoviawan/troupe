@@ -1,0 +1,1 @@
+Repro for #2971 (Computer Use, agent browser and pane attach under Rune desktop): `bun tools/repro-2971/repro.ts <path to troupe-server> [scratch dir]` prints a verdict and exits 1 while any of the three fails.

@@ -11,6 +11,7 @@ import {
   Terminal,
   Trash2
 } from '@/components/icons'
+import { createChatFolder } from '@/components/shell/rail/rail-chat-folders'
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -25,6 +26,7 @@ import { WriteGate, WriteGateReason } from '@/components/ui/write-gate'
 import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
 import type { ProjectUpdates } from '@/stores/project-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
+import { useSidebarLayout } from '@/stores/sidebar-layout-store'
 import type { Project, ProjectGroup } from '@/types/project'
 
 export interface ProjectContextMenuContentProps {
@@ -59,6 +61,7 @@ export function ProjectContextMenuContent({
   onConfirmDelete
 }: ProjectContextMenuContentProps): React.JSX.Element {
   const isGitRepo = project.isGitRepo ?? false
+  const layout = useSidebarLayout()
   const admitted = useServerAdmitsRemoteWrites()
   const worktreeGated = isGitRepo && !admitted
   const currentGroup = groups.find((g) => g.projectIds.includes(project.id))
@@ -130,6 +133,15 @@ export function ProjectContextMenuContent({
           </ContextMenuItem>
         </ContextMenuSubContent>
       </ContextMenuSub>
+
+      {layout && (
+        <ContextMenuItem
+          onSelect={() => createChatFolder(layout, project.id)}
+          data-testid="project-new-chat-folder"
+        >
+          <FolderPlus className="size-3.5" /> New chat folder
+        </ContextMenuItem>
+      )}
 
       <ContextMenuSeparator />
       <ContextMenuItem disabled={!isGitRepo} onSelect={() => onSwitchWorktree(project.id)}>

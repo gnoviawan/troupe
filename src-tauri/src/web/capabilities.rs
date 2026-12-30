@@ -143,7 +143,7 @@ pub(crate) fn write_decision_with_policy(
     }
     if peer.ip().is_loopback() {
         WriteDecision::Allowed
-    } else if flags.allow_remote_writes {
+    } else if crate::web::remote_writes::effective(flags.allow_remote_writes) {
         WriteDecision::AdmittedByOptIn
     } else {
         WriteDecision::DeniedRemotePeer
@@ -257,6 +257,18 @@ pub fn rate_limit_peer(
     headers: &HeaderMap,
     cloudflared_tunnel_active: bool,
 ) -> String {
+    // A Troupe Connect relay channel (the bridge in this process tags its
+    // loopback socket with a per-process secret) gets a `relay:{channel}` key:
+    // its own per-channel and relay-wide pairing budgets (#2844 review).
+    if peer.ip().is_loopback() {
+        let relay = headers
+            .get(crate::remote::relay_channel_tag::RELAY_CHANNEL_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(crate::remote::relay_channel_tag::rate_peer);
+        if let Some(relay) = relay {
+            return relay;
+        }
+    }
     if peer.ip().is_loopback() && cloudflared_tunnel_active {
         let header_ip = |name: &str| {
             headers
@@ -316,6 +328,33 @@ impl CapabilityPolicy {
         self.resolve_with_policy(host_credential, self.remote_policy)
     }
 
+    /// Whether `host_credential` proves the desktop channel on this socket:
+    /// a token-gated direct loopback peer, with no proxy header and no
+    /// shared-live write denial. A remote address never qualifies, even when
+    /// the credential matches.
+    #[must_use]
+    pub(crate) fn direct_desktop(&self, host_credential: bool) -> bool {
+        host_credential
+            && self.token_gated
+            && !self.proxied
+            && self.peer.ip().is_loopback()
+            && !self.flags.shared_live_writes_denied
+    }
+
+    /// Whether `capabilities` hold write only through the host's "Allow full
+    /// control" setting: a write-capable, non-host-local socket from a
+    /// non-loopback peer (LAN, or a Troupe Connect relay device, whose
+    /// effective peer is never loopback). Such a socket registers with
+    /// [`crate::web::remote_writes::register_write_socket`] so turning the
+    /// setting off closes it.
+    #[must_use]
+    pub(crate) fn write_follows_remote_writes(&self, capabilities: Capabilities) -> bool {
+        capabilities.write
+            && !capabilities.host_local
+            && self.carrier != Carrier::Ipc
+            && !self.peer.ip().is_loopback()
+    }
+
     /// Resolve with an explicit administrator policy. The host-local credential
     /// is proof of the desktop channel for WRITE purposes on either socket
     /// carrier; the narrower `host_local` privilege still exists only on `/ws`.
@@ -325,11 +364,7 @@ impl CapabilityPolicy {
         host_credential: bool,
         remote_policy: RemotePolicy,
     ) -> Capabilities {
-        let host_proof = host_credential
-            && self.token_gated
-            && !self.proxied
-            && self.peer.ip().is_loopback()
-            && !self.flags.shared_live_writes_denied;
+        let host_proof = self.direct_desktop(host_credential);
         let mut capabilities = Capabilities::resolve_with_policy(
             self.carrier,
             self.peer,
@@ -417,6 +452,18 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.revoke"
         | "devices.approve"
         | "devices.reject"
+        | "devices.set_access"
+        | "device_set_can_approve"
+        | "devices.restore"
+        | "devices.forget"
+        // A view-only device asks for itself; the handler checks it is an
+        // approved Troupe Connect device.
+        | "devices.request_changes"
+        | "connect.status"
+        // A workspace HTTP request replayed through the router, whose auth
+        // gate applies the same write admission as over HTTP
+        // (`web::router::http_bridge`).
+        | "http.invoke"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store
@@ -428,6 +475,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "open_persisted_session"
         | "get_session_payload"
         | "get_session_payload_tail"
+        | "get_session_payload_before"
         | "recover_session_snapshot"
         | "get_session_cursor"
         | "list_sessions"
@@ -446,9 +494,28 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "list_antigravity_accounts"
         | "list_antigravity_usage"
         | "subagent_settings_get"
+        | "get_chat_mcp_servers"
+        | "crew_requests"
+        | "crew_rules"
+        | "crew_always_asks"
+        | "crew_rule_offers"
+        | "crew_done_alone"
+        | "crew_routines"
+        | "crew_routine_runs"
+        | "crew_initiative"
+        | "crew_list"
+        | "crew_group_messages"
+        | "crew_handoffs"
+        | "crew_member_memory"
+        | "crew_turn_steps"
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
+        // `store_migrate_legacy_device` bulk-copies a legacy partition and writes
+        // host migration metadata; it requires write / full-control access.
+        "store_migrate_legacy_device" => Requirement::Write,
+        // Opens the sign-in page on the host's own screen.
+        "claude_account_login" => Requirement::HostLocal,
         t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
             || crate::web::ws::LISTENERS_WS_REQUESTS.contains(&t) =>
         {
@@ -513,8 +580,31 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
             | "get_git_branch"
             | "get_git_status"
             | "get_exit_code"
+            // A vote on whether the host is hidden; it only counts with every
+            // other connection's, so a view-only client may cast it.
+            | "set_visibility"
     )
 }
 
 #[cfg(test)]
+mod peer_props_tests;
+#[cfg(test)]
 mod tests;
+
+/// Classify forwarded loopback traffic conservatively without trusting a claimed IP.
+#[must_use]
+pub(crate) fn effective_peer(peer: SocketAddr, headers: &HeaderMap) -> SocketAddr {
+    if peer.ip().is_loopback() && names_a_proxy(headers) {
+        SocketAddr::from(([0, 0, 0, 0], peer.port()))
+    } else {
+        peer
+    }
+}
+
+/// Socket identity retained only for admission to ungated read surfaces.
+#[derive(Clone, Copy)]
+pub(crate) struct TransportPeer(pub SocketAddr);
+
+pub(crate) fn transport_peer(parts: &axum::http::request::Parts, fallback: SocketAddr) -> SocketAddr {
+    parts.extensions.get::<TransportPeer>().map_or(fallback, |peer| peer.0)
+}

@@ -4,13 +4,16 @@ import {
   type AgentChatStatusSignals,
   useAgentChatStatusSignals
 } from '@/components/workspace/tabs/agent-chat-status'
+import { railView } from '@/lib/sidebar-layout'
 import { useWorkspaceRouteStore } from '@/lib/workspace-route'
 import { useAcpStore } from '@/stores/acp-store'
 import { useQuickChatOpen } from '@/stores/quick-chat-store'
 import { useShellLayoutStore } from '@/stores/shell-layout-store'
+import { useSidebarLayout } from '@/stores/sidebar-layout-store'
 import { findPaneById, useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 import { buildChatCards, type ChatCardData, hasChatCards } from './chat-cards'
+import { archivedChatCards, orderChatCards } from './rail/rail-chat-arrange'
 
 /** Accessible status word of each live state; idle has none. */
 const CHAT_STATUS_WORD: Record<ProjectChatLiveState, string | null> = {
@@ -25,7 +28,7 @@ const CHAT_STATUS_WORD: Record<ProjectChatLiveState, string | null> = {
  * while a quick chat is open (it covers the pane tree) or on a routed page
  * such as Snapshots: no project chat is on screen then.
  */
-function useOpenChatSessionId(): string | null {
+export function useOpenChatSessionId(): string | null {
   const quickOpen = useQuickChatOpen()
   const onWorkspaceRoute = useWorkspaceRouteStore((s) => s.onWorkspaceRoute)
   const paneChat = useWorkspaceStore((s) => {
@@ -47,8 +50,10 @@ export function isOpenChatCard(card: ChatCardData, openChatId: string | null): b
 }
 
 export interface ProjectChats {
-  /** The project's chats, scoped by the worktree pick, newest first. */
+  /** The project's chats, scoped by the worktree pick: Pinned, then by place or activity. */
   cards: ChatCardData[]
+  /** The project's archived chats (the Archived shelf), newest archive first. */
+  archived: ChatCardData[]
   /** Session id of the chat open in the active pane, or `null`. */
   openChatId: string | null
 }
@@ -61,8 +66,19 @@ export interface ProjectChats {
  */
 export function useProjectChats(project: Project): ProjectChats {
   const pick = useShellLayoutStore((s) => s.worktreePickByProject[project.id])
-  const cards = useProjectChatCards(project, pick)
-  return { cards, openChatId: useOpenChatSessionId() }
+  const byActivity = useProjectChatCards(project, pick)
+  // Pinned chats first, then the rest by their manual place or activity (issue #2957), or by
+  // the chat sort (Created, Name) of the Rail's view options.
+  const layout = useSidebarLayout()
+  const cards = useMemo(
+    () => orderChatCards(byActivity, layout, project.id, railView(layout).chatSort),
+    [byActivity, layout, project.id]
+  )
+  const archived = useMemo(
+    () => archivedChatCards(byActivity, layout, project.id),
+    [byActivity, layout, project.id]
+  )
+  return { cards, archived, openChatId: useOpenChatSessionId() }
 }
 
 /**

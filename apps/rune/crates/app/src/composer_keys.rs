@@ -25,7 +25,7 @@ impl State {
     /// A chat runs a turn, or its agent works on its own while the chat is live
     /// (`sessionTurnBusy`): Send turns into Stop and Escape stops it.
     pub(crate) fn chat_busy(&self, session_id: &str) -> bool {
-        self.chat.acp.sessions.get(session_id).is_some_and(|session| session.turn_busy())
+        self.session.chat.acp.sessions.get(session_id).is_some_and(|session| session.turn_busy())
     }
 
     /// The browse holds while the composer still shows its recalled prompt.
@@ -57,7 +57,7 @@ impl State {
     /// view (`WorkspaceMain` renders `QuickChatMain` in place of the panes, unmounting them).
     pub(crate) fn end_unseen_history(&mut self) {
         let drawn = self.drawn_chats();
-        for (host, draft) in self.composer.drafts.iter_mut() {
+        for (host, draft) in self.session.composer.drafts.iter_mut() {
             let Host::Chat(session) = host else { continue };
             if draft.history.nav.index.is_some() && !drawn.contains(session) {
                 log::info!("[composer-prompt-history] browse ended (chat switched)");
@@ -66,10 +66,10 @@ impl State {
         }
     }
 
-    /// ArrowUp on the field's first line recalls the chat's earlier prompts; ArrowDown on its
-    /// last line walks back and finally restores the unsent draft. An open menu keeps the arrows
-    /// unless a browse runs. The line check is by paragraph: a soft-wrapped prompt's inner lines
-    /// count as its first and last.
+    /// ArrowUp on the field's first visual line recalls the chat's earlier prompts; ArrowDown
+    /// on its last visual line walks back and finally restores the unsent draft. A soft-wrapped
+    /// line moves the caret first, the same way React's `endOfTextblock` does. An open menu
+    /// keeps the arrows unless a browse runs.
     pub(crate) fn composer_history_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Host::Chat(session) = host else { return false };
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -78,10 +78,14 @@ impl State {
             Key::Down if plain => Direction::Newer,
             _ => return false,
         };
+        if self.composer_locked(host) {
+            return false;
+        }
         // A chat no one typed in yet has no draft: its composer is an empty one.
         self.draft_mut(host);
         let Some(draft) = self.draft(host) else { return false };
-        if draft.edit.preedit().is_some() || !caret_on_edge_line(&draft.edit, direction) {
+        let field = format!("{}-field", host.key());
+        if draft.edit.preedit().is_some() || !caret_on_edge_line(&draft.edit, &field, direction, tx) {
             return false;
         }
         let browsing = self.browsing(host);
@@ -92,13 +96,13 @@ impl State {
         let (nav, entries) = if browsing {
             (draft.history.nav.clone(), draft.history.entries.clone())
         } else {
-            let messages = self.chat.acp.messages.get(session).map(Vec::as_slice).unwrap_or_default();
+            let messages = self.session.chat.acp.messages.get(session).map(Vec::as_slice).unwrap_or_default();
             (Nav::default(), prompt_history::entries(messages))
         };
         let Some(step) = prompt_history::step(&nav, &entries, direction, &current) else {
             return false;
         };
-        let Some(text) = step.text else { return true };
+        let Some(text) = step.text else { return self.history_took(host) };
         if !browsing {
             log::info!("[composer-prompt-history] browse started ({} prompts)", entries.len());
         } else if step.nav.index.is_none() {
@@ -116,7 +120,19 @@ impl State {
         // A recalled `/command` prompt opens the slash menu, as typed text would.
         self.composer_changed(host);
         // The field holds a new edit now: keep the caret in it, as Edit on a queued prompt does.
-        tx.focus(format!("{}-field", host.key()), true);
+        tx.focus(field, true);
+        self.history_took(host)
+    }
+
+    /// The history hook took the key. Tests count these. The live key path does not return
+    /// the hook's bool to the test.
+    fn history_took(&mut self, host: &Host) -> bool {
+        #[cfg(test)]
+        {
+            self.draft_mut(host).history_hits += 1;
+        }
+        #[cfg(not(test))]
+        let _ = (self, host);
         true
     }
 
@@ -134,7 +150,7 @@ impl State {
     /// A queued prompt's handle moved it to `to` (a drag or ArrowUp and ArrowDown). A move to
     /// its own place, or past the list, does nothing.
     pub(crate) fn move_queued(&mut self, session_id: &str, id: String, to: usize) {
-        let Some(queue) = self.chat.acp.prompt_queues.get(session_id) else { return };
+        let Some(queue) = self.session.chat.acp.prompt_queues.get(session_id) else { return };
         let from = queue.iter().position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()));
         let count = queue.len();
         if from.is_none_or(|from| from == to) || to >= count {
@@ -145,17 +161,19 @@ impl State {
     }
 }
 
-/// `caretOnEdgeLine`, by paragraph: the caret is collapsed with no line break before it
-/// (ArrowUp) or after it (ArrowDown).
-fn caret_on_edge_line(edit: &rune::TextEdit, direction: Direction) -> bool {
+/// The caret is collapsed on the first visual line (ArrowUp) or the last (ArrowDown) of the field
+/// keyed `field`, soft wraps and pills included. A field without a layout has hard lines only, as
+/// in React when it cannot measure.
+fn caret_on_edge_line(edit: &rune::TextEdit, field: &str, direction: Direction, tx: &Tx) -> bool {
     let (a, b) = edit.range();
     if a != b {
         return false;
     }
-    match direction {
-        Direction::Older => !edit.text[..a].contains('\n'),
-        Direction::Newer => !edit.text[a..].contains('\n'),
-    }
+    let up = direction == Direction::Older;
+    tx.input_at_visual_edge(field, up).unwrap_or_else(|| {
+        let past = if up { &edit.text[..a] } else { &edit.text[a..] };
+        !past.contains('\n')
+    })
 }
 
 #[cfg(test)]

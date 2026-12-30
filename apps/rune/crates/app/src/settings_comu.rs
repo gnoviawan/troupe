@@ -9,7 +9,7 @@ use rune::{El, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::settings::{card, described, notice};
-use ui::type_::mono;
+use ui::type_::{MONO_XS, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -75,7 +75,7 @@ impl State {
         self.comu_perms.out += 1;
         #[cfg(test)]
         self.policies.sent.push((request.path.clone(), request.body.clone()));
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, Fetch::ComuPermissions(tag));
         }
     }
@@ -162,7 +162,7 @@ fn allowed_apps(
         .iter()
         .map(|app| Entry {
             key: app.clone(),
-            words: text(app.clone()).font(if phone { mono(15.0, 400.0, 20.0) } else { mono(12.0, 400.0, 16.0) }).color(c.foreground).single_line().truncate(),
+            words: text(app.clone()).font(if phone { mono(15.0, 400.0, 24.0) } else { MONO_XS }).color(c.foreground).single_line().truncate(),
             remove_label: format!("Remove {app}"),
             remove: json!({ "op": "remove_app", "app": app }),
         })
@@ -194,7 +194,7 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         out.push(pv::failure(t, "comu-switch-error", error));
     }
     out.push(described(t, "comu-general", "General", "", vec![], vec![card(t, "comu-general-card", vec![
-        pv::switch(t, k, w, "settings-comu-enabled", "Enable Computer Use (Troupe Comu)", "Let agents inspect and operate native desktop apps on this machine using the comu_* tools. Troupe itself is always off-limits.", policy.enabled, locked, |enabled| json!({ "op": "set_enabled", "enabled": enabled })),
+        pv::switch(t, k, w, "settings-comu-enabled", "Enable Computer Use", "Let agents see and operate the desktop apps on this computer that you allow below. Troupe itself is always off-limits.", policy.enabled, locked, |enabled| json!({ "op": "set_enabled", "enabled": enabled })),
         pv::switch(t, k, w, "settings-comu-cursor", "Show virtual agent cursor", "Draw a click-through agent cursor badge over target windows while an agent clicks, drags, or types.", policy.cursor_enabled, locked || !policy.enabled, |enabled| json!({ "op": "set_cursor_enabled", "enabled": enabled })),
         pv::switch(t, k, w, "settings-comu-screen-indicator", "Show screen-edge indicator", "Glow around every screen edge, with a label naming the agent, while an agent uses this computer.", policy.screen_indicator_enabled, locked || !policy.enabled, |enabled| json!({ "op": "set_screen_indicator_enabled", "enabled": enabled })),
     ])]));
@@ -212,7 +212,14 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .build(t)
                 .key(key.to_owned())
         };
-        let mut actions = row().key("permission-actions").gap(8.0).wrap().items_center();
+        let mut actions = row()
+            .key("permission-actions")
+            .w_full()
+            .min_w(0.0)
+            .shrink()
+            .gap(8.0)
+            .flex_wrap()
+            .items_center();
         if let Some(p) = status.filter(|p| p.platform == "macos") {
             if !p.accessibility_granted {
                 let b = button("Grant Accessibility", "grant-accessibility", ButtonVariant::Secondary, "ShieldCheck");

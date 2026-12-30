@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 mod media_raw;
 mod precondition;
-pub use media_raw::raw;
+pub use media_raw::{raw, RawQuery};
 pub(crate) use precondition::Expected;
 pub(crate) use precondition::{sha256_hex, write_checked, write_unchecked, CheckedWrite};
 
@@ -331,7 +331,7 @@ fn check_local_only_with_headers<T>(
     )
 }
 
-pub(super) fn check_local_only_with_policy_and_proof<T>(
+pub(crate) fn check_local_only_with_policy_and_proof<T>(
     peer: SocketAddr,
     allow_remote_writes: bool,
     shared_live_writes_denied: bool,
@@ -391,6 +391,85 @@ pub(super) fn ensure_remote_within_project_root<T>(
         return None;
     }
     crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
+}
+
+fn ensure_remote_within_project_or_scaffolding_root<T>(
+    resolved: &Path,
+    peer: SocketAddr,
+    state: &AppState,
+) -> Option<IpcBody<T>> {
+    if peer.ip().is_loopback() {
+        return None;
+    }
+    if crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(state, resolved) {
+        return None;
+    }
+    crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
+}
+
+fn link_error(error: std::io::Error) -> (String, &'static str) {
+    (format!("failed to resolve a link: {error}"), "READ_ERROR")
+}
+
+/// Where a write to `resolved` lands. `resolve_request_path` keeps a dangling
+/// symlink leaf as is, but the write follows it (`precondition::resolve_symlink`),
+/// so containment and credential checks must see the link's target.
+///
+/// The link target comes from the filesystem, not the request, so a `..` in
+/// it is not request traversal: resolve it the way the kernel will, by
+/// canonicalizing its deepest existing ancestor (which applies `..` after the
+/// preceding components) and re-attaching the missing tail.
+///
+/// A destination that is a host credential (`web::host_secrets`) is refused
+/// with `FORBIDDEN` for every peer, loopback included: a project link to an
+/// absent credential file must not let a write create it.
+pub(crate) fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
+    let target = precondition::resolve_symlink(resolved).map_err(link_error)?;
+    if target.as_path() == resolved {
+        return Ok(target);
+    }
+    let destination = resolve_existing_ancestor(&target)?;
+    if crate::web::host_secrets::snapshot().covers(&destination) {
+        tracing::warn!("[Security] a file write through a link to a host credential was refused");
+        return Err((
+            "this path holds a host credential and is not served".to_string(),
+            "FORBIDDEN",
+        ));
+    }
+    Ok(destination)
+}
+
+/// Canonicalize the deepest existing ancestor of `path` and re-attach the
+/// missing tail. `..` and `.` may appear in the existing part (the kernel
+/// resolves them); the missing tail must be plain names, because the write
+/// could not create a path through a missing `..` either.
+fn resolve_existing_ancestor(path: &Path) -> Result<PathBuf, (String, &'static str)> {
+    let mut existing = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        match existing.components().next_back() {
+            Some(Component::Normal(name)) => {
+                tail.push(name.to_os_string());
+                existing.pop();
+            }
+            _ => {
+                return Err((
+                    format!("cannot resolve write destination '{}'", path.display()),
+                    "PATH_TRAVERSAL",
+                ));
+            }
+        }
+    }
+    let mut out = existing.canonicalize().map_err(|e| {
+        (
+            format!("failed to resolve path '{}': {e}", path.display()),
+            "READ_ERROR",
+        )
+    })?;
+    for name in tail.iter().rev() {
+        out.push(name);
+    }
+    Ok(out)
 }
 
 /// Return the file extension (including the leading dot) or `None` for files
@@ -659,7 +738,9 @@ pub async fn mkdir(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
-    if let Some(outside) = ensure_remote_within_project_root::<()>(&path, peer, &state) {
+    if let Some(outside) =
+        ensure_remote_within_project_or_scaffolding_root::<()>(&path, peer, &state)
+    {
         return (StatusCode::OK, Json(outside));
     }
     let result = tokio::task::spawn_blocking(move || fs::create_dir_all(&path))
@@ -702,7 +783,18 @@ pub async fn write(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
-    if let Some(outside) = ensure_remote_within_project_root::<()>(&path, peer, &state) {
+    // Every peer gets the credential check on the file the write lands on (a
+    // dangling link leaf's target, `..` in it resolved the way the kernel
+    // will); only a remote peer is also confined to the project.
+    let destination = match resolve_write_destination(&path) {
+        Ok(destination) => destination,
+        Err((msg, code)) => {
+            return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
+        }
+    };
+    if let Some(outside) =
+        ensure_remote_within_project_or_scaffolding_root::<()>(&destination, peer, &state)
+    {
         return (StatusCode::OK, Json(outside));
     }
     let content = req.content;
@@ -714,7 +806,7 @@ pub async fn write(
         "fs_write",
         fingerprint_of("fs_write", &[("path", &req.path)]),
         no_entity(),
-        precondition::write_effect(path, content, expected, has_command_id),
+        precondition::write_effect(destination, content, expected, has_command_id),
     )
     .await;
     (StatusCode::OK, Json(body))
@@ -1067,8 +1159,8 @@ pub async fn rename(
 }
 
 /// `POST /fs/copy` — copy a single file. `{ "from": "...", "to": "..." }`.
-/// `std::fs::copy` copies one file (not a directory) — directories fail with
-/// `COPY_ERROR`, matching the desktop `copyFile`. Both endpoints are resolved
+/// Copies one file (not a directory) — directories fail with `COPY_ERROR`,
+/// matching the desktop `copyFile`. Both endpoints are resolved
 /// via `resolve_request_path` (explicit `..` components are rejected; paths
 /// outside `project_root` are allowed, matching `ls`/`mkdir`). Loopback-guarded
 /// (mutation).
@@ -1097,7 +1189,11 @@ pub async fn copy(
     if let Some(outside) = ensure_remote_within_project_root::<()>(&from, peer, &state) {
         return (StatusCode::OK, Json(outside));
     }
-    let to = match resolve_request_path(Path::new(&req.to)) {
+    // A dangling link leaf is followed, so both the containment and the
+    // credential check are for the file it leads to, as in `write`.
+    let to = match resolve_request_path(Path::new(&req.to))
+        .and_then(|to| resolve_write_destination(&to))
+    {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1113,7 +1209,7 @@ pub async fn copy(
         fingerprint_of("fs_copy", &[("from", &req.from), ("to", &req.to)]),
         no_entity(),
         async move {
-            let result = tokio::task::spawn_blocking(move || fs::copy(&from, &to).map(|_| ()))
+            let result = tokio::task::spawn_blocking(move || precondition::copy_replacing(&from, &to))
                 .await
                 .map_err(|e| format!("copy task failed: {e}"));
             match result {
@@ -1125,6 +1221,55 @@ pub async fn copy(
     )
     .await;
     (StatusCode::OK, Json(body))
+}
+
+/// Where `git init` in `cwd` writes its metadata, when `cwd/.git` redirects
+/// it: the target of a `.git` symlink, or the `gitdir:` of a `.git` file.
+/// `Ok(None)` for an ordinary `.git` directory or no `.git` at all.
+fn git_metadata_redirect(cwd: &Path) -> Result<Option<PathBuf>, (String, &'static str)> {
+    let dot_git = cwd.join(".git");
+    let Ok(meta) = fs::symlink_metadata(&dot_git) else {
+        return Ok(None);
+    };
+    if meta.file_type().is_symlink() {
+        let target = precondition::resolve_symlink(&dot_git).map_err(link_error)?;
+        return resolve_existing_ancestor(&target).map(Some);
+    }
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&dot_git).map_err(|e| {
+        (
+            format!("failed to read '{}': {e}", dot_git.display()),
+            "READ_ERROR",
+        )
+    })?;
+    let Some(gitdir) = content
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|gitdir| !gitdir.is_empty())
+    else {
+        // Git refuses a `.git` file without a `gitdir:` line, so nothing is
+        // written through it.
+        return Ok(None);
+    };
+    resolve_existing_ancestor(&cwd.join(gitdir)).map(Some)
+}
+
+/// Refuse `git init` in a scaffolding `cwd` whose `.git` redirects metadata
+/// outside the scaffolding workspace and every registered project root.
+fn ensure_git_metadata_within_allowed_roots<T>(cwd: &Path, state: &AppState) -> Option<IpcBody<T>> {
+    let destination = match git_metadata_redirect(cwd) {
+        Ok(None) => return None,
+        Ok(Some(destination)) => destination,
+        Err((msg, code)) => return Some(IpcBody::err(msg, code)),
+    };
+    if crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(state, &destination)
+    {
+        return None;
+    }
+    crate::web::git_api::ensure_within_project_boundary::<T>(&destination, &state.registry)
 }
 
 /// `POST /git/init` — initialize a git repository in `cwd`. Reuses
@@ -1144,12 +1289,43 @@ pub async fn copy(
 pub async fn git_init(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(req): Json<GitInitRequest>,
 ) -> impl IntoResponse {
-    let resolved = match super::git_api::resolve_cwd::<()>(&req.cwd, &state, Some(peer), true) {
-        Ok(path) => path,
-        Err((status, body)) => return (status, body),
+    if let Some(forbidden) = check_local_only_with_headers::<()>(
+        peer,
+        state.allow_remote_writes,
+        state.shared_live_writes_denied,
+        &state,
+        &headers,
+        "/git/init",
+    ) {
+        return (StatusCode::OK, Json(forbidden));
+    }
+    let resolved = match resolve_request_path(Path::new(&req.cwd)) {
+        Ok(safe) => safe,
+        Err((msg, code)) => {
+            return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
+        }
     };
+    if crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(&state, &resolved) {
+        // The scaffolding exemption covers `cwd`, but `git init` writes into
+        // `cwd/.git`, which a symlink or a `gitdir:` file can redirect
+        // elsewhere. Admit the redirect only when its destination is itself
+        // inside an allowed root.
+        if let Some(err) = ensure_git_metadata_within_allowed_roots::<()>(&resolved, &state) {
+            tracing::warn!(
+                target: "termul::web::fs_api",
+                route = "/git/init",
+                "git init refused: .git redirects outside the allowed roots",
+            );
+            return (StatusCode::OK, Json(err));
+        }
+    } else if let Some(err) =
+        super::git_api::ensure_within_project_boundary::<()>(&resolved, &state.registry)
+    {
+        return (StatusCode::OK, Json(err));
+    }
     let cwd = match resolved.to_str() {
         Some(s) if !s.is_empty() => s.to_string(),
         _ => {
@@ -1260,5 +1436,7 @@ fn sort_directory_entries(entries: &mut [DirectoryEntryDto]) {
     });
 }
 
+#[cfg(all(test, unix))]
+mod containment_props_tests;
 #[cfg(test)]
 mod tests;

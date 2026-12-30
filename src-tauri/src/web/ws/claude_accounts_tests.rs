@@ -357,3 +357,14 @@ async fn the_built_in_account_is_never_removed() {
     let malformed = handle_remove_claude_account("2".into(), &json!({}), &acp).await;
     assert_eq!(malformed.err.unwrap().code, "unsupported");
 }
+
+#[tokio::test]
+async fn the_browser_sign_in_refuses_a_malformed_payload_and_an_unknown_account_before_the_cli_starts() {
+    let (_root, acp) = manager_with_account(&[]);
+    let malformed = handle_claude_account_login("1".into(), &json!({}), &acp).await;
+    assert_eq!(malformed.err.unwrap().code, "unsupported");
+    let unknown = handle_claude_account_login("2".into(), &json!({ "accountId": "ffff" }), &acp).await;
+    let err = unknown.err.unwrap();
+    assert_eq!(err.code, "unsupported");
+    assert_eq!(err.message, "That Claude account does not exist");
+}

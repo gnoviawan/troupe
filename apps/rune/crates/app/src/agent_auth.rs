@@ -3,6 +3,7 @@
 //! pasted redirect addresses are credentials in transit: they cross only to the
 //! host route that needs them and are never logged.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::Dialog;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_CODE, MONO_XS, TEXT_SM, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -37,6 +38,8 @@ pub struct AgentAuthUi {
     /// The browser URL each agent's prompt already opened by itself, so a
     /// prompt auto-opens once, as React's `useEffect([autoOpen, url])` does.
     pub auto_opened: BTreeMap<String, String>,
+    /// The login terminals of terminal sign-in methods.
+    pub login: crate::login_terminal::LoginTerminalUi,
 }
 
 /// How one browser prompt behaves (`BrowserAuthDialogHost`'s props).
@@ -187,11 +190,11 @@ impl State {
         if let Some(name) = self.selector_sign_in_name(agent_id) {
             return name;
         }
-        if let Some(name) = self.chat.acp.agent_display_name(agent_id) {
+        if let Some(name) = self.session.chat.acp.agent_display_name(agent_id) {
             return name;
         }
         // The host's own name for the agent, carried on its browser capture.
-        if let Some(name) = self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("agentName")).and_then(Value::as_str).filter(|name| !name.is_empty()) {
+        if let Some(name) = self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("agentName")).and_then(Value::as_str).filter(|name| !name.is_empty()) {
             return name.to_owned();
         }
         "Agent".to_owned()
@@ -199,7 +202,7 @@ impl State {
 
     fn agent_auth_browser_flags(&self, agent_id: &str, prompt: &Value) -> BrowserFlags {
         let desktop = !crate::settings_about::is_web(self);
-        browser_flags(prompt, self.chat.acp.auto_open_browser_url.get(agent_id), desktop, &self.agent_auth_name(agent_id))
+        browser_flags(prompt, self.session.chat.acp.auto_open_browser_url.get(agent_id), desktop, &self.agent_auth_name(agent_id))
     }
 
     /// The browser prompts that should open by themselves and have not yet,
@@ -208,10 +211,10 @@ impl State {
         // Only a browser prompt keeps its mark: any other prompt kind lets a later browser
         // prompt for the same URL open again.
         self.agent_auth.auto_opened.retain(|agent_id, _| {
-            self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
+            self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
         });
         let mut due = Vec::new();
-        for (agent_id, prompt) in &self.chat.acp.pending_sign_in {
+        for (agent_id, prompt) in &self.session.chat.acp.pending_sign_in {
             if prompt.get("kind").and_then(Value::as_str) != Some("browser") || !self.agent_auth_browser_flags(agent_id, prompt).auto_open {
                 continue;
             }
@@ -229,6 +232,7 @@ impl State {
     /// React's auto-open effect: a failed open keeps the visible Open and
     /// Copy as the fallback. Never logs the URL.
     pub(crate) fn agent_auth_tick(&mut self, tx: &mut Tx) {
+        self.login_terminal_tick();
         for url in self.agent_auth_due_opens() {
             if tx.open_url(&url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not auto-open");
@@ -238,7 +242,7 @@ impl State {
     }
 
     pub(crate) fn agent_auth_dismiss(&mut self, agent_id: String) {
-        let prompt = self.chat.acp.pending_sign_in.get(&agent_id).cloned();
+        let prompt = self.session.chat.acp.pending_sign_in.get(&agent_id).cloned();
         let kind = prompt.as_ref().and_then(|prompt| prompt.get("kind")).and_then(Value::as_str).unwrap_or_default();
         // A browser prompt is only a hint: dismissing it leaves authenticate
         // running, as React's `clearPendingSignIn` does. An unanswered
@@ -266,11 +270,11 @@ impl State {
     /// Drop prompt-local input once the model no longer shows that prompt.
     pub(crate) fn agent_auth_prune(&mut self) {
         self.agent_auth.browsers.retain(|agent_id, _| {
-            self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
+            self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
         });
         self.agent_auth.accepted.retain(|key| {
             let Some((agent_id, request_id)) = key.split_once('\0') else { return false };
-            self.chat.acp.pending_sign_in.get(agent_id).is_some_and(|prompt| {
+            self.session.chat.acp.pending_sign_in.get(agent_id).is_some_and(|prompt| {
                 prompt.get("kind").and_then(Value::as_str) == Some("elicitation") && prompt.get("requestId").and_then(Value::as_str) == Some(request_id)
             })
         });
@@ -278,7 +282,7 @@ impl State {
 
     pub(crate) fn agent_auth_accept(&mut self, agent_id: String) {
         if let Some(request) = self
-            .chat
+            .session.chat
             .acp
             .pending_sign_in
             .get(&agent_id)
@@ -332,15 +336,15 @@ fn link_row(t: &'static Tokens, url: &str, copy_label: &'static str, copy_succes
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(url.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)));
+        .child(text(url.to_owned()).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border));
     if open {
-        row = row.child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+        row = row.child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not open");
             }
         }));
     }
-    row.child(Button::new(copy_label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    row.child(Button::new(copy_label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
         tx.copy(copy_url.clone());
         s.toasts.push(s.now, ui::overlay::ToastKind::Success, copy_success, None);
     }))
@@ -358,7 +362,7 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
         .disabled(browser.delivering)
         .build(t)
         .key("redirect")
-        .on_edit(move |s: &mut State| &mut s.agent_auth.browsers.entry(input_agent.clone()).or_default().redirect)
+        .on_edit_menu(move |s: &mut State| &mut s.agent_auth.browsers.entry(input_agent.clone()).or_default().redirect)
         .on_submit({
             let agent_id = agent_id.to_owned();
             move |s: &mut State, _tx: &mut Tx| {
@@ -370,7 +374,7 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
     let flags = s.agent_auth_browser_flags(agent_id, prompt);
     let mut body = col().key("browser-body").w_full().gap(16.0).items_stretch().child(link_row(t, url, "Copy", "Sign-in URL copied", true));
     if !flags.agent_opened {
-        body = body.child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address — copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(sans(12.0, 400.0, 17.0)).color(c.muted_foreground).wrap()));
+        body = body.child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(TEXT_XS_MEDIUM).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address — copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap()));
     }
     let id = agent_id.to_owned();
     let id_complete = agent_id.to_owned();
@@ -401,20 +405,20 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
     if let Some((text_before, code)) = split_code(message) {
         let copy_code = code.clone();
         body = body
-            .child(text(text_before).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap())
+            .child(text(text_before).font(TEXT_SM).color(c.foreground).wrap())
             .child(
                 row()
                     .key("code-row")
                     .gap(8.0)
                     .items_center()
-                    .child(text(code).font(mono(18.0, 600.0, 24.0)).color(c.foreground).grow(1.0).center().px(12.0).py(8.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
-                    .child(Button::new("Copy code").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    .child(row().grow(1.0).min_w(0.0).center().px(12.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border).child(text(code).font(MONO_CODE).color(c.foreground)))
+                    .child(Button::new("Copy code").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press(move |s: &mut State, tx: &mut Tx| {
                         tx.copy(copy_code.clone());
                         s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Code copied", None);
                     })),
             );
     } else {
-        body = body.child(text(message.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap());
+        body = body.child(text(message.to_owned()).font(TEXT_SM).color(c.foreground).wrap());
     }
     body = body.child(link_row(t, url, "Copy link", "Link copied", false));
     let id_open = agent_id.to_owned();
@@ -426,7 +430,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
         .width(480.0)
         .child(body)
         .footer(Button::new(if accepted { "Hide" } else { "Cancel sign-in" }).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("dismiss").on_press(move |s: &mut State| s.agent_auth_dismiss(id_dismiss.clone())))
-        .footer(Button::new("Open sign-in page").size(ButtonSize::Sm).build(t).key("open-sign-in").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .footer(Button::new("Open sign-in page").size(ButtonSize::Sm).build(t).key("open-sign-in").on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not open");
             }
@@ -441,7 +445,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
 
 /// Every pending agent sign-in prompt, as React's global host shows them.
 pub fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    for (agent_id, prompt) in &s.chat.acp.pending_sign_in {
+    for (agent_id, prompt) in &s.session.chat.acp.pending_sign_in {
         match prompt.get("kind").and_then(Value::as_str) {
             Some("elicitation") => elicitation_dialog(s, t, agent_id, prompt, layer),
             Some("browser") => browser_dialog(s, t, agent_id, prompt, layer),

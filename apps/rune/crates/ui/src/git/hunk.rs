@@ -2,11 +2,11 @@
 //! exactly one displayed hunk, the line its control hangs under in `rune-kit`'s diff view,
 //! and the small bordered button React draws on the hunk header.
 
-use rune::{Cursor, El, row, text};
+use rune::{El, row, text};
 use rune_kit::diff::{DiffMode, DiffState, FileDiff, Hunk, Line, LineKind, LineRef, Side};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::TEXT_XS_MEDIUM;
 
 /// One hunk action in a file diff: where its annotation attaches and the patch pressing it sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +25,9 @@ pub fn actions(diff: &str, files: &[FileDiff], path: &str) -> Vec<HunkAction> {
     let mut out = Vec::new();
     let mut raw_index = 0;
     for (file, diff) in files.iter().enumerate() {
-        let file_matches = diff.new_path.as_deref().or(diff.old_path.as_deref()) == Some(path);
+        // `rune-kit` cuts the spaces off the end of a name.
+        let shown = diff.new_path.as_deref().or(diff.old_path.as_deref());
+        let file_matches = shown.is_some_and(|shown| shown == path || shown == path.trim_end());
         for (hunk, lines) in diff.hunks.iter().enumerate() {
             let patch = file_matches.then(|| raw.get(raw_index).cloned()).flatten();
             if file_matches {
@@ -150,6 +152,10 @@ fn unquote(p: &str) -> String {
             continue;
         }
         match it.next() {
+            Some(b'a') => bytes.push(0x07),
+            Some(b'b') => bytes.push(0x08),
+            Some(b'v') => bytes.push(0x0b),
+            Some(b'f') => bytes.push(0x0c),
             Some(b'n') => bytes.push(b'\n'),
             Some(b't') => bytes.push(b'\t'),
             Some(b'r') => bytes.push(b'\r'),
@@ -197,7 +203,7 @@ fn budget(header: &str) -> Option<(u32, u32)> {
 pub fn button(t: &Tokens, label: &str, shown: &str, disabled: bool) -> El {
     let c = &t.colors;
     let shown = shown.to_uppercase();
-    let font = sans(10.0, 500.0, 12.0).tracking(0.4);
+    let font = TEXT_XS_MEDIUM.tracking(0.4);
     let mut b = row()
         .role("button")
         .label(label.to_owned())
@@ -210,16 +216,16 @@ pub fn button(t: &Tokens, label: &str, shown: &str, disabled: bool) -> El {
         .fill(c.background)
         .focusable(!disabled)
         .disabled(disabled)
-        .focus_ring(1.0, 1.0, c.focus_ring);
+        .focus_ring(2.0, 0.0, c.focus_ring);
     if disabled {
         return b
             .opacity(0.4)
             .child(text(shown).font(font).color(c.muted_foreground));
     }
     b = b
-        .hover(c.foreground.alpha(0.06))
-        .hover_group()
-        .cursor(Cursor::Pointer);
+        .hover(c.foreground.alpha(0.03))
+        .press(c.foreground.alpha(0.06))
+        .hover_group();
     b.child(
         text(shown)
             .font(font)
@@ -258,6 +264,10 @@ pub fn selected(view: &DiffState, action: &HunkAction, path: &str, staged: bool)
 /// and drops when unstaging; an addition left out drops when staging and becomes context
 /// when unstaging. `None` when a line ending without a line break would be followed by
 /// another line on the same side, which no patch can say.
+///
+/// The shown lines are not in the raw order: `rune-kit` moves added lines among the removed
+/// ones of a change so that similar lines pair up. Each kind keeps its own order, so a shown
+/// line is the next raw line with its marker, and the patch follows the shown order.
 fn line_patch(h: &Hunk, raw: &str, picked: &[bool], path: &str, staged: bool) -> Option<String> {
     let mut body_lines: Vec<(&str, bool)> = Vec::new();
     for line in raw.split('\n').skip(3).filter(|line| !line.is_empty()) {
@@ -266,14 +276,22 @@ fn line_patch(h: &Hunk, raw: &str, picked: &[bool], path: &str, staged: bool) ->
             _ => body_lines.push((line, false)),
         }
     }
-    if body_lines.len() != picked.len() {
+    let of_kind = |kind: char| body_lines.iter().filter(move |(line, _)| line.starts_with(kind));
+    let (mut context, mut removed, mut added) = (of_kind(' '), of_kind('-'), of_kind('+'));
+    let raw_line = |line: &Line| match line.kind {
+        LineKind::Context => context.next(),
+        LineKind::Removed => removed.next(),
+        LineKind::Added => added.next(),
+    };
+    let shown: Option<Vec<&(&str, bool)>> = h.lines.iter().map(raw_line).collect();
+    let Some(shown) = shown.filter(|shown| shown.len() == body_lines.len() && shown.len() == picked.len()) else {
         log::warn!("[git] a hunk's lines do not match its patch; no partial patch");
         return None;
-    }
+    };
     let (mut old, mut new) = (0, 0);
     let (mut old_ended, mut new_ended) = (false, false);
     let mut body = String::new();
-    for (&(line, no_newline), &picked) in body_lines.iter().zip(picked) {
+    for (&&(line, no_newline), &picked) in shown.iter().zip(picked) {
         let (marker, text) = line.split_at(1);
         let prefix = match (marker, picked, staged) {
             (" ", _, _) => ' ',
@@ -303,5 +321,7 @@ fn line_patch(h: &Hunk, raw: &str, picked: &[bool], path: &str, staged: bool) ->
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod apply_props_tests;
 #[cfg(test)]
 mod apply_tests;

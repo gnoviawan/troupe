@@ -9,6 +9,10 @@ pub const MIN_ZOOM: f32 = 0.2;
 pub const MAX_ZOOM: f32 = 2.0;
 /// Room left around the content when it is fitted.
 const MARGIN: f32 = 24.0;
+/// The padding Fit to view leaves, as a share of the content (`getViewportForBounds`'s 0.1).
+const FIT_PADDING: f32 = 0.1;
+/// React Flow's `zoomIn` / `zoomOut` factor.
+const ZOOM_STEP: f32 = 1.2;
 
 #[derive(Clone)]
 pub struct Camera {
@@ -112,6 +116,32 @@ impl Camera {
             ],
             fit,
         );
+    }
+
+    /// The toolbar's Fit to view (`getViewportForBounds(bounds, w, h, minZoom, 1, 0.1)`):
+    /// `bounds` centred with a tenth of padding, never above life size.
+    pub fn fit(&self, bounds: [f32; 4], size: [f32; 2]) {
+        let [x, y, w, h] = bounds;
+        let zoom = (size[0] / (w * (1.0 + FIT_PADDING)))
+            .min(size[1] / (h * (1.0 + FIT_PADDING)))
+            .clamp(MIN_ZOOM, 1.0);
+        self.set(
+            [
+                size[0] / 2.0 - (x + w / 2.0) * zoom,
+                size[1] / 2.0 - (y + h / 2.0) * zoom,
+            ],
+            zoom,
+        );
+    }
+
+    /// The toolbar's Zoom in (`zoomIn`): a step of `ZOOM_STEP` about the view's middle.
+    pub fn zoom_in(&self, size: [f32; 2]) {
+        self.zoom_about([size[0] / 2.0, size[1] / 2.0], ZOOM_STEP);
+    }
+
+    /// The toolbar's Zoom out (`zoomOut`).
+    pub fn zoom_out(&self, size: [f32; 2]) {
+        self.zoom_about([size[0] / 2.0, size[1] / 2.0], 1.0 / ZOOM_STEP);
     }
 
     /// Whether `rect` shows whole in the view left of `right_inset`.

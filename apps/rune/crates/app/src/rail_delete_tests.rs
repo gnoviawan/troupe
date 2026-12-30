@@ -15,7 +15,7 @@ use crate::tests::{present, runtime_at, tap};
 
 fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -43,9 +43,9 @@ fn quick_row(id: &str, from: Option<&str>) -> serde_json::Map<String, Value> {
 fn switched_quick_chat() -> Runtime<State> {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.update_if(|s, _| {
-        s.chats.list.push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 })));
-        s.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
-        s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
+        s.session.chats.list_mut().push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 })));
+        *s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
+        s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
         true
     });
     rt.frame(0.016);
@@ -69,6 +69,83 @@ fn open_delete(rt: &mut Runtime<State>, id: &str) {
     assert_eq!(rt.state.overlays.top(), Some(DELETE_CHAT));
 }
 
+/// The desktop rail after quick chat q0 ("switch test") was switched to q1 ("Untitled Chat").
+/// React's Quick list (`rail-unassigned-chats`) keeps one row per session: it is not folded.
+fn switched_quick_rows() -> Runtime<State> {
+    let mut rt = runtime_at((1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.session.chats.list_mut().push(chat(json!({ "sessionId": "q0", "projectId": "__unassigned__", "kind": "quick", "title": "switch test", "lastActivityAt": 0.0 })));
+        s.session.chats.list_mut().push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Untitled Chat", "continuedFrom": "q0", "lastActivityAt": 1.0 })));
+        *s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
+        s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
+        true
+    });
+    rt.frame(0.016);
+    assert!(present(&rt, "rail-chat-q0") && present(&rt, "rail-chat-q1"), "one row per session");
+    rt
+}
+
+/// Opens `id`'s row menu and taps its item reading `words`.
+fn menu_item(rt: &mut Runtime<State>, id: &str, words: &str) {
+    let (x, y) = rt.find(&format!("rail-chat-{id}")).expect("the row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    let item = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .find(|e| e.label.as_deref() == Some(words) || e.text.as_deref() == Some(words))
+        .and_then(|e| e.key)
+        .expect(words);
+    tap(rt, &item);
+}
+
+#[test]
+fn a_switched_quick_chats_own_row_deletes_its_own_session() {
+    let mut rt = switched_quick_rows();
+    open_delete(&mut rt, "q0");
+    let shown = texts(&rt);
+    assert!(
+        shown.iter().any(|t| t == "Delete “switch test”? Files the agent created in this chat’s folder are deleted too."),
+        "{shown:?}"
+    );
+    tap(&mut rt, "confirm");
+    assert_eq!(calls(&rt, WsRequestType::DeleteSession), [json!({ "sessionId": "q0" })]);
+}
+
+#[test]
+fn a_switched_quick_chats_own_row_copies_its_own_reference_and_id() {
+    let mut rt = switched_quick_rows();
+    let (x, y) = rt.find("rail-chat-q0").expect("the row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    let row = rt.state.menu_row().expect("the menu's row").into_owned();
+    let reference = crate::rail_menus::chat_reference(&rt.state, &row);
+    assert!(reference.starts_with("Troupe chat: switch test\nChat ID: q0\n"), "{reference}");
+    rt.update(|s, _| s.close(CHAT_MENU));
+    rt.frame(0.016);
+    menu_item(&mut rt, "q0", "Copy chat ID");
+    let copied: Vec<Option<String>> = rt.state.toasts.visible().iter().filter(|t| t.title == "Chat ID copied").map(|t| t.description.clone()).collect();
+    assert_eq!(copied, [Some("q0".to_owned())]);
+}
+
+#[test]
+fn a_switched_quick_chats_new_row_renames_from_its_own_title() {
+    let mut rt = switched_quick_rows();
+    menu_item(&mut rt, "q1", "Rename");
+    rt.frame(0.016);
+    rt.frame(0.032);
+    assert_eq!(rt.state.rail.rename.as_ref().map(|r| r.edit.text.as_str()), Some("Untitled Chat"));
+    assert!(!blur_tick(&mut rt), "a focused field saves nothing");
+    rt.update(|_, tx| tx.blur());
+    rt.frame(0.016);
+    assert!(blur_tick(&mut rt), "focus leaving saves");
+    assert!(calls(&rt, WsRequestType::RenameSession).is_empty(), "closing it unedited renames nothing");
+}
+
 fn texts(rt: &Runtime<State>) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
 }
@@ -85,7 +162,7 @@ fn a_quick_chat_rail_row_deletes_only_its_own_session() {
 #[test]
 fn the_phone_recents_sheet_still_deletes_the_whole_conversation() {
     let mut rt = switched_quick_chat();
-    let q1 = rt.state.chats.get("q1").cloned().expect("q1");
+    let q1 = rt.state.session.chats.get("q1").cloned().expect("q1");
     assert_eq!(delete_scope(&q1, true), DeleteScope::Conversation);
     rt.update_if(|s, _| {
         s.delete_chat("q1", DeleteScope::Conversation);
@@ -169,7 +246,7 @@ fn focus_leaving_the_quick_chat_rename_field_saves_it() {
     rt.frame(0.016);
     assert!(blur_tick(&mut rt), "focus leaving saves like Return");
     assert!(rt.state.rail.rename.is_none());
-    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"));
+    assert_eq!(rt.state.session.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"));
     assert_eq!(calls(&rt, WsRequestType::RenameSession), [json!({ "sessionId": "q1", "title": "Plans" })]);
 }
 
@@ -195,7 +272,7 @@ fn an_index_reload_during_a_delete_the_host_refuses_keeps_the_row() {
     tap(&mut rt, "confirm");
     let call = rt
         .state
-        .sync
+        .session.sync
         .sent
         .iter()
         .find_map(|c| match c {
@@ -219,4 +296,41 @@ fn an_index_reload_during_a_delete_the_host_refuses_keeps_the_row() {
     rt.frame(0.016);
     assert!(present(&rt, "rail-chat-q1"), "the refused delete keeps the row to retry from");
     assert!(rt.state.rail.deleting.is_empty());
+}
+
+#[test]
+fn the_delete_confirm_closes_once_its_chat_leaves_the_list() {
+    let mut rt = switched_quick_rows();
+    open_delete(&mut rt, "q0");
+    assert!(present(&rt, "confirm"));
+    // Another device deletes q0.
+    rt.update_if(|s, _| {
+        s.session.chats.list_mut().retain(|c| c.session_id != "q0");
+        true
+    });
+    rt.update_if(|s, _| s.close_gone_chat_overlays());
+    rt.frame(0.3);
+    assert!(rt.state.menu_row().is_none(), "a gone chat has no row to act on");
+    assert!(!present(&rt, "confirm"), "the confirm closed with its chat");
+    assert!(!rt.state.overlays.is_open(DELETE_CHAT), "Back never lands on a confirm nobody sees");
+}
+
+#[test]
+fn a_row_menu_closes_once_its_chat_leaves_the_list() {
+    let mut rt = switched_quick_rows();
+    let (x, y) = rt.find("rail-chat-q1").expect("the row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    let items = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item"))).count();
+    assert!(items(&rt) > 0, "the menu is open");
+    rt.update_if(|s, _| {
+        s.session.chats.list_mut().retain(|c| c.session_id != "q1");
+        true
+    });
+    rt.update_if(|s, _| s.close_gone_chat_overlays());
+    rt.frame(0.3);
+    assert_eq!(items(&rt), 0, "the menu closed with its chat");
+    assert!(!rt.state.overlays.is_open(CHAT_MENU), "Back never lands on a menu nobody sees");
 }

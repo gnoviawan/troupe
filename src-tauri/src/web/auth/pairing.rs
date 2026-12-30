@@ -6,12 +6,14 @@
 //! cannot redeem it later.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use sha2::{Digest, Sha256};
 
+use crate::web::capabilities::{write_decision_with_policy, WriteFlags};
 use crate::web::host_policy::RemotePolicy;
 use crate::web::ws::{Outbound, OutboundSender, SequencedEvent};
 
@@ -23,6 +25,10 @@ pub const PAIRING_TTL_MS: u64 = 120_000;
 pub const MAX_PENDING_DEVICES: usize = 32;
 const PEER_ATTEMPT_LIMIT: u32 = 10;
 const GLOBAL_ATTEMPT_LIMIT: u32 = 60;
+/// Attempts per minute across every Troupe Connect relay channel. Relay
+/// channels (`relay:{channel}` rate peers) never draw on the LAN/tunnel global
+/// budget, so a relay flood cannot block LAN or tunnel pairing (#2844 review).
+const RELAY_ATTEMPT_LIMIT: u32 = 60;
 const RATE_WINDOW_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +70,8 @@ struct PairingCode {
     expires_at: u64,
     access: Access,
     consumed: bool,
+    /// The signed device that created the code; `None` for the host.
+    issuer: Option<String>,
 }
 
 struct Recovery {
@@ -112,6 +120,7 @@ pub(crate) struct PairingStore {
     uncertain: HashMap<String, UncertainRedemption>,
     peers: HashMap<String, RateBucket>,
     global: RateBucket,
+    relay: RateBucket,
 }
 
 impl PairingStore {
@@ -122,6 +131,7 @@ impl PairingStore {
             uncertain: HashMap::new(),
             peers: HashMap::new(),
             global: RateBucket::default(),
+            relay: RateBucket::default(),
         }
     }
 
@@ -137,7 +147,12 @@ impl PairingStore {
     }
 
     fn admit_attempt(&mut self, peer: &str, now: u64) -> bool {
-        if !self.global.admit(now, GLOBAL_ATTEMPT_LIMIT) {
+        let (shared, limit) = if peer.starts_with(crate::remote::relay_channel_tag::RELAY_RATE_PEER_PREFIX) {
+            (&mut self.relay, RELAY_ATTEMPT_LIMIT)
+        } else {
+            (&mut self.global, GLOBAL_ATTEMPT_LIMIT)
+        };
+        if !shared.admit(now, limit) {
             return false;
         }
         self.peers.entry(peer.to_string()).or_default().admit(now, PEER_ATTEMPT_LIMIT)
@@ -397,6 +412,7 @@ impl RemoteAuth {
                 expires_at,
                 access: access.clone(),
                 consumed: false,
+                issuer: principal.signed_device().map(|(id, _, _)| id.to_string()),
             },
         );
         Ok(PairingGrant { code, expires_at, access })
@@ -412,7 +428,9 @@ impl RemoteAuth {
         public_spki: &str,
         name: Option<&str>,
         platform: Option<&str>,
-        peer: &str,
+        rate_peer: &str,
+        write_peer: SocketAddr,
+        write_flags: WriteFlags,
         now: u64,
         policy: RemotePolicy,
     ) -> Result<PairingRedemption, Error> {
@@ -424,7 +442,7 @@ impl RemoteAuth {
         let mut registry = self.registry.write();
         let mut pairing = self.pairing.lock();
         pairing.prune(now);
-        if !pairing.admit_attempt(peer, now) {
+        if !pairing.admit_attempt(rate_peer, now) {
             return Err(Error::RateLimited);
         }
         let hash = secret_hash(code);
@@ -508,7 +526,17 @@ impl RemoteAuth {
             return Err(Error::PendingLimit);
         }
 
-        let access = if policy.forces_view_only() { Access::ViewOnly } else { entry.access.clone() };
+        let access = match &entry.access {
+            Access::ViewOnly => Access::ViewOnly,
+            Access::FullControl => {
+                if write_decision_with_policy(write_peer, write_flags, policy, false).is_allowed() {
+                    Access::FullControl
+                } else {
+                    log::info!("Remote pairing grant capped to view-only by write policy");
+                    Access::ViewOnly
+                }
+            }
+        };
         let credential = super::registry::Credential::generate().map_err(|_| Error::Unavailable)?;
         let approval_code = if registry.require_approval { Some(six_digits()?) } else { None };
         let approval_code_hash = approval_code.as_deref().map(super::devices::approval_code_hash);
@@ -518,6 +546,10 @@ impl RemoteAuth {
             platform,
             first_seen: now,
             last_seen: now,
+            // Read now, not when the code was made: the owner may have
+            // turned approving off for the issuer since.
+            can_approve: super::devices::withholds_approving(entry.issuer.as_deref(), &registry)
+                .then_some(false),
             access,
             approval: if registry.require_approval { Approval::Pending } else { Approval::Approved },
             public_spki: public_spki.to_string(),
@@ -525,9 +557,12 @@ impl RemoteAuth {
             revoked: false,
             approval_code_hash,
             origin: super::registry::DeviceOrigin::Paired,
+            legacy_device_id: None,
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
+        // An owner-issued code re-admits a key the owner once deleted.
+        next.forgotten_keys.retain(|key| key != public_spki);
         if next.save(&self.storage_dir).is_err() {
             // The atomic writer can report an error after its rename has
             // already landed (for example while syncing the parent). Treat a
@@ -568,6 +603,7 @@ impl RemoteAuth {
             },
         );
         log::info!("Remote device paired");
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::DevicePaired);
         Ok(PairingRedemption {
             device,
             credential: credential.expose().to_string(),
@@ -664,8 +700,16 @@ impl RemoteAuth {
 
     /// Send `device.paired` to live approved full-control and host-local
     /// sockets only. The payload never carries the credential, pairing code,
-    /// public key, or credential digest.
+    /// public key, or credential digest. A device with an open request to
+    /// make changes pushes "{device} wants to make changes" instead of "New
+    /// device paired".
     pub fn emit_device_paired(&self, device: &Device, approval_code: Option<String>, legacy: bool) {
+        crate::web::push::events::publish(device_notice(
+            device,
+            self.host().id.clone(),
+            super::principal::normalized_state_dir(&self.storage_dir),
+            crate::web::push::events::now(),
+        ));
         let payload = serde_json::to_value(DevicePairedEvent {
             device: super::devices::public_device(device),
             approval_code,
@@ -704,6 +748,34 @@ impl RemoteAuth {
         for outbound in targets {
             let _ = outbound.enqueue(Outbound::Close(frame.clone())).await;
         }
+    }
+}
+
+/// The push event for a `device.paired` notice. A change request carries the
+/// device's name for the notification body and a per-request id, so a new
+/// request after a deny is not dropped as a duplicate of the last one.
+pub(crate) fn device_notice(
+    device: &Device,
+    host_id: String,
+    state_dir: std::path::PathBuf,
+    created: u64,
+) -> crate::web::push::events::Event {
+    use crate::web::push::events::{Event, Kind};
+    let changes = device.changes_requested();
+    Event {
+        id: if changes {
+            format!("device-changes:{}:{created}", device.id)
+        } else {
+            format!("device-paired:{}", device.id)
+        },
+        host_id: Some(host_id),
+        state_dir: Some(state_dir),
+        chat: None,
+        chat_title: changes.then(|| device.name.clone()),
+        kind: if changes { Kind::DeviceChangesRequested } else { Kind::DevicePaired },
+        created,
+        excluded_device: Some(device.id.clone()),
+        permission: None,
     }
 }
 

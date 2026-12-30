@@ -6,6 +6,9 @@ const gateStatusRef = vi.hoisted(() => ({ current: 'ok' as string }))
 // These suites exercise the real class, not the invoke-backed double from vitest.setup.ts.
 vi.unmock('@/lib/acp-transport/desktop-transport')
 vi.mock('@/lib/web-auth-gate', () => ({
+  flagDeviceAuthenticated: vi.fn(),
+  flagDeviceRejected: vi.fn(),
+  flagDeviceWaiting: vi.fn(),
   flagWebAuthUnauthorized: vi.fn(),
   getWebAuthGateState: () => ({ status: gateStatusRef.current, submitting: false })
 }))
@@ -23,6 +26,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 
 import { MAX_CLIENT_ID_LEN, WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import { logFrontendError } from '@/lib/log-api'
+import { writeStoredConnectSession } from '@/lib/troupe-connect/session-cache'
 import { flagWebAuthUnauthorized } from '@/lib/web-auth-gate'
 import {
   _resetAcpTransportForTests,
@@ -130,6 +134,12 @@ class FakeWebSocket {
   deletedSessions: string[] = []
   /** CAP-11: when true, the `delete_session` stub replies `not_found`. */
   deleteSessionNotFound = false
+  /** #2529: the reply to a `delete_session` with `onlyIfEmpty`. */
+  emptyDeleteReply: unknown = { deleted: true }
+  /** #2529: an older host, which refuses the unknown `onlyIfEmpty` field. */
+  emptyDeleteUnsupported = false
+  /** `onlyIfEmpty` flags the `delete_session` stub received, in order. */
+  deleteOnlyIfEmpty: boolean[] = []
   /** Project registry requests the fake host received, in order. */
   projectRequests: Array<{ type: string; payload: Record<string, unknown> }> = []
   /** When set, the project registry stubs reply with this instead of ok. */
@@ -493,7 +503,20 @@ class FakeWebSocket {
     // CAP-11: host-owned session delete — ok `{}` for known ids;
     // `deleteSessionNotFound` flips the stub to the unknown-id `not_found`.
     if (req.type === 'delete_session') {
-      const payload = req.payload as { sessionId?: string }
+      const payload = req.payload as { sessionId?: string; onlyIfEmpty?: boolean }
+      this.deleteOnlyIfEmpty.push(payload.onlyIfEmpty === true)
+      if (payload.sessionId && payload.onlyIfEmpty && this.emptyDeleteUnsupported) {
+        this.emitReply({
+          id: req.id,
+          ok: false,
+          err: { code: 'unsupported', message: 'malformed delete_session payload' }
+        })
+        return
+      }
+      if (payload.sessionId && payload.onlyIfEmpty) {
+        this.emitReply({ id: req.id, ok: true, payload: this.emptyDeleteReply })
+        return
+      }
       if (!payload.sessionId) {
         this.emitReply({
           id: req.id,
@@ -674,6 +697,9 @@ class FakeWebSocket {
       this.emitReply({ id: req.id, ok: true, payload: { watch, scope: scope ?? '' } })
       return
     }
+    // A held (half-open) socket delivers nothing: any host frame proves the
+    // link alive, so the lifecycle notices go unanswered too.
+    if (this.holdPing && (req.type === 'background' || req.type === 'foreground')) return
     this.emitReply({
       id: req.id,
       ok: false,
@@ -854,6 +880,39 @@ describe('WsAcpTransport', () => {
       name: 'AcpTransportError',
       code: 'not_found'
     })
+
+    transport.dispose()
+  })
+
+  it('deleteEmptySession asks with onlyIfEmpty and reads the kept answer (#2529)', async () => {
+    let socket: FakeWebSocket | null = null
+    class CaptureSocket extends FakeWebSocket {
+      constructor(url: string) {
+        super(url)
+        socket = this
+      }
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: CaptureSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const host = socket as unknown as FakeWebSocket
+
+    expect(await transport.deleteEmptySession('sess-1')).toBe('deleted')
+    host.emptyDeleteReply = { deleted: false, kept: true }
+    expect(await transport.deleteEmptySession('sess-1')).toBe('kept')
+    host.emptyDeleteReply = { deleted: false }
+    expect(await transport.deleteEmptySession('sess-1')).toBe('absent')
+    host.emptyDeleteReply = true
+    expect(await transport.deleteEmptySession('sess-1')).toBe('deleted')
+    expect(host.deleteOnlyIfEmpty).toEqual([true, true, true, true])
+
+    // An older host refuses the unknown field: the plain delete follows.
+    host.emptyDeleteUnsupported = true
+    expect(await transport.deleteEmptySession('sess-old')).toBe('deleted')
+    expect(host.deleteOnlyIfEmpty.slice(4)).toEqual([true, false])
+    expect(host.deletedSessions).toEqual(['sess-old'])
 
     transport.dispose()
   })
@@ -1201,7 +1260,7 @@ describe('WsAcpTransport', () => {
     transport.dispose()
   })
 
-  it('timeout setters are desktop-only no-ops on the WS transport', async () => {
+  it('timeout setters POST /host/acp-time-limits on the WS transport', async () => {
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',
       WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
@@ -1210,16 +1269,98 @@ describe('WsAcpTransport', () => {
     const sock = (transport as unknown as { socket: FakeWebSocket }).socket
     const sentBefore = sock.sent.length
 
-    // The standalone server has no settings surface and configures these via
-    // the TERMUL_ACP_* env vars — the setters must resolve without sending
-    // anything over the wire (and without throwing).
+    const status = (secs: number | null, source: string) => ({ secs, source })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              turn: status(7200, 'setting'),
+              turnIdle: status(1800, 'setting'),
+              sessionNew: status(120, 'setting'),
+              sessionReopen: status(300, 'setting')
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+    )
     await transport.setTurnTimeout(7200)
     await transport.setTurnIdleTimeout(1800)
     await transport.setSessionNewTimeout(120)
-    await transport.setSessionReopenTimeout(300)
+    await transport.setSessionReopenTimeout(null)
 
+    const posts = fetchMock.mock.calls.map(([url, init]) => [
+      String(url).replace(/^.*(?=\/host\/)/, ''),
+      (init as RequestInit).method,
+      (init as RequestInit).body
+    ])
+    expect(posts).toEqual([
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'turn', secs: 7200 })],
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'turnIdle', secs: 1800 })],
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'sessionNew', secs: 120 })],
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'sessionReopen', secs: null })]
+    ])
+    // The limits ride HTTP, not the `/ws` socket.
     expect(sock.sent.length).toBe(sentBefore)
+    fetchMock.mockRestore()
+    transport.dispose()
+  })
 
+  it('a refused time limit throws, except for a view-only connection', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const reply = (code: string, status: number) =>
+      new Response(JSON.stringify({ success: false, error: 'no', code }), {
+        status,
+        headers: { 'content-type': 'application/json' }
+      })
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(reply('INVALID_TIME_LIMIT', 400))
+      .mockResolvedValueOnce(reply('FORBIDDEN', 403))
+    await expect(transport.setTurnTimeout(0)).rejects.toMatchObject({
+      code: 'INVALID_TIME_LIMIT'
+    })
+    // A view-only page re-sends its saved choice on every load: not an error.
+    await expect(transport.setTurnTimeout(3600)).resolves.toBeUndefined()
+    fetchMock.mockRestore()
+    transport.dispose()
+  })
+
+  it('getTimeLimits reads the effective limits and their source', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const data = {
+      turn: { secs: null, source: 'default' },
+      turnIdle: { secs: 90, source: 'env' },
+      sessionNew: { secs: 60, source: 'default' },
+      sessionReopen: { secs: 60, source: 'default' }
+    }
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    await expect(transport.getTimeLimits()).resolves.toEqual(data)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/host/acp-time-limits')
+    fetchMock.mockRestore()
+    transport.dispose()
+  })
+
+  it('setAgentIdleWindow POSTs the idle window', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ success: true, data: { secs: 7200, source: 'setting' } }), {
         status: 200,
@@ -1344,6 +1485,31 @@ describe('WsAcpTransport', () => {
     transport.dispose()
   })
 
+  it('sends no cwd for a new quick chat and the folder for a quick chat agent switch', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const sock = (transport as unknown as { socket: FakeWebSocket }).socket
+
+    await transport.newSession('a1', '', undefined, { kind: 'quick' })
+    await transport.newSession('a1', '/home/u/.troupe/quick-chats/q1', undefined, { kind: 'quick' })
+
+    const creates = sock.sent
+      .map((raw) => JSON.parse(raw) as { type: string; payload: Record<string, unknown> })
+      .filter((frame) => frame.type === 'create_session')
+      .map((frame) => frame.payload)
+    expect(creates[0]).toEqual({ agentId: 'a1', kind: 'quick', ephemeral: false })
+    expect(creates[1]).toEqual({
+      agentId: 'a1',
+      kind: 'quick',
+      cwd: '/home/u/.troupe/quick-chats/q1',
+      ephemeral: false
+    })
+    transport.dispose()
+  })
+
   it('authenticates on auth_required and correlates request/reply by id', async () => {
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',
@@ -1405,6 +1571,41 @@ describe('WsAcpTransport', () => {
       const pingsAfter = sock.sent.filter((s) => JSON.parse(s).type === 'ping').length
       expect(pingsAfter).toBeGreaterThan(pingsBefore)
       expect(pingsAfter).toBeGreaterThanOrEqual(1)
+      transport.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for a slow Antigravity usage check the host may run for up to 180 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const transport = new WsAcpTransport({
+        url: 'ws://test/ws',
+        WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+      })
+      await transport.connect()
+      const sock = (transport as unknown as { socket: FakeWebSocket }).socket
+      const held: string[] = []
+      const send = sock.send.bind(sock)
+      sock.send = (data: string) => {
+        const req = JSON.parse(data) as { id: string; type: string }
+        if (req.type === 'check_antigravity_usage') held.push(req.id)
+        else send(data)
+      }
+      let settled: unknown = 'pending'
+      void transport
+        .checkAntigravityUsage('ab12', { configId: 'acp-registry:antigravity-acp' } as never)
+        .then(
+          (usage) => (settled = usage),
+          (err: unknown) => (settled = err)
+        )
+      await vi.advanceTimersByTimeAsync(179_000)
+      expect(settled).toBe('pending')
+      const usage = { accountId: 'ab12', status: 'ok', checkedAt: 1, windows: [] }
+      sock.emit({ id: held[0], ok: true, payload: { usage } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(settled).toEqual(usage)
       transport.dispose()
     } finally {
       vi.useRealTimers()
@@ -2896,22 +3097,116 @@ describe('WsAcpTransport host-offline (Close 1001)', () => {
     transport.dispose()
   })
 
-  it('retryHostOffline asks /health at once', async () => {
+  /**
+   * The Connect edge as deployed: its own `/health` is public, and
+   * `/v1/relay/<hostId>/health` answers what the relay room says about the host.
+   */
+  function stubConnectEdge(relayHealth: () => Response): Array<{
+    url: string
+    headers: Record<string, string>
+  }> {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> })
+        if (url === 'https://connect.example/health') {
+          return new Response('{"ok":true}', { status: 200 })
+        }
+        if (url === 'https://connect.example/v1/relay/host-vps/health') return relayHealth()
+        return new Response('<!doctype html>', { status: 200 })
+      })
+    )
+    return calls
+  }
+
+  const hostOffline = (): Response =>
+    new Response('{"success":false,"error":"Host tunnel offline","code":"HOST_OFFLINE"}', {
+      status: 503
+    })
+
+  function relayTarget(): unknown {
+    return {
+      id: 'host-vps',
+      publicSpki: 'spki',
+      displayName: 'vps',
+      archived: false,
+      routes: [
+        {
+          url: 'https://connect.example',
+          kind: 'relay',
+          source: 'advertised',
+          firstSeenAt: 1,
+          lastSeenAt: 1
+        }
+      ]
+    }
+  }
+
+  it('retryHostOffline opens the socket again at once, without asking /health', async () => {
     vi.useFakeTimers()
-    const health = vi.fn(async () => ({ ok: true }) as Response)
-    vi.stubGlobal('fetch', health)
+    // The host is down behind the edge, so the relay /health says 503. The user's
+    // Reconnect still goes straight to the socket, as the Connect list does.
+    const calls = stubConnectEdge(hostOffline)
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',
       WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
     })
     await transport.connect()
+    const dropped = (transport as unknown as { socket: FakeWebSocket }).socket
     closeWith1001(transport)
-    expect(health).not.toHaveBeenCalled()
+    ;(transport as unknown as { offlineTargetHost: unknown }).offlineTargetHost = relayTarget()
+    expect(transport.getConnectionState()).toBe('host-offline')
     transport.retryHostOffline()
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(health).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual([])
+    expect((transport as unknown as { socket: FakeWebSocket }).socket).not.toBe(dropped)
     expect(transport.getConnectionState()).toBe('connected')
     transport.dispose()
+  })
+
+  async function probeRelayTarget(relayHealth: () => Response): Promise<{
+    answered: boolean
+    calls: Array<{ url: string; headers: Record<string, string> }>
+  }> {
+    writeStoredConnectSession({ connectUrl: 'https://connect.example', sessionToken: 'tcs_probe' })
+    const calls = stubConnectEdge(relayHealth)
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    const internals = transport as unknown as {
+      offlineTargetHost: unknown
+      probeOfflineTargetHealth(): Promise<boolean>
+    }
+    internals.offlineTargetHost = relayTarget()
+    const answered = await internals.probeOfflineTargetHealth()
+    writeStoredConnectSession(null)
+    transport.dispose()
+    return { answered, calls }
+  }
+
+  it('a relay route whose host is down behind the edge does not answer, though the edge /health does', async () => {
+    const { answered, calls } = await probeRelayTarget(hostOffline)
+    expect(answered).toBe(false)
+    expect(calls.map((c) => c.url)).toEqual(['https://connect.example/v1/relay/host-vps/health'])
+    expect(calls[0].headers['X-Troupe-Connect-Authorization']).toBe('Bearer tcs_probe')
+  })
+
+  it('a relay route answers once the host behind the edge does', async () => {
+    const { answered } = await probeRelayTarget(() => new Response('{"ok":true}', { status: 200 }))
+    expect(answered).toBe(true)
+  })
+
+  it("an E2EE-only host's 403 from the edge is inconclusive, so the socket race runs", async () => {
+    const { answered } = await probeRelayTarget(
+      () =>
+        new Response(
+          '{"success":false,"error":"Host enforces E2EE-only mode; plaintext HTTP relay is disabled","code":"E2EE_ONLY"}',
+          { status: 403 }
+        )
+    )
+    expect(answered).toBe(true)
   })
 
   it('keeps the backoff loop for any other close code', async () => {
@@ -4182,6 +4477,194 @@ describe('WsAcpTransport half-open socket during the resubscribe pass', () => {
   })
 })
 
+describe('WsAcpTransport resubscribe on a socket that keeps delivering frames', () => {
+  class ReplayingSocket extends FakeWebSocket {
+    static instances: ReplayingSocket[] = []
+
+    constructor(url: string) {
+      super(url)
+      ReplayingSocket.instances.push(this)
+      if (ReplayingSocket.instances.length === 2) {
+        // The reconnected socket is busy replaying: the subscribe reply and
+        // every ping reply queue behind the replay frames.
+        this.holdSubscribe = true
+        this.holdPing = true
+      }
+    }
+
+    /** Highest seq this host streamed; a real host's snapshot covers it. */
+    streamedSeq = 0
+
+    stream(seq: number): void {
+      this.streamedSeq = seq
+      this.emit({ sid: 'sess-1', seq, type: 'tool_call', payload: { n: seq } })
+    }
+
+    send(data: string): void {
+      const req = JSON.parse(data) as { id: string; type: string; payload: { sessionId: string } }
+      if (req.type === 'recover_session_snapshot' && this.holdSubscribe) {
+        this.sent.push(data)
+        this.emitReply({
+          id: req.id,
+          ok: true,
+          payload: {
+            sessionId: req.payload.sessionId,
+            watermark: this.streamedSeq,
+            headSeq: this.streamedSeq,
+            logEpoch: this.logEpoch,
+            events: []
+          }
+        })
+        return
+      }
+      super.send(data)
+    }
+
+    heldSubscribeId(sessionId: string): string {
+      const req = this.sent
+        .map(
+          (raw) => JSON.parse(raw) as { id: string; type: string; payload: { sessionId: string } }
+        )
+        .find((r) => r.type === 'subscribe' && r.payload.sessionId === sessionId)
+      if (!req) throw new Error(`no subscribe for ${sessionId}`)
+      return req.id
+    }
+  }
+
+  afterEach(() => {
+    ReplayingSocket.instances = []
+    _resetAcpTransportForTests(null)
+    vi.useRealTimers()
+  })
+
+  async function reconnectOnto(): Promise<{
+    transport: WsAcpTransport
+    internals: TransportInternals
+    replaying: ReplayingSocket
+  }> {
+    vi.useFakeTimers()
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ReplayingSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    await transport.subscribeSession('sess-1')
+    const internals = transport as unknown as TransportInternals
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(ReplayingSocket.instances).toHaveLength(2)
+    const replaying = ReplayingSocket.instances[1]
+    expect(internals.socket).toBe(replaying)
+    return { transport, internals, replaying }
+  }
+
+  it('keeps a socket that streams replay frames for 30 s before the subscribe reply', async () => {
+    const { transport, internals, replaying } = await reconnectOnto()
+    const subscribeId = replaying.heldSubscribeId('sess-1')
+    // 30 s of replay, one frame every 250 ms; no ping reply gets through.
+    for (let seq = 1; seq <= 120; seq += 1) {
+      replaying.stream(seq)
+      await vi.advanceTimersByTimeAsync(250)
+    }
+    expect(replaying.readyState).toBe(FakeWebSocket.OPEN)
+    expect(internals.socket).toBe(replaying)
+    replaying.emit({
+      id: subscribeId,
+      ok: true,
+      payload: { sessionId: 'sess-1', replayed: 120, logEpoch: 'epoch-A', headSeq: 120 }
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(internals.reconnecting).toBe(false)
+    expect(internals.socket).toBe(replaying)
+    expect(replaying.readyState).toBe(FakeWebSocket.OPEN)
+    expect(ReplayingSocket.instances).toHaveLength(2)
+    const subscribes = replaying.sent.filter(
+      (raw) => (JSON.parse(raw) as { type: string }).type === 'subscribe'
+    )
+    expect(subscribes).toHaveLength(1)
+    expect(internals.lastSeq.get('sess-1')).toBe(120)
+    transport.dispose()
+  })
+
+  it('still replaces a silent socket within 15 s + 5 s', async () => {
+    const { transport, internals, replaying } = await reconnectOnto()
+    await vi.advanceTimersByTimeAsync(15_000 + 5_000 + 100)
+    expect(replaying.readyState).toBe(FakeWebSocket.CLOSED)
+    expect(internals.socket).not.toBe(replaying)
+    expect(internals.reconnectTimer).not.toBeNull()
+    transport.dispose()
+  })
+})
+
+describe('WsAcpTransport resubscribe progress counts only the subscribing session', () => {
+  class OneHeldSubscribeSocket extends FakeWebSocket {
+    static instances: OneHeldSubscribeSocket[] = []
+
+    constructor(url: string) {
+      super(url)
+      // The reconnected socket never answers sess-A's subscribe or any ping.
+      if (OneHeldSubscribeSocket.instances.push(this) === 2) this.holdPing = true
+    }
+
+    send(data: string): void {
+      const req = JSON.parse(data) as { type: string; payload: { sessionId?: string } }
+      if (
+        OneHeldSubscribeSocket.instances.length === 2 &&
+        req.type === 'subscribe' &&
+        req.payload.sessionId === 'sess-A'
+      ) {
+        this.sent.push(data)
+        return
+      }
+      super.send(data)
+    }
+
+    subscribesFor(sessionId: string): number {
+      return this.sent.filter((raw) => {
+        const req = JSON.parse(raw) as { type: string; payload: { sessionId?: string } }
+        return req.type === 'subscribe' && req.payload.sessionId === sessionId
+      }).length
+    }
+  }
+
+  afterEach(() => {
+    OneHeldSubscribeSocket.instances = []
+    _resetAcpTransportForTests(null)
+    vi.useRealTimers()
+  })
+
+  it("times out sess-A's resubscribe after 15 s with no sess-A frames while sess-B streams, and moves on", async () => {
+    vi.useFakeTimers()
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: OneHeldSubscribeSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    await transport.subscribeSession('sess-A')
+    await transport.subscribeSession('sess-B')
+    const internals = transport as unknown as TransportInternals
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(OneHeldSubscribeSocket.instances).toHaveLength(2)
+    const socket = OneHeldSubscribeSocket.instances[1]
+    expect(socket.subscribesFor('sess-A')).toBe(1)
+    expect(socket.subscribesFor('sess-B')).toBe(0)
+
+    // sess-B streams one event every 250 ms for 24 s; sess-A gets nothing.
+    for (let seq = 1; seq <= 96; seq += 1) {
+      socket.emit({ sid: 'sess-B', seq, type: 'tool_call', payload: { n: seq } })
+      await vi.advanceTimersByTimeAsync(250)
+    }
+
+    // 15 s without sess-A progress, then a 5 s probe the sess-B frames pass.
+    expect(socket.subscribesFor('sess-B')).toBe(1)
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN)
+    expect(internals.socket).toBe(socket)
+    expect(OneHeldSubscribeSocket.instances).toHaveLength(2)
+    transport.dispose()
+  })
+})
+
 describe('WsAcpTransport reconnect resubscribes the priority sessions first', () => {
   class HeldSubscribeSocket extends FakeWebSocket {
     static instances: HeldSubscribeSocket[] = []
@@ -4616,6 +5099,29 @@ describe('WsAcpTransport background/foreground lifecycle signals (CAP-3)', () =>
         return false
       }
     })
+
+  it('re-sends background after every request while hidden, so a ping keeps the 5-min ceiling', async () => {
+    vi.useFakeTimers()
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const socket = (transport as unknown as TransportInternals).socket
+
+    dispatchVisibility('hidden')
+    socket.sent.length = 0
+    await vi.advanceTimersByTimeAsync(30_000)
+    const types = socket.sent.map((raw) => (JSON.parse(raw) as { type?: string }).type)
+    expect(types).toEqual(['ping', 'background'])
+
+    dispatchVisibility('visible')
+    socket.sent.length = 0
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sentType(socket, 'ping')).toBe(true)
+    expect(sentType(socket, 'background')).toBe(false)
+    transport.dispose()
+  })
 
   it('sends a background frame on tab hide and foreground on return', async () => {
     vi.useFakeTimers()

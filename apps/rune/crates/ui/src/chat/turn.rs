@@ -17,7 +17,7 @@
 //! Reduced motion lands all of it at once. The web build keeps an up/down glyph swap for
 //! chevrons: its CPU canvas stops presenting frames with a turned layer at the pinned Rune.
 
-use rune::{Anim, Curve, Effect, El, Easing, Spring, SpringPair, Transition, Tx, el, icon};
+use rune::{Anim, Effect, El, Spring, SpringPair, Transition, Tx, el, icon};
 use theme::icons as i;
 
 use super::{Activity, Reader};
@@ -26,11 +26,13 @@ use super::{Activity, Reader};
 pub const STEP_WINDOW: usize = 40;
 /// `TURN_STEP_PAGE`: steps each "Show earlier" adds.
 pub const STEP_PAGE: usize = 50;
-/// `CHEVRON_TRANSITION` and `CHAT_COLLAPSE`: 250 ms.
-pub const FOLD_SECS: f32 = 0.25;
-/// `ROW_REVEAL_EASE` and the accordion's `--acc-ease`.
-pub const EASE: [f32; 4] = [0.22, 1.0, 0.36, 1.0];
-/// `rowReveal`'s content: 220 ms, rising 4 px out of a 2 px blur.
+/// `CHEVRON_TRANSITION` and `CHAT_COLLAPSE`: `--acc-expand` (250 ms), in seconds. Springs take
+/// seconds, so the token is read here rather than typed.
+pub fn fold_secs() -> f32 {
+    (theme::tokens(theme::DEFAULT_FAMILY, false).numbers.acc_expand / 1000.0).max(0.001)
+}
+/// `rowReveal`'s content: 220 ms (React's `ROW_REVEAL`, which has no duration token), rising
+/// 4 px out of a 2 px blur.
 pub const REVEAL_SECS: f32 = 0.22;
 pub const REVEAL_RISE: f32 = 4.0;
 pub const REVEAL_BLUR: f32 = 2.0;
@@ -38,19 +40,16 @@ pub const REVEAL_BLUR: f32 = 2.0;
 pub const REVEAL_STAGGER: f32 = 0.04;
 pub const REVEAL_MAX_STAGGER_STEPS: usize = 3;
 
-/// Whether this build turns glyphs. The web client paints on a CPU canvas until WebGPU takes
-/// over, and that canvas stops at a turned layer at the pinned Rune.
-pub const TURNS: bool = cfg!(not(target_arch = "wasm32"));
-
-fn ease() -> Easing {
-    let [x1, y1, x2, y2] = EASE;
-    Easing::cubic(x1, y1, x2, y2)
-}
+/// Whether a chevron turns a layer, which the web client's CPU canvas cannot draw. None does:
+/// [`chevron`] turns its glyph (`icon_rotation`) on every build. `subagent_tick_tests` still
+/// reads this; drop it with that read.
+pub const TURNS: bool = false;
 
 /// The 250 ms accordion tween chevrons turn on and folds move on.
 #[must_use]
 pub fn fold_curve() -> Anim {
-    Anim::new(Curve::tween(FOLD_SECS, ease()))
+    let t = theme::tokens(theme::DEFAULT_FAMILY, false);
+    Anim::new(crate::motion::tween(t.numbers.acc_expand, t.easings.acc_ease))
 }
 
 /// A press that folds or opens a disclosure: its layout moves on [`fold_curve`]. Under reduced
@@ -61,15 +60,13 @@ pub fn glide(tx: &mut Tx, still: bool) {
     }
 }
 
-/// `ChevronRight` turned a quarter when `open` (`animate={{ rotate: open ? 90 : 0 }}`); on the
-/// web the right and down glyphs swap instead.
+/// `ChevronRight` turned a quarter when `open` (`animate={{ rotate: open ? 90 : 0 }}`), over
+/// [`fold_secs`] without overshoot. Only the glyph turns (`icon_rotation`): an `El::rotate`
+/// opens a turned layer, which the web client's CPU canvas cannot draw, and it stops repainting.
 #[must_use]
 pub fn chevron(open: bool, size: f32, ink: rune::Color) -> El {
-    if !TURNS {
-        return icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, size).color(ink).a11y_hidden();
-    }
     let turn = if open { std::f32::consts::FRAC_PI_2 } else { 0.0 };
-    icon(&i::CHEVRON_RIGHT, size).color(ink).rotate(turn).rotate_motion(fold_curve()).a11y_hidden()
+    icon(&i::CHEVRON_RIGHT, size).color(ink).icon_rotation(turn).motion(Spring::new(fold_secs(), 0.0)).a11y_hidden()
 }
 
 /// `RowReveal` around a step keyed `key`: `arrival` is its place in the burst it arrived in
@@ -108,19 +105,8 @@ pub fn fold_body(still: bool) -> Transition {
     if still {
         return Transition::none();
     }
-    let spring = Spring::new(FOLD_SECS, 0.0);
+    let spring = Spring::new(fold_secs(), 0.0);
     Transition::identity().hold_layout().springs(SpringPair::new(spring, spring))
-}
-
-/// What shows under a folded turn's header once its steps have left (`stepsFolded`): it waits
-/// out the body's 250 ms exit, then shows at once, so a subagent group never shows twice. It
-/// goes at once when the turn opens. A turn drawn folded (history, a remount) shows it at once.
-#[must_use]
-pub fn after_fold(still: bool) -> (Transition, f32) {
-    if still {
-        return (Transition::none(), 0.0);
-    }
-    (Transition::opacity().springs(SpringPair::NONE), FOLD_SECS)
 }
 
 /// `Show N earlier step(s)`.

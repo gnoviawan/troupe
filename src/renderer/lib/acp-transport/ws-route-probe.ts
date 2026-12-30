@@ -11,7 +11,8 @@ import {
   WsEventTypeValues
 } from '@shared/types/generated/protocol'
 import type { RouteProbeResult } from '@/lib/route-racer'
-import { normalizeRouteUrl, type SavedHostRoute } from '@/lib/saved-hosts'
+import { routeEndpointBase, type SavedHostRoute } from '@/lib/saved-hosts'
+import { createE2eeRelayWebSocket } from '@/lib/troupe-connect/e2ee-ws'
 import { randomUUID } from '@/lib/uuid'
 import { AcpTransportError } from './types'
 
@@ -21,12 +22,12 @@ export type RouteAuthenticatePayloadFactory = (input: {
 }) => Record<string, unknown> | Promise<Record<string, unknown>>
 
 /** Convert a saved base route (`http(s)://host`) into its multiplexed socket URL. */
-export function socketUrlForRoute(route: SavedHostRoute): string | null {
-  const normalized = normalizeRouteUrl(route.url)
-  if (!normalized) return null
-  const url = new URL(normalized)
+export function socketUrlForRoute(route: SavedHostRoute, hostId?: string): string | null {
+  const endpointBase = routeEndpointBase(route, hostId)
+  if (!endpointBase) return null
+  const url = new URL(endpointBase)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  url.pathname = '/ws'
+  url.pathname = `${url.pathname.replace(/\/$/, '')}/ws`
   url.search = ''
   url.hash = ''
   return url.toString()
@@ -84,7 +85,7 @@ export function probeWebSocketRoute(
     expectedPublicSpki?: string
   }
 ): Promise<RouteProbeResult<WebSocket>> {
-  const socketUrl = socketUrlForRoute(route)
+  const socketUrl = socketUrlForRoute(route, options.expectedHostId)
   if (!socketUrl) return Promise.reject(new Error('invalid route URL'))
   if (signal.aborted) {
     const reason = signal.reason instanceof Error ? signal.reason : new Error('route probe aborted')
@@ -93,7 +94,10 @@ export function probeWebSocketRoute(
   const Ctor = options.WebSocketImpl ?? WebSocket
 
   return new Promise((resolve, reject) => {
-    const ws = new Ctor(socketUrl)
+    const ws =
+      route.kind === 'relay' && options.expectedPublicSpki
+        ? createE2eeRelayWebSocket(socketUrl, options.expectedPublicSpki, Ctor)
+        : new Ctor(socketUrl)
     let settled = false
     let authRequestId: string | null = null
     let challenge: unknown | null = null
@@ -143,6 +147,7 @@ export function probeWebSocketRoute(
       resolve({
         hostId: fields.hostId,
         connection: ws,
+        rawAuthReply: payload,
         ...(fields.advertisedRoutes ? { advertisedRoutes: fields.advertisedRoutes } : {}),
         ...(fields.historyMode ? { historyMode: fields.historyMode } : {}),
         ...(fields.runtimePolicy ? { runtimePolicy: fields.runtimePolicy } : {})
@@ -178,39 +183,48 @@ export function probeWebSocketRoute(
       } catch {
         return
       }
-      const isAuthChallengeEvent =
-        frame.type === 'authChallenge' &&
-        (WsEventTypeValues as readonly string[]).includes(String(frame.type))
-      if (isAuthChallengeEvent && !authenticateSent) {
-        const payload = frame.payload as Record<string, unknown> | undefined
-        if (!isPinnedAuthChallenge(payload, options.expectedHostId, options.expectedPublicSpki)) {
-          fail(new Error('route auth challenge did not match the pinned host identity'))
-          return
+      const frames =
+        frame.type === 'events' && Array.isArray(frame.events)
+          ? (frame.events as unknown[])
+          : [frame]
+      for (const item of frames) {
+        if (settled) return
+        if (!item || typeof item !== 'object') continue
+        const inner = item as Record<string, unknown>
+        const isAuthChallengeEvent =
+          inner.type === 'authChallenge' &&
+          (WsEventTypeValues as readonly string[]).includes(String(inner.type))
+        if (isAuthChallengeEvent && !authenticateSent) {
+          const payload = inner.payload as Record<string, unknown> | undefined
+          if (!isPinnedAuthChallenge(payload, options.expectedHostId, options.expectedPublicSpki)) {
+            fail(new Error('route auth challenge did not match the pinned host identity'))
+            return
+          }
+          challenge = payload
+          // The relay emits legacy `auth_required` beside the v2 challenge. Only
+          // the registry-validated, pinned challenge can produce an authenticated
+          // reply carrying the host identity, so it is the probe's trigger.
+          sendAuthenticate()
+          continue
         }
-        challenge = payload
-        // The relay emits legacy `auth_required` beside the v2 challenge. Only
-        // the registry-validated, pinned challenge can produce an authenticated
-        // reply carrying the host identity, so it is the probe's trigger.
-        sendAuthenticate()
-        return
-      }
-      if (frame.type === 'auth_required') {
-        return
-      }
-      if (typeof frame.id === 'string' && frame.id === authRequestId) {
-        if (frame.ok === true) finish(frame.payload)
-        else {
-          const err = frame.err as { message?: unknown; code?: unknown } | undefined
-          fail(
-            new AcpTransportError(
-              typeof err?.code === 'string' ? err.code : 'unauthorized',
-              typeof err?.message === 'string'
-                ? err.message
-                : typeof err?.code === 'string'
-                  ? err.code
-                  : 'route authenticate failed'
+        if (inner.type === 'auth_required') {
+          continue
+        }
+        if (typeof inner.id === 'string' && inner.id === authRequestId) {
+          if (inner.ok === true) finish(inner.payload)
+          else {
+            const err = inner.err as { message?: unknown; code?: unknown } | undefined
+            fail(
+              new AcpTransportError(
+                typeof err?.code === 'string' ? err.code : 'unauthorized',
+                typeof err?.message === 'string'
+                  ? err.message
+                  : typeof err?.code === 'string'
+                    ? err.code
+                    : 'route authenticate failed'
+              )
             )
-          )
+          }
         }
       }
     }

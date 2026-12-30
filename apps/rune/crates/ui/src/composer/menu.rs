@@ -10,6 +10,7 @@ use model::persistence::terminal_layout::{STORE_VALUE_MAX_BYTES, stored_value_by
 use model::selector as sel;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use troupe_fuzzy::command_score;
 
 /// A skill from the host's `/skills` route (`AgentSkillSummary`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -36,6 +37,8 @@ pub struct ChatRef {
     pub title: String,
     pub session_id: String,
     pub agent: Option<String>,
+    /// `formatRelativeTimeFromMs` of the chat's last activity.
+    pub age: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +52,10 @@ pub enum Row {
     Conversations,
     Notes,
     Explorer,
+    /// The Canvas category: the open canvas's selection and page layers.
+    Canvas,
+    /// A layer, or the selection, on the open canvas.
+    CanvasLayer(CanvasPick),
     Chat(ChatRef),
     Note(NoteRef),
     /// A folder to drill into.
@@ -72,6 +79,34 @@ impl Row {
         matches!(self, Row::Config { selected: true, .. } | Row::Mode { selected: true, .. })
     }
 }
+
+/// A canvas row's pill: its label and node ids; `selection` for the Selection row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasPick {
+    pub label: String,
+    pub ids: Vec<String>,
+    pub selection: bool,
+}
+
+/// What the Canvas panel lists (`CanvasListing`), read when the panel opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanvasListing {
+    Loading,
+    Ready(CanvasPage),
+    Error,
+}
+
+/// The current page: its name, the selection (with its detail line) and its top-level layers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CanvasPage {
+    pub page_name: Option<String>,
+    pub selection: Option<(CanvasPick, String)>,
+    pub layers: Vec<(CanvasPick, String)>,
+}
+
+pub const CANVAS_ERROR: &str = "Couldn't read the canvas";
+pub const CANVAS_EMPTY: &str = "Nothing on this canvas page yet.";
+pub const CANVAS_NO_MATCH: &str = "No layers match. Try another name.";
 
 /// A file or folder of the project (`MentionMatch`); a folder's `abs_path` ends in `/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +148,9 @@ const MAX_SEARCH_FILES: usize = 100;
 const MAX_SEARCH_FOLDERS: usize = 20;
 /// Stored recents keep the newest twenty picks (`MENTION_RECENTS_CAP`).
 const MAX_RECENTS: usize = 20;
+
+pub(super) const FILES: &str = "Files";
+pub(super) const FOLDERS: &str = "Folders";
 
 pub const MENTION_SEARCHING: &str = "Searching files and folders…";
 pub const MENTION_EMPTY: &str = "No files or folders match. Try another name.";
@@ -269,17 +307,24 @@ pub struct Item {
     pub row: Row,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub heading: Option<String>,
     /// A line under the heading: loading, empty, or a failed read.
     pub notice: Option<String>,
     pub items: Vec<Item>,
+    /// The best item's score, for [`rank_sections`]; 0 where sections keep a fixed order.
+    pub rank: f64,
 }
 
 impl Section {
+    /// Whether it is a line of words alone.
+    pub(super) fn is_note(&self) -> bool {
+        self.heading.is_none() && self.items.is_empty() && self.notice.is_some()
+    }
+
     fn of(heading: Option<String>, items: Vec<Item>) -> Section {
-        Section { heading, notice: None, items }
+        Section { heading, notice: None, items, rank: 0.0 }
     }
 }
 
@@ -292,16 +337,54 @@ pub enum Panel {
     Notes,
     /// One folder of the project, by absolute path without a trailing `/`.
     Explorer(String),
+    /// The open canvas's selection and page layers.
+    Canvas,
 }
 
-fn matches(filter: &str, fields: &[&str]) -> bool {
-    let f = super::js_trim(filter).to_lowercase();
-    f.is_empty() || fields.iter().any(|x| x.to_lowercase().contains(&f))
+/// `scoreFields`: how a slash or mention row ranks against the trimmed filter. `None` drops the
+/// row. A fuzzy hit on a name scores above 0 (cmdk's command-score, as in the palette); a detail
+/// substring scores 0, below every name hit. An empty filter keeps every row at 0, in list order.
+fn match_score(filter: &str, names: &[&str], details: &[&str]) -> Option<f64> {
+    if filter.is_empty() {
+        return Some(0.0);
+    }
+    let name = names.iter().map(|n| command_score(n, filter, &[])).fold(0.0, f64::max);
+    if name > 0.0 {
+        return Some(name);
+    }
+    let lower = filter.to_lowercase();
+    details.iter().any(|d| d.to_lowercase().contains(&lower)).then_some(0.0)
+}
+
+/// The rows that match, best first, ties in list order (`rankByFields`).
+fn rank_by<'a, T>(rows: &'a [T], score: impl Fn(&T) -> Option<f64>) -> Vec<(f64, &'a T)> {
+    let mut scored: Vec<(f64, &'a T)> = rows.iter().filter_map(|row| Some((score(row)?, row))).collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored
+}
+
+/// A section of scored rows, best first and otherwise in list order; `None` when no row
+/// matched.
+fn ranked_section(heading: &str, mut scored: Vec<(f64, Item)>) -> Option<Section> {
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let rank = scored.first()?.0;
+    let items = scored.into_iter().map(|(_, item)| item).collect();
+    Some(Section { heading: Some(heading.to_owned()), notice: None, items, rank })
+}
+
+/// Orders a menu's sections by their best row, keeping list order on ties (cmdk's group sort).
+/// Without it the slash menu's Skills section, always first, would put a weak fuzzy skill hit
+/// above an exact command and take the highlight; the mention root's chats would do the same to
+/// an exact file name.
+pub fn rank_sections(sections: &mut [Section]) {
+    sections.sort_by(|a, b| b.rank.total_cmp(&a.rank));
 }
 
 /// `buildSlashSections`' skills and commands: skills, then the agent's commands that do not
-/// name an installed skill. [`option_sections`] adds the config and mode rows after them.
+/// name an installed skill. [`option_sections`] adds the config and mode rows after them, and
+/// [`rank_sections`] orders the lot once a filter scores them.
 pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
+    let filter = super::js_trim(filter);
     let installed: Vec<String> = skills
         .iter()
         .map(|s| super::js_trim(&s.name).to_lowercase())
@@ -312,44 +395,52 @@ pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec
         let promoted = bare.strip_prefix("skill:").map(|s| super::js_trim(s).to_owned());
         installed.contains(&bare) || promoted.is_some_and(|p| !p.is_empty() && installed.contains(&p))
     };
-    let mut sections = Vec::new();
-    let skill_items: Vec<Item> = skills
+    let skill_items: Vec<(f64, Item)> = skills
         .iter()
-        .filter(|s| matches(filter, &[&s.name, &s.description]))
-        .map(|s| Item {
-            label: format!("/{}", s.name),
-            description: (!s.description.is_empty()).then(|| s.description.clone()),
-            row: Row::Skill(s.clone()),
+        .filter_map(|s| {
+            let score = match_score(filter, &[&s.name], &[&s.description])?;
+            Some((
+                score,
+                Item {
+                    label: format!("/{}", s.name),
+                    description: (!s.description.is_empty()).then(|| s.description.clone()),
+                    row: Row::Skill(s.clone()),
+                },
+            ))
         })
         .collect();
-    if !skill_items.is_empty() {
-        sections.push(Section::of(Some("Skills".into()), skill_items));
-    }
-    let command_items: Vec<Item> = commands
+    let command_items: Vec<(f64, Item)> = commands
         .iter()
         .filter_map(|c| {
             let name = c.get("name")?.as_str()?.to_owned();
+            if names_skill(&name) {
+                return None;
+            }
             let description = c.get("description").and_then(Value::as_str).map(str::to_owned);
             let hint = c
                 .pointer("/input/hint")
                 .and_then(Value::as_str)
                 .map(|h| super::js_trim(h).to_owned())
                 .filter(|h| !h.is_empty());
-            (!names_skill(&name) && matches(filter, &[&name, description.as_deref().unwrap_or("")])).then(|| Item {
-                label: format!("/{name}"),
-                description: description.clone(),
-                row: Row::Command {
-                    name,
-                    description,
-                    hint,
+            let score = match_score(filter, &[&name], &[description.as_deref().unwrap_or("")])?;
+            Some((
+                score,
+                Item {
+                    label: format!("/{name}"),
+                    description: description.clone(),
+                    row: Row::Command {
+                        name,
+                        description,
+                        hint,
+                    },
                 },
-            })
+            ))
         })
         .collect();
-    if !command_items.is_empty() {
-        sections.push(Section::of(Some("Commands".into()), command_items));
-    }
-    sections
+    [ranked_section("Skills", skill_items), ranked_section("Commands", command_items)]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// `KNOWN_CATEGORY_HEADINGS`, else the option's own name.
@@ -367,6 +458,7 @@ fn heading_for(option: &Value) -> String {
 /// Mode section. `live` holds each option's current value (a pending pick over the advertised
 /// one), which marks the selected row.
 pub fn option_sections(options: &[Value], live: &BTreeMap<String, String>, modes: Option<&Value>, filter: &str) -> Vec<Section> {
+    let filter = super::js_trim(filter);
     let options = sel::drop_duplicate_singleton_config_options(options);
     let mut sections = Vec::new();
     if !options.is_empty() {
@@ -374,28 +466,31 @@ pub fn option_sections(options: &[Value], live: &BTreeMap<String, String>, modes
             let Some(id) = option.get("id").and_then(Value::as_str) else { continue };
             let name = option.get("name").and_then(Value::as_str).unwrap_or_default();
             let current = live.get(id).cloned().or_else(|| sel::stored_config_value(option));
-            let items: Vec<Item> = sel::flatten_config_option_values(option)
+            let items: Vec<(f64, Item)> = sel::flatten_config_option_values(option)
                 .into_iter()
-                .filter(|v| matches(filter, &[&v.name, v.description.as_deref().unwrap_or(""), name]))
-                .map(|v| Item {
-                    label: v.name,
-                    description: v.description,
-                    row: Row::Config {
-                        config_id: id.to_owned(),
-                        selected: current.as_deref() == Some(v.value.as_str()),
-                        value_id: v.value,
-                    },
+                .filter_map(|v| {
+                    let score = match_score(filter, &[&v.name, name], &[v.description.as_deref().unwrap_or("")])?;
+                    Some((
+                        score,
+                        Item {
+                            label: v.name,
+                            description: v.description,
+                            row: Row::Config {
+                                config_id: id.to_owned(),
+                                selected: current.as_deref() == Some(v.value.as_str()),
+                                value_id: v.value,
+                            },
+                        },
+                    ))
                 })
                 .collect();
-            if !items.is_empty() {
-                sections.push(Section::of(Some(heading_for(option)), items));
-            }
+            sections.extend(ranked_section(&heading_for(option), items));
         }
         return sections;
     }
     let Some(modes) = modes else { return sections };
     let current = modes.get("currentModeId").and_then(Value::as_str);
-    let items: Vec<Item> = modes
+    let items: Vec<(f64, Item)> = modes
         .get("availableModes")
         .and_then(Value::as_array)
         .into_iter()
@@ -404,16 +499,18 @@ pub fn option_sections(options: &[Value], live: &BTreeMap<String, String>, modes
             let mode_id = m.get("id").and_then(Value::as_str)?.to_owned();
             let label = m.get("name").and_then(Value::as_str).unwrap_or(&mode_id).to_owned();
             let description = m.get("description").and_then(Value::as_str).map(str::to_owned);
-            matches(filter, &[&label, description.as_deref().unwrap_or("")]).then(|| Item {
-                label,
-                description,
-                row: Row::Mode { selected: current == Some(mode_id.as_str()), mode_id },
-            })
+            let score = match_score(filter, &[&label], &[description.as_deref().unwrap_or("")])?;
+            Some((
+                score,
+                Item {
+                    label,
+                    description,
+                    row: Row::Mode { selected: current == Some(mode_id.as_str()), mode_id },
+                },
+            ))
         })
         .collect();
-    if !items.is_empty() {
-        sections.push(Section::of(Some("Mode".into()), items));
-    }
+    sections.extend(ranked_section("Mode", items));
     sections
 }
 
@@ -436,19 +533,35 @@ fn chat_item(c: &ChatRef) -> Item {
     }
 }
 
-/// `filterConversations`.
-fn filter_chats<'a>(chats: &'a [ChatRef], filter: &str) -> impl Iterator<Item = &'a ChatRef> {
-    let q = super::js_trim(filter).to_lowercase();
-    chats.iter().filter(move |c| {
-        q.is_empty()
-            || c.title.to_lowercase().contains(&q)
-            || c.agent.as_ref().is_some_and(|a| a.to_lowercase().contains(&q))
-    })
+/// A chat by its title, or by its agent's name below every title hit.
+fn chat_score(chat: &ChatRef, filter: &str) -> Option<f64> {
+    match_score(filter, &[&chat.title], &[chat.agent.as_deref().unwrap_or_default()])
+}
+
+fn note_item(note: &NoteRef) -> Item {
+    Item {
+        label: note.title.clone(),
+        description: (!note.kind.is_empty()).then(|| note.kind.clone()),
+        row: Row::Note(note.clone()),
+    }
+}
+
+/// A note by its title, or by its kind below every title hit.
+fn note_score(note: &NoteRef, filter: &str) -> Option<f64> {
+    match_score(filter, &[&note.title], &[&note.kind])
+}
+
+/// A host-ranked file or folder hit, scored on what the host scored (its name, or its relative
+/// path when the query spans folders), only to rank its section against the chats and notes.
+fn entry_score(entry: &Entry, filter: &str) -> f64 {
+    let target = if filter.contains(['/', '\\']) { &entry.rel_path } else { &entry.name };
+    command_score(target, filter, &[])
 }
 
 /// File and folder search hits (`searchSections`): files first, then folders, each with its
-/// project-relative path as the description.
-fn search_sections(matches: &[Entry]) -> Vec<Section> {
+/// project-relative path as the description, in the host's order. Each section's rank is its
+/// best [`entry_score`].
+fn search_sections(matches: &[Entry], filter: &str) -> Vec<Section> {
     let mut seen = BTreeSet::new();
     let mut files = Vec::new();
     let mut folders = Vec::new();
@@ -456,7 +569,7 @@ fn search_sections(matches: &[Entry]) -> Vec<Section> {
         if !seen.insert(entry.abs_path.clone()) {
             continue;
         }
-        let item = entry_item(entry, Some(entry.rel_path.clone()));
+        let item = (entry_score(entry, filter), entry_item(entry, Some(entry.rel_path.clone())));
         if entry.dir {
             if folders.len() < MAX_SEARCH_FOLDERS {
                 folders.push(item);
@@ -465,19 +578,24 @@ fn search_sections(matches: &[Entry]) -> Vec<Section> {
             files.push(item);
         }
     }
-    let mut sections = Vec::new();
-    if !files.is_empty() {
-        sections.push(Section::of(Some("Files".into()), files));
-    }
-    if !folders.is_empty() {
-        sections.push(Section::of(Some("Folders".into()), folders));
-    }
-    sections
+    [(FILES, files), (FOLDERS, folders)]
+        .into_iter()
+        .filter(|(_, scored)| !scored.is_empty())
+        .map(|(heading, scored)| Section {
+            heading: Some(heading.to_owned()),
+            notice: None,
+            rank: scored.iter().map(|(score, _)| *score).fold(0.0, f64::max),
+            items: scored.into_iter().map(|(_, item)| item).collect(),
+        })
+        .collect()
 }
 
 /// `buildMentionSections`. A query on the root or Explorer searches the whole project's file
 /// names; the Conversations and Notes panels keep filtering their own rows. `root` is the
-/// normalized project folder, `None` with no project; a project at `/` is `Some("")`.
+/// normalized project folder, `None` with no project; a project at `/` is `Some("")`. `canvas`
+/// is set while the project's canvas is open (the root lists a Canvas category), with the
+/// Canvas panel's listing once it was read.
+#[allow(clippy::too_many_arguments)]
 pub fn mention_sections(
     panel: &Panel,
     root: Option<&str>,
@@ -487,55 +605,41 @@ pub fn mention_sections(
     listing: Option<&Listing>,
     matches: &[Entry],
     recents: &[Entry],
+    canvas: Option<Option<&CanvasListing>>,
 ) -> Vec<Section> {
-    let searching = !super::js_trim(filter).is_empty();
+    let filter = super::js_trim(filter);
+    let searching = !filter.is_empty();
     let has_root = root.is_some();
     let root = root.unwrap_or_default();
     match panel {
+        // The canvas closed while its panel is open: no read can finish, so say it failed.
+        Panel::Canvas if canvas.is_none() => vec![Section { heading: None, notice: Some(CANVAS_ERROR.to_owned()), items: Vec::new(), rank: 0.0 }],
+        Panel::Canvas => canvas_sections(canvas.flatten(), filter),
         Panel::Conversations => {
-            let items: Vec<Item> = filter_chats(chats, filter).map(chat_item).collect();
+            let items: Vec<Item> = rank_by(chats, |c| chat_score(c, filter)).into_iter().map(|(_, c)| chat_item(c)).collect();
             if items.is_empty() { vec![] } else { vec![Section::of(None, items)] }
         }
         Panel::Notes => {
-            let q = super::js_trim(filter).to_lowercase();
-            let items: Vec<Item> = notes
-                .iter()
-                .filter(|n| q.is_empty() || n.title.to_lowercase().contains(&q) || n.kind.to_lowercase().contains(&q))
-                .map(|n| Item {
-                    label: n.title.clone(),
-                    description: (!n.kind.is_empty()).then(|| n.kind.clone()),
-                    row: Row::Note(n.clone()),
-                })
-                .collect();
+            let items: Vec<Item> = rank_by(notes, |n| note_score(n, filter)).into_iter().map(|(_, n)| note_item(n)).collect();
             if items.is_empty() { vec![] } else { vec![Section::of(None, items)] }
         }
+        // Each list keeps its best rows (the caps apply after ranking), then the sections order
+        // by their best row.
         Panel::Root if searching => {
-            let mut sections = Vec::new();
-            let items: Vec<Item> = filter_chats(chats, filter)
-                .take(MAX_ROOT_CHATS)
-                .map(chat_item)
-                .collect();
-            if !items.is_empty() {
-                sections.push(Section::of(Some("Conversations".into()), items));
-            }
-            let q = super::js_trim(filter).to_lowercase();
-            let notes_items: Vec<Item> = notes
-                .iter()
-                .filter(|n| n.title.to_lowercase().contains(&q) || n.kind.to_lowercase().contains(&q))
-                .take(MAX_ROOT_CHATS)
-                .map(|n| Item {
-                    label: n.title.clone(),
-                    description: (!n.kind.is_empty()).then(|| n.kind.clone()),
-                    row: Row::Note(n.clone()),
-                })
-                .collect();
-            if !notes_items.is_empty() {
-                sections.push(Section::of(Some("Notes".into()), notes_items));
-            }
-            sections.extend(search_sections(matches));
+            let chat_hits = rank_by(chats, |c| chat_score(c, filter));
+            let note_hits = rank_by(notes, |n| note_score(n, filter));
+            let mut sections: Vec<Section> = [
+                ranked_section("Conversations", chat_hits.into_iter().take(MAX_ROOT_CHATS).map(|(score, c)| (score, chat_item(c))).collect()),
+                ranked_section("Notes", note_hits.into_iter().take(MAX_ROOT_CHATS).map(|(score, n)| (score, note_item(n))).collect()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            sections.extend(search_sections(matches, filter));
+            rank_sections(&mut sections);
             sections
         }
-        Panel::Explorer(_) if searching => search_sections(matches),
+        Panel::Explorer(_) if searching => search_sections(matches, filter),
         Panel::Explorer(dir) => explorer_sections(dir, root, recents, listing),
         Panel::Root => {
             let mut items = vec![Item {
@@ -558,9 +662,36 @@ pub fn mention_sections(
                     row: Row::Explorer,
                 });
             }
+            if canvas.is_some() {
+                items.push(Item {
+                    label: "Canvas".into(),
+                    description: Some("Selection and layers on the current page".into()),
+                    row: Row::Canvas,
+                });
+            }
             vec![Section::of(None, items)]
         }
     }
+}
+
+/// `canvasSections`: the Selection row, then the page's layers under the page's name.
+fn canvas_sections(listing: Option<&CanvasListing>, filter: &str) -> Vec<Section> {
+    let notice = |text: &str| vec![Section { heading: None, notice: Some(text.to_owned()), items: Vec::new(), rank: 0.0 }];
+    let page = match listing {
+        None | Some(CanvasListing::Loading) => return notice(LISTING_LOADING),
+        Some(CanvasListing::Error) => return notice(CANVAS_ERROR),
+        Some(CanvasListing::Ready(page)) => page,
+    };
+    let item = |(pick, detail): &(CanvasPick, String)| Item { label: pick.label.clone(), description: Some(detail.clone()), row: Row::CanvasLayer(pick.clone()) };
+    let mut sections = Vec::new();
+    if let Some(selection) = page.selection.as_ref().filter(|(pick, _)| match_score(filter, &[&pick.label, "selection"], &[]).is_some()) {
+        sections.push(Section::of(Some("Selection".into()), vec![item(selection)]));
+    }
+    let layers: Vec<Item> = rank_by(&page.layers, |(pick, _)| match_score(filter, &[&pick.label], &[])).into_iter().map(|(_, layer)| item(layer)).collect();
+    if !layers.is_empty() {
+        sections.push(Section::of(Some(page.page_name.clone().unwrap_or_else(|| "Page".into())), layers));
+    }
+    sections
 }
 
 fn entry_item(e: &Entry, description: Option<String>) -> Item {
@@ -609,12 +740,13 @@ fn explorer_sections(dir: &str, root: &str, recents: &[Entry], listing: Option<&
         ));
         None
     };
-    sections.push(Section { heading, notice, items });
+    sections.push(Section { heading, notice, items, rank: 0.0 });
     if hidden > 0 {
         sections.push(Section {
             heading: None,
             notice: Some(format!("{hidden} more not shown. Type a name to search.")),
             items: Vec::new(),
+            rank: 0.0,
         });
     }
     sections

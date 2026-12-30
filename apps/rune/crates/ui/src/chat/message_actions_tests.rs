@@ -27,7 +27,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         reader_mut: |s: &mut S| &mut s.reader,
         step: |_, _| {},
         stop_subagent: |_: &mut S, _, _| {},
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
             crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
@@ -40,6 +40,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |_, _, _| None,
         select: |_, _, _| {},
         note_flash: |_, _| None,
+        note_marks: |_, _| Default::default(),
         message_sheet: |s: &mut S, _, sheet| s.sheets.push(sheet),
         keeps_notes: |_, _| true,
         has_selection: |s: &S, _| s.selection,
@@ -47,6 +48,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             s.saved += 1;
             true
         },
+        chat_scope: |_, _| None,
         exit_select: |s: &mut S| {
             s.exits += 1;
             s.reader.exit_select(None);

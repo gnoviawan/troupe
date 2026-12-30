@@ -439,6 +439,21 @@ describe('file-explorer-store', () => {
       expect(mockApi.filesystem.readDirectory).toHaveBeenCalledWith('/project')
     })
 
+    it('refreshes an expanded folder under a root of /', async () => {
+      useFileExplorerStore.setState({
+        rootPath: '/',
+        directoryContents: new Map<string, DirectoryEntry[]>([
+          ['/', mockEntries],
+          ['/srv', mockEntries]
+        ]),
+        expandedDirs: new Set(['/', '/srv'])
+      })
+
+      await useFileExplorerStore.getState().refreshTree()
+
+      expect(mockApi.filesystem.readDirectory).toHaveBeenCalledWith('/srv')
+    })
+
     it('ignores concurrent refreshTree calls while one is in flight', async () => {
       useFileExplorerStore.setState({
         rootPath: '/project',
@@ -466,6 +481,26 @@ describe('file-explorer-store', () => {
   })
 
   describe('restoreExpandedDirs', () => {
+    it('restores a folder under a Windows drive root', async () => {
+      useFileExplorerStore.getState().setRootPath('C:\\')
+
+      await useFileExplorerStore.getState().restoreExpandedDirs(['C:\\', 'C:\\src', 'D:\\src'])
+
+      expect(useFileExplorerStore.getState().expandedDirs.has('C:/src')).toBe(true)
+      expect(mockApi.filesystem.readDirectory).toHaveBeenCalledWith('C:/src')
+      expect(mockApi.filesystem.readDirectory).not.toHaveBeenCalledWith('D:/src')
+    })
+
+    it('restores folders under a root of /', async () => {
+      useFileExplorerStore.getState().setRootPath('/')
+
+      await useFileExplorerStore.getState().restoreExpandedDirs(['/', '/srv', '/srv/app'])
+
+      expect(useFileExplorerStore.getState().expandedDirs.has('/srv/app')).toBe(true)
+      expect(mockApi.filesystem.readDirectory).toHaveBeenCalledWith('/srv/app')
+      expect(mockApi.filesystem.readDirectory).not.toHaveBeenCalledWith('/')
+    })
+
     it('should restore only directories within root and skip missing paths', async () => {
       useFileExplorerStore.getState().setRootPath('/project')
 

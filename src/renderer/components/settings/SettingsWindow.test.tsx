@@ -28,6 +28,20 @@ describe('SettingsWindow', () => {
     expect(dialog.className).toContain('fixed inset-0')
   })
 
+  it('opens and closes at once, with no fade', () => {
+    const settings = (isOpen: boolean): React.JSX.Element => (
+      <SettingsWindow isOpen={isOpen} onClose={() => undefined} title="Preferences">
+        <p>Body</p>
+      </SettingsWindow>
+    )
+    const { rerender } = render(settings(false))
+    rerender(settings(true))
+    expect(screen.getByRole('dialog', { name: 'Preferences' }).style.opacity).toBe('')
+
+    rerender(settings(false))
+    expect(screen.queryByRole('dialog', { name: 'Preferences' })).not.toBeInTheDocument()
+  })
+
   it('wraps Tab among visible controls and skips a hidden page', () => {
     render(
       <SettingsWindow isOpen onClose={() => undefined} title="Preferences">

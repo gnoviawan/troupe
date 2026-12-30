@@ -18,9 +18,9 @@ impl State {
         let Some(id) = session else { return (None, None) };
         // The live session's metadata first (a chat started here may not be listed yet), then
         // the persisted row.
-        let live = self.chat.acp.sessions.get(id).map(|s| &s.rest);
+        let live = self.session.chat.acp.sessions.get(id).map(|s| &s.rest);
         let live_str = |key: &str| live.and_then(|r| r.get(key)).and_then(Value::as_str).map(str::to_owned);
-        let listed = self.chats.get(id);
+        let listed = self.session.chats.get(id);
         if live.is_none() && listed.is_none() {
             return (None, None);
         }
@@ -31,7 +31,7 @@ impl State {
             return (None, None);
         }
         let cwd = live_str("cwd").or_else(|| listed.and_then(|c| c.cwd.clone())).filter(|c| !c.trim().is_empty());
-        let project = project_id.as_deref().and_then(|id| self.projects.store.projects.iter().find(|p| p.id == id));
+        let project = project_id.as_deref().and_then(|id| self.session.projects.store.projects.iter().find(|p| p.id == id));
         let root = project.and_then(|p| p.path.clone()).filter(|p| !p.trim().is_empty()).or_else(|| cwd.clone());
         (cwd, root)
     }
@@ -39,17 +39,32 @@ impl State {
     /// A file link in a reply of `session`: check its candidates on the host, then open the
     /// first that is a file.
     pub fn open_file_link(&mut self, session: Option<&str>, path: &str) {
+        self.open_file_link_in(session, None, path);
+    }
+
+    /// [`State::open_file_link`], resolved in `workspace` when it is set: a sub-agent that ran
+    /// in its own checkout links its own files (`useRecordFilePathContext`).
+    pub(crate) fn open_file_link_in(&mut self, session: Option<&str>, workspace: Option<&str>, path: &str) {
         log::info!("[chat] open file link");
-        let (cwd, root) = self.file_link_roots(session);
+        let (cwd, root) = self.link_roots(session, workspace);
         let paths = match file_links::candidates(path, cwd.as_deref(), root.as_deref()) {
             Ok(paths) => paths,
             Err(failure) => return self.file_link_failed(path, failure),
         };
         let (probe, step) = Probe::start(paths);
-        let request = self.chat.next_file_link;
-        self.chat.next_file_link += 1;
-        self.chat.file_links.insert(request, (path.to_owned(), probe));
+        let request = self.session.chat.next_file_link;
+        self.session.chat.next_file_link += 1;
+        self.session.chat.file_links.insert(request, (path.to_owned(), probe));
         self.file_link_step(request, step);
+    }
+
+    /// The folders a link resolves in: a subagent's own checkout when it ran in one, else the
+    /// chat's folder and its project's root.
+    pub(crate) fn link_roots(&self, session: Option<&str>, workspace: Option<&str>) -> (Option<String>, Option<String>) {
+        match workspace {
+            Some(dir) => (Some(dir.to_owned()), Some(dir.to_owned())),
+            None => self.file_link_roots(session),
+        }
     }
 
     fn file_link_step(&mut self, request: u64, step: Step) {
@@ -57,22 +72,25 @@ impl State {
             Step::Info(path) => format!("/fs/info?path={}", ui::composer::encode_query(path)),
             Step::Read(path) => format!("/fs/read?path={}", ui::composer::encode_query(path)),
             Step::Open(path) => {
-                self.chat.file_links.remove(&request);
+                let line = self.session.chat.file_links.remove(&request).and_then(|(raw, _)| file_links::line(&raw));
                 let path = path.clone();
-                return self.open_file(&path);
+                return match line {
+                    Some(line) => self.open_file_at(&path, line),
+                    None => self.open_file(&path),
+                };
             }
             Step::Fail(failure) => {
                 let failure = *failure;
-                if let Some((raw, _)) = self.chat.file_links.remove(&request) {
+                if let Some((raw, _)) = self.session.chat.file_links.remove(&request) {
                     self.file_link_failed(&raw, failure);
                 }
                 return;
             }
         };
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.fetch(url, Fetch::FileLink(request)),
             None => {
-                self.chat.file_links.remove(&request);
+                self.session.chat.file_links.remove(&request);
                 self.toast_error("Failed to open file from chat.", "");
             }
         }
@@ -80,7 +98,7 @@ impl State {
 
     /// The host's answer for a link's current candidate.
     pub(crate) fn file_link_answered(&mut self, request: u64, result: Result<Value, HttpError>) {
-        let Some((_, probe)) = self.chat.file_links.get_mut(&request) else { return };
+        let Some((_, probe)) = self.session.chat.file_links.get_mut(&request) else { return };
         let reading = probe.reading();
         let answer = match (reading, result) {
             (false, Ok(info)) => match info.get("type").and_then(Value::as_str) {

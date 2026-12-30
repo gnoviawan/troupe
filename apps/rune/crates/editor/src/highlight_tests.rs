@@ -11,6 +11,8 @@ fn languages_follow_the_react_editors_map() {
     assert_eq!(language_for_path("a/b.TSX"), Some("typescript"));
     assert_eq!(language_for_path("styles.scss"), Some("css"));
     assert_eq!(language_for_path("README.md"), Some("markdown"));
+    assert_eq!(language_for_path("Page.astro"), Some("astro"));
+    assert_eq!(language_for_path("a/b.ASTRO"), Some("astro"));
     assert_eq!(language_for_path("go.mod"), None);
     assert_eq!(language_for_path("main.go"), None);
     assert_eq!(language_for_path(".env"), None);
@@ -46,4 +48,26 @@ fn plain_files_have_no_spans() {
     let mut h = Highlights::for_path("main.go");
     assert!(h.chunk(&rope, 0..1).is_empty());
     assert_eq!(h.language(), None);
+}
+
+#[test]
+fn files_react_names_a_language_for_but_loads_no_grammar_for_draw_plain() {
+    // `detectLanguage` maps these, `loadLanguage` returns null for them: xml and svg, shell, go, toml.
+    for path in ["a.xml", "logo.svg", "run.sh", "run.bash", "main.go", "Cargo.toml"] {
+        assert_eq!(language_for_path(path), None, "{path}");
+        assert!(whole(path, "x = 1\n")[0].is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn astro_colours_its_script_and_its_markup() {
+    let text = "---\nconst title = \"Hi\" // note\n---\n<h1 class=\"big\">{title}</h1>\n";
+    let lines = whole("Page.astro", text);
+    let script = tags(&lines[1], "const title = \"Hi\" // note");
+    assert!(script.contains(&("const".to_owned(), Tag::Keyword)), "{script:?}");
+    assert!(script.contains(&("\"Hi\"".to_owned(), Tag::String)), "{script:?}");
+    assert!(script.contains(&("// note".to_owned(), Tag::Comment)), "{script:?}");
+    let markup = tags(&lines[3], "<h1 class=\"big\">{title}</h1>");
+    assert!(markup.iter().any(|(t, tag)| t == "h1" && *tag == Tag::TagName), "{markup:?}");
+    assert!(markup.iter().any(|(t, tag)| t == "class" && *tag == Tag::AttributeName), "{markup:?}");
 }

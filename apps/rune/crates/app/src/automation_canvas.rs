@@ -15,11 +15,11 @@ use model::automations::run::{EdgeRun, Overlay};
 use model::automations::{
     Graph, Issue, Layout, NodeSpec, Port, RunTrigger, TRIGGER, Trigger, kinds,
 };
-use rune::text;
+use rune::{El, text};
 use theme::Tokens;
 use troupe_flow::canvas::{Card, Look, OutPort, Selection, Wire};
 use ui::automations::{CARD_H, CARD_W, Face, card, glyph, kind_icon, port_look};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 
 use crate::State;
 
@@ -32,6 +32,42 @@ pub struct Marks<'a> {
     pub dimmed: &'a dyn Fn(&str) -> bool,
     pub now_ms: f64,
     pub offset_min: i64,
+    /// The editor's canvas: open outputs and hovered or selected edges offer a "+".
+    pub editing: bool,
+    /// Touch-sized "+" buttons (`pointer-coarse`).
+    pub phone: bool,
+}
+
+/// The "+" on an open output (`CardNodeView`): 18 px, 28 on a touch screen.
+const PORT_PLUS: [f32; 2] = [18.0, 28.0];
+/// The "+" on an edge (`PortEdgeView`): 20 px, 32 on a touch screen.
+const EDGE_PLUS: [f32; 2] = [20.0, 32.0];
+/// The port "+" sits this far right of the card: 5 px, then a 12 px stub.
+const PLUS_REACH: f32 = 5.0 + 12.0;
+
+/// The editor camera's view point over the canvas point `p`, where a menu opens.
+fn view_point(s: &State, p: [f32; 2]) -> [f32; 2] {
+    s.session.automations
+        .editor
+        .as_ref()
+        .map_or(p, |e| e.flow.camera.to_view(p))
+}
+
+/// A round "+" (`Plus` 12) on a card fill with a field border: a ghost circle whose ink lights
+/// under the pointer (`text-muted-foreground hover:text-foreground`). `icon-sm` is never wrapped
+/// in a hit box, so the built element is exactly `size` square and the border lands on it.
+fn plus(t: &Tokens, size: f32, label: String, key: String) -> El {
+    let c = &t.colors;
+    ui::Button::icon_only(glyph("Plus"), label, ui::ButtonSize::IconSm)
+        .variant(ui::ButtonVariant::Ghost)
+        .side(size)
+        .round()
+        .glyph(12.0)
+        .fill(c.card)
+        .rest_ink(c.muted_foreground)
+        .build(t)
+        .border(1.0, c.field_border)
+        .key(key)
 }
 
 pub fn look(t: &Tokens) -> Look {
@@ -41,6 +77,7 @@ pub fn look(t: &Tokens) -> Look {
         handle: c.card,
         handle_border: c.muted_foreground,
         preview: c.primary,
+        stub: c.field_border,
     }
 }
 
@@ -118,13 +155,14 @@ fn problem(code: &str) -> Option<&'static str> {
         "unknown_mcp_server" => Some("Server not configured"),
         "mcp_servers_without_other" => Some("MCP servers need MCP tools"),
         "unknown_mcp_tool" => Some("Tool not found"),
+        "agent_subagents_unsupported" => Some("Sub-agents need Claude"),
         _ => None,
     }
 }
 
 pub fn cards_and_wires(
     s: &State,
-    t: &Tokens,
+    t: &'static Tokens,
     graph: &Graph,
     trigger: &Trigger,
     layout: &Layout,
@@ -141,26 +179,60 @@ pub fn cards_and_wires(
             problems.entry(node).or_insert(p);
         }
     }
-    let selected = |id: &str| marks.selection == Some(&Selection::Card(id.to_owned()));
+    let selected = |id: &str| marks.selection.is_some_and(|sel| sel.has_card(id));
+    // Outputs with nothing behind them get a "+" while editing; `error` is optional.
+    let open = |id: &str, port: Port| {
+        marks.editing
+            && port != Port::Error
+            && !graph.edges.iter().any(|e| e.from == id && e.port == port)
+    };
     let status = |id: &str| marks.run.and_then(|o| o.cards.get(id));
     let at = |id: &str| {
         places
             .get(id)
             .map_or([0.0, 0.0], |p| [p.x as f32, p.y as f32])
     };
-    let ports = |kind| {
+    let size = PORT_PLUS[usize::from(marks.phone)];
+    let ports = |id: &str, name: &str, kind| {
         let list = output_ports(kind);
+        let card_at = at(id);
         list.iter()
             .enumerate()
             .map(|(i, port)| {
                 let (color, _) = port_look(t, *port);
+                let y = output_port_y(i, list.len()) as f32;
+                let add = open(id, *port).then(|| {
+                    let (from, port) = (id.to_owned(), *port);
+                    let corner = [
+                        card_at[0] + CARD_W + PLUS_REACH + size,
+                        card_at[1] + y - size / 2.0,
+                    ];
+                    let phone = marks.phone;
+                    let suffix = if port == Port::Out {
+                        String::new()
+                    } else {
+                        format!(" ({})", port.as_str())
+                    };
+                    plus(
+                        t,
+                        size,
+                        format!("Add a step after {name}{suffix}"),
+                        format!("automation-add-after-{id}-{}", port.as_str()),
+                    )
+                    .on_press(move |s: &mut State| {
+                        let anchor = view_point(s, corner);
+                        s.automation_request_add_after(&from, port, anchor);
+                        s.automation_add_on_phone(phone);
+                    })
+                });
                 OutPort {
                     key: port.as_str().to_owned(),
-                    y: output_port_y(i, list.len()) as f32,
+                    y,
                     color,
+                    add,
                     label: (*port == Port::Error).then(|| {
                         text("error")
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.destructive)
                             .a11y_hidden()
                     }),
@@ -203,7 +275,7 @@ pub fn cards_and_wires(
         selected: selected(TRIGGER),
         loop_: None,
         slots: Vec::new(),
-        dimmed: false,
+        dimmed: (marks.dimmed)(TRIGGER),
     };
     let mut cards = vec![Card {
         id: TRIGGER.to_owned(),
@@ -211,7 +283,7 @@ pub fn cards_and_wires(
         size: [CARD_W, CARD_H],
         body: card(t, face),
         input_y: None,
-        outputs: ports(None),
+        outputs: ports(TRIGGER, "the trigger", None),
     }];
     for node in &graph.nodes {
         let kind = node.spec.kind();
@@ -251,7 +323,7 @@ pub fn cards_and_wires(
             size: [CARD_W, height.max(CARD_H)],
             body: card(t, face),
             input_y: Some(INPUT_PORT_Y as f32),
-            outputs: ports(Some(kind)),
+            outputs: ports(&node.id, &node.label, Some(kind)),
         });
     }
 
@@ -276,9 +348,9 @@ pub fn cards_and_wires(
             let labelled = matches!(edge.port, Port::True | Port::False | Port::Item);
             let label = labelled.then(|| {
                 let (tone, _) = port_look(t, edge.port);
-                rune::row().px(4.0).radius(2.0).fill(c.background).child(
+                rune::row().px(4.0).radius(4.0).fill(c.background).child(
                     text(edge.port.as_str())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(if run == Some(EdgeRun::NotTaken) {
                             tone.alpha(0.3)
                         } else {
@@ -286,7 +358,30 @@ pub fn cards_and_wires(
                         }),
                 )
             });
+            let edge_size = EDGE_PLUS[usize::from(marks.phone)];
+            let phone = marks.phone;
+            let split = key.clone();
+            let insert: Option<Box<dyn FnOnce([f32; 2]) -> El>> = marks.editing.then(|| {
+                Box::new(move |mid: [f32; 2]| {
+                    ui::paint::shadows(
+                        plus(
+                            t,
+                            edge_size,
+                            "Insert a step here".to_owned(),
+                            format!("automation-insert-{split}"),
+                        ),
+                        &t.shadows.elevation_xs,
+                    )
+                    .on_press(move |s: &mut State| {
+                        let corner = [mid[0] + edge_size / 2.0, mid[1] - edge_size / 2.0];
+                        let anchor = view_point(s, corner);
+                        s.automation_request_insert(&split, mid, anchor);
+                        s.automation_add_on_phone(phone);
+                    })
+                }) as Box<dyn FnOnce([f32; 2]) -> El>
+            });
             Wire {
+                insert,
                 key,
                 from: edge.from.clone(),
                 port: edge.port.as_str().to_owned(),

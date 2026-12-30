@@ -25,6 +25,22 @@ import type {
   RemovedCodexAccount
 } from '@shared/types/codex-accounts.types'
 import type {
+  DeviceAccess,
+  DevicePublic,
+  DevicesForgetReply,
+  DevicesListReply,
+  DevicesRejectReply,
+  DevicesRequestChangesReply,
+  DevicesRevokeReply,
+  PairingCreateReply,
+  PushConfigReply,
+  PushSubscribePayload,
+  PushSubscribeReply,
+  PushUnsubscribePayload,
+  PushUnsubscribeReply,
+  SteerPromptReply
+} from '@shared/types/generated/protocol'
+import type {
   McpCatalogIconPayload,
   McpCatalogPage,
   McpCatalogSearchRequest,
@@ -46,7 +62,6 @@ import {
   type ChatReadMark,
   type HistoryMode,
   type PersistedSessionSummary,
-  type ProjectBusyDetails,
   type SessionSnapshotEvent,
   WS_ERROR_CODES,
   type WsAgentSummary
@@ -91,10 +106,10 @@ export class AcpTransportError extends Error {
    * when the reply carried one. Absent on transport-local failures.
    */
   readonly visibleAt?: number
-  /** The host's structured context for the code: the bound entities of a `project_busy` refusal. */
-  readonly details?: ProjectBusyDetails
+  /** The host's structured context, shaped by `code`: a `ProjectBusyDetails` on `project_busy`. */
+  readonly details?: unknown
 
-  constructor(code: string, message: string, visibleAt?: number, details?: ProjectBusyDetails) {
+  constructor(code: string, message: string, visibleAt?: number, details?: unknown) {
     super(code === WS_ERROR_CODES.OUTCOME_UNKNOWN ? OUTCOME_UNKNOWN_MESSAGE : message)
     this.name = 'AcpTransportError'
     this.code = code
@@ -205,6 +220,19 @@ export interface AgentIdleWindowStatus {
   source: 'default' | 'setting' | 'env' | 'operator'
 }
 
+/** The four ACP time limits a host lets a client set (`POST /host/acp-time-limits`). */
+export type AcpTimeLimitName = 'turn' | 'turnIdle' | 'sessionNew' | 'sessionReopen'
+
+/** One limit in force on the host. `secs` is `null` for no limit. */
+export interface AcpTimeLimitStatus {
+  secs: number | null
+  /** `env`: an operator `TROUPE_ACP_*` variable; `setting`: a client's choice. */
+  source: 'default' | 'setting' | 'env'
+}
+
+/** The ACP time limits the host uses now. */
+export type AcpTimeLimitsStatus = Record<AcpTimeLimitName, AcpTimeLimitStatus>
+
 /**
  * How the host treats a sub-agent's tool permission requests: `ask` waits
  * for the user in the chat, `allowAll` picks the request's allow-once
@@ -270,7 +298,12 @@ export interface SubagentSettingsInput {
   deleteProfiles?: string[]
 }
 
+/** How the empty-chat discard ended on the host. */
+export type EmptySessionDelete = 'deleted' | 'kept' | 'absent'
+
 export interface AcpTransport {
+  /** Generic host `/ws` request bridge used by Troupe Connect and ensure-repo across desktop, LAN, and E2EE relay. */
+  callHostWs?<T>(type: string, payload?: Record<string, unknown>): Promise<T>
   installRegistryBinary(
     request: InstallAcpRegistryBinaryRequest
   ): Promise<InstallAcpRegistryBinaryOutcome>
@@ -322,6 +355,11 @@ export interface AcpTransport {
   cancelMcpInstall(request: McpInstallCancelRequest): Promise<Record<string, never>>
   getMcpCatalogIcon(name: string): Promise<McpCatalogIconPayload>
   probeRuntime(): Promise<AcpRuntimeAvailability>
+  /**
+   * The four ACP time-limit setters apply the choice on the host. Desktop:
+   * the in-process override. Web: `POST /host/acp-time-limits`. A
+   * `TROUPE_ACP_*` environment variable on the host wins over the choice.
+   */
   setTurnTimeout(secs: number | null): Promise<void>
   setTurnIdleTimeout(secs: number | null): Promise<void>
   setSessionNewTimeout(secs: number | null): Promise<void>
@@ -337,6 +375,11 @@ export interface AcpTransport {
    * `setting`, or `default`.
    */
   getAgentIdleWindow(): Promise<AgentIdleWindowStatus>
+  /**
+   * The ACP time limits the host uses now and who set each. The desktop has
+   * no server to ask, so its transport throws `unsupported`.
+   */
+  getTimeLimits(): Promise<AcpTimeLimitsStatus>
   /**
    * The orchestrator's sub-agent settings (`subagent_settings_get`), a read
    * every carrier shares. Failures throw {@link AcpTransportError}
@@ -546,7 +589,14 @@ export interface AcpTransport {
    * the same idempotent success.
    */
   deleteSession?(sessionId: SessionId): Promise<boolean>
-  /** Quick-chat local rename. Sets the host `LocalAlias` title. */
+  /**
+   * The empty-chat discard (#2529): `delete_session` with `onlyIfEmpty`. The
+   * host deletes the record only while it has no messages. `'kept'` means
+   * another client sent to it first, so it stays; `'deleted'` and `'absent'`
+   * both leave no record.
+   */
+  deleteEmptySession?(sessionId: SessionId): Promise<EmptySessionDelete>
+  /** Chat rename (project or quick). Sets the host `LocalAlias` title. */
   renameSession?(sessionId: SessionId, title: string): Promise<{ title?: string | null }>
   newSession(
     agentId: AgentId,
@@ -690,6 +740,19 @@ export interface AcpTransport {
   ): Promise<PromptDispatchResult>
   cancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void>
   /**
+   * Send `content` into the session's running turn (`_session/steering`).
+   * `injected`: the agent took it and the host records a `user_steer` event.
+   * `promptRequired`: no turn was running; send it as a prompt instead.
+   * Rejects with `unsupported` for an agent without steering.
+   */
+  steerPrompt(
+    agentId: AgentId,
+    sessionId: SessionId,
+    content: ContentBlock[],
+    steerId: string,
+    options?: CommandCallOptions
+  ): Promise<SteerPromptReply>
+  /**
    * Stop one subagent of chat `rootSessionId`. Rejects with `not_found` (no
    * such agent or subagent) or `unsupported` (the agent offers no stop for it).
    */
@@ -768,6 +831,37 @@ export interface AcpTransport {
   removeProject(projectId: string, options?: { cascade?: boolean }): Promise<void>
   setDefaultProject(projectId: string): Promise<void>
   /**
+   * Device trust administration (`pairing.create`, `devices.*`), shared by
+   * both the browser WebSocket and the desktop IPC Channel carrier.
+   */
+  createPairing?(access: DeviceAccess): Promise<PairingCreateReply>
+  listDevices?(): Promise<DevicesListReply>
+  approveDevice?(
+    deviceId: string,
+    approvalCode: string,
+    access: DeviceAccess
+  ): Promise<DevicePublic>
+  rejectDevice?(deviceId: string): Promise<DevicesRejectReply>
+  revokeDevice?(deviceId: string): Promise<DevicesRevokeReply>
+  /** `devices.restore`: undo a removal; the device comes back view-only. */
+  restoreDevice?(deviceId: string): Promise<DevicePublic>
+  /** `devices.forget`: delete a removed or rejected device's record. */
+  forgetDevice?(deviceId: string): Promise<DevicesForgetReply>
+  /** `devices.set_access`: change an approved device's access. */
+  setDeviceAccess?(deviceId: string, access: DeviceAccess): Promise<DevicePublic>
+  /**
+   * `devices.request_changes`: THIS approved view-only Troupe Connect device
+   * asks to make changes and gets the six-digit code to show (the open
+   * request's own code when it asks again).
+   */
+  requestDeviceChanges?(): Promise<DevicesRequestChangesReply>
+  /** Server-assigned id of this client's paired device when authenticated as one. */
+  getAuthenticatedDeviceId?(): string | null
+  /** Effective access granted to this authenticated device (`full-control` or `view-only`). */
+  getAuthenticatedDeviceAccess?(): DeviceAccess | null
+  /** Forget this browser's pending device credential and halt approval polling. */
+  cancelPendingDevice?(): Promise<void>
+  /**
    * The watches (projects, chat-history index, agent roster, project file
    * changes, store keys, terminal sets), on every carrier: the desktop speaks
    * `/ws` over its Channel too.
@@ -792,6 +886,15 @@ export interface AcpTransport {
   getSessionPayload?(sessionId: SessionId): Promise<SessionPayload | null>
   /** Tail-first variant of `getSessionPayload`: fetches only the last `limit` messages. */
   getSessionPayloadTail?(sessionId: SessionId, limit: number): Promise<SessionPayload | null>
+  /**
+   * The next older page of a transcript. Messages at or before `beforeSeq`,
+   * including that anchor and at most `limit` messages before it.
+   */
+  getSessionPayloadBefore?(
+    sessionId: SessionId,
+    beforeSeq: number,
+    limit: number
+  ): Promise<SessionPayload | null>
   /**
    * `eventSeq` is the server envelope seq of a per-session event (web only —
    * absent on Tauri IPC and on agent-level/relay frames). It lets store
@@ -880,5 +983,15 @@ export interface AcpTransport {
    * was answered or released).
    */
   setPendingPromptsHandler?(handler: PendingPromptsHandler): void
+  /** Web Push: fetch the host's VAPID public key for this approved device. WS only. */
+  pushConfig?(): Promise<PushConfigReply>
+  /** Web Push: register or update this device's push subscription on the host. WS only. */
+  pushSubscribe?(payload: PushSubscribePayload): Promise<PushSubscribeReply>
+  /** Web Push: remove one of this device's push subscriptions on the host. WS only. */
+  pushUnsubscribe?(payload: PushUnsubscribePayload): Promise<PushUnsubscribeReply>
+  /** Remote host id reported by the authenticated handshake, if known. WS only. */
+  getAuthenticatedHostId?(): string | null
+  /** Subscribe to authenticated host identity updates. WS only. */
+  onAuthenticatedHostChange?(listener: (hostId: string | null) => void): () => void
   dispose(): void
 }

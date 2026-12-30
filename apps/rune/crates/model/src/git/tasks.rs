@@ -66,13 +66,13 @@ impl Task {
             ),
             E::BranchSwitch(cwd, name) => chain(
                 cwd.clone(),
-                [Link::write(Call::BranchSwitch { cwd: cwd.clone(), name }, None, OnError::Abort), Link::ClearSelection],
-                after_mutation(&cwd).into_iter().chain([Link::Reconcile]),
+                [Link::write(Call::BranchSwitch { cwd: cwd.clone(), name: name.clone() }, None, OnError::Abort), Link::ClearSelection],
+                after_mutation(&cwd).into_iter().chain([Link::SyncBranch(name), Link::Reconcile]),
             ),
             E::BranchCreate(cwd, name) => chain(
                 cwd.clone(),
-                [Link::write(Call::CreateBranch { cwd: cwd.clone(), name }, None, OnError::Abort), Link::ClearSelection],
-                after_mutation(&cwd),
+                [Link::write(Call::CreateBranch { cwd: cwd.clone(), name: name.clone() }, None, OnError::Abort), Link::ClearSelection],
+                after_mutation(&cwd).into_iter().chain([Link::SyncBranch(name)]),
             ),
             other => unreachable!("not an action: {other:?}"),
         }
@@ -112,10 +112,10 @@ pub(super) enum Read {
     Context { cwd: String, key: String, token: u64 },
     /// The context came back; its HEAD is being read.
     Head { key: String, token: u64, context: CommitContext },
-    DiffStat { key: String },
+    DiffStat { key: String, token: u64 },
     Diff { cwd: String, key: String, token: u64, notify: bool },
-    Stashes { key: String },
-    Branches { key: String },
+    Stashes { key: String, token: u64 },
+    Branches { key: String, token: u64 },
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +138,8 @@ enum Link {
     Sub(Spawn),
     ClearSelection,
     Reconcile,
+    /// `updateStoresWithBranch`.
+    SyncBranch(String),
 }
 
 impl Link {
@@ -218,7 +220,7 @@ impl Cx<'_> {
     }
 
     /// Runs a task to its first wait. `Some` when it ended without one.
-    fn launch(&mut self, kind: Kind, parent: Option<TaskId>) -> (TaskId, Option<Outcome>) {
+    pub(super) fn launch(&mut self, kind: Kind, parent: Option<TaskId>) -> (TaskId, Option<Outcome>) {
         let id = self.state.book.next_task;
         self.state.book.next_task += 1;
         match self.begin(id, kind) {
@@ -297,19 +299,22 @@ impl Cx<'_> {
                     return Poll::Ready(Ok(None));
                 }
                 book.last_fetch.insert(key.clone(), self.now);
+                let token = book.diff_stat_requests.start(&key);
                 self.track(&cwd);
                 self.call(id, Call::DiffStat { cwd });
-                Read::DiffStat { key }
+                Read::DiffStat { key, token }
             }
             Spawn::Stashes => {
                 let key = self.track(&cwd);
+                let token = self.state.book.stash_requests.start(&key);
                 self.call(id, Call::StashList { cwd });
-                Read::Stashes { key }
+                Read::Stashes { key, token }
             }
             Spawn::Branches => {
                 let key = self.track(&cwd);
+                let token = self.state.book.branch_requests.start(&key);
                 self.call(id, Call::BranchList { cwd });
-                Read::Branches { key }
+                Read::Branches { key, token }
             }
         };
         Poll::Pending(Kind::Read(read))
@@ -322,6 +327,7 @@ impl Cx<'_> {
                 Link::Finally => {}
                 Link::ClearSelection => self.state.selected_file = None,
                 Link::Reconcile => self.effects.push(Effect::ReconcileWorktree { cwd: chain.cwd.clone() }),
+                Link::SyncBranch(name) => self.effects.push(Effect::BranchSynced { cwd: chain.cwd.clone(), name: name.clone() }),
                 Link::Sub(spawn) => {
                     if self.launch(Kind::Spawn(spawn, chain.cwd.clone()), Some(id)).1.is_none() {
                         return Poll::Pending(Kind::Chain(chain));
@@ -368,6 +374,16 @@ impl Cx<'_> {
                         let cwd = chain.cwd.clone();
                         self.state.invalidate_file_diffs(&cwd, &path);
                     }
+                    // Stashes are dropped by number: a list from before this write may not
+                    // come back while the new one is read.
+                    let key = normalize_path(&chain.cwd);
+                    for link in &chain.links {
+                        match link {
+                            Link::Sub(Spawn::Stashes) => self.state.book.stash_requests.outdate(&key),
+                            Link::Sub(Spawn::Branches) => self.state.book.branch_requests.outdate(&key),
+                            _ => {}
+                        }
+                    }
                     self.advance(id, chain)
                 }
                 (Some((_, on_error)), Err(failure)) => match on_error {
@@ -402,7 +418,10 @@ impl Cx<'_> {
             }
             Poll::Ready(outcome) => match parent {
                 Some(parent) => self.resume(parent),
-                None => self.effects.push(Effect::Settled { task: id, outcome }),
+                None => {
+                    self.tracked_done(id);
+                    self.effects.push(Effect::Settled { task: id, outcome });
+                }
             },
         }
     }
@@ -471,9 +490,15 @@ impl Cx<'_> {
                     .and_then(|log| log.get(0)?.get("hash")?.as_str().map(str::to_owned));
                 Poll::Ready(self.context_read(&key, token, context, Some(head)))
             }
-            Read::DiffStat { key } => {
+            // A newer read of the same list is back: this answer is old. One that is still out
+            // may fail, and then this is the best there is.
+            Read::DiffStat { key, token } if self.state.book.diff_stat_requests.outdated(&key, token) => Poll::Ready(Ok(None)),
+            Read::Stashes { key, token } if self.state.book.stash_requests.outdated(&key, token) => Poll::Ready(Ok(None)),
+            Read::Branches { key, token } if self.state.book.branch_requests.outdated(&key, token) => Poll::Ready(Ok(None)),
+            Read::DiffStat { key, token } => {
                 match result.and_then(parse_reply) {
                     Ok(stat) => {
+                        self.state.book.diff_stat_requests.brought(&key, token);
                         self.state.diff_stats.insert(key.clone(), stat);
                         self.state.bump_status_revision();
                         self.state.patch_error(&key, ErrorField::DiffStat, None);
@@ -508,14 +533,16 @@ impl Cx<'_> {
                 }
                 Poll::Ready(Ok(None))
             }
-            Read::Stashes { key } => {
+            Read::Stashes { key, token } => {
                 if let Ok(stashes) = result.and_then(parse_reply) {
+                    self.state.book.stash_requests.brought(&key, token);
                     self.state.stashes.insert(key, stashes);
                 }
                 Poll::Ready(Ok(None))
             }
-            Read::Branches { key } => {
+            Read::Branches { key, token } => {
                 if let Ok(branches) = result.and_then(parse_reply) {
+                    self.state.book.branch_requests.brought(&key, token);
                     self.state.branches.insert(key, branches);
                 }
                 Poll::Ready(Ok(None))

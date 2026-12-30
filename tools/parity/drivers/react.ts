@@ -13,6 +13,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { Browser, Locator, Page } from 'playwright'
+import { connectSessionStorage, routeConnect } from '../connect-fixture'
 import type { PartRects } from '../diff'
 import type { ActionLog, Target } from '../types'
 import { TOKEN } from '../world'
@@ -314,14 +315,16 @@ export function reactClient(opts: { browser: Browser; dist: string }): ClientLau
           await route.continue()
         })
         await context.clock.setFixedTime(world.clock)
+        if (surface.connect) await routeConnect(context, world.clock)
         await context.addInitScript(
-          ({ token, deviceId }) => {
+          ({ token, deviceId, connect }) => {
             localStorage.setItem('termul.webAuthToken', token)
             localStorage.setItem('termul.deviceId', deviceId)
             // RENAME_NOTICE_STORAGE_KEY in src/renderer/lib/rename-notice.ts: a fresh device sees the notice.
             localStorage.setItem('termul.renameNotice', 'dismissed')
+            for (const [key, value] of Object.entries(connect)) localStorage.setItem(key, value)
           },
-          { token: TOKEN, deviceId }
+          { token: TOKEN, deviceId, connect: surface.connect ? connectSessionStorage() : {} }
         )
         const page = await context.newPage()
         const errors: string[] = []

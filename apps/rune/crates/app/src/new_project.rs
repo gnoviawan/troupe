@@ -172,7 +172,7 @@ impl State {
         let trimmed = path.trim().to_owned();
         self.new_project.empty = None;
         if !trimmed.is_empty()
-            && let Some(host) = &mut self.host
+            && let Some(host) = &mut self.session.host
         {
             host.fetch(format!("/fs/ls?path={}", np::encode(&trimmed)), Fetch::FolderEmpty(trimmed));
         }
@@ -244,11 +244,11 @@ impl State {
                         method: Method::Post,
                         path: (*path).to_owned(),
                         body: Some(body.clone()),
-                        command_id: Some(self.workspace.ids().next_id()),
+                        command_id: Some(self.session.workspace.ids().next_id()),
                     },
                 };
                 self.new_project.runs[at].waiting = Some(call);
-                match &mut self.host {
+                match &mut self.session.host {
                     Some(host) => host.request(request, Fetch::NewProject(id)),
                     None => {
                         log::info!("[new-project] run {id}: held until the server link exists");
@@ -274,7 +274,7 @@ impl State {
             Next::Done { git_repo } => {
                 let run = self.new_project.runs.remove(at);
                 if let Some(project) = &run.project_id {
-                    if self.projects.store.projects.iter().any(|p| &p.id == project) {
+                    if self.session.projects.store.projects.iter().any(|p| &p.id == project) {
                         let updates = ProjectUpdates { client: ClientFields { is_git_repo: Some(git_repo), ..Default::default() }, ..Default::default() };
                         self.projects_step(ProjectEvent::UpdateProject(project.clone(), updates));
                         self.projects_step(ProjectEvent::PersistProjectPrefs);
@@ -327,7 +327,7 @@ impl State {
     /// Sends the calls runs held while there was no server link (Create before the setup or
     /// token screen connected).
     pub(crate) fn new_project_flush(&mut self) {
-        let Some(host) = &mut self.host else { return };
+        let Some(host) = &mut self.session.host else { return };
         for run in &mut self.new_project.runs {
             if let Some(request) = run.held.take() {
                 host.request(request, Fetch::NewProject(run.id));
@@ -390,7 +390,7 @@ impl State {
         ui.picker.loading = true;
         ui.picker.session += 1;
         self.overlays.open(PICKER);
-        if let Some(catalog) = &self.composer.selector.acp_catalog {
+        if let Some(catalog) = &self.session.composer.selector.acp_catalog {
             let start = np::picker::initial_path(np::picker::host_os(catalog), client_windows());
             self.folder_picker_load(&start);
             return;
@@ -398,7 +398,7 @@ impl State {
         self.new_project.picker.awaiting_root = true;
         self.new_project.catalog_deadline = Some(self.now + CATALOG_WAIT);
         self.fetch_acp_catalog();
-        if self.host.is_none() {
+        if self.session.host.is_none() {
             self.folder_picker_catalog_settled();
         }
     }
@@ -408,7 +408,7 @@ impl State {
         if !self.new_project.picker.awaiting_root || !self.overlays.is_open(PICKER) {
             return;
         }
-        let os = self.composer.selector.acp_catalog.as_ref().and_then(np::picker::host_os).map(str::to_owned);
+        let os = self.session.composer.selector.acp_catalog.as_ref().and_then(np::picker::host_os).map(str::to_owned);
         let start = np::picker::initial_path(os.as_deref(), client_windows());
         self.folder_picker_load(&start);
     }
@@ -431,7 +431,7 @@ impl State {
     pub(crate) fn folder_picker_load(&mut self, path: &str) {
         self.new_project.catalog_deadline = None;
         let session = self.new_project.picker.load(path);
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.fetch(format!("/fs/browse?path={}", np::encode(path)), Fetch::Browse { session, path: path.to_owned() }),
             None => {
                 self.new_project.picker.listed(session, path, Err("No server connection".into()));
@@ -501,7 +501,7 @@ impl State {
             return;
         }
         let existing = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -515,8 +515,12 @@ impl State {
                 self.restore_project(&project);
                 return;
             }
-            self.group_step(ProjectEvent::MoveProjectToGroup(project.clone(), Some(group_id.to_owned()), None));
+            // The project opens whether or not its group is still there, as React's does.
             self.select_project(&project);
+            if self.group_gone(group_id, &name, false) {
+                return;
+            }
+            self.group_step(ProjectEvent::MoveProjectToGroup(project.clone(), Some(group_id.to_owned()), None));
             self.toasts.push(
                 self.now,
                 ToastKind::Message,
@@ -551,7 +555,7 @@ impl State {
             self.new_project.group_import_inflight.retain(|_, id| id != project);
             return true;
         }
-        if self.projects.store.projects.iter().any(|p| p.id == project) {
+        if self.session.projects.store.projects.iter().any(|p| p.id == project) {
             self.finish_group_import(project);
         } else if let Some((_, _, _, answered, listed)) = self.new_project.group_imports.get_mut(project) {
             if *listed {
@@ -566,7 +570,7 @@ impl State {
     /// The projects watch listed registrations group imports wait on.
     pub(crate) fn group_imports_listed(&mut self) {
         for (project, (_, _, _, _, listed)) in &mut self.new_project.group_imports {
-            if self.projects.store.projects.iter().any(|p| p.id == *project) {
+            if self.session.projects.store.projects.iter().any(|p| p.id == *project) {
                 *listed = true;
             }
         }
@@ -590,6 +594,9 @@ impl State {
         };
         self.new_project.group_import_inflight.retain(|_, id| id != project);
         for group in groups {
+            if self.group_gone(&group, &name, true) {
+                continue;
+            }
             self.group_step(ProjectEvent::MoveProjectToGroup(project.to_owned(), Some(group), None));
             self.toasts.push(
                 self.now,
@@ -601,6 +608,21 @@ impl State {
         self.reconcile_worktrees_at(project, path);
     }
 
+    /// Whether `group` is gone (another device deleted it while the folder picker was open):
+    /// then the project is not moved, and the toast says so (`handleAddNewProjectToGroup`).
+    fn group_gone(&mut self, group: &str, name: &str, added: bool) -> bool {
+        if self.session.projects.store.groups.iter().any(|g| g.id == group) {
+            return false;
+        }
+        let description = if added {
+            format!("Created project \"{name}\", but its group is gone. Move it to another group.")
+        } else {
+            format!("\"{name}\" stays where it is: its group is gone.")
+        };
+        self.toasts.push(self.now, ToastKind::Error, "Group not found", Some(&description));
+        true
+    }
+
     /// A restored existing project can now join the group its import chose.
     pub(crate) fn group_import_restored(&mut self, project: &str) {
         let Some(groups) = self.new_project.restore_group_imports.remove(project) else {
@@ -609,6 +631,9 @@ impl State {
         self.new_project.group_import_inflight.retain(|_, id| id != project);
         let name = self.project_by_id(project).map_or_else(|| "The project".to_owned(), |p| p.name.clone());
         for group in groups {
+            if self.group_gone(&group, &name, false) {
+                continue;
+            }
             self.group_step(ProjectEvent::MoveProjectToGroup(project.to_owned(), Some(group), None));
             self.toasts.push(
                 self.now,
@@ -636,7 +661,7 @@ impl State {
                 self.rail.project_path = edit;
             }
             PickFor::ProjectSettings if self.overlays.is_open(crate::project_settings::PROJECT) => {
-                self.project_ui.path = TextEdit::new(path);
+                self.session.project_ui.path = TextEdit::new(path);
             }
             PickFor::GroupImport(group) => self.import_project_into_group(&group, path),
             _ => log::info!("[new-project] a picked folder found its form closed"),

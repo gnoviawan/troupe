@@ -5,13 +5,15 @@
 //! disposed. The host allows the tools on the node's list when the agent asks
 //! for them, and refuses the rest. A node that lists `other` also starts with
 //! the enabled MCP servers its `mcp_servers` scope names (all of them when
-//! unset), as a chat session does.
+//! unset), as a chat session does. A node that lists `agents` may start
+//! sub-agents; their tool calls meet the same allowlist.
 
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::ToolKind;
 use serde_json::Value;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::nodes::{render_text, NodeError, NodeScope};
 use crate::acp::oneshot::{OneShotError, OneShotRequest, OneShotSession};
@@ -73,6 +75,7 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
         project_id: Some(scope.run.project_id.to_string()),
         tools: allowlist(spec.tools),
         mcp_servers,
+        forbid_tools: false,
     };
     let started = tokio::select! {
         started = tokio::time::timeout_at(deadline, OneShotSession::start(&engine.acp, request)) => started,
@@ -83,8 +86,10 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
         Ok(Err(error)) => return Err(NodeError::failed(format!("agent_failed: {error}"))),
         Err(_) => return Err(NodeError::failed("agent_timeout")),
     };
+    let label = format!("run {} step {}", scope.run.run.id, scope.node_id);
     let result = converse(
-        scope,
+        &label,
+        scope.run.cancel,
         &mut session,
         first,
         &schema,
@@ -97,7 +102,7 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
 }
 
 fn allowlist(tools: &[AgentTool]) -> ToolAllowlist {
-    ToolAllowlist::new(tools.iter().flat_map(|tool| {
+    let allowlist = ToolAllowlist::new(tools.iter().flat_map(|tool| {
         match tool {
             AgentTool::Read => &[ToolKind::Read][..],
             AgentTool::Search => &[ToolKind::Search],
@@ -105,10 +110,16 @@ fn allowlist(tools: &[AgentTool]) -> ToolAllowlist {
             AgentTool::Execute => &[ToolKind::Execute],
             AgentTool::Fetch => &[ToolKind::Fetch],
             AgentTool::Other => &[ToolKind::Other, ToolKind::Think],
+            AgentTool::Agents => &[],
         }
         .iter()
         .copied()
-    }))
+    }));
+    if tools.contains(&AgentTool::Agents) {
+        allowlist.with_subagents()
+    } else {
+        allowlist
+    }
 }
 
 pub(super) fn tool_rule(tools: &[AgentTool]) -> String {
@@ -124,16 +135,32 @@ pub(super) fn tool_rule(tools: &[AgentTool]) -> String {
             AgentTool::Execute => "running commands",
             AgentTool::Fetch => "fetching from the network",
             AgentTool::Other => "other tools such as MCP tools",
+            AgentTool::Agents => "starting sub-agents",
         })
         .collect();
-    format!(
+    let rule = format!(
         "You may use only these kinds of tools: {}. Any other tool is refused.",
         names.join(", ")
+    );
+    if !tools.contains(&AgentTool::Agents) {
+        return rule;
+    }
+    // The host refuses an isolated or `fork` sub-agent, and defines `reviewer`
+    // only when the node can read (`gates::with_headless_options`).
+    let reviewer = if tools.contains(&AgentTool::Read) || tools.contains(&AgentTool::Search) {
+        " For an independent review start the `reviewer` sub-agent."
+    } else {
+        ""
+    };
+    format!(
+        "{rule} Sub-agents get only these tools.{reviewer} Never start a `fork` sub-agent and do not set isolation. Wait for every sub-agent to finish before you answer."
     )
 }
 
-async fn converse(
-    scope: &NodeScope<'_>,
+/// Asks until a reply matches `schema`. `label` names the caller in the log.
+pub(super) async fn converse(
+    label: &str,
+    cancel: &CancellationToken,
     session: &mut OneShotSession,
     first: String,
     schema: &Schema,
@@ -149,7 +176,7 @@ async fn converse(
         }
         let reply = tokio::select! {
             reply = session.prompt(&text, remaining) => reply,
-            _ = scope.run.cancel.cancelled() => return Err(NodeError::Cancelled),
+            _ = cancel.cancelled() => return Err(NodeError::Cancelled),
         };
         let reply = match reply {
             Ok(reply) => reply.text,
@@ -167,9 +194,7 @@ async fn converse(
             }
         };
         log::info!(
-            "[Automation] run {} step {} attempt {attempt}/{max_attempts}: reply did not match the schema ({} problem(s))",
-            scope.run.run.id,
-            scope.node_id,
+            "[Automation] {label} attempt {attempt}/{max_attempts}: reply did not match the schema ({} problem(s))",
             problems.len()
         );
         text = format!(

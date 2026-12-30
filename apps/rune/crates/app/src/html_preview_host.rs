@@ -21,7 +21,8 @@ use model::editor::html_preview::{Effect, Session, Shown};
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::ThinBar as _;
+use ui::type_::{MONO_XS, TEXT_TOUCH, TEXT_XS};
 
 use crate::State;
 use crate::host::Fetch;
@@ -81,43 +82,43 @@ fn post(path: &str, body: Value) -> HttpRequest {
 impl State {
     /// The buffer of `path` and its version, while the file is open and read.
     fn html_buffer(&self, path: &str) -> Option<(u64, String)> {
-        let doc = self.editors.docs.docs.get(path).filter(|d| d.load == model::editor::Load::Ready)?;
+        let doc = self.session.editors.docs.docs.get(path).filter(|d| d.load == model::editor::Load::Ready)?;
         Some((version(doc), doc.editor.rope().to_string()))
     }
 
     /// Opens and closes sessions for the preview panes drawn, and sends edits once typing
     /// pauses. Returns when the next pending edit is due (`State::now` seconds).
     pub(crate) fn pump_html_previews(&mut self, now: f64) -> Option<f64> {
-        let shown = self.html_previews.shown_now.borrow().clone();
-        self.html_previews.woke.borrow_mut().retain(|p| shown.contains(p));
-        let gone: Vec<String> = self.html_previews.previews.keys().filter(|p| !shown.contains(*p) || self.html_buffer(p).is_none()).cloned().collect();
+        let shown = self.session.html_previews.shown_now.borrow().clone();
+        self.session.html_previews.woke.borrow_mut().retain(|p| shown.contains(p));
+        let gone: Vec<String> = self.session.html_previews.previews.keys().filter(|p| !shown.contains(*p) || self.html_buffer(p).is_none()).cloned().collect();
         for path in gone {
-            if let Some(preview) = self.html_previews.previews.remove(&path) {
+            if let Some(preview) = self.session.html_previews.previews.remove(&path) {
                 self.close_browser_runtime(&preview.tab);
                 self.run_html_effects(&path, preview.session.close());
             }
         }
         for path in shown {
-            if self.html_previews.previews.contains_key(&path) || self.html_buffer(&path).is_none() {
+            if self.session.html_previews.previews.contains_key(&path) || self.html_buffer(&path).is_none() {
                 continue;
             }
-            let tab = format!("html-preview-{}", self.html_previews.next);
-            self.html_previews.next += 1;
+            let tab = format!("html-preview-{}", self.session.html_previews.next);
+            self.session.html_previews.next += 1;
             if !self.open_embedded_browser(&tab) {
                 continue;
             }
             log::info!("[editor] html preview opened");
             let (session, effects) = Session::new();
-            self.html_previews.previews.insert(path.clone(), Preview { session, tab, console_open: false });
+            self.session.html_previews.previews.insert(path.clone(), Preview { session, tab, console_open: false });
             self.run_html_effects(&path, effects);
         }
         let mut next: Option<f64> = None;
         let mut console_polls = Vec::new();
-        let paths: Vec<String> = self.html_previews.previews.keys().cloned().collect();
+        let paths: Vec<String> = self.session.html_previews.previews.keys().cloned().collect();
         for path in paths {
-            let Some(doc) = self.editors.docs.docs.get(&path) else { continue };
+            let Some(doc) = self.session.editors.docs.docs.get(&path) else { continue };
             let v = version(doc);
-            let Some(preview) = self.html_previews.previews.get_mut(&path) else { continue };
+            let Some(preview) = self.session.html_previews.previews.get_mut(&path) else { continue };
             let preview_tab = preview.tab.clone();
             let (effects, wait) = preview.session.tick(now * 1000.0, v, || doc.editor.rope().to_string());
             if let Some(ms) = wait {
@@ -145,7 +146,7 @@ impl State {
         for effect in effects {
             match effect {
                 Effect::Open { generation } => {
-                    let tab = self.html_previews.previews.get(path).map(|p| p.tab.clone()).unwrap_or_default();
+                    let tab = self.session.html_previews.previews.get(path).map(|p| p.tab.clone()).unwrap_or_default();
                     let tag = Fetch::HtmlPreview(HtmlFetch::Open { path: path.to_owned(), tab, generation });
                     self.html_request(post("/html-preview/open", json!({ "path": path })), tag);
                 }
@@ -154,12 +155,12 @@ impl State {
                     self.html_request(post("/html-preview/update", json!({ "token": token, "content": content })), tag);
                 }
                 Effect::Close { token } => {
-                    if let Some(host) = &mut self.host {
+                    if let Some(host) = &mut self.session.host {
                         host.request(post("/html-preview/close", json!({ "token": token })), Fetch::HtmlPreview(HtmlFetch::Close));
                     }
                 }
                 Effect::Show { token, reload } => {
-                    if let Some(tab) = self.html_previews.previews.get(path).map(|p| p.tab.clone()) {
+                    if let Some(tab) = self.session.html_previews.previews.get(path).map(|p| p.tab.clone()) {
                         self.browser_show_preview(&tab, &token, reload);
                     }
                 }
@@ -170,7 +171,7 @@ impl State {
 
     /// Sends an `/html-preview/*` call; without a server, it fails at once.
     fn html_request(&mut self, request: HttpRequest, tag: Fetch) {
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.request(request, tag),
             None => {
                 if let Fetch::HtmlPreview(tag) = tag {
@@ -196,7 +197,7 @@ impl State {
                 });
                 let reply = reply.map_err(|e: String| e);
                 let buffer = self.html_buffer(&path);
-                match (self.html_previews.previews.get_mut(&path).filter(|p| p.tab == tab), buffer) {
+                match (self.session.html_previews.previews.get_mut(&path).filter(|p| p.tab == tab), buffer) {
                     (Some(preview), Some((v, content))) => (path, preview.session.opened(generation, reply, v, content)),
                     // The preview went away while it opened: close what the host opened.
                     _ => match reply {
@@ -206,7 +207,7 @@ impl State {
                 }
             }
             HtmlFetch::Update { path, token } => {
-                let Some(preview) = self.html_previews.previews.get_mut(&path) else { return };
+                let Some(preview) = self.session.html_previews.previews.get_mut(&path) else { return };
                 let effects = preview.session.updated(&token, result.map(|_| ()).map_err(|e| refusal_code(&e)));
                 (path, effects)
             }
@@ -216,7 +217,7 @@ impl State {
 
     /// The preview bar's console toggle.
     fn html_preview_toggle_console(&mut self, path: &str) {
-        if let Some(preview) = self.html_previews.previews.get_mut(path) {
+        if let Some(preview) = self.session.html_previews.previews.get_mut(path) {
             preview.console_open = !preview.console_open;
         }
     }
@@ -224,7 +225,7 @@ impl State {
     /// The preview bar's Reload: resend the buffer and load the page again, or reopen.
     fn html_preview_reload(&mut self, path: &str) {
         let Some((v, content)) = self.html_buffer(path) else { return };
-        let Some(preview) = self.html_previews.previews.get_mut(path) else { return };
+        let Some(preview) = self.session.html_previews.previews.get_mut(path) else { return };
         let effects = preview.session.reload(v, content);
         self.run_html_effects(path, effects);
     }
@@ -232,11 +233,11 @@ impl State {
     /// The preview pane of the HTML file `path` (`HtmlPreview`): its bar with Reload, then
     /// the page, the failure note, or the loading note.
     pub(crate) fn html_preview_pane(&self, t: &'static Tokens, path: &str, phone: bool) -> El {
-        self.html_previews.shown_now.borrow_mut().insert(path.to_owned());
+        self.session.html_previews.shown_now.borrow_mut().insert(path.to_owned());
         let c = &t.colors;
-        let preview = self.html_previews.previews.get(path);
+        let preview = self.session.html_previews.previews.get(path);
         if preview.is_none()
-            && self.html_previews.woke.borrow_mut().insert(path.to_owned())
+            && self.session.html_previews.woke.borrow_mut().insert(path.to_owned())
             && let Some(wake) = &self.waker
         {
             // The poll that opens the session ran before this pane was drawn.
@@ -281,7 +282,7 @@ impl State {
             .child(rune::icon(&theme::icons::TERMINAL, 14.0).color(console_ink).a11y_hidden())
             .child(
                 text(console_count)
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+                    .font(if phone { TEXT_TOUCH } else { TEXT_XS })
                     .color(console_ink),
             );
         let reload_path = path.to_owned();
@@ -308,7 +309,7 @@ impl State {
             Some(code) => bar.child(
                 text(update_error_note(code))
                     .key(format!("html-preview-error-{path}"))
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+                    .font(if phone { TEXT_TOUCH } else { TEXT_XS })
                     .color(c.destructive)
                     .grow(1.0)
                     .min_w(0.0),
@@ -318,7 +319,7 @@ impl State {
         .child(console_toggle)
         .child(reload);
         let note = |message: &str| {
-            col().w_full().grow(1.0).min_h(0.0).center().padding(16.0).child(text(message.to_owned()).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 })).color(c.muted_foreground))
+            col().w_full().grow(1.0).min_h(0.0).center().padding(16.0).child(text(message.to_owned()).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(c.muted_foreground))
         };
         let page = match (&shown, preview.and_then(|p| self.browser.panes.get(&p.tab).map(|rt| (p, rt)))) {
             (Shown::Failed, _) => note("The preview could not be loaded. Reload to try again."),
@@ -331,7 +332,7 @@ impl State {
                     .min_w(0.0)
                     .min_h(0.0)
                     .fill(rune::Color::WHITE)
-                    .child(Self::pane_surface(t, &p.tab, &rt.pixels, phone, false, None));
+                    .child(Self::pane_surface(t, &p.tab, &rt.pixels, phone, false, None, None));
                 if let Some(overlay) = self.browser_dialog_overlay(t, &p.tab, phone) {
                     stage = stage.child(overlay);
                 }
@@ -368,17 +369,17 @@ impl State {
                     row()
                         .w_full()
                         .gap(8.0)
-                        .child(text(entry.level.clone()).font(mono(12.0, 400.0, 16.0)).color(ink))
+                        .child(text(entry.level.clone()).font(MONO_XS).color(ink))
                         .child(
                             text(entry.text.clone())
-                                .font(mono(12.0, 400.0, 16.0))
+                                .font(MONO_XS)
                                 .color(c.secondary_foreground)
                                 .min_w(0.0),
                         )
                 })
                 .collect();
             let body = if rows.is_empty() {
-                col().w_full().child(text("No output").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                col().w_full().child(text("No output").font(MONO_XS).color(c.muted_foreground))
             } else {
                 col().w_full().children(rows)
             };
@@ -394,7 +395,8 @@ impl State {
                     .fill(c.card)
                     .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
                     .scroll(rune::ScrollSpec { stick_bottom: true })
-                    .child(body),
+                    .child(body)
+                    .thin_bar(t),
             );
         }
         root

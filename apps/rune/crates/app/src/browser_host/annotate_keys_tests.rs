@@ -20,7 +20,7 @@ fn letter(c: &str) -> KeyEvent {
 
 /// The call id of the latest `kind` request.
 fn last_call(s: &State, kind: &str) -> u64 {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .rev()
@@ -32,7 +32,7 @@ fn last_call(s: &State, kind: &str) -> u64 {
 }
 
 fn count(s: &State, kind: &str) -> usize {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter(|c| matches!(c, Command::RawCall { kind: k, .. } if k == kind))
@@ -64,7 +64,7 @@ fn annotating_tab() -> (State, String) {
     let inject = last_call(&s, "browser_tab_annotation_inject");
     reply(&mut s, inject, json!({}));
     assert!(s.browser.panes[&tab].annotation_injected);
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     (s, tab)
 }
 
@@ -280,7 +280,7 @@ fn in_ruler_mode_h_and_v_reach_the_overlay_and_pins_stay_visible() {
         KeyDisposition::Handled
     );
     assert_eq!(tool(&s, &tab), AnnotateTool::Ruler);
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
 
     // The overlay's own keydown adds the guide (H horizontal, V vertical).
     for c in ["h", "H", "v", "V"] {

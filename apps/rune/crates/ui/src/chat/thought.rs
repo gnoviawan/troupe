@@ -13,11 +13,10 @@ use rune::{El, ScrollSpec, TextStyle, Transition, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::Ctx;
 use super::timeline::message_text;
 use crate::markdown;
-use crate::paint::{PILL, shadows};
-use crate::type_::sans;
 
 /// The collapsed box's `max-h-[200px]`.
 pub const BOX_MAX_H: f32 = 200.0;
@@ -95,10 +94,15 @@ pub fn thinking_status(t: &Tokens, line: &str, shimmer: bool, font: TextStyle, s
     } else {
         text(line.to_owned()).font(font).color(settled).single_line()
     };
-    let swap = Transition::asymmetric(
-        Transition::offset(0.0, THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
-        Transition::offset(0.0, -THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
-    );
+    // Reduced motion keeps the swap to a plain cross-fade: no travel, no blur.
+    let swap = if crate::base::shimmer_text::reduced_motion() {
+        Transition::opacity()
+    } else {
+        Transition::asymmetric(
+            Transition::offset(0.0, THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
+            Transition::offset(0.0, -THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
+        )
+    };
     el().min_w(0.0).child(label.key(format!("think/{line}")).transition(swap))
 }
 
@@ -125,6 +129,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
     let overflows = reader.thought_overflows(&key);
 
     let ink = c.muted_foreground;
+    let (height, font, strong) = super::rows::line_size(ctx.phone);
     let status = if streaming { "Thinking…" } else { "Thought" };
     let mut marker = row()
         .min_w(0.0)
@@ -132,10 +137,10 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         .gap(6.0)
         .items_center()
         .child(icon(&i::BRAIN, 13.0).color(ink).a11y_hidden())
-        .child(thinking_status(t, status, streaming, sans(12.0, 500.0, 16.0), ink));
+        .child(thinking_status(t, status, streaming, strong, ink));
     let count = (lines > 0).then(|| format!(" · {lines} line{}", if lines == 1 { "" } else { "s" }));
     if let Some(count) = &count {
-        marker = marker.child(text(count.clone()).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(ink).single_line());
+        marker = marker.child(text(count.clone()).font(crate::base::diff_stat_counts::tabular(font)).color(ink).single_line());
     }
     let label = format!("{status}{}", count.unwrap_or_default());
     let lenses = ctx.lenses;
@@ -145,7 +150,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         .role("button")
         .label(label)
         .w_full()
-        .min_h(28.0)
+        .min_h(height)
         .gap(4.0)
         .items_center()
         .focusable(true)
@@ -153,7 +158,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         // A down chevron, not a rotated right one: a rotated icon stops the CPU canvas (pin).
         .child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 13.0).color(ink).a11y_hidden())
         .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_thought(&toggled, streaming));
-    let mut frame = col().key(key.clone()).w_full().min_w(0.0).pt(8.0).child(trigger);
+    let mut frame = col().key(key.clone()).w_full().min_w(0.0).pt(if ctx.phone { 0.0 } else { 8.0 }).child(trigger);
     if !open {
         return frame;
     }
@@ -163,7 +168,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         .key(format!("{key}-text"))
         .w_full()
         .min_w(0.0)
-        .child(markdown::thought_prose(t, &format!("md-{key}"), &thought_markdown(&words), streaming, &ctx.hooks))
+        .child(markdown::thought_prose(t, &format!("md-{key}"), &thought_markdown(&words), streaming, &ctx.hooks, ctx.phone))
         .on_layout_tx(move |s: &mut S, rect, tx| {
             if !(lenses.reader_mut)(s).measure_thought(&measured, rect[3]) {
                 tx.live_only();
@@ -181,11 +186,11 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
     if !expanded {
         scroller = scroller.max_h(BOX_MAX_H);
     }
-    let mut boxed = el().w_full().min_w(0.0).child(scroller);
+    let mut boxed = el().w_full().min_w(0.0).child(scroller.thin_bar(t));
     if streaming && !expanded && overflows && reader.is_thought_away(&key) {
         boxed = boxed.child(jump_button::<S>(t, &key, scroll_key));
     }
-    let mut content = col().w_full().min_w(0.0).mt(6.0).pb(8.0).pl(12.0).child(boxed);
+    let mut content = col().w_full().min_w(0.0).mt(if ctx.phone { 0.0 } else { 6.0 }).pb(8.0).pl(12.0).child(boxed);
     if expanded || overflows {
         let flipped = key.clone();
         let (glyph, word, name) = if expanded {
@@ -200,13 +205,13 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
                 .label(name)
                 .mt(4.0)
                 .px(4.0)
-                .min_h(40.0)
+                .min_h(height.max(40.0))
                 .gap(4.0)
                 .items_center()
                 .self_start()
                 .focusable(true)
                 .child(icon(glyph, 12.0).color(ink).a11y_hidden())
-                .child(text(word).font(sans(12.0, 400.0, 16.0)).color(ink))
+                .child(text(word).font(font).color(ink))
                 .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_thought_expanded(&flipped)),
         );
     }
@@ -217,19 +222,18 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
 /// "Jump to latest thinking": a round arrow over the box's bottom right.
 fn jump_button<S: 'static>(t: &Tokens, key: &str, target: String) -> El {
     let c = &t.colors;
-    let button = row()
-        .key(format!("{key}-jump"))
-        .role("button")
-        .label("Jump to latest thinking")
-        .size(44.0, 44.0)
-        .center()
-        .radius(PILL)
-        .border(1.0, c.border)
+    // `rounded-full border border-border bg-background text-muted-foreground hover:text-foreground`.
+    crate::Button::icon_only(&i::ARROW_DOWN, "Jump to latest thinking", crate::ButtonSize::IconLg)
+        .variant(crate::ButtonVariant::Outline)
+        .round()
         .fill(c.background)
-        .focusable(true)
-        .child(icon(&i::ARROW_DOWN, 13.0).color(c.muted_foreground).a11y_hidden())
-        .on_press_tx(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
-    shadows(button, &t.shadows.shadow_control).pin(None, None, Some(6.0), Some(6.0))
+        .rest_ink(c.muted_foreground)
+        .glyph(13.0)
+        .build(t)
+        .border(1.0, c.border)
+        .key(format!("{key}-jump"))
+        .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
+        .pin(None, None, Some(6.0), Some(6.0))
 }
 
 #[cfg(test)]

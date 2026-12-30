@@ -83,11 +83,13 @@ pub mod troupe_mcp;
 pub mod canvas;
 pub mod command_editor;
 pub mod comu;
+pub mod connect_http;
 pub mod diagnostics;
 pub mod git;
 pub mod github;
 pub mod html_preview;
 pub mod link_preview;
+pub mod mcp_server_icon;
 pub mod migrations;
 pub mod misc;
 pub mod notification;
@@ -96,7 +98,10 @@ pub mod remote;
 pub mod search;
 pub(crate) mod search_dirs;
 pub(crate) mod search_file_hits;
+pub(crate) mod search_rank;
+pub(crate) mod search_rg;
 pub mod ssh;
+pub mod telemetry;
 pub mod terminal;
 pub mod workspace;
 pub mod worktree;
@@ -109,11 +114,13 @@ pub use troupe_mcp::*;
 pub use canvas::*;
 pub use command_editor::*;
 pub use comu::*;
+pub use connect_http::*;
 pub use diagnostics::*;
 pub use git::*;
 pub use github::*;
 pub use html_preview::*;
 pub use link_preview::*;
+pub use mcp_server_icon::*;
 pub use migrations::*;
 pub use misc::*;
 pub use notification::*;
@@ -121,6 +128,7 @@ pub use project_icon::*;
 pub use remote::*;
 pub use search::*;
 pub use ssh::*;
+pub use telemetry::*;
 pub use terminal::*;
 pub use workspace::*;
 pub use worktree::*;
@@ -128,6 +136,9 @@ pub use worktree::*;
 /// Get available shells
 #[cfg(test)]
 mod browser_tests;
+
+#[cfg(test)]
+mod connect_http_tests;
 
 #[cfg(test)]
 mod notification_tests;
@@ -139,7 +150,16 @@ mod tests;
 mod search_dirs_tests;
 
 #[cfg(test)]
+mod search_rg_line_props_tests;
+
+#[cfg(test)]
 mod search_file_hits_tests;
+
+#[cfg(test)]
+mod search_rank_tests;
+
+#[cfg(test)]
+mod search_rg_tests;
 
 #[cfg(test)]
 mod forwarder_teardown_tests;

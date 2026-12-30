@@ -158,7 +158,9 @@ jobs:
   # The Rune web client (the troupe-web wasm bundle), built as nightly.yml
   # builds it and embedded by the desktop and troupe-server builds below
   # through the `rune-web` feature. That feature is also what offers "Use Rune
-  # on this computer", which installs and updates Rune from the nightly release.
+  # on this computer"; a stable release installs and updates Rune from this
+  # tag's rune-stable.json (the rune-archives job below), not the nightly
+  # release.
   rune-web-bundle:
     name: Build the Rune web bundle
     needs: changelog
@@ -193,20 +195,11 @@ jobs:
           version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
           cargo install wasm-bindgen-cli --version "$version" --locked
 
-      # Rune's build script lives in the git checkout Cargo made of the pinned
-      # rev; `cargo metadata` reports it.
+      # The same build as rune.yml's wasm job and the Rune web archive.
       - name: Build the Troupe web bundle (apps/rune/target/web-troupe)
-        working-directory: apps/rune
         run: |
-          rune_root=$(node -e "
-            const m = JSON.parse(require('node:child_process').execSync('cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown', { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
-            const p = m.packages.find((p) => p.name === 'rune');
-            const path = require('node:path');
-            console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
-          ")
-          bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
-          cp crates/web/index.html target/web-troupe/
-          test -s target/web-troupe/index.html && test -s target/web-troupe/app_bg.wasm
+          bash scripts/rune/web-bundle.sh apps/rune/target/web-troupe
+          test -s apps/rune/target/web-troupe/index.html && test -s apps/rune/target/web-troupe/app_bg.wasm
 
       - name: Upload the Rune web bundle
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -216,10 +209,34 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The stable Rune archives (troupe-rune + troupe-server per desktop target
+  # and the web bundle), built by rune.yml from this tag, notarized on macOS
+  # and smoke-tested on every target. publish_release uploads them with a
+  # version-pinned rune-stable.json so a shell always fetches the archive that
+  # matches its own version. rune.yml names its own web bundle
+  # `rune-archive-web-bundle`; it is not a release asset, and the
+  # `rune-nightly-*` download below cannot pick it up.
+  rune-archives:
+    name: Build stable Rune archives
+    needs: [changelog, mcp-snapshot]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rune.yml
+    with:
+      archives: true
+      smoke: true
+      require_notarized: true
+      version: ${{ needs.changelog.outputs.normalized_version }}
+      mcp_snapshot: true
+    secrets: inherit
+
   build:
     name: Build (${{ matrix.platform }})
     needs: [changelog, mcp-snapshot, rune-web-bundle]
     runs-on: ${{ matrix.runner }}
+    env:
+      # Read at compile time: whether PostHog gets the symbols of this build.
+      TROUPE_SYMBOLS_UPLOAD: ${{ secrets.POSTHOG_CLI_TOKEN != '' && vars.POSTHOG_PROJECT_ID != '' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -305,7 +322,9 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security default-keychain -s "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -t 3600 -u "$keychain"
+          # No auto-lock. A 3600 s timeout locked the keychain while macos-x64
+          # was still compiling, and codesign then hung on an unlock prompt.
+          security set-keychain-settings "$keychain"
           security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
           if ! security find-identity -v -p codesigning "$keychain" | grep -F "$APPLE_SIGNING_IDENTITY" >/dev/null; then
@@ -335,11 +354,24 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
+      # Line tables let PostHog name the file and line of a crash. They are
+      # split off before anything is bundled (scripts/telemetry/), so the app
+      # ships as the default release profile links it. PostHog cannot read PDBs,
+      # so Windows keeps the default profile.
+      - name: Keep line tables for the debug symbols
+        if: matrix.platform != 'windows-x64'
+        # Homebrew's rustup on the macOS runners does not create CARGO_HOME.
+        run: |
+          mkdir -p "$CARGO_HOME"
+          node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: true
+          # Never saved. Only this tag could restore it, and it would evict the
+          # caches every PR restores from the repository's 10 GB.
+          save-if: false
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -435,7 +467,28 @@ jobs:
           APPLE_TEAM_ID: ${{ startsWith(matrix.platform, 'macos-') && secrets.APPLE_TEAM_ID || '' }}
         with:
           tauriScript: bun run tauri
-          args: ${{ matrix.args }} --config src-tauri/tauri.conf.prod.json --features rune-web
+          args: ${{ matrix.args }} --config src-tauri/tauri.conf.prod.json --config scripts/telemetry/tauri.symbols.json${{ matrix.platform == 'linux-x64' && ' --config scripts/telemetry/tauri.symbols.linux.json' || '' }} --features rune-web
+
+      # A failure here must not stop a release that already built. The upload
+      # job reports missing symbols.
+      - name: Collect the dSYM
+        if: startsWith(matrix.platform, 'macos-')
+        continue-on-error: true
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          mkdir -p symbols/native
+          cp -RL "src-tauri/target/$RUST_TARGET/release/termul-manager.dSYM" "symbols/native/$PLATFORM.dSYM"
+
+      - name: Keep the debug symbols
+        continue-on-error: true
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: symbols-${{ matrix.platform }}
+          path: symbols/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Persist Tauri artifact paths
         shell: bash
@@ -661,6 +714,9 @@ jobs:
     name: Build troupe-server (linux-${{ matrix.arch }})
     needs: [changelog, mcp-snapshot, rune-web-bundle]
     runs-on: ${{ matrix.runner }}
+    env:
+      # Read at compile time: whether PostHog gets the symbols of this build.
+      TROUPE_SYMBOLS_UPLOAD: ${{ secrets.POSTHOG_CLI_TOKEN != '' && vars.POSTHOG_PROJECT_ID != '' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -708,11 +764,17 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
+      # Split off before signing, as in the build job.
+      - name: Keep line tables for the debug symbols
+        run: node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: false
+          # Never saved. Only this tag could restore it, and it would evict the
+          # caches every PR restores from the repository's 10 GB.
+          save-if: false
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -724,7 +786,9 @@ jobs:
 
       # ORDER MATTERS: web bundle before troupe-server release build (rust-embed).
       - name: Build web client (dist-web/)
-        run: bun run build:web
+        run: |
+          bun run build:web --sourcemap hidden
+          node scripts/telemetry/collect-symbols.mjs js dist-web
 
       - name: Assert dist-web/index.html exists
         run: test -f dist-web/index.html && test -s dist-web/index.html
@@ -784,6 +848,18 @@ jobs:
           file target/release/troupe-server
           file target/release/troupe-server | grep -F "$ELF_MACHINE"
 
+      - name: Split off the debug symbols
+        run: node scripts/telemetry/collect-symbols.mjs native src-tauri/target/release/troupe-server
+
+      - name: Keep the debug symbols
+        continue-on-error: true
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: symbols-server-${{ matrix.arch }}
+          path: symbols/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Sign troupe-server binary
         working-directory: src-tauri
         env:
@@ -833,9 +909,22 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # No other job needs this one, so a failed upload never blocks publish.
+  upload-symbols:
+    name: Debug symbols
+    needs: [changelog, build, standalone-server]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/upload-symbols.yml
+    with:
+      version: ${{ needs.changelog.outputs.normalized_version }}
+      dry_run: false
+    secrets:
+      POSTHOG_CLI_TOKEN: ${{ secrets.POSTHOG_CLI_TOKEN }}
+
   publish_release:
     name: Validate, upload, and publish release
-    needs: [changelog, create_release, build, standalone-server]
+    needs: [changelog, create_release, build, standalone-server, rune-archives]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -855,6 +944,44 @@ jobs:
         with:
           pattern: release-*
           path: release-inputs
+
+      # A stable release always carries Rune. The `rune-nightly-*` pattern
+      # collects the four desktop archives and the web archive from rune.yml;
+      # its own `rune-archive-web-bundle` is not a release asset.
+      - name: Download the Rune archives
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          pattern: rune-nightly-*
+          path: rune-release
+          merge-multiple: true
+
+      - name: Validate the Rune archives and write rune-stable.json
+        env:
+          VERSION: ${{ needs.changelog.outputs.normalized_version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for target in linux-x64 windows-x64 macos-aarch64 macos-x64; do
+            ext=tar.gz
+            [[ "$target" == windows-* ]] && ext=zip
+            archive="rune-release/troupe-rune-$VERSION-$target.$ext"
+            if [[ ! -s "$archive" || ! -s "$archive.sig" ]]; then
+              missing+=("$archive")
+            fi
+          done
+          if [[ "${#missing[@]}" -ne 0 ]]; then
+            echo "Missing Rune archive for a stable release:" >&2
+            printf '  - %s\n' "${missing[@]}" >&2
+            exit 1
+          fi
+          node scripts/rune/rune-nightly-manifest.mjs \
+            --version "$VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --dir rune-release \
+            --name rune-stable.json \
+            --default-client rune \
+            --out rune-release/rune-stable.json
 
       - name: Validate and merge release inputs
         env:
@@ -936,6 +1063,22 @@ jobs:
             echo "No validated release assets were collected." >&2
             exit 1
           fi
+
+      # The archives and their manifest go up before the classic manifests
+      # below, so a shell that reads rune-stable.json right after the release
+      # flips finds every archive it names.
+      - name: Upload the Rune archives and rune-stable.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          files=(rune-release/*)
+          if [[ "${#files[@]}" -eq 0 ]]; then
+            echo "No Rune release assets were collected." >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
 
       - name: Upload all validated release assets and updater manifest once
         env:

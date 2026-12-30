@@ -46,6 +46,27 @@ fn a_host_quick_chat_is_quick_by_kind_not_by_a_missing_project() {
 }
 
 #[test]
+fn a_crew_members_chat_is_known_but_in_no_list() {
+    let mut chats = Chats::default();
+    let mut list = reply();
+    list.extend(
+        serde_json::from_value::<Vec<Chat>>(serde_json::json!([
+            { "sessionId": "ada", "kind": "crew", "title": "Ada", "cwd": "/state/crew/members/ada", "lastActivityAt": 40.0 }
+        ]))
+        .unwrap(),
+    );
+    chats.replace(list);
+    assert!(chats.quick().all(|c| c.session_id != "ada"));
+    let mentioned_in_a_quick_chat: Vec<&str> = chats.of_project("__unassigned__").map(|c| c.session_id.as_str()).collect();
+    assert_eq!(mentioned_in_a_quick_chat, ["quick", "legacy"]);
+    let ada = chats.get("ada").expect("Crew still finds the chat's row");
+    assert!(ada.is_crew() && !ada.is_quick());
+    assert_eq!(ada.cwd.as_deref(), Some("/state/crew/members/ada"));
+    assert_eq!(ada.project(), None);
+    assert_eq!(ada.project_id.as_deref(), Some("__unassigned__"), "the project its session has, which the composer's account and draft go by");
+}
+
+#[test]
 fn the_unassigned_sentinel_names_no_project() {
     let mut chats = Chats::default();
     chats.replace(reply());
@@ -72,4 +93,43 @@ fn a_null_or_placeholder_title_is_not_a_name() {
     assert_eq!(chats[0].title, UNTITLED_HOST_TITLE, "null reads as the host's placeholder");
     let named: Vec<Option<&str>> = chats.iter().map(Chat::named_title).collect();
     assert_eq!(named, [None, None, Some("Fix the login form")]);
+}
+
+#[test]
+fn a_switch_chain_folds_to_its_newest_session() {
+    let list: Vec<Chat> = serde_json::from_value(serde_json::json!([
+        { "sessionId": "b", "projectId": "p", "title": "Untitled Chat", "continuedFrom": "a", "createdAt": 5.0, "lastActivityAt": 30.0 },
+        { "sessionId": "c", "projectId": "p", "title": "Alone", "createdAt": 1.0, "lastActivityAt": 20.0 },
+        { "sessionId": "a", "projectId": "p", "title": "First", "createdAt": 2.0, "lastActivityAt": 40.0 }
+    ]))
+    .unwrap();
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.as_deref());
+    let ids: Vec<&str> = rows.iter().map(|c| c.session_id.as_str()).collect();
+    assert_eq!(ids, ["b", "c"]);
+    assert_eq!(rows[0].title, "First", "the newest real title of the chain");
+    assert_eq!((rows[0].created_at, rows[0].last_activity_at), (2.0, 40.0));
+    assert_eq!(rows[0].absorbed, ["a"]);
+    assert!(rows[0].shows("a") && rows[0].shows("b") && !rows[0].shows("c"));
+}
+
+#[test]
+fn a_chosen_title_shows_even_when_it_reads_like_the_placeholder() {
+    let list: Vec<Chat> = serde_json::from_value(serde_json::json!([
+        { "sessionId": "b", "projectId": "p", "title": "Untitled Chat 2", "titleSource": "local_alias", "continuedFrom": "a", "lastActivityAt": 30.0 },
+        { "sessionId": "a", "projectId": "p", "title": "Plans", "lastActivityAt": 20.0 }
+    ]))
+    .unwrap();
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.as_deref());
+    assert_eq!(rows[0].title, "Untitled Chat 2", "the user's own title (`localAlias`)");
+}
+
+#[test]
+fn an_edge_to_an_unlisted_chat_leaves_the_row_alone() {
+    let list: Vec<Chat> = serde_json::from_value(serde_json::json!([
+        { "sessionId": "b", "projectId": "p", "title": "B", "continuedFrom": "gone", "lastActivityAt": 3.0 }
+    ]))
+    .unwrap();
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.as_deref());
+    assert!(matches!(rows[0], std::borrow::Cow::Borrowed(_)));
+    assert!(rows[0].absorbed.is_empty());
 }

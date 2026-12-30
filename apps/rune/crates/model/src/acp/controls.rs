@@ -10,6 +10,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::session::creation_values_for;
 use super::types::{Object, Session};
 use super::{Effect, Env, State};
 
@@ -36,6 +37,8 @@ pub struct ModelsUpdateEvent {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigOptionsUpdateEvent {
+    #[serde(default)]
+    pub agent_id: String,
     pub session_id: String,
     pub config_options: Vec<Value>,
 }
@@ -388,10 +391,9 @@ impl State {
         if let (Some(config_id), Some(model_id)) =
             (self.cache_session_options(session_id, env, fx), model_id)
         {
-            fx.push(Effect::PersistComposerOptions {
-                config_id,
-                patch: json!({ "modelId": model_id }),
-            });
+            let patch = json!({ "modelId": model_id });
+            self.book.own_options.picked(session_id, &patch);
+            fx.push(Effect::PersistComposerOptions { config_id, patch });
         }
     }
 
@@ -404,11 +406,7 @@ impl State {
         let session_id = event.session_id.as_str();
         if let Some(session) = self.sessions.get_mut(session_id) {
             let logged = session.rest.get("creationEchoLogged").cloned();
-            let creation = session
-                .rest
-                .get("creationOptionDefaults")
-                .and_then(|defaults| defaults.get("configValues"))
-                .cloned();
+            let creation = creation_values_for(session, &event.agent_id).cloned();
             let mut echoed = Vec::new();
             let merged = merge_config_options(
                 config_options(session),
@@ -449,15 +447,18 @@ impl State {
         else {
             return;
         };
-        for entry in &mut self.session_index {
-            let current = entry.get("id").and_then(Value::as_str) == Some(session_id);
-            if current
+        let stale = |entry: &Object| {
+            entry.get("id").and_then(Value::as_str) == Some(session_id)
                 && (entry.get("modelId").and_then(Value::as_str) != Some(&model_id)
                     || entry.get("modelName").and_then(Value::as_str) != Some(&model_name))
-            {
-                entry.insert("modelId".into(), json!(model_id));
-                entry.insert("modelName".into(), json!(model_name));
-            }
+        };
+        // Borrowed mutably only for a row that changes, so the index keeps its revision.
+        if !self.session_index.iter().any(stale) {
+            return;
+        }
+        for entry in self.session_index.iter_mut().filter(|entry| stale(entry)) {
+            entry.insert("modelId".into(), json!(model_id));
+            entry.insert("modelName".into(), json!(model_name));
         }
     }
 

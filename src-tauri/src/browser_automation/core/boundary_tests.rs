@@ -74,7 +74,7 @@ fn boundary_failure_line_covers_every_wire_code_with_key_names() {
         (
             ERR_CAPABILITY,
             "navigate",
-            BrowserError::capability("browser automation is only available on the desktop app"),
+            BrowserError::capability("browser automation is unavailable: no Chrome, Edge or Chromium was found, or the server was started with --no-browser-host"),
         ),
         // invalid_params — per-site keys (missing url).
         (

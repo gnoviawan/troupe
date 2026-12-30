@@ -243,7 +243,7 @@ async function boxOf(locator: Locator): Promise<Box> {
 }
 
 /**
- * Open the centred "Create New Branch" Dialog on the mobile shell: ⋯ → Git changes,
+ * Open the centred "Create new branch" Dialog on the mobile shell: ⋯ → Git changes,
  * the branch menu, then "Create new branch...". It is the Dialog (with the
  * built-in Close) a phone can reach. The launcher's agent selector used to be a
  * Dialog, but the combined agent / model / effort selector opens a bottom sheet
@@ -256,7 +256,7 @@ async function openCreateBranchDialog(page: Page): Promise<Locator> {
   // The branch picker: a repo with no commit yet reads "Detached HEAD".
   await gitSheet.getByRole('button', { name: /^(main|Detached HEAD)$/ }).tap()
   await page.getByRole('menuitem', { name: 'Create new branch...' }).tap()
-  const dialog = page.getByRole('dialog', { name: 'Create New Branch' })
+  const dialog = page.getByRole('dialog', { name: 'Create new branch' })
   await expect(dialog).toBeVisible()
   return dialog
 }
@@ -678,7 +678,7 @@ test.describe('touch targets and reduced motion', () => {
         open: async () => {
           await openCreateBranchDialog(page)
         },
-        content: page.getByRole('dialog', { name: 'Create New Branch' }),
+        content: page.getByRole('dialog', { name: 'Create new branch' }),
         // The Dialog opens over the Git sheet: Escape closed the Dialog only.
         // The sheet is aria-hidden until the Dialog's `hideOthers` is undone, and
         // under reduced motion the Dialog is gone at once: wait for the sheet to

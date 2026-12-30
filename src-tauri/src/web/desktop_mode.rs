@@ -8,7 +8,9 @@
 //! host-local client over `/ws`) and the keychain self-test.
 //! It binds loopback only and never self-updates (the app bundle owns the
 //! binary). `--parent-pid` stops the server cleanly when the app exits; it
-//! works with or without `--desktop`. Both are off by default.
+//! works with or without `--desktop`. Both are off by default. The agent
+//! browser host is on by default; `--desktop` also lets its tabs reach the
+//! user's own loopback and private networks.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,20 +31,78 @@ const LEGACY_CHAT_HISTORY_DIR: &str = "acp-chat-history";
 pub struct LaunchFlags {
     pub desktop: bool,
     pub parent_pid: Option<u32>,
-    /// `--browser-host`: serve agent browser tabs from a Chromium on this
-    /// host (`web::hosted_browser`). Off by default.
+    /// Serve agent browser tabs from a Chromium on this host
+    /// (`web::hosted_browser`). On by default; `None` when an opt-out
+    /// turned it off (see `browser_host_off`).
     pub browser_host: Option<BrowserHostOptions>,
+    /// Why the browser host is off, for the one startup log line.
+    pub browser_host_off: Option<&'static str>,
+    /// Why Chromium runs without its sandbox, for the startup warning.
+    /// `Some` exactly when the host is on with `no_sandbox`.
+    pub browser_host_no_sandbox_because: Option<&'static str>,
+    /// `--browser-host` asked for the host as root without
+    /// `--browser-host-no-sandbox`: it registers, but every tab fails.
+    pub browser_host_tabs_will_fail: bool,
 }
 
-/// The `--browser-host-*` switches. They exist only with `--browser-host`.
+/// `browser_host_no_sandbox_because` for desktop mode as root.
+pub const NO_SANDBOX_DESKTOP_ROOT: &str = "desktop mode runs as root";
+/// `browser_host_no_sandbox_because` for the explicit switch.
+pub const NO_SANDBOX_FLAG: &str = "--browser-host-no-sandbox was given";
+
+/// The `--browser-host-*` switches.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BrowserHostOptions {
     /// `--browser-host-no-sandbox`: let Chromium run without its sandbox,
-    /// which it needs as root.
+    /// which it needs as root. A desktop server running as root sets it.
     pub no_sandbox: bool,
     /// `--browser-host-allow-internal`: let tabs reach loopback and private
-    /// networks.
+    /// networks. A desktop server (the user's own machine) sets it.
     pub allow_internal: bool,
+}
+
+/// The environment `LaunchFlags` reads besides argv.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LaunchEnv {
+    /// `TROUPE_BROWSER_HOST` is `0`, `false`, `off` or `no`.
+    pub browser_host_disabled: bool,
+    /// The process runs as root (unix euid 0).
+    pub is_root: bool,
+}
+
+/// The env var whose `0` turns the browser host off.
+pub const BROWSER_HOST_ENV: &str = "BROWSER_HOST";
+
+impl LaunchEnv {
+    /// This process's environment.
+    #[must_use]
+    pub fn current() -> Self {
+        Self {
+            browser_host_disabled: crate::brand_env::value(BROWSER_HOST_ENV)
+                .is_some_and(|value| env_says_off(&value)),
+            is_root: running_as_root(),
+        }
+    }
+}
+
+/// Whether an env value turns a default-on switch off.
+#[must_use]
+pub fn env_says_off(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
+}
+
+#[cfg(unix)]
+fn running_as_root() -> bool {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(not(unix))]
+fn running_as_root() -> bool {
+    false
 }
 
 impl LaunchFlags {
@@ -58,21 +118,41 @@ impl LaunchFlags {
         }
     }
 
-    /// Split `--desktop` and `--parent-pid <pid>` (or `--parent-pid=<pid>`)
-    /// out of `args`, returning the flags and the remaining arguments.
+    /// [`Self::take_with`] on this process's environment.
     ///
     /// # Errors
     /// A missing or invalid pid.
     pub fn take(args: Vec<String>) -> Result<(Self, Vec<String>), String> {
+        Self::take_with(args, LaunchEnv::current())
+    }
+
+    /// Split `--desktop`, `--parent-pid <pid>` (or `--parent-pid=<pid>`) and
+    /// the browser host switches out of `args`, returning the flags and the
+    /// remaining arguments.
+    ///
+    /// The browser host is on unless `--no-browser-host` or
+    /// `TROUPE_BROWSER_HOST=0` turns it off (`--browser-host` is accepted and
+    /// beats the env opt-out). `--desktop` also lets tabs reach loopback and
+    /// private networks, and as root runs Chromium without its sandbox. A
+    /// standalone server as root without `--browser-host-no-sandbox` leaves
+    /// the host off unless `--browser-host` asked for it, since Chromium
+    /// refuses its sandbox as root.
+    ///
+    /// # Errors
+    /// A missing or invalid pid.
+    pub fn take_with(args: Vec<String>, env: LaunchEnv) -> Result<(Self, Vec<String>), String> {
         let mut flags = Self::default();
         let mut rest = Vec::with_capacity(args.len());
         let mut iter = args.into_iter();
-        let (mut browser_host, mut browser) = (false, BrowserHostOptions::default());
+        let (mut asked, mut refused) = (false, false);
+        let mut browser = BrowserHostOptions::default();
         while let Some(arg) = iter.next() {
             if arg == "--desktop" {
                 flags.desktop = true;
             } else if arg == "--browser-host" {
-                browser_host = true;
+                asked = true;
+            } else if arg == "--no-browser-host" {
+                refused = true;
             } else if arg == "--browser-host-no-sandbox" {
                 browser.no_sandbox = true;
             } else if arg == "--browser-host-allow-internal" {
@@ -86,10 +166,32 @@ impl LaunchFlags {
                 rest.push(arg);
             }
         }
-        if browser_host {
+        let no_sandbox_because = if browser.no_sandbox {
+            Some(NO_SANDBOX_FLAG)
+        } else if flags.desktop && env.is_root {
+            Some(NO_SANDBOX_DESKTOP_ROOT)
+        } else {
+            None
+        };
+        if flags.desktop {
+            browser.allow_internal = true;
+            browser.no_sandbox |= env.is_root;
+        }
+        flags.browser_host_off = if refused {
+            Some("--no-browser-host")
+        } else if asked {
+            None
+        } else if env.browser_host_disabled {
+            Some("TROUPE_BROWSER_HOST=0")
+        } else if env.is_root && !browser.no_sandbox {
+            Some("the server runs as root; pass --browser-host-no-sandbox to turn it on")
+        } else {
+            None
+        };
+        if flags.browser_host_off.is_none() {
             flags.browser_host = Some(browser);
-        } else if browser != BrowserHostOptions::default() {
-            return Err("--browser-host-no-sandbox and --browser-host-allow-internal need --browser-host".into());
+            flags.browser_host_no_sandbox_because = no_sandbox_because;
+            flags.browser_host_tabs_will_fail = env.is_root && !browser.no_sandbox;
         }
         Ok((flags, rest))
     }

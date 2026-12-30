@@ -53,11 +53,17 @@ pub struct RouteNetworkHint {
     pub last_success_at: u64,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedHost {
     pub id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub custom_display_name: bool,
     pub public_spki: String,
     pub routes: Vec<SavedHostRoute>,
     pub archived: bool,
@@ -88,8 +94,22 @@ pub fn normalize_route_url(raw: &str) -> Option<String> {
     Some(url.as_str().trim_end_matches('/').to_owned())
 }
 
+/// Effective HTTP/WS base URL for a saved route (`{origin}/v1/relay/{host_id}` for `RouteKind::Relay`).
+#[must_use]
+pub fn route_endpoint_base(route: &SavedHostRoute, host_id: &str) -> Option<String> {
+    let base = normalize_route_url(&route.url)?;
+    if route.kind == RouteKind::Relay {
+        Some(format!("{base}/v1/relay/{host_id}"))
+    } else {
+        Some(base)
+    }
+}
+
 fn route_kind(kind: &RouteKind) -> bool {
-    matches!(kind, RouteKind::Lan | RouteKind::Tailnet | RouteKind::Tunnel | RouteKind::Custom)
+    matches!(
+        kind,
+        RouteKind::Lan | RouteKind::Tailnet | RouteKind::Tunnel | RouteKind::Custom | RouteKind::Relay
+    )
 }
 
 fn normalize_advertised(route: &Route, now: u64) -> Option<SavedHostRoute> {
@@ -205,6 +225,12 @@ impl SavedHosts {
 
     #[must_use]
     pub fn find_by_url(&self, raw_url: &str, now: u64) -> Option<SavedHost> {
+        if let Ok(parsed) = Url::parse(raw_url)
+            && let Some(rest) = parsed.path().strip_prefix("/v1/relay/")
+            && let Some(host_id) = rest.split('/').next().filter(|id| !id.is_empty())
+        {
+            return self.get(host_id, now).filter(|h| !h.archived);
+        }
         let url = normalize_route_url(raw_url)?;
         self.hosts
             .values()
@@ -213,7 +239,18 @@ impl SavedHosts {
                     && host
                         .routes
                         .iter()
-                        .any(|route| normalize_route_url(&route.url).as_deref() == Some(url.as_str()))
+                        .any(|route| {
+                            route.kind != RouteKind::Relay
+                                && normalize_route_url(&route.url).as_deref() == Some(url.as_str())
+                        })
+            })
+            .or_else(|| {
+                self.hosts.values().find(|host| {
+                    !host.archived
+                        && host.routes.iter().any(|route| {
+                            normalize_route_url(&route.url).as_deref() == Some(url.as_str())
+                        })
+                })
             })
             .map(|host| self.pruned(&host.clone(), now))
     }
@@ -224,9 +261,16 @@ impl SavedHosts {
         if existing.as_ref().is_some_and(|host| host.public_spki != identity.public_spki) {
             return Err(HostKeyChanged { host_id: identity.id.clone() });
         }
+        let keep_custom_name = existing.as_ref().is_some_and(|h| h.custom_display_name);
+        let display_name = if keep_custom_name {
+            existing.as_ref().map_or_else(|| identity.display_name.clone(), |h| h.display_name.clone())
+        } else {
+            identity.display_name.clone()
+        };
         let host = SavedHost {
             id: identity.id.clone(),
-            display_name: identity.display_name.clone(),
+            display_name,
+            custom_display_name: keep_custom_name,
             public_spki: identity.public_spki.clone(),
             routes: merge_advertised_routes(existing.as_ref().map_or(&[], |h| h.routes.as_slice()), advertised, now),
             archived: existing.as_ref().is_some_and(|h| h.archived),
@@ -309,6 +353,24 @@ impl SavedHosts {
         Some(host)
     }
 
+    /// Rename a saved host locally on this device; preserved across reconnects.
+    pub fn rename_host(&mut self, host_id: &str, display_name: &str, now: u64) -> Option<SavedHost> {
+        let trimmed = display_name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let mut host = self.get(host_id, now)?;
+        host.display_name = trimmed.to_owned();
+        host.custom_display_name = true;
+        self.hosts.insert(host.id.clone(), host.clone());
+        Some(host)
+    }
+
+    /// Remove only `host_id` from the saved-host map.
+    pub fn remove_host(&mut self, host_id: &str) -> bool {
+        self.hosts.remove(host_id).is_some()
+    }
+
     fn pruned(&self, host: &SavedHost, now: u64) -> SavedHost {
         SavedHost {
             routes: merge_advertised_routes(&host.routes, &[], now),
@@ -316,6 +378,16 @@ impl SavedHosts {
             ..host.clone()
         }
     }
+}
+
+/// Most recent timestamp across a host's routes and network hints, if any.
+#[must_use]
+pub fn saved_host_last_seen_at(host: &SavedHost) -> Option<u64> {
+    host.routes
+        .iter()
+        .map(|route| route.last_seen_at)
+        .chain(host.network_hints.iter().map(|hint| hint.last_success_at))
+        .max()
 }
 
 /// The newest successful route hint for this connectivity epoch.
@@ -388,11 +460,12 @@ pub fn plan_route_race(
         .filter(|route| Some(&route.url) != last_url.as_ref() && is_direct(route))
         .cloned()
         .collect();
-    let fallback: Vec<SavedHostRoute> = permitted
+    let mut fallback: Vec<SavedHostRoute> = permitted
         .iter()
         .filter(|route| Some(&route.url) != last_url.as_ref() && !is_direct(route))
         .cloned()
         .collect();
+    fallback.sort_by_key(|route| usize::from(route.kind == RouteKind::Relay));
     let mut candidates = Vec::new();
     if let Some(route) = last {
         candidates.push(PlannedRoute { route, delayed: false });
@@ -400,6 +473,16 @@ pub fn plan_route_race(
     candidates.extend(direct.into_iter().map(|route| PlannedRoute { route, delayed: false }));
     candidates.extend(fallback.into_iter().map(|route| PlannedRoute { route, delayed: true }));
     RouteRacePlan { candidates, blocked }
+}
+
+/// The address to use for `host` until its race has a winner: the route the race tries first,
+/// else (every route blocked on this page) the first saved one.
+#[must_use]
+pub fn planned_endpoint(host: &SavedHost, page_protocol: Option<&str>, epoch: u64) -> Option<String> {
+    let last = last_successful_route_url(host, epoch);
+    let plan = plan_route_race(&host.routes, page_protocol, last.as_deref());
+    let route = plan.candidates.first().map(|planned| &planned.route).or_else(|| host.routes.first())?;
+    route_endpoint_base(route, &host.id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -671,7 +754,12 @@ impl RouteSwitchPolicy {
         if current_failed {
             return true;
         }
-        if !is_direct(candidate) || !matches!(current.kind, RouteKind::Tunnel | RouteKind::Custom) {
+        if !is_direct(candidate)
+            || !matches!(
+                current.kind,
+                RouteKind::Tunnel | RouteKind::Custom | RouteKind::Relay
+            )
+        {
             return false;
         }
         let current_url = normalize_route_url(&current.url);

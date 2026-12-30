@@ -3,6 +3,7 @@
 //! the filters (`GithubFilters.tsx`) and the list. The same body fills the phone's GitHub sheet.
 //! The multi-select picker (`GithubPicker.tsx`) lives here too; the item tab opens it as well.
 
+use ui::overlay::FieldMenu as _;
 use model::github::{
     AuthStatus, FilterPatch, KindFilter, LabelMode, ListFilter, RepoResolution, RepoSlot, Sort, StateFilter, Status,
     TokenSource,
@@ -11,13 +12,15 @@ use rune::{El, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::git::glyph;
 use ui::overlay::{Menu, MenuItem, Placement, Popover};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+use ui::overlay::menu::{MENU_HIGHLIGHT, MENU_PICKED};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::github::{
     ASSIGNEE_MENU, Blocker, PICKER, PickerFor, REPO_SELECT, SORT_MENU, STATE_MENU, blocker,
 };
+use crate::git_gate::gated_if;
 use crate::github_logic as logic;
 
 const STATES: [(StateFilter, &str); 5] = [
@@ -34,7 +37,7 @@ const MODES: [(LabelMode, &str); 3] = [(LabelMode::Any, "Match any"), (LabelMode
 pub const LABEL_SWATCHES: [&str; 8] = ["b60205", "d93f0b", "fbca04", "0e8a16", "006b75", "1d76db", "0052cc", "5319e7"];
 
 fn note(t: &Tokens, line: &str) -> El {
-    text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().w_full()
+    text(line.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap().w_full()
 }
 
 fn skeleton_list(t: &Tokens) -> El {
@@ -55,9 +58,9 @@ fn panel_message(t: &Tokens, key: &str, title: &str, detail: Option<&str>, retry
         .gap(8.0)
         .px(16.0)
         .py(24.0)
-        .child(text(title.to_owned()).font(sans(14.0, 500.0, 20.0)).color(t.colors.destructive));
+        .child(text(title.to_owned()).font(TEXT_SM_MEDIUM).color(t.colors.destructive));
     if let Some(detail) = detail {
-        message = message.child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
+        message = message.child(text(detail.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap());
     }
     message.child(Button::new("Retry").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key(format!("{key}-retry")).on_press(retry))
 }
@@ -72,7 +75,7 @@ fn status_view(t: &Tokens, blocker: &Blocker, retrying: bool, touch: bool) -> El
         .build(t)
         .key("github-status-retry")
         .on_press(|s: &mut State| s.github_retry_context());
-    let title = |line: String| text(line).font(sans(14.0, 500.0, 20.0)).color(c.foreground).wrap();
+    let title = |line: String| text(line).font(TEXT_SM_MEDIUM).color(c.foreground).wrap();
     let mut view = col()
         .key("github-status")
         .w_full()
@@ -95,7 +98,7 @@ fn status_view(t: &Tokens, blocker: &Blocker, retrying: bool, touch: bool) -> El
             .child(note(t, "Troupe uses your GitHub CLI login and never stores a token. Sign in opens a terminal that runs:"))
             .child(
                 el().px(8.0).py(4.0).radius(6.0).fill(c.muted).child(
-                    text(login_command.clone()).font(ui::type_::mono(11.0, 400.0, 16.0)).color(c.foreground).wrap(),
+                    text(login_command.clone()).font(ui::type_::MONO_XS).color(c.foreground).wrap(),
                 ),
             )
             .child(
@@ -147,12 +150,12 @@ fn auth_warning(t: &Tokens, auth: &AuthStatus) -> Option<El> {
                 .w_full()
                 .gap(6.0)
                 .child(icon(glyph("AlertTriangle"), 14.0).color(c.warning))
-                .child(text(line.trim().to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(text(line.trim().to_owned()).font(TEXT_XS).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     for command in fix_commands {
         warning = warning.child(
             el().w_full().px(8.0).py(4.0).radius(6.0).fill(c.background.alpha(0.6)).child(
-                text(command.clone()).font(ui::type_::mono(11.0, 400.0, 16.0)).color(c.foreground).wrap(),
+                text(command.clone()).font(ui::type_::MONO_XS).color(c.foreground).wrap(),
             ),
         );
     }
@@ -165,7 +168,7 @@ pub fn panel(s: &State, t: &'static Tokens, touch: bool, layer: &mut Vec<El>) ->
     let Some(cwd) = s.github_cwd() else {
         return root.child(note(t, "Open a project to see its issues and pull requests.").px(16.0).py(24.0));
     };
-    let context = s.github.cache.context(&cwd);
+    let context = s.session.github.cache.context(&cwd);
     let Some(data) = context.data else {
         if context.status == Status::Error {
             let detail = context.error.clone();
@@ -181,8 +184,8 @@ pub fn panel(s: &State, t: &'static Tokens, touch: bool, layer: &mut Vec<El>) ->
         }
     };
     let (origin, upstream) = resolved;
-    let filter = s.github.cache.filter(&cwd);
-    let list = s.github.cache.list(&cwd);
+    let filter = s.session.github.cache.filter(&cwd);
+    let list = s.session.github.cache.list(&cwd);
     let slot = if filter.repo == RepoSlot::Upstream { upstream.as_ref().unwrap_or(&origin) } else { &origin };
     // The list cache is keyed by slot: after a remote change it holds the old repository's items.
     let list_data = list.data.as_ref().filter(|l| l.repo.host == slot.host && l.repo.full_name() == slot.full_name());
@@ -211,7 +214,7 @@ pub fn panel(s: &State, t: &'static Tokens, touch: bool, layer: &mut Vec<El>) ->
                 .radius(8.0)
                 .fill(c.warning.alpha(0.1))
                 .child(icon(glyph("AlertTriangle"), 12.0).color(c.warning))
-                .child(text(line).font(sans(11.0, 400.0, 14.0)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(text(line).font(TEXT_XS).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
     let Some(data) = list_data else {
@@ -260,7 +263,7 @@ fn repo_select(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, or
         .items_center()
         .radius(6.0)
         .hover(c.foreground.alpha(0.03))
-        .child(text(current).font(sans(if touch { 14.0 } else { 12.0 }, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+        .child(text(current).font(if touch { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }).color(c.foreground).single_line().truncate().min_w(0.0))
         .child(icon(glyph("ChevronDown"), 12.0).color(c.muted_foreground))
         .on_press(|s: &mut State| s.overlays.open(REPO_SELECT));
     let pick = |slot: RepoSlot| {
@@ -319,16 +322,16 @@ fn choice_menu(
 #[allow(clippy::too_many_arguments)]
 fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refreshing: bool, touch: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let search = ui::base::panel_styles::panel_field(t, &s.github.search, "Search issues and PRs", touch)
+    let search = ui::base::panel_styles::panel_field(t, &s.session.github.search, "Search issues and PRs", touch)
         .key("github-search")
         .label("Search issues and pull requests".to_owned())
         .w_full()
         .h(if touch { 44.0 } else { 32.0 })
         .py(if touch { 10.0 } else { 8.0 })
         .pl(32.0)
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             s.github_search_edited();
-            &mut s.github.search
+            &mut s.session.github.search
         })
         .on_submit(|s: &mut State, _tx: &mut Tx| s.github_search_commit());
     let search = el()
@@ -340,7 +343,7 @@ fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refres
     let kind_cwd = cwd.to_owned();
     let segment = ui::base::panel_styles::Segmented::new("Kind", &kinds, active)
         .build(t, "github-kind", false, move |s: &mut State, i: usize| {
-            let filter = s.github.cache.filter(&kind_cwd);
+            let filter = s.session.github.cache.filter(&kind_cwd);
             s.github_set_filter(&kind_cwd, logic::kind_patch(&filter, KINDS[i].0));
         })
         .grow(1.0)
@@ -369,7 +372,7 @@ fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refres
         .key("github-labels-chip")
         .on_press(move |s: &mut State| s.github_open_picker(PickerFor::LabelFilter(labels_cwd.clone()), labels_initial.clone()));
     let labels_chip = picker_anchor(s, t, labels_chip, &PickerFor::LabelFilter(cwd.to_owned()), touch, layer);
-    let meta = s.github.cache.meta(cwd, filter.repo).and_then(|m| m.data.as_ref());
+    let meta = s.session.github.cache.meta(cwd, filter.repo).and_then(|m| m.data.as_ref());
     let people = meta.map(|m| m.assignable_users.clone()).unwrap_or_default();
     let viewer = meta.map(|m| m.viewer.as_str());
     let who_cwd = cwd.to_owned();
@@ -410,15 +413,15 @@ fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refres
 
 /// The active label filters as removable chips, and Clear all.
 fn active_labels(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter) -> El {
-    let colors = s.github.cache.meta(cwd, filter.repo).and_then(|m| m.data.as_ref()).map(|m| m.labels.clone()).unwrap_or_default();
-    let mut group = row().key("github-active-labels").role("group").label("Active label filters").w_full().gap(6.0).items_center().wrap();
+    let colors = s.session.github.cache.meta(cwd, filter.repo).and_then(|m| m.data.as_ref()).map(|m| m.labels.clone()).unwrap_or_default();
+    let mut group = row().key("github-active-labels").role("group").label("Active label filters").w_full().gap(6.0).items_center().flex_wrap();
     let prefix = match filter.label_mode {
         LabelMode::Any => None,
         LabelMode::All => Some("All of"),
         LabelMode::Exclude => Some("Without"),
     };
     if let Some(prefix) = prefix {
-        group = group.child(text(prefix).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground));
+        group = group.child(text(prefix).font(TEXT_XS).color(t.colors.muted_foreground));
     }
     for name in &filter.labels {
         let color = colors.iter().find(|l| &l.name == name).map(|l| l.color.clone()).unwrap_or_default();
@@ -435,13 +438,11 @@ fn active_labels(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter) 
     }
     let at = cwd.to_owned();
     group.child(
-        row()
+        Button::new("Clear all")
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Xs)
+            .build(t)
             .key("github-clear-labels")
-            .role("button")
-            .label("Clear all")
-            .px(4.0)
-            .radius(6.0)
-            .child(text("Clear all").font(sans(12.0, 500.0, 16.0)).color(t.colors.primary))
             .on_press(move |s: &mut State| {
                 s.github_set_filter(&at, FilterPatch { labels: Some(Vec::new()), label_mode: Some(LabelMode::Any), ..FilterPatch::default() })
             }),
@@ -464,8 +465,8 @@ impl State {
     /// The assignee menu needs the repository's people.
     pub(crate) fn github_meta_for_filter(&mut self) {
         let Some(cwd) = self.github_cwd() else { return };
-        let repo = self.github.cache.filter(&cwd).repo;
-        let meta = self.github.cache.meta(&cwd, repo);
+        let repo = self.session.github.cache.filter(&cwd).repo;
+        let meta = self.session.github.cache.meta(&cwd, repo);
         if meta.is_none_or(|m| m.data.is_none() && m.status != Status::Loading) {
             self.github_step(model::github::Event::LoadRepoMeta(cwd, repo, None));
         }
@@ -475,7 +476,7 @@ impl State {
 /// The trigger of a picker, with the picker anchored under it on desktop when it is the one
 /// open. On the phone the picker is a sheet ([`picker_sheet`]).
 pub fn picker_anchor(s: &State, t: &'static Tokens, trigger: El, of: &PickerFor, touch: bool, layer: &mut Vec<El>) -> El {
-    let open = !touch && s.overlays.is_open(PICKER) && s.github.picker.as_ref().is_some_and(|p| &p.of == of);
+    let open = !touch && s.overlays.is_open(PICKER) && s.session.github.picker.as_ref().is_some_and(|p| &p.of == of);
     if !open {
         return trigger;
     }
@@ -500,7 +501,7 @@ fn picker_title(of: &PickerFor) -> &'static str {
 
 /// The phone's picker sheet.
 pub fn picker_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let Some(picker) = &s.github.picker else { return };
+    let Some(picker) = &s.session.github.picker else { return };
     let title = if picker.create.is_some() { "New label" } else { picker_title(&picker.of) };
     crate::phone::sheet(PICKER, title.to_owned(), s).child(picker_body(s, t, true)).build(t, window, layer);
 }
@@ -509,22 +510,21 @@ pub fn picker_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &m
 /// label, and Cancel and the apply button.
 fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
     let c = &t.colors;
-    let Some(picker) = &s.github.picker else { return el() };
+    let Some(picker) = &s.session.github.picker else { return el() };
     if picker.create.is_some() {
         return create_form(s, t, touch);
     }
     let (cwd, repo) = match &picker.of {
-        PickerFor::LabelFilter(cwd) => (cwd.clone(), s.github.cache.filter(cwd).repo),
+        PickerFor::LabelFilter(cwd) => (cwd.clone(), s.session.github.cache.filter(cwd).repo),
         PickerFor::Labels(at) | PickerFor::Assignees(at) => (at.cwd.clone(), at.repo),
     };
-    let meta = s.github.cache.meta(&cwd, repo);
+    let meta = s.session.github.cache.meta(&cwd, repo);
     let data = meta.and_then(|m| m.data.as_ref());
     let status = match (data, meta.map(|m| m.status)) {
         (Some(_), _) => "ready",
         (None, Some(Status::Error)) => "error",
         _ => "loading",
     };
-    let labels = !matches!(picker.of, PickerFor::Assignees(_));
     let options: Vec<(String, Option<String>, El)> = match (&picker.of, data) {
         (PickerFor::Assignees(_), Some(m)) => m.assignable_users.iter().map(|u| (u.clone(), None, ui::github::avatar(t, u, true))).collect(),
         (_, Some(m)) => m.labels.iter().map(|l| (l.name.clone(), l.description.clone(), ui::github::label_dot(t, &l.color))).collect(),
@@ -549,19 +549,19 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
     let mut body = col().key("github-picker-body").w_full().gap(6.0);
     let mut head = row().w_full().px(12.0).pt(10.0).justify_between().items_center();
     if !touch {
-        head = head.child(text(picker_title(&picker.of)).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+        head = head.child(text(picker_title(&picker.of)).font(TEXT_XS_MEDIUM).color(c.foreground));
     }
     if matches!(picker.of, PickerFor::LabelFilter(_)) {
         let empty = picker.selected.is_empty();
         head = head.child(
-            row()
+            Button::new("Clear")
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Xs)
+                .ink(if empty { c.muted_foreground } else { c.primary })
+                .build(t)
                 .key("github-picker-clear")
-                .role("button")
-                .label("Clear")
-                .px(6.0)
-                .child(text("Clear").font(sans(12.0, 500.0, 16.0)).color(if empty { c.muted_foreground } else { c.primary }))
                 .on_press(|s: &mut State| {
-                    if let Some(p) = s.github.picker.as_mut() {
+                    if let Some(p) = s.session.github.picker.as_mut() {
                         p.selected.clear();
                     }
                 }),
@@ -575,14 +575,14 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                 .w_full()
                 .h(if touch { 44.0 } else { 32.0 })
                 .autofocus()
-                .on_edit(picker_query),
+                .on_edit_menu(picker_query),
         ),
     );
     if let PickerFor::LabelFilter(_) = picker.of {
         let modes: Vec<&str> = MODES.iter().map(|(_, l)| *l).collect();
         let active = MODES.iter().position(|(m, _)| *m == picker.mode).unwrap_or(0);
         body = body.child(el().w_full().px(8.0).child(ui::base::panel_styles::Segmented::new("Match", &modes, active).build(t, "github-picker-mode", false, |s: &mut State, i: usize| {
-            if let Some(p) = s.github.picker.as_mut() {
+            if let Some(p) = s.session.github.picker.as_mut() {
                 p.mode = MODES[i].0;
             }
         })));
@@ -591,7 +591,7 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
         "loading" => body = body.child(skeleton_list(t)),
         "error" => {
             let error = meta.and_then(|m| m.error.clone()).map_or(".".into(), |e| format!(": {e}"));
-            body = body.child(text(format!("Couldn't load from GitHub{error}")).font(sans(12.0, 400.0, 16.0)).color(c.destructive).px(12.0).role("alert"));
+            body = body.child(text(format!("Couldn't load from GitHub{error}")).font(TEXT_XS).color(c.destructive).px(12.0).role("alert"));
         }
         _ => {}
     }
@@ -611,7 +611,8 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                 .gap(8.0)
                 .items_center()
                 .radius(8.0)
-                .hover(c.accent)
+                .hover(c.foreground.alpha(MENU_HIGHLIGHT))
+                .press(c.foreground.alpha(MENU_PICKED))
                 .child(
                     row()
                         .w(16.0)
@@ -626,16 +627,17 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
             if let Some(leading) = leading {
                 r = r.child(leading.clone());
             }
-            r = r.child(text(value.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0));
+            r = r.child(text(value.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0));
             if let Some(d) = description {
-                r = r.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().max_w(130.0));
+                r = r.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().max_w(130.0));
             }
             list = list.child(r.on_press(move |s: &mut State| s.github_toggle_pick(&pick)));
         }
         if offer_create {
             let name = picker.query.text.trim().to_owned();
-            list = list.child(
-                row()
+            // `disabled={props.gated}`: the Create label row is off on a read-only server.
+            let refused = !s.writes_admitted();
+            let create_row = row()
                     .key("github-picker-create")
                     .role("menuitem")
                     .label(format!("Create label \u{201c}{name}\u{201d}"))
@@ -645,15 +647,19 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                     .gap(8.0)
                     .items_center()
                     .radius(8.0)
-                    .hover(c.accent)
+                    .hover(c.foreground.alpha(MENU_HIGHLIGHT))
+                    .press(c.foreground.alpha(MENU_PICKED))
                     .child(icon(glyph("Plus"), 14.0).color(c.foreground))
-                    .child(text(format!("Create label \u{201c}{name}\u{201d}")).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate())
-                    .on_press(move |s: &mut State| {
-                        if let Some(p) = s.github.picker.as_mut() {
-                            p.create = Some((rune::TextEdit::new(&name), LABEL_SWATCHES[0], rune::TextEdit::default()));
-                        }
-                    }),
-            );
+                    .child(text(format!("Create label \u{201c}{name}\u{201d}")).font(TEXT_XS).color(c.foreground).single_line().truncate());
+            list = list.child(if refused {
+                create_row.disabled(true).opacity(0.5).help(ui::READ_ONLY_SERVER_REASON)
+            } else {
+                create_row.on_press(move |s: &mut State| {
+                    if let Some(p) = s.session.github.picker.as_mut() {
+                        p.create = Some((rune::TextEdit::new(&name), LABEL_SWATCHES[0], rune::TextEdit::default()));
+                    }
+                })
+            });
         }
         if visible.is_empty() && !offer_create && status == "ready" {
             list = list.child(note(t, "No matches.").py(16.0));
@@ -663,21 +669,24 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
     let apply_label = match &picker.of {
         PickerFor::LabelFilter(_) => logic::filter_apply_label(picker.selected.len()),
         PickerFor::Labels(at) => {
-            let now: Vec<String> = s.github.cache.item(at).and_then(|r| r.data.as_ref()).map(|d| d.item.labels.iter().map(|l| l.name.clone()).collect()).unwrap_or_default();
+            let now: Vec<String> = s.session.github.cache.item(at).and_then(|r| r.data.as_ref()).map(|d| d.item.labels.iter().map(|l| l.name.clone()).collect()).unwrap_or_default();
             logic::done_label(&picker.selected, &now, "label")
         }
         PickerFor::Assignees(at) => {
-            let now = s.github.cache.item(at).and_then(|r| r.data.as_ref()).map(|d| d.item.assignees.clone()).unwrap_or_default();
+            let now = s.session.github.cache.item(at).and_then(|r| r.data.as_ref()).map(|d| d.item.assignees.clone()).unwrap_or_default();
             logic::done_label(&picker.selected, &now, "assignee")
         }
     };
-    let gated = labels && false;
+    // `gated`: a write picker (an item's labels or assignees) on a read-only server; the label
+    // filter only narrows the list.
+    let gated = !matches!(picker.of, PickerFor::LabelFilter(_)) && !s.writes_admitted();
     let apply = Button::new(if picker.applying { "Saving\u{2026}".to_owned() } else { apply_label })
         .size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
         .disabled(picker.applying || gated || status != "ready")
         .build(t)
         .key("github-picker-apply")
         .on_press(|s: &mut State| s.github_apply_picker());
+    let apply = gated_if(gated, t, apply);
     let cancel = Button::new("Cancel")
         .variant(if touch { ButtonVariant::Outline } else { ButtonVariant::Ghost })
         .size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
@@ -686,7 +695,7 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
         .on_press(|s: &mut State| s.github_close_picker());
     let mut foot = row().w_full().px(8.0).py(8.0).gap(8.0).items_center().border_sides([0.5, 0.0, 0.0, 0.0], c.border);
     if !matches!(picker.of, PickerFor::LabelFilter(_)) && !touch {
-        foot = foot.child(text("Applied on GitHub when you tap Done").font(sans(11.0, 400.0, 14.0)).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
+        foot = foot.child(text("Applied on GitHub when you tap Done").font(TEXT_XS).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
     } else {
         foot = foot.child(el().grow(1.0));
     }
@@ -696,11 +705,11 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
 /// `CreateLabelForm`: name, one of GitHub's colours, an optional description and a preview.
 fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
     let c = &t.colors;
-    let Some(picker) = &s.github.picker else { return el() };
+    let Some(picker) = &s.session.github.picker else { return el() };
     let Some((name, color, description)) = &picker.create else { return el() };
     let field_h = if touch { 44.0 } else { 32.0 };
-    let caption = |line: &str| text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground);
-    let mut swatches = row().gap(8.0).wrap();
+    let caption = |line: &str| text(line.to_owned()).font(TEXT_XS).color(c.muted_foreground);
+    let mut swatches = row().gap(8.0).flex_wrap();
     for swatch in LABEL_SWATCHES {
         let ink = ui::github::label_colors(swatch, c.popover).map_or(c.muted_foreground, |(ink, _, _)| ink);
         let mut b = row()
@@ -715,7 +724,7 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
             .border(1.0, c.border)
             .child(el().w(20.0).h(20.0).radius(10.0).fill(ink))
             .on_press(move |s: &mut State| {
-                if let Some((_, color, _)) = s.github.picker.as_mut().and_then(|p| p.create.as_mut()) {
+                if let Some((_, color, _)) = s.session.github.picker.as_mut().and_then(|p| p.create.as_mut()) {
                     *color = swatch;
                 }
             });
@@ -732,26 +741,29 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
         .build(t)
         .key("github-create-back")
         .on_press(|s: &mut State| {
-            if let Some(p) = s.github.picker.as_mut() {
+            if let Some(p) = s.session.github.picker.as_mut() {
                 p.create = None;
             }
         });
+    // `canCreate = !gated && !creating && name.trim().length > 0`, inside a `WriteGate`.
+    let refused = !s.writes_admitted();
     let create = Button::new(if picker.creating { "Creating\u{2026}" } else { "Create label" })
         .size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
-        .disabled(picker.creating || name.text.trim().is_empty())
+        .disabled(refused || picker.creating || name.text.trim().is_empty())
         .build(t)
         .key("github-create-label")
         .on_press(|s: &mut State| s.github_create_label());
+    let create = gated_if(refused, t, create);
     let mut form = col().key("github-create-form").w_full().gap(12.0).padding(if touch { 0.0 } else { 12.0 });
     if !touch {
-        form = form.child(text("New label").font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+        form = form.child(text("New label").font(TEXT_XS_MEDIUM).color(c.foreground));
     }
     form.child(col().w_full().gap(4.0).child(caption("Name")).child(
-        ui::base::panel_styles::panel_field(t, name, "Name", touch).key("github-create-name").w_full().h(field_h).on_edit(create_name),
+        ui::base::panel_styles::panel_field(t, name, "Name", touch).key("github-create-name").w_full().h(field_h).on_edit_menu(create_name),
     ))
     .child(col().w_full().gap(6.0).child(caption("Colour")).child(swatches))
     .child(col().w_full().gap(4.0).child(caption("Description (optional)")).child(
-        ui::base::panel_styles::panel_field(t, description, "Description (optional)", touch).key("github-create-description").w_full().h(field_h).on_edit(create_description),
+        ui::base::panel_styles::panel_field(t, description, "Description (optional)", touch).key("github-create-description").w_full().h(field_h).on_edit_menu(create_description),
     ))
     .child(row().gap(8.0).items_center().child(caption("Preview")).child(ui::github::label_chip(t, &preview, true)))
     .child(row().w_full().justify_end().gap(8.0).child(back).child(create))
@@ -760,16 +772,16 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
 /// The open picker's search text, or a scratch field when a reply closed the picker before
 /// the next frame: typing then lands nowhere instead of panicking.
 pub(crate) fn picker_query(s: &mut State) -> &mut rune::TextEdit {
-    let crate::github::GithubUi { picker, scratch, .. } = &mut s.github;
+    let crate::github::GithubUi { picker, scratch, .. } = &mut s.session.github;
     picker.as_mut().map_or(scratch, |p| &mut p.query)
 }
 
 pub(crate) fn create_name(s: &mut State) -> &mut rune::TextEdit {
-    let crate::github::GithubUi { picker, scratch, .. } = &mut s.github;
+    let crate::github::GithubUi { picker, scratch, .. } = &mut s.session.github;
     picker.as_mut().and_then(|p| p.create.as_mut()).map_or(scratch, |f| &mut f.0)
 }
 
 pub(crate) fn create_description(s: &mut State) -> &mut rune::TextEdit {
-    let crate::github::GithubUi { picker, scratch, .. } = &mut s.github;
+    let crate::github::GithubUi { picker, scratch, .. } = &mut s.session.github;
     picker.as_mut().and_then(|p| p.create.as_mut()).map_or(scratch, |f| &mut f.2)
 }

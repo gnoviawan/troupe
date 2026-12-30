@@ -127,6 +127,13 @@
     },
     "commandId": "fixture-term-rotate"
   },
+  "set_visibility": {
+    "id": "req-23",
+    "type": "set_visibility",
+    "payload": {
+      "isVisible": false
+    }
+  },
   "spawn": {
     "id": "req-2",
     "type": "spawn",

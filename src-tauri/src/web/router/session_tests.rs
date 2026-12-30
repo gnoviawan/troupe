@@ -1,7 +1,12 @@
 use super::*;
 use axum::{body::Body, http::Request as HttpRequest, routing::get};
 use tower::ServiceExt;
-use crate::web::auth::{WebAuthToken, challenge::register_signed_test_device, principal::RemoteAuth, registry::{Approval, Access}};
+use crate::web::auth::{
+    challenge::{now, register_signed_test_device, TestClientKey},
+    principal::{DevicePrincipal, RemoteAuth},
+    registry::{Access, Approval, DeviceRegistry},
+    WebAuthToken,
+};
 
 fn token(auth: &WebAuth, dir: &std::path::Path, id: &str) -> String {
     let device = register_signed_test_device(dir, id, &format!("test-credential-{id}"), Approval::Approved);
@@ -124,6 +129,51 @@ async fn session_post_policy_off_returns_typed_refusal() {
 }
 
 #[tokio::test]
+async fn refusal_log_attributes_method_credential_proxy_and_client() {
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
+    let router = maybe_gate_api(
+        Some(auth),
+        None,
+        capabilities::WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false },
+        Router::new().route("/log/frontend-error", axum::routing::post(|| async { "unreachable" })),
+    );
+    let make_request = |authorization: Option<&str>| {
+        let mut builder = HttpRequest::builder()
+            .method("POST")
+            .uri("/log/frontend-error")
+            .header("user-agent", "TroupeTest/1.0 (attribution test)")
+            .header("cf-connecting-ip", "203.0.113.8");
+        if let Some(value) = authorization {
+            builder = builder.header("authorization", value);
+        }
+        let mut req = builder.body(Body::empty()).unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo("192.0.2.1:8080".parse::<SocketAddr>().unwrap()));
+        req
+    };
+
+    let (statuses, logs) = crate::web::log_capture::capture_tracing(async move {
+        let first = router.clone().oneshot(make_request(None)).await.unwrap().status();
+        let second = router
+            .oneshot(make_request(Some("Bearer secret-bearer")))
+            .await
+            .unwrap()
+            .status();
+        (first, second)
+    })
+    .await;
+
+    assert_eq!(statuses, (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED));
+    assert!(logs.contains("web auth gate refused API request"), "{logs}");
+    assert!(logs.contains("method=POST"), "{logs}");
+    assert!(logs.contains("credential=none"), "{logs}");
+    assert!(logs.contains("credential=unknown_bearer"), "{logs}");
+    assert!(logs.contains("proxied=true"), "{logs}");
+    assert!(logs.contains("client=TroupeTest/1.0"), "{logs}");
+    assert!(!logs.contains("secret-bearer"), "{logs}");
+}
+
+#[tokio::test]
 async fn canvas_document_read_requires_full_control() {
     let dir = tempfile::tempdir().unwrap();
     let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
@@ -136,5 +186,130 @@ async fn canvas_document_read_requires_full_control() {
         let mut req = request("POST", &bearer);
         *req.uri_mut() = "/canvas/read-document".parse().unwrap();
         assert_eq!(app.clone().oneshot(req).await.unwrap().status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn proxied_loopback_http_pairing_redemption_respects_write_policy() {
+    for (header, allow_remote_writes, shared_live_writes_denied, expected_access) in [
+        (Some("cf-connecting-ip"), false, false, Access::ViewOnly),
+        (Some("x-forwarded-for"), false, false, Access::ViewOnly),
+        (Some("cf-connecting-ip"), true, false, Access::FullControl),
+        (Some("cf-connecting-ip"), true, true, Access::ViewOnly),
+        (None, false, false, Access::FullControl),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy-bearer").unwrap()));
+        let live = RemoteAuth::shared(dir.path().into()).unwrap();
+        let grant = live
+            .create_pairing(
+                &DevicePrincipal::HostLocal {
+                    device_id: "host-local".into(),
+                },
+                Access::FullControl,
+                now(),
+                host_policy::RemotePolicy::Unrestricted,
+            )
+            .unwrap();
+        let router = maybe_gate_api(
+            Some(auth),
+            Some(dir.path().into()),
+            capabilities::WriteFlags {
+                allow_remote_writes,
+                shared_live_writes_denied,
+            },
+            Router::new(),
+        );
+        let mut challenge_req = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/auth/session/challenge")
+            .body(Body::empty())
+            .unwrap();
+        if let Some(name) = header {
+            challenge_req
+                .headers_mut()
+                .insert(name, "203.0.113.7".parse().unwrap());
+        }
+        challenge_req
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4321))));
+        let challenge_res = router.clone().oneshot(challenge_req).await.unwrap();
+        assert_eq!(challenge_res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(challenge_res.into_body(), 4096)
+            .await
+            .unwrap();
+        let mut challenge: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        challenge["carrier"] = serde_json::json!("http");
+
+        let key = TestClientKey::new();
+        let mut proof = key.payload(
+            &challenge,
+            "pairingCode",
+            &grant.code,
+            Some("http-pairing-client"),
+        );
+        proof["nonce"] = challenge["nonce"].clone();
+        let mut session_req = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/auth/session")
+            .header("content-type", "application/json")
+            .body(Body::from(proof.to_string()))
+            .unwrap();
+        if let Some(name) = header {
+            session_req
+                .headers_mut()
+                .insert(name, "203.0.113.7".parse().unwrap());
+        }
+        session_req
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4321))));
+        let session_res = router.oneshot(session_req).await.unwrap();
+        assert_eq!(session_res.status(), StatusCode::OK);
+
+        let registry = DeviceRegistry::load(dir.path()).unwrap();
+        assert_eq!(registry.devices.len(), 1);
+        assert_eq!(
+            registry.devices[0].access,
+            expected_access,
+            "header={header:?} allow={allow_remote_writes} denied={shared_live_writes_denied}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_a_session_whose_device_may_not_approve_is_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
+    auth.set_host_local_credential(WebAuthToken::new("host-proof").unwrap());
+    let live = RemoteAuth::shared(dir.path().into()).unwrap();
+    let on = token(&auth, dir.path(), "on");
+    let off = token(&auth, dir.path(), "off");
+    live.registry.write().set_can_approve(dir.path(), "off", false).unwrap();
+    let router = maybe_gate_api(
+        Some(auth),
+        None,
+        capabilities::WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false },
+        Router::new().route("/fs/test", get(|request: Request| async move {
+            if request.extensions().get::<ApprovingOff>().is_some() { "off" } else { "on" }
+        })),
+    );
+    for (bearer, peer, proof, expected) in [
+        (on.as_str(), "192.0.2.1:8080", false, "on"),
+        ("legacy", "192.0.2.1:8080", false, "on"),
+        (off.as_str(), "192.0.2.1:8080", false, "off"),
+        (off.as_str(), "192.0.2.1:8080", true, "off"),
+        (off.as_str(), "127.0.0.1:8080", false, "off"),
+        // The host's own app.
+        (off.as_str(), "127.0.0.1:8080", true, "on"),
+    ] {
+        let mut req = request("GET", bearer);
+        req.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        if proof {
+            req.headers_mut().insert(troupe_protocol::HOST_LOCAL_HEADER, "host-proof".parse().unwrap());
+        }
+        let response = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 64).await.unwrap();
+        assert_eq!(&bytes[..], expected.as_bytes(), "{peer} proof={proof}");
     }
 }

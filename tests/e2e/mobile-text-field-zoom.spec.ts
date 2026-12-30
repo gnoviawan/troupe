@@ -289,11 +289,11 @@ async function checkEverySurface(page: Page, landscape: boolean): Promise<void> 
 
   // Add project, with Advanced options open for the two selects.
   await runPaletteCommand(page, 'New Project')
-  await expect(page.getByPlaceholder('My Project')).toBeVisible()
+  await expect(page.getByPlaceholder('My project', { exact: true })).toBeVisible()
   await page.getByText('Advanced options').tap()
-  await expect(page.getByText('Project Template')).toBeVisible()
+  await expect(page.getByText('Project template')).toBeVisible()
   await expectSixteenPx(page, 'Add project', 3)
-  await dismiss(page, page.getByPlaceholder('My Project'))
+  await dismiss(page, page.getByPlaceholder('My project', { exact: true }))
 
   // Save Workspace Snapshot.
   await runPaletteCommand(page, 'Save Workspace Snapshot')

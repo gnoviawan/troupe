@@ -142,6 +142,10 @@ pub trait BrowserHost: Send + Sync {
     }
     /// The user submitted a prompt in the session: clears Stop.
     fn user_turn(&self, _session_id: &str) {}
+    /// The session's turn (or the agent's own unprompted work) ended: the
+    /// agent let go of the browser, so its tabs stop showing the agent
+    /// effect.
+    fn turn_ended(&self, _session_id: &str) {}
     /// The owning `(session_id, project_id)` of a live agent tab, if any.
     /// Mirrors `core::tabs::TabRegistry::resolve`: only a live `agent-<uuid>`
     /// tab resolves, never falling back to another tab.
@@ -219,7 +223,7 @@ pub async fn dispatch(
 /// What every call gets when no automation host is registered (the
 /// standalone server, tests): fail closed, never hang or succeed.
 pub fn no_host_error() -> BrowserError {
-    BrowserError::capability("browser automation is only available on the desktop app")
+    BrowserError::capability("browser automation is unavailable: no Chrome, Edge or Chromium was found, or the server was started with --no-browser-host")
         .with_reason("no_automation_host")
 }
 
@@ -248,6 +252,14 @@ pub fn stop_session(session_id: &str) -> Option<bool> {
 pub fn user_turn(session_id: &str) {
     if let Some(host) = browser_host() {
         host.user_turn(session_id);
+    }
+}
+
+/// Called when a prompt turn of the session, or the agent's own work in it,
+/// ended.
+pub fn turn_ended(session_id: &str) {
+    if let Some(host) = browser_host() {
+        host.turn_ended(session_id);
     }
 }
 

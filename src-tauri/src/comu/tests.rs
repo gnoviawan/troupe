@@ -43,6 +43,10 @@ impl ScriptedTickets {
     fn prompt_count(&self) -> usize {
         self.requests.lock().len()
     }
+
+    fn last_options(&self) -> &'static [ConsentOption] {
+        self.requests.lock().last().expect("a prompt").options
+    }
 }
 
 impl ComuTicketPort for ScriptedTickets {
@@ -301,6 +305,40 @@ async fn self_guard_blocks_own_pid_window_desktop_click_and_run_steps() {
     assert_eq!(tickets.prompt_count(), 0);
 }
 
+/// Rune desktop (#2971): the host runs in `troupe-server`, and Troupe's
+/// window belongs to its parent `troupe-rune.exe`, another pid. The window
+/// is still Troupe's own.
+#[tokio::test]
+async fn self_guard_blocks_the_rune_window_of_another_pid() {
+    const RUNE_PID: i64 = 777;
+    let mut windows = sample_windows();
+    windows[0].pid = RUNE_PID;
+    windows[0].app_name = "troupe-rune.exe".to_string();
+    windows[0].bundle_id = None;
+    let dir = TempDir::new().unwrap();
+    let policy = Arc::new(ComuPolicyService::new(dir.path().to_path_buf(), vec![]));
+    let tickets = ScriptedTickets::new([TicketOutcome::Answered(ConsentOption::AllowSession)]);
+    let backend = FakeComuBackend::new(windows);
+    let host = DesktopComuHost::with_backend(
+        backend.clone(),
+        vec![],
+        tickets.clone(),
+        policy,
+        Arc::new(|_| "proj-1".to_string()),
+        OWN_PID,
+    );
+    for (tool, args) in [
+        ("comu_click", json!({ "window_id": 100, "x": 50.0, "y": 50.0 })),
+        ("comu_click", json!({ "x": 200.0, "y": 200.0 })),
+        ("comu_launch_app", json!({ "name": "troupe-rune.exe" })),
+        ("comu_kill_app", json!({ "name": "troupe-server.exe" })),
+    ] {
+        let out = host.execute("s1", "a1", tool, args.clone()).await;
+        assert_eq!(refusal_code(&out), Some("self_target_blocked"), "{tool} {args}");
+    }
+    assert_eq!(backend.call_count(), 0);
+}
+
 #[tokio::test]
 async fn consent_caches_session_grant_and_persists_project_approval() {
     let dir = TempDir::new().unwrap();
@@ -359,6 +397,51 @@ async fn consent_caches_session_grant_and_persists_project_approval() {
         .await
         .unwrap();
     assert_eq!(proj_view.allowed_apps, vec!["com.apple.calculator"]);
+}
+
+/// #2978: every chat with no project has the same project id.
+#[tokio::test]
+async fn an_app_allowed_in_a_chat_with_no_project_is_asked_for_again_in_the_next() {
+    use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+    let dir = TempDir::new().unwrap();
+    // Saved before the fix, or by an answer that was not offered.
+    let saved = dir.path().join("projects");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(
+        saved.join("_5f_5funassigned_5f_5f.json"),
+        r#"{"version":1,"revision":1,"allowedApps":["com.apple.calculator"]}"#,
+    )
+    .unwrap();
+    let policy = Arc::new(ComuPolicyService::new(dir.path().to_path_buf(), vec![]));
+    let allow = || TicketOutcome::Answered(ConsentOption::AllowProject);
+    let tickets = ScriptedTickets::new([allow(), allow()]);
+    let backend = FakeComuBackend::new(sample_windows());
+    let host = DesktopComuHost::with_backend(
+        backend.clone(),
+        vec![],
+        tickets.clone(),
+        policy.clone(),
+        Arc::new(|_| UNASSIGNED_PROJECT_ID.to_string()),
+        OWN_PID,
+    );
+    let click = |chat: &'static str| {
+        let args = json!({ "window_id": 200, "x": 920.0, "y": 150.0 });
+        host.execute(chat, "a1", "comu_click", args)
+    };
+
+    assert!(click("chat-1").await.ok);
+    assert_eq!(tickets.prompt_count(), 1);
+    assert_eq!(tickets.last_options(), ConsentOption::ONCE_OR_DENY);
+    assert!(click("chat-1").await.ok);
+    assert_eq!(tickets.prompt_count(), 1, "allowed for the rest of this chat");
+    assert!(click("chat-2").await.ok);
+    assert_eq!(tickets.prompt_count(), 2, "another chat asks for itself");
+
+    let refused = policy
+        .project_view(&ComuCallerScope::App, UNASSIGNED_PROJECT_ID)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.reason(), "invalid_project_id");
 }
 
 #[tokio::test]

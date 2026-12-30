@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const ROUTES_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum TunnelMode {
     #[default]
@@ -14,9 +14,47 @@ pub enum TunnelMode {
         credentials_file: String,
         hostname: String,
     },
+    /// Clients request this mode without a token or hostname; the host
+    /// resolves both from the current Troupe Connect config.
+    Managed {
+        #[serde(default, skip_serializing)]
+        tunnel_token: String,
+        #[serde(default)]
+        hostname: String,
+    },
     External {
         url: String,
     },
+}
+
+#[path = "tunnel_connect.rs"]
+mod connect;
+pub use connect::{public_address_blocked, ConnectTunnelChoice, E2EE_ONLY_NO_PUBLIC_ADDRESS};
+#[cfg(test)]
+pub use connect::ConnectTunnelUnavailable;
+
+impl std::fmt::Debug for TunnelMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Quick => f.write_str("Quick"),
+            Self::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            } => f
+                .debug_struct("Named")
+                .field("tunnel_id", tunnel_id)
+                .field("credentials_file", credentials_file)
+                .field("hostname", hostname)
+                .finish(),
+            Self::Managed { hostname, .. } => f
+                .debug_struct("Managed")
+                .field("tunnel_token", &"<redacted>")
+                .field("hostname", hostname)
+                .finish(),
+            Self::External { url } => f.debug_struct("External").field("url", url).finish(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +126,15 @@ impl TunnelMode {
                 }
                 format!("https://{hostname}")
             }
+            Self::Managed {
+                tunnel_token,
+                hostname,
+            } => {
+                if tunnel_token.trim().is_empty() || !valid_hostname(hostname) {
+                    return Err("invalid managed tunnel configuration".into());
+                }
+                format!("https://{hostname}")
+            }
             Self::External { url } => url.clone(),
         };
         validate_public_https_url(&value)?;
@@ -97,7 +144,7 @@ impl TunnelMode {
     pub fn load(state: &Path) -> ConfigResult<Self> {
         let path = routes_path(state);
         let Some(file) = open_routes_file(state)? else {
-            return Ok(Self::Quick);
+            return Ok(connect_managed_tunnel(state).unwrap_or(Self::Quick));
         };
         validate_open_routes_file(&path, &file)?;
         let bytes = std::io::read_to_string(file).map_err(|error| TunnelConfigError::Io {
@@ -116,11 +163,16 @@ impl TunnelMode {
                 found: saved.version,
             });
         }
-        saved
-            .tunnel
+        let tunnel = Self::from(saved.tunnel);
+        // Managed credentials are Connect-provisioned: a saved selection never
+        // outlives an unlink, an E2EE-only switch or a rotated token.
+        if matches!(tunnel, Self::Managed { .. }) {
+            return Ok(connect_managed_tunnel(state).unwrap_or(Self::Quick));
+        }
+        tunnel
             .public_url()
             .map_err(|reason| TunnelConfigError::Invalid { reason })?;
-        Ok(saved.tunnel)
+        Ok(tunnel)
     }
 
     pub fn save(&self, state: &Path) -> ConfigResult<()> {
@@ -129,7 +181,7 @@ impl TunnelMode {
         let path = routes_path(state);
         let bytes = serde_json::to_vec(&Routes {
             version: ROUTES_VERSION,
-            tunnel: self.clone(),
+            tunnel: PersistedTunnelMode::from(self),
         })
         .map_err(|error| TunnelConfigError::Corrupt {
             path: path.clone(),
@@ -288,6 +340,29 @@ fn open_routes_file(state: &Path) -> ConfigResult<Option<std::fs::File>> {
     }
 }
 
+fn connect_managed_tunnel(state: &Path) -> Option<TunnelMode> {
+    let cfg = crate::web::auth::connect_grant::ConnectConfigFile::load(state)
+        .ok()
+        .flatten()?;
+    if !cfg.linked || cfg.e2ee_only {
+        return None;
+    }
+    let tunnel_token = cfg
+        .managed_tunnel_token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())?;
+    let hostname = cfg
+        .managed_hostname
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())?;
+    let mode = TunnelMode::Managed {
+        tunnel_token,
+        hostname,
+    };
+    mode.public_url().ok()??;
+    Some(mode)
+}
+
 #[cfg(unix)]
 fn write_routes_file(state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()> {
     let dir = secure_remote_dir(state, true)?.expect("remote directory created");
@@ -299,8 +374,56 @@ fn write_routes_file(state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()
 }
 
 #[cfg(not(unix))]
-fn write_routes_file(_state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()> {
-    crate::acp::atomic_file::replace_private(path, bytes).map_err(|error| TunnelConfigError::Io {
+fn write_routes_file(state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()> {
+    use std::io::Write as _;
+
+    std::fs::create_dir_all(state).map_err(|error| TunnelConfigError::Io {
+        operation: "create",
+        path: state.to_path_buf(),
+        message: error.to_string(),
+    })?;
+    let remote_dir = crate::web::auth::persistence::remote(state).map_err(|err| match err {
+        crate::web::auth::persistence::Error::UnsafePath => TunnelConfigError::Unsafe {
+            path: state.join("remote"),
+            reason: "remote config directory must be a real directory, not a symlink or reparse point".into(),
+        },
+        crate::web::auth::persistence::Error::Io(error) => TunnelConfigError::Io {
+            operation: "create",
+            path: state.join("remote"),
+            message: error.to_string(),
+        },
+        other => TunnelConfigError::Io {
+            operation: "create",
+            path: state.join("remote"),
+            message: format!("{other:?}"),
+        },
+    })?;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(TunnelConfigError::Unsafe {
+                path: path.to_path_buf(),
+                reason: "not a regular file (symlinks are refused)".into(),
+            });
+        }
+    }
+    let tmp = remote_dir.join(format!(
+        ".routes.json.tmp-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = crate::web::auth::persistence::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_result.map_err(|error| TunnelConfigError::Io {
         operation: "write",
         path: path.to_path_buf(),
         message: error.to_string(),
@@ -469,10 +592,78 @@ fn validate_open_routes_file(path: &Path, file: &std::fs::File) -> ConfigResult<
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+enum PersistedTunnelMode {
+    Quick,
+    Named {
+        tunnel_id: String,
+        credentials_file: String,
+        hostname: String,
+    },
+    Managed {
+        tunnel_token: String,
+        hostname: String,
+    },
+    External {
+        url: String,
+    },
+}
+
+impl From<&TunnelMode> for PersistedTunnelMode {
+    fn from(mode: &TunnelMode) -> Self {
+        match mode {
+            TunnelMode::Quick => Self::Quick,
+            TunnelMode::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            } => Self::Named {
+                tunnel_id: tunnel_id.clone(),
+                credentials_file: credentials_file.clone(),
+                hostname: hostname.clone(),
+            },
+            TunnelMode::Managed {
+                tunnel_token,
+                hostname,
+            } => Self::Managed {
+                tunnel_token: tunnel_token.clone(),
+                hostname: hostname.clone(),
+            },
+            TunnelMode::External { url } => Self::External { url: url.clone() },
+        }
+    }
+}
+
+impl From<PersistedTunnelMode> for TunnelMode {
+    fn from(mode: PersistedTunnelMode) -> Self {
+        match mode {
+            PersistedTunnelMode::Quick => Self::Quick,
+            PersistedTunnelMode::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            } => Self::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            },
+            PersistedTunnelMode::Managed {
+                tunnel_token,
+                hostname,
+            } => Self::Managed {
+                tunnel_token,
+                hostname,
+            },
+            PersistedTunnelMode::External { url } => Self::External { url },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Routes {
     version: u32,
-    tunnel: TunnelMode,
+    tunnel: PersistedTunnelMode,
 }
 
 #[cfg(test)]

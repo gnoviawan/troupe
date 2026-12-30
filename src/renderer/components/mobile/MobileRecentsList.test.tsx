@@ -41,6 +41,8 @@ const {
   mockAddAgentChatTab: vi.fn()
 }))
 
+const chatOpenAsked = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/chat-open-timing', () => ({ chatOpenAsked }))
 vi.mock('@/stores/workspace-store', () => ({
   getAllLeafPanes: () => workspaceRef.current.leaves,
   useWorkspaceStore: Object.assign(
@@ -67,9 +69,9 @@ vi.mock('@/lib/clipboard-api', async (importOriginal) => ({
 
 vi.mock('sonner', () => ({ toast: { success: mockToastSuccess, error: vi.fn() } }))
 
-const mockRenameQuickChat = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/quick-chat-rename', () => ({
-  renameQuickChat: (...args: unknown[]) => mockRenameQuickChat(...args)
+const mockRenameChat = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/chat-rename', () => ({
+  renameChat: (...args: unknown[]) => mockRenameChat(...args)
 }))
 
 const mockOpenNewQuickChat = vi.hoisted(() => vi.fn())
@@ -357,6 +359,7 @@ describe('MobileRecentsList merged list', () => {
     renderList()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open one' }))
+    expect(chatOpenAsked).toHaveBeenLastCalledWith('s1')
     expect(workspaceRef.current.setActiveTab).toHaveBeenCalledWith('pane-1', 'tab-1')
     expect(onNavigate).toHaveBeenCalledTimes(1)
 
@@ -792,7 +795,7 @@ describe('MobileRecentsList quick chats', () => {
     expect(row.querySelector('[aria-current="page"]')).toBeTruthy()
   })
 
-  it('renames a quick chat from the row actions sheet; a project chat has no Rename', async () => {
+  it('renames a quick chat and a project chat from the row actions sheet; an older chat has no Rename', async () => {
     useAcpStore.setState({
       sessionIndex: [
         mockSessionIndexEntry({
@@ -801,23 +804,31 @@ describe('MobileRecentsList quick chats', () => {
           projectId: '__unassigned__',
           kind: 'quick'
         }),
-        mockSessionIndexEntry({ id: 'p1', title: 'Project notes', projectId: 'p1', cwd: '/work' })
+        mockSessionIndexEntry({ id: 'p1', title: 'Project notes', projectId: 'p1', cwd: '/work' }),
+        mockSessionIndexEntry({ id: 'o1', title: 'Older notes', projectId: '__unassigned__' })
       ],
       openHistorySession: mockOpenHistorySession,
       deleteHistorySession: mockDeleteHistorySession
     })
     renderList()
-    fireEvent.contextMenu(screen.getByRole('button', { name: /^Project notes/ }))
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^Older notes/ }))
     expect(await screen.findByRole('button', { name: 'Copy chat reference' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rename chat' })).not.toBeInTheDocument()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^Project notes/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename chat' }))
+    const projectInput = screen.getByRole('textbox', { name: 'Rename Project notes' })
+    fireEvent.change(projectInput, { target: { value: 'Login fix' } })
+    fireEvent.keyDown(projectInput, { key: 'Enter' })
+    expect(mockRenameChat).toHaveBeenCalledWith('p1', 'Login fix', 'Project notes')
 
     fireEvent.contextMenu(screen.getByRole('button', { name: /^Quick notes/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Rename chat' }))
     const input = screen.getByRole('textbox', { name: 'Rename Quick notes' })
     fireEvent.change(input, { target: { value: 'Trip plan' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(mockRenameQuickChat).toHaveBeenCalledWith('q1', 'Trip plan', 'Quick notes')
+    expect(mockRenameChat).toHaveBeenCalledWith('q1', 'Trip plan', 'Quick notes')
   })
 
   it('keeps the heading + when the quick chats are outside the loaded window', () => {
@@ -849,7 +860,7 @@ describe('MobileRecentsList quick chats', () => {
   })
 
   it('starts a second rename from the title the first rename set', async () => {
-    mockRenameQuickChat.mockImplementation((id: string, title: string) => {
+    mockRenameChat.mockImplementation((id: string, title: string) => {
       useAcpStore.setState((state) => ({
         sessionIndex: state.sessionIndex.map((entry) =>
           entry.id === id ? { ...entry, title } : entry
@@ -875,13 +886,13 @@ describe('MobileRecentsList quick chats', () => {
     fireEvent.change(first, { target: { value: 'Trip plan' } })
     // Leaving the field commits the rename and keeps the sheet open.
     fireEvent.blur(first)
-    expect(mockRenameQuickChat).toHaveBeenLastCalledWith('q1', 'Trip plan', 'Quick notes')
+    expect(mockRenameChat).toHaveBeenLastCalledWith('q1', 'Trip plan', 'Quick notes')
 
     fireEvent.click(await screen.findByRole('button', { name: 'Rename chat' }))
     const second = screen.getByRole('textbox', { name: 'Rename Trip plan' })
     expect(second).toHaveValue('Trip plan')
     fireEvent.change(second, { target: { value: 'Trip plan v2' } })
     fireEvent.keyDown(second, { key: 'Enter' })
-    expect(mockRenameQuickChat).toHaveBeenLastCalledWith('q1', 'Trip plan v2', 'Trip plan')
+    expect(mockRenameChat).toHaveBeenLastCalledWith('q1', 'Trip plan v2', 'Trip plan')
   })
 })

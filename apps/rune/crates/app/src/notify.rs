@@ -65,6 +65,10 @@ impl Default for NotifyUi {
 /// Rune's focus hook.
 pub(crate) fn on_focus(s: &mut State, focused: bool, _: &mut rune::Tx) {
     s.notify.focused = focused;
+    #[cfg(not(target_arch = "wasm32"))]
+    if !focused {
+        s.thread_window_blurred();
+    }
 }
 
 impl State {
@@ -87,16 +91,56 @@ impl State {
         if let Some(tab) = self.quick_chat_tab() {
             return Some(tab);
         }
-        if !self.workspace.ready {
+        if !self.session.workspace.ready {
             return None;
         }
-        let pane = &self.workspace.tree().active_pane_id;
-        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        let pane = &self.session.workspace.tree().active_pane_id;
+        let leaf = model::workspace::leaves(self.session.workspace.root()).into_iter().find(|l| &l.id == pane)?;
         leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()).cloned()
     }
 
     fn project_name(&self, project_id: &str) -> Option<String> {
-        self.projects.store.projects.iter().find(|p| p.id == project_id).map(|p| p.name.clone())
+        self.session.projects.store.projects.iter().find(|p| p.id == project_id).map(|p| p.name.clone())
+    }
+
+    /// The name a chat notification's body leads with (`notificationCopy`): the live session's
+    /// title, else its index row's, else a title derived from its first message (what the React
+    /// store projects into the index the moment a prompt is sent), else the host list's, else
+    /// none so the copy says "Agent Chat". A just-started chat has no host title yet; without the
+    /// derived step it would announce the placeholder.
+    pub(crate) fn chat_notice_title(&self, session_id: &str) -> Option<String> {
+        let live = self
+            .session.chat
+            .acp
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.title.as_deref())
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned);
+        if live.is_some() {
+            return live;
+        }
+        let indexed = self
+            .session.chat
+            .acp
+            .session_index
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(session_id))
+            .and_then(|entry| entry.get("title").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned);
+        if indexed.is_some() {
+            return indexed;
+        }
+        let derived = self
+            .session.chat
+            .acp
+            .messages
+            .get(session_id)
+            .and_then(|messages| model::acp::types::derived_title(messages));
+        derived.or_else(|| self.session.chats.get(session_id).and_then(|c| c.named_title()).map(str::to_owned))
     }
 
     /// One poll's notifications: settle timers, the chat snapshot, quiet terminals and the
@@ -113,10 +157,14 @@ impl State {
 
         let viewing = match self.notify_active_tab() {
             Some(Tab::AgentChat { session_id, .. }) if self.window_watched() => Some(session_id),
+            // The user looks at a chat in its own window: this one is not in front then.
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => crate::thread_window::native::watched(self),
+            #[cfg(target_arch = "wasm32")]
             _ => None,
         };
         let snapshot = chat::snapshot(
-            &self.chat.acp,
+            &self.session.chat.acp,
             viewing,
             self.notify_setting("notifyOnAgentChatTurnFinished"),
             self.notify_setting("notifyOnAgentChatNeedsYou"),
@@ -127,14 +175,13 @@ impl State {
         }
         for event in step.send {
             let session_id = event.session_id();
-            let session = self.chat.acp.sessions.get(session_id);
+            let session = self.session.chat.acp.sessions.get(session_id);
             let project = session
                 .and_then(|s| s.rest.get("projectId"))
                 .and_then(Value::as_str)
                 .and_then(|id| self.project_name(id));
-            let indexed = self.chats.get(session_id).map(|c| c.title.as_str());
-            let title = session.and_then(|s| s.title.as_deref()).filter(|t| !t.is_empty()).or(indexed);
-            let notice = chat::notice(&event, project.as_deref(), title);
+            let title = self.chat_notice_title(session_id);
+            let notice = crate::push::chat_notice(&event, project.as_deref(), title.as_deref(), self.push.hide_content);
             self.post_notice(notice);
         }
 
@@ -157,7 +204,7 @@ impl State {
         if !self.notify_setting("notifyOnTerminalIdle") {
             return;
         }
-        let Some(session) = self.terms.sessions.get(id) else { return };
+        let Some(session) = self.session.terms.sessions.get(id) else { return };
         let active = match self.notify_active_tab() {
             Some(Tab::Terminal { terminal_id, .. }) => Some(terminal_id),
             _ => None,
@@ -166,7 +213,7 @@ impl State {
             return;
         }
         let project = self.project_name(&session.project_id);
-        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
+        let name = self.session.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
         self.post_notice(term_notify::idle_notice(id, project.as_deref(), &name));
     }
 
@@ -175,13 +222,17 @@ impl State {
     /// pings.
     pub(crate) fn notify_terminal_exit(&mut self, id: &str, exit_code: Option<i32>) {
         self.notify.idle.clear(id);
-        let Some(session) = self.terms.sessions.get(id) else { return };
+        let Some(session) = self.session.terms.sessions.get(id) else { return };
         let project = self.project_name(&session.project_id);
-        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
+        let name = self.session.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
         self.post_notice(term_notify::exit_notice(id, project.as_deref(), &name, exit_code));
     }
 
     fn post_notice(&mut self, notice: Notice) {
+        // The main window posts it (`useThreadWindowEffects`): a thread window would repeat it.
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
         let kind = match &notice.target {
             Some(Target::Chat(_)) => "chat",
             Some(Target::Terminal(_)) => "terminal",
@@ -209,12 +260,12 @@ impl State {
                 self.open_chat(&session_id);
             }
             Some(Target::Terminal(terminal_id)) => {
-                let Some(project) = self.terms.sessions.get(&terminal_id).map(|s| s.project_id.clone()) else {
+                let Some(project) = self.session.terms.sessions.get(&terminal_id).map(|s| s.project_id.clone()) else {
                     return;
                 };
                 log::info!("[notify] a click shows its terminal");
                 self.route = crate::Route::Workspace;
-                if self.workspace.project() != Some(project.as_str()) {
+                if self.session.workspace.project() != Some(project.as_str()) {
                     self.select_project(&project);
                 } else {
                     self.leave_ssh_workspace_if_open();
@@ -236,10 +287,10 @@ impl State {
             self.notify.pending_terminal = None;
             return false;
         }
-        if self.workspace.project() != Some(project.as_str()) || !self.workspace.ready {
+        if self.session.workspace.project() != Some(project.as_str()) || !self.session.workspace.ready {
             return false;
         }
-        let found = model::workspace::leaves(self.workspace.root()).into_iter().find_map(|leaf| {
+        let found = model::workspace::leaves(self.session.workspace.root()).into_iter().find_map(|leaf| {
             leaf.tabs.iter().find_map(|tab| match tab {
                 Tab::Terminal { id, terminal_id: t } if t == terminal_id => Some((leaf.id.clone(), id.clone(), t.clone())),
                 _ => None,
@@ -247,8 +298,8 @@ impl State {
         });
         self.notify.pending_terminal = None;
         let Some((pane, tab, terminal_id)) = found else { return false };
-        self.workspace.select(&pane, &tab);
-        self.terms.focused = Some(terminal_id);
+        self.session.workspace.select(&pane, &tab);
+        self.session.terms.focused = Some(terminal_id);
         true
     }
 }

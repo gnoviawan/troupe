@@ -92,6 +92,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::StoreRead => drop(round_trip::<StoreReadPayload>(&label, body)),
             WsRequestType::StoreWrite => drop(round_trip::<StoreWritePayload>(&label, body)),
             WsRequestType::StoreDelete => drop(round_trip::<StoreDeletePayload>(&label, body)),
+            WsRequestType::StoreMigrateLegacyDevice => {
+                drop(round_trip::<StoreMigrateLegacyDevicePayload>(&label, body));
+            }
             WsRequestType::AddProject => drop(round_trip::<AddProjectPayload>(&label, body)),
             WsRequestType::UpdateProject => drop(round_trip::<UpdateProjectPayload>(&label, body)),
             WsRequestType::RemoveProject => drop(round_trip::<RemoveProjectPayload>(&label, body)),
@@ -100,6 +103,7 @@ fn every_ws_request_round_trips() {
                 drop(round_trip::<RecordAgentSwitchPayload>(&label, body));
             }
             WsRequestType::MarkChatRead => drop(round_trip::<ChatReadMark>(&label, body)),
+            WsRequestType::SteerPrompt => drop(round_trip::<SteerPromptPayload>(&label, body)),
             WsRequestType::CanvasReply => drop(round_trip::<WsCanvasReplyPayload>(&label, body)),
             WsRequestType::PairingCreate => {
                 let _ = round_trip::<PairingCreatePayload>(&label, body);
@@ -111,6 +115,16 @@ fn every_ws_request_round_trips() {
             WsRequestType::DevicesRevoke => drop(round_trip::<DevicesRevokePayload>(&label, body)),
             WsRequestType::DevicesApprove => drop(round_trip::<DevicesApprovePayload>(&label, body)),
             WsRequestType::DevicesReject => drop(round_trip::<DevicesRejectPayload>(&label, body)),
+            WsRequestType::DevicesSetAccess => drop(round_trip::<DevicesSetAccessPayload>(&label, body)),
+            WsRequestType::DeviceSetCanApprove => {
+                drop(round_trip::<DeviceSetCanApprovePayload>(&label, body));
+            }
+            WsRequestType::DevicesRequestChanges => {
+                let _ = round_trip::<DevicesRequestChangesPayload>(&label, body);
+            }
+            WsRequestType::DevicesRestore => drop(round_trip::<DevicesRestorePayload>(&label, body)),
+            WsRequestType::DevicesForget => drop(round_trip::<DevicesForgetPayload>(&label, body)),
+            WsRequestType::HttpInvoke => drop(round_trip::<HttpInvokeRequest>(&label, body)),
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
             }
@@ -130,12 +144,18 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "get_auth_status" => drop(round_trip::<DeviceAuthStatus>(label, body)),
         "pairing.create" => drop(round_trip::<PairingCreateReply>(label, body)),
         "push.config" => drop(round_trip::<PushConfigReply>(label, body)),
+        "steer_prompt" => drop(round_trip::<SteerPromptReply>(label, body)),
         "push.subscribe" => drop(round_trip::<PushSubscribeReply>(label, body)),
         "push.unsubscribe" => drop(round_trip::<PushUnsubscribeReply>(label, body)),
         "devices.list" => drop(round_trip::<DevicesListReply>(label, body)),
         "devices.revoke" => drop(round_trip::<DevicesRevokeReply>(label, body)),
         "devices.approve" => drop(round_trip::<DevicePublic>(label, body)),
         "devices.reject" => drop(round_trip::<DevicesRejectReply>(label, body)),
+        "devices.set_access" => drop(round_trip::<DevicePublic>(label, body)),
+        "device_set_can_approve" => drop(round_trip::<DevicePublic>(label, body)),
+        "devices.request_changes" => drop(round_trip::<DevicesRequestChangesReply>(label, body)),
+        "devices.restore" => drop(round_trip::<DevicePublic>(label, body)),
+        "devices.forget" => drop(round_trip::<DevicesForgetReply>(label, body)),
         "subscribe" | "open_persisted_session" => {
             drop(round_trip::<SessionSubscribeReply>(label, body));
         }
@@ -146,9 +166,13 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "store_read" => drop(round_trip::<StoreReadReply>(label, body)),
         "store_write" => drop(round_trip::<StoreDeviceWriteReply>(label, body)),
         "store_delete" => drop(round_trip::<StoreDeleteReply>(label, body)),
+        "store_migrate_legacy_device" => {
+            let _ = round_trip::<StoreMigrateLegacyDeviceReply>(label, body);
+        }
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
         "canvas_mount" => drop(round_trip::<WsCanvasMountReply>(label, body)),
+        "http.invoke" => drop(round_trip::<HttpInvokeReply>(label, body)),
         _ => {}
     }
 }
@@ -226,6 +250,9 @@ fn every_ws_event_round_trips() {
         if event.kind == WsEventType::UserPrompt {
             round_trip::<UserPromptEvent>(&label, &event.payload);
         }
+        if event.kind == WsEventType::UserSteer {
+            round_trip::<UserSteerEvent>(&label, &event.payload);
+        }
         if event.kind == WsEventType::DevicePaired {
             round_trip::<DevicePairedEvent>(&label, &event.payload);
         }
@@ -234,6 +261,9 @@ fn every_ws_event_round_trips() {
         }
         if event.kind == WsEventType::DeviceRevoked {
             round_trip::<DeviceRevokedEvent>(&label, &event.payload);
+        }
+        if event.kind == WsEventType::DeviceEnrolled {
+            round_trip::<DeviceEnrolledEvent>(&label, &event.payload);
         }
     }
 }
@@ -503,6 +533,8 @@ fn device_authenticate_reply_debug_redacts_enrollment_secrets() {
         protocol_version: Some(2),
         credential: Some("device-credential-secret".to_string()),
         approval_code: Some("approval-comparison-secret".to_string()),
+        changes_requested: false,
+        can_request_changes: false,
     };
     let rendered = format!("{reply:?}");
     assert!(!rendered.contains("device-credential-secret"), "{rendered}");

@@ -1,14 +1,12 @@
 //! The Settings pages in rail order: `pages/app-preferences/categories.tsx` and
-//! `pages/project-settings/categories.tsx`. A page this client does not draw yet names the unit
-//! that ports it; `pages_tests.rs` checks every id of both files is listed here.
+//! `pages/project-settings/categories.tsx`. This client draws every page; `pages_tests.rs` checks
+//! every id of both files is listed here.
 
 /// Who draws a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
     /// This client draws it.
     Here,
-    /// A later unit of the Troupe on Rune plan ports it; the page shows a placeholder.
-    Later(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +42,7 @@ const fn page(
 /// The web client's About description: it updates with its server.
 pub const WEB_ABOUT: &str = "This Troupe server, logs for bug reports, and a full reset.";
 
-pub const APP_PAGES: [Page; 14] = [
+pub const APP_PAGES: [Page; 16] = [
     page(
         "preferences",
         "Preferences",
@@ -123,6 +121,22 @@ pub const APP_PAGES: [Page; 14] = [
         Some("Agents"),
         "Monitor",
         "Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.",
+        Owner::Here,
+    ),
+    page(
+        "remote-access",
+        "Remote access",
+        Some("App"),
+        "Wifi",
+        "Open this computer from your phone or another computer, and choose what those devices can do.",
+        Owner::Here,
+    ),
+    page(
+        "privacy",
+        "Privacy",
+        Some("App"),
+        "ShieldCheck",
+        "What this host sends to the Troupe team. The anonymous ping and usage stats never contain your code, prompts, file paths or project names.",
         Owner::Here,
     ),
     page(
@@ -205,7 +219,8 @@ pub const PROJECT_PAGES: [Page; 7] = [
 ];
 
 /// Old App Preferences ids still open the page that holds their settings (`APP_PAGE_ALIASES`).
-const ALIASES: [(&str, &str); 9] = [
+const ALIASES: [(&str, &str); 10] = [
+    ("troupe-connect", "remote-access"),
     ("interface", "preferences"),
     ("notifications", "preferences"),
     ("editor", "preferences"),

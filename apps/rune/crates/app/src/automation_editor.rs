@@ -6,15 +6,23 @@
 
 use std::collections::BTreeMap;
 
+mod add_menu;
+mod add_step;
+mod canvas_keys;
+pub(crate) mod connect_banner;
+pub(crate) mod toolbar;
+
+pub(crate) use add_menu::add_menu;
+pub use add_step::AddRequest;
+
 use client::http::HttpError;
 use model::automations::draft::{self, Action, Draft, LayoutPatch};
-use model::automations::gestures::{AddPlacement, add_gesture, move_patch, remove_gesture};
-use model::automations::kinds::{chain_port, new_node};
+use model::automations::gestures::{move_patch, remove_gesture};
 use model::automations::ops::refuse_connect;
 use model::automations::routes::Call;
 use model::automations::{
-    ApplyOpsResult, Automation, Detail, Edge, NodeKind, NodePosition, NodeSpec, Op, Port, Schedule,
-    TRIGGER, Trigger,
+    ApplyOpsResult, Automation, Detail, Edge, NodePosition, NodeSpec, Op, Port, Schedule, TRIGGER,
+    Trigger,
 };
 use serde_json::Value;
 use troupe_flow::canvas::{FlowEvent, FlowState, Selection};
@@ -68,7 +76,18 @@ pub struct EditorUi {
     pub flow: FlowState,
     pub inspected: Option<String>,
     pub fields: Fields,
-    pub adding: bool,
+    /// Agent timeout and attempts, and MCP argument rows.
+    pub step: crate::automation_step_fields::StepFields,
+    /// The trigger inspector's Next runs preview.
+    pub runs_preview: crate::automation_schedule::Preview,
+    /// The open Runs select, Schedule select, Run at picker, or schema kind select.
+    pub menu: Option<&'static str>,
+    /// The agent Output schema section is expanded.
+    pub schema_open: bool,
+    /// The open add menu's request (`adding`).
+    pub adding: Option<AddRequest>,
+    /// The add menu's "Search steps".
+    pub add_query: rune::TextEdit,
     pub dock_open: bool,
 }
 
@@ -84,7 +103,12 @@ impl EditorUi {
             flow: FlowState::default(),
             inspected: None,
             fields: Fields::default(),
-            adding: false,
+            step: crate::automation_step_fields::StepFields::default(),
+            runs_preview: crate::automation_schedule::Preview::default(),
+            menu: None,
+            schema_open: false,
+            adding: None,
+            add_query: rune::TextEdit::default(),
             dock_open: false,
         }
     }
@@ -121,18 +145,18 @@ fn message(error: &HttpError) -> (String, Option<String>) {
 
 impl State {
     pub fn automation_edit(&mut self) {
-        let Some(detail) = self.automations.detail.data.clone() else {
+        let Some(detail) = self.session.automations.detail.data.clone() else {
             return;
         };
         log::info!("[automations] editing {}", detail.automation.id);
-        self.automations.chosen = Some(detail.automation.id.clone());
-        self.automations.editing = Some(detail.automation.id.clone());
-        self.automations.editor = Some(EditorUi::new(&detail));
+        self.session.automations.chosen = Some(detail.automation.id.clone());
+        self.session.automations.editing = Some(detail.automation.id.clone());
+        self.session.automations.editor = Some(EditorUi::new(&detail));
     }
 
     /// Close; with unsaved edits, after the discard confirm.
     pub fn automation_close_editor(&mut self) {
-        let Some(editor) = &self.automations.editor else {
+        let Some(editor) = &self.session.automations.editor else {
             return;
         };
         if editor.saving {
@@ -141,24 +165,24 @@ impl State {
         if editor.draft.dirty() {
             self.overlays.open(DISCARD_CONFIRM);
         } else {
-            self.automations.editing = None;
-            self.automations.editor = None;
+            self.session.automations.editing = None;
+            self.session.automations.editor = None;
         }
     }
 
     pub fn automation_discard_and_close(&mut self) {
         self.close(DISCARD_CONFIRM);
-        self.automations.editing = None;
-        self.automations.editor = None;
+        self.session.automations.editing = None;
+        self.session.automations.editor = None;
     }
 
     /// Applies a gesture; says why when it cannot.
-    fn edit_apply(&mut self, ops: Vec<Op>, layout: LayoutPatch) -> bool {
-        let Some(editor) = self.automations.editor.as_mut() else {
+    pub(crate) fn edit_apply(&mut self, ops: Vec<Op>, layout: LayoutPatch) -> bool {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return false;
         };
         if editor.saving {
-            self.toast_later_text(SAVING);
+            self.toast_info(SAVING);
             return false;
         }
         match draft::plan_gesture(&editor.draft, ops, layout) {
@@ -177,7 +201,7 @@ impl State {
         }
     }
 
-    fn toast_later_text(&mut self, words: &str) {
+    fn toast_info(&mut self, words: &str) {
         self.toasts
             .push(self.now, ui::overlay::ToastKind::Info, words, None);
     }
@@ -196,7 +220,7 @@ impl State {
 
     fn edit_history(&mut self, action: Action) {
         let now = self.now;
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         if editor.saving {
@@ -206,16 +230,21 @@ impl State {
         editor.preview_due = Some((editor.draft.pending_rev, now + PREVIEW_DELAY));
         if let Some(id) = editor.inspected.clone() {
             editor.fields = fields_of(&editor.draft, &id);
+            if let Some(spec) = editor.draft.doc.graph.node(&id).map(|node| node.spec.clone()) {
+                crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
+            }
         }
     }
 
     /// The canvas in edit mode.
     pub fn automation_flow_event(&mut self, event: FlowEvent) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
         match event {
+            // A box selects cards without opening one (`selectionOnDrag`).
+            FlowEvent::Select(Some(Selection::Cards(_))) => {}
             FlowEvent::Select(selection) => {
                 self.automation_commit_fields();
                 let card = match selection {
@@ -242,7 +271,7 @@ impl State {
                 };
                 let edge = Edge { from, port, to };
                 if let Some(refusal) = refuse_connect(&graph, &edge) {
-                    self.toast_later_text(refusal.message());
+                    self.toast_info(refusal.message());
                     return;
                 }
                 self.edit_apply(vec![Op::Connect { edge }], LayoutPatch::new());
@@ -250,20 +279,65 @@ impl State {
         }
     }
 
+    /// The connect banner's Cancel: an edge being drawn is dropped.
+    pub fn automation_cancel_connect(&mut self) {
+        if let Some(editor) = self.session.automations.editor.as_mut()
+            && editor.flow.cancel_connect()
+        {
+            log::info!("[automations] cancelled drawing an edge");
+        }
+    }
+
     pub fn automation_inspect(&mut self, card: Option<String>) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let id = card.as_deref().unwrap_or("");
+        // An agent step opening lists the agents again, as `AgentForm` mounting does.
+        let opening_agent = self.session.automations.editor.as_ref().filter(|editor| editor.inspected != card).and_then(|editor| {
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::Agent { agent_id, .. } => Some(agent_id.clone()),
+                _ => None,
+            }
+        });
+        let mcp = self.session.automations.editor.as_ref().and_then(|editor| {
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::McpTool {
+                    server_id, tool, ..
+                } => Some((server_id.clone(), tool.clone())),
+                _ => None,
+            }
+        });
+        let schema = mcp.as_ref().and_then(|(server_id, tool)| {
+            crate::automation_step_fields::tool_input_schema(
+                &self.session.chat.acp.mcp_tools,
+                server_id,
+                tool,
+            )
+        });
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
-        editor.fields = card
-            .as_deref()
-            .map(|id| fields_of(&editor.draft, id))
-            .unwrap_or_default();
+        if editor.inspected != card {
+            editor.menu = None;
+            editor.schema_open = false;
+        }
+        editor.step = crate::automation_step_fields::load(&editor.draft, id);
+        if let Some(schema) = schema {
+            crate::automation_step_fields::ensure_schema_args(&mut editor.step, &schema);
+        }
+        editor.fields = if id.is_empty() {
+            Fields::default()
+        } else {
+            fields_of(&editor.draft, id)
+        };
         editor.inspected = card;
+        if let Some(agent_id) = opening_agent {
+            self.agents_load();
+            self.agent_models_read(&agent_id);
+        }
     }
 
     /// The inspector's text into the draft, as one `update_node` or `set_trigger`.
     pub fn automation_commit_fields(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         let id = editor.fields.card.clone();
@@ -294,6 +368,24 @@ impl State {
                             timezone: editor.fields.b.text.clone(),
                         },
                     },
+                    Trigger::Schedule {
+                        schedule: Schedule::At { at },
+                    } => {
+                        let offset = crate::automations_view::offset_min();
+                        let shown = model::automations::format::local_input(*at, offset);
+                        let next = if editor.fields.a.text.trim() == shown {
+                            *at
+                        } else {
+                            model::automations::format::parse_local_input(
+                                editor.fields.a.text.trim(),
+                                offset,
+                            )
+                            .unwrap_or(*at)
+                        };
+                        Trigger::Schedule {
+                            schedule: Schedule::At { at: next },
+                        }
+                    }
                     other => other.clone(),
                 };
                 if trigger != editor.draft.doc.trigger {
@@ -305,122 +397,60 @@ impl State {
         let Some(node) = editor.draft.doc.graph.node(&id) else {
             return;
         };
-        let spec = spec_from(&node.spec, &editor.fields);
+        let mut spec = spec_from(&node.spec, &editor.fields);
+        let schema = match &spec {
+            NodeSpec::McpTool { server_id, tool, .. } => {
+                crate::automation_step_fields::tool_input_schema(
+                    &self.session.chat.acp.mcp_tools,
+                    server_id,
+                    tool,
+                )
+            }
+            _ => None,
+        };
+        if let Some(schema) = &schema {
+            crate::automation_step_fields::ensure_schema_args(&mut editor.step, schema);
+        }
+        crate::automation_step_fields::apply(&mut spec, &editor.step, schema.as_ref());
         let label = editor.fields.label.text.trim().to_owned();
         let label = (!label.is_empty() && label != node.label).then_some(label);
-        let spec = (spec != node.spec).then_some(spec);
+        let changed = spec != node.spec;
+        let spec = changed.then_some(spec);
         if label.is_some() || spec.is_some() {
             self.edit_apply(vec![Op::UpdateNode { id, label, spec }], LayoutPatch::new());
         }
     }
 
-    /// A choice the inspector makes at once (a method, an operator, a trigger kind).
-    pub fn automation_set_spec(&mut self, id: &str, change: impl FnOnce(&mut NodeSpec)) {
-        self.automation_commit_fields();
-        let Some(node) = self
-            .automations
-            .editor
-            .as_ref()
-            .and_then(|e| e.draft.doc.graph.node(id))
-        else {
+    /// The schema JSON box shows the spec after a kind change, Add field, or undo.
+    pub(crate) fn sync_inspected_schema_json(&mut self, id: &str) {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
-        let mut spec = node.spec.clone();
-        change(&mut spec);
-        if spec != node.spec {
-            self.edit_apply(
-                vec![Op::UpdateNode {
-                    id: id.to_owned(),
-                    label: None,
-                    spec: Some(spec),
-                }],
-                LayoutPatch::new(),
-            );
-        }
-    }
-
-    pub fn automation_set_trigger(&mut self, trigger: Trigger) {
-        let same = self
-            .automations
-            .editor
-            .as_ref()
-            .is_none_or(|e| e.draft.doc.trigger == trigger);
-        if !same && self.edit_apply(vec![Op::SetTrigger { trigger }], LayoutPatch::new()) {
-            self.automation_inspect(Some(TRIGGER.to_owned()));
-        }
-    }
-
-    /// Adds a step of `kind`: after the selected card's chain port when it has a free one,
-    /// else below the cards.
-    pub fn automation_add(&mut self, kind: NodeKind) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        if editor.inspected.as_deref() != Some(id) {
             return;
         };
-        editor.adding = false;
-        let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
-        let drawn = model::automations::layout::place_nodes(&graph, &layout);
-        // With nothing inspected a step goes after the trigger while its output is free, as
-        // the trigger card's dangling "+" adds it in React.
-        let anchor = editor
-            .inspected
-            .clone()
-            .or_else(|| Some(TRIGGER.to_owned()));
-        let from = anchor.filter(|id| drawn.contains_key(id)).and_then(|id| {
-            let kind_of = graph.node(&id).map(|n| n.spec.kind());
-            let port = if id == TRIGGER {
-                Some(Port::Out)
-            } else {
-                kind_of.and_then(chain_port)
-            }?;
-            let used = graph.edges.iter().any(|e| e.from == id && e.port == port);
-            (!used).then_some((id, port))
-        });
-        let at = match &from {
-            Some((id, _)) => {
-                let p = drawn[id];
-                NodePosition {
-                    x: p.x + 192.0 + 80.0,
-                    y: p.y,
-                }
-            }
-            None => {
-                let bottom = drawn.values().map(|p| p.y).fold(0.0, f64::max);
-                let left = drawn.values().map(|p| p.x).fold(f64::INFINITY, f64::min);
-                NodePosition {
-                    x: if left.is_finite() { left } else { 0.0 },
-                    y: bottom + 120.0,
-                }
-            }
+        let Some(spec) = editor.draft.doc.graph.node(id).map(|node| node.spec.clone()) else {
+            return;
         };
-        let node = new_node(kind, &graph);
-        let id = node.id.clone();
-        let (ops, patch) = add_gesture(
-            &graph,
-            &layout,
-            &node,
-            chain_port(kind),
-            &AddPlacement {
-                at,
-                from,
-                split: None,
-            },
-        );
-        if self.edit_apply(ops, patch) {
-            if let Some(editor) = self.automations.editor.as_mut() {
-                editor.flow.selection = Some(Selection::Card(id.clone()));
-            }
-            self.automation_inspect(Some(id));
-        }
+        crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
     }
 
-    /// Deletes the selected card or edge; React's editor asks nothing (Undo brings it back).
+    /// Deletes the selected cards or edge (`removeSelected`); React's editor asks nothing
+    /// (Undo brings it back), and the trigger stays.
     pub fn automation_delete_selected(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
+        if editor.saving {
+            return;
+        }
         let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
         let (nodes, edges): (Vec<String>, Vec<Edge>) = match &editor.flow.selection {
             Some(Selection::Card(id)) if id != TRIGGER => (vec![id.clone()], Vec::new()),
+            Some(Selection::Cards(ids)) => (
+                ids.iter().filter(|id| *id != TRIGGER).cloned().collect(),
+                Vec::new(),
+            ),
             Some(Selection::Wire(key)) => (
                 Vec::new(),
                 graph
@@ -434,16 +464,47 @@ impl State {
         };
         let (ops, patch) = remove_gesture(&graph, &layout, &nodes, &edges);
         if !ops.is_empty() && self.edit_apply(ops, patch) {
-            if let Some(editor) = self.automations.editor.as_mut() {
+            if let Some(editor) = self.session.automations.editor.as_mut() {
                 editor.flow.selection = None;
             }
             self.automation_inspect(None);
         }
     }
 
+    /// Adds a row for each schema property of the open MCP step.
+    ///
+    /// The tool list can arrive after the card is open. The form then uses the
+    /// schema, so the rows have to exist before the next paint.
+    pub(crate) fn seed_open_mcp_schema(&mut self) -> bool {
+        let Some((server_id, tool)) = self.session.automations.editor.as_ref().and_then(|editor| {
+            let id = editor.inspected.as_deref()?;
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::McpTool { server_id, tool, .. } => {
+                    Some((server_id.clone(), tool.clone()))
+                }
+                _ => None,
+            }
+        }) else {
+            return false;
+        };
+        let Some(schema) = crate::automation_step_fields::tool_input_schema(
+            &self.session.chat.acp.mcp_tools,
+            &server_id,
+            &tool,
+        ) else {
+            return false;
+        };
+        let Some(editor) = self.session.automations.editor.as_mut() else {
+            return false;
+        };
+        let before = editor.step.args.len();
+        crate::automation_step_fields::ensure_schema_args(&mut editor.step, &schema);
+        editor.step.args.len() != before
+    }
+
     /// Sends the dry run once the gestures settle.
     pub(crate) fn automation_editor_tick(&mut self, now: f64) -> Option<f64> {
-        let editor = self.automations.editor.as_mut()?;
+        let editor = self.session.automations.editor.as_mut()?;
         let (rev, due) = editor.preview_due?;
         if rev != editor.draft.pending_rev {
             editor.preview_due = None;
@@ -469,7 +530,7 @@ impl State {
 
     pub fn automation_save(&mut self) {
         self.automation_commit_fields();
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         if editor.saving || !editor.draft.dirty() {
@@ -498,7 +559,7 @@ impl State {
     }
 
     pub fn automation_editor_approve(&mut self) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         editor.approving = true;
@@ -508,7 +569,7 @@ impl State {
 
     /// The positions this draft moved, onto `head`'s layout.
     fn save_layout(&mut self, head: &Automation) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let changed = draft::changed_positions(&editor.draft.base.layout, &editor.draft.layout);
@@ -530,7 +591,7 @@ impl State {
     }
 
     fn edit_saved(&mut self, automation: Automation, requeue: Option<LayoutPatch>) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         let issues = editor.draft.issues.clone();
@@ -548,7 +609,7 @@ impl State {
     }
 
     fn rebase(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let id = editor.draft.base.id.clone();
@@ -563,7 +624,7 @@ impl State {
     /// Sends a call for the open editor's automation; its reply names that automation.
     fn edit_send(&mut self, call: Call, fetch: EditFetch) {
         let Some(id) = self
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .map(|e| e.draft.base.id.clone())
@@ -582,7 +643,7 @@ impl State {
         result: Result<Value, HttpError>,
     ) {
         let open = self
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .map(|e| e.draft.base.id.as_str());
@@ -593,7 +654,7 @@ impl State {
         match tag {
             EditFetch::Preview { pending_rev } => {
                 let current = self
-                    .automations
+                    .session.automations
                     .editor
                     .as_ref()
                     .is_some_and(|e| e.draft.pending_rev == pending_rev && !e.saving);
@@ -603,7 +664,7 @@ impl State {
                 match result {
                     Ok(data) => match serde_json::from_value::<Detail>(data) {
                         Ok(detail) => {
-                            let editor = self.automations.editor.as_mut().expect("editor");
+                            let editor = self.session.automations.editor.as_mut().expect("editor");
                             if detail.automation.graph != editor.draft.doc.graph {
                                 log::warn!("[automations] local op mirror drifted from the host");
                             }
@@ -626,7 +687,7 @@ impl State {
                             self.rebase();
                         } else {
                             log::warn!("[automations] dry run refused: {text}");
-                            let editor = self.automations.editor.as_mut().expect("editor");
+                            let editor = self.session.automations.editor.as_mut().expect("editor");
                             editor.refusal = Some((pending_rev, text));
                         }
                     }
@@ -635,7 +696,7 @@ impl State {
             EditFetch::Save => match result {
                 Ok(data) => match serde_json::from_value::<ApplyOpsResult>(data) {
                     Ok(saved) => {
-                        if let Some(editor) = self.automations.editor.as_mut() {
+                        if let Some(editor) = self.session.automations.editor.as_mut() {
                             editor.draft.issues = saved.issues.clone();
                         }
                         self.save_layout(&saved.automation);
@@ -645,7 +706,7 @@ impl State {
                 Err(e) => {
                     let (text, code) = message(&e);
                     if code.as_deref() == Some("revision_conflict") {
-                        if let Some(editor) = self.automations.editor.as_mut() {
+                        if let Some(editor) = self.session.automations.editor.as_mut() {
                             editor.saving = false;
                         }
                         self.rebase();
@@ -661,7 +722,7 @@ impl State {
                         self.edit_failed(&format!("Could not load the latest version: {e}"))
                     }
                     (AfterHead::Rebase, Ok(head)) => {
-                        let editor = self.automations.editor.as_mut().expect("editor");
+                        let editor = self.session.automations.editor.as_mut().expect("editor");
                         let by = editor.by.clone();
                         editor.saving = false;
                         editor.draft = draft::reduce(
@@ -675,12 +736,12 @@ impl State {
                     }
                     (AfterHead::SaveLayout, Ok(head)) => {
                         let base = self
-                            .automations
+                            .session.automations
                             .editor
                             .as_ref()
                             .map(|e| e.draft.base.revision);
                         if Some(head.automation.revision) != base {
-                            if let Some(editor) = self.automations.editor.as_mut() {
+                            if let Some(editor) = self.session.automations.editor.as_mut() {
                                 editor.saving = false;
                             }
                             self.rebase();
@@ -700,7 +761,7 @@ impl State {
                 }
             }
             EditFetch::Approve => {
-                if let Some(editor) = self.automations.editor.as_mut() {
+                if let Some(editor) = self.session.automations.editor.as_mut() {
                     editor.approving = false;
                 }
                 if let Err(e) = result {
@@ -712,7 +773,7 @@ impl State {
     }
 
     fn edit_failed(&mut self, text: &str) {
-        if let Some(editor) = self.automations.editor.as_mut() {
+        if let Some(editor) = self.session.automations.editor.as_mut() {
             editor.saving = false;
         }
         self.toast_error(text, "");

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::ConfirmVariant;
 use ui::settings::{card, described, notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -122,10 +122,25 @@ fn submit_project_origin(s: &mut State) {
 fn ready<P: serde::de::DeserializeOwned>(s: &State, t: &Tokens, which: Which) -> Result<P, El> {
     match &s.policies.scope(Kind::Browser, which).resource {
         Resource::Loading => Err(pv::loading(t, LOADING)),
-        Resource::Error(f) => Err(pv::failure(t, "browser-error", &crate::settings_policy::describe(Kind::Browser, f))),
+        Resource::Error(f) => Err(unavailable(t, which, &crate::settings_policy::describe(Kind::Browser, f))),
         Resource::Ready(policy) => serde_json::from_value(policy.clone())
             .map_err(|_| pv::failure(t, "browser-error", "Troupe could not read the browser rules this host sent.")),
     }
+}
+
+/// A failed read: what went wrong, where the rules live, and Try again to read them again.
+fn unavailable(t: &Tokens, which: Which, message: &str) -> El {
+    let body = format!("{message} The rules are kept on the computer Troupe runs on. Try again, and if it keeps failing, restart Troupe on that computer.");
+    let retry = Button::new("Try again")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .build(t)
+        .key("browser-retry")
+        .on_press(move |s: &mut State| {
+            log::info!("[settings] browser rules: try again ({which:?})");
+            s.policy_open(Kind::Browser, which);
+        });
+    ui::settings::toned_notice_with(t, "browser-error", ui::settings::Tone::Danger, &body, Some(retry)).role("alert")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -154,10 +169,10 @@ fn preapprovals(
                 .key("words")
                 .min_w(0.0)
                 .gap(4.0)
-                .wrap()
-                .child(text(p.action.label()).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
-                .child(text("on").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
-                .child(text(p.origin.clone()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap());
+                .flex_wrap()
+                .child(text(p.action.label()).font(TEXT_XS).color(c.foreground))
+                .child(text("on").font(TEXT_XS).color(c.muted_foreground))
+                .child(text(p.origin.clone()).font(MONO_XS).color(c.foreground).wrap());
             Entry {
                 key: format!("{}|{}", p.action.as_str(), p.origin),
                 words,
@@ -167,7 +182,7 @@ fn preapprovals(
         })
         .collect();
     let labels: Vec<&str> = actions.iter().map(|a| a.label()).collect();
-    let select = crate::settings_pages::select_raw(s, t, layer, action_key, "Action to pre-approve", &labels, Some(s.policies.pick(action_key)), move |s, i| {
+    let select = crate::settings_pages::select_raw(s, t, phone, layer, action_key, "Action to pre-approve", &labels, Some(s.policies.pick(action_key)), move |s, i| {
         s.policies.set_pick(action_key, i);
     });
     let select = if phone { select.w_full() } else { select.w(240.0) };
@@ -198,6 +213,9 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>)
     out.push(described(t, "browser-ask", "Ask first", "", vec![], vec![card(t, "browser-ask-card", vec![
         pv::switch(t, k, w, "browser-site-prompt", "Ask before opening new sites", "On: an agent asks you before it opens a site for the first time. Off: agents open public sites and devices on your local network without asking. Sign-ins, payments, uploads and downloads follow their own rules.", policy.ask_before_opening_sites, locked, |enabled| json!({ "op": "set_ask_before_opening_sites", "enabled": enabled })),
         pv::switch(t, k, w, "browser-password-prompt", "Ask before an agent submits a password", "On: an agent asks you before it signs in to a site.", policy.ask_before_password_submit, locked, |enabled| json!({ "op": "set_ask_before_password_submit", "enabled": enabled })),
+    ])]));
+    out.push(described(t, "browser-effect", "Agent effect", "", vec![], vec![card(t, "browser-effect-card", vec![
+        pv::switch(t, k, w, "browser-agent-effect", "Show the agent effect", "On: a moving pixel pattern covers an agent's browser tab while the agent works in it, and stops when the agent is done. Off: no pattern; the agent bar and Stop button still show.", policy.show_agent_overlay, locked, |enabled| json!({ "op": "set_show_agent_overlay", "enabled": enabled })),
     ])]));
     out.push(preapprovals(
         s,
@@ -271,7 +289,7 @@ pub fn project_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
     if let Some(error) = scope.error(SWITCH) {
         signin.push(pv::failure(t, "browser-switch-error", error));
     }
-    signin.push(text("Changes on this page save as you make them.").key("footnote").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground));
+    signin.push(text("Changes on this page save as you make them.").key("footnote").font(TEXT_XS).color(t.colors.muted_foreground));
     out.push(described(t, "browser-signin", "Sign-in", "", vec![], signin));
     let c = &t.colors;
     let allow = policy
@@ -279,7 +297,7 @@ pub fn project_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
         .iter()
         .map(|origin| Entry {
             key: origin.clone(),
-            words: text(origin.clone()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate(),
+            words: text(origin.clone()).font(MONO_XS).color(c.foreground).single_line().truncate(),
             remove_label: format!("Remove {origin}"),
             remove: json!({ "op": "remove_origin", "origin": origin }),
         })

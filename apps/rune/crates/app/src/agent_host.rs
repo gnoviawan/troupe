@@ -22,8 +22,13 @@ impl State {
                 WsRequestType::SpawnAgent,
                 json!({ "config": config, "projectId": project_id, "sessionId": session_id }),
             ),
-            Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, .. } => {
+            Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, session_kind, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "cwd": cwd, "mcpServers": mcp_servers, "ephemeral": ephemeral });
+                // A quick chat's agent switch: the host keeps the chat's folder (`cwd`), or
+                // mints one when it is empty.
+                if session_kind.as_deref() == Some("quick") {
+                    payload["kind"] = json!("quick");
+                }
                 if *promotable {
                     payload["promotable"] = json!(true);
                 }
@@ -39,6 +44,11 @@ impl State {
             Effect::RespondElicitation { agent_id, request_id, action } => (
                 WsRequestType::RespondElicitation,
                 json!({ "agentId": agent_id, "requestId": request_id, "action": action }),
+            ),
+            Effect::Logout { agent_id } => (WsRequestType::LogoutAgent, json!({ "agentId": agent_id })),
+            Effect::AnswerBrowserConsent { request_id, option_id, agent_id, .. } => (
+                WsRequestType::RespondPermission,
+                json!({ "agentId": agent_id, "requestId": request_id, "optionId": option_id }),
             ),
             Effect::Authenticate { agent_id, method_id, input, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "methodId": method_id });
@@ -69,13 +79,13 @@ impl State {
             // row and GitHub links go only when the host confirms a delete
             // (`session_command_settled`), never on an index reload's close.
             Effect::CloseChatTab { session_id } => {
-                let roots = std::iter::once(self.workspace.root()).chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root));
+                let roots = std::iter::once(self.session.workspace.root()).chain(self.session.workspace.store.parked_trees.values().map(|tree| &tree.root));
                 let tab = roots.flat_map(model::workspace::leaves).flat_map(|leaf| leaf.tabs.iter()).find_map(|tab| match tab {
                     model::workspace::Tab::AgentChat { id, session_id: shown, .. } if shown == session_id => Some(id.clone()),
                     _ => None,
                 });
                 if let Some(tab) = tab {
-                    self.workspace.step(model::workspace::Event::RemoveTab(tab));
+                    self.session.workspace.step(model::workspace::Event::RemoveTab(tab));
                 }
                 return None;
             }
@@ -118,26 +128,26 @@ impl State {
                 log::info!("[chat] the tab of {from} now shows {to}");
                 self.move_session_temps(from, to);
                 self.move_session_card(from, to);
-                self.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
+                self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
                 return None;
             }
-            Effect::DeleteSessionTempFiles { session_id } => {
-                self.delete_session_temps(session_id);
+            Effect::DeleteSessionTempFiles { session_id, deleted, queued } => {
+                self.delete_session_temps(session_id, *deleted, queued);
                 // The chat closed: its worktree card and finished progress go with it.
                 self.forget_session_card(session_id);
                 return None;
             }
             Effect::RevealChatTab { session_id } => {
-                self.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), None));
+                self.session.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), None));
                 return None;
             }
-            Effect::Toast { level, message } => {
+            Effect::Toast { level, message, detail } => {
                 let kind = match level.as_str() {
                     "error" => ui::overlay::ToastKind::Error,
                     "success" => ui::overlay::ToastKind::Success,
                     _ => ui::overlay::ToastKind::Warning,
                 };
-                self.toasts.push(self.now, kind, message, None);
+                self.toasts.push(self.now, kind, message, detail.as_deref());
                 return None;
             }
             Effect::ActionResolved { value, .. } => {
@@ -171,7 +181,10 @@ impl State {
                 if let Effect::DeleteSessionPayload { session_id } = &effect
                     && self.settle_delete(session_id)
                 {
-                    self.chats.remove(session_id);
+                    self.session.chats.remove(session_id);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    crate::thread_window::native::end_chat(self, session_id);
+                    self.remove_offline_cached_chat(session_id);
                     self.github_unlink_chat(session_id);
                 }
                 self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null)));

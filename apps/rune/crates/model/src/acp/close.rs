@@ -31,6 +31,8 @@ impl State {
     fn finish_close(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: session_id.to_owned(),
+            deleted: false,
+            queued: Vec::new(),
         });
         if let Some(session) = self.sessions.get_mut(session_id) {
             session.status = SessionStatus::Closed;
@@ -48,6 +50,9 @@ impl State {
         self.pending_elicitations
             .retain(|_, pending| pending.session_id != session_id);
         self.prompt_queues.remove(session_id);
+        // Held steers live outside the queue: they go with it.
+        self.book.parked_steers.remove(session_id);
+        self.book.steers.remove(session_id);
         self.suppress_queue_flush.remove(session_id);
         if self.sessions.contains_key(session_id) && self.messages.contains_key(session_id) {
             fx.push(Effect::PersistSession {
@@ -124,6 +129,8 @@ impl State {
         });
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: session_id.to_owned(),
+            deleted: true,
+            queued: Vec::new(),
         });
     }
 

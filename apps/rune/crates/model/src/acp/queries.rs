@@ -49,14 +49,65 @@ pub fn config_id_from_reuse_key(key: &str) -> &str {
     parse_reuse_key(key).config_id
 }
 
-/// `lastOwnUserPromptBlocks`: the blocks of the chat's last user prompt that
-/// is neither a subagent wake nor spliced pre-switch history.
-pub fn last_own_user_prompt_blocks(messages: &[ChatMessage]) -> Option<&[Value]> {
+/// The `rest` key under which a restored or echoed prompt keeps the skills its wire framing
+/// named, as `[{ "name", "path" }]`.
+pub(crate) const WIRE_SKILLS_KEY: &str = "wireSkills";
+
+/// The skills (name, `SKILL.md` path) a restored or echoed user prompt was framed with. The
+/// display blocks show them as chips without a path, so a Retry takes the paths from here and
+/// sends the original skills header again.
+#[must_use]
+pub fn wire_skills(message: &ChatMessage) -> Vec<(String, String)> {
+    message
+        .rest
+        .get(WIRE_SKILLS_KEY)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|skill| {
+            Some((
+                skill.get("name")?.as_str()?.to_owned(),
+                skill.get("path")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// A user message that opened its turn: not a subagent wake and not steered (a steer joined a
+/// running turn instead of opening one, so Retry re-sends the turn's prompt, as
+/// `useLastUserBlocks` does).
+#[must_use]
+pub fn opens_turn(message: &ChatMessage) -> bool {
+    super::subagent_update::is_user_turn(message) && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
+}
+
+/// A user prompt of this chat's own: one that opened its turn, not spliced pre-switch history.
+pub(super) fn own_prompt(message: &ChatMessage) -> bool {
+    opens_turn(message) && !message.id.starts_with(SPLICE_PREFIX)
+}
+
+/// The chat's last user prompt that is neither a subagent wake nor spliced pre-switch history.
+#[must_use]
+pub fn last_own_user_prompt(messages: &[ChatMessage]) -> Option<&ChatMessage> {
     messages
         .iter()
         .rev()
-        .find(|message| super::subagent_update::is_user_turn(message) && !message.id.starts_with(SPLICE_PREFIX))
-        .map(|message| message.blocks.as_slice())
+        .find(|message| own_prompt(message))
+}
+
+/// `lastOwnUserPromptBlocks`: the blocks of the chat's last user prompt that
+/// is neither a subagent wake nor spliced pre-switch history.
+pub fn last_own_user_prompt_blocks(messages: &[ChatMessage]) -> Option<&[Value]> {
+    last_own_user_prompt(messages).map(|message| message.blocks.as_slice())
+}
+
+/// The id of the chat's last own user prompt (the turn a stopped chat's Retry sends again).
+pub fn last_own_user_prompt_id(messages: &[ChatMessage]) -> Option<&str> {
+    messages
+        .iter()
+        .rev()
+        .find(|message| own_prompt(message))
+        .map(|message| message.id.as_str())
 }
 
 impl State {

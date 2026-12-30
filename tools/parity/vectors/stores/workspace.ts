@@ -149,6 +149,13 @@ export const workspaceScenarios: Scenario[] = [
     steps: [ev('moveTabToNewSplit', 'chat-s9', 'c', 'gone', 'center')]
   },
   {
+    name: 'move_only_tab_to_own_edge',
+    initial: threePanes,
+    steps: (['left', 'right', 'top', 'bottom'] as const)
+      .map((edge) => ev('moveTabToNewSplit', 'chat-s9', 'c', 'c', edge))
+      .concat(ev('moveTabToNewSplit', 'chat-s9', 'c', 'gone', 'left'))
+  },
+  {
     name: 'move_tab_to_new_split_same_direction',
     initial: twoPanes,
     steps: [
@@ -262,6 +269,38 @@ export const workspaceScenarios: Scenario[] = [
       ev('renameEditorTab', '/none.ts', '/q.ts'),
       ev('clearEditorTabs')
     ]
+  },
+  {
+    name: 'rename_editor_tab_in_every_pane',
+    initial: {
+      root: split(
+        's1',
+        'horizontal',
+        [
+          leaf('a', [edit('/x.ts'), edit('/a.ts')], 'edit-/a.ts'),
+          leaf('b', [edit('/x.ts'), edit('/y.ts')], 'edit-/x.ts')
+        ],
+        [50, 50]
+      ),
+      activePaneId: 'a'
+    },
+    steps: [ev('renameEditorTab', '/x.ts', '/r.ts'), ev('renameEditorTab', '/r.ts', '/y.ts')]
+  },
+  {
+    name: 'rename_editor_tab_drops_destination_in_every_pane',
+    initial: {
+      root: split(
+        's1',
+        'horizontal',
+        [
+          leaf('a', [edit('/a.ts'), edit('/c.ts')], 'edit-/a.ts'),
+          leaf('b', [edit('/a.ts'), edit('/c.ts')], 'edit-/c.ts')
+        ],
+        [50, 50]
+      ),
+      activePaneId: 'b'
+    },
+    steps: [ev('renameEditorTab', '/a.ts', '/c.ts')]
   },
   {
     name: 'browser_and_agent_browser_tabs',
@@ -417,6 +456,37 @@ export const workspaceScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'load_project_workspace_flattens_an_unwrapped_split',
+    initial: oneTab,
+    steps: [
+      ev(
+        'loadProjectWorkspace',
+        split(
+          's',
+          'horizontal',
+          [
+            leaf('a', [edit('/a.ts')], 'edit-/a.ts'),
+            split(
+              'v',
+              'vertical',
+              [
+                split(
+                  'inner',
+                  'horizontal',
+                  [leaf('b', [edit('/b.ts')], 'edit-/b.ts'), leaf('c', [term('1')], 'term-1')],
+                  [25, 75]
+                )
+              ],
+              [100]
+            )
+          ],
+          [40, 60]
+        ),
+        'c'
+      )
+    ]
+  },
+  {
     name: 'sync_editor_tabs',
     initial: {
       root: split(
@@ -437,6 +507,11 @@ export const workspaceScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'sync_editor_tabs_with_stale_focus',
+    initial: { ...twoPanes, activePaneId: 'gone' },
+    steps: [ev('syncEditorTabs', ['/new.ts'])]
+  },
+  {
     name: 'remap_terminal_tabs',
     initial: {
       root: split(
@@ -454,6 +529,19 @@ export const workspaceScenarios: Scenario[] = [
       ev('remapTerminalTabs', {}),
       ev('remapTerminalTabs', { '': 'x', old3: '' }),
       ev('remapTerminalTabs', { old1: 'new1', old2: 'new2' })
+    ]
+  },
+  {
+    name: 'remap_terminal_tabs_overlapping',
+    initial: {
+      root: leaf('p', [term('A'), term('B'), edit('/x.ts')], 'term-A'),
+      activePaneId: 'p'
+    },
+    steps: [
+      ev('remapTerminalTabs', { A: 'B', B: 'C' }),
+      ev('remapTerminalTabs', { B: 'C', C: 'B' }),
+      ev('remapTerminalTabs', { B: 'B' }),
+      ev('remapTerminalTabs', { B: 'D', C: 'D' })
     ]
   },
   {

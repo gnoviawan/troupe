@@ -112,3 +112,28 @@ fn create_on_an_existing_branch_name_is_branch_exists() {
         .expect_err("branch already exists");
     assert_eq!(err.error_code(), "BRANCH_EXISTS");
 }
+
+#[cfg(unix)]
+#[test]
+fn create_never_writes_through_a_symlinked_gitignore() {
+    if which_git().is_err() {
+        return;
+    }
+    let project = repo_with_one_commit();
+    let outside = tempfile::tempdir().unwrap();
+    let victim = outside.path().join("victim.txt");
+    std::fs::write(&victim, "outside\n").unwrap();
+    std::os::unix::fs::symlink(&victim, project.path().join(".gitignore")).unwrap();
+    let p = project.path().to_str().unwrap();
+    WorktreeManager::create(p, "wt-link", "wt-link", true, Some("main"), None, None)
+        .expect("worktree creation still succeeds");
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "outside\n");
+
+    let dangling = repo_with_one_commit();
+    let missing = outside.path().join("created-by-host.txt");
+    std::os::unix::fs::symlink(&missing, dangling.path().join(".gitignore")).unwrap();
+    let p = dangling.path().to_str().unwrap();
+    WorktreeManager::create(p, "wt-dangling", "wt-dangling", true, Some("main"), None, None)
+        .expect("worktree creation still succeeds");
+    assert!(!missing.exists(), "a dangling .gitignore link must not create an outside file");
+}

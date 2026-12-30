@@ -354,8 +354,12 @@ export interface ProjectIcon {
   dataUri: string
   /** Sniffed MIME type (`image/png`, `image/svg+xml`, `image/x-icon`, …). */
   mime: string
-  /** Where the icon came from: a well-known file in the repo, or the forge. */
-  source: 'file' | 'remote'
+  /**
+   * Where the icon came from: a well-known file in the repo, the forge, or an
+   * image the user uploaded in Project settings (`custom`, never re-resolved;
+   * shared between devices under `PersistenceKeys.projectCustomIcon`).
+   */
+  source: 'file' | 'remote' | 'custom'
   /**
    * Renderer-side epoch ms when the icon was resolved. Stamped by
    * `use-project-icon` (never sent by the backend) so the hook can skip
@@ -655,6 +659,10 @@ export interface PersistenceApi {
   // reported. Returns the unsubscribe function. Every real surface has it;
   // it is optional so a partial test double need not carry it.
   watchShared?: (key: string, listener: (change: PersistenceKeyChange) => void) => () => void
+  // Tell which form of a read value the page works with, when its loader fills
+  // in or tidies fields. The page's next write counts its changes from it, so
+  // what the loader added is not taken for an edit.
+  loadedAs?: (key: string, data: unknown) => void
 }
 
 // System API for renderer
@@ -720,6 +728,8 @@ export interface RemoteStatus {
   /** Persisted selection and load failure are included in status replies. */
   tunnelMode?: TunnelMode | null
   tunnelConfigError?: string | null
+  /** Whether the Troupe Connect address can be selected, and why not. */
+  connectTunnel?: ConnectTunnelChoice | null
   running: boolean
   url: string | null
   port: number | null
@@ -742,6 +752,17 @@ export type TunnelMode =
   | { mode: 'quick' }
   | { mode: 'named'; tunnelId: string; credentialsFile: string; hostname: string }
   | { mode: 'external'; url: string }
+  /** Sent without fields: the host resolves the Troupe Connect address. */
+  | { mode: 'managed'; hostname?: string }
+
+export type ConnectTunnelUnavailable = 'not-linked' | 'e2ee-only' | 'not-provisioned'
+
+/** Non-secret Troupe Connect address state from the host's tunnel status. */
+export interface ConnectTunnelChoice {
+  available: boolean
+  hostname: string | null
+  unavailableReason: ConnectTunnelUnavailable | null
+}
 
 /** Options for starting the desktop-hosted shared-live server. */
 export interface RemoteServerStartOptions {
@@ -775,6 +796,7 @@ export type FileChangeCallback = (event: FileChangeEvent) => void
 export type SearchStreamErrorCode =
   | 'QUERY_TOO_LONG'
   | 'PATH_VALIDATION_FAILED'
+  | 'RG_NOT_INSTALLED'
   | 'RG_SPAWN_FAILED'
   | 'RG_STDOUT_CAPTURE_FAILED'
   | 'RG_STREAM_FAILED'
@@ -854,6 +876,7 @@ export interface FilesystemApi {
        * Programmatic error code. One of:
        * - `QUERY_TOO_LONG`         — query exceeded `MAX_SEARCH_QUERY_LEN`.
        * - `PATH_VALIDATION_FAILED` — scope/root failed `validate_search_path`.
+       * - `RG_NOT_INSTALLED`       — this computer has no ripgrep binary.
        * - `RG_SPAWN_FAILED`        — ripgrep binary failed to start.
        * - `RG_STDOUT_CAPTURE_FAILED` — stdout pipe could not be captured.
        * - `RG_STREAM_FAILED`       — stdout read failed, or rg exited with a

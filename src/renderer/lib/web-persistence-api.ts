@@ -21,311 +21,39 @@ import {
   type StampedValue
 } from '@shared/types/ipc.types'
 import { scopedKey, scopeOf } from '@shared/types/persistence.types'
-import {
-  type StoreWatchState,
-  WS_ERROR_CODES,
-  type WsRequest,
-  type WsRequestType
+import type {
+  StoreMigrateLegacyDeviceReply,
+  StoreWatchState
 } from '@shared/types/web-protocol.types'
-import { randomUUID } from '@/lib/uuid'
-import { getAcpTransport, resolveWsUrl } from './acp-transport'
-import { HOST_GOING_AWAY_CLOSE_CODE, probeHostHealth } from './acp-transport/host-offline'
-import { HANDSHAKE_TIMEOUT_MS } from './acp-transport/ws-transport-timing'
+import { getAcpTransport } from './acp-transport'
 import { findUnresolvedCommand, openCommand, resolveCommand } from './command-journal'
+import {
+  canUseDeviceSession,
+  isHostLegacyStoreMigrated,
+  isHostLegacyStoreMigrationRefused,
+  isPermanentLegacyStoreMigrationRefusal,
+  markLegacyStoreMigrated,
+  markLegacyStoreMigrationRefused
+} from './device-session'
+import { authenticatedHostReady } from './host-context'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
 import { deepEqual, isRecord, SharedWatchTracker } from './shared-key-watch'
+import { type LwwWrite, SharedLwwBook } from './shared-lww-book'
+import { isTauriContext } from './tauri-runtime'
 import { getWebAuthToken } from './web-auth-token'
-import { buildAuthenticatePayload, getDeviceId } from './web-client-identity'
-import { clearProtocolMismatchLatch, handleProtocolVersionMismatch } from './web-protocol-reload'
+import { getDeviceId } from './web-client-identity'
+import { type StoreError, WebStoreSocket } from './web-store-socket'
+
+export { WebStoreSocket }
 
 const DEBOUNCE_MS = 500
 const CURRENT_VERSION = STORED_VALUE_VERSION
 
-/** Transport-level failure carrying the server's stable error `code`. */
-interface StoreError {
-  code: string
-  message: string
-}
-
-interface PendingRequest {
-  resolve: (value: unknown) => void
-  reject: (err: StoreError) => void
-}
-
 interface PendingDebounceEntry {
   timer: ReturnType<typeof setTimeout> | null
-  data: unknown
+  write: LwwWrite
   resolvers: ((result: IpcResult<void>) => void)[]
-}
-
-/**
- * Minimal authenticated WS client for the store request types. Speaks only
- * `authenticate` + `store_read` / `store_write` / `store_delete`; replies are
- * matched by correlation id. The connect promise settles only after the
- * `auth_required` → `authenticate` handshake completes.
- */
-export class WebStoreSocket {
-  private socket: WebSocket | null = null
-  private authed = false
-  private connecting: Promise<void> | null = null
-  /**
-   * AD-15: the host refused `authenticate` with `protocol_version_mismatch` /
-   * `invalid_client_identity`. Neither succeeds on retry, so every later
-   * request fails fast with the same error instead of re-handshaking (a
-   * version mismatch reloads the page once via the shared helper).
-   */
-  private halted: StoreError | null = null
-  /**
-   * The host closed the socket with `1001` (it stopped). This socket has no
-   * reconnect loop (every request connects on demand), so the flag only makes
-   * the next request ask `GET /health` once instead of opening a doomed socket.
-   */
-  private hostOffline = false
-  private readonly pending = new Map<string, PendingRequest>()
-  private readonly wsUrl: string
-  private readonly wsCtor: typeof WebSocket
-  private readonly deviceId: string | undefined
-  private readonly authToken: () => string | null
-  private readonly keepAliveMs: number
-  private keepAliveTimer: ReturnType<typeof setInterval> | null = null
-
-  constructor(opts?: {
-    url?: string
-    WebSocketImpl?: typeof WebSocket
-    deviceId?: string
-    authToken?: () => string | null
-    keepAliveMs?: number
-  }) {
-    this.deviceId = opts?.deviceId
-    this.authToken = opts?.authToken ?? (() => getWebAuthToken() ?? 'dev')
-    this.keepAliveMs = opts?.keepAliveMs ?? 0
-    this.wsUrl =
-      opts?.url ?? (typeof window !== 'undefined' ? resolveWsUrl() : 'ws://127.0.0.1:8080/ws')
-    this.wsCtor = opts?.WebSocketImpl ?? WebSocket
-  }
-
-  async connect(): Promise<void> {
-    if (this.halted) throw this.halted
-    if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
-    if (this.connecting) return this.connecting
-    if (this.hostOffline) {
-      if (!(await probeHostHealth())) {
-        throw { code: 'HOST_OFFLINE', message: 'host is offline' } satisfies StoreError
-      }
-      this.hostOffline = false
-      if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
-      if (this.connecting) return this.connecting
-    }
-    this.connecting = this.open()
-    try {
-      await this.connecting
-    } finally {
-      this.connecting = null
-    }
-  }
-
-  async request<T>(type: WsRequestType, payload: unknown): Promise<T> {
-    await this.connect()
-    return new Promise<T>((resolve, reject) => {
-      const id = randomUUID()
-      const frame: WsRequest = { id, type, payload }
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject({ code: 'WS_TIMEOUT', message: 'store request timed out' })
-      }, 15000)
-      this.pending.set(id, {
-        resolve: (value) => {
-          clearTimeout(timer)
-          resolve(value as T)
-        },
-        reject: (err) => {
-          clearTimeout(timer)
-          reject(err)
-        }
-      })
-      this.socket?.send(JSON.stringify(frame))
-    })
-  }
-
-  private open(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      let settled = false
-      let handshakeTimer: ReturnType<typeof setTimeout> | null = null
-      const settleOk = () => {
-        if (settled) return
-        settled = true
-        if (handshakeTimer) clearTimeout(handshakeTimer)
-        resolve()
-      }
-      const settleErr = (err: StoreError) => {
-        if (settled) return
-        settled = true
-        if (handshakeTimer) clearTimeout(handshakeTimer)
-        reject(err)
-      }
-
-      const ws = new this.wsCtor(this.wsUrl)
-      this.socket = ws
-      this.authed = false
-
-      ws.onopen = () => {
-        void this.authenticate().then(() => {
-          this.authed = true
-          clearProtocolMismatchLatch()
-          this.startKeepAlive()
-          settleOk()
-        }, settleErr)
-      }
-
-      ws.onmessage = (ev) => {
-        let parsed: unknown
-        try {
-          parsed = JSON.parse(String(ev.data))
-        } catch {
-          return
-        }
-        if (!parsed || typeof parsed !== 'object') return
-        const obj = parsed as Record<string, unknown>
-
-        if (obj.type === 'auth_required') return
-
-        // Reply frame: { id, ok, payload | err }.
-        if (typeof obj.id === 'string' && typeof obj.ok === 'boolean') {
-          const reply = obj as unknown as {
-            id: string
-            ok: boolean
-            payload?: unknown
-            err?: { code: string; message: string }
-          }
-          const pending = this.pending.get(reply.id)
-          if (!pending) return
-          this.pending.delete(reply.id)
-          if (reply.ok) pending.resolve(reply.payload)
-          else pending.reject(reply.err ?? { code: 'WS_ERROR', message: 'store request failed' })
-        }
-      }
-
-      ws.onerror = () => {
-        this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket error' })
-        settleErr({ code: 'WS_ERROR', message: 'WebSocket error' })
-      }
-
-      ws.onclose = (ev?: { code?: number }) => {
-        this.stopKeepAlive()
-        this.socket = null
-        this.authed = false
-        if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.hostOffline = true
-        this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket closed' })
-        settleErr({ code: 'WS_ERROR', message: 'WebSocket closed' })
-      }
-
-      // D8-F2: one ~10 s budget for upgrade + `authenticate`. Without it a
-      // stalled upgrade or an unanswered authenticate leaves `connecting` set
-      // forever and every read/write/`flushPendingWrites` joins the hung
-      // promise. On expiry the socket is closed and every pending caller
-      // (including the authenticate request) settles with `WS_TIMEOUT`.
-      handshakeTimer = setTimeout(() => {
-        if (settled) return
-        const err: StoreError = {
-          code: 'WS_TIMEOUT',
-          message: 'persistence socket handshake timed out'
-        }
-        void logFrontendError({
-          level: 'warn',
-          source: 'WebStoreSocket.handshakeTimeout',
-          message: `persistence socket upgrade/authenticate did not complete within ${HANDSHAKE_TIMEOUT_MS}ms`
-        })
-        ws.onopen = null
-        ws.onmessage = null
-        ws.onerror = null
-        ws.onclose = null
-        if (this.socket === ws) {
-          this.socket = null
-          this.authed = false
-        }
-        try {
-          ws.close()
-        } catch {
-          /* already closing */
-        }
-        this.rejectAll(err)
-        settleErr(err)
-      }, HANDSHAKE_TIMEOUT_MS)
-    })
-  }
-
-  private authenticate(): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const id = randomUUID()
-      // CAP-1 interim gate: present the resolved web auth token (URL #token=
-      // fragment → localStorage), falling back to the legacy 'dev' placeholder that
-      // ungated servers accept. Mirrors WsAcpTransport's auth_required handling.
-      // A carrier that is its own auth boundary (the desktop Channel) passes
-      // `authToken: () => null` and presents none.
-      const frame: WsRequest = {
-        id,
-        type: 'authenticate',
-        payload: buildAuthenticatePayload(this.authToken(), this.deviceId)
-      }
-      this.pending.set(id, {
-        resolve: () => resolve(),
-        reject: (err) => {
-          if (
-            err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
-            err.code === WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
-          ) {
-            this.haltHandshake(err)
-          }
-          reject(err)
-        }
-      })
-      this.socket?.send(JSON.stringify(frame))
-    })
-  }
-
-  /**
-   * A carrier with no transport-level pong (the desktop Channel) has the host
-   * close a connection that sends no frame for a while. A `ping` request every
-   * `keepAliveMs` keeps the idle connection open, so a later write does not race
-   * the host closing it.
-   */
-  private startKeepAlive(): void {
-    this.stopKeepAlive()
-    if (this.keepAliveMs <= 0) return
-    this.keepAliveTimer = setInterval(() => {
-      if (this.authed) void this.request('ping', {}).catch(() => undefined)
-    }, this.keepAliveMs)
-  }
-
-  private stopKeepAlive(): void {
-    if (this.keepAliveTimer) clearInterval(this.keepAliveTimer)
-    this.keepAliveTimer = null
-  }
-
-  private haltHandshake(err: StoreError): void {
-    this.stopKeepAlive()
-    this.halted = err
-    try {
-      this.socket?.close()
-    } catch {
-      /* already closing */
-    }
-    if (err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH) {
-      handleProtocolVersionMismatch('WebStoreSocket')
-    } else {
-      void logFrontendError({
-        level: 'error',
-        source: 'WebStoreSocket.handshake',
-        message: `authenticate refused (${err.code}); persistence requests are stopped`
-      })
-    }
-  }
-
-  private rejectAll(err: StoreError): void {
-    for (const [, p] of this.pending) p.reject(err)
-    this.pending.clear()
-  }
 }
 
 function isPersistenceErrorCode(code: string): code is PersistenceErrorCode {
@@ -361,6 +89,7 @@ export interface WebPersistenceApi extends PersistenceApi {
    */
   onSharedChange: (key: string, listener: SharedChangeListener) => () => void
   watchShared: (key: string, listener: (change: PersistenceKeyChange) => void) => () => void
+  loadedAs: (key: string, data: unknown) => void
 }
 
 function unwrap<T>(raw: unknown): T {
@@ -396,9 +125,28 @@ export function createWebPersistenceApi(opts?: {
   keepAliveMs?: number
 }): WebPersistenceApi {
   const socket = new WebStoreSocket(opts)
+  let legacyMigrationDone = false
+  let legacyMigrationFailedThisBoot = false
+  let legacyMigrationInFlight: Promise<void> | null = null
+  /** The durable marker pair is read once per boot, not on every key operation. */
+  let legacyMigrationMarkersChecked = false
+  /**
+   * Store-socket auth epoch at which the host transiently refused the
+   * migration (`forbidden`: device not currently full-control, or
+   * `REMOTE_POLICY_OFF`). The refusal is never persisted, and the migration is
+   * retried on the next authenticated boot or as soon as this socket
+   * re-authenticates (which is when a changed grant or policy is observable).
+   */
+  let legacyMigrationRetryBlockedAtAuthEpoch: number | null = null
   const pendingDebounce = new Map<string, PendingDebounceEntry>()
   /** Last revision seen per host key; present = the key was read/written in this page. */
   const revisions = new Map<string, number>()
+  /**
+   * The revision of the shared record the page last showed or stored. A read
+   * after a failed write moves only `revisions`: the page never saw that value,
+   * so it must not delete it.
+   */
+  const seenRevisions = new Map<string, number>()
   /** Host keys whose last read failed with something other than KEY_NOT_FOUND. */
   const unhydrated = new Set<string>()
   /** Last known stored (wrapped) value of shared/cas keys: the default `expected`. */
@@ -406,11 +154,134 @@ export function createWebPersistenceApi(opts?: {
   const listeners = new Map<string, Set<SharedChangeListener>>()
   const errorListeners = new Set<PersistenceErrorListener>()
   const watchTracker = new SharedWatchTracker()
+  /** What the writes of shared/lww records are built from and laid over. */
+  const lww = new SharedLwwBook()
   /** Per host key operation chain: replies must land in request order. */
   const chains = new Map<string, Promise<unknown>>()
 
   const ok = (): IpcResult<void> => ({ success: true, data: undefined })
-  const deviceId = (): string => opts?.deviceId ?? getDeviceId()
+  const deviceId = (): string => opts?.deviceId ?? socket.authenticatedDeviceId ?? getDeviceId()
+
+  /**
+   * Run the atomic host-side legacy partition copy once after the first
+   * approved v2 authentication.
+   *
+   * The client marks migration complete (which is what enables clearing the
+   * legacy shared token) ONLY after the host replies `{ done: true }` and the
+   * durable marker persists. A missing legacy token means "waiting for
+   * token": channels keep authenticating with the device key, nothing is
+   * marked, and the migration runs later when a token reappears
+   * (`submitWebAuthToken` / stored token / `#token=` fragment). A `forbidden`
+   * refusal is transient (the device is not currently full-control, and grants
+   * and policy are mutable), so it is never persisted and the migration is
+   * retried on the next boot or the next re-authentication.
+   */
+  async function runLegacyPartitionMigration(): Promise<void> {
+    const hostId = socket.authenticatedHostId
+    const v2DeviceId = socket.authenticatedDeviceId
+    if (
+      !socket.isSignedDeviceAuth ||
+      !hostId ||
+      hostId === 'local' ||
+      !v2DeviceId ||
+      isTauriContext() ||
+      opts?.deviceId
+    ) {
+      return
+    }
+    if (!legacyMigrationMarkersChecked) {
+      legacyMigrationMarkersChecked = true
+      if (
+        (await isHostLegacyStoreMigrated(hostId)) ||
+        (await isHostLegacyStoreMigrationRefused(hostId))
+      ) {
+        legacyMigrationDone = true
+        return
+      }
+    }
+    if (!socket.allowPageToken) {
+      return
+    }
+    const legacyToken = opts?.authToken ? opts.authToken() : getWebAuthToken()
+    if (!legacyToken) {
+      // Waiting for a legacy token. Never infer completion from its absence:
+      // leave the migration pending so a later token still triggers the copy.
+      return
+    }
+    if (legacyMigrationRetryBlockedAtAuthEpoch === socket.authEpoch) {
+      // Already transiently refused on this authentication; do not hammer the
+      // host. A re-authentication (new boot, re-pair, policy recovery) changes
+      // the epoch and retries.
+      return
+    }
+    try {
+      const reply = await socket.request<StoreMigrateLegacyDeviceReply>(
+        'store_migrate_legacy_device',
+        { legacyToken }
+      )
+      if (reply?.done !== true) {
+        throw new Error('host did not confirm legacy device store migration')
+      }
+      const persisted = await markLegacyStoreMigrated(hostId)
+      if (!persisted) {
+        throw new Error('failed to persist legacyStoreMigrated marker in device credential store')
+      }
+      legacyMigrationDone = true
+    } catch (err) {
+      const code = isRecord(err) && typeof err.code === 'string' ? err.code : null
+      if (isPermanentLegacyStoreMigrationRefusal(code)) {
+        legacyMigrationDone = true
+        await markLegacyStoreMigrationRefused(hostId, code).catch(() => undefined)
+        void logFrontendError({
+          level: 'warn',
+          source: 'WebPersistenceApi.legacyMigration',
+          message: `legacy device store migration permanently refused (${code}); stopping retries without clearing tokens`
+        })
+        return
+      }
+      if (code === 'forbidden' || code === 'REMOTE_POLICY_OFF') {
+        // Access/policy-dependent, NOT permanent: retry once this device has
+        // full control again (next boot, or the next re-authentication).
+        legacyMigrationRetryBlockedAtAuthEpoch = socket.authEpoch
+        void logFrontendError({
+          level: 'warn',
+          source: 'WebPersistenceApi.legacyMigration',
+          message: `legacy device store migration refused (${code}); it will retry once this device has full control`
+        })
+        return
+      }
+      legacyMigrationFailedThisBoot = true
+      void logFrontendError({
+        level: 'warn',
+        source: 'WebPersistenceApi.legacyMigration',
+        message: `legacy device store migration did not complete and will retry on next boot: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      })
+    }
+  }
+
+  async function ensureLegacyPartitionMigrated(): Promise<void> {
+    if (legacyMigrationDone || legacyMigrationFailedThisBoot) return
+    if (legacyMigrationInFlight) return legacyMigrationInFlight
+    const run = runLegacyPartitionMigration().finally(() => {
+      if (legacyMigrationInFlight === run) legacyMigrationInFlight = null
+    })
+    legacyMigrationInFlight = run
+    return run
+  }
+
+  async function resolveHostKey(logicalKey: string): Promise<IpcResult<string>> {
+    if (scopeOf(logicalKey) !== 'device' || opts?.deviceId || !canUseDeviceSession()) {
+      return { success: true, data: scopedKey(logicalKey, deviceId()) }
+    }
+    if (!socket.authenticatedDeviceId) {
+      const connected = await toResult(() => socket.connect())
+      if (!connected.success) return connected
+    }
+    await ensureLegacyPartitionMigrated()
+    return { success: true, data: scopedKey(logicalKey, deviceId()) }
+  }
 
   async function toResult<T>(op: () => Promise<T>): Promise<IpcResult<T>> {
     try {
@@ -425,30 +296,30 @@ export function createWebPersistenceApi(opts?: {
     }
   }
 
-  /** Runs `op` after every earlier operation on the same host key settled. */
-  function serialized<T>(hostKey: string, op: () => Promise<T>): Promise<T> {
-    const prev = chains.get(hostKey) ?? Promise.resolve()
+  /** Runs `op` after every earlier operation on the same logical key settled. */
+  function serialized<T>(key: string, op: () => Promise<T>): Promise<T> {
+    const prev = chains.get(key) ?? Promise.resolve()
     const run = prev.then(op, op)
     const tail = run.then(
       () => undefined,
       () => undefined
     )
-    chains.set(hostKey, tail)
+    chains.set(key, tail)
     void tail.then(() => {
-      if (chains.get(hostKey) === tail) chains.delete(hostKey)
+      if (chains.get(key) === tail) chains.delete(key)
     })
     return run
   }
 
   /** Why a write/delete to this key must not be sent, or null when it may go. */
-  function blockedWrite(logicalKey: string, hostKey: string): IpcResult<never> | null {
-    if (unhydrated.has(hostKey)) {
+  function blockedWrite(logicalKey: string): IpcResult<never> | null {
+    if (unhydrated.has(logicalKey)) {
       return failure(
         'STORE_NOT_HYDRATED',
         `Refusing to write ${logicalKey}: its last read failed, so the stored value is unknown`
       )
     }
-    if (scopeOf(logicalKey) !== 'device' && !revisions.has(hostKey)) {
+    if (scopeOf(logicalKey) !== 'device' && !revisions.has(logicalKey)) {
       return failure(
         'STORE_BASE_REQUIRED',
         `Refusing to write ${logicalKey}: shared key was never read in this page`
@@ -458,6 +329,7 @@ export function createWebPersistenceApi(opts?: {
   }
 
   function notifyShared(logicalKey: string, data: unknown, revision: number): void {
+    if (listeners.get(logicalKey)?.size) lww.shown(logicalKey, data)
     for (const listener of Array.from(listeners.get(logicalKey) ?? [])) {
       try {
         listener(data, revision)
@@ -490,38 +362,87 @@ export function createWebPersistenceApi(opts?: {
   }
 
   async function readRaw<T>(logicalKey: string): Promise<IpcResult<StampedValue<T>>> {
-    const hostKey = scopedKey(logicalKey, deviceId())
-    return serialized(hostKey, async () => {
-      const result = await toResult(() =>
-        socket.request<StoreReadReply>('store_read', { key: hostKey })
-      )
-      if (!result.success) {
-        unhydrated.add(hostKey)
-        watchTracker.readFailed(hostKey)
-        return result
+    return serialized(logicalKey, () => readNow<T>(logicalKey))
+  }
+
+  /**
+   * A device key whose read failed (often only because the page was still
+   * connecting) is read again before a write or delete, so one failed read
+   * does not refuse it for the life of the page. Shared keys are not: a
+   * fresh base would let a value built without the stored one merge over it.
+   */
+  async function rehydrateDeviceKey(logicalKey: string): Promise<void> {
+    if (unhydrated.has(logicalKey) && scopeOf(logicalKey) === 'device') {
+      await readNow(logicalKey)
+    }
+  }
+
+  /** `readRaw` without the per-key chain: for callers already running on it. */
+  async function readNow<T>(logicalKey: string): Promise<IpcResult<StampedValue<T>>> {
+    const resolved = await resolveHostKey(logicalKey)
+    if (!resolved.success) {
+      unhydrated.add(logicalKey)
+      return resolved
+    }
+    const hostKey = resolved.data
+    const result = await toResult(() =>
+      socket.request<StoreReadReply>('store_read', { key: hostKey })
+    )
+    if (!result.success) {
+      unhydrated.add(logicalKey)
+      watchTracker.readFailed(hostKey)
+      return result
+    }
+    const reply = result.data
+    const revision = typeof reply?.revision === 'number' ? reply.revision : 0
+    const raw = reply?.value ?? null
+    unhydrated.delete(logicalKey)
+    revisions.set(logicalKey, raw === null ? 0 : revision)
+    seenRevisions.set(logicalKey, raw === null ? 0 : revision)
+    if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
+    if (scopeOf(logicalKey) === 'sharedLww') {
+      lww.read(logicalKey, raw === null ? undefined : unwrap(raw))
+    }
+    watchTracker.read(
+      hostKey,
+      raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
+    )
+    if (raw === null) {
+      return failure('KEY_NOT_FOUND', `Key not found: ${logicalKey}`)
+    }
+    return {
+      success: true as const,
+      data: {
+        value: unwrap<T>(raw),
+        revision,
+        clientInstanceId: reply?.clientInstanceId ?? null
       }
-      const reply = result.data
-      const revision = typeof reply?.revision === 'number' ? reply.revision : 0
-      const raw = reply?.value ?? null
-      unhydrated.delete(hostKey)
-      revisions.set(hostKey, raw === null ? 0 : revision)
-      if (scopeOf(logicalKey) === 'sharedCas') casValues.set(hostKey, raw)
-      watchTracker.read(
-        hostKey,
-        raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
-      )
-      if (raw === null) {
-        return failure('KEY_NOT_FOUND', `Key not found: ${logicalKey}`)
-      }
-      return {
-        success: true as const,
-        data: {
-          value: unwrap<T>(raw),
-          revision,
-          clientInstanceId: reply?.clientInstanceId ?? null
-        }
-      }
-    })
+    }
+  }
+
+  /**
+   * A shared/lww write failed: whether the host took it is unknown, or its
+   * changes are still to be stored. Reads the key, so that the next write goes
+   * over what it holds now.
+   */
+  async function rereadAfterFailure(logicalKey: string, hostKey: string): Promise<IpcResult<void>> {
+    const result = await toResult(() =>
+      socket.request<StoreReadReply>('store_read', { key: hostKey })
+    )
+    if (!result.success) return result
+    const raw = result.data?.value ?? null
+    if (lww.reread(logicalKey, raw === null ? undefined : unwrap(raw))) {
+      revisions.set(logicalKey, raw === null ? 0 : (result.data?.revision ?? 0))
+    }
+    return ok()
+  }
+
+  /** The write of `data`, which also takes over a debounced write of the key. */
+  function overPending(logicalKey: string, data: unknown): LwwWrite {
+    if (scopeOf(logicalKey) !== 'sharedLww') return { from: undefined, data, asked: data }
+    const waiting = pendingDebounce.get(logicalKey)
+    if (!waiting) return { from: lww.take(logicalKey, data), data, asked: data }
+    return lww.takeOver(logicalKey, waiting.write, data)
   }
 
   async function persist<T>(
@@ -529,7 +450,8 @@ export function createWebPersistenceApi(opts?: {
     data: T,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    return flushOrSupersede(logicalKey, () => sendWrite(logicalKey, data, writeOpts))
+    const next = overPending(logicalKey, data)
+    return flushOrSupersede(logicalKey, () => sendWrite(logicalKey, next, writeOpts))
   }
 
   /** Tells every error listener about a failed write; returns `result` unchanged. */
@@ -557,45 +479,59 @@ export function createWebPersistenceApi(opts?: {
     return result
   }
 
-  function sendWrite<T>(
+  function sendWrite(
     logicalKey: string,
-    data: T,
+    write: LwwWrite,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    return attemptWrite(logicalKey, data, writeOpts).then((result) =>
+    return attemptWrite(logicalKey, write, writeOpts).then((result) =>
       reportFailure(logicalKey, result, writeOpts?.retrying)
     )
   }
 
-  function attemptWrite<T>(
+  function attemptWrite(
     logicalKey: string,
-    data: T,
+    write: LwwWrite,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    const hostKey = scopedKey(logicalKey, deviceId())
+    const { data, from } = write
     const scope = scopeOf(logicalKey)
-    const wrapped: StoredValue<T> = { _version: CURRENT_VERSION, data }
+    const wrapped: StoredValue<unknown> = { _version: CURRENT_VERSION, data }
     const size = storedValueBytes(data)
     if (size > STORE_VALUE_MAX_BYTES) {
-      return Promise.resolve(
-        failure(
-          'STORE_VALUE_TOO_LARGE',
-          `value for ${logicalKey} is ${size} bytes (max ${STORE_VALUE_MAX_BYTES})`
-        )
+      const refused = failure(
+        'STORE_VALUE_TOO_LARGE',
+        `value for ${logicalKey} is ${size} bytes (max ${STORE_VALUE_MAX_BYTES})`
       )
+      lww.refused(logicalKey, write)
+      return Promise.resolve(refused)
     }
-    return serialized(hostKey, async () => {
-      const blocked = blockedWrite(logicalKey, hostKey)
+    return serialized(logicalKey, async () => {
+      await rehydrateDeviceKey(logicalKey)
+      const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
+      const resolved = await resolveHostKey(logicalKey)
+      if (!resolved.success) return resolved
+      const hostKey = resolved.data
       const payload: Record<string, unknown> = { key: hostKey, value: wrapped }
       let intent = ''
       let kind = ''
+      let sent: unknown = data
       if (scope === 'sharedLww') {
-        payload.baseRevision = revisions.get(hostKey) ?? 0
+        const reread = lww.mustReread(logicalKey)
+          ? await rereadAfterFailure(logicalKey, hostKey)
+          : ok()
+        sent = lww.toSend(logicalKey, from, data)
+        if (!reread.success) {
+          lww.unsent(logicalKey, sent)
+          return reread
+        }
+        payload.value = { _version: CURRENT_VERSION, data: sent }
+        payload.baseRevision = revisions.get(logicalKey) ?? 0
       } else if (scope === 'sharedCas') {
         const expected =
           writeOpts?.expected === undefined
-            ? (casValues.get(hostKey) ?? null)
+            ? (casValues.get(logicalKey) ?? null)
             : writeOpts.expected === null
               ? null
               : ({
@@ -605,26 +541,56 @@ export function createWebPersistenceApi(opts?: {
         kind = 'store_cas_write'
         intent = `${hostKey}|${JSON.stringify(expected)}|${JSON.stringify(wrapped)}`
         payload.expected = expected
-        payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
+        const prepared = await toResult(async () => {
+          await socket.connect()
+          if (!isTauriContext()) await authenticatedHostReady()
+          payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
+        })
+        if (!prepared.success) return prepared
       }
       watchTracker.sendStarted(hostKey, { exists: true, data })
-      const result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
+      let result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
+      const listAgain = lww.listAgain(logicalKey, write, sent)
+      let again = false
+      while (scope === 'sharedLww' && result.success && result.data?.value !== undefined) {
+        const stored = unwrap(result.data.value)
+        const next = listAgain(stored)
+        if (next === undefined) break
+        // The host kept another device's list: this page's changes go over that one. Another
+        // round needs yet another device to write first, so this has no limit.
+        lww.stored(logicalKey, stored)
+        revisions.set(logicalKey, result.data.revision ?? 0)
+        again = true
+        sent = next
+        payload.value = { _version: CURRENT_VERSION, data: next }
+        payload.baseRevision = revisions.get(logicalKey) ?? 0
+        result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
+      }
       if (kind) settleCas(kind, intent, result)
       if (!result.success) {
         watchTracker.sendSettled(hostKey, null)
+        if (result.code === 'STORE_VALUE_TOO_LARGE') lww.refused(logicalKey, write)
+        else if (scope === 'sharedLww') lww.failed(logicalKey, sent)
         return result
       }
       const reply = result.data
-      watchTracker.sendSettled(hostKey, {
-        exists: true,
-        data: scope === 'device' || reply?.value === undefined ? data : unwrap(reply.value)
-      })
-      if (typeof reply?.revision === 'number') revisions.set(hostKey, reply.revision)
-      if (scope === 'sharedCas') casValues.set(hostKey, reply?.value ?? wrapped)
+      const stored = scope === 'device' || reply?.value === undefined ? sent : unwrap(reply.value)
+      if (scope === 'sharedLww') lww.stored(logicalKey, stored)
+      // The page doesn't hold another device's fields yet: the watch's frame brings them.
+      const holds = scope !== 'sharedLww' || deepEqual(stored, write.asked)
+      if (again) watchTracker.sendOverwrote(hostKey, { exists: true, data: stored })
+      else watchTracker.sendSettled(hostKey, holds ? { exists: true, data: stored } : null)
+      if (typeof reply?.revision === 'number') {
+        revisions.set(logicalKey, reply.revision)
+        seenRevisions.set(logicalKey, reply.revision)
+      }
+      // What is stored is now what this page wrote, so it is known again.
+      unhydrated.delete(logicalKey)
+      if (scope === 'sharedCas') casValues.set(logicalKey, reply?.value ?? wrapped)
       if (scope === 'sharedLww' && reply?.value !== undefined) {
         const changed =
-          typeof reply.merged === 'boolean' ? reply.merged : !deepEqual(reply.value, wrapped)
-        if (changed) notifyShared(logicalKey, unwrap(reply.value), reply.revision ?? 0)
+          typeof reply.merged === 'boolean' ? reply.merged : !deepEqual(reply.value, payload.value)
+        if (changed || again) notifyShared(logicalKey, unwrap(reply.value), reply.revision ?? 0)
       }
       return ok()
     })
@@ -635,30 +601,42 @@ export function createWebPersistenceApi(opts?: {
   }
 
   function attemptDelete(logicalKey: string): Promise<IpcResult<void>> {
-    const hostKey = scopedKey(logicalKey, deviceId())
     const scope = scopeOf(logicalKey)
-    return serialized(hostKey, async () => {
-      const blocked = blockedWrite(logicalKey, hostKey)
+    return serialized(logicalKey, async () => {
+      await rehydrateDeviceKey(logicalKey)
+      const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
+      const resolved = await resolveHostKey(logicalKey)
+      if (!resolved.success) return resolved
+      const hostKey = resolved.data
       const payload: Record<string, unknown> = { key: hostKey }
       let intent = ''
       let kind = ''
       if (scope === 'sharedLww') {
-        payload.baseRevision = revisions.get(hostKey) ?? 0
+        payload.baseRevision = seenRevisions.get(logicalKey) ?? 0
       } else if (scope === 'sharedCas') {
-        const expected = casValues.get(hostKey) ?? null
+        const expected = casValues.get(logicalKey) ?? null
         kind = 'store_cas_delete'
         intent = `${hostKey}|${JSON.stringify(expected)}`
         payload.expected = expected
-        payload.commandId = casCommandId(kind, intent, undefined)
+        const prepared = await toResult(async () => {
+          await socket.connect()
+          if (!isTauriContext()) await authenticatedHostReady()
+          payload.commandId = casCommandId(kind, intent, undefined)
+        })
+        if (!prepared.success) return prepared
       }
       watchTracker.sendStarted(hostKey, { exists: false })
       const result = await toResult(() => socket.request('store_delete', payload))
       if (kind) settleCas(kind, intent, result)
       watchTracker.sendSettled(hostKey, result.success ? { exists: false } : null)
       if (!result.success) return result
-      if (scope !== 'device') revisions.set(hostKey, 0)
-      if (scope === 'sharedCas') casValues.set(hostKey, null)
+      if (scope !== 'device') {
+        revisions.set(logicalKey, 0)
+        seenRevisions.set(logicalKey, 0)
+      }
+      lww.deleted(logicalKey)
+      if (scope === 'sharedCas') casValues.set(logicalKey, null)
       return ok()
     })
   }
@@ -688,7 +666,7 @@ export function createWebPersistenceApi(opts?: {
       entry.timer = null
     }
     pendingDebounce.delete(key)
-    const result = await sendWrite(key, entry.data)
+    const result = await sendWrite(key, entry.write)
     entry.resolvers.forEach((resolve) => {
       resolve(result)
     })
@@ -729,16 +707,17 @@ export function createWebPersistenceApi(opts?: {
     async writeDebounced<T>(key: string, data: T): Promise<IpcResult<void>> {
       return new Promise((resolve) => {
         const existing = pendingDebounce.get(key)
+        const next = overPending(key, data)
         if (existing) {
           if (existing.timer) clearTimeout(existing.timer)
-          existing.data = data
+          existing.write = next
           existing.resolvers.push(resolve)
           existing.timer = setTimeout(() => void flushEntry(key, existing), DEBOUNCE_MS)
           return
         }
         const entry: PendingDebounceEntry = {
           timer: null,
-          data,
+          write: next,
           resolvers: [resolve]
         }
         pendingDebounce.set(key, entry)
@@ -760,7 +739,14 @@ export function createWebPersistenceApi(opts?: {
     },
 
     watchShared(key: string, listener: (change: PersistenceKeyChange) => void): () => void {
-      return watchTracker.watch(scopedKey(key, deviceId()), watchStoreKey, listener)
+      return watchTracker.watch(scopedKey(key, deviceId()), watchStoreKey, (change) => {
+        lww.shown(key, change.exists ? change.data : undefined)
+        listener(change)
+      })
+    },
+
+    loadedAs(key: string, data: unknown): void {
+      lww.shown(key, data)
     },
 
     onSharedChange(key: string, listener: SharedChangeListener): () => void {

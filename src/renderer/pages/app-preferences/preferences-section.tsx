@@ -42,6 +42,7 @@ import {
   UI_ZOOM_MIN,
   UI_ZOOM_STEP
 } from '@/types/settings'
+import { PushNotificationsCard } from './push-notifications-card'
 
 /** Auto save is one choice: off, or on after one of the delays. */
 const AUTO_SAVE_OFF = 'off'
@@ -180,6 +181,7 @@ function NotificationsGroup(): React.JSX.Element {
           onToggle={(enabled) => updateSetting('notifyOnTerminalIdle', enabled)}
         />
       </SettingsCard>
+      <PushNotificationsCard />
     </SettingsGroup>
   )
 }

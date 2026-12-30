@@ -135,7 +135,7 @@ export const shots: Shot[] = [
     run: async (page) => {
       await openApp(page)
       await page.getByRole('button', { name: 'Open keyboard shortcuts menu' }).click()
-      const menu = page.getByRole('dialog', { name: 'Shortcut Menu' })
+      const menu = page.getByRole('dialog', { name: 'Shortcut menu' })
       await menu.waitFor()
       await page.waitForTimeout(400)
       return menu

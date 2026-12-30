@@ -425,3 +425,14 @@ fn agent_reported_unknown_request_leaves_a_tombstone() {
         );
     });
 }
+
+/// Host ticket answers reach only the attached resolver, so the server's
+/// browser host and Computer Use (#2971) must share one.
+#[test]
+fn host_tickets_or_attach_keeps_the_first_resolver() {
+    let rendezvous = test_rendezvous();
+    let make = || Arc::new(HostTickets::new(vec![], Box::new(|_| true)));
+    let first = rendezvous.host_tickets_or_attach(make);
+    let second = rendezvous.host_tickets_or_attach(make);
+    assert!(Arc::ptr_eq(&first, &second));
+}

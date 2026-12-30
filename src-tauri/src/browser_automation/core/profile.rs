@@ -213,6 +213,7 @@ impl AgentProfileControl for HostProfileControl {
             super::spawn(async move {
                 host.gate.refresh_policies(|session| (host.project_of)(session)).await;
                 host.reconcile_profiles().await;
+                host.overlay_policy_changed().await;
             });
         }
     }

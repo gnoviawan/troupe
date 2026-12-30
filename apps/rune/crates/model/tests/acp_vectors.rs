@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 
 use model::acp::mcp::McpError;
 use model::acp::prompt::{DispatchOutcome, PromptSettled};
+use model::acp::window::PayloadRead;
 use model::acp::{self, Effect, Env, Event, State};
 use serde_json::{Value, json};
 
@@ -44,6 +45,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: error.to_owned(),
             agent_dead: false,
+            code: None,
         }
     } else if let Some(code) = outcome.get("uncertain").and_then(Value::as_str) {
         DispatchOutcome::Uncertain {
@@ -54,6 +56,7 @@ fn dispatch_outcome(outcome: Option<Value>) -> DispatchOutcome {
         DispatchOutcome::Failed {
             message: "agent thread is no longer running".into(),
             agent_dead: true,
+            code: None,
         }
     } else {
         DispatchOutcome::Answered(outcome)
@@ -151,6 +154,27 @@ fn replay(vector: &Value) -> Result<usize, String> {
         let mut settled = std::collections::BTreeSet::new();
         let mut acknowledged = 0;
         loop {
+            // The recorder's `loadSessionPayloadTail` answers null and records
+            // nothing, so every open falls back to the whole payload.
+            if let Some(index) = effects.iter().position(|effect| {
+                matches!(effect, Effect::ReadSessionPayload { read: PayloadRead::HistoryTail(_), .. })
+            }) {
+                let tail = effects.remove(index);
+                effects.extend(acp::step(&mut state, Event::SessionPayloadRead(tail, Ok(None)), &mut env));
+                continue;
+            }
+            // Its transport cannot list the host's agents.
+            if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ListHostAgents { .. })) {
+                let list = effects.remove(index);
+                effects.extend(acp::step(&mut state, Event::AgentCommandDone(list, json!([])), &mut env));
+                continue;
+            }
+            // Its `loadAgentConfigs` answers an empty list.
+            if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ReadAgentConfigs { .. })) {
+                let Effect::ReadAgentConfigs { open } = effects.remove(index) else { unreachable!() };
+                effects.extend(acp::step(&mut state, Event::AgentConfigsRead(open), &mut env));
+                continue;
+            }
             // A set command is acknowledged and a saved-picks read answered
             // at once, in the order they were sent; the recorder's mocks
             // resolve each before the action goes on.

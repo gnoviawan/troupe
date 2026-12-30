@@ -112,6 +112,11 @@ pub(in crate::web::ws) struct ConnState {
     pub(in crate::web::ws) device_cancellation: tokio_util::sync::CancellationToken,
     /// Removes that registration when the connection state drops.
     pub(in crate::web::ws) device_cancellation_registration: Option<crate::web::auth::principal::DeviceSocketRegistration>,
+    /// Woken when the owner turns "Allow full control" off while this remote
+    /// socket holds write through it.
+    pub(in crate::web::ws) remote_writes_cancellation: tokio_util::sync::CancellationToken,
+    /// Removes that registration when the connection state drops.
+    pub(in crate::web::ws) remote_writes_registration: Option<crate::web::remote_writes::WriteSocketRegistration>,
     /// Device presence, held for the connection's life: dropped with the read
     /// loop, so presence goes away exactly when the connection does.
     presence: Option<PresenceGuard>,
@@ -138,6 +143,8 @@ impl ConnState {
             subscriptions,
             device_cancellation: tokio_util::sync::CancellationToken::new(),
             device_cancellation_registration: None,
+            remote_writes_cancellation: tokio_util::sync::CancellationToken::new(),
+            remote_writes_registration: None,
             presence: None,
             challenge: None,
             trust_registration: None,
@@ -193,6 +200,10 @@ pub(in crate::web::ws) struct HandlerEnv {
     pub(in crate::web::ws) subscriptions: Arc<Subscriptions>,
     /// Attributes ticket answers (first-wins) to this connection.
     pub(in crate::web::ws) connection_id: ClientId,
+    /// The access a Troupe Connect device would enroll with on this
+    /// connection (the host-wide write switch and policy): a view-only
+    /// ceiling refuses `devices.request_changes`.
+    pub(in crate::web::ws) connect_access_ceiling: crate::web::auth::registry::Access,
 }
 
 impl HandlerEnv {
@@ -223,6 +234,7 @@ impl HandlerEnv {
             out_tx,
             subscriptions: Arc::clone(&conn.subscriptions),
             connection_id: conn.access.connection_id(),
+            connect_access_ceiling: conn.access.legacy_token_access(),
         }
     }
 
@@ -322,11 +334,27 @@ pub(in crate::web::ws) async fn dispatch_connection_text(
     ) {
         return env.out_tx.reply(reply).await;
     }
+    // The request itself waits its turn behind the `send_prompt` it is meant
+    // to stop, which may still be getting ready.
+    if request.type_ == "cancel_prompt" {
+        if let Some(chat) = request.payload["sessionId"].as_str() {
+            env.acp.starting_turns().stop(chat, None);
+        }
+    }
     let key = entity_key(&request);
     let id = request.id.clone();
     let job_env = env.clone();
+    // `http.invoke` replays as this connection's peer, which only the read
+    // loop's `ConnState` knows.
+    let bridge_peer = (request.type_ == "http.invoke").then(|| conn.access.bridge_peer());
     let submitted = exec.submit(key, async move {
-        run_request(request, job_env).await;
+        match bridge_peer {
+            Some((peer, proxied)) => {
+                let reply = super::super::handle_http_invoke(request.id, &request.payload, &job_env, peer, proxied).await;
+                job_env.out_tx.reply(reply).await;
+            }
+            None => run_request(request, job_env).await,
+        }
     });
     if submitted.is_err() {
         warn!(
@@ -382,6 +410,12 @@ async fn run_request(request: WsRequest, env: HandlerEnv) {
     }
     // The single admission site: a `commandId` is recorded before the
     // handler runs (after the capability check the read loop already made).
+    // Approval refusals stay outside the ledger so a resend is not stuck on
+    // the first `APPROVE_NOT_ALLOWED`.
+    if let Some(reply) = super::super::dispatch::approve_before_ledger(&request, &env) {
+        env.out_tx.reply(reply).await;
+        return;
+    }
     let reply = execute_request(request, &env).await;
     env.out_tx.reply(reply).await;
 }
@@ -503,8 +537,12 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
             );
         }
     }
+    // The desktop app proves itself with the host-local credential. It is the
+    // operator, not a remote device, so it gets no compat row and a revoked
+    // row under its device id cannot lock it out.
+    let host_credential = host_credential_accepted(request, env);
     let mut compat_credential = None;
-    if !v2 && env.web_auth.is_some() {
+    if !v2 && env.web_auth.is_some() && !conn.access.direct_desktop(host_credential) {
         let auth = conn
             .challenge
             .as_ref()
@@ -548,18 +586,21 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
         "/ws connection authenticated"
     );
     // Capabilities are resolved ONCE, here (carrier + deployment flags + peer
-    // + the host-local credential), and the device joins presence.
-    let host_credential = !v2 && host_credential_accepted(request, env);
+    // + the host-local credential), and the device joins presence. A signed
+    // v2 authenticate may carry the credential; it is not part of the device
+    // signature. `grant` still admits it only for a direct loopback peer.
     conn.access.grant(host_credential);
     let pending_signed = signed.as_ref().is_some_and(|(device, _)| {
         matches!(device.approval, crate::web::auth::registry::Approval::Pending)
     });
-    if let Some((device, _)) = &signed {
-        conn.access.restrict_device(
-            matches!(device.access, crate::web::auth::registry::Access::ViewOnly) || pending_signed,
-        );
-    }
+    let limited = signed.as_ref().is_some_and(|(device, _)| {
+        matches!(device.access, crate::web::auth::registry::Access::ViewOnly) || pending_signed
+    });
+    conn.access.restrict_signed_device(limited, host_credential);
     let caps = conn.access.capabilities();
+    // A signed socket stays a device even when it also proved host-local.
+    // Host-local is a capability (`caps.host_local`), not a replacement
+    // principal: approval polling and revocation still see the device.
     let principal = if let Some((device, _)) = &signed {
         DevicePrincipal::Device {
             device_id: device.id.clone(),
@@ -581,7 +622,19 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
                 device.id.clone(),
                 conn.device_cancellation.clone(),
             ));
+            // A decline (or renewal) of the request to make changes that
+            // committed between reading this device and registering the
+            // socket missed it; wake it so it reconnects (1012) and its reply
+            // carries the request state that is current now.
+            if crate::web::auth::devices::change_request_moved(&auth, device) {
+                conn.device_cancellation.cancel();
+            }
         }
+    }
+    if conn.access.write_follows_remote_writes() {
+        conn.remote_writes_registration = Some(crate::web::remote_writes::register_write_socket(
+            conn.remote_writes_cancellation.clone(),
+        ));
     }
     let trust_principal = conn.principal.as_ref().cloned();
     if let Some(principal) = trust_principal {

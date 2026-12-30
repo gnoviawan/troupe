@@ -1,5 +1,6 @@
 //! View, input/context-menu handling, and lifecycle pumping for server-hosted browser panes.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::BTreeSet;
 
 use model::browser::{ViewportPreset, resolve_viewport_dimensions};
@@ -11,11 +12,11 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 use ui::browser::{
-    CONTEXT_MENU, ContextAction, ContextMenuProps, KeyDisposition, PaneCallbacks, PaneSurfaceProps,
-    build_context_menu, input, surface,
+    CONTEXT_MENU, ContextAction, ContextMenuProps, DragBox, KeyDisposition, PaneCallbacks,
+    PaneSurfaceProps, build_context_menu, input, surface,
 };
 use ui::overlay::ToastKind;
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use super::now_u64;
 use crate::State;
@@ -70,6 +71,15 @@ impl State {
         let agent_controlled = self.browser_read_only(tab_id);
         // An HTML preview pane draws no find bar, so the page keeps its own Find shortcut.
         let embedded = self.browser.panes.get(tab_id).is_some_and(|rt| rt.embedded);
+        if key.is_command('l') && !key.mods.shift && !key.mods.alt && !agent_controlled && !embedded
+        {
+            if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+                let end = rt.url_edit.text.len();
+                rt.url_edit.set_selection(0, end);
+            }
+            tx.focus(format!("browser-url-input-{tab_id}"), true);
+            return KeyDisposition::Handled;
+        }
         if key.is_command('f') && !key.mods.shift && !key.mods.alt && !agent_controlled && !embedded
         {
             self.browser_open_find(tab_id);
@@ -205,10 +215,10 @@ impl State {
     pub(crate) fn sync_browser_panes(&self, _cx: &Cx<State>, phone: bool) {
         *self.browser.phone_now.borrow_mut() = phone;
         let mut visible = BTreeSet::new();
-        if self.workspace.record().is_some() {
-            let tree = self.workspace.tree();
+        if self.session.workspace.ready {
+            let tree = self.session.workspace.tree();
             let fullscreen = tree.fullscreen_pane_id.as_deref();
-            for leaf in model::workspace::leaves(self.workspace.root()) {
+            for leaf in model::workspace::leaves(self.session.workspace.root()) {
                 if fullscreen.is_some_and(|id| id != leaf.id) {
                     continue;
                 }
@@ -233,9 +243,6 @@ impl State {
         let mut changed = false;
 
         self.browser_find_as_typed();
-        if let Some(wait) = self.browser_track_consent() {
-            tx.wake_after(wait);
-        }
 
         for text in std::mem::take(&mut self.browser.pending_copy) {
             tx.copy(text);
@@ -253,9 +260,9 @@ impl State {
         }
 
         // Reconcile open workspace browser tabs: ensure entries exist and close removed tabs.
-        if self.workspace.record().is_some() {
+        if self.session.workspace.ready {
             let mut open_tabs = BTreeSet::new();
-            for leaf in model::workspace::leaves(self.workspace.root()) {
+            for leaf in model::workspace::leaves(self.session.workspace.root()) {
                 for tab in &leaf.tabs {
                     if let Tab::Browser { browser_tab_id, .. } = tab {
                         open_tabs.insert(browser_tab_id.clone());
@@ -288,6 +295,7 @@ impl State {
 
         // Sync screencast watches with visibility changes.
         let visible = self.browser.visible_now.borrow().clone();
+        changed |= self.open_restored_pages(&visible);
         if visible != self.browser.reported_visible {
             let prev = std::mem::replace(&mut self.browser.reported_visible, visible.clone());
             for id in prev.difference(&visible) {
@@ -319,6 +327,8 @@ impl State {
         if polling {
             tx.wake_after(std::time::Duration::from_millis(120));
         }
+
+        self.pump_offline_ports(tx);
 
         // The "Copied" pill reverts after 1.6 s (React's copied-check timeout);
         // wake then so the pill clears without waiting for unrelated input.
@@ -398,13 +408,14 @@ impl State {
                 .fill(c.secondary.alpha(0.5))
                 .child(
                     text(shown)
-                        .font(sans(12.0, 400.0, 18.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 )
         } else {
             {
-                let input = text_input(&url_edit, sans(12.0, 400.0, 18.0))
+                let input = text_input(&url_edit, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_XS })
                     .single_line()
+                    .align_y(rune::Align::Center)
                     .key(format!("browser-url-input-{id}"))
                     .role("textbox")
                     .label("Address bar")
@@ -424,7 +435,7 @@ impl State {
                             .unwrap_or_default();
                         s.browser_navigate(&id_nav, &raw);
                     })
-                    .on_edit(move |s: &mut State| {
+                    .on_edit_menu(move |s: &mut State| {
                         s.ensure_browser_tab(&id_edit);
                         let rt = s.browser.panes.get_mut(&id_edit).expect("browser pane");
                         rt.url_dirty = true;
@@ -532,7 +543,7 @@ impl State {
                     .child(el_dot(c.primary))
                     .child(
                         text("Agent driving".to_owned())
-                            .font(sans(12.0, 500.0, 16.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(c.primary),
                     ),
             );
@@ -590,7 +601,12 @@ impl State {
             bar
         };
 
-        let viewport = if !crashed
+        let offline = !crashed
+            && !rt.is_some_and(|r| r.embedded)
+            && tab_state.is_some_and(|tb| tb.load_error.is_some());
+        let viewport = if offline {
+            self.browser_offline_page(t, &id, phone)
+        } else if !crashed
             && let Some(rt) = rt
             && (rt.host_tab_id.is_some() || rt.has_frame)
         {
@@ -614,7 +630,12 @@ impl State {
                     }
                 }
             };
-            Self::pane_surface(t, &id, &rt.pixels, touch_mode, read_only, fixed_size)
+            let drag_box = (rt.annotate_drag.is_some()
+                && tab_state.is_some_and(super::annotate_drag::draws_drag_box))
+            .then_some(&rt.drag_box);
+            Self::pane_surface(
+                t, &id, &rt.pixels, touch_mode, read_only, fixed_size, drag_box,
+            )
         } else {
             let note = if crashed {
                 "The browser page stopped unexpectedly. Press Reload to restore it."
@@ -640,7 +661,7 @@ impl State {
                     .child(icon(&i::GLOBE, 28.0).color(c.muted_foreground))
                     .child(
                         text(note.to_owned())
-                            .font(sans(13.0, 400.0, 20.0))
+                            .font(TEXT_SM)
                             .color(c.muted_foreground),
                     )
             }
@@ -687,6 +708,7 @@ impl State {
         touch_mode: bool,
         read_only: bool,
         fixed_size: Option<(u32, u32)>,
+        drag_box: Option<&DragBox>,
     ) -> El {
         surface(
             PaneSurfaceProps {
@@ -695,6 +717,7 @@ impl State {
                 touch_mode,
                 read_only,
                 fixed_size: fixed_size.map(|(w, h)| (w as f32, h as f32)),
+                drag_box,
             },
             t,
             PaneCallbacks {

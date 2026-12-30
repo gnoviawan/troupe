@@ -10,8 +10,9 @@ use rune::{El, SurfaceFit, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use crate::markdown::Images;
-use crate::type_::mono;
+use crate::type_::MONO_XS_RELAXED;
 
 /// Opens the image viewer on a set of images at one of them.
 pub type OnImageOpen<S> = Rc<dyn Fn(&mut S, Vec<ChatImage>, usize)>;
@@ -91,13 +92,14 @@ fn resource_text(t: &Tokens, key: &str, name: &str, words: &str) -> El {
         .px(8.0)
         .py(6.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(text(words.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.foreground.alpha(0.9)).wrap().selectable(true))
+        .child(text(words.to_owned()).font(MONO_XS_RELAXED).color(c.foreground.alpha(0.9)).wrap().selectable(true))
+        .thin_bar(t)
 }
 
 /// The attachments of one message (or one tool result block), keyed under `key`: tiles and
 /// cards in a wrapping row, then embedded text. One viewer pages through all of its images.
 /// None when there is nothing to draw.
-pub fn media_blocks<S: 'static>(t: &Tokens, key: &str, attachments: &[Attachment], images: Option<&Images>, on_open: Option<&OnImageOpen<S>>) -> Option<El> {
+pub fn media_blocks<S: 'static>(t: &'static Tokens, key: &str, attachments: &[Attachment], images: Option<&Images>, on_open: Option<&OnImageOpen<S>>, clips: Option<&super::playable::Clips<S>>) -> Option<El> {
     if attachments.is_empty() {
         return None;
     }
@@ -111,6 +113,23 @@ pub fn media_blocks<S: 'static>(t: &Tokens, key: &str, attachments: &[Attachment
             Attachment::Image(_) => {
                 tiles.push(image_tile(t, &item_key, &set, image_at, images, on_open));
                 image_at += 1;
+            }
+            Attachment::Video(clip) | Attachment::Audio(clip) => {
+                let element_key = match (&clip.kind, &clip.source) {
+                    (model::chat_media::ClipKind::Video, model::chat_media::ClipSource::Web(_)) => {
+                        super::playable::page_key(&item_key, clip.source.key())
+                    }
+                    _ => clip.source.key().to_owned(),
+                };
+                let face = match clips {
+                    Some(clips) => (clips.face)(clip, &item_key),
+                    None if clip.kind == model::chat_media::ClipKind::Video => super::playable::ClipFace::Prompt,
+                    None => super::playable::ClipFace::Quiet,
+                };
+                let play = clips.map(|clips| clips.play.clone()).unwrap_or_else(|| Rc::new(|_, _| {}));
+                if let Some(view) = super::playable::view(t, &element_key, clip, face, &play, true) {
+                    tiles.push(view);
+                }
             }
             Attachment::File { name, mime } => tiles.push(file_card(t, &item_key, name, mime.as_deref())),
             Attachment::Text { name, text } => texts.push(resource_text(t, &item_key, name, text)),

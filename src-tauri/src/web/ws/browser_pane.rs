@@ -1,6 +1,7 @@
 //! The browser pane's `/ws` requests, served by the server's browser host
 //! (`troupe-server --browser-host`):
 //!
+//! - `browser_check_local_port {port}` → `{listening}` (one loopback connect);
 //! - `browser_tab_open {projectId, sessionId, url, width?, height?}` → `{tabId, tab}`;
 //! - `browser_tab_attach {tabId, sessionId?, projectId?}` → `{}`, to attach or
 //!   re-attach after reconnect to a tab this chat owns (including an agent's);
@@ -141,6 +142,7 @@ pub(super) fn is_pane_request(type_: &str) -> bool {
         type_,
         "browser_tab_open"
             | "browser_list_local_servers"
+            | "browser_check_local_port"
             | "browser_tab_attach"
             | "browser_tab_close"
             | "browser_tab_navigate"
@@ -166,7 +168,7 @@ pub(super) async fn handle(id: String, type_: &str, payload: &Value, env: &Handl
         return WsReply::err_with_code(
             id,
             NO_HOST,
-            "this server has no browser host (--browser-host)",
+            "no browser host: no Chrome, Edge or Chromium was found, or the server was started with --no-browser-host",
         );
     };
     handle_with_host(id, type_, payload, env, &host).await
@@ -182,6 +184,7 @@ async fn handle_with_host(
     let reply = match type_ {
         "browser_tab_open" => open(host, parse(payload), env).await,
         "browser_list_local_servers" => local_servers(parse(payload), env).await,
+        "browser_check_local_port" => check_local_port(parse(payload), env).await,
         "browser_tab_attach" => attach(host, parse(payload), env),
         "browser_tab_close" => close(host, parse(payload), env).await,
         "browser_tab_navigate" => navigate(host, parse(payload), env).await,
@@ -256,6 +259,58 @@ async fn local_servers(
     Ok(servers)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CheckPortPayload {
+    port: u16,
+}
+
+/// How many loopback connects a writer may start per window. The offline
+/// page asks one port every 2 seconds. A faster stream would scan this machine.
+const PORT_PROBE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+const PORT_PROBE_MAX: usize = 20;
+
+fn port_probe_allowed() -> bool {
+    use std::collections::VecDeque;
+    use std::time::Instant;
+    struct Gate {
+        hits: VecDeque<Instant>,
+    }
+    static GATE: std::sync::Mutex<Gate> = std::sync::Mutex::new(Gate { hits: VecDeque::new() });
+    let mut gate = GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    while gate.hits.front().is_some_and(|at| now.duration_since(*at) > PORT_PROBE_WINDOW) {
+        gate.hits.pop_front();
+    }
+    if gate.hits.len() >= PORT_PROBE_MAX {
+        return false;
+    }
+    gate.hits.push_back(now);
+    true
+}
+
+/// One loopback connect, the desktop `browser_check_local_port` command.
+/// Writers only. The reply is `{ listening }` and never names a URL.
+async fn check_local_port(
+    payload: Result<CheckPortPayload, (WsErrorCode, String)>,
+    env: &HandlerEnv,
+) -> PaneResult {
+    let payload = payload?;
+    if !caller_principal(env).as_deref().is_some_and(is_write_auth_class) {
+        return Err((
+            WsErrorCode::Forbidden,
+            "browser requires authenticated write access".into(),
+        ));
+    }
+    if !port_probe_allowed() {
+        log::warn!("[browser] local port probe refused: rate limit");
+        return Err((WsErrorCode::RateLimited, "too many local port probes".into()));
+    }
+    let listening = crate::commands::browser::is_local_port_listening(payload.port).await;
+    log::info!("[browser] local port probe finished: listening={listening}");
+    Ok(json!({ "listening": listening }))
+}
+
 fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, (WsErrorCode, String)> {
     // The serde message can quote the payload (a URL, typed text), so it
     // never reaches the client or the log.
@@ -284,16 +339,15 @@ fn persisted_session_project(env: &HandlerEnv, session_id: &str) -> Option<Strin
 /// Resolve the stable owner of `tab_id`: user tabs record their owner on
 /// `BrowserHost` at open time; live agent tabs resolve through the core
 /// `TabRegistry` with the same live-agent check as `core/tabs.rs:595-605`.
+/// An agent tab has no opener principal: any write-class connection
+/// subscribed to the owning chat may watch it, whether it holds the host
+/// token or the desktop's host-local credential (`authorize_tab` checks both).
 fn resolve_owner(host: &BrowserHost, tab_id: &str) -> Option<TabOwner> {
     if let Some(owner) = host.tab_owner(tab_id) {
         return Some(owner);
     }
     let (session_id, project_id) = crate::browser_automation::agent_tab_owner(tab_id)?;
-    Some(TabOwner::new(
-        session_id,
-        project_id,
-        Some("host-token".into()),
-    ))
+    Some(TabOwner::new(session_id, project_id, None))
 }
 
 fn authorize_tab(
@@ -643,7 +697,7 @@ pub(super) fn screencast_watch_allowed(
         return Err(Box::new(WsReply::err_with_code(
             id,
             NO_HOST,
-            "this server has no browser host (--browser-host)",
+            "no browser host: no Chrome, Edge or Chromium was found, or the server was started with --no-browser-host",
         )));
     };
     screencast_watch_allowed_with_host(id, scope, env, host)

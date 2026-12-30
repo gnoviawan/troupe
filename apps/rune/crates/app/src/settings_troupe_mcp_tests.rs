@@ -124,7 +124,7 @@ fn on_this_computer_it_shows_the_local_url_apps_activity_and_a_token_free_prompt
 #[test]
 fn a_remote_viewer_sees_view_only_and_the_url_prompt() {
     let mut rt = open_page();
-    rt.state.server = "https://troupe.example".into();
+    rt.state.session.server = "https://troupe.example".into();
     answer(&mut rt, status(true, false, false, false));
     assert!(says(&rt, "View only on this device."));
     assert!(says(&rt, "TROUPE_TOKEN"));
@@ -294,7 +294,7 @@ fn the_shown_page_reads_again_every_five_seconds_and_a_hidden_one_does_not() {
 #[test]
 fn losing_the_server_after_a_good_load_shows_try_again_and_clears_listening() {
     let mut rt = open_page();
-    rt.state.server = "http://127.0.0.1:8343".into();
+    rt.state.session.server = "http://127.0.0.1:8343".into();
     answer(&mut rt, status(true, false, true, false));
     assert!(says(&rt, "Listening on this server"));
 

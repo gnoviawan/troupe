@@ -2,7 +2,7 @@
 //! them: the chevron turns over 250 ms, the reader can fold a running turn, a running turn shows
 //! the live compaction or retry line, a long turn windows its steps under "Show N earlier steps",
 //! a step that arrived live rises in (`RowReveal`) and one already seen mounts in place, a
-//! folded turn's subagents show once its steps have left, and a tool card's result glides open
+//! subagent draws no card in the turn (the agents tray holds it), and a tool card's result glides open
 //! and shut. Reduced motion lands each at once.
 
 use client::ws::Output;
@@ -18,17 +18,17 @@ const CHAT: &str = "chat-1";
 /// A chat whose turn `t1` runs one tool call, through the real `poll` and `view`.
 fn chat(reduced: bool) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.install_new_chat(CHAT, "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
     let mut slot = Some(s);
     let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
     let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
     // The enter window runs on a fixed clock the tests step (`Reader::enter_clock`).
     rt.update_if(|s, _| {
-        s.chat.reader.enter_clock = Some(0.0);
+        s.session.chat.reader.enter_clock = Some(0.0);
         true
     });
     host(&mut rt, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }));
@@ -72,9 +72,26 @@ fn key_starting(rt: &Runtime<State>, prefix: &str) -> String {
         .unwrap_or_else(|| panic!("an element keyed {prefix}…"))
 }
 
-fn turn_rotation(rt: &Runtime<State>) -> f32 {
+fn chevron(rt: &Runtime<State>) -> rune::Pose {
     let key = key_starting(rt, "activity-chevron-");
-    rt.presented_pose(&key).expect("the chevron is drawn").rotation()
+    rt.presented_pose(&key).expect("the chevron is drawn")
+}
+
+/// No keyed element turns a layer: a non-zero presented rotation is what opens one
+/// (`NeedsGpu::TurnedLayer`), and the web client's CPU canvas stops repainting at it. The
+/// chevron turns its glyph instead (`icon_rotation`), which every canvas draws.
+pub(crate) fn assert_no_turned_layer<S: 'static>(rt: &Runtime<S>) {
+    for key in rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key) {
+        if let Some(pose) = rt.presented_pose(&key) {
+            assert!(pose.rotation().abs() < 1e-6, "{key} turns a layer by {}", pose.rotation());
+        }
+    }
+    let (w, h) = rt.window_viewport();
+    let refused = rune::render::cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w as u32, h as u32), rt.clear_color())
+        .srgb_blend(true)
+        .fade_stops(rt.fade_stops())
+        .needs_gpu();
+    assert_eq!(refused, None, "the web client's CPU canvas would refuse this frame");
 }
 
 fn header(rt: &Runtime<State>) -> String {
@@ -85,20 +102,19 @@ fn body_shown(rt: &Runtime<State>) -> bool {
     rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-")) && !e.exiting)
 }
 
-const QUARTER: f32 = std::f32::consts::FRAC_PI_2;
-
 #[test]
 fn the_reader_folds_a_running_turn_and_its_chevron_turns_back_over_time() {
     let mut rt = chat(false);
     assert!(body_shown(&rt), "a running turn opens");
-    assert!((turn_rotation(&rt) - QUARTER).abs() < 1e-3, "its chevron points down");
+    assert!(!chevron(&rt).moving(), "its chevron rests pointing down");
+    assert_no_turned_layer(&rt);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
     rt.frame(0.06);
-    let turning = turn_rotation(&rt);
-    assert!(turning > 0.01 && turning < QUARTER - 0.01, "the chevron turns over time: {turning}");
+    assert!(chevron(&rt).moving(), "the chevron turns over time");
+    assert_no_turned_layer(&rt);
     settle(&mut rt);
-    assert!(turn_rotation(&rt).abs() < 1e-3, "and lands pointing right");
+    assert!(!chevron(&rt).moving(), "and lands pointing right");
     assert!(!body_shown(&rt), "the running turn stays folded");
     tool(&mut rt, "run-1");
     settle(&mut rt);
@@ -121,7 +137,7 @@ fn under_reduced_motion_the_chevron_turns_at_once() {
     let mut rt = chat(true);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
-    assert!(turn_rotation(&rt).abs() < 1e-3, "no turn under reduced motion");
+    assert!(!chevron(&rt).moving(), "no turn under reduced motion");
 }
 
 #[test]
@@ -172,7 +188,7 @@ fn a_long_turn_windows_its_steps() {
     // way its handler does (`Reader::show_earlier`, covered in `ui` too).
     let turn = earlier.trim_start_matches("activity-earlier-").to_owned();
     rt.update_if(|s, _| {
-        s.chat.reader.show_earlier(&turn);
+        s.session.chat.reader.show_earlier(&turn);
         true
     });
     settle(&mut rt);
@@ -211,7 +227,7 @@ fn under_reduced_motion_a_new_thought_shows_whole() {
 /// Moves the enter window's clock to `ms`.
 fn clock(rt: &mut Runtime<State>, ms: f64) {
     rt.update_if(|s, _| {
-        s.chat.reader.enter_clock = Some(ms);
+        s.session.chat.reader.enter_clock = Some(ms);
         true
     });
 }
@@ -282,28 +298,18 @@ fn launch_subagent(rt: &mut Runtime<State>) {
 }
 
 #[test]
-fn a_folded_turn_shows_its_subagents_once_its_steps_have_left() {
-    let mut rt = chat(false);
-    launch_subagent(&mut rt);
-    let toggle = header(&rt);
-    tap(&mut rt, &toggle);
-    rt.frame(0.06);
-    let pinned = key_starting(&rt, "turn-subagents-");
-    assert!(body_shown(&rt) || rt.elements().iter().any(|e| e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-"))), "the steps are leaving");
-    assert!(opacity(&rt, &pinned) < 0.001, "the pinned copy waits for them: {}", opacity(&rt, &pinned));
-    settle(&mut rt);
-    assert!(opacity(&rt, &pinned) > 0.999, "then shows");
-}
-
-#[test]
-fn under_reduced_motion_a_folded_turn_shows_its_subagents_at_once() {
-    let mut rt = chat(true);
-    launch_subagent(&mut rt);
-    let toggle = header(&rt);
-    tap(&mut rt, &toggle);
-    rt.frame(0.016);
-    let pinned = key_starting(&rt, "turn-subagents-");
-    assert!(opacity(&rt, &pinned) > 0.999);
+fn a_turn_with_a_subagent_draws_no_card_for_it_folded_or_open() {
+    for still in [false, true] {
+        let mut rt = chat(still);
+        launch_subagent(&mut rt);
+        let toggle = header(&rt);
+        let cards = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("turn-subagents-") || k.starts_with("subagent-group-") || k.starts_with("subagent-row-")).count();
+        assert_eq!(cards(&rt), 0, "an open turn draws none: its row is in the agents tray");
+        tap(&mut rt, &toggle);
+        settle(&mut rt);
+        assert_eq!(cards(&rt), 0, "nor does the folded turn once its steps have left");
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("agents-tray-chat-1-toggle")), "the tray above the composer holds it");
+    }
 }
 
 #[test]

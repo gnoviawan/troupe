@@ -43,7 +43,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 
@@ -307,7 +307,7 @@ async fn setup_validate(Json(answers): Json<ServerSetupAnswers>) -> impl IntoRes
 /// errors inline) and writes nothing.
 async fn setup_apply(
     State(state): State<SetupState>,
-    Json(answers): Json<ServerSetupAnswers>,
+    Json(SetupApplyBody { answers, privacy }): Json<SetupApplyBody>,
 ) -> Response {
     // One apply at a time — and never a second one once the restart is
     // scheduled: it would write a config the caller is never redirected to
@@ -404,6 +404,9 @@ async fn setup_apply(
         port = validated.port,
         "setup answers applied — server config written; restarting into normal mode"
     );
+    if let Some(privacy) = privacy {
+        save_privacy_answers(&state.state_dir, privacy);
+    }
     (state.restart_hook)("setup-apply");
     Json(IpcBody::ok(ApplyReply {
         ok: true,
@@ -412,6 +415,25 @@ async fn setup_apply(
         web_auth_token,
     }))
     .into_response()
+}
+
+fn save_privacy_answers(state_dir: &Path, privacy: PrivacyAnswers) {
+    match crate::telemetry::state::save_answers(
+        state_dir,
+        privacy.usage_stats,
+        privacy.error_reports,
+    ) {
+        Ok(_) => tracing::info!(
+            target: "termul::web::setup",
+            usage_stats = privacy.usage_stats,
+            error_reports = privacy.error_reports,
+            "privacy answers saved"
+        ),
+        Err(error) => tracing::warn!(
+            target: "termul::web::setup",
+            "could not save the privacy answers: {error}"
+        ),
+    }
 }
 
 /// Resolve the token a post-setup PUBLIC bind will demand, exactly the way
@@ -600,6 +622,21 @@ struct StatusBody {
 struct ValidateReply {
     ok: bool,
     field_errors: SetupFieldErrors,
+}
+
+#[derive(Deserialize)]
+struct SetupApplyBody {
+    #[serde(flatten)]
+    answers: ServerSetupAnswers,
+    #[serde(default)]
+    privacy: Option<PrivacyAnswers>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrivacyAnswers {
+    usage_stats: bool,
+    error_reports: bool,
 }
 
 /// `SetupApplyResponse` — the `POST /setup/apply` success body.

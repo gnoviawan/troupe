@@ -153,6 +153,13 @@
     },
     "command_id": "fixture-antigravity-check"
   },
+  "claude_account_login": {
+    "id": "req-110",
+    "type": "claude_account_login",
+    "payload": {
+      "accountId": "missing-account"
+    }
+  },
   "close_session": {
     "id": "req-106",
     "type": "close_session",
@@ -260,6 +267,15 @@
     "type": "get_session_payload_tail",
     "payload": {
       "sessionId": "sess-b9ac9edb",
+      "limit": 2
+    }
+  },
+  "get_session_payload_before": {
+    "id": "req-41",
+    "type": "get_session_payload_before",
+    "payload": {
+      "sessionId": "sess-b9ac9edb",
+      "beforeSeq": 62,
       "limit": 2
     }
   },
@@ -868,11 +884,47 @@
       "access": "full-control"
     }
   },
+  "devices.set_access": {
+    "id": "req-devices-set-access",
+    "type": "devices.set_access",
+    "payload": {
+      "deviceId": "device-approved",
+      "access": "full-control"
+    }
+  },
+  "device_set_can_approve": {
+    "id": "req-device-set-can-approve",
+    "type": "device_set_can_approve",
+    "payload": {
+      "deviceId": "device-approved",
+      "canApprove": true
+    },
+    "command_id": "cmd-device-set-can-approve"
+  },
   "devices.reject": {
     "id": "req-devices-reject",
     "type": "devices.reject",
     "payload": {
       "deviceId": "device-pending"
     }
+  },
+  "devices.restore": {
+    "id": "req-devices-restore",
+    "type": "devices.restore",
+    "payload": {
+      "deviceId": "device-revoked"
+    }
+  },
+  "devices.forget": {
+    "id": "req-devices-forget",
+    "type": "devices.forget",
+    "payload": {
+      "deviceId": "device-revoked"
+    }
+  },
+  "devices.request_changes": {
+    "id": "req-devices-request-changes",
+    "type": "devices.request_changes",
+    "payload": {}
   }
 }

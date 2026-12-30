@@ -1,6 +1,6 @@
 import type { PersistedSessionSummary } from '@shared/types/web-protocol.types'
-import { useEffect } from 'react'
-import { fromPersistedSessionSummary, runHistoryWipeMigration } from '@/lib/acp-history-persistence'
+import { useEffect, useRef } from 'react'
+import { runHistoryWipeMigration, sessionIndexFromHost } from '@/lib/acp-history-persistence'
 import { getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -10,8 +10,18 @@ import { useAcpStore } from '@/stores/acp-store'
  * Load the persisted chat-history index once at app mount. Payloads load lazily
  * when a chat is opened. The v2 wipe migration runs first (idempotent) so the
  * pre-`projectId` records are cleared before the index is read (ADR 0002).
+ *
+ * `onInitialLoad` runs once the first index read settles. `ok` is false when
+ * that read fails. A thread window uses it to tell a missing chat from a
+ * load error: only a successful read that omits the chat means the chat is gone.
  */
-export function useAcpHistory(): void {
+export type AcpHistoryLoadOutcome = { ok: boolean }
+
+export function useAcpHistory(
+  options: { onInitialLoad?: (outcome: AcpHistoryLoadOutcome) => void } = {}
+): void {
+  const onInitialLoadRef = useRef(options.onInitialLoad)
+  onInitialLoadRef.current = options.onInitialLoad
   const loadSessionIndex = useAcpStore((s) => s.loadSessionIndex)
   const applySessionIndexSnapshot = useAcpStore((s) => s.applySessionIndexSnapshot)
   useEffect(() => {
@@ -26,13 +36,16 @@ export function useAcpHistory(): void {
           message: `ACP history wipe migration failed: ${String(err)}`
         })
       }
+      let indexOk = true
       await loadSessionIndex().catch((err) => {
+        indexOk = false
         void logFrontendError({
           level: 'warn',
           source: 'useAcpHistory.initialLoad',
           message: `ACP history index refresh failed: ${String(err)}`
         })
       })
+      onInitialLoadRef.current?.({ ok: indexOk })
     })()
 
     const refetch = (source: string): void => {
@@ -53,15 +66,13 @@ export function useAcpHistory(): void {
           // subscribe, a reconnect, a missed delta) is a cue to read it again.
           if (refetchOnly) return refetch('useAcpHistory.chatHistoryState')
           if (!Array.isArray(summaries)) return
-          void applySessionIndexSnapshot(summaries.map(fromPersistedSessionSummary)).catch(
-            (err) => {
-              void logFrontendError({
-                level: 'warn',
-                source: 'useAcpHistory.chatHistoryState',
-                message: `ACP history index install failed: ${String(err)}`
-              })
-            }
-          )
+          void applySessionIndexSnapshot(sessionIndexFromHost(summaries)).catch((err) => {
+            void logFrontendError({
+              level: 'warn',
+              source: 'useAcpHistory.chatHistoryState',
+              message: `ACP history index install failed: ${String(err)}`
+            })
+          })
         },
         onDelta: () => refetch('useAcpHistory.chatHistoryChanged')
       }

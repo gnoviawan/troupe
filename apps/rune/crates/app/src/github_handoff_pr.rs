@@ -75,13 +75,13 @@ fn reason(e: &HttpError) -> (String, String) {
 impl State {
     /// The item's checks when they are of its current head (`checksStale` is false).
     pub(crate) fn github_current_checks(&self, at: &ItemRef) -> Option<ChecksResult> {
-        let head = self.github.cache.item(at)?.data.as_ref()?.pr.as_ref()?.head_sha.clone();
-        self.github.cache.item_checks(at)?.data.clone().filter(|c| c.head_sha == head)
+        let head = self.session.github.cache.item(at)?.data.as_ref()?.pr.as_ref()?.head_sha.clone();
+        self.session.github.cache.item_checks(at)?.data.clone().filter(|c| c.head_sha == head)
     }
 
     /// The unresolved review threads of `at`'s PR.
     pub(crate) fn github_unresolved_threads(&self, at: &ItemRef) -> Vec<ReviewThread> {
-        self.github
+        self.session.github
             .cache
             .item(at)
             .and_then(|r| r.data.as_ref())
@@ -93,12 +93,12 @@ impl State {
     /// Resolve comments: the picker opens with every unresolved thread on.
     pub(crate) fn github_open_resolve(&mut self, at: &ItemRef) {
         let selected = self.github_unresolved_threads(at).into_iter().map(|t| t.id).collect();
-        self.github.handoff.resolve = Some(ResolvePick { at: at.clone(), selected });
+        self.session.github.handoff.resolve = Some(ResolvePick { at: at.clone(), selected });
         self.overlays.open(RESOLVE_DIALOG);
     }
 
     pub(crate) fn github_toggle_resolve(&mut self, id: &str) {
-        if let Some(pick) = &mut self.github.handoff.resolve
+        if let Some(pick) = &mut self.session.github.handoff.resolve
             && !pick.selected.remove(id)
         {
             pick.selected.insert(id.to_owned());
@@ -106,13 +106,13 @@ impl State {
     }
 
     pub(crate) fn github_close_resolve(&mut self) {
-        self.github.handoff.resolve = None;
+        self.session.github.handoff.resolve = None;
         self.overlays.close(RESOLVE_DIALOG);
     }
 
     /// The picker's Hand off: only the chosen threads go.
     pub(crate) fn github_confirm_resolve(&mut self) {
-        let Some(pick) = self.github.handoff.resolve.clone() else { return };
+        let Some(pick) = self.session.github.handoff.resolve.clone() else { return };
         self.github_close_resolve();
         let threads: Vec<ReviewThread> =
             self.github_unresolved_threads(&pick.at).into_iter().filter(|t| pick.selected.contains(&t.id)).collect();
@@ -124,8 +124,8 @@ impl State {
 
     /// The launch's checkout is ready: a PR step runs first, anything else starts the agent.
     pub(crate) fn launch_checkout_ready(&mut self) {
-        let seq = self.composer.launch_seq;
-        let Some(launch) = self.composer.launching.as_mut() else { return };
+        let seq = self.session.composer.launch_seq;
+        let Some(launch) = self.session.composer.launching.as_mut() else { return };
         let cwd = launch.cwd.clone();
         let Some(step) = launch.handoff.as_mut().and_then(|h| h.pr.as_mut()) else {
             return self.launch_spawn();
@@ -146,10 +146,10 @@ impl State {
         for (what, body, path) in requests {
             let request = HttpRequest { method: Method::Post, path: path.into(), body: Some(body), command_id: None };
             let tag = HandoffFetch { seq, what };
-            match &mut self.host {
+            match &mut self.session.host {
                 Some(host) => host.request(request, crate::host::Fetch::GithubHandoff(tag)),
                 #[cfg(test)]
-                None => self.github.handoff.sent.push((tag, request)),
+                None => self.session.github.handoff.sent.push((tag, request)),
                 #[cfg(not(test))]
                 None => self.github_handoff_fetched(tag, Err(HttpError::Network(crate::worktrees::NOT_CONNECTED.into()))),
             }
@@ -158,10 +158,10 @@ impl State {
 
     /// A PR step reply. Bodies are never logged.
     pub(crate) fn github_handoff_fetched(&mut self, tag: HandoffFetch, result: Result<Value, HttpError>) {
-        if tag.seq != self.composer.launch_seq {
+        if tag.seq != self.session.composer.launch_seq {
             return log::info!("[github] dropped a PR step reply of a called-off launch");
         }
-        let Some(step) = self.composer.launching.as_mut().and_then(|l| l.handoff.as_mut()).and_then(|h| h.pr.as_mut()) else {
+        let Some(step) = self.session.composer.launching.as_mut().and_then(|l| l.handoff.as_mut()).and_then(|h| h.pr.as_mut()) else {
             return;
         };
         step.waiting = step.waiting.saturating_sub(1);
@@ -192,7 +192,7 @@ impl State {
             PrWork::FixCi(checks) => ho::fix_ci_prompt(&step.detail, checks, &step.logs, &checkout),
             PrWork::Resolve(threads) => ho::resolve_comments_prompt(&step.detail, threads, &checkout),
         };
-        let Some(launch) = self.composer.launching.as_mut() else { return };
+        let Some(launch) = self.session.composer.launching.as_mut() else { return };
         launch.send = Send::Text { text: ho::render(&prompt) };
         if let Some(h) = launch.handoff.as_mut() {
             h.sends = true;

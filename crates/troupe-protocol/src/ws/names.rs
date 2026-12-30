@@ -6,6 +6,9 @@ wire_enum! {
     pub enum WsRequestType {
         SendPrompt = "send_prompt",
         CancelPrompt = "cancel_prompt",
+        // Send user input into the running turn (`_session/steering`) without
+        // opening a new turn. Only for agents that advertise steering.
+        SteerPrompt = "steer_prompt",
         // Stop one subagent of a chat (`session/cancel` for its child session).
         StopSubagent = "stop_subagent",
         SetConfigOption = "set_config_option",
@@ -51,6 +54,19 @@ wire_enum! {
         DevicesRevoke = "devices.revoke",
         DevicesApprove = "devices.approve",
         DevicesReject = "devices.reject",
+        // Change an approved device's access (view-only <-> full-control).
+        DevicesSetAccess = "devices.set_access",
+        // Change whether an approved device may answer permission requests.
+        DeviceSetCanApprove = "device_set_can_approve",
+        // An approved view-only Troupe Connect device asks to make changes and
+        // gets a fresh six-digit code to show; the owner approves it with
+        // `devices.approve`.
+        DevicesRequestChanges = "devices.request_changes",
+        // Undo a removal: a revoked, non-legacy device may connect again,
+        // view-only until the owner raises it.
+        DevicesRestore = "devices.restore",
+        // Delete a revoked or rejected device's record for good.
+        DevicesForget = "devices.forget",
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",
@@ -81,6 +97,11 @@ wire_enum! {
         // messages + matching tool calls so the renderer can install the recent
         // transcript immediately and lazy-load the full payload on scroll-up.
         GetSessionPayloadTail = "get_session_payload_tail",
+        // The next older page of a transcript: `{ sessionId, beforeSeq, limit? }`.
+        // Messages at or before `beforeSeq`, at most `limit` older than the
+        // anchor. The client prepends them on scroll-up. It does not read the
+        // whole log.
+        GetSessionPayloadBefore = "get_session_payload_before",
         // CAP-6 / Story 8: host-owned ACP catalog resolution. The web client
         // resolves the catalog through `list_acp_catalog` (the host's OS/arch/
         // runtime + per-agent `SupportedAcpAgentStatus`) + `set_catalog_opt_in`
@@ -137,6 +158,7 @@ wire_enum! {
         StoreRead = "store_read",
         StoreWrite = "store_write",
         StoreDelete = "store_delete",
+        StoreMigrateLegacyDevice = "store_migrate_legacy_device",
         // Project registry commands (one host command service shared with the HTTP
         // routes `POST /projects`, `PUT /projects/{id}`, `DELETE /projects/{id}`).
         // They persist to the host's durable registry, then publish the new state to
@@ -180,6 +202,116 @@ wire_enum! {
         // its value) and answers the new view. One host engine serves every chat.
         SubagentSettingsGet = "subagent_settings_get",
         SubagentSettingsSet = "subagent_settings_set",
+        // A chat's saved MCP server list: ids of entries of the host's MCP
+        // server list, never configs. `get` `{ sessionId }` and `set`
+        // `{ sessionId, serverIds: [id] | null }` both answer `{ sessionId,
+        // serverIds, maxServers }`. A new list applies on the chat's next
+        // launch or reopen. `VALIDATION_ERROR` for a missing `serverIds`,
+        // more than 64 ids sent (repeats count), an empty id or one past 200
+        // characters; `not_found` for an unknown chat.
+        GetChatMcpServers = "get_chat_mcp_servers",
+        SetChatMcpServers = "set_chat_mcp_servers",
+        // Crew (host-owned members and groups, `src-tauri/src/crew`): `list`
+        // `{}` reads the Crew view `{ version, members, groups, pausedUntil,
+        // roles, readOnly }`; every change answers the new view and sends it
+        // to each `crew` watcher. `member_upsert` `{ member, role? }` (role
+        // writes the member's ROLE.md), `member_let_go` `{ memberId }`,
+        // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
+        // `set_paused` `{ pausedUntil | null }`. A refused change is
+        // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
+        // `CREW_WRITE_FAILED`.
+        CrewList = "crew_list",
+        CrewRequests = "crew_requests",
+        CrewRequestEdit = "crew_request_edit",
+        CrewRules = "crew_rules",
+        CrewRuleSetEnabled = "crew_rule_set_enabled",
+        CrewRuleDelete = "crew_rule_delete",
+        CrewRuleFromRequest = "crew_rule_from_request",
+        CrewAlwaysAsks = "crew_always_asks",
+        // A member's routines: `crew_routines` `{ memberId? }` → `{ routines }`,
+        // `runs` `{ memberId?, routineId?, limit?, before?, beforeRunId? }` →
+        // `{ runs }`, `seen` `{ routineId }` → `{ routine }`,
+        // `save` (create or change; a person's save approves) `{ memberId,
+        // routineId?, baseRevision?, name, message, when, missed?, enabled? }`,
+        // `approve` `{ routineId, revision, enabled }` and `set_enabled`
+        // `{ routineId, enabled }` → `{ routine }`, `run_now` `{ routineId,
+        // revision? }` → `{ run }`, `cancel_run` `{ runId }` → `{ cancelled }`, `delete`
+        // `{ routineId }` → `{}`, `ask` `{ memberId, text }` → `{ chatId }`.
+        // `VALIDATION_ERROR` (`err.details.issues`), `REVISION_CONFLICT`
+        // (`err.details.currentRevision`), `not_found`, `CREW_MEMBER_BUSY`,
+        // `CREW_ROUTINE_NOT_APPROVED` or `CREW_ROUTINES_UNAVAILABLE`.
+        CrewRoutines = "crew_routines",
+        CrewRoutineRuns = "crew_routine_runs",
+        CrewRoutineSave = "crew_routine_save",
+        CrewRoutineApprove = "crew_routine_approve",
+        CrewRoutineSetEnabled = "crew_routine_set_enabled",
+        CrewRoutineSeen = "crew_routine_seen",
+        CrewRoutineRunNow = "crew_routine_run_now",
+        CrewRoutineCancelRun = "crew_routine_cancel_run",
+        CrewRoutineDelete = "crew_routine_delete",
+        CrewRoutineAsk = "crew_routine_ask",
+        // What an event routine can watch. `checks` `{ memberId }` → `{ apps }`
+        // with the tools marked read-only; `sample` `{ memberId, serverId,
+        // tool, arguments, items?, key?, time? }` calls one of them once →
+        // `{ lists }`. Reads that need Write access: they start the app.
+        // Errors as `crew_routine_save`.
+        CrewAppChecks = "crew_app_checks",
+        CrewAppSample = "crew_app_sample",
+        // What members suggest by themselves: `crew_initiative` `{ memberId? }`
+        // → `{ members, ideas, offers? }`, `set` `{ memberId, baseRevision, level?,
+        // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,
+        // model? }` and `topic_unmute` `{ memberId, topic }` → `{ member }`,
+        // `look_save` `{ memberId, lookId?, baseRevision?, enabled?, source }`
+        // → `{ look }`, `look_delete` `{ lookId, revision }` → `{}`,
+        // `idea_start` `{ ideaId, text? }` → `{ chatId }`, `idea_answer`
+        // `{ ideaId, answer }` → `{ idea }`. Errors as `crew_routine_save`, and
+        // `CREW_IDEA_CLOSED` (`err.details.state`), `CREW_ACT_UNAVAILABLE`.
+        CrewInitiative = "crew_initiative",
+        CrewInitiativeSet = "crew_initiative_set",
+        CrewLookSave = "crew_look_save",
+        CrewLookDelete = "crew_look_delete",
+        CrewIdeaStart = "crew_idea_start",
+        CrewIdeaAnswer = "crew_idea_answer",
+        CrewTopicUnmute = "crew_topic_unmute",
+        // From the approval ledger, which keeps 7 days and 500 answered
+        // requests: `rule_offers` `{ memberId? }` → `{ offers }`,
+        // `rule_offer_answer` `{ offerId, answer: "accept" | "keep_asking" }` →
+        // `{ rule? }` (accept needs the approving right), `done_alone`
+        // `{ memberId?, since }` → `{ total, groups }`. An offer that is no
+        // longer open is `not_found`.
+        CrewRuleOffers = "crew_rule_offers",
+        CrewRuleOfferAnswer = "crew_rule_offer_answer",
+        CrewDoneAlone = "crew_done_alone",
+        CrewMemberUpsert = "crew_member_upsert",
+        CrewMemberLetGo = "crew_member_let_go",
+        CrewGroupUpsert = "crew_group_upsert",
+        CrewGroupDelete = "crew_group_delete",
+        // A group's conversation: `crew_group_messages` `{ groupId, before?,
+        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
+        // text, mentions }` → `{ entries }` (the message and its turns),
+        // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
+        // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
+        // `crew_turn_retry` and, after a reached hand-off limit,
+        // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
+        // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
+        // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
+        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        CrewGroupMessages = "crew_group_messages",
+        CrewTurnSteps = "crew_turn_steps",
+        CrewGroupSend = "crew_group_send",
+        CrewTurnStop = "crew_turn_stop",
+        CrewTurnRetry = "crew_turn_retry",
+        CrewTurnContinue = "crew_turn_continue",
+        CrewHandoffs = "crew_handoffs",
+        CrewSetPaused = "crew_set_paused",
+        // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
+        // opened in its home folder on its brain when it has none. Every turn
+        // of that chat carries the member's role; while the member or the
+        // crew is paused, host-started turns are refused with `CREW_PAUSED`.
+        CrewMemberOpenChat = "crew_member_open_chat",
+        CrewMemberMemory = "crew_member_memory",
+        CrewMemberMemoryAdd = "crew_member_memory_add",
+        CrewMemberMemoryRemove = "crew_member_memory_remove",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where
@@ -217,6 +349,12 @@ wire_enum! {
         StartClaudeLinkLogin = "start_claude_link_login",
         FinishClaudeLinkLogin = "finish_claude_link_login",
         CancelClaudeLogin = "cancel_claude_login",
+        // The browser sign-in on the host's own machine: `{ accountId }` → `{}`
+        // once the Claude CLI stored the login, which can take minutes (the host
+        // opens the sign-in page and waits). `host_local` connections only; any
+        // other connection gets `forbidden` and uses the link sign-in.
+        // `cancel_claude_login` stops it.
+        ClaudeAccountLogin = "claude_account_login",
         // Codex Accounts. ChatGPT logins only. `list` → `CodexAccountsSnapshot`.
         // Choose the Default `{ accountId }` → `{}` or a Project `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`.
@@ -324,6 +462,17 @@ wire_enum! {
         ListenersSetLan = "listeners_set_lan",
         ListenersSetTunnel = "listeners_set_tunnel",
         ListenersRotateToken = "listeners_rotate_token",
+        // Troupe Connect host administration and remote GitHub repo cloning.
+        ConnectStatus = "connect.status",
+        ConnectLink = "connect.link",
+        ConnectUnlink = "connect.unlink",
+        ConnectSettings = "connect.settings",
+        ConnectGithubRepos = "connect.github_repos",
+        ProjectsEnsureRepo = "projects.ensure_repo",
+        // One workspace HTTP request (files, git, worktrees, projects,
+        // search) carried inside the socket, for an end-to-end encrypted
+        // Troupe Connect relay that refuses plaintext HTTP.
+        HttpInvoke = "http.invoke",
     }
 }
 
@@ -356,8 +505,12 @@ wire_enum! {
         LocalTitleGenerated = "local_title_generated",
         AgentWorking = "agent_working",
         BackgroundCommands = "background_commands",
+        PromptSuggestions = "prompt_suggestions",
         Gap = "gap",
         Heartbeat = "heartbeat",
+        // User input the agent took into its running turn (`steer_prompt`).
+        // Does not open a turn, unlike `user_prompt`.
+        UserSteer = "user_steer",
         QuestionRequest = "question_request",
         QuestionCancelled = "question_cancelled",
         PermissionResolved = "permission_resolved",
@@ -374,6 +527,7 @@ wire_enum! {
         DevicePaired = "device.paired",
         DeviceApproved = "device.approved",
         DeviceRevoked = "device.revoked",
+        DeviceEnrolled = "device.enrolled",
     }
 }
 
@@ -393,6 +547,10 @@ wire_enum! {
         Ssh = "ssh",
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
+        // The Crew view (host-wide, empty scope); state and every delta are
+        // the whole view. Scope `requests` carries the approval requests and
+        // scope `routines` every member's routines.
+        Crew = "crew",
     }
 }
 

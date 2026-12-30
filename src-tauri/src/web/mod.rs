@@ -33,6 +33,7 @@ pub mod chat_reads;
 pub mod command_ledger;
 pub mod comu_api;
 pub mod config;
+pub mod connect_api;
 pub mod connection_runtime;
 pub mod desktop_mode;
 #[cfg(test)]
@@ -54,19 +55,26 @@ mod host_local_tests;
 pub mod host_secrets;
 pub mod html_preview_api;
 pub mod install_api;
+pub mod keepalive;
 pub mod log_api;
+pub mod mcp_call_api;
 pub mod mcp_catalog_api;
 #[cfg(test)]
 pub(crate) mod log_capture;
 pub mod mcp_oauth_api;
+pub mod chat_image_api;
 pub mod link_preview_api;
+pub mod mcp_server_icon_api;
 pub mod listeners_api;
+pub mod remote_writes;
 #[cfg(test)]
 mod listeners_api_tests;
 #[cfg(test)]
 mod html_preview_api_tests;
 #[cfg(test)]
 mod link_preview_api_tests;
+#[cfg(test)]
+mod mcp_server_icon_api_tests;
 pub mod mcp_probe_api;
 pub mod mcp_registry;
 pub mod openapi;
@@ -78,17 +86,25 @@ pub(crate) mod plugin_store_file;
 pub mod permissions;
 pub mod presence;
 pub mod project_icon_api;
+pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
+pub mod telemetry_api;
 #[cfg(test)]
 mod release_notes_api_tests;
 pub mod projects_api;
 pub mod prompt_turn;
+pub mod starting_turns;
 #[cfg(test)]
 mod oauth_redirect_base_tests;
 #[cfg(test)]
 mod prompt_turn_tests;
+#[cfg(test)]
+mod prompt_turn_crew_tests;
 pub mod route_deadline;
+pub mod steer_turn;
+#[cfg(test)]
+mod steer_turn_tests;
 pub mod router;
 pub mod search_api;
 pub mod server_config_file;
@@ -186,7 +202,9 @@ fn oauth_redirect_base(addr: SocketAddr) -> String {
 /// and must NOT kill the desktop's live agents — see [`serve_router`].
 ///
 /// Remote access controls ([`listeners_api`]) are attached to every standalone
-/// server without starting a listener; they stop before the agents do.
+/// server without starting a listener; they stop before the agents do. A
+/// server the desktop app did not launch also keeps its Troupe Connect address
+/// up ([`listeners_api::connect_tunnel`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn serve(
     acp: Arc<AcpManager>,
@@ -202,7 +220,7 @@ pub async fn serve(
     acp_install: Option<Arc<crate::acp::install::AcpInstallService>>,
     store: Arc<WebStore>,
     web_auth: Option<Arc<auth::WebAuth>>,
-    _remote_listeners: bool,
+    desktop_host: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let remote_policy = host_policy::load_at_startup();
     if remote_policy.forces_view_only() && cfg.allow_remote_writes {
@@ -213,7 +231,26 @@ pub async fn serve(
         );
         cfg.allow_remote_writes = false;
     }
-    {
+    // A new install asks before a new device joins; an existing registry keeps
+    // the owner's saved choice. A seed that fails doesn't stop the local service
+    // the desktop app runs on: remote auth seeds again before it opens.
+    match crate::web::auth::registry::DeviceRegistry::seed_new_install(&cfg.service_account_state_dir()) {
+        Ok(true) => info!(target: "termul::web::auth", "new install: new devices ask before they join"),
+        Ok(false) => {}
+        Err(_) => warn!(target: "termul::web::auth", "could not write the first device registry"),
+    }
+    // The owner's saved "Allow full control" choice (#2840) wins over the
+    // startup flag; administrator policy still caps it in the write predicate.
+    if let Some(saved) = remote_writes::load(&cfg.service_account_state_dir()) {
+        if cfg.allow_remote_writes && !saved {
+            warn!(
+                target: "termul::web::remote_writes",
+                "the saved \"Let my devices make changes\" choice turns remote writes off despite --allow-remote-writes"
+            );
+        }
+        cfg.allow_remote_writes = saved && !remote_policy.forces_view_only();
+    }
+    let connect_tunnel_keeper = {
         let listeners = Arc::new(listeners_api::Listeners::new(listeners_api::ListenerParts {
             acp: Arc::clone(&acp),
             pty: Arc::clone(&pty),
@@ -228,8 +265,12 @@ pub async fn serve(
             rune_client: cfg.rune_client.clone(),
         }));
         ws_relay.set_listeners(Some(Arc::clone(&listeners)));
+        let keeper = (!desktop_host).then(|| {
+            listeners_api::connect_tunnel::spawn(&listeners, listeners_api::connect_tunnel::CHECK_EVERY)
+        });
         ws_relay.set_pairing_route_provider(Some(listeners));
-    }
+        keeper
+    };
     let listeners_relay = Arc::clone(&ws_relay);
     // Idle agent reaper (standalone server; the desktop starts its own from
     // `lib.rs` — see the module doc for why this is NOT in `serve_router`).
@@ -259,7 +300,7 @@ pub async fn serve(
 
     // The automation engine, like the reaper, belongs to this process and
     // not to `serve_router`. Its data lives in the locked state dir.
-    let automation_engine = {
+    let (automations, automation_engine) = {
         let roots_registry = registry.clone();
         let project_roots: crate::automation::engine::ProjectRoots =
             Arc::new(move |project_id| roots_registry.canonical_root(project_id));
@@ -269,9 +310,16 @@ pub async fn serve(
             acp.clone(),
             project_roots,
             mcp_servers,
+            Some(crate::crew::routine_chat::HostMemberChats::new(
+                acp.clone(),
+                ws_relay.clone(),
+            )),
         ) {
             Ok(service) => {
                 let service = Arc::new(service);
+                if let Some(crew) = crate::crew::installed() {
+                    crate::crew::routine_watch::delete_orphans(&service, &crew);
+                }
                 let engine = service
                     .engine()
                     .start(&tokio::runtime::Handle::current());
@@ -279,15 +327,20 @@ pub async fn serve(
                     service.subscribe(),
                     ws_relay.clone(),
                 ));
-                crate::automation::service::install(service);
-                Some(engine)
+                tokio::spawn(crate::crew::routine_watch::forward_changes(
+                    service.subscribe(),
+                    Arc::downgrade(&service),
+                    ws_relay.clone(),
+                ));
+                (Some(service), Some(engine))
             }
             Err(e) => {
                 error!("automations unavailable: {e}");
-                None
+                (None, None)
             }
         }
     };
+    crate::crew::rooms::start_queue(automations, &tokio::runtime::Handle::current());
 
     let host_allow = if web_auth.is_some() {
         host_allow::HostAllowList::any()
@@ -296,11 +349,34 @@ pub async fn serve(
         host_allow::HostAllowList::from_origins(&cfg.allowed_origins)
     };
 
+    // Every standalone server mints the owner-only host-local credential,
+    // gated or not: the devices CLI uses it for loopback control even on an
+    // unauthenticated loopback deployment. When the legacy bearer gate exists
+    // it also accepts the credential for host-local socket carriers.
+    let host_local_credential = match host_local::issue(&cfg.service_account_state_dir()) {
+        Ok((credential, path)) => {
+            if let Some(auth) = web_auth.as_ref() {
+                auth.set_host_local_credential(credential.clone());
+            }
+            info!(
+                "troupe-server: host-local credential written to {}",
+                path.display()
+            );
+            Some(credential)
+        }
+        Err(error) => {
+            warn!("troupe-server: no host-local clients this run: {error}");
+            None
+        }
+    };
+
     // gh-1105: the standalone `termul-server` exposes the `/server/config`
     // reconfigure routes + the `/health` `setupRequired` flag — build the
     // admin context BEFORE `cfg` is moved into `serve_router`. The desktop
     // shared-live host calls `serve_router` directly and passes `None`.
-    let server_admin = Some(server_config_file::ServerAdminContext::from_config(&cfg));
+    let mut server_admin_context = server_config_file::ServerAdminContext::from_config(&cfg);
+    server_admin_context.host_local_credential = host_local_credential;
+    let server_admin = Some(server_admin_context);
     let (_addr, handle) = serve_router(
         acp.clone(),
         pty.clone(),
@@ -334,6 +410,9 @@ pub async fn serve(
     let serve_result = handle.await;
 
     // The remote listeners drain their sockets before the agents stop.
+    if let Some(keeper) = connect_tunnel_keeper {
+        keeper.abort();
+    }
     if let Some(listeners) = listeners_relay.listeners() {
         listeners.stop_all().await;
         listeners_relay.set_listeners(None);
@@ -363,6 +442,9 @@ pub async fn serve(
         log::error!("[troupe-server] ACP kill_all failed during shutdown: {e}");
         cleanup_errors.push(e);
     }
+    if let Some(crew) = crate::crew::installed() {
+        crew.save_rule_uses();
+    }
     if let Err(e) = acp.shutdown_persistence().await {
         let e: Box<dyn std::error::Error + Send + Sync> = e.into();
         log::error!("[troupe-server] ACP persistence shutdown failed: {e}");
@@ -388,14 +470,14 @@ pub async fn serve(
     }
 }
 
-/// Startup record of the experimental Rune web client setting.
+/// Startup record of the Rune web client setting.
 fn log_rune_web_client(client: &assets::rune::RuneClient) {
     let dir = match client {
         assets::rune::RuneClient::Off => return,
         assets::rune::RuneClient::Embedded => {
             info!(
                 target: "termul::web::rune",
-                "experimental Rune web client served at {} from the embedded bundle",
+                "Rune web client served at {} (and at / by default) from the embedded bundle",
                 assets::rune::MOUNT
             );
             return;
@@ -405,14 +487,15 @@ fn log_rune_web_client(client: &assets::rune::RuneClient) {
     if dir.join("index.html").is_file() {
         info!(
             target: "termul::web::rune",
-            "experimental Rune web client served at {} from {}",
+            "Rune web client served at {} (and at / by default) from {}",
             assets::rune::MOUNT,
             dir.display()
         );
     } else {
         warn!(
             target: "termul::web::rune",
-            "experimental Rune web client is on but {} has no index.html; {} will answer 404",
+            "Rune web client is on but {} has no index.html; {} will answer 404 and / stays on \
+             the classic client",
             dir.display(),
             assets::rune::MOUNT
         );
@@ -481,11 +564,28 @@ pub async fn serve_router(
 
     let listener = TcpListener::bind(bind_addr).await?;
     let addr = listener.local_addr()?;
+    let control_discovery_dir = server_admin.as_ref().map(|admin| admin.state_dir.clone());
+    if let Some(dir) = control_discovery_dir.as_ref() {
+        let control_available = server_admin
+            .as_ref()
+            .is_some_and(|admin| admin.host_local_credential.is_some());
+        if control_available {
+            if let Err(error) = crate::server_devices::write_control_discovery(dir, addr.port()) {
+                warn!("troupe-server: local device-control discovery unavailable: {error}");
+            }
+        } else {
+            // Without this boot's host-local credential the control routes are
+            // closed; never leave a stale discovery file pointing clients at
+            // a port where their credential can only fail.
+            crate::server_devices::remove_control_discovery(dir);
+        }
+    }
     let owned_port = crate::host_perimeter::OwnedPort::claim(addr.port());
     // The router serves `/preview/<token>/`; the browser host may load those
     // pages (and nothing else) from this own port (`perimeter::Policy`).
     let preview_port = crate::html_preview::ServingPort::claim(addr.port());
     info!("ACP web server listening on http://{}", addr);
+    crate::telemetry::app_ready();
 
     // Only warn when NEITHER the on-disk `dist-web/` (dev) NOR the embedded
     // bundle (release binary) can serve the UI — a shipped binary embeds the UI
@@ -534,7 +634,14 @@ pub async fn serve_router(
         )
         .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
     let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
-    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
+    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr, cfg.allowed_origins.clone());
+    ws_relay.set_push_state_dir(route_dir.clone());
+    let push_dispatcher = push::lifecycle::PushDispatcherLease::start(&route_dir);
+    let connect_daemon = crate::remote::connect_relay::ConnectDaemonLease::start(
+        &route_dir,
+        addr,
+        Arc::clone(&registry),
+    );
     // A serve start is a new host epoch for the watch hub: a client that sees
     // the epoch change rebuilds its watched state from a fresh full-state frame.
     ws_relay.watches().renew_epoch();
@@ -543,6 +650,7 @@ pub async fn serve_router(
     // Every change of a project's terminal set reaches its `terminals` watchers.
     crate::web::watch::attach_terminal_set_observer(&pty, &ws_relay);
     let socket_shutdown = connections.shutdown.clone();
+    let http_bridge = connections.clone();
     log_rune_web_client(&cfg.rune_client);
     let app = router::router(
         Arc::clone(&acp),
@@ -571,6 +679,8 @@ pub async fn serve_router(
         socket_shutdown.stop_token(),
         stream_cutoff::end_streams_on_stop,
     ));
+    // `http.invoke` replays workspace requests through this same router.
+    http_bridge.install_http_bridge(app.clone());
 
     // Stale device partitions are swept daily while this host serves; the
     // task stops with it (the desktop shared-live host starts and stops).
@@ -600,8 +710,11 @@ pub async fn serve_router(
         .inspect_err(|e| error!("ACP web server error: {}", e));
 
         drop(advertised_routes);
+        connect_daemon.stop().await;
+        push_dispatcher.stop().await;
         // Also reached when the server errored rather than being stopped.
         socket_shutdown.begin();
+        http_bridge.clear_http_bridge();
         let stragglers = socket_shutdown.drain(SOCKET_DRAIN_BOUND).await;
         if stragglers > 0 {
             error!("ACP web server stopped with {stragglers} socket task(s) still running");
@@ -611,6 +724,9 @@ pub async fn serve_router(
         match serve_result {
             Ok(()) => info!("ACP web server stopped"),
             Err(e) => error!("ACP web server stopped with error: {}", e),
+        }
+        if let Some(dir) = control_discovery_dir.as_ref() {
+            crate::server_devices::remove_control_discovery(dir);
         }
     });
 

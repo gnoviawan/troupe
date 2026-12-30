@@ -573,3 +573,194 @@ async fn the_ended_notice_is_delivered_once_a_full_queue_has_room() {
     assert_eq!(payload["ended"], json!(true));
     assert_eq!(watches.subscriber_count(WatchKind::Fs, "p-gone"), 0);
 }
+
+#[test]
+fn the_watch_limit_error_is_told_apart_from_other_failures() {
+    assert_eq!(
+        FailureKind::of(&notify::Error::new(notify::ErrorKind::MaxFilesWatch)),
+        FailureKind::WatchLimit
+    );
+    assert_eq!(
+        FailureKind::of(&notify::Error::generic("boom")),
+        FailureKind::Other
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_watch_limit_backs_off_exponentially_to_ten_minutes_and_logs_once() {
+    let book = RetryBook::default();
+    let mut steps = Vec::new();
+    for _ in 0..10 {
+        let step = book.failed("p-1", FailureKind::WatchLimit);
+        steps.push((step.delay.as_secs(), step.changed));
+        tokio::time::advance(step.delay).await;
+    }
+    assert_eq!(
+        steps,
+        vec![
+            (5, true),
+            (10, false),
+            (20, false),
+            (40, false),
+            (80, false),
+            (160, false),
+            (320, false),
+            (600, false),
+            (600, false),
+            (600, false),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn other_failures_back_off_from_one_second_to_thirty() {
+    let book = RetryBook::default();
+    let delays: Vec<u64> = (0..7)
+        .map(|_| book.failed("p-1", FailureKind::Other).delay.as_secs())
+        .collect();
+    assert_eq!(delays, vec![1, 2, 4, 8, 16, 30, 30]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_failure_kind_or_a_recovery_is_a_state_change() {
+    let book = RetryBook::default();
+    assert!(book.failed("p-1", FailureKind::Other).changed);
+    let step = book.failed("p-1", FailureKind::WatchLimit);
+    assert_eq!((step.delay.as_secs(), step.changed), (5, true));
+
+    assert_eq!(book.clear("p-1"), Some(FailureKind::WatchLimit));
+    assert_eq!(book.clear("p-1"), None);
+    let step = book.failed("p-1", FailureKind::WatchLimit);
+    assert_eq!((step.delay.as_secs(), step.changed), (5, true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_after_a_long_unwatched_gap_starts_over_and_logs_again() {
+    let book = RetryBook::default();
+    book.failed("p-1", FailureKind::WatchLimit);
+    book.failed("p-1", FailureKind::WatchLimit);
+    tokio::time::advance(Duration::from_secs(10 + 11 * 60)).await;
+    let step = book.failed("p-1", FailureKind::WatchLimit);
+    assert_eq!((step.delay.as_secs(), step.changed), (5, true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_watcher_run_waits_out_the_remaining_backoff() {
+    let book = RetryBook::default();
+    assert_eq!(book.remaining("p-1"), None);
+    book.failed("p-1", FailureKind::WatchLimit);
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert_eq!(book.remaining("p-1"), Some(Duration::from_secs(3)));
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert_eq!(book.remaining("p-1"), None);
+    assert_eq!(book.remaining("p-2"), None);
+}
+
+/// The reported bug: each reconnect armed a fresh watcher run that retried at
+/// once with a 1 s backoff. Unsubscribing and subscribing again must keep the
+/// project's backoff instead.
+#[tokio::test]
+async fn a_resubscribe_does_not_restart_the_backoff() {
+    let dir = temp_project_dir("resub");
+    let not_a_dir = dir.join("file.txt");
+    std::fs::write(&not_a_dir, b"x").expect("write file");
+    let registry = registry_with(&[("p-1", &not_a_dir)]);
+    let hub = FsWatchHub::default();
+    let watches = Arc::new(WatchHub::new());
+    let (tx, _rx) = conn();
+    let delay = |hub: &FsWatchHub| {
+        hub.retries
+            .projects
+            .lock()
+            .get("p-1")
+            .map(|p| p.delay)
+    };
+
+    hub.subscribe(&registry, &watches, "p-1", &tx).expect("subscribe");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while delay(&hub).is_none() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(delay(&hub), Some(Duration::from_secs(1)));
+
+    assert!(hub.unsubscribe("p-1", &tx));
+    hub.subscribe(&registry, &watches, "p-1", &tx).expect("resubscribe");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        delay(&hub),
+        Some(Duration::from_secs(1)),
+        "the new run waits out the backoff instead of retrying at once"
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while delay(&hub) == Some(Duration::from_secs(1)) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        delay(&hub),
+        Some(Duration::from_secs(2)),
+        "the next failure doubles the delay the earlier run left"
+    );
+    assert!(hub.unsubscribe("p-1", &tx));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Archive, remove and move end the run as `Stopped`, which keeps the book; a
+/// project added back must not inherit the old root's backoff.
+#[tokio::test]
+async fn unwatching_a_project_forgets_its_backoff() {
+    let dir = temp_project_dir("unwatch-backoff");
+    let not_a_dir = dir.join("file.txt");
+    std::fs::write(&not_a_dir, b"x").expect("write file");
+    let registry = registry_with(&[("p-1", &not_a_dir)]);
+    let hub = FsWatchHub::default();
+    let watches = Arc::new(WatchHub::new());
+    let (tx, _rx) = conn();
+    hub.subscribe(&registry, &watches, "p-1", &tx).expect("subscribe");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while hub.retries.remaining("p-1").is_none() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(hub.retries.remaining("p-1").is_some(), "the run is backing off");
+
+    assert_eq!(hub.unwatch_project("p-1"), 1);
+
+    assert_eq!(hub.retries.remaining("p-1"), None);
+    assert!(!hub.retries.projects.lock().contains_key("p-1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run cancelled while its arming walk blocked can still arm late; it must
+/// leave the book alone for the run that superseded it.
+#[tokio::test]
+async fn a_superseded_run_that_arms_late_keeps_the_newer_runs_backoff() {
+    let dir = temp_project_dir("superseded");
+    let registry = registry_with(&[("p-1", &dir)]);
+    let book = RetryBook::default();
+    book.failed("p-1", FailureKind::WatchLimit);
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let (armed, _armed_rx) = tokio::sync::watch::channel(false);
+    let watches: WatchMap = Arc::default();
+
+    let outcome = watch_root(
+        "p-1",
+        1,
+        dir.clone(),
+        &registry,
+        &WatchHub::new(),
+        &watches,
+        &book,
+        &cancel,
+        &armed,
+    )
+    .await;
+
+    assert!(matches!(outcome, WatchOutcome::Stopped));
+    assert!(!*armed.borrow());
+    assert_eq!(
+        book.projects.lock().get("p-1").map(|p| (p.kind, p.delay)),
+        Some((FailureKind::WatchLimit, Duration::from_secs(5)))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

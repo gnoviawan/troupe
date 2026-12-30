@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::composer::view::tool_icon;
 use ui::composer::wire::TOOLS;
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_TOUCH};
 
 use crate::State;
 use crate::composer::Host;
@@ -23,14 +23,17 @@ impl State {
         if self.composer_locked(host) {
             return;
         }
-        self.composer.sheet_host = Some(host.clone());
+        // The Connectors row says how many servers are on: read the registry if the
+        // connection's own read has not come back yet, instead of saying "None added".
+        self.read_connectors();
+        self.session.composer.sheet_host = Some(host.clone());
         self.overlays.open(ADD_SHEET);
     }
 
     /// A sheet row that writes into the draft: close the sheet, then act as the desktop menu.
     fn sheet_add(&mut self, what: &str, tx: &mut Tx) {
         self.close(ADD_SHEET);
-        if let Some(host) = self.composer.sheet_host.clone() {
+        if let Some(host) = self.session.composer.sheet_host.clone() {
             self.composer_add(&host, what, tx);
         }
     }
@@ -47,15 +50,16 @@ fn well_text(t: &Tokens, c: &str) -> El {
         .w(18.0)
         .h(18.0)
         .center()
-        .child(text(c.to_owned()).font(sans(16.0, 400.0, 24.0)).color(t.colors.muted_foreground))
+        .child(text(c.to_owned()).font(TEXT_BASE).color(t.colors.muted_foreground))
 }
 
-/// `SheetRow`: the well, a 15-point title over a 14-point subtitle, and a chevron for a sub-view.
+/// `SheetRow`: the well, a 15-point title over a 15-point muted subtitle (the phone floor), and a
+/// chevron for a sub-view.
 pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: &str, chevron: bool) -> El {
     let c = &t.colors;
-    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(TEXT_TOUCH).color(c.foreground).wrap());
     if !subtitle.is_empty() {
-        words = words.child(text(subtitle.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground).truncate());
+        words = words.child(text(subtitle.to_owned()).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
     }
     let mut e = row()
         .key(key.to_owned())
@@ -68,7 +72,8 @@ pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: 
         .pr(10.0)
         .gap(12.0)
         .items_center()
-        .hover(c.foreground.alpha(0.04))
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(0.1))
         .child(well)
         .child(words);
     if chevron {
@@ -77,17 +82,17 @@ pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: 
     e
 }
 
-/// `SheetGroup`: a rounded muted card, rows split by a hairline after the icon column.
+/// `SheetGroup`: a rounded muted card, rows split by a hairline.
 pub(crate) fn group(t: &Tokens, rows: Vec<El>) -> El {
     let c = &t.colors;
-    let mut card = col().w_full().radius(12.0).fill(c.muted).clip_rounded(12.0);
+    let mut list = col();
     for (n, r) in rows.into_iter().enumerate() {
         if n > 0 {
-            card = card.child(row().w_full().pl(44.0).child(row().w_full().h(0.5).fill(c.border)));
+            list = list.child(row().w_full().h(0.5).fill(c.border));
         }
-        card = card.child(r);
+        list = list.child(r);
     }
-    ui::paint::shadows(card, &t.shadows.shadow_control)
+    ui::paint::shadows(ui::paint::clipped(col().w_full().fill(c.muted), 12.0, list), &t.shadows.shadow_control)
 }
 
 /// `AttachTile`: an 18-point glyph over a 15-point label on a 76-point muted tile.
@@ -104,31 +109,32 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
         .radius(12.0)
         .fill(c.muted)
         .child(well(t, glyph))
-        .child(text(label).font(sans(15.0, 400.0, 20.0)).color(c.foreground))
+        .child(text(label).font(TEXT_TOUCH).color(c.foreground))
         .focusable(enabled)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             // A disabled tile (`canPick` / `canPickImages` false) does nothing.
             if !enabled {
                 return;
             }
             s.close(ADD_SHEET);
-            if let Some(host) = s.composer.sheet_host.clone() {
-                s.composer_pick_files(&host, kind, tx);
+            if let Some(host) = s.session.composer.sheet_host.clone() {
+                // The phone sheet hands focus back to `+`, not the prompt: no keyboard pops up.
+                s.composer_pick_files(&host, kind, tx, false);
             }
         });
-    let tile = if enabled { tile } else { tile.opacity(0.5) };
+    let tile = if enabled { tile.press(c.foreground.alpha(0.1)) } else { tile.opacity(0.5) };
     ui::paint::shadows(tile, &t.shadows.shadow_control)
 }
 
 fn root_view(s: &State, t: &Tokens) -> Vec<El> {
     // `canPick` and `canPickImages`: the web takes an image only for an agent that takes them.
-    let host = s.composer.sheet_host.as_ref();
+    let host = s.session.composer.sheet_host.as_ref();
     let can_pick = host.is_some_and(|h| !s.composer_locked(h));
     let can_pick_images = can_pick && host.is_some_and(|h| s.attach_caps(h).image || s.attach_caps(h).temp_files);
     let connectors = host.map_or_else(|| "None added".to_owned(), |h| crate::composer_connectors::summary(&s.connectors(h)));
     let trigger = |key: &str, c: &'static str, title: &str, subtitle: &str| {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
     };
     vec![
         row()
@@ -147,7 +153,7 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         group(
             t,
             vec![
-                sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, automations and orchestration", true)
+                sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, computer use, automations and orchestration", true)
                     .on_press(|s: &mut State| s.overlays.open(ADD_TOOLS)),
                 sheet_row(t, "add-connectors", well(t, &i::SERVER), "Connectors", &connectors, true)
                     .on_press(|s: &mut State| s.open_sheet_connectors()),
@@ -162,7 +168,7 @@ fn tools_view(t: &Tokens) -> Vec<El> {
         .map(|tool| {
             let id = tool.id;
             sheet_row(t, &format!("add-tool-{id}"), well(t, tool_icon(id)), tool.label, tool.description, false)
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(id, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(id, tx))
         })
         .collect();
     vec![group(t, rows)]

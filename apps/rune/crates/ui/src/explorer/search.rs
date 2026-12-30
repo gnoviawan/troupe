@@ -2,6 +2,7 @@
 //! header, then, while a query is in it, the Content and Files tabs of the matches with the
 //! search's status and its truncation note.
 
+use crate::overlay::FieldMenu as _;
 use model::explorer::search::{FOLDED_MATCHES, FileHits, Tab, highlights, split_path};
 use rune::{El, Key, Span, Tx, col, el, icon, rich, row, text};
 use theme::Tokens;
@@ -9,7 +10,8 @@ use theme::Tokens;
 use super::Explorer;
 use super::view::{Hooks, TREE_KEY};
 use crate::base::Segmented;
-use crate::type_::{MICRO, mono, sans};
+use crate::base::diff_stat_counts::tabular;
+use crate::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
 type Get<S> = fn(&S) -> &Explorer;
 type Lens<S> = fn(&mut S) -> &mut Explorer;
@@ -32,7 +34,7 @@ pub fn field<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens) 
         .h(32.0)
         .pl(28.0)
         .pr(28.0)
-        .on_edit(move |s: &mut S| &mut lens(s).query)
+        .on_edit_menu(move |s: &mut S| &mut lens(s).query)
         .on_input_key(move |s: &mut S, key, tx| match key.key {
             Key::Escape if !lens(s).query.text.is_empty() => {
                 clear(s, lens, tx);
@@ -60,7 +62,7 @@ pub fn field<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens) 
         let clear_button = crate::base::quiet_icon_button(t, glyph("X"), "Clear search", 20.0, 11.0)
             .key("explorer-search-clear")
             .pin(None, Some(6.0), Some(6.0), None)
-            .on_press_tx(move |s: &mut S, tx| clear(s, lens, tx));
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| clear(s, lens, tx));
         stack = stack.child(clear_button);
     }
     row().key("explorer-search-field").w_full().px(8.0).pb(8.0).child(stack)
@@ -135,12 +137,12 @@ pub fn results<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, hook
                 .px(4.0)
                 .pt(6.0)
                 .gap(2.0)
-                .child(text(title).font(sans(MICRO, 500.0, 16.0)).color(c.muted_foreground).wrap().w_full())
-                .child(text(hint).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground.alpha(0.8)).wrap().w_full()),
+                .child(text(title).font(TEXT_XS_MEDIUM).color(c.muted_foreground).wrap().w_full())
+                .child(text(hint).font(TEXT_XS).color(c.muted_foreground.alpha(0.8)).wrap().w_full()),
         );
     }
     if let Some(note) = search.note() {
-        out = out.child(text(note).key("explorer-search-note").font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).wrap().w_full().px(4.0).pt(6.0));
+        out = out.child(text(note).key("explorer-search-note").font(TEXT_XS).color(c.muted_foreground).wrap().w_full().px(4.0).pt(6.0));
     }
     out
 }
@@ -169,8 +171,8 @@ fn file_row(t: &'static Tokens, path: &str, root: &str, chevron: bool, count: Op
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(lane.a11y_hidden())
         .child(icon(theme::icons::file(name, t.dark), 14.0).a11y_hidden())
-        .child(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().ml(2.0).a11y_hidden())
-        .child(text(folder.to_owned()).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0).a11y_hidden());
+        .child(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().ml(2.0).a11y_hidden())
+        .child(text(folder.to_owned()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0).a11y_hidden());
     if let Some(n) = count {
         r = r.child(
             row()
@@ -179,7 +181,7 @@ fn file_row(t: &'static Tokens, path: &str, root: &str, chevron: bool, count: Op
                 .items_center()
                 .radius(8.0)
                 .fill(c.foreground.alpha(0.06))
-                .child(text(n.to_string()).font(sans(MICRO, 400.0, 16.0).features("'tnum' 1")).color(c.muted_foreground))
+                .child(text(n.to_string()).font(tabular(TEXT_XS)).color(c.muted_foreground))
                 .a11y_hidden(),
         );
     }
@@ -220,8 +222,8 @@ fn content_result<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, h
             .items_center()
             .radius(6.0)
             .focus_ring(2.0, 0.0, c.focus_ring)
-            .child(text(m.line.to_string()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground).w(20.0).align(rune::Align::End).a11y_hidden())
-            .child(line_text.font(mono(MICRO, 400.0, 16.0)).color(c.foreground.alpha(0.9)).single_line().truncate().grow(1.0).min_w(0.0).a11y_hidden());
+            .child(text(m.line.to_string()).font(MONO_XS).color(c.muted_foreground).w(20.0).align(rune::Align::End).a11y_hidden())
+            .child(line_text.font(MONO_XS).color(c.foreground.alpha(0.9)).single_line().truncate().grow(1.0).min_w(0.0).a11y_hidden());
         let mut r = pressable(r, move |s: &mut S| {
             lens(s).tree.search.active = Some((path.clone(), line, i));
             (hooks.open_match)(s, &path, line);
@@ -244,7 +246,7 @@ fn content_result<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, h
                 .items_center()
                 .radius(6.0)
                 .focus_ring(2.0, 0.0, c.focus_ring)
-                .child(text(label).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden());
+                .child(text(label).font(TEXT_XS).color(c.muted_foreground).a11y_hidden());
         out = out.child(pressable(more, move |s: &mut S| lens(s).tree.search.toggle_expanded(&path)));
     }
     out

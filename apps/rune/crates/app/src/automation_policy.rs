@@ -2,11 +2,11 @@
 //! host derived it, and the approve footer.
 
 use model::automations::Detail;
-use model::automations::format::{self, State as AState, format_date_time, format_duration};
+use model::automations::format::{self, State as AState, format_date_time};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use ui::automations::glyph;
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize};
 
 use crate::State;
@@ -58,10 +58,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
             if let Some(model) = &agent.model {
                 words.push_str(&format!(" ({model})"));
             }
-            words.push_str(&format!(
-                " · times out after {}",
-                format_duration(agent.timeout_ms as f64)
-            ));
+            words.push_str(&format!(" · {}", format::agent_timeout_label(agent.timeout_ms)));
             words.push_str(&format!(" · {}", format::agent_tools_label(&agent.tools)));
             if agent.tools.contains(&model::automations::AgentTool::Other) {
                 let servers: Vec<&str> =
@@ -73,9 +70,11 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
                 });
             }
             row()
-                .wrap()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
                 .child(plain(label(&agent.node_id)))
-                .child(text(words).font(TEXT_SM).color(c.muted_foreground))
+                .child(text(words).font(TEXT_SM).color(c.muted_foreground).wrap().shrink())
         }))
     };
     let per_node = |entries: Vec<(&str, &Vec<String>)>| {
@@ -86,7 +85,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
             .gap(4.0)
             .children(entries.into_iter().map(|(node, items)| {
                 row()
-                    .wrap()
+                    .flex_wrap()
                     .gap(4.0)
                     .items_center()
                     .child(plain(label(node)))
@@ -133,10 +132,12 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
                     None => format!(" on {} (not configured)", call.server_id),
                     Some(name) => format!(" on {name} ({})", call.server_id),
                 };
-                row().wrap().child(plain(label(&call.node_id))).child(
+                row().w_full().min_w(0.0).flex_wrap().child(plain(label(&call.node_id))).child(
                     text(format!(" · calls MCP tool {}{on}", call.tool))
                         .font(TEXT_SM)
-                        .color(c.muted_foreground),
+                        .color(c.muted_foreground)
+                        .wrap()
+                        .shrink(),
                 )
             })),
         ));
@@ -159,7 +160,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
                 .child(icon(glyph("ShieldCheck"), 16.0).color(c.muted_foreground))
                 .child(
                     text("Run policy")
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .grow(1.0),
                 )

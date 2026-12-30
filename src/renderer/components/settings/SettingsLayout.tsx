@@ -70,6 +70,9 @@ export const SETTINGS_TARGET_MS = 2000
  */
 export const SETTINGS_REVEAL_EVENT = 'settings:reveal'
 
+/** Frames a search jump waits for a row that mounts after its page loads (about two seconds). */
+export const SETTINGS_ANCHOR_WAIT_FRAMES = 120
+
 /** Width of the page column on every page, so nothing jumps sideways between pages. */
 export const SETTINGS_COLUMN_CLASS = '@container/settings mx-auto w-full max-w-[1080px]'
 
@@ -234,12 +237,23 @@ export function SettingsLayout({
       clearMark()
       cancelJump()
       if (!anchorId) return
-      // Wait one frame so the page is visible before measuring it.
-      rafRef.current = requestAnimationFrame(() => {
-        rafRef.current = null
+      // Wait one frame so the page is visible before measuring it. A row that
+      // mounts only after the page loads its data (Troupe Connect's This
+      // computer card waits for the host status) gets a bounded number of
+      // further frames to appear.
+      const seek = (framesLeft: number): void => {
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = null
+          jump(framesLeft)
+        })
+      }
+      const jump = (framesLeft: number): void => {
         clearMark()
         const target = bodyRef.current?.querySelector<HTMLElement>(`#${CSS.escape(anchorId)}`)
-        if (!target) return
+        if (!target) {
+          if (framesLeft > 0) seek(framesLeft - 1)
+          return
+        }
         const mark = (): void => {
           target.scrollIntoView({ behavior: 'smooth', block: 'start' })
           target.setAttribute('data-settings-target', '')
@@ -257,7 +271,8 @@ export function SettingsLayout({
           return
         }
         mark()
-      })
+      }
+      seek(SETTINGS_ANCHOR_WAIT_FRAMES)
     },
     [selectPage, clearMark, cancelJump]
   )
@@ -425,7 +440,11 @@ export function SettingsLayout({
                       type="button"
                       data-category-button
                       aria-current={isActive ? 'page' : undefined}
-                      onClick={() => selectPage(category.id)}
+                      onClick={() => {
+                        cancelJump()
+                        clearMark()
+                        selectPage(category.id)
+                      }}
                       onKeyDown={(e) => handleCategoryKeyDown(e, index)}
                       className={cn(
                         RAIL_ROW_CLASS,

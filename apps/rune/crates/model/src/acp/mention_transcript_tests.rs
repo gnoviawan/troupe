@@ -51,7 +51,7 @@ fn a_fork_keeps_the_continuer_created_last_and_a_cycle_stays_apart() {
 #[test]
 fn a_loaded_chat_answers_from_the_store_and_a_cold_one_asks_for_its_tail() {
     let mut state = State::default();
-    state.session_index = vec![entry("a", "p", None, 1.0)];
+    *state.session_index = vec![entry("a", "p", None, 1.0)];
     assert_eq!(plan(&state, "a"), Plan::Read { members: vec!["a".into()], read: vec!["a".into()], loaded: BTreeMap::new() });
     state.messages.insert("a".into(), vec![message("m1", "user", "hi", 1.0)]);
     let Plan::Loaded(t) = plan(&state, "a") else { panic!("loaded") };
@@ -61,7 +61,7 @@ fn a_loaded_chat_answers_from_the_store_and_a_cold_one_asks_for_its_tail() {
 #[test]
 fn a_switched_chat_without_its_band_reads_the_missing_member() {
     let mut state = State::default();
-    state.session_index = vec![entry("a", "p", None, 1.0), entry("b", "p", Some("a"), 2.0)];
+    *state.session_index = vec![entry("a", "p", None, 1.0), entry("b", "p", Some("a"), 2.0)];
     state.messages.insert("b".into(), vec![message("m1", "user", "later", 1.0)]);
     let Plan::Read { members, read, loaded } = plan(&state, "b") else { panic!("read") };
     assert_eq!((members, read), (vec!["a".to_owned(), "b".to_owned()], vec!["a".to_owned()]));
@@ -75,7 +75,7 @@ fn assemble_restamps_each_member_into_its_own_seq_band() {
     let mut state = State::default();
     let mut a = entry("a", "p", None, 1.0);
     a.insert("lastSeq".into(), json!(5));
-    state.session_index = vec![a, entry("b", "p", Some("a"), 2.0)];
+    *state.session_index = vec![a, entry("b", "p", Some("a"), 2.0)];
     state.messages.insert("b".into(), vec![message("m1", "user", "later", 1.0)]);
     let mut reads = BTreeMap::new();
     reads.insert("a".to_owned(), Some((vec![message("m0", "user", "first", 2.0)], Vec::new())));
@@ -100,7 +100,7 @@ fn payload_records_and_agent_name() {
     let mut state = State::default();
     let mut e = entry("a", "p", None, 1.0);
     e.insert("agentConfigId".into(), json!("cfg"));
-    state.session_index = vec![e];
+    *state.session_index = vec![e];
     state.agent_configs = vec![obj(json!({ "id": "cfg", "name": "Claude Code" }))];
     assert_eq!(agent_name_of(&state, "a").as_deref(), Some("Claude Code"));
 }
@@ -128,7 +128,7 @@ fn an_empty_live_list_is_not_the_chats_history() {
 #[test]
 fn a_loaded_member_that_starts_replaying_keeps_its_plan_time_turns() {
     let mut state = State::default();
-    state.session_index = vec![entry("a", "p", None, 1.0), entry("b", "p", Some("a"), 2.0)];
+    *state.session_index = vec![entry("a", "p", None, 1.0), entry("b", "p", Some("a"), 2.0)];
     state.messages.insert("b".into(), vec![message("m1", "user", "later", 1.0)]);
     let Plan::Read { members, loaded, .. } = plan(&state, "b") else { panic!("read") };
     // b reopens while a's tail is read: its live list is mid-replay and empty.
@@ -210,7 +210,7 @@ fn a_normal_chat_is_snapshotted_whole_and_a_chain_assembles_as_before() {
 
     // A chain whose loaded member is long: the assembled context is the one the full turns give.
     let mut state = State::default();
-    state.session_index = vec![entry("a", "p", None, 1.0), entry("b", "p", Some("a"), 2.0)];
+    *state.session_index = vec![entry("a", "p", None, 1.0), entry("b", "p", Some("a"), 2.0)];
     let (messages, tools) = long_chat(60, 0.0);
     state.messages.insert("b".into(), messages.clone());
     state.tool_calls.insert("b".into(), tools.clone());

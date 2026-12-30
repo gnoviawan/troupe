@@ -1,11 +1,9 @@
 import type { ShellInfo } from '@shared/types/ipc.types'
 import { useEffect } from 'react'
-import { ConnectionStatusIndicator } from '@/components/ConnectionStatusIndicator'
 import { Folder2, GitBranch, Github, Globe, Note, type TermulIcon } from '@/components/icons'
 import { useActiveNotesChat } from '@/components/notes/note-sources'
 import { RemoteAccessPopover } from '@/components/RemoteAccessPopover'
-import { ServerQrPopover } from '@/components/ServerQrPopover'
-import { toolStripButtonId } from '@/components/shell/column-tab-focus'
+import { quickPanelKey, toolStripButtonId } from '@/components/shell/column-tab-focus'
 import { logShellEvent } from '@/components/shell/shell-log'
 import { useTopRowPlatform } from '@/components/shell/top-row-context'
 import { useColumnWorkingCopy } from '@/components/shell/use-column-working-copy'
@@ -15,7 +13,7 @@ import { useUpdatePanelVisibility } from '@/hooks/use-app-settings'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useFileExplorerVisible } from '@/stores/file-explorer-store'
 import { selectChangedFileCount, useGitStatusStore } from '@/stores/git-status-store'
-import { useQuickChatOpen } from '@/stores/quick-chat-store'
+import { useQuickChatOpen, useQuickChatSessionId } from '@/stores/quick-chat-store'
 import {
   type ShellLastColumnTab,
   useLastColumnTab,
@@ -49,8 +47,8 @@ interface ShellToolStripProps {
  * note count, neutral: notes are not work waiting on the user), each showing the right panel on
  * that view, or hiding it when that view is already open; the open view is
  * raised. Bottom: a new Terminal tab (right-click: pick the shell) and a new
- * Browser tab on every click, and Remote access (desktop only; the web
- * client shows its connection lamp there instead).
+ * Browser tab on every click, and the Remote button: this computer's
+ * status, devices asking to join, and your other computers.
  */
 export function ShellToolStrip({
   activeProject,
@@ -62,7 +60,9 @@ export function ShellToolStrip({
   const quickChatOpen = useQuickChatOpen()
   const platform = useTopRowPlatform()
   const dragRegion = platform.dragRegions ? true : undefined
-  const projectId = activeProject?.id ?? ''
+  // A quick chat has one view, its Notes; the launcher of a new one has none.
+  const quickNotes = useQuickChatSessionId() !== null && !sshOpen
+  const projectId = quickNotes ? quickPanelKey(activeProject?.id) : (activeProject?.id ?? '')
   const panelVisible = useFileExplorerVisible()
   const updatePanelVisibility = useUpdatePanelVisibility()
   const selected = useLastColumnTab(projectId) ?? 'explorer'
@@ -81,7 +81,7 @@ export function ShellToolStrip({
   const hasProject = Boolean(activeProject?.path)
   // In SSH mode only Explorer works: it shows the remote file browser.
   const viewEnabled = (view: ShellLastColumnTab): boolean =>
-    sshOpen ? view === 'explorer' : hasProject
+    sshOpen ? view === 'explorer' : hasProject || (quickNotes && view === 'notes')
   const viewOpen = (view: ShellLastColumnTab): boolean =>
     panelVisible && (sshOpen ? view === 'explorer' : selected === view)
 
@@ -109,42 +109,44 @@ export function ShellToolStrip({
       // Windows/Linux: the strip starts below the window controls (44px row).
       className={platform.windowControls ? 'pt-[50px]' : undefined}
     >
-      {/* A quick chat has no project: no project views. New terminal and
-          New browser tab stay; they close the quick chat first. */}
-      {!quickChatOpen && (
+      {/* A quick chat has no project: no project views, only Notes. New terminal
+          and New browser tab stay; they close the quick chat first. */}
+      {(!quickChatOpen || quickNotes) && (
         <ToolStrip.Group>
-          {VIEWS.map(({ id, label, Icon }) => {
-            const open = viewOpen(id)
-            return (
-              <ToolStrip.Button
-                key={id}
-                id={toolStripButtonId(id)}
-                label={label}
-                active={open}
-                aria-pressed={open}
-                disabled={!viewEnabled(id)}
-                onClick={() => handleView(id)}
-                icon={<Icon size={14} aria-hidden />}
-                badge={
-                  id === 'changes' && changedCount > 0 && !sshOpen ? (
-                    <CountBadge
-                      count={changedCount}
-                      max={99}
-                      data-testid="tool-strip-changes-badge"
-                      className="absolute -top-[3px] -right-1 h-4 min-w-4 text-4xs"
-                    />
-                  ) : id === 'notes' && notesCount > 0 && !sshOpen ? (
-                    <NeutralCountBadge
-                      count={notesCount}
-                      max={99}
-                      data-testid="tool-strip-notes-badge"
-                      className="absolute -top-[3px] -right-1 h-4 min-w-4 text-4xs"
-                    />
-                  ) : undefined
-                }
-              />
-            )
-          })}
+          {(quickNotes ? VIEWS.filter(({ id }) => id === 'notes') : VIEWS).map(
+            ({ id, label, Icon }) => {
+              const open = viewOpen(id)
+              return (
+                <ToolStrip.Button
+                  key={id}
+                  id={toolStripButtonId(id)}
+                  label={label}
+                  active={open}
+                  aria-pressed={open}
+                  disabled={!viewEnabled(id)}
+                  onClick={() => handleView(id)}
+                  icon={<Icon size={14} aria-hidden />}
+                  badge={
+                    id === 'changes' && changedCount > 0 && !sshOpen ? (
+                      <CountBadge
+                        count={changedCount}
+                        max={99}
+                        data-testid="tool-strip-changes-badge"
+                        className="absolute -top-[3px] -right-1 h-4 min-w-4 text-4xs"
+                      />
+                    ) : id === 'notes' && notesCount > 0 && !sshOpen ? (
+                      <NeutralCountBadge
+                        count={notesCount}
+                        max={99}
+                        data-testid="tool-strip-notes-badge"
+                        className="absolute -top-[3px] -right-1 h-4 min-w-4 text-4xs"
+                      />
+                    ) : undefined
+                  }
+                />
+              )
+            }
+          )}
         </ToolStrip.Group>
       )}
       <ToolStrip.Spacer data-tauri-drag-region={dragRegion} />
@@ -168,19 +170,9 @@ export function ShellToolStrip({
             icon={<Globe size={14} aria-hidden />}
           />
         )}
-        {/* The shared-live host is desktop only; a web client shows the
-            standalone server QR popover (when applicable) and its connection
-            health in that slot. */}
-        {desktop ? (
-          <RemoteAccessPopover />
-        ) : (
-          <>
-            <ServerQrPopover />
-            <div className="flex size-8 items-center justify-center">
-              <ConnectionStatusIndicator />
-            </div>
-          </>
-        )}
+        {/* One Remote button in both renderer roots (build contract 2026-12-18):
+            share this computer, and open another one. */}
+        <RemoteAccessPopover />
       </ToolStrip.Group>
     </ToolStrip>
   )

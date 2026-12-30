@@ -22,7 +22,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 
 fn registry_calls(rt: &Runtime<State>) -> Vec<(u64, WsRequestType, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -171,8 +171,8 @@ fn an_approved_install_saves_the_registry_entry_react_writes_then_probes_it() {
     );
     store_reply(&mut rt, call, Ok(json!({ "revision": 5 })));
     assert!(matches!(rt.state.mcp_ui.install.flow, Flow::Probing { .. }), "{:?}", rt.state.mcp_ui.install.flow);
-    let server = rt.state.chat.acp.mcp_servers[0].clone();
-    let effect = model::acp::Effect::ProbeMcpServer { config: Default::default(), server, deletions: rt.state.chat.acp.mcp_deletions(&id) };
+    let server = rt.state.session.chat.acp.mcp_servers[0].clone();
+    let effect = model::acp::Effect::ProbeMcpServer { config: Default::default(), server, deletions: rt.state.session.chat.acp.mcp_deletions(&id) };
     edit(&mut rt, move |s| s.mcp_fetched(effect, Ok(json!({ "status": "connected", "tools": [{ "name": "a" }, { "name": "b" }] }))));
     assert!(matches!(&rt.state.mcp_ui.install.flow, Flow::Done { probe, .. } if probe.text() == "It responds and offers 2 tools."));
     tap(&mut rt, "done");
@@ -284,4 +284,69 @@ fn a_failed_toggle_ahead_of_the_install_keeps_its_toast_and_the_install_still_sa
     store_reply(&mut rt, all[1].0, Ok(json!({ "revision": 6 })));
     assert!(matches!(rt.state.mcp_ui.install.flow, Flow::Probing { .. }), "{:?}", rt.state.mcp_ui.install.flow);
     assert!(rt.state.mcp_ui.actions.is_empty());
+}
+
+/// Each install field has a key of its own, so the text field menu's rows act on the field
+/// that was right-clicked, not on the first field (or the catalog search) behind it.
+#[test]
+fn the_text_field_menu_acts_on_the_install_field_it_opened_on() {
+    ui::overlay::text_menu::close();
+    let mut rt = describing();
+    let g = generation(&rt);
+    answer(&mut rt, InstallFetch::Describe(g), Ok(json!({ "outcome": "form", "form": form() })));
+    edit(&mut rt, |s| {
+        s.mcp_ui.install.edits.insert("key".into(), TextEdit::new("s3cret"));
+        s.mcp_ui.install.edits.insert("dir".into(), TextEdit::new("/tmp/notes"));
+    });
+    rt.settle_all();
+    rt.frame(0.040);
+    let (x, y) = rt.find("field-dir-input").expect("the Folder field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.048);
+    rt.frame(0.064);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Select All"))
+        .and_then(|e| e.key)
+        .expect("the Select All row");
+    let (x, y) = rt.find(&row).expect("the row on screen");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.080);
+    rt.frame(0.096);
+    let edits = &rt.state.mcp_ui.install.edits;
+    assert_eq!(edits["dir"].range(), (0, 10), "Select All selects the Folder field");
+    assert_eq!(edits["key"].range().0, edits["key"].range().1, "the API key field is untouched");
+    assert!(rt.state.mcp_ui.catalog.query.range().0 == rt.state.mcp_ui.catalog.query.range().1);
+    ui::overlay::text_menu::close();
+}
+
+/// A secret field's stored edit is secure, as the drawn field is: with its text selected, the
+/// text field menu keeps Copy and Cut off.
+#[test]
+fn the_text_field_menu_copies_nothing_from_a_secret_install_field() {
+    ui::overlay::text_menu::close();
+    let mut rt = describing();
+    let g = generation(&rt);
+    answer(&mut rt, InstallFetch::Describe(g), Ok(json!({ "outcome": "form", "form": form() })));
+    edit(&mut rt, |s| {
+        let mut e = TextEdit::new("s3cret");
+        e.set_selection(0, 6);
+        s.mcp_ui.install.edits.insert("key".into(), e);
+    });
+    rt.settle_all();
+    rt.frame(0.040);
+    let (x, y) = rt.find("field-key-input").expect("the API key field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.048);
+    rt.frame(0.064);
+    let row = |name: &str| {
+        rt.elements().into_iter().find(|e| e.role == "menuitem" && e.label.as_deref() == Some(name)).unwrap_or_else(|| panic!("no {name} row"))
+    };
+    assert!(!row("Copy").focusable && !row("Cut").focusable, "Copy and Cut stay off for a secret");
+    assert!(row("Paste").focusable);
+    ui::overlay::text_menu::close();
 }

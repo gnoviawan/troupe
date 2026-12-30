@@ -1,0 +1,33 @@
+# The renderer of storytold/egui's `crates/egui-wgpu` at 6d518fc799681571963842f95b55a6b68431b15a
+# (the rev the workspace's other egui crates patch to), on Rune's `rune-gpu` instead of wgpu.
+# See README.md for the changes.
+[package]
+name = "egui-wgpu"
+version = "0.37.0"
+description = "Bindings for using egui natively using the wgpu library"
+authors = [
+  "Nils Hasenbanck <nils@hasenbanck.de>",
+  "embotech <opensource@embotech.com>",
+  "Emil Ernerfeldt <emil.ernerfeldt@gmail.com>",
+]
+edition = "2024"
+rust-version = "1.95"
+homepage = "https://github.com/emilk/egui/tree/main/crates/egui-wgpu"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/emilk/egui/tree/main/crates/egui-wgpu"
+publish = false
+
+[features]
+# Named by `cfg`s in `renderer.rs`. Never enabled here.
+fragile-send-sync-non-atomic-wasm = []
+
+[dependencies]
+epaint = { version = "0.37.0", default-features = false, features = ["bytemuck"] }
+
+ahash = { version = "0.8.12", default-features = false, features = ["no-rng", "std"] }
+bytemuck = "1.25"
+log = { version = "0.4.34", features = ["std"] }
+profiling = { version = "1.0", default-features = false }
+type-map = "0.5.1"
+# `[workspace.dependencies]` does not reach this excluded crate. `check-pin.mjs` checks the rev.
+wgpu = { package = "rune-gpu", git = "https://github.com/anomalyco/rune.git", rev = "60692252b953373ac66b1322550544fcb3999d4f" }

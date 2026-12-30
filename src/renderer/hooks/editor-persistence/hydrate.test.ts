@@ -14,6 +14,7 @@ vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 
 import { useEditorStore } from '@/stores/editor-store'
 import { hydrateProject } from './hydrate'
+import { filterExpandedDirsByRoot } from './types'
 
 function persistedFile(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -246,5 +247,24 @@ describe('hydrateProject', () => {
     expect(
       root.children.map((pane) => (pane.type === 'leaf' ? pane.tabs.map((t) => t.id) : []))
     ).toEqual([['edit-/w/a.ts'], ['edit-/w/README.md']])
+  })
+})
+
+describe('filterExpandedDirsByRoot', () => {
+  it('keeps saved folders when the project is a filesystem root', () => {
+    expect(filterExpandedDirsByRoot(['/tmp', '/', '/home/me/src', '/elsewhere'], '/')).toEqual([
+      '/tmp',
+      '/',
+      '/home/me/src',
+      '/elsewhere'
+    ])
+    expect(filterExpandedDirsByRoot(['C:/src', 'C:/'], 'C:\\')).toEqual(['C:/src', 'C:/'])
+  })
+
+  it('drops folders outside a normal root', () => {
+    expect(filterExpandedDirsByRoot(['/p/src', '/p', '/elsewhere', '/pp/x'], '/p')).toEqual([
+      '/p/src',
+      '/p'
+    ])
   })
 })

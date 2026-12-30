@@ -1,0 +1,532 @@
+{
+  "$comment": "groupDevices(devices, now, thisDeviceId) vectors: React device-groups.test.ts and Rune model::device_groups replay these. Expect lists hold device ids in order.",
+  "now": 1766000000000,
+  "staleAfterMs": 2592000000,
+  "cases": [
+    {
+      "name": "no devices",
+      "thisDeviceId": null,
+      "devices": [],
+      "expect": {
+        "active": [],
+        "stale": [],
+        "legacy": [],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "this device first, then the most recently seen",
+      "thisDeviceId": "me",
+      "devices": [
+        {
+          "id": "phone",
+          "name": "phone",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765992800000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "laptop",
+          "name": "laptop",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765999040000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "me",
+          "name": "me",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765978400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "rune",
+          "name": "rune",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765946000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["me", "laptop", "phone", "rune"],
+        "stale": [],
+        "legacy": [],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "not seen in 30 days is stale, never this device",
+      "thisDeviceId": "me",
+      "devices": [
+        {
+          "id": "old-a",
+          "name": "old-a",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1763321600000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "me",
+          "name": "me",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1762544000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "fresh",
+          "name": "fresh",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1763494400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "old-b",
+          "name": "old-b",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1762112000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["me", "fresh"],
+        "stale": ["old-a", "old-b"],
+        "legacy": [],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "exactly 30 days is still active",
+      "thisDeviceId": null,
+      "devices": [
+        {
+          "id": "edge",
+          "name": "edge",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1763408000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "past",
+          "name": "past",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1763407999999,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["edge"],
+        "stale": ["past"],
+        "legacy": [],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "old access link devices group apart, whatever their age",
+      "thisDeviceId": null,
+      "devices": [
+        {
+          "id": "token-new",
+          "name": "token-new",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765996400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "compat",
+          "compat": true,
+          "requiresTokenRotation": true
+        },
+        {
+          "id": "token-origin",
+          "name": "token-origin",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765999700000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "compat"
+        },
+        {
+          "id": "token-flag",
+          "name": "token-flag",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765827200000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "paired",
+          "compat": true
+        },
+        {
+          "id": "token-old",
+          "name": "token-old",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1760816000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "compat",
+          "compat": true,
+          "requiresTokenRotation": true
+        },
+        {
+          "id": "paired",
+          "name": "paired",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765989200000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "paired"
+        }
+      ],
+      "expect": {
+        "active": ["paired"],
+        "stale": [],
+        "legacy": ["token-origin", "token-new", "token-flag", "token-old"],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "removed and denied devices are only counted",
+      "thisDeviceId": null,
+      "devices": [
+        {
+          "id": "kept",
+          "name": "kept",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765996400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "removed",
+          "name": "removed",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765992800000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": true,
+          "origin": "connect"
+        },
+        {
+          "id": "denied",
+          "name": "denied",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765989200000,
+          "access": "view-only",
+          "approval": "rejected",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "removed-token",
+          "name": "removed-token",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765985600000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": true,
+          "origin": "compat",
+          "compat": true
+        },
+        {
+          "id": "removed-stale",
+          "name": "removed-stale",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1758224000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": true,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["kept"],
+        "stale": [],
+        "legacy": [],
+        "removedCount": 4
+      }
+    },
+    {
+      "name": "a device waiting for you is never stale: asking to join or to make changes",
+      "thisDeviceId": null,
+      "devices": [
+        {
+          "id": "asking",
+          "name": "asking",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765999880000,
+          "access": "view-only",
+          "approval": "pending",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "asking-long-ago",
+          "name": "asking-long-ago",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1762544000000,
+          "access": "view-only",
+          "approval": "pending",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "changes",
+          "name": "changes",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765996400000,
+          "access": "view-only",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect",
+          "changesRequested": true
+        },
+        {
+          "id": "changes-long-ago",
+          "name": "changes-long-ago",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1761000000000,
+          "access": "view-only",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect",
+          "changesRequested": true
+        },
+        {
+          "id": "seen-long-ago",
+          "name": "seen-long-ago",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1760000000000,
+          "access": "view-only",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["asking", "changes", "asking-long-ago", "changes-long-ago"],
+        "stale": ["seen-long-ago"],
+        "legacy": [],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "a device never seen is stale",
+      "thisDeviceId": null,
+      "devices": [
+        {
+          "id": "never",
+          "name": "never",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 0,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "seen",
+          "name": "seen",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765913600000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["seen"],
+        "stale": ["never"],
+        "legacy": [],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "this device on an old access link is listed with them",
+      "thisDeviceId": "me",
+      "devices": [
+        {
+          "id": "me",
+          "name": "me",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765999940000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "compat",
+          "compat": true
+        },
+        {
+          "id": "other",
+          "name": "other",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765996400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["other"],
+        "stale": [],
+        "legacy": ["me"],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "an unknown this-device id changes nothing",
+      "thisDeviceId": "ghost",
+      "devices": [
+        {
+          "id": "b",
+          "name": "b",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765992800000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "a",
+          "name": "a",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765996400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["a", "b"],
+        "stale": [],
+        "legacy": [],
+        "removedCount": 0
+      }
+    },
+    {
+      "name": "devices seen at the same time keep the host order",
+      "thisDeviceId": null,
+      "devices": [
+        {
+          "id": "second",
+          "name": "second",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765996400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "first",
+          "name": "first",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1765996400000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "stale-2",
+          "name": "stale-2",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1761680000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        },
+        {
+          "id": "stale-1",
+          "name": "stale-1",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1761680000000,
+          "access": "full-control",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
+        }
+      ],
+      "expect": {
+        "active": ["second", "first"],
+        "stale": ["stale-2", "stale-1"],
+        "legacy": [],
+        "removedCount": 0
+      }
+    }
+  ]
+}

@@ -110,6 +110,34 @@ describe('rune-nightly-manifest.mjs', () => {
     expect(validateManifest(m)).toBe(m)
   })
 
+  test('a stable manifest may carry defaultClient and another name', async () => {
+    const dir = releaseDir('0.6.42')
+    const m = await buildManifest({
+      version: '0.6.42',
+      baseUrl: BASE,
+      dir,
+      name: 'rune-stable.json',
+      defaultClient: 'rune'
+    })
+    expect(m.defaultClient).toBe('rune')
+    expect(validateManifest(m, 'rune-stable.json')).toBe(m)
+    expect(validateManifest({ ...m, defaultClient: 'react' }, 'rune-stable.json')).toBeTruthy()
+    expect(() => validateManifest({ ...m, defaultClient: 'firefox' }, 'rune-stable.json')).toThrow(
+      'rune-stable.json: defaultClient must be rune or react'
+    )
+    await expect(
+      buildManifest({ version: '0.6.42', baseUrl: BASE, dir, defaultClient: 'firefox' })
+    ).rejects.toThrow('defaultClient must be rune or react')
+    await expect(
+      buildManifest({ version: '0.6.43', baseUrl: BASE, dir, name: 'rune-stable.json' })
+    ).rejects.toThrow('missing archive')
+  })
+
+  test('a nightly manifest carries no defaultClient', async () => {
+    const m = await buildManifest({ version: '0.6.42', baseUrl: BASE, dir: releaseDir('0.6.42') })
+    expect(m).not.toHaveProperty('defaultClient')
+  })
+
   test('fails when an archive or its signature is missing', async () => {
     const dir = releaseDir('0.6.42')
     writeFileSync(path.join(dir, `${webArchive('0.6.42')}.sig`), '')
@@ -159,6 +187,45 @@ describe('rune-nightly-manifest.mjs', () => {
         BASE,
         '--dir',
         temp(),
+        '--out',
+        out
+      ]).code
+    ).toBe(1)
+  })
+
+  test('the CLI writes a stable manifest from --name and --default-client', () => {
+    const dir = releaseDir('0.8.0')
+    const out = path.join(dir, 'rune-stable.json')
+    const r = run('node', [
+      MANIFEST,
+      '--version',
+      '0.8.0',
+      '--base-url',
+      'https://github.com/o/r/releases/download/v0.8.0',
+      '--dir',
+      dir,
+      '--name',
+      'rune-stable.json',
+      '--default-client',
+      'rune',
+      '--out',
+      out
+    ])
+    expect(r.code).toBe(0)
+    const written = JSON.parse(readFileSync(out, 'utf8'))
+    expect(written.defaultClient).toBe('rune')
+    expect(validateManifest(written, 'rune-stable.json').version).toBe('0.8.0')
+    expect(
+      run('node', [
+        MANIFEST,
+        '--version',
+        '0.8.0',
+        '--base-url',
+        BASE,
+        '--dir',
+        dir,
+        '--default-client',
+        'firefox',
         '--out',
         out
       ]).code

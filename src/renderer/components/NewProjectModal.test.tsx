@@ -9,10 +9,10 @@
  *
  * Since the modal simplification, the tests also defend the new observable
  * contract:
- *  - the Project Name auto-fills from the selected folder's basename
+ *  - the Project name auto-fills from the selected folder's basename
  *    (typed path or Browse), with re-derivation on folder change and
  *    user-edit override semantics,
- *  - only Root Directory + Project Name render (no template, color, shell,
+ *  - only Root directory + Project name render (no template, color, shell,
  *    or git-init controls), and
  *  - the web session-only note is preserved.
  *
@@ -205,7 +205,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
 
     // The path auto-filled the name field (core feature of the simplified
     // modal — folder basename without user action).
-    const nameInput = screen.getByPlaceholderText('My Project')
+    const nameInput = screen.getByPlaceholderText('My project')
     await waitFor(() => {
       expect(nameInput).toHaveValue('proj')
     })
@@ -266,7 +266,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     await act(async () => {
       fireEvent.change(pathInput, { target: { value: '/home/me/my-app' } })
     })
-    const nameInput = screen.getByPlaceholderText('My Project')
+    const nameInput = screen.getByPlaceholderText('My project')
     await waitFor(() => {
       expect(nameInput).toHaveValue('my-app')
     })
@@ -327,7 +327,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
       fireEvent.click(screen.getByText('Browse'))
     })
 
-    const nameInput = screen.getByPlaceholderText('My Project')
+    const nameInput = screen.getByPlaceholderText('My project')
     await waitFor(() => {
       expect(nameInput).toHaveValue('picked-app')
     })
@@ -343,7 +343,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('My Project')).toHaveValue('proj')
+      expect(screen.getByPlaceholderText('My project')).toHaveValue('proj')
     })
   })
 
@@ -378,22 +378,22 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
       fireEvent.change(pathInput, { target: { value: '/home/me/app' } })
     })
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('My Project')).toHaveValue('app')
+      expect(screen.getByPlaceholderText('My project')).toHaveValue('app')
     })
 
     rerender(<NewProjectModal isOpen={false} onClose={vi.fn()} onCreateProject={vi.fn()} />)
     rerender(<NewProjectModal isOpen onClose={vi.fn()} onCreateProject={vi.fn()} />)
 
     expect(screen.getByPlaceholderText('No directory selected')).toHaveValue('')
-    expect(screen.getByPlaceholderText('My Project')).toHaveValue('')
+    expect(screen.getByPlaceholderText('My project')).toHaveValue('')
   })
 
   it('keeps advanced options collapsed by default (simple common path)', () => {
     render(<NewProjectModal isOpen onClose={vi.fn()} onCreateProject={vi.fn()} />)
     expect(screen.getByText('Advanced options')).toBeInTheDocument()
     // Collapsed by default: controls live inside the closed Collapsible.
-    expect(screen.queryByText('Project Template')).not.toBeInTheDocument()
-    expect(screen.queryByText('Default Terminal')).not.toBeInTheDocument()
+    expect(screen.queryByText('Project template')).not.toBeInTheDocument()
+    expect(screen.queryByText('Default terminal')).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Initialize Git repository/i)).not.toBeInTheDocument()
   })
 
@@ -403,7 +403,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     expect(screen.getByPlaceholderText('No directory selected')).toHaveClass(
       'pointer-coarse:text-base'
     )
-    expect(screen.getByPlaceholderText('My Project')).toHaveClass('pointer-coarse:text-base')
+    expect(screen.getByPlaceholderText('My project')).toHaveClass('pointer-coarse:text-base')
 
     await act(async () => {
       fireEvent.click(screen.getByText('Advanced options'))
@@ -423,10 +423,10 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
       fireEvent.click(screen.getByText('Advanced options'))
     })
     await waitFor(() => {
-      expect(screen.getByText('Project Template')).toBeInTheDocument()
+      expect(screen.getByText('Project template')).toBeInTheDocument()
     })
     expect(screen.getByText('Color')).toBeInTheDocument()
-    expect(screen.getByText('Default Terminal')).toBeInTheDocument()
+    expect(screen.getByText('Default terminal')).toBeInTheDocument()
     expect(screen.getAllByRole('combobox').length).toBe(2)
   })
 
@@ -467,7 +467,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     // Select the Node template so scaffoldProject emits real files (/fs/write).
     const selects = screen.getAllByRole('combobox') as unknown as HTMLSelectElement[]
     const templateSelect = selects.find((s) => s.value === 'empty')
-    expect(templateSelect, 'Project Template select must default to empty').toBeTruthy()
+    expect(templateSelect, 'Project template select must default to empty').toBeTruthy()
     await act(async () => {
       fireEvent.change(templateSelect!, { target: { value: 'node' } })
     })
@@ -533,7 +533,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     render(<NewProjectModal isOpen onClose={vi.fn()} onCreateProject={onCreateProject} />)
 
     const pathInput = screen.getByPlaceholderText('No directory selected')
-    const nameInput = screen.getByPlaceholderText('My Project')
+    const nameInput = screen.getByPlaceholderText('My project')
     await act(async () => {
       fireEvent.change(pathInput, { target: { value: '/web/demo-project' } })
     })
@@ -574,7 +574,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     await act(async () => {
       fireEvent.change(pathInput, { target: { value: '/web/demo-project' } })
     })
-    const nameInput = screen.getByPlaceholderText('My Project')
+    const nameInput = screen.getByPlaceholderText('My project')
     await waitFor(() => {
       expect(nameInput).toHaveValue('demo-project')
     })
@@ -601,7 +601,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     render(<NewProjectModal isOpen onClose={vi.fn()} onCreateProject={vi.fn()} />)
 
     const pathInput = screen.getByPlaceholderText('No directory selected')
-    const nameInput = screen.getByPlaceholderText('My Project')
+    const nameInput = screen.getByPlaceholderText('My project')
     await act(async () => {
       fireEvent.change(pathInput, { target: { value: '/web/other' } })
       fireEvent.change(nameInput, { target: { value: 'demo-project' } })
@@ -631,7 +631,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
 
     // Short two-char names ("aa") are legitimate and must NOT trip the
     // doubled-pattern guard (fragment length ≥ 2 required).
-    const nameInput = screen.getByPlaceholderText('My Project')
+    const nameInput = screen.getByPlaceholderText('My project')
     await act(async () => {
       fireEvent.change(nameInput, { target: { value: 'aa' } })
     })
@@ -898,7 +898,7 @@ describe('NewProjectModal overlay back stack', () => {
 
       expect(onClose).toHaveBeenCalledTimes(1)
       await waitFor(
-        () => expect(screen.queryByPlaceholderText('My Project')).not.toBeInTheDocument(),
+        () => expect(screen.queryByPlaceholderText('My project')).not.toBeInTheDocument(),
         {
           timeout: 3000
         }

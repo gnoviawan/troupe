@@ -17,11 +17,13 @@ pub(crate) fn config() -> Config {
         device_id: "dev-1".into(),
         client_instance_id: "tab-1".into(),
         seed: 7,
+        expected_host_id: None,
         host_local: None,
+        device: None,
     }
 }
 
-struct Host {
+pub(crate) struct Host {
     client: WsClient,
     now: f64,
     socket: Option<Attempt>,
@@ -29,7 +31,7 @@ struct Host {
 }
 
 impl Host {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             client: WsClient::new(config()),
             now: 0.0,
@@ -50,24 +52,24 @@ impl Host {
                     assert_eq!(Some(socket), self.socket, "sent on the current socket");
                     self.sent.push(serde_json::from_str(&text).unwrap());
                 }
-                Effect::Close { .. } | Effect::WakeAt(_) => {}
+                Effect::Close { .. } | Effect::Sign { .. } | Effect::WakeAt(_) => {}
                 Effect::Output(o) => out.push(o),
             }
         }
         out
     }
 
-    fn command(&mut self, command: Command) -> Vec<Output> {
+    pub(crate) fn command(&mut self, command: Command) -> Vec<Output> {
         self.step(Event::Command(command))
     }
 
-    fn frame(&mut self, frame: Value) -> Vec<Output> {
+    pub(crate) fn frame(&mut self, frame: Value) -> Vec<Output> {
         let socket = self.socket.unwrap();
         self.step(Event::Socket(SocketEvent::Text(socket, frame.to_string())))
     }
 
     /// The last request of `kind` the machine sent.
-    fn request(&self, kind: &str) -> Value {
+    pub(crate) fn request(&self, kind: &str) -> Value {
         self.sent
             .iter()
             .rev()
@@ -95,7 +97,7 @@ impl Host {
     }
 
     /// Open the socket and authenticate.
-    fn connect(&mut self) -> Vec<Output> {
+    pub(crate) fn connect(&mut self) -> Vec<Output> {
         let mut out = self.step(Event::Start);
         out.extend(self.step(Event::Socket(SocketEvent::Opened(self.socket.unwrap()))));
         out.extend(self.reply(
@@ -572,21 +574,52 @@ fn a_watch_refused_for_a_passing_reason_is_asked_again_and_a_final_refusal_is_no
 }
 
 #[test]
-fn a_watch_retry_gives_up_after_a_few_tries() {
+fn a_refused_watch_is_asked_for_again_while_it_is_wanted() {
     let mut host = Host::new();
     host.connect();
     host.command(watch_projects());
 
-    for _ in 0..10 {
-        host.refuse("watch", "rate_limited");
-        host.now += 60.0;
+    let delays = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0];
+    for (asked, delay) in delays.into_iter().enumerate() {
+        host.refuse("watch", "CREW_INITIATIVE_FAILED");
+        host.now += delay - 0.5;
         host.step(Event::Tick);
+        assert_eq!(host.requests("watch").len(), asked + 1, "{delay} s");
+        host.now += 0.5;
+        host.step(Event::Tick);
+        assert_eq!(host.requests("watch").len(), asked + 2, "{delay} s");
     }
 
-    assert_eq!(
-        host.requests("watch").len(),
-        1 + crate::ws::WATCH_RETRIES as usize
-    );
+    host.refuse("watch", "CREW_INITIATIVE_FAILED");
+    host.command(Command::Unwatch {
+        watch: WsWatchName::Projects,
+        scope: String::new(),
+    });
+    host.now += 60.0;
+    host.step(Event::Tick);
+    assert_eq!(host.requests("watch").len(), delays.len() + 1);
+}
+
+#[test]
+fn a_new_link_asks_for_a_refused_watch_once_and_forgets_the_old_retry() {
+    let mut host = Host::new();
+    host.connect();
+    host.command(watch_projects());
+    for delay in [1.0, 2.0, 4.0, 8.0] {
+        host.refuse("watch", "rate_limited");
+        host.now += delay;
+        host.step(Event::Tick);
+    }
+    host.refuse("watch", "rate_limited");
+    let old_due = host.now + 16.0;
+    assert_eq!(host.requests("watch").len(), 5);
+
+    host.reconnect();
+    assert!(host.now < old_due);
+    assert_eq!(host.requests("watch").len(), 6);
+    host.now = old_due;
+    host.step(Event::Tick);
+    assert_eq!(host.requests("watch").len(), 6);
 }
 
 #[test]
@@ -718,6 +751,118 @@ fn raw_events_emit_standalone_and_inside_session_batches_without_breaking_cursor
     assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(5));
 }
 
+fn raw(seq: u64) -> Value {
+    json!({ "sid": "s1", "seq": seq, "type": "browser_agent_tab", "payload": { "action": "opened", "tabId": format!("t{seq}") } })
+}
+
+/// Every session event among `out`, typed or raw, as (seq, is raw).
+fn shown(out: &[Output]) -> Vec<(u64, bool)> {
+    out.iter()
+        .filter_map(|o| match o {
+            Output::Event(event) if event.sid.is_some() => Some((event.seq, false)),
+            Output::RawEvent { sid: Some(_), seq, .. } => Some((*seq, true)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_raw_event_that_overtakes_the_subscribe_reply_waits_for_its_turn() {
+    let mut host = Host::new();
+    host.follow();
+    host.reconnect();
+
+    let early = host.frame(json!({ "type": "events", "events": [chunk(4), raw(5), chunk(6)] }));
+    assert_eq!(early, vec![], "nothing is shown past an event that is still held");
+    assert_eq!(host.frame(raw(7)), vec![], "a live one overtakes the reply too");
+    assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(3));
+
+    let out = host.reply("subscribe", subscribed(6));
+    assert_eq!(shown(&out), [(4, false), (5, true), (6, false), (7, true)]);
+    assert_eq!(shown(&host.frame(chunk(8))), [(8, false)]);
+    assert!(host.requests("recover_session_snapshot").is_empty(), "the raw event at 7 left no hole");
+}
+
+#[test]
+fn a_dropped_socket_during_a_subscribe_replays_from_before_a_raw_event() {
+    let mut host = Host::new();
+    host.follow();
+    host.reconnect();
+    host.frame(json!({ "type": "events", "events": [chunk(4), raw(5)] }));
+
+    host.reconnect();
+    assert_eq!(host.request("subscribe")["payload"]["lastSeq"], 3);
+    host.frame(json!({ "type": "events", "events": [chunk(4), raw(5)] }));
+    assert_eq!(shown(&host.reply("subscribe", subscribed(5))), [(4, false), (5, true)], "each one once");
+}
+
+/// A raw event the host keeps out of its log, so no snapshot has it.
+fn unlogged(seq: u64) -> Value {
+    json!({ "sid": "s1", "seq": seq, "type": "browser_stop_changed", "payload": { "sessionId": "s1", "stopped": true } })
+}
+
+fn snapshot(epoch: &str, watermark: u64, events: Vec<Value>) -> Value {
+    json!({ "sessionId": "s1", "watermark": watermark, "headSeq": watermark, "logEpoch": epoch, "events": events })
+}
+
+/// The seqs of the events the snapshot among `out` installs, and where it stands in `out`.
+fn installed(out: &[Output]) -> (usize, Vec<u64>) {
+    let found = out.iter().enumerate().find_map(|(at, o)| match o {
+        Output::Snapshot(s) => Some((at, s.events.iter().map(|e| e.seq).collect())),
+        _ => None,
+    });
+    found.expect("a snapshot")
+}
+
+#[test]
+fn a_snapshot_with_events_of_an_unknown_type_keeps_the_chat_and_shows_the_missed_ones() {
+    let mut host = Host::new();
+    host.connect();
+    host.command(Command::Subscribe { session_id: "s1".into(), cursor: Cursor::default() });
+    host.frame(json!({ "type": "events", "events": [chunk(1), raw(2), chunk(3)] }));
+    assert_eq!(shown(&host.reply("subscribe", subscribed(3))), [(1, false), (2, true), (3, false)]);
+
+    // 4 is lost. The host logs the tab at 5, and not the stop at 6.
+    assert_eq!(host.frame(raw(5)), vec![], "seq 4 is missing");
+    assert_eq!(host.frame(unlogged(6)), vec![], "the snapshot is on its way");
+    assert_eq!(host.frame(raw(8)), vec![]);
+    assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(3));
+
+    let log = vec![chunk(1), raw(2), chunk(3), raw(4), raw(5), chunk(7)];
+    let out = host.reply("recover_session_snapshot", snapshot("e1", 7, log));
+    assert_eq!(shown(&out), [(4, true), (5, true), (6, true), (8, true)], "each missed one once, and 2 not again");
+    assert_eq!(installed(&out), (3, vec![1, 3, 7]), "what the snapshot covers comes before it");
+    assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(8));
+    assert_eq!(shown(&host.frame(chunk(9))), [(9, false)], "the chat is still followed");
+}
+
+#[test]
+fn the_raw_events_of_a_log_that_was_not_followed_are_history() {
+    let mut host = Host::new();
+    host.follow();
+    host.reconnect();
+    assert_eq!(host.frame(raw(3)), vec![], "live on the new log, and held");
+    host.refuse("subscribe", "stale");
+
+    let out = host.reply("recover_session_snapshot", snapshot("e2", 3, vec![chunk(1), raw(2), raw(3)]));
+    assert_eq!(shown(&out), [(3, true)], "only what arrived live, though the old log got as far as 3");
+    assert_eq!(installed(&out).1, [1]);
+}
+
+#[test]
+fn an_unreadable_event_in_a_snapshot_costs_only_itself() {
+    let mut host = Host::new();
+    host.follow();
+    host.frame(batch(&[5]));
+
+    let mut broken = chunk(4);
+    broken["seq"] = json!("four");
+    let log = vec![chunk(1), chunk(2), chunk(3), broken, json!({ "seq": 4 }), chunk(5)];
+    let out = host.reply("recover_session_snapshot", snapshot("e1", 5, log));
+    assert_eq!(installed(&out).1, [1, 2, 3, 5]);
+    assert_eq!(shown(&host.frame(chunk(6))), [(6, false)]);
+}
+
 #[test]
 fn each_authenticate_reads_the_host_local_credential_again() {
     use std::sync::Arc;
@@ -727,10 +872,12 @@ fn each_authenticate_reads_the_host_local_credential_again() {
     let counter = Arc::clone(&reads);
     let mut host = Host::new();
     host.client = WsClient::new(Config {
+        expected_host_id: None,
         host_local: Some(crate::machine::HostLocalCredential::new(move || {
             let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
             Some(format!("credential-{n}"))
         })),
+        device: None,
         ..config()
     });
     host.connect();
@@ -742,4 +889,86 @@ fn each_authenticate_reads_the_host_local_credential_again() {
         "a restarted server writes a new credential; the reconnect reads it"
     );
     assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+/// The types of the frames sent since `from`.
+fn sent_types(host: &Host, from: usize) -> Vec<String> {
+    host.sent[from..].iter().map(|f| f["type"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
+#[test]
+fn a_hidden_page_keeps_the_background_ceiling_after_every_frame_it_sends() {
+    let mut host = Host::new();
+    host.connect();
+
+    let mark = host.sent.len();
+    host.command(Command::Visibility { hidden: true });
+    assert_eq!(sent_types(&host, mark), ["background"]);
+    assert_eq!(host.sent.last().unwrap(), &json!({ "type": "background" }));
+
+    // The keepalive ping is a normal frame, which ends the host's background ceiling.
+    host.now = 20.0;
+    host.frame(json!({ "type": "heartbeat" }));
+    host.now = crate::link::PING_EVERY_S + 0.5;
+    let mark = host.sent.len();
+    host.step(Event::Tick);
+    assert_eq!(sent_types(&host, mark), ["ping", "background"]);
+
+    let mark = host.sent.len();
+    host.command(Command::Call {
+        call: 1,
+        kind: troupe_protocol::ws::WsRequestType::ListPersistedSessions,
+        payload: json!({}),
+        ledgered: false,
+    });
+    assert_eq!(sent_types(&host, mark), ["list_persisted_sessions", "background"]);
+
+    let mark = host.sent.len();
+    host.command(Command::Visibility { hidden: false });
+    assert_eq!(sent_types(&host, mark), ["foreground", "ping"]);
+
+    host.now = 50.0;
+    host.frame(json!({ "type": "heartbeat" }));
+    host.now = 2.0 * crate::link::PING_EVERY_S + 1.0;
+    let mark = host.sent.len();
+    host.step(Event::Tick);
+    assert_eq!(sent_types(&host, mark), ["ping"]);
+}
+
+/// The React client's `shared/cas` write (`web-persistence-api.ts`): `store_write` with
+/// `{ key, value, expected, commandId }` in the payload. The host's store reads the id only
+/// from there, so an envelope id alone is refused with `VALIDATION_ERROR`.
+#[test]
+fn a_shared_cas_write_carries_its_command_id_in_the_payload_as_react_sends_it() {
+    let mut host = Host::new();
+    host.connect();
+    let value = json!({ "_version": 1, "data": { "v": 2 } });
+    let expected = json!({ "_version": 1, "data": { "v": 1 } });
+    host.command(Command::Call {
+        call: 4,
+        kind: troupe_protocol::ws::WsRequestType::StoreWrite,
+        payload: json!({ "key": "shared/cas/sidebar/layout", "value": value, "expected": expected }),
+        ledgered: true,
+    });
+    let first = host.request("store_write");
+    let id = first["command_id"].as_str().expect("ledgered").to_owned();
+    assert_eq!(
+        first["payload"],
+        json!({ "key": "shared/cas/sidebar/layout", "value": value, "expected": expected, "commandId": id })
+    );
+
+    // A resend after a dropped socket is the same write: the same id, in the payload too.
+    host.reconnect();
+    let again = host.request("store_write");
+    assert_ne!(again["id"], first["id"]);
+    assert_eq!(again["payload"], first["payload"]);
+
+    // A device key carries none, as React sends it.
+    host.command(Command::Call {
+        call: 5,
+        kind: troupe_protocol::ws::WsRequestType::StoreWrite,
+        payload: json!({ "key": "device/dev-1/x", "value": value }),
+        ledgered: true,
+    });
+    assert_eq!(host.request("store_write")["payload"], json!({ "key": "device/dev-1/x", "value": value }));
 }

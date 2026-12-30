@@ -13,12 +13,21 @@
  * - `matrix subagent` announces two running subagents (`subagent_update`, the
  *   subagent panel); the first offers a stop. A `session/cancel` for a child
  *   ends it as cancelled, and the turn ends once no child runs.
+ * - `matrix subagent-detail` announces three subagents for the subagent detail: one running
+ *   (it offers a stop), one done and one failed with its error.
  * - `matrix tools` runs one call of each card shape (a file read, an edit
  *   with its diff, a command with output, a terminal, a failed call), then
  *   replies `TOOLS_REPLY`.
  * - `matrix error` fails the turn with `TURN_ERROR` (the error notice).
+ * - `matrix retry` reports an OpenCode retry (`session_info_update` with
+ *   `_meta["opencode/retry"]`, the provider error and no retry time, so the
+ *   line has no countdown), keeps the turn open for `HOLD_MS`, then clears it
+ *   and replies (#2951).
  * - `matrix form` asks a form elicitation (`elicitation/create`: a required
  *   whole number and an optional pick), then replies with the answer.
+ * - `matrix suggest` replies, and after the turn's result predicts the next
+ *   prompt (`prompt_suggestions_update`, the composer's suggestion), the way
+ *   Claude Agent ACP does for a client that advertised the capability.
  *
  * With `MATRIX_AGENT_OPTIONS=1` in its environment, each new session also
  * offers modes and a model option (the composer's mode chip and model
@@ -26,6 +35,16 @@
  * `session/set_config_option` itself, and every turn it answers reports a
  * growing context usage (the context ring). Off by default, so the matrix's
  * other surfaces keep their reference frames.
+ *
+ * With `MATRIX_AGENT_EFFORT=1` as well, the model option gains a `thought_level` companion
+ * (Thinking: Low, Medium, High) and a plain `Style` option (Terse, Detailed), so the model panel
+ * shows its effort row and flyout and a footer row.
+ * With `MATRIX_AGENT_STEERING=1`, `initialize` advertises `_meta.steering` (OpenCode's
+ * mid-turn steering) and the proxy answers `_session/steering`: during a running turn it
+ * answers `injected`, says `STEER_REPLY` with the steered text and ends the turn; with no
+ * turn running it answers `promptRequired`. Off by default.
+ * `matrix image` replies with one image content block (`agent_message_chunk` of type `image`),
+ * the way an agent returns a screenshot, so the chat holds an image to open.
  *
  * Every other frame passes through to the scenario agent unchanged. With
  * `PARITY_PROMPT_LOG` set, each prompt's blocks are appended to that file as
@@ -56,10 +75,19 @@ export const MATRIX_PROMPTS = {
   hold: 'matrix hold',
   question: 'matrix question',
   subagent: 'matrix subagent',
+  subagentDetail: 'matrix subagent-detail',
   tools: 'matrix tools',
   error: 'matrix error',
-  form: 'matrix form'
+  form: 'matrix form',
+  media: 'matrix media',
+  image: 'matrix image',
+  suggest: 'matrix suggest',
+  retry: 'matrix retry'
 } as const
+export const SUGGEST_REPLY = 'The router tests are written.'
+export const SUGGESTION = 'Run the router tests and fix what breaks'
+export const RETRY_ERROR = 'Rate limit exceeded'
+export const RETRY_LINE = `Retrying, attempt 1 \u00b7 ${RETRY_ERROR}`
 export const FORM_MESSAGE = 'How many test runs should I do?'
 export const TOOLS_REPLY = 'The tool calls are done.'
 export const TURN_ERROR = 'Stream closed: NGHTTP2_INTERNAL_ERROR'
@@ -74,6 +102,11 @@ export const PLAN_ENTRIES = [
 export const PERMISSION_TITLE = 'Run the router test suite'
 export const PERMISSION_GRANTED = 'Permission answer: allow-once'
 export const HOLD_REPLY = 'Holding this turn open for the queue.'
+/** The reply to a steer: `STEER_REPLY` then the steered text. */
+export const STEER_REPLY = 'Steered:'
+const STEERING = process.env.MATRIX_AGENT_STEERING === '1'
+/** Set while a turn runs; a steer ends it after its reply. */
+let steered = false
 export const QUESTION = 'Which branch should the router tests run on?'
 export const QUESTION_OPTIONS = [
   { value: 'main', label: 'main (Recommended)', description: 'The default branch.' },
@@ -83,6 +116,16 @@ export const SUBAGENTS = [
   { id: 'child-explore', title: 'Explore the router', stoppable: true },
   { id: 'child-tests', title: 'Write the router tests', stoppable: false }
 ]
+/** The subagent detail's three states: running (stoppable), done, and failed with its error. */
+export const DETAIL_SUBAGENTS = {
+  running: { id: 'child-detail-run', title: 'Port composer fold to Rune' },
+  done: { id: 'child-detail-done', title: 'Find dead picker code' },
+  failed: {
+    id: 'child-detail-failed',
+    title: 'Draft handoff doc',
+    error: 'the agent process exited before finishing'
+  }
+}
 const SUBAGENT_RUN_MS = 60_000
 const HOLD_MS = 25_000
 
@@ -154,7 +197,51 @@ async function permission(sessionId: string): Promise<void> {
 async function hold(sessionId: string): Promise<void> {
   say(sessionId, HOLD_REPLY)
   const until = Date.now() + HOLD_MS
+  while (!cancelled && !steered && Date.now() < until) await sleep(100)
+}
+
+/** `_session/steering`: take the input into the running turn, or ask for a prompt. */
+function steer(frame: Frame): boolean {
+  if (!STEERING || frame.method !== '_session/steering' || frame.id === undefined) return false
+  const sessionId = frame.params?.sessionId ?? ''
+  if (turnSession !== sessionId || cancelled || steered || !turnRunning) {
+    send({ id: frame.id, result: { outcome: 'promptRequired', reason: 'noRunningTurn' } })
+    return true
+  }
+  send({ id: frame.id, result: { outcome: 'injected' } })
+  const text = (frame.params?.prompt ?? []).map((block) => block.text ?? '').join('')
+  say(sessionId, `${STEER_REPLY} ${text}`)
+  steered = true
+  return true
+}
+
+/** `initialize` with `_meta.steering` when steering is on. */
+function withSteering(line: string, initializeIds: Set<Id>): string {
+  if (!STEERING || initializeIds.size === 0) return line
+  const frame = JSON.parse(line) as { id?: Id; result?: Record<string, unknown> }
+  if (frame.id === undefined || !initializeIds.delete(frame.id) || !frame.result) return line
+  const meta = (frame.result._meta as Record<string, unknown> | undefined) ?? {}
+  return JSON.stringify({
+    ...frame,
+    result: { ...frame.result, _meta: { ...meta, steering: { supported: true } } }
+  })
+}
+
+/** An OpenCode retry line while the turn waits, then the reply. */
+async function retry(sessionId: string): Promise<void> {
+  update(sessionId, {
+    sessionUpdate: 'session_info_update',
+    _meta: {
+      'opencode/retry': {
+        attempt: 1,
+        error: { type: 'provider.rate-limit', message: RETRY_ERROR, status: 429 }
+      }
+    }
+  })
+  const until = Date.now() + HOLD_MS
   while (!cancelled && Date.now() < until) await sleep(100)
+  update(sessionId, { sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': null } })
+  say(sessionId, 'Retried and answered.')
 }
 
 async function question(sessionId: string): Promise<void> {
@@ -191,6 +278,35 @@ async function subagent(sessionId: string): Promise<void> {
   for (const child of SUBAGENTS) {
     if (!running.delete(child.id)) continue
     subagentUpdate(sessionId, child.id, {
+      capabilities: { cancel: null },
+      state: { state: 'idle', stopReason: 'end_turn' }
+    })
+  }
+}
+
+async function subagentDetail(sessionId: string): Promise<void> {
+  const { running: run, done, failed } = DETAIL_SUBAGENTS
+  for (const child of [run, done, failed]) {
+    subagentUpdate(sessionId, child.id, {
+      title: child.title,
+      capabilities: child === run ? { cancel: {} } : {},
+      state: { state: 'running' }
+    })
+  }
+  running.add(run.id)
+  subagentUpdate(sessionId, done.id, {
+    capabilities: { cancel: null },
+    state: { state: 'idle', stopReason: 'end_turn', usage: { totalTokens: 21700 } }
+  })
+  subagentUpdate(sessionId, failed.id, {
+    capabilities: { cancel: null },
+    state: { state: 'idle', stopReason: 'error', error: { message: failed.error } }
+  })
+  say(sessionId, 'One subagent is still working on the composer.')
+  const until = Date.now() + SUBAGENT_RUN_MS
+  while (!cancelled && running.has(run.id) && Date.now() < until) await sleep(100)
+  if (running.delete(run.id)) {
+    subagentUpdate(sessionId, run.id, {
       capabilities: { cancel: null },
       state: { state: 'idle', stopReason: 'end_turn' }
     })
@@ -308,9 +424,23 @@ async function failTurn(_sessionId: string): Promise<void> {
 }
 
 let turnSession = ''
+let turnRunning = false
 
 export const OPTIONS_ENV = 'MATRIX_AGENT_OPTIONS'
 const OPTIONS = process.env[OPTIONS_ENV] === '1'
+export const EFFORT_ENV = 'MATRIX_AGENT_EFFORT'
+const EFFORT = OPTIONS && process.env[EFFORT_ENV] === '1'
+export const EFFORTS = [
+  { value: 'low', name: 'Low' },
+  { value: 'medium', name: 'Medium' },
+  { value: 'high', name: 'High' }
+]
+export const STYLES = [
+  { value: 'terse', name: 'Terse' },
+  { value: 'detailed', name: 'Detailed' }
+]
+const sessionEfforts = new Map<string, string>()
+const sessionStyles = new Map<string, string>()
 export const MODES = [
   { id: 'default', name: 'Default', description: 'Ask before edits and commands' },
   { id: 'acceptEdits', name: 'Accept edits', description: 'Edit files without asking' },
@@ -334,6 +464,33 @@ function modelOption(sessionId: string): object {
     options: MODELS
   }
 }
+
+function effortOption(sessionId: string): object {
+  return {
+    id: 'effort',
+    name: 'Thinking',
+    category: 'thought_level',
+    type: 'select',
+    currentValue: sessionEfforts.get(sessionId) ?? EFFORTS[1].value,
+    options: EFFORTS
+  }
+}
+
+/** An option of no promoted category: the model panel lists it as a footer row. */
+function styleOption(sessionId: string): object {
+  return {
+    id: 'style',
+    name: 'Style',
+    type: 'select',
+    currentValue: sessionStyles.get(sessionId) ?? STYLES[0].value,
+    options: STYLES
+  }
+}
+
+const configOptions = (sessionId: string): object[] =>
+  EFFORT
+    ? [modelOption(sessionId), effortOption(sessionId), styleOption(sessionId)]
+    : [modelOption(sessionId)]
 
 /** A context report that grows by a turn's worth each time. */
 function reportUsage(sessionId: string): void {
@@ -360,7 +517,7 @@ function withOptions(line: string, newSessionIds: Set<Id>): string {
     result: {
       ...frame.result,
       modes: { currentModeId: MODES[0].id, availableModes: MODES },
-      configOptions: [modelOption(sessionId)]
+      configOptions: configOptions(sessionId)
     }
   })
 }
@@ -376,10 +533,77 @@ function setOption(frame: Frame & { params?: Record<string, unknown> }): boolean
   }
   if (frame.method === 'session/set_config_option' && frame.params?.configId === 'model') {
     sessionModels.set(sessionId, String(frame.params?.value))
-    send({ id: frame.id, result: { configOptions: [modelOption(sessionId)] } })
+    send({ id: frame.id, result: { configOptions: configOptions(sessionId) } })
+    return true
+  }
+  if (
+    EFFORT &&
+    frame.method === 'session/set_config_option' &&
+    frame.params?.configId === 'effort'
+  ) {
+    sessionEfforts.set(sessionId, String(frame.params?.value))
+    send({ id: frame.id, result: { configOptions: configOptions(sessionId) } })
     return true
   }
   return false
+}
+
+/** An 8x8 red square. */
+export const RED_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YqCAFTEMLQkAH11FAfSMNwwAAAAASUVORK5CYII='
+const BLUE_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNQ8FiBFTEMLQkAcE5EAdgIHIIAAAAASUVORK5CYII='
+const TONE_WAV =
+  'UklGRmQGAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YUAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+
+async function media(sessionId: string): Promise<void> {
+  const red = `data:image/png;base64,${RED_PNG}`
+  const blue = `data:image/png;base64,${BLUE_PNG}`
+  const tone = `data:audio/wav;base64,${TONE_WAV}`
+  say(
+    sessionId,
+    [
+      'Media samples',
+      '',
+      `![red](${red})`,
+      '',
+      `![blue](${blue})`,
+      '',
+      '![demo.mp4](file:///tmp/demo.mp4)',
+      '',
+      `![tone.wav](${tone})`
+    ].join('\n')
+  )
+}
+
+/** One image content block, as an agent returns a screenshot. */
+async function image(sessionId: string): Promise<void> {
+  update(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'image', data: RED_PNG, mimeType: 'image/png' }
+  })
+  await sleep(100)
+  say(sessionId, 'Here is the screenshot.')
+}
+
+async function suggestReply(sessionId: string): Promise<void> {
+  say(sessionId, SUGGEST_REPLY)
+}
+
+/** After the turn's result, as Claude Agent ACP sends its prediction. */
+function suggestNext(sessionId: string): void {
+  if (!promptSuggestionsAdvertised) return
+  update(sessionId, {
+    sessionUpdate: 'prompt_suggestions_update',
+    suggestions: [{ prompt: [{ type: 'text', text: SUGGESTION }] }]
+  })
+}
+
+/** The client advertised `session.promptSuggestions` in `initialize`. */
+let promptSuggestionsAdvertised = false
+
+const AFTER_TURN: Record<string, (sessionId: string) => void> = {
+  [MATRIX_PROMPTS.suggest]: suggestNext
 }
 
 const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
@@ -388,26 +612,37 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.hold]: hold,
   [MATRIX_PROMPTS.question]: question,
   [MATRIX_PROMPTS.subagent]: subagent,
+  [MATRIX_PROMPTS.subagentDetail]: subagentDetail,
   [MATRIX_PROMPTS.tools]: tools,
   [MATRIX_PROMPTS.error]: failTurn,
-  [MATRIX_PROMPTS.form]: form
+  [MATRIX_PROMPTS.form]: form,
+  [MATRIX_PROMPTS.media]: media,
+  [MATRIX_PROMPTS.image]: image,
+  [MATRIX_PROMPTS.suggest]: suggestReply,
+  [MATRIX_PROMPTS.retry]: retry
 }
 
 async function answer(
   id: Id,
   sessionId: string,
-  handler: (sessionId: string) => Promise<void>
+  handler: (sessionId: string) => Promise<void>,
+  after?: (sessionId: string) => void
 ): Promise<void> {
   cancelled = false
+  steered = false
   turnSession = sessionId
+  turnRunning = true
   try {
     await handler(sessionId)
     reportUsage(sessionId)
     send({ id, result: { stopReason: cancelled ? 'cancelled' : 'end_turn' } })
+    if (!cancelled) after?.(sessionId)
   } catch (error) {
     console.error(`[matrix-agent] prompt failed: ${error}`)
     const message = error instanceof Error ? error.message : String(error)
     send({ id, error: { code: -32603, message, data: { retryable: true } } })
+  } finally {
+    turnRunning = false
   }
 }
 
@@ -432,7 +667,8 @@ function intercept(frame: Frame): boolean {
     .trim()
   const handler = Object.hasOwn(HANDLERS, text) ? HANDLERS[text] : undefined
   if (!handler) return false
-  void answer(frame.id, frame.params?.sessionId ?? '', handler)
+  const after = Object.hasOwn(AFTER_TURN, text) ? AFTER_TURN[text] : undefined
+  void answer(frame.id, frame.params?.sessionId ?? '', handler, after)
   return true
 }
 
@@ -441,9 +677,13 @@ if (import.meta.main) {
     stdio: ['pipe', 'pipe', 'inherit']
   })
   const newSessionIds = new Set<Id>()
+  const initializeIds = new Set<Id>()
   void (async () => {
     for await (const line of createInterface({ input: child.stdout })) {
-      if (line.trim()) process.stdout.write(`${withOptions(line, newSessionIds)}\n`)
+      if (line.trim()) {
+        const out = withSteering(withOptions(line, newSessionIds), initializeIds)
+        process.stdout.write(`${out}\n`)
+      }
     }
   })()
   for await (const line of createInterface({ input: process.stdin })) {
@@ -451,7 +691,18 @@ if (import.meta.main) {
     try {
       const frame = JSON.parse(line) as Frame
       if (frame.method === 'session/new' && frame.id !== undefined) newSessionIds.add(frame.id)
-      if (!setOption(frame) && !intercept(frame)) child.stdin.write(`${line}\n`)
+      if (frame.method === 'initialize') {
+        if (frame.id !== undefined) initializeIds.add(frame.id)
+        const caps = (frame.params as { clientCapabilities?: { session?: object } } | undefined)
+          ?.clientCapabilities
+        promptSuggestionsAdvertised = Boolean(
+          (caps?.session as { promptSuggestions?: object } | undefined)?.promptSuggestions
+        )
+      }
+      if (!setOption(frame) && !steer(frame) && !intercept(frame)) {
+        child.stdin.write(`${line}
+`)
+      }
     } catch (error) {
       console.error(`[matrix-agent] bad frame: ${error}`)
     }

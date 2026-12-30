@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use model::workspace::{Direction, Leaf, PaneNode, Split, Tab};
-use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, icon, row, text};
+use rune::{Cursor, Cx, Drag, El, Phase, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -14,7 +14,7 @@ use super::dnd::{DropTarget, Geometry, zone_rect};
 use super::{NewTab, Request, Shells, Sizing, Workspace};
 use crate::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem};
 use crate::shell::TOP_ROW;
-use crate::type_::sans;
+use crate::type_::TEXT_SM;
 
 /// `minSize` of every panel, in percent.
 const MIN_SHARE: f64 = 10.0;
@@ -73,13 +73,19 @@ pub struct Slots<'a> {
     pub glyph: &'a dyn Fn(&Tab) -> Option<El>,
     /// A chat tab's status slot, closed dimming and spoken status.
     pub chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
+    /// A browser tab's Agent and Annotating marks and its Stop.
+    pub browser_tab: &'a dyn Fn(&Tab) -> super::BrowserTab,
     /// An editor path is saving or reloading: its Close items are disabled and it is left
     /// out of bulk-close targets (`busyEditorPathSet`).
     pub editor_busy: &'a dyn Fn(&str) -> bool,
+    /// The editor tab's close slot: Saving, Reloading, the saved check, or the close mark.
+    pub editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
     /// A terminal close is already in flight (`closingTerminalIds`).
     pub terminal_closing: &'a dyn Fn(&str) -> bool,
     /// Why a chat's Reload this chat is unavailable, or None when enabled.
     pub reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    /// The app can open a chat in a window of its own.
+    pub pop_out: bool,
     pub dark: bool,
     /// What the window's caption buttons take from its right edge, for the top-right pane's
     /// tab bar to end clear of (`crate::shell::controls_inset`); 0 for none.
@@ -99,10 +105,13 @@ pub(super) struct Ctx<'a, S> {
     pub(super) badge: &'a dyn Fn(&Tab) -> usize,
     pub(super) glyph: &'a dyn Fn(&Tab) -> Option<El>,
     pub(super) chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
+    pub(super) browser_tab: &'a dyn Fn(&Tab) -> super::BrowserTab,
     pub(super) still: bool,
     pub(super) editor_busy: &'a dyn Fn(&str) -> bool,
+    pub(super) editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
     pub(super) terminal_closing: &'a dyn Fn(&str) -> bool,
     pub(super) reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    pub(super) pop_out: bool,
     pub(super) launcher: &'a dyn Fn() -> El,
     pub(super) new_tab: NewTab,
     pub(super) caption: f32,
@@ -172,10 +181,13 @@ pub fn view<S: 'static>(
         badge: slots.badge,
         glyph: slots.glyph,
         chat_tab: slots.chat_tab,
+        browser_tab: slots.browser_tab,
         still: cx.is_reduced_motion(),
         editor_busy: slots.editor_busy,
+        editor_slot: slots.editor_slot,
         terminal_closing: slots.terminal_closing,
         reload_blocked: slots.reload_blocked,
+        pop_out: slots.pop_out,
         launcher: slots.launcher,
         new_tab: slots.new_tab,
         caption: slots.caption,
@@ -188,13 +200,62 @@ pub fn view<S: 'static>(
     };
     unsaved_dialog(&ctx, layer);
     bulk_close_dialog(&ctx, layer);
-    col()
-        .key("workspace")
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(body)
+    // A tab switch, a project switch (another project's panes) and the fullscreen toggle swap
+    // what the panes show. Rune's default presence fade would cross-fade the old and new bodies
+    // on every switch (a 100+ times a day action), so the commit that swaps them lands at once;
+    // every later commit keeps the motion inside a body.
+    let root = col().key("workspace").w_full().h_full().min_w(0.0).min_h(0.0);
+    let root = if swapped("workspace", shown(tree, fullscreen)) { root.instant_changes() } else { root };
+    root.child(body.transition(Transition::none()))
+}
+
+thread_local! {
+    /// What each swap slot showed on its last build, and the commit it last changed in: see
+    /// [`swapped`].
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, (String, u64)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Each shown pane's id and active tab, and the fullscreen pane: what a switch changes.
+fn shown(tree: &model::workspace::ProjectWorkspace, fullscreen: Option<&Leaf>) -> String {
+    fn leaf_into(leaf: &Leaf, out: &mut String) {
+        out.push_str(&leaf.id);
+        out.push('=');
+        out.push_str(leaf.active_tab_id.as_deref().unwrap_or_default());
+        out.push(';');
+    }
+    fn walk(node: &PaneNode, out: &mut String) {
+        match node {
+            PaneNode::Leaf(leaf) => leaf_into(leaf, out),
+            PaneNode::Split(split) => split.children.iter().for_each(|child| walk(child, out)),
+        }
+    }
+    let mut out = String::new();
+    match fullscreen {
+        Some(leaf) => {
+            out.push_str("fullscreen:");
+            leaf_into(leaf, &mut out);
+        }
+        None => walk(&tree.root, &mut out),
+    }
+    out
+}
+
+/// Whether what `slot` shows now differs from its last build, remembering it. A view that swaps
+/// its body whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
+///
+/// Rune can build the view more than once for one commit (a focus move or a layout read makes it
+/// build again) and only the last build goes to the screen, so every build of the commit that
+/// changed answers true.
+pub fn swapped(slot: &'static str, now: String) -> bool {
+    let commit = rune::commit_generation();
+    SHOWN.with_borrow_mut(|shown| match shown.get(slot) {
+        Some((before, changed)) if *before == now => *changed == commit,
+        _ => {
+            shown.insert(slot, (now, commit));
+            true
+        }
+    })
 }
 
 /// The leaf at `node`'s top-right corner: the last child of a row, the first of a column.
@@ -367,10 +428,16 @@ fn pane<S: 'static>(
         .min_h(0.0)
         .fill(t.colors.terminal_bg)
         .clip_rounded(0.0)
-        .child(match active_tab(leaf) {
-            Some(tab) => (ctx.tab)(tab).unwrap_or_else(|| placeholder(ctx, tab)),
-            None => col().w_full().grow(1.0).min_h(0.0).center().child(empty()),
-        });
+        // A tab switch swaps the body whole: Rune's default presence fade would cross-fade the
+        // two bodies on every switch (a 100+ times a day action), so the swapped child mounts
+        // and unmounts at once. Motion inside a body is its own.
+        .child(
+            match active_tab(leaf) {
+                Some(tab) => (ctx.tab)(tab).unwrap_or_else(|| placeholder(ctx, tab)),
+                None => col().w_full().grow(1.0).min_h(0.0).center().child(empty()),
+            }
+            .transition(Transition::none()),
+        );
     if let Some(target) = ws.drop_target().filter(|_| !fullscreen) {
         content = content.child(drop_zone(ctx, &leaf.id, target, cx));
     }
@@ -383,6 +450,8 @@ fn pane<S: 'static>(
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        // The press only makes this the active pane; the pane is no control, so no hand.
+        .cursor(Cursor::Default)
         .on_press(move |s: &mut S| lens(s).focus_pane(&pane_id))
         .child(bar)
         .child(content);
@@ -417,7 +486,7 @@ fn placeholder<S: 'static>(ctx: &Ctx<'_, S>, tab: &Tab) -> El {
         .child(icon(glyph, 28.0).color(ctx.t.colors.muted_foreground))
         .child(
             text(label)
-                .font(sans(13.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(ctx.t.colors.muted_foreground),
         )
 }
@@ -520,6 +589,7 @@ fn launcher_overlay<S: 'static>(ctx: &Ctx<'_, S>, pane: &str) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(t.colors.background.alpha(0.95))
         // A press on the wash stays in the launcher instead of reaching the tab under it.
+        .cursor(Cursor::Default)
         .on_press(|_: &mut S| {})
         .child((ctx.launcher)())
         .child(close)
@@ -614,8 +684,10 @@ fn new_tab_menu<S: 'static>(ctx: &Ctx<'_, S>, pane: &str, layer: &mut Vec<El>) -
     if let Some(label) = new_tab.browser_shortcut.clone().filter(|_| active) {
         browser = browser.shortcut(label);
     }
+    // `min-w-56`: the rows set the width, so a long shortcut (`Ctrl+Shift+Alt+T`) never cuts
+    // a label to "New termi…".
     Menu::new(format!("new-tab-menu-{pane}"))
-        .width(224.0)
+        .min_width(224.0)
         .item(chat)
         .item(terminal)
         .item(

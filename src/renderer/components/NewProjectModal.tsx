@@ -105,7 +105,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
 
   // Platform-specific fallback shell
   const fallbackShell = navigator.platform.startsWith('Win') ? 'powershell' : 'bash'
-  // Fetch available shells on mount (feeds the Advanced Default Terminal select).
+  // Fetch available shells on mount (feeds the Advanced Default terminal select).
   useEffect(() => {
     const fetchShells = async () => {
       try {
@@ -274,10 +274,17 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
         : undefined
 
       const runScaffoldAndGit = async () => {
-        // Ensure root directory exists
+        // Ensure root directory exists. If a remote host refuses /fs/mkdir with
+        // OUTSIDE_PROJECT_ROOT on an existing unregistered folder, tolerate it
+        // when /fs/ls confirms the directory already exists.
         const dirResult = await filesystemApi.createDirectory(trimmedPath)
         if (!dirResult.success) {
-          throw new Error(dirResult.error || 'Failed to create root directory')
+          const alreadyExists =
+            dirResult.code === 'OUTSIDE_PROJECT_ROOT' &&
+            (await filesystemApi.readDirectory(trimmedPath)).success
+          if (!alreadyExists) {
+            throw new Error(dirResult.error || 'Failed to create root directory')
+          }
         }
 
         let gitInitSucceeded = false
@@ -461,7 +468,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
             {/* Header */}
             <div className="px-4 py-3 border-b border-border flex justify-between items-center bg-secondary/50 flex-shrink-0">
               <h3 id={`${dialogId}-title`} className="text-sm font-semibold text-foreground">
-                Create New Project
+                Create new project
               </h3>
               <button
                 type="button"
@@ -474,13 +481,13 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
             </div>
 
             <div className={`p-4 space-y-4 flex-1 ${PHONE_MODAL_BODY_CLASS}`}>
-              {/* Root Directory first — the flow starts with picking a folder. */}
+              {/* Root directory first — the flow starts with picking a folder. */}
               <div>
                 <label
                   htmlFor={`${dialogId}-path`}
                   className="block text-xs font-medium text-muted-foreground mb-1"
                 >
-                  Root Directory
+                  Root directory
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -510,14 +517,14 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
                   htmlFor={`${dialogId}-name`}
                   className="block text-xs font-medium text-muted-foreground mb-1"
                 >
-                  Project Name
+                  Project name
                 </label>
                 <input
                   id={`${dialogId}-name`}
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="My Project"
+                  placeholder="My project"
                   className={`w-full bg-secondary border border-border rounded px-3 py-1.5 text-sm text-foreground placeholder-muted-foreground ${TOUCH_FIELD_CLASS} ${FIELD_FOCUS_CLASS}`}
                 />
                 {nameWarning && (
@@ -542,7 +549,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
                 <CollapsibleContent className="space-y-4 pt-3">
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      Project Template
+                      Project template
                     </label>
                     <div className="relative">
                       <select
@@ -616,7 +623,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
 
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      Default Terminal
+                      Default terminal
                     </label>
                     {shellsLoading ? (
                       <Skeleton className="w-full h-9 rounded" />

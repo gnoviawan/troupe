@@ -17,7 +17,7 @@ use super::dialogs::{DialogView, Disposition};
 use super::dispatch::{self, ActionSpec, Verb};
 use super::events::{label_prefix, TabProjection};
 use super::reply::{engine_error, Fidelity, PageData, Success};
-use super::tabs::{mint_agent_label, BrowserAgentTabEvent, PopupNote, EVENT_AGENT_TAB};
+use super::tabs::{mint_agent_label, PopupNote};
 use super::{spawn, BrowserCall, BrowserError, DesktopBrowserHost, ERR_CONFIRMATION};
 use crate::browser_automation::budgets::{self, Deadline};
 use crate::browser_automation::engine::events::{DialogAnswer, DialogKind};
@@ -349,16 +349,7 @@ impl DesktopBrowserHost {
         self.registry
             .lock()
             .note_popup(opener, PopupNote::Opened(label.clone()));
-        self.emit(
-            Some(session_id),
-            EVENT_AGENT_TAB,
-            &BrowserAgentTabEvent {
-                action: "open",
-                tab_id: label.clone(),
-                url: Some(url),
-                session_id: session_id.to_string(),
-            },
-        );
+        self.announce_agent_tab(session_id, &label, &url);
         log::info!(
             "[browser-agent] popup of tab {} opening as tab {}",
             label_prefix(opener),
@@ -372,7 +363,7 @@ impl DesktopBrowserHost {
             );
             if !mounted {
                 if let Some(host) = me.upgrade() {
-                    host.registry.lock().forget_pending(&label);
+                    host.abandon_agent_tab(&label).await;
                 }
                 log::warn!(
                     "[browser-agent] popup tab {} was not mounted",

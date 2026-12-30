@@ -25,23 +25,60 @@ import {
   type WebTerminalRequestType
 } from '@shared/types/web-terminal-protocol.types'
 import type { AcpConnectionState } from './acp-transport'
-import { HOST_GOING_AWAY_CLOSE_CODE, HostOfflineMonitor } from './acp-transport/host-offline'
+import {
+  HOST_GOING_AWAY_CLOSE_CODE,
+  HostOfflineMonitor,
+  probeHostHealth
+} from './acp-transport/host-offline'
 import {
   HANDSHAKE_TIMEOUT_MS,
   jitteredBackoffMs,
   RECONNECT_STABLE_MS
 } from './acp-transport/ws-transport-timing'
 import {
+  activeHostHasRelayRoute,
+  isSamePageOrigin,
+  resolveActiveHostBaseUrl,
+  resolveActiveHostWsUrl
+} from './active-host-route'
+import {
+  getActiveRemoteRoute,
+  getActiveRemoteWsUrl,
+  subscribeActiveRemoteRoute
+} from './active-remote-route'
+import { getAuthRecoveryGeneration } from './auth-recovery-generation'
+import {
   createWebCommandEditorTransport,
   type WebSessionRequestContext
 } from './command-editor-transport'
 import { forwardSessionExit, forwardSessionLifecycle } from './command-lifecycle/session-adapter'
+import { buildDeviceCredentialPayload, type DeviceAuth, SocketChallengeWaiter } from './device-auth'
+import { recordDeviceEnrollment, recordDeviceRefusal } from './device-auth-persist'
+import {
+  canUseDeviceSession,
+  handleDeviceSessionRefusal,
+  hasStoredDeviceCredential,
+  isDeviceTrustErrorCode,
+  recordDeviceChannelMigration,
+  resolveKnownDeviceHostId
+} from './device-session'
+import {
+  activateAuthenticatedHost,
+  authenticatedHostReady,
+  getActiveHostId,
+  switchHost
+} from './host-context'
 import { entityKeyOf, runIpcCommand } from './ipc/http'
 import { logFrontendError } from './log-api'
+import { isActiveHostOnPage } from './page-host'
+import { isTauriContext } from './tauri-runtime'
 import { recoverLostRotation } from './terminal-claim-recovery'
 import { terminalCursorEpoch } from './terminal-cursor'
 import { trackTerminalKill } from './terminal-kill-requests'
+import { hasConnectSession } from './troupe-connect/client'
+import { createE2eeRelayWebSocket } from './troupe-connect/e2ee-ws'
 import { randomUUID } from './uuid'
+import { flagDeviceWaiting, flagWebAuthUnauthorized } from './web-auth-gate'
 import { getWebAuthToken } from './web-auth-token'
 import { buildAuthenticatePayload } from './web-client-identity'
 import { clearProtocolMismatchLatch, handleProtocolVersionMismatch } from './web-protocol-reload'
@@ -68,11 +105,14 @@ const RECONNECT_MAX_ATTEMPTS = 10
  * server's Ping interval and its Pong-timeout. Tunable. */
 const VISIBILITY_STALE_THRESHOLD_MS = 30_000
 
-export function resolveTerminalWsUrl(
-  locationLike: { protocol: string; host: string } = window.location
-): string {
-  const protocol = locationLike.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${protocol}//${locationLike.host}/terminal/ws`
+export function resolveTerminalWsUrl(locationLike?: { protocol: string; host: string }): string {
+  if (!locationLike) {
+    const remoteWs = getActiveRemoteWsUrl('/terminal/ws')
+    if (remoteWs) return remoteWs
+  }
+  const loc = locationLike ?? window.location
+  const protocol = loc.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${loc.host}/terminal/ws`
 }
 
 type Pending = {
@@ -119,9 +159,30 @@ interface TerminalTracker {
   disconnected: boolean
 }
 
+/** The adopted route's `/terminal/ws` URL, waiting up to `timeoutMs` for one. */
+function waitForActiveRemoteWsUrl(timeoutMs: number): Promise<string | null> {
+  const now = getActiveRemoteWsUrl('/terminal/ws')
+  if (now) return Promise.resolve(now)
+  return new Promise((resolve) => {
+    const finish = (url: string | null): void => {
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(url)
+    }
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    const unsubscribe = subscribeActiveRemoteRoute(() => {
+      const url = getActiveRemoteWsUrl('/terminal/ws')
+      if (url) finish(url)
+    })
+  })
+}
+
 export class WebTerminalClient {
   private socket: WebSocket | null = null
+  private authed = false
+  private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
+  private connectGeneration = 0
   /** Reject fn for the in-flight `connect()` promise (executor pattern), so
    * `forceReconnect` can settle it when tearing down a CONNECTING socket —
    * otherwise an awaiting `request()` hangs until its 15s timeout (which only
@@ -143,12 +204,31 @@ export class WebTerminalClient {
    */
   private handshakeHalted: Error | null = null
   /**
+   * Generation-scoped halt for device-trust and administrator policy refusals
+   * (`REMOTE_POLICY_OFF`, `DEVICE_REVOKED`, `HostKeyChanged`, etc.). Pauses
+   * reconnects until explicit recovery bumps the auth recovery generation.
+   */
+  private deviceHalted: { error: Error; generation: number } | null = null
+  /**
    * The host closed `/terminal/ws` with `1001` (it stopped) while a terminal
    * was live. No backoff loop runs and `connect()` refuses while set; the slow
    * health probe (or a user retry) clears it once the host answers.
    */
   private hostOffline = false
-  private readonly hostProbe = new HostOfflineMonitor(() => this.onHostAnswered())
+  private readonly explicitUrl: boolean
+  private readonly hostProbe = new HostOfflineMonitor(
+    () => this.onHostAnswered(),
+    undefined,
+    async () => {
+      if (this.explicitUrl) return probeHostHealth(null)
+      // A relay host answers when the control channel's route race adopts a route
+      // to it again; `/health` on the relay's bare origin is the Connect service.
+      if (await activeHostHasRelayRoute()) return getActiveRemoteRoute() !== null
+      return probeHostHealth(await resolveActiveHostBaseUrl())
+    }
+  )
+  /** While `host-offline`: reconnect as soon as the control channel adopts a route. */
+  private routeWatch: (() => void) | null = null
   /** Story 10 (F9): handshake bound for the in-flight `connect()` — torn
    * down socket's timer is cleared on open/error/close/forceReconnect. */
   private connectTimer: ReturnType<typeof setTimeout> | null = null
@@ -231,10 +311,15 @@ export class WebTerminalClient {
    */
   private readonly sessionLostCallbacks = new Set<TerminalSessionLostCallback>()
 
+  private readonly url: string
+
   constructor(
-    private readonly url = resolveTerminalWsUrl(),
+    url?: string,
     private readonly WebSocketImpl: typeof WebSocket = WebSocket
-  ) {}
+  ) {
+    this.explicitUrl = url !== undefined
+    this.url = url ?? resolveTerminalWsUrl()
+  }
   /** Story 10: register the terminal-channel connection-health listener. */
   setConnectionStateListener(listener: (state: AcpConnectionState) => void): void {
     this.onConnectionStateChange = listener
@@ -308,9 +393,14 @@ export class WebTerminalClient {
     return this.connectionState
   }
 
-  /** User retry (or a wake signal) while `host-offline`: ask `/health` now. */
+  /**
+   * The user's Reconnect. In `host-offline` it asks now whether the host answers;
+   * otherwise it re-arms a reconnect loop whose budget ran out while the control
+   * channel was offline.
+   */
   retryHostOffline(): void {
-    this.hostProbe.probeNow()
+    if (this.hostOffline) this.hostProbe.probeNow()
+    else this.ensureReconnectArmed()
   }
 
   /**
@@ -395,9 +485,20 @@ export class WebTerminalClient {
     return (this.replayHolds.get(terminalId) ?? 0) > 0
   }
 
+  private activeDeviceHalt(): Error | null {
+    if (!this.deviceHalted) return null
+    if (this.deviceHalted.generation !== getAuthRecoveryGeneration()) {
+      this.deviceHalted = null
+      return null
+    }
+    return this.deviceHalted.error
+  }
+
   connect(): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('Terminal client disposed'))
     if (this.handshakeHalted) return Promise.reject(this.handshakeHalted)
+    const deviceHalt = this.activeDeviceHalt()
+    if (deviceHalt) return Promise.reject(deviceHalt)
     if (this.hostOffline) return Promise.reject(new Error('Host is offline'))
     this.attachVisibilityListeners()
     // The in-flight handshake promise FIRST: while the socket is OPEN but the
@@ -409,115 +510,391 @@ export class WebTerminalClient {
     // Fast path: an already-open AND authenticated connection (the handshake
     // completed, so `connecting` is null) resolves immediately.
     if (this.socket?.readyState === this.WebSocketImpl.OPEN) return Promise.resolve()
-    this.connecting = new Promise<void>((resolve, reject) => {
-      const socket = new this.WebSocketImpl(this.url)
-      this.socket = socket
-      this.connectingReject = reject
-      // Story 10 (F1): a fresh connect (initial or manual). Reconnect-cycle
-      // attempts run with reconnectAttempt >= 1 and were already signalled
-      // 'reconnecting' by scheduleReconnect — don't flap the indicator.
-      if (this.reconnectAttempt === 0) this.emitConnectionState('connecting')
-      // Story 10 (F9): bound the handshake. Without this, a socket whose
-      // upgrade never completes (server accepted TCP but never answers the
-      // WS handshake) leaves `connect()` pending forever — the 15s request
-      // timeout arms only AFTER connect resolves. On timeout: tear down the
-      // socket, mirror the onclose teardown so live terminals keep their
-      // reconnect loop, and reject so awaiting requests (e.g. spawn) fail
-      // with NETWORK_ERROR (→ the caller's "Failed to create terminal"
-      // toast) instead of hanging.
-      this.connectTimer = setTimeout(() => {
-        this.connectTimer = null
-        // Story 10: durable boundary log — a stalled upgrade is otherwise
-        // invisible outside DevTools. Safe context only: operation +
-        // timeout duration; no URL query, claims, or payload data.
-        void logFrontendError({
-          level: 'warn',
-          source: 'WebTerminalClient.connect',
-          message: `terminal websocket handshake timed out after ${HANDSHAKE_TIMEOUT_MS}ms`
-        })
-        socket.onopen = null
-        socket.onmessage = null
-        socket.onerror = null
-        socket.onclose = null
-        try {
-          socket.close()
-        } catch {
-          // ignore — already closed
-        }
-        if (this.socket === socket) this.socket = null
-        this.connecting = null
-        this.connectingReject = null
-        this.rejectPending('Terminal websocket connect timed out')
-        this.scheduleReconnect()
-        reject(new Error('Terminal websocket connect timed out'))
-      }, HANDSHAKE_TIMEOUT_MS)
-      socket.onopen = () => {
-        // The handshake timer keeps running through `authenticate`: it is
-        // cleared in finishConnect/failConnect, so one ~10 s budget covers the
-        // upgrade AND the token handshake.
-        // Versioned handshake (AD-15): ALWAYS authenticate before any
-        // terminal op — the host no longer treats an ungated connection as
-        // implicitly authed. The payload carries the protocol version and
-        // client identity; the token is added only when one is known. The
-        // authenticate frame goes out via its OWN pending entry — never
-        // request(), which awaits connect() (this very in-flight promise) and
-        // would deadlock, same as WsAcpTransport's auth_required handling.
-        const authId = `terminal-${++this.nextId}`
-        const authTimer = setTimeout(() => {
-          this.pending.delete(authId)
-          this.failConnect(socket, reject, new Error('Terminal authenticate timed out'))
+    const openSocketWithUrl = (targetUrl: string, useDeviceChallengeAuth: boolean): Promise<void> =>
+      new Promise<void>((resolve, reject) => {
+        const remote = !this.explicitUrl ? getActiveRemoteRoute() : null
+        const isOffOriginTarget = !this.explicitUrl && !isSamePageOrigin(targetUrl)
+        const isRemoteTarget = Boolean(remote || isOffOriginTarget)
+        // A Troupe Connect relay route carries `/terminal/ws` inside the
+        // end-to-end encrypted relay channel pinned to the host's key.
+        const socket =
+          !this.explicitUrl && remote?.route.kind === 'relay' && targetUrl.includes('/v1/relay/')
+            ? createE2eeRelayWebSocket(targetUrl, remote.hostPublicSpki, this.WebSocketImpl)
+            : new this.WebSocketImpl(targetUrl)
+        let remoteDeviceAuth: DeviceAuth | null = null
+        this.socket = socket
+        this.authed = false
+        this.challengeHostId = null
+        this.connectingReject = reject
+        const challengeWaiter = new SocketChallengeWaiter()
+        // Story 10 (F1): a fresh connect (initial or manual). Reconnect-cycle
+        // attempts run with reconnectAttempt >= 1 and were already signalled
+        // 'reconnecting' by scheduleReconnect — don't flap the indicator.
+        if (this.reconnectAttempt === 0) this.emitConnectionState('connecting')
+        // Story 10 (F9): bound the handshake. Without this, a socket whose
+        // upgrade never completes (server accepted TCP but never answers the
+        // WS handshake) leaves `connect()` pending forever — the 15s request
+        // timeout arms only AFTER connect resolves. On timeout: tear down the
+        // socket, mirror the onclose teardown so live terminals keep their
+        // reconnect loop, and reject so awaiting requests (e.g. spawn) fail
+        // with NETWORK_ERROR (→ the caller's "Failed to create terminal"
+        // toast) instead of hanging.
+        this.connectTimer = setTimeout(() => {
+          this.connectTimer = null
+          challengeWaiter.cancel()
+          // Story 10: durable boundary log — a stalled upgrade is otherwise
+          // invisible outside DevTools. Safe context only: operation +
+          // timeout duration; no URL query, claims, or payload data.
+          void logFrontendError({
+            level: 'warn',
+            source: 'WebTerminalClient.connect',
+            message: `terminal websocket handshake timed out after ${HANDSHAKE_TIMEOUT_MS}ms`
+          })
+          socket.onopen = null
+          socket.onmessage = null
+          socket.onerror = null
+          socket.onclose = null
+          try {
+            socket.close()
+          } catch {
+            // ignore — already closed
+          }
+          if (this.socket === socket) {
+            this.socket = null
+            this.authed = false
+            this.challengeHostId = null
+          }
+          this.connecting = null
+          this.connectingReject = null
+          this.rejectPending('Terminal websocket connect timed out')
+          this.scheduleReconnect()
+          reject(new Error('Terminal websocket connect timed out'))
         }, HANDSHAKE_TIMEOUT_MS)
-        this.pending.set(authId, {
-          timer: authTimer,
-          resolve: (reply) => {
-            if (reply.success) {
-              this.finishConnect(socket, resolve)
-              return
-            }
-            if (
-              reply.code === WEB_TERMINAL_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
-              reply.code === WEB_TERMINAL_ERROR_CODES.INVALID_CLIENT_IDENTITY
-            ) {
-              this.haltHandshake(socket, reject, reply.code, reply.error)
-              return
-            }
-            // UNAUTHORIZED (or any other refusal): connect() rejects, so
-            // request() maps it to NETWORK_ERROR; the re-attach loop never
-            // runs on a refused connection.
-            this.failConnect(
-              socket,
-              reject,
-              new Error(reply.error || 'Terminal authenticate failed')
+        const allowPageToken = this.explicitUrl || isSamePageOrigin(targetUrl)
+        socket.onopen = () => {
+          // The handshake timer keeps running through `authenticate`: it is
+          // cleared in finishConnect/failConnect, so one ~10 s budget covers the
+          // upgrade AND the token handshake.
+          // Versioned handshake (AD-15): ALWAYS authenticate before any
+          // terminal op — the host no longer treats an ungated connection as
+          // implicitly authed. The authenticate frame goes out via its OWN
+          // pending entry — never request(), which awaits connect() (this very
+          // in-flight promise) and would deadlock, same as WsAcpTransport.
+          const sendAuthenticate = (
+            payload: Record<string, unknown>,
+            signedHostId: string | null
+          ): void => {
+            if (this.socket !== socket) return
+            const authId = `terminal-${++this.nextId}`
+            const authTimer = setTimeout(() => {
+              this.pending.delete(authId)
+              this.failConnect(socket, reject, new Error('Terminal authenticate timed out'))
+            }, HANDSHAKE_TIMEOUT_MS)
+            this.pending.set(authId, {
+              timer: authTimer,
+              resolve: (reply) => {
+                if (reply.success) {
+                  if (remoteDeviceAuth && reply.data && typeof reply.data === 'object') {
+                    void recordDeviceEnrollment(
+                      remoteDeviceAuth,
+                      reply.data as { credential?: string; device?: { id?: unknown } },
+                      'WebTerminalClient.handshake'
+                    )
+                  }
+                  const approval = (reply.data as { device?: { approval?: unknown } } | undefined)
+                    ?.device?.approval
+                  if (signedHostId && approval === 'pending') {
+                    flagDeviceWaiting()
+                    this.failConnect(socket, reject, new Error('Device waiting for approval'))
+                    return
+                  }
+                  if (!isTauriContext()) {
+                    const host = (reply.data as { host?: { id?: unknown } } | undefined)?.host
+                    const hostId =
+                      (typeof host?.id === 'string' && host.id ? host.id : null) ??
+                      (this.socket === socket ? this.challengeHostId : null)
+                    if (!hostId && getActiveHostId() !== 'local') {
+                      void logFrontendError({
+                        level: 'warn',
+                        source: 'WebTerminalClient.handshake',
+                        message:
+                          'Host identity missing from terminal authentication reply; remote namespace refused'
+                      })
+                      const error = new Error('Host identity missing from authentication reply')
+                      this.connecting = null
+                      this.connectingReject = null
+                      this.dispose()
+                      if (this.socket !== socket) {
+                        try {
+                          socket.close()
+                        } catch {
+                          // already closed
+                        }
+                      }
+                      reject(error)
+                      return
+                    }
+                    const targetHostId = hostId ?? 'local'
+                    if (!activateAuthenticatedHost(targetHostId)) {
+                      void logFrontendError({
+                        level: 'warn',
+                        source: 'WebTerminalClient.handshake',
+                        message:
+                          'Authenticated host changed; stopping terminal transport before reload'
+                      })
+                      const error = new Error('Host changed; reloading client')
+                      this.connecting = null
+                      this.connectingReject = null
+                      this.dispose()
+                      if (this.socket !== socket) {
+                        try {
+                          socket.close()
+                        } catch {
+                          // already closed
+                        }
+                      }
+                      reject(error)
+                      switchHost(targetHostId)
+                      return
+                    }
+                  }
+                  void recordDeviceChannelMigration(signedHostId, 'terminal')
+                  this.finishConnect(socket, resolve)
+                  return
+                }
+                if (remoteDeviceAuth && reply.code) {
+                  void recordDeviceRefusal(
+                    remoteDeviceAuth,
+                    reply.code,
+                    'WebTerminalClient.handshake'
+                  )
+                }
+                if (isDeviceTrustErrorCode(reply.code)) {
+                  void handleDeviceSessionRefusal(
+                    this.socket === socket ? this.challengeHostId : null,
+                    reply.code,
+                    'WebTerminalClient'
+                  )
+                  if (reply.code !== 'DEVICE_PENDING') {
+                    this.haltDeviceHandshake(socket, reject, reply.code, reply.error)
+                    return
+                  }
+                } else if (
+                  reply.code === WEB_TERMINAL_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
+                  reply.code === WEB_TERMINAL_ERROR_CODES.INVALID_CLIENT_IDENTITY
+                ) {
+                  this.haltHandshake(socket, reject, reply.code, reply.error)
+                  return
+                }
+                // UNAUTHORIZED (or any other refusal): connect() rejects, so
+                // request() maps it to NETWORK_ERROR; the re-attach loop never
+                // runs on a refused connection.
+                this.failConnect(
+                  socket,
+                  reject,
+                  new Error(reply.error || 'Terminal authenticate failed')
+                )
+              }
+            })
+            socket.send(
+              JSON.stringify({
+                id: authId,
+                type: 'authenticate',
+                payload
+              })
             )
           }
-        })
-        socket.send(
-          JSON.stringify({
-            id: authId,
-            type: 'authenticate',
-            payload: buildAuthenticatePayload(getWebAuthToken())
+
+          const legacyToken = allowPageToken ? getWebAuthToken() : null
+          if (useDeviceChallengeAuth) {
+            // Remote and Troupe Connect routes wait for `authChallenge` and sign
+            // with the host-scoped DeviceAuth (which can mint a Connect
+            // enrollment grant) rather than sending the page's legacy token.
+            void (async () => {
+              try {
+                const challenge = await challengeWaiter.wait()
+                if (this.socket !== socket) return
+                if (!challenge) {
+                  this.failConnect(
+                    socket,
+                    reject,
+                    new Error('Device authentication challenge did not arrive')
+                  )
+                  return
+                }
+                const { DeviceAuth } = await import('./device-auth')
+                const auth = new DeviceAuth()
+                remoteDeviceAuth = auth
+                const payload = await auth.payload(challenge, null, isRemoteTarget)
+                if (this.socket !== socket || socket.readyState !== this.WebSocketImpl.OPEN) return
+                sendAuthenticate(payload, challenge.hostId)
+              } catch (err) {
+                if (this.socket !== socket) return
+                if (err instanceof Error && err.message === 'HostKeyChanged') {
+                  flagWebAuthUnauthorized('HostKeyChanged')
+                  this.haltDeviceHandshake(socket, reject, 'HostKeyChanged', 'HostKeyChanged')
+                  return
+                }
+                this.failConnect(
+                  socket,
+                  reject,
+                  err instanceof Error ? err : new Error(String(err))
+                )
+              }
+            })()
+            return
+          }
+          if (!canUseDeviceSession()) {
+            sendAuthenticate(buildAuthenticatePayload(legacyToken), null)
+            return
+          }
+          void (async () => {
+            try {
+              const hasCredential = await hasStoredDeviceCredential()
+              if (this.socket !== socket) return
+              if (hasCredential) {
+                const challenge = await challengeWaiter.wait()
+                if (this.socket !== socket) return
+                if (!challenge) {
+                  this.failConnect(
+                    socket,
+                    reject,
+                    new Error('Device authentication challenge did not arrive')
+                  )
+                  return
+                }
+                const knownHostId = resolveKnownDeviceHostId()
+                const hasForHost = knownHostId
+                  ? true
+                  : await hasStoredDeviceCredential(challenge.hostId)
+                if (this.socket !== socket) return
+                if (hasForHost) {
+                  const signed = await buildDeviceCredentialPayload(challenge, knownHostId)
+                  if (this.socket !== socket) return
+                  if (!signed) {
+                    this.failConnect(
+                      socket,
+                      reject,
+                      new Error('Failed to sign device credential challenge')
+                    )
+                    return
+                  }
+                  sendAuthenticate(signed, challenge.hostId)
+                  return
+                }
+              }
+              sendAuthenticate(buildAuthenticatePayload(legacyToken), null)
+            } catch (err) {
+              if (this.socket !== socket) return
+              if (err instanceof Error && err.message === 'HostKeyChanged') {
+                flagWebAuthUnauthorized('HostKeyChanged')
+                this.haltDeviceHandshake(socket, reject, 'HostKeyChanged', 'HostKeyChanged')
+                return
+              }
+              this.failConnect(socket, reject, err instanceof Error ? err : new Error(String(err)))
+            }
+          })()
+        }
+        socket.onmessage = (event) =>
+          this.handleFrame(String(event.data), (payload) => {
+            if (this.socket !== socket || this.authed) return
+            const id = (payload as { hostId?: unknown } | undefined)?.hostId
+            if (typeof id === 'string' && id.length > 0) this.challengeHostId = id
+            challengeWaiter.accept(payload)
           })
-        )
+        socket.onerror = () => {
+          challengeWaiter.cancel()
+          if (this.socket !== socket) return
+          const pendingReject = this.connectingReject
+          this.clearConnectTimer()
+          this.authed = false
+          this.challengeHostId = null
+          this.connecting = null
+          this.connectingReject = null
+          pendingReject?.(new Error('Terminal websocket connection failed'))
+        }
+        socket.onclose = (event?: { code?: number }) => {
+          challengeWaiter.cancel()
+          if (this.socket !== socket) return
+          this.clearConnectTimer()
+          this.clearStableTimer()
+          const pendingReject = this.connectingReject
+          this.authed = false
+          this.challengeHostId = null
+          this.connecting = null
+          this.connectingReject = null
+          this.socket = null
+          this.rejectPending()
+          pendingReject?.(new Error('Terminal websocket closed'))
+          if (event?.code === HOST_GOING_AWAY_CLOSE_CODE) this.enterHostOffline()
+          else this.scheduleReconnect()
+        }
+      })
+    const attemptGen = ++this.connectGeneration
+    const onPageHost = isActiveHostOnPage()
+    const connectSessionPresent = !isTauriContext() && !this.explicitUrl && hasConnectSession()
+    if (this.explicitUrl || (onPageHost && !connectSessionPresent)) {
+      this.connecting = openSocketWithUrl(this.url, false)
+      return this.connecting
+    }
+    const attemptPromise = new Promise<void>((resolve, reject) => {
+      this.connectingReject = reject
+      const resolveTargetAndCred = async (): Promise<{
+        targetUrl: string | null
+        useDeviceChallengeAuth: boolean
+      }> => {
+        let activeRemoteWs = !this.explicitUrl ? getActiveRemoteWsUrl('/terminal/ws') : null
+        if (
+          !activeRemoteWs &&
+          !this.explicitUrl &&
+          !onPageHost &&
+          (await activeHostHasRelayRoute())
+        ) {
+          // The control channel is still racing (or re-racing after an outage) for a
+          // route. Dialling the relay's bare origin would reach the Connect service,
+          // not the host, and skip the end-to-end encryption: wait for the route.
+          activeRemoteWs = await waitForActiveRemoteWsUrl(HANDSHAKE_TIMEOUT_MS)
+          if (!activeRemoteWs) return { targetUrl: null, useDeviceChallengeAuth: false }
+        }
+        const targetUrl =
+          activeRemoteWs ??
+          (onPageHost ? this.url : await resolveActiveHostWsUrl('/terminal/ws', this.url))
+        if (!targetUrl) return { targetUrl: null, useDeviceChallengeAuth: false }
+        const pageToken = this.explicitUrl || isSamePageOrigin(targetUrl) ? getWebAuthToken() : null
+        if (pageToken || isTauriContext() || this.explicitUrl) {
+          return { targetUrl, useDeviceChallengeAuth: false }
+        }
+        // A Connect session can mint an enrollment grant, so the remote
+        // DeviceAuth path runs even before this browser holds a credential.
+        // The page's own host keeps its device-session handshake: it may not
+        // be linked to Connect, and then it cannot accept a grant.
+        return {
+          targetUrl,
+          useDeviceChallengeAuth: connectSessionPresent && !isSamePageOrigin(targetUrl)
+        }
       }
-      socket.onmessage = (event) => this.handleFrame(String(event.data))
-      socket.onerror = () => {
-        this.clearConnectTimer()
-        this.connecting = null
-        this.connectingReject = null
-        reject(new Error('Terminal websocket connection failed'))
-      }
-      socket.onclose = (event?: { code?: number }) => {
-        this.clearConnectTimer()
-        this.clearStableTimer()
-        this.connecting = null
-        this.connectingReject = null
-        this.socket = null
-        this.rejectPending()
-        if (event?.code === HOST_GOING_AWAY_CLOSE_CODE) this.enterHostOffline()
-        else this.scheduleReconnect()
-      }
+      void resolveTargetAndCred()
+        .then(({ targetUrl, useDeviceChallengeAuth }) => {
+          if (this.disposed || this.connectGeneration !== attemptGen) {
+            throw new Error(
+              this.disposed ? 'Terminal client disposed' : 'Terminal connection superseded'
+            )
+          }
+          if (!targetUrl) {
+            throw new Error('Selected host has no usable route from this page')
+          }
+          return openSocketWithUrl(targetUrl, useDeviceChallengeAuth)
+        })
+        .then(resolve, (error) => {
+          if (this.connecting === attemptPromise) {
+            this.connecting = null
+            this.connectingReject = null
+          }
+          reject(error instanceof Error ? error : new Error(String(error)))
+        })
     })
-    return this.connecting
+    this.connecting = attemptPromise
+    return attemptPromise
   }
   /**
    * Post-open completion (runs only after the web auth handshake succeeds on
@@ -526,6 +903,7 @@ export class WebTerminalClient {
    * connect().
    */
   private finishConnect(socket: WebSocket, resolve: () => void): void {
+    this.authed = true
     // The reconnect retry budget clears ONLY after the connection has stayed up
     // `RECONNECT_STABLE_MS` (socket open AND the web auth handshake complete
     // AND stable). Resetting on open or on handshake completion would let a
@@ -536,6 +914,7 @@ export class WebTerminalClient {
     this.reconnectExhausted = false
     this.clearConnectTimer()
     this.handshakeHalted = null
+    this.deviceHalted = null
     clearProtocolMismatchLatch()
     this.connecting = null
     this.connectingReject = null
@@ -634,6 +1013,34 @@ export class WebTerminalClient {
       })
     }
     resolve()
+  }
+
+  /**
+   * Recoverable halt for device-trust and administrator policy refusals: pauses
+   * reconnects until explicit recovery bumps the auth recovery generation.
+   */
+  private haltDeviceHandshake(
+    socket: WebSocket,
+    reject: (error: Error) => void,
+    code: string,
+    message: string
+  ): void {
+    const error = new Error(message || `Terminal authenticate refused (${code})`)
+    this.deviceHalted = { error, generation: getAuthRecoveryGeneration() }
+    this.reconnectAttempt = 0
+    for (const tracker of this.trackers.values()) tracker.disconnected = true
+    this.inputBuffers.clear()
+    this.unconfirmedChunks.clear()
+    this.replayFailureCounts.clear()
+    this.failConnect(socket, reject, error)
+    this.emitConnectionState('disconnected')
+    if (code !== 'REMOTE_POLICY_OFF') {
+      void logFrontendError({
+        level: 'error',
+        source: 'WebTerminalClient.handshake',
+        message: `terminal authenticate refused (${code}); paused until recovery`
+      })
+    }
   }
 
   /**
@@ -877,7 +1284,7 @@ export class WebTerminalClient {
       socketOpen &&
       (!tracker || tracker.exited || (tracker.attachedSocket === this.socket && !waiting))
     ) {
-      return this.request('write', { terminalId, data }, randomUUID())
+      return this.sendWrite(terminalId, data)
     }
     // Buffer ONLY a live, claim-held tracker — `replayHeld` alone must never
     // select this branch, or a write to a terminal that died mid-flush
@@ -905,6 +1312,22 @@ export class WebTerminalClient {
       // keystroke is the user-present signal that re-arms a fresh cycle.
       this.ensureReconnectArmed()
       return { success: true, data: undefined }
+    }
+    return this.sendWrite(terminalId, data)
+  }
+
+  /** Mint a write commandId only after connection auth and the host barrier resolve. */
+  private async sendWrite(terminalId: string, data: string): Promise<IpcResult<void>> {
+    try {
+      await this.connect()
+    } catch (error) {
+      return failure('NETWORK_ERROR', error)
+    }
+    if (!isTauriContext()) {
+      await authenticatedHostReady()
+    }
+    if (this.disposed) {
+      return failure('NETWORK_ERROR', 'Terminal client disposed')
     }
     return this.request('write', { terminalId, data }, randomUUID())
   }
@@ -961,8 +1384,8 @@ export class WebTerminalClient {
     // Chunk 1: the unconfirmed one (same id) if its text still leads the
     // buffer; chunk 2: whatever was buffered after it (a new id).
     const prior = this.unconfirmedChunks.get(terminalId)
-    const first =
-      prior && buffered.startsWith(prior.data) ? prior : { commandId: randomUUID(), data: buffered }
+    const first: { commandId?: string; data: string } =
+      prior && buffered.startsWith(prior.data) ? prior : { data: buffered }
     const rest = buffered.slice(first.data.length)
     void this.sendBufferedChunks(terminalId, first, rest).catch(() => {
       // No hold release here: `sendBufferedChunks` releases in its `finally`,
@@ -978,22 +1401,32 @@ export class WebTerminalClient {
 
   private async sendBufferedChunks(
     terminalId: string,
-    first: { commandId: string; data: string },
+    first: { commandId?: string; data: string },
     rest: string
   ): Promise<void> {
     try {
       // Inside the `try` so the `finally` release covers everything after the
       // acquire in `flushInputBuffer` — with hold counts there is no catch-path
       // backstop, so nothing between acquire and `finally` may be able to throw.
-      const pending = rest ? [first, { commandId: randomUUID(), data: rest }] : [first]
+      const pending: Array<{ commandId?: string; data: string }> = rest
+        ? [first, { data: rest }]
+        : [first]
       while (pending.length > 0 || this.inputBuffers.has(terminalId)) {
         const extra = this.inputBuffers.get(terminalId)
         if (extra) {
           this.inputBuffers.delete(terminalId)
-          pending.push({ commandId: randomUUID(), data: extra })
+          pending.push({ data: extra })
         }
-        const chunk = pending.shift()
-        if (!chunk) break
+        const rawChunk = pending.shift()
+        if (!rawChunk) break
+        if (!isTauriContext()) {
+          await authenticatedHostReady()
+        }
+        if (this.disposed) return
+        const chunk = {
+          commandId: rawChunk.commandId ?? randomUUID(),
+          data: rawChunk.data
+        }
         const result = await this.request<void>(
           'write',
           { terminalId, data: chunk.data },
@@ -1120,10 +1553,12 @@ export class WebTerminalClient {
 
   dispose(): void {
     this.disposed = true
+    this.connectGeneration += 1
     this.detachVisibilityListeners()
     this.clearConnectTimer()
     this.clearStableTimer()
     this.hostProbe.stop()
+    this.stopRouteWatch()
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.rejectPending()
     // Story 10: dispose drops every buffered input (in-memory only).
@@ -1136,7 +1571,7 @@ export class WebTerminalClient {
     this.socket?.close()
   }
 
-  private handleFrame(text: string): void {
+  private handleFrame(text: string, noteServerChallenge?: (payload: unknown) => void): void {
     let frame: WebTerminalFrame
     try {
       frame = JSON.parse(text) as WebTerminalFrame
@@ -1149,6 +1584,10 @@ export class WebTerminalClient {
       clearTimeout(pending.timer)
       this.pending.delete(frame.id)
       pending.resolve(frame as WebTerminalReply<unknown>)
+      return
+    }
+    if (frame.type === 'authChallenge') {
+      if (!this.authed) noteServerChallenge?.(frame.payload)
       return
     }
     if (frame.type === 'data') {
@@ -1322,13 +1761,22 @@ export class WebTerminalClient {
       source: 'WebTerminalClient.hostOffline',
       message: 'host closed /terminal/ws with 1001 (host stopping); probing /health slowly'
     })
+    this.routeWatch ??= subscribeActiveRemoteRoute(() => {
+      if (this.hostOffline && getActiveRemoteRoute()) this.hostProbe.probeNow()
+    })
     this.hostProbe.start()
+  }
+
+  private stopRouteWatch(): void {
+    this.routeWatch?.()
+    this.routeWatch = null
   }
 
   /** `/health` answered: leave `host-offline` and reconnect once with a fresh budget. */
   private onHostAnswered(): void {
     if (this.disposed || !this.hostOffline) return
     this.hostOffline = false
+    this.stopRouteWatch()
     this.reconnectAttempt = 0
     this.reconnectExhausted = false
     this.emitConnectionState('reconnecting')
@@ -1337,8 +1785,9 @@ export class WebTerminalClient {
 
   private scheduleReconnect(): void {
     if (this.disposed || this.reconnectTimer || this.hostOffline) return
-    // AD-15: a protocol/identity refusal never recovers by retrying.
-    if (this.handshakeHalted) return
+    // AD-15: a protocol/identity refusal never recovers by retrying; a
+    // device/policy halt stays paused until explicit user recovery.
+    if (this.handshakeHalted || this.activeDeviceHalt()) return
     // An exhausted budget stays latched off until the user re-arms (a
     // keystroke via ensureReconnectArmed, or a fresh user-driven connect) —
     // otherwise the refused socket's own close event would restart the loop
@@ -1482,6 +1931,7 @@ export class WebTerminalClient {
    */
   private forceReconnect(reason: string, resetBackoff = true): void {
     if (this.disposed || this.hostOffline) return
+    this.connectGeneration += 1
     const old = this.socket
     // Capture the in-flight connect promise's reject BEFORE nulling so it can
     // be settled after the socket teardown. Without this, a `request()`
@@ -1490,6 +1940,8 @@ export class WebTerminalClient {
     // without rejecting the in-flight promise.
     const inflightReject = this.connectingReject
     this.socket = null
+    this.authed = false
+    this.challengeHostId = null
     this.connecting = null
     this.connectingReject = null
     this.clearConnectTimer()

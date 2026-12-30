@@ -122,5 +122,12 @@ describe('restart helpers', () => {
     expect(restartLandingUrl('127.0.0.1', 9090, 'a b/c')).toBe(
       'http://127.0.0.1:9090/#token=a%20b%2Fc'
     )
+    // First run's "Set up" lands with the setup flow request (#2840).
+    expect(restartLandingUrl('127.0.0.1', 9090, 'tok', true)).toBe(
+      'http://127.0.0.1:9090/#token=tok&setup=remote-access'
+    )
+    expect(restartLandingUrl('127.0.0.1', 9090, undefined, true)).toBe(
+      'http://127.0.0.1:9090/#setup=remote-access'
+    )
   })
 })

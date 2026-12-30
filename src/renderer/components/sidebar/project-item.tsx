@@ -2,6 +2,12 @@ import type { GitDiffStat } from '@shared/types/ipc.types'
 import { type KeyboardEvent, memo, useEffect, useRef } from 'react'
 import { ChevronRight, MoreHorizontal, Plus, Settings } from '@/components/icons'
 import { ProjectIcon } from '@/components/ProjectIcon'
+import {
+  moveRailFocus,
+  RAIL_ROW_ATTR,
+  RAIL_ROW_PROJECT_ATTR,
+  railRowKey
+} from '@/components/shell/rail/rail-keys'
 import { RAIL_LABEL_FADE_CLASS } from '@/components/shell/rail/rail-motion'
 import { RailTooltip } from '@/components/shell/rail-button'
 import { RAIL_ICON_BOX_CLASS, RAIL_ROW_INSET_CLASS } from '@/components/shell/rail-layout'
@@ -14,9 +20,14 @@ import type { Project } from '@/types/project'
 import { ProjectDiffStat } from '../shell/ProjectDiffStat'
 import { type ProjectRowStatus, ProjectStatusMarks } from './indicators'
 
-/** A 20px icon action at the end of the row (More, Settings). */
+/**
+ * A 20px icon action at the end of the row (More, Settings, "+").
+ * Its `after:` hit area reaches 2px to each side (meeting the next action
+ * across their 4px gap without overlapping it) and 4px above and below: 24 x 28
+ * inside the 30px row, with no change to the layout.
+ */
 const ROW_ACTION_CLASS =
-  'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.03] hover:text-foreground'
+  "relative inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors duration-150 ease-out after:absolute after:-inset-x-0.5 after:-inset-y-1 after:content-[''] hover:bg-foreground/[0.03] hover:text-foreground"
 
 export interface ProjectItemProps {
   project: Project
@@ -37,13 +48,17 @@ export interface ProjectItemProps {
   /** Uncommitted line stat for the row (see `RailProjectItem`); nothing when null. */
   diffStat?: GitDiffStat | null
   /**
-   * The open project's chat list under the row is shown. With
-   * `onToggleChats`, hover or focus turns the project icon into a chevron
-   * that collapses or expands it.
+   * The project's chat list under the row is shown. With `onToggleChats`, the
+   * project icon is a toggle that folds or unfolds it: hovered or focused, it
+   * turns into a chevron (right when folded, down when open).
    */
   chatsExpanded?: boolean
   onToggleChats?: () => void
-  /** Id of the chat list, for the chevron's `aria-controls`. */
+  /** The chevron shows the list's state but cannot fold it (the Rail filter holds it open). */
+  chatsToggleDisabled?: boolean
+  /** Chats the folded list holds, shown at the row's end while it is folded. */
+  chatCount?: number
+  /** Id of the chat list, for the icon toggle's `aria-controls`. */
   chatsListId?: string
   /**
    * The picked worktree, drawn inline after the name (`RailWorktreeBranch`).
@@ -70,7 +85,9 @@ export const ProjectItem = memo(function ProjectItem({
   diffStat: watchedDiffStat = null,
   chatsExpanded = true,
   onToggleChats,
+  chatsToggleDisabled = false,
   chatsListId,
+  chatCount,
   worktree
 }: ProjectItemProps): React.JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -114,9 +131,6 @@ export const ProjectItem = memo(function ProjectItem({
               // chat under it is raised), radius 8 like every Rail row.
               'rounded-lg',
               RAIL_ROW_INSET_CLASS,
-              // Without its "+" at rest, a row ends 16px in, so a status mark
-              // sits on the x 218 lane like the chat rows' marks.
-              !showNewChatAtRest && 'pr-4 group-hover:pr-3 group-focus-within:pr-3',
               'transition-colors duration-150 ease-out',
               'hover:bg-row-hover focus-within:bg-row-hover'
             )}
@@ -127,7 +141,20 @@ export const ProjectItem = memo(function ProjectItem({
             <button
               type="button"
               onClick={isEditing ? undefined : onClick}
+              {...{ [RAIL_ROW_ATTR]: 'project', [RAIL_ROW_PROJECT_ATTR]: project.id }}
               onKeyDown={(e) => {
+                // Up and Down move between the Rail's rows; Left and Right fold the chats.
+                const key = railRowKey(e)
+                if (key === 'up' || key === 'down') {
+                  if (moveRailFocus(e.currentTarget, key === 'up' ? -1 : 1)) e.preventDefault()
+                  return
+                }
+                if ((key === 'fold' && chatsExpanded) || (key === 'unfold' && !chatsExpanded)) {
+                  if (!onToggleChats) return
+                  e.preventDefault()
+                  onToggleChats()
+                  return
+                }
                 if (!isContextMenuKey(e)) return
                 e.preventDefault()
                 openContextMenuFrom(e.currentTarget)
@@ -140,48 +167,65 @@ export const ProjectItem = memo(function ProjectItem({
               aria-current={isActive ? 'page' : undefined}
               aria-label={`Project: ${project.name}${isActive ? ' (active)' : ''}${status.crashed ? ', terminal crashed' : ''}`}
             />
-            <span
-              data-rail-icon-column
-              className={cn(RAIL_ICON_BOX_CLASS, 'pointer-events-none relative')}
-            >
-              <span
+            {onToggleChats && !isEditing ? (
+              // The icon is the fold toggle: the pointer on it (`group/icon`) or
+              // its keyboard focus crossfades the icon for the chevron in the
+              // same 16px box, as the section headers show theirs. Its `after:`
+              // hit area is 24 x 24, inside the row's 12px inset and 8px gap.
+              <button
+                type="button"
+                data-rail-icon-column
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleChats()
+                }}
+                disabled={chatsToggleDisabled}
+                aria-expanded={chatsExpanded}
+                aria-controls={chatsExpanded ? chatsListId : undefined}
+                aria-label={`${chatsExpanded ? 'Hide' : 'Show'} chats in ${project.name}`}
+                data-testid="project-chats-toggle"
                 className={cn(
-                  'inline-flex',
-                  onToggleChats && 'group-hover:invisible group-focus-within:invisible'
+                  RAIL_ICON_BOX_CLASS,
+                  "group/icon relative rounded text-muted-foreground after:absolute after:-inset-1 after:content-[''] enabled:hover:text-foreground",
+                  FOCUS_RING_CLASS
                 )}
               >
-                <ProjectIcon project={project} size={16} />
-              </span>
-              {onToggleChats && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onToggleChats()
-                  }}
-                  aria-expanded={chatsExpanded}
-                  aria-controls={chatsExpanded ? chatsListId : undefined}
-                  aria-label={`${chatsExpanded ? 'Hide' : 'Show'} chats in ${project.name}`}
-                  data-testid="project-chats-toggle"
+                <span
+                  data-project-icon-face
                   className={cn(
-                    'pointer-events-auto absolute inset-0 m-auto inline-flex size-5 items-center justify-center rounded text-muted-foreground',
-                    'invisible group-hover:visible group-focus-within:visible',
-                    'transition-colors duration-150 ease-out hover:bg-foreground/[0.06] hover:text-foreground',
-                    FOCUS_RING_CLASS
+                    RAIL_ICON_BOX_CLASS,
+                    'absolute inset-0 transition-opacity duration-150 ease-out motion-reduce:transition-none',
+                    'group-hover/icon:opacity-0 group-focus-visible/icon:opacity-0'
                   )}
                 >
-                  {/* One chevron that turns: right when closed, down when open. */}
+                  <ProjectIcon project={project} size={16} />
+                </span>
+                <span
+                  data-project-chevron-face
+                  className={cn(
+                    RAIL_ICON_BOX_CLASS,
+                    'absolute inset-0 opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none',
+                    'group-hover/icon:opacity-100 group-focus-visible/icon:opacity-100'
+                  )}
+                >
                   <ChevronRight
-                    size={14}
+                    size={12}
                     aria-hidden="true"
                     className={cn(
                       'transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
                       chatsExpanded && 'rotate-90'
                     )}
                   />
-                </button>
-              )}
-            </span>
+                </span>
+              </button>
+            ) : (
+              <span
+                data-rail-icon-column
+                className={cn(RAIL_ICON_BOX_CLASS, 'pointer-events-none relative')}
+              >
+                <ProjectIcon project={project} size={16} />
+              </span>
+            )}
 
             {isEditing ? (
               <input
@@ -292,13 +336,15 @@ export const ProjectItem = memo(function ProjectItem({
             </span>
             {/* Always shown on the active project; on the others it shows with
                 the hover actions (hover and keyboard focus), so the Rail does
-                not repeat "+" on every row. `relative` keeps it above the
-                row's absolute button, or that button takes the click. */}
+                not repeat "+" on every row. Its room stays at rest, so nothing
+                moves when it shows. `relative` keeps it above the row's
+                absolute button, or that button takes the click. */}
             {!isEditing && (
               <span
                 className={cn(
-                  'relative shrink-0',
-                  showNewChatAtRest ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
+                  'relative flex shrink-0',
+                  !showNewChatAtRest &&
+                    'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
                   RAIL_LABEL_FADE_CLASS
                 )}
               >
@@ -318,6 +364,23 @@ export const ProjectItem = memo(function ProjectItem({
                 </RailTooltip>
               </span>
             )}
+            {/* A folded list keeps its count at the row's end: information,
+                not a control (the fold is the icon). */}
+            {onToggleChats &&
+              !isEditing &&
+              !chatsExpanded &&
+              chatCount !== undefined &&
+              chatCount > 0 && (
+                <span
+                  className={cn(
+                    'pointer-events-none relative shrink-0 text-2xs tabular-nums text-muted-foreground',
+                    RAIL_LABEL_FADE_CLASS
+                  )}
+                  data-testid="project-chats-count"
+                >
+                  {chatCount}
+                </span>
+              )}
           </div>
         </ContextMenuTrigger>
         {renderContextMenu?.(project)}

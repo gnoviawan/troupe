@@ -3,6 +3,7 @@
 //! #1964, which the launcher's `AgentUpdateCta` starts too. The rules are
 //! `model::settings::agents`; this module sends what they ask for and draws the page.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{SupportedEntry, resolve_catalog_entries};
@@ -13,7 +14,7 @@ use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ToastKind};
 use ui::settings::{StatusTone, card, described, filter, status_word};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -32,6 +33,18 @@ pub(crate) enum Save {
     Path { id: String, name: String },
     Clear { id: String, name: String },
     Remove { id: String, name: String },
+    /// Onboarding saved a catalog-only agent: before its sign-in, or as the pick it lands on.
+    Onboarding { name: String, sign_in: bool },
+}
+
+impl Save {
+    /// The agent it changes, unless it is a new one.
+    fn id(&self) -> Option<&str> {
+        match self {
+            Save::Update(id) | Save::Path { id, .. } | Save::Clear { id, .. } | Save::Remove { id, .. } => Some(id),
+            Save::Custom { .. } | Save::Onboarding { .. } => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -66,6 +79,8 @@ pub enum AgentsCall {
     /// The registry opt-in an update's click carries, by config.
     OptIn(String),
     Install(String),
+    /// An install from onboarding's agents step, by agent id.
+    Onboarding(String),
 }
 
 /// `upsertAgentConfig` for the custom-agent dialog's append-or-replace write.
@@ -80,11 +95,11 @@ fn glyph(name: &str) -> &'static rune::Icon {
 impl State {
     /// The rows: the host catalog over the saved configs.
     pub(crate) fn agent_entries(&self) -> Vec<SupportedEntry> {
-        resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &self.stored_configs())
+        resolve_catalog_entries(self.session.composer.selector.acp_catalog.as_ref(), &self.stored_configs())
     }
 
     pub(crate) fn raw_agents(&self) -> Vec<Value> {
-        self.composer.agents.iter().map(|a| a.raw.clone()).collect()
+        self.session.composer.agents.iter().map(|a| a.raw.clone()).collect()
     }
 
     /// The page opened: the configs and a fresh catalog.
@@ -148,6 +163,7 @@ impl State {
                 let step = self.agents_ui.updates.opted_in(&config_id, result);
                 self.agents_run(step);
             }
+            AgentsCall::Onboarding(agent_id) => self.onboarding_installed(&agent_id, result),
             AgentsCall::Install(config_id) => {
                 let result = result.map_err(|e| e.message);
                 let step = self.agents_ui.updates.installed(&config_id, result);
@@ -198,7 +214,7 @@ impl State {
         let drift = self.agents_drift(&entries);
         let Some(update) = drift.updates.get(config_id) else { return };
         let Some(agent) = self.agents_ui.registry.target().iter().find(|a| a.id == update.agent_id).cloned() else { return };
-        let existing = self.composer.agents.iter().find(|a| a.id == config_id).map(|a| a.raw.clone());
+        let existing = self.session.composer.agents.iter().find(|a| a.id == config_id).map(|a| a.raw.clone());
         let opted_in = self.agents_ui.registry.active_remote;
         log::info!("[agents] updating {} to {}", agent.id, agent.version);
         let step = self.agents_ui.updates.start(config_id, agent, existing.as_ref(), opted_in, origin);
@@ -208,7 +224,7 @@ impl State {
     /// The rows' drift, less updates applied and waiting on their restart: until the
     /// catalog refresh lands, the row still reports the old version.
     fn agents_drift(&self, entries: &[SupportedEntry]) -> rules::Drift {
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         rules::drift(&self.agents_ui.registry, entries).without_applied(|id| acp.pending_restart_version(id).map(str::to_owned))
     }
 
@@ -262,12 +278,6 @@ impl State {
         }
     }
 
-    /// The selector's catalog read again, so rows show what the host holds now.
-    pub(crate) fn refresh_acp_catalog(&mut self) {
-        self.composer.selector.acp_catalog_asked = false;
-        self.fetch_acp_catalog();
-    }
-
     // ----- saved configs -----
 
     pub(crate) fn agents_save(&mut self, save: Save, next: Vec<Value>) {
@@ -278,28 +288,48 @@ impl State {
             self.agents_ui.before = Some(self.raw_agents());
         }
         self.agents_ui.saves.push(save);
-        self.agents_loaded(Some(Value::Array(next.clone())));
+        self.agents_edited(Some(Value::Array(next.clone())));
         self.write_shared(Shared::AcpAgents, Value::Array(next));
     }
 
     /// An `acp/agents` write answered. A write still on the wire carries this page's changes
     /// too, so they settle with the last one.
     pub(crate) fn agents_saved(&mut self, result: Result<(), String>) {
-        if self.shared_writing(Shared::AcpAgents) || self.agents_ui.saves.is_empty() {
+        if self.shared_writing(Shared::AcpAgents) {
             return;
         }
-        let before = self.agents_ui.before.take();
+        if self.agents_ui.saves.is_empty() {
+            self.session.sync.agents_superseded.clear();
+            return;
+        }
+        let before = self.agents_ui.before.take().map(Value::Array);
         if result.is_err()
-            && let Some(before) = before
+            && let Some(before) = self.session.sync.agreed.get(&Shared::AcpAgents).cloned().or(before)
         {
-            self.agents_loaded(Some(Value::Array(before)));
+            // What the host is known to hold, with what another device changed meanwhile.
+            self.agents_edited(Some(before));
         }
         for save in std::mem::take(&mut self.agents_ui.saves) {
-            self.agents_settle(save, result.clone());
+            let kept = self.agent_kept_here(save.id());
+            self.agents_settle(save, result.clone().and(kept));
         }
+        self.session.sync.agents_superseded.clear();
     }
 
     fn agents_settle(&mut self, save: Save, result: Result<(), String>) {
+        if let Save::Onboarding { name, sign_in } = &save {
+            // `AgentSetupRow` toasts a sign-in that could not start; `landOnboarding` only logs.
+            if let Err(message) = &result {
+                log::warn!("[onboarding] Saving the chosen agent failed");
+                if *sign_in {
+                    self.toasts.push(self.now, ToastKind::Error, format!("Could not start sign-in: {message}"), None);
+                }
+            } else {
+                log::info!("[onboarding] Saved {name}");
+            }
+            self.onboarding_saved(&result);
+            return;
+        }
         if let Save::Custom { name } = &save {
             if result.is_ok() {
                 self.toasts.push(self.now, ToastKind::Success, format!("Agent \"{name}\" saved"), None);
@@ -308,7 +338,7 @@ impl State {
             return;
         }
         let (ok, failed): (Option<String>, Option<String>) = match (&save, &result) {
-            (Save::Custom { .. }, _) => unreachable!("custom saves settle above"),
+            (Save::Custom { .. } | Save::Onboarding { .. }, _) => unreachable!("settled above"),
             (Save::Update(id), _) => {
                 let step = self.agents_ui.updates.saved(id, result.clone());
                 self.agents_run(step);
@@ -321,7 +351,7 @@ impl State {
         };
         let id = match &save {
             Save::Path { id, .. } | Save::Clear { id, .. } | Save::Remove { id, .. } => id.clone(),
-            Save::Update(_) | Save::Custom { .. } => unreachable!("settled above"),
+            Save::Update(_) | Save::Custom { .. } | Save::Onboarding { .. } => unreachable!("settled above"),
         };
         self.agents_ui.busy.remove(&id);
         if result.is_ok() {
@@ -454,12 +484,12 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         "Filter agents",
         "Filter agents",
         phone,
-        |e| e.on_edit(|s: &mut State| &mut s.agents_ui.filter),
+        |e| e.on_edit_menu(|s: &mut State| &mut s.agents_ui.filter),
         |e| e.on_press(|s: &mut State| s.agents_ui.filter = TextEdit::new("")),
     );
     let mut content = vec![field];
     if let Some(meta) = meta {
-        content.insert(0, text(meta).key("agents-meta").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
+        content.insert(0, text(meta).key("agents-meta").font(TEXT_XS).color(t.colors.muted_foreground).wrap());
     }
     if visible.is_empty() {
         let clear = Button::new("Clear filter")
@@ -478,7 +508,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .py(32.0)
                 .radius(8.0)
                 .border(1.0, t.colors.border)
-                .child(text(format!("No agents match \"{}\".", ui.filter.text.trim())).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+                .child(text(format!("No agents match \"{}\".", ui.filter.text.trim())).font(TEXT_XS).color(t.colors.muted_foreground))
                 .child(clear),
         );
     } else {
@@ -505,13 +535,13 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
 }
 
 fn small(words: String, color: rune::Color, key: &str) -> El {
-    text(words).key(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(color).wrap().max_lines(2)
+    text(words).key(key.to_owned()).font(TEXT_XS).color(color).wrap().max_lines(2)
 }
 
 fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rules::Drift, phone: bool) -> El {
     let c = &t.colors;
-    let catalog = s.composer.selector.acp_catalog.as_ref();
-    let warm = rules::warm_state(&s.chat.acp, &entry.config_id);
+    let catalog = s.session.composer.selector.acp_catalog.as_ref();
+    let warm = rules::warm_state(&s.session.chat.acp, &entry.config_id);
     let (label, status_tone, pending) = rules::status(warm, entry);
     let update = drift.updates.get(&entry.config_id);
     let latest = update.is_none() && drift.latest.contains(&entry.config_id);
@@ -524,13 +554,13 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
     };
     let tile = row().key("icon").size(28.0, 28.0).center().radius(6.0).fill(c.muted).child(crate::agent_icons::view(s, t, &icon_data, 20.0));
     let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().child(
-        text(entry.agent_name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0),
+        text(entry.agent_name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0),
     );
     if !entry.version.is_empty() {
-        head = head.child(text(format!("v{}", entry.version)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        head = head.child(text(format!("v{}", entry.version)).font(MONO_XS).color(c.muted_foreground).single_line());
     }
     let badge = |words: String, color: rune::Color, key: &str| {
-        row().key(key.to_owned()).px(6.0).radius(4.0).fill(c.muted).child(text(words).font(mono(12.0, 400.0, 16.0)).color(color).single_line())
+        row().key(key.to_owned()).px(6.0).radius(4.0).fill(c.muted).child(text(words).font(MONO_XS).color(color).single_line())
     };
     if let Some(u) = update {
         head = head.child(badge(format!("{} → {}", u.from_version, u.to_version), c.connection, "drift"));
@@ -563,7 +593,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
         body = body.child(path_editor(s, t, entry, phone));
     }
     if let Some(expected) = rules::manual_expected(entry, catalog) {
-        body = body.child(text(expected).key("expected").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().mt(4.0));
+        body = body.child(text(expected).key("expected").font(MONO_XS).color(c.muted_foreground).wrap().mt(4.0));
     }
     if rules::is_custom(entry)
         && let Some(config) = &entry.config
@@ -576,7 +606,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
             .icon(glyph("Clipboard"))
             .build(t)
             .key("copy-json")
-            .on_press_tx(move |s: &mut State, tx| s.agents_copy_json(&copy_id, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.agents_copy_json(&copy_id, tx));
         let remove = Button::new("Remove")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
@@ -612,9 +642,10 @@ fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: boo
         .placeholder("Path to ACP binary")
         .disabled(saving)
         .build(t)
-        .key("path-input")
+        // Unique per agent, so the text field menu refocuses this agent's field.
+        .key(format!("path-input-{id}"))
         .h(if phone { 44.0 } else { 28.0 })
-        .on_edit(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
+        .on_edit_menu(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
     let empty = edit.text.trim().is_empty();
     let entry_id = entry.id.clone();
     let save = Button::new("Save path")

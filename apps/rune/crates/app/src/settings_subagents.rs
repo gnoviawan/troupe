@@ -3,6 +3,7 @@
 //! agent can start. Edits show at once and reach the host one at a time, each built on the
 //! host's answer to the one before. The rules are `model::settings::subagents`.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::VecDeque;
 
 use model::settings::subagents::{self as rules, Object};
@@ -12,9 +13,9 @@ use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::base::Switch;
 use ui::overlay::{Menu, MenuItem};
-use ui::settings::{Stepper, card, group, notice, segmented, setting, stepper, switch_row};
-use ui::type_::{mono, sans};
-use ui::{Button, ButtonSize, Input, Textarea};
+use ui::settings::{Stepper, card, described, group, notice, segmented, setting, stepper, switch_row};
+use ui::type_::{MONO_SM, TEXT_SM, TEXT_XS, TEXT_XS_RELAXED};
+use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 use crate::State;
 use crate::sync::Pending;
@@ -67,8 +68,15 @@ pub struct SubagentsUi {
     rereading: bool,
     pub expanded: Option<String>,
     pub menu: Option<String>,
-    /// The profile whose model chip's menu is open.
+    /// The profile whose model chip's panel is open.
     pub model_menu: Option<String>,
+    /// The open profile panel's state (one panel is open at a time) and its search field.
+    pub panel: model::selector::PanelUiState,
+    /// The open panel's flyout focus has been inside (`selector_flyout_focus_tick`).
+    pub flyout_focused: Option<String>,
+    pub search: TextEdit,
+    /// Where the panel's sign-in fields point; a profile's panel never shows them.
+    pub unused_field: TextEdit,
     /// The profile whose Mode menu is open.
     pub mode_menu: Option<String>,
     /// The open row's name and note fields.
@@ -228,7 +236,7 @@ impl State {
     }
 
     /// `addProfile`: a profile of `agent`, a copy of `base` when given, named after `stem`, opened.
-    pub(crate) fn subagents_add(&mut self, agent: &str, stem: &str, base: Option<Object>) {
+    pub(crate) fn subagents_add(&mut self, agent: &str, stem: &str, base: Option<Object>) -> String {
         let profiles = self.subagents_view().map(|v| rules::profiles_of(&v)).unwrap_or_default();
         let id = rules::unique_id(stem, &profiles);
         let profile = match base {
@@ -241,6 +249,7 @@ impl State {
         self.subagents_commit_open();
         self.subagents_change(Change::Add(profile));
         self.subagents_expand(&id);
+        id
     }
 
     pub(crate) fn subagents_edit(&mut self, id: &str, pairs: &[(&str, Value)]) {
@@ -258,12 +267,12 @@ fn field_row(t: &Tokens, key: &str, label: &str, body: Vec<El>) -> El {
         .w_full()
         .gap(6.0)
         .items_stretch()
-        .child(text(label.to_owned()).font(sans(14.0, 400.0, 20.0)).color(t.colors.foreground))
+        .child(text(label.to_owned()).font(TEXT_SM).color(t.colors.foreground))
         .child(col().key("body").w_full().gap(4.0).items_stretch().children(body))
 }
 
 fn hint(t: &Tokens, words: &str, error: bool) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(if error { t.colors.destructive } else { t.colors.muted_foreground }).wrap()
+    text(words.to_owned()).font(TEXT_XS).color(if error { t.colors.destructive } else { t.colors.muted_foreground }).wrap()
 }
 
 /// `ProfileRow`.
@@ -274,8 +283,8 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
     let installed = p.get("agentName").is_some_and(|n| !n.is_null());
     let skips = rules::skips_prompts(&rules::stored(p));
     let expanded = s.subagents_ui.expanded.as_deref() == Some(id.as_str());
-    let mut words = col().key("words").min_w(0.0).grow(1.0).child(text(id.clone()).font(mono(14.0, 400.0, 20.0)).color(c.foreground).single_line().truncate()).child(
-        text(rules::subtitle(p, &agent_name)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate(),
+    let mut words = col().key("words").min_w(0.0).grow(1.0).child(text(id.clone()).font(MONO_SM).color(c.foreground).single_line().truncate()).child(
+        text(rules::subtitle(p, &agent_name)).font(TEXT_XS).color(c.muted_foreground).single_line().truncate(),
     );
     if skips {
         words = words.label(format!("{id}, runs without asking for approval."));
@@ -292,12 +301,13 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
         .items_center()
         .radius(6.0)
         .hover(c.foreground.alpha(0.03))
+        .press(c.foreground.alpha(0.06))
         .child(crate::agent_icons::view(s, t, &crate::agent_icons::agent_ref_data(s, p["agentId"].as_str().unwrap_or_default(), Some(&agent_name)), 28.0))
         .child(words)
         .on_press(move |s: &mut State| s.subagents_toggle(&toggle_id));
     let mut tools = row().key("tools").gap(8.0).items_center();
     if installed {
-        tools = tools.child(crate::settings_subagent_picker::model_chip(s, t, p, all, &agent_name, layer));
+        tools = tools.child(crate::settings_subagent_picker::profile_chip(s, t, p, all));
     }
     if skips {
         tools = tools.child(rune::icon(glyph("ShieldAlert"), 13.0).color(c.warning).key("shield").a11y_hidden());
@@ -325,7 +335,7 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
             let agent = dup["agentId"].as_str().unwrap_or_default().to_owned();
             let implicit = dup.get("implicit") == Some(&json!(true));
             let stem = if implicit { rules::agent_short_name(&agent) } else { dup["id"].as_str().unwrap_or_default().to_owned() };
-            s.subagents_add(&agent, &stem, Some(rules::stored(&dup)));
+            let _ = s.subagents_add(&agent, &stem, Some(rules::stored(&dup)));
         }))
         .separator()
         .item(delete);
@@ -355,7 +365,7 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
         .build(t)
         .key("name-input")
         .max_w(320.0)
-        .on_edit(|s: &mut State| &mut s.subagents_ui.name)
+        .on_edit_menu(|s: &mut State| &mut s.subagents_ui.name)
         .on_input_key(move |s: &mut State, key, _| {
             if key.key == rune::Key::Enter {
                 s.subagents_rename(&rename_id);
@@ -375,7 +385,7 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
         .child(field_row(t, "name", "Name", vec![name, hint(t, error.unwrap_or("The calling agent passes this name to start the profile."), error.is_some())]));
     if installed {
         let lock = rules::agent_lock_reason(p, all).unwrap_or("Pick another agent from the tabs of the model picker.");
-        body = body.child(field_row(t, "agent", "Agent", vec![text(agent_name.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground), hint(t, lock, false)]));
+        body = body.child(field_row(t, "agent", "Agent", vec![text(agent_name.to_owned()).font(TEXT_SM).color(c.foreground), hint(t, lock, false)]));
         body = body.child(field_row(t, "mode-row", "Mode", crate::settings_subagent_picker::mode_field(s, t, p, agent_name, layer)));
     }
     let allow = p.get("approvals").and_then(Value::as_str) == Some("allowAll");
@@ -395,11 +405,11 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
                 .gap(6.0)
                 .items_start()
                 .child(rune::icon(glyph("AlertTriangle"), 14.0).color(c.warning).a11y_hidden())
-                .child(text("Troupe answers every permission prompt with Allow, except mode switches. Runs stay in their own worktree.").font(sans(12.0, 400.0, 19.5)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(text("Troupe answers every permission prompt with Allow, except mode switches. Runs stay in their own worktree.").font(TEXT_XS_RELAXED).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
     body = body.child(field_row(t, "approvals-row", "Approvals", approvals));
-    let note = Textarea::new(&s.subagents_ui.note).rows(3).placeholder("e.g. Fast at UI tweaks and CSS; weak at Rust.").label("When to use").build(t).key("note-input").on_edit(|s: &mut State| &mut s.subagents_ui.note);
+    let note = Textarea::new(&s.subagents_ui.note).rows(3).placeholder("e.g. Fast at UI tweaks and CSS; weak at Rust.").label("When to use").build(t).key("note-input").on_edit_menu(|s: &mut State| &mut s.subagents_ui.note);
     body.child(field_row(t, "note", "When to use", vec![note, hint(t, "Tells the calling agent what this profile is good at.", false)]))
 }
 
@@ -419,7 +429,7 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         e.on_press(move |s: &mut State| s.subagents_change(Change::Enabled(!enabled)))
     });
     let step = |key: &'static str, label: &'static str, (dec, inc): (&'static str, &'static str), value: i64, (min, max): (i64, i64), make: fn(i64) -> Change| {
-        stepper(t, Stepper { key, label, value: value.to_string(), decrement: dec, increment: inc, at_min: value <= min, at_max: value >= max, reset: None }, move |k, e| {
+        stepper(t, Stepper { key, label, value: value.to_string(), decrement: dec, increment: inc, at_min: value <= min, at_max: value >= max, at_reset: false, reset: None }, move |k, e| {
             let next = if k.ends_with("-dec") { value - 1 } else { value + 1 };
             e.on_press(move |s: &mut State| s.subagents_change(make(next)))
         })
@@ -442,20 +452,40 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
     let profiles = rules::profiles_of(&view);
     let first = profiles.iter().find(|p| p.get("agentName").is_some_and(|n| !n.is_null())).and_then(|p| p["agentId"].as_str()).map(str::to_owned);
     let on = profiles.iter().filter(|p| p.get("enabled") == Some(&json!(true)) && p.get("agentName").is_some_and(|n| !n.is_null())).count();
-    let add = Button::new("Add profile").size(ButtonSize::Sm).icon(glyph("Plus")).disabled(first.is_none()).build(t).key("add-profile").on_press(move |s: &mut State| {
-        if let Some(agent) = first.clone() {
-            s.subagents_add(&agent, &rules::agent_short_name(&agent), None);
-        }
-    });
+    // Secondary, as every other settings "Add" action (Profiles, MCP servers, Accounts).
+    let add = Button::new("Add profile")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
+        .icon(glyph("Plus"))
+        .disabled(first.is_none())
+        .build(t)
+        .key("add-profile")
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            if let Some(agent) = first.clone() {
+                let id = s.subagents_add(&agent, &rules::agent_short_name(&agent), None);
+                // The new profile opens at the end of the list, often below the fold: bring
+                // its editor into view and put the caret in its Name.
+                tx.scroll_into_view_in(crate::settings_search::PAGE_SCROLL, format!("subagent-profile-{id}"));
+                // One profile is open at a time, so its Name is the only `name-input`.
+                tx.focus("name-input", false);
+            }
+        });
     let rows: Vec<El> = if profiles.is_empty() {
         vec![setting(t, "no-agents", "No agents yet", "Install an agent and its default profile appears here.", None)]
     } else {
         profiles.iter().map(|p| profile_row(s, t, p, &profiles, layer)).collect()
     };
-    let foot = text(rules::footnote(&profiles)).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().key("footnote");
+    let foot = text(rules::footnote(&profiles)).font(TEXT_XS).color(t.colors.muted_foreground).wrap().key("footnote");
     vec![
-        group(t, "general", "General", vec![], vec![general]),
-        group(t, "subagent-profiles", &format!("Profiles · {} · {on} on", profiles.len()), vec![add], vec![card(t, "profiles-card", rows), foot]),
+        described(t, "general", "General", "Concurrency and nesting limits for sub-agents.", vec![], vec![general]),
+        described(
+            t,
+            "subagent-profiles",
+            &format!("Profiles · {} · {on} on", profiles.len()),
+            "Agent presets available to calling chats.",
+            vec![add],
+            vec![card(t, "profiles-card", rows), foot],
+        ),
     ]
 }
 

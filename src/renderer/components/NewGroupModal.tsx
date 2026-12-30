@@ -29,7 +29,7 @@ export function NewGroupModal({
   isOpen,
   onClose,
   onSubmit,
-  title = 'Create New Group',
+  title = 'Create new group',
   submitLabel = 'Create',
   initialValue = '',
   placeholder = 'Enter group name...'
@@ -134,7 +134,7 @@ export function NewGroupModal({
                   htmlFor={`${dialogId}-name`}
                   className="block text-xs font-medium text-muted-foreground mb-1"
                 >
-                  Group Folder Name
+                  Group folder name
                 </label>
                 <input
                   ref={inputRef}

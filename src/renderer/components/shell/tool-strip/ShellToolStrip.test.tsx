@@ -26,13 +26,7 @@ vi.mock('@/lib/platform', async (importOriginal) => ({
 }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mockLog }))
 vi.mock('@/components/RemoteAccessPopover', () => ({
-  RemoteAccessPopover: () => <button type="button">Remote terminal access</button>
-}))
-vi.mock('@/components/ServerQrPopover', () => ({
-  ServerQrPopover: () => <button type="button">Show server QR code</button>
-}))
-vi.mock('@/components/ConnectionStatusIndicator', () => ({
-  ConnectionStatusIndicator: () => <span role="status" aria-label="Connected" />
+  RemoteAccessPopover: () => <button type="button">Remote</button>
 }))
 
 const updatePanelVisibility = vi.fn((panel: string, visible: boolean) => {
@@ -89,6 +83,28 @@ describe('ShellToolStrip', () => {
     expect(within(strip()).getByRole('button', { name: /Explorer/ })).toBeInTheDocument()
   })
 
+  it('keeps Notes in a quick chat, with a project or none, and no view in its launcher', () => {
+    useQuickChatStore.setState({ view: { mode: 'chat', sessionId: 'quick-1' } })
+    renderStrip()
+    fireEvent.click(button('Notes'))
+    expect(layout().lastColumnTabByProject).toEqual({ p1: 'notes' })
+    expect(layout().sidePanelVisible).toBe(true)
+    expect(button('Notes')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(button('Notes'))
+    expect(layout().sidePanelVisible).toBe(false)
+    cleanup()
+
+    renderStrip({ activeProject: undefined })
+    fireEvent.click(button('Notes'))
+    expect(layout().lastColumnTabByProject).toEqual({ p1: 'notes', __unassigned__: 'notes' })
+    cleanup()
+
+    useQuickChatStore.setState({ view: { mode: 'launcher', id: 1 } })
+    renderStrip()
+    expect(within(strip()).queryByRole('button', { name: 'Notes' })).not.toBeInTheDocument()
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+  })
+
   it('starts below the window controls on Windows/Linux desktop only', () => {
     renderStrip()
     expect(strip()).toHaveClass('pt-[50px]')
@@ -105,7 +121,7 @@ describe('ShellToolStrip', () => {
     expect(strip()).not.toHaveClass('pt-[50px]')
   })
 
-  it('shows Explorer, Changes, GitHub, Notes on top and Terminal, Browser, Remote access pinned', () => {
+  it('shows Explorer, Changes, GitHub, Notes on top and Terminal, Browser, Remote pinned', () => {
     renderStrip()
     const [top, bottom] = within(strip()).getAllByRole('group')
     expect(
@@ -117,7 +133,7 @@ describe('ShellToolStrip', () => {
       within(bottom)
         .getAllByRole('button')
         .map((b) => b.textContent || b.getAttribute('aria-label'))
-    ).toEqual(['New terminal', 'New browser tab', 'Remote terminal access'])
+    ).toEqual(['New terminal', 'New browser tab', 'Remote'])
   })
 
   it('opens the right panel on a view and raises its button; the same click closes it', () => {
@@ -196,13 +212,16 @@ describe('ShellToolStrip', () => {
     )
   })
 
-  it('on web: no Browser and no Remote access, server QR popover + connection lamp instead', () => {
+  it('on web: no Browser; the same Remote button, with no host picker, QR or connection dot', () => {
     tauriRef.current = false
     renderStrip()
-    expect(within(strip()).queryByRole('button', { name: 'New browser tab' })).toBeNull()
-    expect(within(strip()).queryByText('Remote terminal access')).toBeNull()
-    expect(within(strip()).getByRole('button', { name: 'Show server QR code' })).toBeInTheDocument()
-    expect(within(strip()).getByRole('status', { name: 'Connected' })).toBeInTheDocument()
+    const [, bottom] = within(strip()).getAllByRole('group')
+    expect(
+      within(bottom)
+        .getAllByRole('button')
+        .map((b) => b.textContent || b.getAttribute('aria-label'))
+    ).toEqual(['New terminal', 'Remote'])
+    expect(within(strip()).queryByRole('status')).toBeNull()
   })
 
   it('in SSH mode: Explorer toggles the panel, the git views and new tabs are off', () => {

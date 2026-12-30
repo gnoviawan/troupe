@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a26416505a63d1678887005b71afd165082a11ccdbedc1488862c0784a54ad75 # shrinks to status = ConnectLinkStatus { linked: false, connect_url: "", host_id: "", display_name: "", e2ee_only: false, workspace_root: "", relay_connected: false, github_user_id: None, github_login: None, managed_hostname: None, plan: None, max_hosts: None, active_hosts: None, last_error: None, link_lost: false }

@@ -72,6 +72,16 @@ impl SubagentRecords {
         self.tracked.get(&key(root, call))
     }
 
+    /// Whether a subagent of chat `root` works. Only sources that report its
+    /// state count: elsewhere a cancelled turn can leave `Running` behind.
+    pub(crate) fn working_in(&self, root: &str) -> bool {
+        self.tracked.iter().any(|((chat, _), tracked)| {
+            chat == root
+                && matches!(tracked, Tracked::Dispatch(entry)
+                    if entry.record.caps.live_progress && entry.record.state.is_working())
+        })
+    }
+
     pub(crate) fn agent(&self) -> AgentFamily {
         self.agent
     }
@@ -212,6 +222,30 @@ impl SubagentRecords {
                 log_transition(Some(&before), &entry.record);
                 changed.push(entry.record.clone());
             }
+        }
+        changed
+    }
+
+    /// Move every record whose work has not ended to `next`, except those
+    /// `skip` names. Returns the records that changed, in first-seen order.
+    pub(crate) fn end_unsettled(
+        &mut self,
+        skip: impl Fn(&Subagent) -> bool,
+        next: &super::SubagentState,
+        now_ms: u64,
+    ) -> Vec<Subagent> {
+        let mut changed = Vec::new();
+        for key in &self.order {
+            let Some(Tracked::Dispatch(entry)) = self.tracked.get_mut(key) else {
+                continue;
+            };
+            if entry.record.state.is_idle() || skip(&entry.record) {
+                continue;
+            }
+            let before = entry.record.clone();
+            entry.record.set_state(next.clone(), now_ms);
+            log_transition(Some(&before), &entry.record);
+            changed.push(entry.record.clone());
         }
         changed
     }
