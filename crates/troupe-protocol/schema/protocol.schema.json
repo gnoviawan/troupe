@@ -1948,7 +1948,6 @@
           "type": "string"
         },
         "inCircles": {
-          "default": false,
           "description": "Only with `why: \"stuck\"`: Troupe stopped the member, because the same step\ngave the same answer again and again. Without it three rounds brought\nnothing new.",
           "type": "boolean"
         },
