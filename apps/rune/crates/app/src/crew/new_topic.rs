@@ -24,6 +24,8 @@ use crate::composer::Host;
 
 const BEGINS: &str = "Begins with your next message.";
 const COMING: &str = "Beginning the new topic…";
+/// The link was made anew, and who this chat belongs to is not known yet.
+const AWAY: &str = "Waiting for your computer…";
 /// The room beside the strip's words on a phone: before them, under the cross, and after that.
 const START: f32 = 16.0;
 const END: f32 = 4.0;
@@ -74,10 +76,18 @@ impl State {
         records.and_then(|records| records.last()).is_some_and(|record| self.begins_topic(record))
     }
 
-    /// Whether the next message of `host`'s box begins a new topic.
+    /// Whether the crew is still on its way here. Until then nobody knows what a chat takes.
+    fn crew_comes(&self) -> bool {
+        !self.crew.loaded && self.crew.unavailable.is_none()
+    }
+
+    /// Whether the next message of `host`'s box begins a new topic. While the crew is on its way that
+    /// stays as it was, so that the words don't go out as an ordinary message.
     pub(crate) fn topic_next(&self, host: &Host) -> bool {
         match host {
-            Host::Chat(chat) => self.draft(host).is_some_and(|draft| draft.new_topic) && (self.takes_new_topic(host) || self.topic_comes(chat)),
+            Host::Chat(chat) => {
+                self.draft(host).is_some_and(|draft| draft.new_topic) && (self.crew_comes() || self.takes_new_topic(host) || self.topic_comes(chat))
+            }
             Host::Group(id) => self.crew_ui.rooms.group(id).is_some_and(|room| room.new_topic) && self.takes_new_topic(host),
             Host::Launcher(_) | Host::Today => false,
         }
@@ -130,6 +140,7 @@ impl State {
         if self.goes_on_elsewhere(chat) || !self.draft(&host).is_some_and(|draft| !draft.edit.text.trim().is_empty() || !draft.attachments.is_empty()) {
             return;
         }
+        // Before the crew is back the strip says what the words wait for.
         let Some(member) = self.crew.seat(chat).and_then(|seat| seat.member) else { return };
         let (name, agent) = (member.name.clone(), brain_agent(member).to_owned());
         if self.works_in(chat) {
@@ -198,6 +209,7 @@ fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, phone: bool)
     let c = &t.colors;
     let coming = matches!(host, Host::Chat(chat) if s.topic_comes(chat));
     let (with, refused, waits) = match host {
+        Host::Chat(_) if s.crew_comes() => (LINE.to_owned(), None, Some((AWAY.to_owned(), AWAY.to_owned()))),
         Host::Chat(chat) => {
             let name = &s.crew_home_member(chat)?.name;
             let refused = s.new_topic_refused(chat).filter(|_| !coming).map(str::to_owned);

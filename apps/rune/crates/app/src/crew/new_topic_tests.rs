@@ -301,6 +301,29 @@ fn on_a_phone_the_box_is_as_high_while_the_teammate_works() {
     }
 }
 
+/// The link was made anew, and the crew is not read again yet: this could be anybody's chat.
+#[test]
+fn send_waits_with_its_strip_until_the_crew_is_back() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(scenes::code_chat_scene, size);
+        let crew = json!({"members": rt.state.crew.members, "takesNewTopic": true});
+        update(&mut rt, |s| {
+            s.crew.relink("this computer");
+            s.composer_send(&raka());
+        });
+        settle(&mut rt);
+        assert!(sent(&rt).is_empty() && calls(&rt.state, OPEN).is_empty(), "{size:?}");
+        assert_eq!(typed(&rt.state, &raka()), NEXT);
+        assert!(present(&rt, STRIP) && says(&rt, AWAY), "{size:?}");
+
+        update(&mut rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta: crew }));
+        assert!(present(&rt, STRIP) && says(&rt, BEGINS), "{size:?}");
+        update(&mut rt, |s| s.composer_send(&raka()));
+        settle(&mut rt);
+        assert!(sent(&rt).is_empty() && calls(&rt.state, OPEN).len() == 1, "{size:?}: now it begins the topic");
+    }
+}
+
 #[test]
 fn a_topic_that_did_not_begin_says_why_and_the_same_press_tries_again() {
     for (code, why) in [("CREW_MEMBER_BUSY", BUSY), ("CREW_CHAT_FAILED", "did not start. Try again.")] {
