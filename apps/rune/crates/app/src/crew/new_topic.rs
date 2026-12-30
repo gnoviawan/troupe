@@ -222,9 +222,14 @@ fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, phone: bool)
         Host::Launcher(_) | Host::Today => return None,
     };
     let failed = refused.is_some();
-    // Work begins and ends while this stands, so on a phone it keeps to one row as the line under the box.
-    let waits = waits.map(|(long, short)| if phone && !fits_on_phone(&long) { short } else { long });
-    let says = if coming { COMING.to_owned() } else { refused.or(waits).unwrap_or_else(|| BEGINS.to_owned()) };
+    // Work begins and ends while this stands, so on a phone it keeps to one row as the line under the box,
+    // also in red after Send.
+    let in_short = |says: String| match &waits {
+        Some((long, short)) if says == *long && phone && !fits_on_phone(long) => short.clone(),
+        _ => says,
+    };
+    let waited = waits.as_ref().map(|(long, _)| long.clone());
+    let says = if coming { COMING.to_owned() } else { refused.or(waited).map_or_else(|| BEGINS.to_owned(), in_short) };
     let (title_font, font) = if phone { (TEXT_TOUCH_MEDIUM, TEXT_TOUCH) } else { (TEXT_XS_MEDIUM, TEXT_XS) };
     let label = format!("{with}. {says}");
     let title = text(with).font(title_font).color(c.foreground).single_line().truncate().shrink().min_w(0.0);

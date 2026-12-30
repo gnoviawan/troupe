@@ -274,12 +274,15 @@ fn a_chat_in_which_nothing_was_said_takes_the_words_itself() {
 
 #[test]
 fn while_the_teammate_works_nothing_goes_out_and_the_strip_says_what_helps() {
-    for size in [DESKTOP, PHONE] {
+    for size in [DESKTOP, PHONE, SMALL] {
         let mut rt = drawn(scenes::waits_scene, size);
-        assert!(says(&rt, BUSY) || size == PHONE && says(&rt, "Press Stop, or wait for Raka."), "{size:?}: before anything is pressed");
+        let is_said = |rt: &Runtime<State>| says(rt, BUSY) || size != DESKTOP && says(rt, "Press Stop, or wait for Raka.");
+        assert!(is_said(&rt), "{size:?}: before anything is pressed");
+        let height = rect(&rt, STRIP)[3];
         update(&mut rt, |s| s.composer_send(&raka()));
         settle(&mut rt);
-        assert!(rt.state.new_topic_refused(FROM) == Some(BUSY) && says(&rt, BUSY), "{size:?}: in red");
+        assert!(rt.state.new_topic_refused(FROM) == Some(BUSY) && is_said(&rt), "{size:?}: in red");
+        assert_eq!(rect(&rt, STRIP)[3], height, "{size:?}: the box does not grow");
         assert!(calls(&rt.state, OPEN).is_empty() && sent(&rt).is_empty());
         assert_eq!(typed(&rt.state, &raka()), NEXT);
     }
