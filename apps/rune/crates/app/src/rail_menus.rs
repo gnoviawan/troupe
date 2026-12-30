@@ -354,7 +354,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 /// A chat the user can rename (a host local alias): a project chat or a quick chat. An older
 /// (legacy no-project) chat is read-only.
 pub(crate) fn can_rename(chat: &Chat) -> bool {
-    chat.is_quick() || chat.project().is_some()
+    !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) && (chat.is_quick() || chat.project().is_some())
 }
 
 /// The chat row's menu, opened from its "More actions" button (a dropdown under it) or a
@@ -399,7 +399,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             s.open_chat_in_split(&split_id);
         }));
     }
-    if crate::thread_window::supported() {
+    // Another window asks the host for the chat, which doesn't know a failed launch.
+    if crate::thread_window::supported() && !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) {
         let pop = id.clone();
         menu = menu.item(
             MenuItem::new("Open in new window").icon(glyph("PopOut")).on_select(move |s: &mut State| {
@@ -720,12 +721,11 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         Paint::Chat(_) | Paint::Folder(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
+    // With a finger, 20 between them keeps the 44 point targets apart (`ColorPickerPopover`).
+    let finger = ui::pointer::coarse();
     let swatches = COLOURS.map(|colour| {
         let fill = ui::shell::project_color(t, colour);
         let mut dot = el()
-            .key(format!("swatch-{colour}"))
-            .role("button")
-            .label(colour)
             .size(24.0, 24.0)
             .radius(12.0)
             .fill(fill);
@@ -740,7 +740,8 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             );
         }
         let paint = paint.clone();
-        dot.on_press(move |s: &mut State| {
+        let reach = if finger { ui::pointer::TOUCH_TARGET } else { 24.0 };
+        ui::pointer::hit_area(dot, 24.0, 24.0, reach, reach).key(format!("swatch-{colour}")).role("button").label(colour).on_press(move |s: &mut State| {
             s.recolour(&paint, colour);
             s.close(COLOUR);
         })
@@ -759,7 +760,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .color(c.muted_foreground)
                 .mb(8.0),
         )
-        .child(row().gap(8.0).children(swatches))
+        .child(row().flex_wrap().gap(if finger { 20.0 } else { 8.0 }).padding(if finger { 10.0 } else { 0.0 }).children(swatches))
         .modal_surface(true, |s: &mut State| s.close(COLOUR));
     let panel = ui::paint::shadows(panel, &t.shadows.elevation_lg);
     match s.rail.at {

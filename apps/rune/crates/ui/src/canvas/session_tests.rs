@@ -172,6 +172,20 @@ fn pin_mismatch_refused_in_release_and_watchdog_times_out() {
 }
 
 #[test]
+fn an_editor_the_browser_cannot_reach_says_so_and_still_closes_on_the_host() {
+    let mut c = Canvases::default();
+    c.open("p1", "/proj/a.figcraft", true, 0.0);
+    let _ = c.take_effects();
+    c.replied("p1", Then::Open { generation: 1 }, Ok(open_info(5, "termul-v0.6.0")), 1.0);
+    let _ = c.take_effects();
+    c.editor_unreachable("p1", 5);
+    assert!(matches!(&c.session("p1").unwrap().phase, Phase::Failed { message, .. } if message.contains("Troupe Connect")));
+    let _ = c.take_effects();
+    c.unmount("p1", false);
+    assert!(c.take_effects().iter().any(|e| matches!(e, Effect::Post { route: "/canvas/close", body, .. } if body["mountSeq"] == 5)));
+}
+
+#[test]
 fn disk_conflict_crash_remount_lease_loss_and_unmount_confirm() {
     let mut c = Canvases::default();
     open_to_ready(&mut c, "p1", "/proj/design.figcraft", 4);

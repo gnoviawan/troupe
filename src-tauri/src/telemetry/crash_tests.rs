@@ -366,7 +366,10 @@ fn the_addresses_of_a_deep_backtrace_are_cut_at_a_whole_line() {
     assert!((60 * 1024..=64 * 1024).contains(&text.len()), "{}", text.len());
     let last = text.lines().last().unwrap();
     assert!(
-        last.ends_with("::recurse") || last.contains("crash_tests.rs:"),
+        // macOS can print the function's name without its path.
+        last.ends_with("::recurse")
+            || last.ends_with(" - recurse")
+            || last.contains("crash_tests.rs:"),
         "{last}"
     );
 }

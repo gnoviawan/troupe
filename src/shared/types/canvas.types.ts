@@ -130,6 +130,8 @@ export const CanvasErrorCodes = {
   EDITOR_CRASHED: 'EDITOR_CRASHED',
   /** The editor frame never reported ready (renderer-side, #1490). */
   EDITOR_LOAD_TIMEOUT: 'EDITOR_LOAD_TIMEOUT',
+  /** The browser cannot load the editor over its connection (renderer-side, #3129). */
+  EDITOR_UNREACHABLE: 'EDITOR_UNREACHABLE',
   DOCUMENT_LOAD_FAILED: 'DOCUMENT_LOAD_FAILED',
   CANVAS_CLOSED: 'CANVAS_CLOSED',
   CANVAS_CLOSING: 'CANVAS_CLOSING',

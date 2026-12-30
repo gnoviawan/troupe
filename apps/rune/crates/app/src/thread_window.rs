@@ -67,9 +67,10 @@ fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)
 }
 
-/// The row button beside "More actions". None where a thread window cannot open.
+/// The row button beside "More actions". None where a thread window cannot open, and for a failed
+/// launch: the other window would ask the host, which doesn't know the chat.
 pub fn popout_button(t: &Tokens, session_id: &str, title: &str) -> Option<El> {
-    if !supported() {
+    if !supported() || model::acp::launch_failed::is_launch_placeholder(session_id) {
         return None;
     }
     let id = session_id.to_owned();

@@ -521,3 +521,25 @@ fn a_press_on_the_bar_keeps_the_selection_so_add_to_context_lands() {
     click_chip_with_live_leave(&mut rt, "chat-selection-add");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "the context pill is in the composer");
 }
+
+/// Another chat comes on screen while a message is in select mode.
+#[test]
+fn select_mode_ends_when_its_chat_leaves_the_screen() {
+    let mut rt = claude_chat();
+    settle(&mut rt);
+    assert_eq!(rt.state.drawn_chats(), [CHAT]);
+    rt.update(|s, tx| s.start_message_select(&MessageSheet { session: CHAT.into(), ..sheet(false) }, tx));
+    settle(&mut rt);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.chat.reader.selecting(), Some("m1"), "it stays while its chat shows");
+    rt.update_if(|s, _| {
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("other".into(), Some(pane)));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.drawn_chats(), ["other"]);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.chat.reader.selecting(), None);
+    assert!(!rt.state.overlays.is_open(MESSAGE_SELECT), "and takes no Back press");
+}

@@ -1009,6 +1009,7 @@ impl Default for State {
                 remote_hosts::resolve_web_base_url(
                     "",
                     &host_switcher.active_host_id,
+                    remote_hosts::page_host_id().as_deref(),
                     &remote_hosts,
                     remote_hosts::page_protocol().as_deref(),
                     now,
@@ -1394,6 +1395,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.close_top();
     }
     changed |= state.pump(now);
+    state.failed_launch_rows_tick();
     let (parked_changed, next_parked) = state.tick_parked(now);
     changed |= parked_changed;
     changed |= state.host_switcher_tick();
@@ -1443,6 +1445,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
+    state.phone_folder_tick();
+    changed |= state.message_select_tick();
     state.settings_rescroll_tick(tx);
     let focused = tx.focused().map(str::to_owned);
     // The text field menu holds the keyboard while it is open: an inline rename or create
