@@ -18,7 +18,7 @@ use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 /// (the site does not want programs to look at it), `page_sign_in_needed`,
 /// `page_needs_browser` (it has almost no text until its own programs run),
 /// `page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it
-/// leads to another site than when it was turned on), `page_no_price`,
+/// leads to another site; watch the page there), `page_no_price`,
 /// `page_price_unclear` (it has several prices and none was picked),
 /// `page_other_currency`, `page_already_under` (only when turning it on: the price
 /// is under the limit now) and `page_no_answer`.
@@ -116,8 +116,14 @@ pub struct CrewPagePrice {
     pub amount: CrewAmount,
     /// ISO 4217, `IDR`.
     pub currency: String,
-    /// For a person: `Rp 1.150.000`.
+    /// For a person: `Rp 1.150.000`. In the words of the page, when it is from its
+    /// text.
     pub shown: String,
+    /// The amount as Troupe read `shown`, for a person: `$3,500` for "$3.500".
+    /// Only there when `shown` can be read in another way too. Show both, so that
+    /// a person sees a wrong reading before the page is watched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_as: Option<String>,
     /// The words that tell it from the other prices of the page, for a person to
     /// pick by. Send them back as `beside` of `when`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,6 +260,7 @@ mod tests {
                 amount: CrewAmount::of_hundredths(115_000_000).unwrap(),
                 currency: "IDR".into(),
                 shown: "Rp 1.150.000".into(),
+                read_as: None,
                 beside: None,
             }),
             ..Default::default()

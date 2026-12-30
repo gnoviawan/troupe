@@ -1834,8 +1834,13 @@ and every delta of the `routines` scope. An older host refuses `kind: "page"`.
   of an app, `event_outside_crew`.
 
 `crew_page_try {url}` looks at the page now, for a person who pressed a button. It
-answers `{foundAt?, changes, preview, prices: [{amount, currency, shown, beside?}]}`
-and saves nothing. `crew_page_look {routineId}` looks for a routine that is on and
+answers
+`{foundAt?, changes, preview, prices: [{amount, currency, shown, readAs?, beside?}]}`
+and saves nothing. `shown` is what stands on the page. `readAs` is the amount Troupe
+took from it, as a person reads it, and only there when `shown` can be read in another
+way too: `"$3.500"` with `readAs: "$3,500"`. Show both ("$3.500, read as $3,500"), so
+the person sees a wrong reading. A client that does not know `readAs` shows the page's
+words as before. `crew_page_look {routineId}` looks for a routine that is on and
 answers `{routine}`. When the page was looked at less than a minute ago, or the
 routine is off, busy with a run or outside its hours, it answers the routine as it
 stands. A run that this look starts comes
@@ -1850,7 +1855,7 @@ is no run.
 | `lookedAt?` | the last look that worked |
 | `changedAt?` | when something last changed that counts |
 | `nextLookAt?` | the next look, while the routine is on |
-| `price?` | `{amount, currency, shown, beside?}` now, for `price_under` |
+| `price?` | `{amount, currency, shown, readAs?, beside?}` now, for `price_under` |
 | `leavesOut?` | how many lines are left out because they change all the time |
 | `waits?` | `true` while a change is held back, because four were told in 24 hours |
 | `problem?` | why the page cannot be read, from when that is told until a look works |
@@ -1862,14 +1867,14 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 
 | Code | |
 | --- | --- |
-| `page_address_refused` | not `https`, a name, password or key in it, or a computer of the host's own network |
+| `page_address_refused` | not `https`, a name, password or key in it, over 2,000 bytes, or a computer of the host's own network. What a search or an advert adds (`srsltid`, `gclid`, `fbclid`) is taken off and not refused |
 | `page_gone` | 404 or 410 |
 | `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 451, 429 without a time to come back, or a check for people) |
 | `page_sign_in_needed` | the page is behind a sign-in |
 | `page_needs_browser` | it has almost no text until its own programs run |
-| `page_unreadable` | over 2 MB, or a picture or a PDF file and not a page |
-| `page_moved` | it leads to another site than when it was turned on |
-| `page_no_price` | there is no price Troupe can read |
+| `page_unreadable` | over 2 MB, made to be slow to read, or a picture or a PDF file and not a page |
+| `page_moved` | the address leads to another site |
+| `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
 | `page_price_unclear` | there are several, and `beside` does not pick one |
 | `page_other_currency` | the price is in another currency than `currency` |
 | `page_already_under` | only on turning on: the price is under the limit now |
@@ -1878,14 +1883,28 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 - **Turning on** (save, approve or set enabled) looks at the page first and is
   refused when it cannot be watched. `enabled: false` and a member's proposal look
   at nothing: the address alone is checked.
-- **First looks:** two looks about a minute apart. What differs between them changes
-  all the time and is left out. No run.
+- **An address that leads elsewhere:** nobody turns on a page they have not seen. An
+  address that leads to another site, such as a short link in a member's proposal, is
+  refused with `page_moved`. Show `foundAt` of `crew_page_try`, and save that as
+  `url`. Within its site the first look may lead on, and `page.foundAt` says where.
+  Every later look begins at the address that was found. If that leads to another
+  site one day, it is `page_moved` again.
+- **First looks:** two looks about a minute apart. What went or changed between them
+  changes all the time and is left out. No run.
 - **A change** is looked at again after a minute, and only what stayed starts a run.
-  A new order of the same lines and a new date or time in a line are no change. A
-  place on the page that changed at three of the last five looks is left out from
-  then on. A change of nothing but dates is therefore not told, also not one of an
-  exam's date.
-- **A price** is told once, when it is under the limit in two looks a minute apart. The
+  A new order of the same lines and a new time of day are no change. A place on the
+  page where something went or changed at three of the last five looks is left out from
+  then on. One where lines only came, such as the top of a list of news, is not.
+- **A new date** in a line whose words stay is a change, such as that of an exam. It is
+  none when it is the day of the look, the day before or the day after (UTC); when
+  the date that stood there was such a day at the looks of the last seven days with
+  one, as it then moves along with the days; and when it cannot be read for sure:
+  "03/04/2026", a weekday, "yesterday". A date without a year is the nearest one.
+  Read in English and Indonesian.
+- **A price** is known by its place: the data a shop puts on the page for search
+  engines, or the words beside it in the text. An amount at another place is another
+  price and is never told. Without one at its place it is `page_no_price`.
+- **It is told** once, when it is under the limit in two looks a minute apart. The
   routine then turns itself off with `over: "reached"`, in the write that records the
   run. `set_enabled` with `true` watches it again.
 - **At most four** runs of a routine for changes in 24 hours. What changes after that
@@ -1899,8 +1918,10 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
   `page_no_answer` is told only after a day. After seven days without a look that
   worked the routine turns itself off with `over: "gave_up"`.
 - **What is fetched:** the page itself and once a day the site's `robots.txt`. No
-  cookies, no pictures, no programs, one request at a time for each site. `Retry-After`
-  is kept.
+  cookies, no pictures, no programs, one request at a time for each site.
+  `Retry-After` can move the next look later, a week at most, and never earlier than
+  planned. Two pages are read at once, and one that takes more than five seconds to
+  read is `page_unreadable`.
 
 ### Crew initiative (C8)
 

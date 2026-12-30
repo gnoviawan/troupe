@@ -1,12 +1,16 @@
 //! What Troupe reads of a page: its words, and its prices. The shops, the
 //! schools and what they sell are made up.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 use url::Url;
 
 use super::fetch::Fetched;
 use super::look::{read_page, Reading};
-use super::{price, PriceLimit};
+use super::test_site::{Reply, TestSite};
+use super::{Fetcher, PriceLimit};
 
 fn read(html: &str) -> Result<Reading, CrewPageProblem> {
     read_page(Fetched {
@@ -32,7 +36,7 @@ fn prices(html: &str) -> Vec<[String; 2]> {
         let beside = price.beside.unwrap_or_default();
         [format!("{} {}", price.shown, price.currency), beside]
     };
-    page.prices.into_iter().map(read).collect()
+    page.prices.list.into_iter().map(read).collect()
 }
 
 fn one_price(html: &str) -> String {
@@ -153,6 +157,13 @@ fn a_page_that_was_made_to_be_slow_is_given_up() {
         "<div>".repeat(400_000),
         format!("{open}{}", "<p>x".repeat(100_000)),
         "Rp 5 ".repeat(400_000),
+        format!("<p>{}</p>", "$1 ".repeat(660)).repeat(40),
+        format!(
+            "{}{}{}",
+            "<div itemscope>".repeat(4),
+            "<i itemprop=price>Rp 5</i>".repeat(60),
+            "<wbr>".repeat(300_000)
+        ),
     ];
     for page in &pages {
         let begun = std::time::Instant::now();
@@ -160,6 +171,28 @@ fn a_page_that_was_made_to_be_slow_is_given_up() {
         let took = begun.elapsed().as_secs();
         assert!(took < 30, "{took} s: {}", &page[..40]);
     }
+}
+
+#[tokio::test]
+async fn two_pages_are_read_at_once_and_the_next_one_waits() {
+    let site = TestSite::open().await;
+    let kopi = shop("<p>Rp 75.000</p>");
+    site.has("toko.example/kopi", Reply::html(kopi));
+    let fetcher = Fetcher::new(site.door()).unwrap();
+    let turn = || Arc::clone(&fetcher.reading).try_acquire_owned();
+    let (one, _two) = (turn().unwrap(), turn().unwrap());
+    assert!(turn().is_err());
+
+    let look = fetcher.try_out("https://toko.example/kopi", 1_800_000_000_000);
+    tokio::pin!(look);
+    let early = tokio::time::timeout(Duration::from_secs(1), look.as_mut()).await;
+    assert!(early.is_err(), "two are read already");
+    assert_eq!(site.pages_asked().len(), 1);
+    drop(one);
+    let Ok(tried) = look.await else {
+        panic!("it was refused");
+    };
+    assert_eq!(tried.prices.len(), 1);
 }
 
 #[test]
@@ -259,6 +292,27 @@ fn a_price_in_the_text_is_read_as_a_person_reads_it() {
     }
 }
 
+/// "3.500" is three and a half in one country. Troupe takes the larger amount, and
+/// says so.
+#[test]
+fn an_amount_that_can_be_read_in_two_ways_says_how_it_was_read() {
+    for (text, shown, read_as) in [
+        ("$3.500", "$3.500", Some("$3,500")),
+        ("Rp 1,125 jt", "Rp 1,125 jt", Some("Rp 1.125.000.000")),
+        ("€1.200", "€1.200", Some("€1,200")),
+        // What it was read as stands there already.
+        ("Rp85.000", "Rp85.000", None),
+        ("$3,500", "$3,500", None),
+        ("12,99 €", "12,99 €", None),
+        ("Rp 1.150.000", "Rp 1.150.000", None),
+    ] {
+        let page = read(&shop(&format!("<p>{text}</p>"))).unwrap();
+        let price = &page.prices.list[0];
+        assert_eq!(price.shown, shown);
+        assert_eq!(price.read_as.as_deref(), read_as, "{text}");
+    }
+}
+
 #[test]
 fn several_prices_come_with_the_words_beside_each() {
     let page = shop(
@@ -301,7 +355,8 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
     ))
     .unwrap();
     let pick = |currency: &str, beside: Option<&str>| {
-        price::pick(&page.prices, &limit(currency, beside)).map(|price| price.shown.clone())
+        let picked = page.prices.pick(&limit(currency, beside), None);
+        picked.map(|(price, _)| price.shown.clone())
     };
     assert_eq!(pick("IDR", Some("paket 1 KG")), Ok("Rp 210.000".into()));
     assert_eq!(pick("IDR", Some("1 kg")), Ok("Rp 210.000".into()));
@@ -316,6 +371,7 @@ fn the_price_that_was_picked_is_found_again_or_none_is() {
         Err(CrewPageProblem::PriceUnclear)
     );
     assert_eq!(pick("EUR", None), Err(CrewPageProblem::OtherCurrency));
-    let none = price::pick(&[], &limit("IDR", None)).err();
+    let none = read(&shop("")).unwrap().prices;
+    let none = none.pick(&limit("IDR", None), None).err();
     assert_eq!(none, Some(CrewPageProblem::NoPrice));
 }

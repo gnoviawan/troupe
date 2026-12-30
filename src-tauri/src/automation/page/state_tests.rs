@@ -82,6 +82,7 @@ impl Watched {
         // The next look comes when it was planned.
         self.now = match judged.next {
             Next::At(at) => at,
+            Next::NotBefore(at) => at.max(self.now + HOUR),
             Next::AsPlanned | Next::Never => self.now + HOUR,
         };
         (judged.verdict, judged.next)
@@ -182,6 +183,33 @@ fn a_place_that_changes_at_every_look_is_told_three_times_and_then_left_out() {
 }
 
 #[test]
+fn a_list_that_grows_at_the_top_is_told_post_by_post() {
+    let page = |posts: usize| {
+        let posts: Vec<String> = (0..posts)
+            .rev()
+            .map(|n| format!("Pengumuman {n}"))
+            .collect();
+        exam(&posts.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let mut it = Watched::settled(&page(3));
+    for posts in 4..=10 {
+        it.now += 8 * HOUR;
+        let event = it.told(&page(posts));
+        let new = format!("Pengumuman {}", posts - 1);
+        assert_eq!(event.count, 1);
+        assert_eq!(event.items[0]["now"], json!([new]), "only the new one");
+        assert_eq!(it.look(&page(posts)), QUIET);
+    }
+    assert_eq!(it.state.view(&it.watch, None).leaves_out, 0);
+
+    // One came in the minute between the two first looks.
+    let mut it = Watched::new(PageTell::Changes);
+    it.look(&page(3));
+    it.look(&page(4));
+    assert_eq!(it.told(&page(5)).items[0]["now"], json!(["Pengumuman 4"]));
+}
+
+#[test]
 fn the_fifth_change_of_a_day_waits_and_comes_with_the_next() {
     // Each at another place, so that none is left out.
     let page = |changed: usize| {
@@ -211,6 +239,58 @@ fn the_fifth_change_of_a_day_waits_and_comes_with_the_next() {
         json!(["Ruang 4: penuh", "Ruang 5: penuh"])
     );
     assert!(!it.state.view(&it.watch, None).waits);
+}
+
+/// A look is on 15 January 2027 at first, one day later with each `day`.
+#[test]
+fn an_exam_that_moves_is_told_and_the_day_of_an_update_never() {
+    let page = |day: u32, updated: u32| {
+        exam(&[
+            &format!("Aljabar: {day} Maret"),
+            &format!("Diperbarui {updated} Januari 2027"),
+        ])
+    };
+    let mut it = Watched::settled(&page(12, 15));
+    for day in 1..=5 {
+        it.now = T0 + i64::from(day) * DAY_MS;
+        assert_eq!(it.look(&page(12, 15 + day)), QUIET);
+    }
+    // Off for two weeks: the page is from a day when nobody looked.
+    it.now = T0 + 19 * DAY_MS;
+    assert_eq!(it.look(&page(12, 28)), QUIET);
+    let event = it.told(&page(14, 28));
+    assert_eq!(event.count, 1);
+    assert_eq!(event.items[0]["was"], json!(["Aljabar: 12 Maret"]));
+    assert_eq!(event.items[0]["now"], json!(["Aljabar: 14 Maret"]));
+    assert_eq!(it.look(&page(14, 28)), QUIET);
+}
+
+#[test]
+fn an_update_is_not_told_later_when_something_else_was_told_that_day() {
+    let page = |rooms: [&str; 2], updated: &str| {
+        exam(&[rooms[0], "Kimia: 3", rooms[1], "Biologi: 7", updated])
+    };
+    let old = "Updated 3 January 2027";
+    let new = "Updated 16 January 2027";
+    let mut it = Watched::settled(&page(["Aljabar: 201", "Fisika: 105"], old));
+    it.now = T0 + DAY_MS;
+    it.look(&page(["Aljabar: 204", "Fisika: 105"], new));
+    // Only one of the two was there a minute ago, so the other waits.
+    let (verdict, _) = it.judge(Ok(read(&page(["Aljabar: 204", "Fisika: 9"], new))));
+    assert!(matches!(verdict, Verdict::Tell(event) if event.count == 1));
+    it.now = T0 + 5 * DAY_MS;
+    let event = it.told(&page(["Aljabar: 204", "Fisika: 9"], new));
+    assert_eq!(event.count, 1);
+    assert_eq!(event.items[0]["now"], json!(["Fisika: 9"]));
+}
+
+#[test]
+fn an_exam_that_moves_while_the_computer_was_off_is_told_on_its_old_day() {
+    let page = |day: u32| exam(&[&format!("Algebra: {day} January 2027")]);
+    let mut it = Watched::settled(&page(20));
+    it.now = T0 + 5 * DAY_MS;
+    let event = it.told(&page(27));
+    assert_eq!(event.items[0]["now"], json!(["Algebra: 27 January 2027"]));
 }
 
 #[test]
@@ -249,6 +329,65 @@ fn a_price_that_is_low_for_a_minute_is_not_told() {
         ("quiet", soon),
         "it begins anew"
     );
+}
+
+/// A page with the price in the data of the shop, beside another one in its text.
+fn shop(name: &str, amount: &str, text: &str) -> String {
+    let data = json!({
+        "@type": "Product", "name": name, "offers": { "price": amount, "priceCurrency": "IDR" }
+    });
+    let text = price(text);
+    format!(r#"<script type="application/ld+json">{data}</script>{text}"#)
+}
+
+#[test]
+fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
+    let shipping = "Gratis ongkir mulai Rp 50.000";
+    let by_shop = |name: &str, amount: &str| shop(name, amount, shipping);
+    let gone = ("fail", Next::AsPlanned);
+    // The price was in the text, or in the data of the shop.
+    for before in [price("Rp 1.150.000"), by_shop("Kopi", "1150000")] {
+        let mut it = Watched::under(900_000);
+        assert_eq!(it.look(&before), QUIET);
+        for led in [QUIET, gone, QUIET] {
+            assert_eq!(it.look(&price(shipping)), led);
+        }
+        let view = it.state.view(&it.watch, None);
+        assert_eq!(view.problem, Some(CrewPageProblem::NoPrice));
+        assert_eq!(view.over, None);
+        // It is for sale again.
+        assert_eq!(it.look(&before), QUIET);
+        it.told(
+            &before
+                .replace("1.150.000", "850.000")
+                .replace("1150000", "850000"),
+        );
+    }
+    // The shop's own data is the price under any name.
+    let mut it = Watched::under(900_000);
+    it.look(&by_shop("Kopi", "1150000"));
+    it.told(&by_shop("Kopi, promo akhir tahun", "850000"));
+}
+
+#[test]
+fn another_size_is_not_the_one_that_was_picked() {
+    let sizes = |small: &str, large: &str| {
+        let row = |size: &str, amount: &str| match amount {
+            "" => String::new(),
+            amount => format!("<p>Paket {size}: {amount}</p>"),
+        };
+        price(&format!("{}{}", row("250 g", small), row("1 kg", large)))
+    };
+    let mut it = Watched::under(900_000);
+    let PageTell::PriceUnder(limit) = &mut it.watch.tell else {
+        unreachable!()
+    };
+    limit.beside = Some("Paket 1 kg".into());
+    assert_eq!(it.look(&sizes("Rp 60.000", "Rp 950.000")), QUIET);
+    // Only the small one is left, then one that says nothing.
+    assert_eq!(it.look(&sizes("Rp 60.000", "")), QUIET);
+    assert_eq!(it.look(&price("Rp 60.000")).0, "fail");
+    it.told(&sizes("Rp 60.000", "Rp 880.000"));
 }
 
 #[test]
@@ -308,7 +447,7 @@ fn a_site_is_asked_again_when_it_said() {
         problem: CrewPageProblem::NoAnswer,
         not_before: Some(at),
     };
-    assert_eq!(it.led(Err(busy)), ("quiet", Next::At(at)));
+    assert_eq!(it.led(Err(busy)), ("quiet", Next::NotBefore(at)));
 }
 
 #[test]

@@ -31,6 +31,15 @@ pub fn stays(read_by: &[&str]) -> String {
     format!("{who} {has} read it already. It stays in the group.")
 }
 
+/// The same in short, for a phone where that takes more than its one line.
+#[must_use]
+pub fn stays_short(read_by: &[&str]) -> String {
+    match read_by {
+        [] => stays(read_by),
+        _ => format!("{} read it, so it stays", name_list(read_by)),
+    }
+}
+
 /// What a teammate's chat does with a message sent now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chat {
@@ -53,6 +62,18 @@ pub fn chat(name: &str, chat: Chat) -> String {
         Chat::NeedsYou => format!("{name} needs you first. What you send waits."),
         Chat::Closed => format!("{name}'s chat was closed. Write to go on."),
         Chat::Opening => format!("Opening {name}'s chat. What you send waits."),
+    }
+}
+
+/// The same in short, for either kind of chat.
+#[must_use]
+pub fn chat_short(name: &str, state: Chat) -> String {
+    match state {
+        Chat::Ready => chat(name, state),
+        Chat::Busy => format!("Waits until {name} is done"),
+        Chat::NeedsYou => format!("{name} needs you first"),
+        Chat::Closed => "Closed. Write to go on.".to_owned(),
+        Chat::Opening => "Opening. What you send waits.".to_owned(),
     }
 }
 
@@ -90,6 +111,18 @@ pub fn group(named: &[&str], lead: Option<&str>, busy: &[&str], paused: bool) ->
         who
     } else {
         format!("{who}. {}", more.join(" "))
+    }
+}
+
+/// The same in short: what the words wait for goes before who gets them, whom the draft names.
+#[must_use]
+pub fn group_short(named: &[&str], lead: Option<&str>, busy: &[&str], paused: bool) -> String {
+    match busy {
+        _ if named.is_empty() && lead.is_none() => NAME_SOMEBODY.to_owned(),
+        [] if paused => "Paused, nobody passes it on".to_owned(),
+        [] => group(named, lead, busy, paused),
+        [one] => format!("{one} gets it later"),
+        more => format!("{} get it later", name_list(more)),
     }
 }
 

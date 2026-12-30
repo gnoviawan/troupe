@@ -314,7 +314,7 @@ crew-group-command
 crew-group-delete-routines
 crew-group-delete-working
 crew-group-detailed 1440x900 390x844 320x640
-crew-group-draft
+crew-group-draft 1440x900 390x844 320x640
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
@@ -352,7 +352,7 @@ crew-group-pictures-missing-light
 crew-group-pictures-mixed
 crew-group-pictures-mixed-light
 crew-group-pictures-shapes
-crew-group-read-already
+crew-group-read-already 1440x900 390x844 320x640
 crew-group-remembered
 crew-group-remembered-kept
 crew-group-replied 1440x900 390x844 320x640
@@ -456,7 +456,7 @@ crew-member-queued
 crew-member-simple
 crew-member-went-over 1440x900 390x844 320x640
 crew-member-window-buttons 1440x900 390x844 1024x768
-crew-member-working
+crew-member-working 1440x900 390x844 320x640
 crew-members
 crew-offers
 crew-offers-answered

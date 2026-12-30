@@ -111,6 +111,13 @@ impl AutomationStore {
         match next {
             Next::AsPlanned => {}
             Next::At(at) => plan(&tx, id, at)?,
+            Next::NotBefore(at) => {
+                tx.execute(
+                    "UPDATE automation SET next_run_at = ?1
+                     WHERE id = ?2 AND enabled = 1 AND next_run_at < ?1",
+                    params![at, id.as_str()],
+                )?;
+            }
             Next::Never => {
                 tx.execute(
                     "UPDATE automation SET enabled = 0, next_run_at = NULL WHERE id = ?1",

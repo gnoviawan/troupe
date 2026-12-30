@@ -2,14 +2,17 @@
 //! of it is one row, deleted with the routine. Nothing here fetches, stores or
 //! reads a clock.
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use troupe_protocol::ws::{CrewPageOver, CrewPagePrice, CrewPageProblem, CrewRoutinePage};
 
-use super::compare::{changes, leave_out, steady, with_only, Change, Restless};
+use super::compare::{changes, leave_out, steady, with_dates, with_only, Change, Restless};
+use super::dates::{day_of, Days};
 use super::fetch::{Mark, Refusal};
 use super::look::{Looked, Reading};
-use super::{address, money, price, PageTell, PageWatch, PriceLimit};
+use super::price::Place as PricePlace;
+use super::{address, money, PageTell, PageWatch, PriceLimit};
 use crate::automation::events::RunEvent;
 
 const MINUTE_MS: i64 = 60 * 1000;
@@ -20,6 +23,8 @@ const MAX_TOLD_PER_DAY: usize = 4;
 /// A place that changed in so many of the last looks changes all the time.
 const RESTLESS_AFTER: usize = 3;
 const LOOKS_KEPT: usize = 5;
+/// Days with a look that are remembered: a computer may be off for a weekend.
+const DAYS_KEPT: usize = 7;
 /// A look that fails is told when the next one fails too: a site may stumble.
 const TOLD_AFTER_FAILURES: u32 = 2;
 /// This long without a look that worked, and a routine turns itself off. Both
@@ -34,13 +39,14 @@ const SILENT_FAILURES: u32 = 3;
 pub(in crate::automation) struct PageState {
     /// Raised by each write, so that of two looks at once only one counts.
     pub(in crate::automation) serial: u64,
-    /// Where the page was found at the first look.
+    /// Where the page was found at the first look. Every later one begins there
+    /// and stays on its site.
     found_at: Option<String>,
-    /// The site that is on, and where it has to stay.
-    site: Option<String>,
     /// The last look, whatever came of it.
     pub(in crate::automation) tried_at: Option<i64>,
     looked_at: Option<i64>,
+    /// The last days with a look after which `base` was known.
+    looked_on: Vec<NaiveDate>,
     changed_at: Option<i64>,
     /// Given with what the last look read, when that is still known here.
     mark: Option<Mark>,
@@ -58,6 +64,8 @@ pub(in crate::automation) struct PageState {
     told: Vec<i64>,
     waits: bool,
     price: Option<CrewPagePrice>,
+    /// Where the price stood at the first look. One at another place never counts.
+    price_at: Option<PricePlace>,
     /// Failed looks in a row, and those of them with an answer.
     failures: u32,
     answered: u32,
@@ -106,6 +114,9 @@ pub(in crate::automation) enum Verdict {
 pub(in crate::automation) enum Next {
     AsPlanned,
     At(i64),
+    /// The site asks not to come sooner. That may move the planned look later and
+    /// never earlier.
+    NotBefore(i64),
     /// The routine turns itself off.
     Never,
 }
@@ -137,6 +148,7 @@ impl PageState {
         let (verdict, next) = match read {
             Ok(seen) => {
                 state.looked_at = Some(now_ms);
+                state.note_day(now_ms);
                 (state.failures, state.answered) = (0, 0);
                 (state.failing_since, state.problem) = (None, None);
                 seen
@@ -158,8 +170,8 @@ impl PageState {
     ) -> Option<CrewPageProblem> {
         match &watch.tell {
             PageTell::Changes => (!reading.has_words()).then_some(CrewPageProblem::NeedsBrowser),
-            PageTell::PriceUnder(limit) => match price::pick(&reading.prices, limit) {
-                Ok(price) if price.amount < limit.under => Some(CrewPageProblem::AlreadyUnder),
+            PageTell::PriceUnder(limit) => match reading.prices.pick(limit, None) {
+                Ok((price, _)) if price.amount < limit.under => Some(CrewPageProblem::AlreadyUnder),
                 Ok(_) => None,
                 Err(problem) => Some(problem),
             },
@@ -178,8 +190,8 @@ impl PageState {
         self.problem.is_some()
     }
 
-    pub(super) fn site(&self) -> Option<&str> {
-        self.site.as_deref()
+    pub(super) fn found_at(&self) -> Option<&str> {
+        self.found_at.as_deref()
     }
 
     pub(super) fn mark(&self) -> Option<&Mark> {
@@ -189,7 +201,17 @@ impl PageState {
     fn found(&mut self, reading: &Reading) {
         if self.found_at.is_none() {
             self.found_at = Some(reading.url.to_string());
-            self.site = Some(address::site_of(&reading.url));
+        }
+    }
+
+    /// Not while a change waits for its second look: the older text is no longer
+    /// what the page says on that day.
+    fn note_day(&mut self, now_ms: i64) {
+        let day = day_of(now_ms);
+        if self.check.is_none() && self.looked_on.last() != Some(&day) {
+            self.looked_on.push(day);
+            let over = self.looked_on.len().saturating_sub(DAYS_KEPT);
+            self.looked_on.drain(..over);
         }
     }
 
@@ -209,10 +231,11 @@ impl PageState {
                 Some(Check::Under(_)) | None => self.base.clone(),
             },
         };
+        let days = Days::new(day_of(now_ms), &self.looked_on);
         let soon = Next::At(now_ms + MINUTE_MS);
         let first = match self.check.take() {
             Some(Check::First(first)) => {
-                leave_out(&mut self.restless, &changes(&first, &lines));
+                leave_out(&mut self.restless, &changes(&first, &lines, &days));
                 self.settle(&lines);
                 return Ok((Verdict::Quiet, Next::AsPlanned));
             }
@@ -223,35 +246,36 @@ impl PageState {
             Some(Check::Changed(first)) => Some(first),
             Some(Check::Under(_)) | None => None,
         };
-        let base = steady(&self.base, &self.restless).0;
         let (now, left_out) = steady(&lines, &self.restless);
+        let base = with_dates(&steady(&self.base, &self.restless).0, &now, &days);
         // `base` has nothing in it any more that is left out.
         if !is_same {
             self.leaves_out = u32::try_from(left_out).unwrap_or(u32::MAX);
         }
-        let found = changes(&base, &now);
+        let found = changes(&base, &now, &days);
         if found.is_empty() {
             self.base = now;
             self.waits = false;
-            self.remember(&[]);
+            self.remember(&[], &days);
             return Ok((Verdict::Quiet, Next::AsPlanned));
         }
+        self.base.clone_from(&base);
         self.told.retain(|at| *at > now_ms - DAY_MS);
         if self.told.len() >= MAX_TOLD_PER_DAY {
             self.waits = true;
             // `base` is no longer what the site's mark stands for.
             self.mark = None;
-            self.remember(&found);
+            self.remember(&found, &days);
             return Ok((Verdict::Quiet, Next::AsPlanned));
         }
         let Some(first) = first else {
             self.check = Some(Check::Changed(lines));
             return Ok((Verdict::Quiet, soon));
         };
-        let before = changes(&base, &steady(&first, &self.restless).0);
-        let counts = |change: &&Change| before.iter().any(|before| before.says(change));
+        let before = changes(&base, &steady(&first, &self.restless).0, &days);
+        let counts = |change: &&Change| before.iter().any(|before| before.says(change, &days));
         let taken: Vec<&Change> = found.iter().filter(counts).collect();
-        self.remember(&found);
+        self.remember(&found, &days);
         let is_all = taken.len() == found.len();
         if !is_all {
             self.mark = None;
@@ -285,13 +309,14 @@ impl PageState {
     }
 
     /// Notes which places changed, and leaves out those that do all the time.
-    fn remember(&mut self, found: &[Change]) {
-        let place = |change: &Change| Place(change.above.clone(), change.now_digest());
-        let open: Vec<Place> = found.iter().map(place).collect();
+    fn remember(&mut self, found: &[Change], days: &Days) {
+        let place = |change: &Change| Place(change.above.clone(), change.now_digest(days));
         // What only waits to be told did not change again.
-        let changed = open.iter().filter(|place| !self.open.contains(place));
-        self.recent.push(changed.cloned().collect());
-        self.open = open;
+        let known = std::mem::take(&mut self.open);
+        let gone = found.iter().filter(|change| change.has_gone());
+        let changed = gone.map(place).filter(|place| !known.contains(place));
+        self.recent.push(changed.collect());
+        self.open = found.iter().map(place).collect();
         let over = self.recent.len().saturating_sub(LOOKS_KEPT);
         self.recent.drain(..over);
         let often = |change: &&Change| {
@@ -311,7 +336,9 @@ impl PageState {
     ) -> Result<(Verdict, Next), Refusal> {
         let price = match looked {
             Looked::Read(reading) => {
-                let price = price::pick(&reading.prices, limit)?.clone();
+                let (price, at) = reading.prices.pick(limit, self.price_at.as_ref())?;
+                let price = price.clone();
+                self.price_at.get_or_insert(at);
                 self.found(&reading);
                 self.mark = reading.mark;
                 price
@@ -384,7 +411,7 @@ impl PageState {
         } else {
             Verdict::Quiet
         };
-        (verdict, not_before.map_or(Next::AsPlanned, Next::At))
+        (verdict, not_before.map_or(Next::AsPlanned, Next::NotBefore))
     }
 
     fn address(&self) -> String {

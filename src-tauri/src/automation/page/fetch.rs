@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use reqwest::header::{self, HeaderMap};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 use troupe_protocol::ws::CrewPageProblem;
 use url::Url;
 
@@ -26,11 +27,17 @@ const LOOK_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 4;
 pub(super) const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ROBOTS_BYTES: usize = 256 * 1024;
+/// The longest `ETag` or date that is kept to ask again with.
+const MAX_MARK_BYTES: usize = 500;
 const ROBOTS_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 /// The longest that a "come back later" is kept.
 const MAX_WAIT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Sites remembered at once. Of more, those nobody asks now are forgotten.
 const MAX_SITES: usize = 500;
+/// Names of one site whose rules are remembered at once.
+const MAX_HOSTS: usize = 20;
+/// Pages read at once.
+const READINGS: usize = 2;
 /// Says who asks and why, so that a site can tell and say no.
 const USER_AGENT: &str = "Troupe/1.0 (looks at a page for one person; +https://usetroupe.dev)";
 const ACCEPT: &str = "text/html,application/xhtml+xml";
@@ -115,10 +122,13 @@ pub struct Mark {
 
 pub(super) struct Ask<'a> {
     pub url: &'a Url,
-    /// The site it has to stay on. `None` when it is turned on: the person
-    /// then sees where it ended.
+    /// The site it has to stay on. `None` when a person only tries an address:
+    /// they then see where it ended.
     pub within: Option<&'a str>,
     pub mark: Option<&'a Mark>,
+    /// The page was read before. Its name in this computer's network is then that
+    /// of a hotel or a train that has not let it in yet, and no answer.
+    pub is_known: bool,
 }
 
 pub(super) enum Got {
@@ -167,6 +177,8 @@ pub struct Fetcher {
     client: reqwest::Client,
     door: Door,
     sites: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Site>>>>,
+    /// Whose turn it is to be read.
+    pub(super) reading: Arc<Semaphore>,
 }
 
 enum Answer {
@@ -195,6 +207,7 @@ impl Fetcher {
             client,
             door,
             sites: Mutex::new(HashMap::new()),
+            reading: Arc::new(Semaphore::new(READINGS)),
         })
     }
 
@@ -205,6 +218,10 @@ impl Fetcher {
     }
 
     async fn follow(&self, ask: &Ask<'_>, now_ms: i64) -> Result<Got, Refusal> {
+        let not_in_yet = |refusal: Refusal| match refusal.problem {
+            CrewPageProblem::AddressRefused if ask.is_known => NO_ANSWER,
+            _ => refusal,
+        };
         let mut url = ask.url.clone();
         for _ in 0..=MAX_REDIRECTS {
             address::check(&url)?;
@@ -220,11 +237,13 @@ impl Fetcher {
                     ..NO_ANSWER
                 });
             }
-            if !self.may_look(&mut site, &url, now_ms).await? {
+            let may_look = self.may_look(&mut site, &url, now_ms).await;
+            if !may_look.map_err(not_in_yet)? {
                 return Err(CrewPageProblem::Refuses.into());
             }
             let mark = ask.mark.filter(|mark| mark.url == url.as_str());
-            match self.get(&url, mark, now_ms).await {
+            let answer = self.get(&url, mark, now_ms).await;
+            match answer.map_err(not_in_yet) {
                 Ok(Answer::Same) => return Ok(Got::Same),
                 Ok(Answer::Page { html, mark }) => {
                     return Ok(Got::Page(Fetched { url, html, mark }))
@@ -233,7 +252,7 @@ impl Fetcher {
                     if address::is_sign_in(&next) && !address::is_sign_in(ask.url) {
                         return Err(CrewPageProblem::SignInNeeded.into());
                     }
-                    url = next;
+                    url = address::without_from_where(next);
                 }
                 Err(refusal) => {
                     site.not_before = refusal.not_before.unwrap_or(0);
@@ -294,10 +313,11 @@ impl Fetcher {
         if !is_page || is_packed {
             return Err(CrewPageProblem::Unreadable.into());
         }
+        let short = |name| text_of(headers, name).filter(|text| text.len() <= MAX_MARK_BYTES);
         let mark = Mark {
             url: url.to_string(),
-            etag: text_of(headers, header::ETAG),
-            modified: text_of(headers, header::LAST_MODIFIED),
+            etag: short(header::ETAG),
+            modified: short(header::LAST_MODIFIED),
         };
         let mark = Some(mark).filter(|mark| mark.etag.is_some() || mark.modified.is_some());
         let (body, is_whole) = read_body(response, MAX_PAGE_BYTES).await?;
@@ -313,13 +333,18 @@ impl Fetcher {
     async fn may_look(&self, site: &mut Site, url: &Url, now_ms: i64) -> Result<bool, Refusal> {
         let host = url.host_str().unwrap_or_default();
         let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
-        if let Some((read_at, robots)) = site.robots.get(host) {
-            if (0..ROBOTS_FOR_MS).contains(&(now_ms - read_at)) {
-                return Ok(robots.allows(path));
-            }
+        let is_of_today =
+            |read_at: i64| (0..ROBOTS_FOR_MS).contains(&now_ms.saturating_sub(read_at));
+        site.robots.retain(|_, (read_at, _)| is_of_today(*read_at));
+        if let Some((_, robots)) = site.robots.get(host) {
+            return Ok(robots.allows(path));
         }
         let robots = self.read_robots(url).await?;
         let allows = robots.allows(path);
+        // A site may lead to another name of it at each look.
+        if site.robots.len() >= MAX_HOSTS {
+            site.robots.clear();
+        }
         site.robots.insert(host.to_string(), (now_ms, robots));
         Ok(allows)
     }

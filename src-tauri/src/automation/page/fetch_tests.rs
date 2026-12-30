@@ -30,6 +30,7 @@ impl Host {
             url: &url,
             within,
             mark,
+            is_known: mark.is_some(),
         };
         self.fetcher.fetch(&ask, now).await
     }
@@ -103,6 +104,38 @@ async fn a_name_that_stands_in_this_computer_or_its_network_is_never_asked() {
         assert_eq!(refused, CrewPageProblem::AddressRefused, "{at}");
     }
     assert!(host.site.asked().is_empty());
+}
+
+/// As in a hotel that has not let the computer in yet.
+#[tokio::test]
+async fn a_page_that_was_read_before_and_stands_in_the_network_now_gives_no_answer() {
+    let host = Host::open().await;
+    let kopi = "https://toko.example/kopi";
+    let page = Reply::html("<p>Kopi</p>").with("ETag", "\"v1\"");
+    host.site.has("toko.example/kopi", page);
+    let mark = host.page(kopi).await.mark.unwrap();
+    host.site.stands_at("toko.example", &["10.0.0.5"]);
+    // Its rules are known today, and are read again tomorrow.
+    for at in [NOW, NOW + 24 * HOUR] {
+        let refused = host.ask(kopi, None, Some(&mark), at).await.err();
+        assert_eq!(refused, Some(NO_ANSWER));
+        let new = host.ask(kopi, None, None, at).await.err();
+        assert_eq!(new.unwrap().problem, CrewPageProblem::AddressRefused);
+    }
+    assert_eq!(host.site.pages_asked().len(), 1);
+}
+
+#[tokio::test]
+async fn what_a_site_sends_beside_its_page_has_a_limit() {
+    let host = Host::open().await;
+    let long = "a".repeat(MAX_MARK_BYTES);
+    let page = Reply::html("<p>Kopi</p>").with("ETag", &format!("\"{long}\""));
+    host.site.has("toko.example/kopi", page);
+    assert!(host.page("https://toko.example/kopi").await.mark.is_none());
+    let far = format!("https://toko.example/{}", "a/".repeat(1_000));
+    host.site.has("toko.example/kopi", Reply::to(&far));
+    let refused = host.refusal("https://toko.example/kopi").await;
+    assert_eq!(refused, CrewPageProblem::AddressRefused);
 }
 
 #[tokio::test]
@@ -203,6 +236,26 @@ async fn a_site_that_says_no_to_programs_is_not_asked_for_the_page() {
     let ask = |now| host.ask("https://toko.example/kopi", None, None, now);
     assert!(ask(NOW + 23 * HOUR).await.is_err());
     assert!(ask(NOW + 24 * HOUR).await.is_ok());
+}
+
+#[tokio::test]
+async fn the_rules_of_many_names_of_a_site_do_not_add_up() {
+    let host = Host::open().await;
+    let kept = || async {
+        let site = host.fetcher.site("toko.example");
+        let site = site.lock().await;
+        site.robots.len()
+    };
+    for n in 0..2 * MAX_HOSTS {
+        let address = format!("https://t{n}.toko.example/kopi");
+        assert_eq!(host.refusal(&address).await, CrewPageProblem::Gone);
+        assert!((1..=MAX_HOSTS).contains(&kept().await));
+    }
+    let next_day = NOW + 24 * HOUR;
+    let _ = host
+        .ask("https://toko.example/kopi", None, None, next_day)
+        .await;
+    assert_eq!(kept().await, 1);
 }
 
 #[tokio::test]
