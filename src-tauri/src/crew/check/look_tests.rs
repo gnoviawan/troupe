@@ -326,8 +326,13 @@ fn two_weeks_of_the_shop_have_few_lines_and_every_wrong_one_among_them() {
         ]
     );
     let file = std::fs::read_to_string(shop.dir.path().join("crew-requests.json")).unwrap();
-    for value in ["roaster", "gmial", "8877", "2.040.000"] {
-        assert!(!file.contains(value));
+    // Whole account numbers: four digits also stand in the ids and times of the file by chance.
+    let accounts = ["8877 001 223", "8877001223", "8877 555 100", "8877555100"];
+    for value in ["roaster", "gmial", "2.040.000"]
+        .into_iter()
+        .chain(accounts)
+    {
+        assert!(!file.contains(value), "{value}");
     }
 }
 
