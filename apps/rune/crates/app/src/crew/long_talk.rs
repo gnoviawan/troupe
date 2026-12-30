@@ -78,18 +78,45 @@ impl State {
         works || self.job_running(whose).is_some() || self.jobs_waiting(Some(whose)) > 0
     }
 
-    fn offers_new_topic(&self, host: &Host) -> bool {
-        let is_long = match host {
+    /// Whether the computer says that the talk is long. It can say so a while after it started, and take
+    /// it back.
+    fn is_long_talk(&self, host: &Host) -> bool {
+        match host {
             Host::Chat(chat) => self.crew.is_long_talk(chat),
             Host::Group(id) => self.crew_ui.rooms.is_long(id),
             Host::Launcher(_) | Host::Today => false,
-        };
-        is_long
-            && self.takes_new_topic(host)
-            && !self.composer_locked(host)
-            && !self.long_talk_put_away(host)
-            && self.last_written(host).is_some_and(|at| now_ms() - at >= QUIET_MS)
-            && !self.talk_works(host)
+        }
+    }
+
+    fn talk_rests(&self, host: &Host) -> bool {
+        self.last_written(host).is_some_and(|at| now_ms() - at >= QUIET_MS) && !self.talk_works(host)
+    }
+
+    fn offers_new_topic(&self, host: &Host) -> bool {
+        let is_long = self.crew_ui.talk.long.get(host).copied().unwrap_or_else(|| self.is_long_talk(host));
+        is_long && self.takes_new_topic(host) && !self.composer_locked(host) && !self.long_talk_put_away(host) && self.talk_rests(host)
+    }
+
+    /// A talk opens with the offer or without it. It does not come while somebody reads there, because
+    /// it would push up what they read, and it goes when the talk goes on.
+    pub(crate) fn crew_long_talk_tick(&mut self) {
+        let own = self.viewing().into_iter().filter(|chat| self.crew.is_own_talk(chat)).map(Host::Chat);
+        let shown: Vec<Host> = own.chain(self.groups_on_screen().into_iter().map(Host::Group)).collect();
+        let mut long = std::mem::take(&mut self.crew_ui.talk.long);
+        long.retain(|host, _| shown.contains(host));
+        for host in shown {
+            let is_here = match &host {
+                Host::Chat(chat) => self.session.chat.loaded.contains(chat),
+                Host::Group(id) => self.crew_ui.rooms.group(id).is_some_and(|room| room.room.loaded),
+                Host::Launcher(_) | Host::Today => false,
+            };
+            if is_here {
+                let rests = self.talk_rests(&host);
+                let opened = long.entry(host).or_insert_with_key(|host| rests && self.is_long_talk(host));
+                *opened &= rests;
+            }
+        }
+        self.crew_ui.talk.long = long;
     }
 }
 

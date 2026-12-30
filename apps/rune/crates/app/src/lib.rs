@@ -1587,6 +1587,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.about_tab_poll(tx);
     changed |= state.crew_apart_tick(tx);
     changed |= state.crew_rooms_tick();
+    state.crew_long_talk_tick();
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
     state.crew_remembered_tick();

@@ -96,6 +96,46 @@ fn a_talk_that_somebody_is_in_is_left_alone() {
     assert!(!s.offers_new_topic(&shop()), "Raka is at work");
 }
 
+/// The computer can say a while after its start that a talk is long, and take it back.
+#[test]
+fn the_offer_does_not_come_or_go_while_somebody_reads() {
+    let mut s = scene(scenes::group_long_scene);
+    let away = |s: &mut State| {
+        s.crew.enter(model::crew::CrewPage::Today);
+        s.crew_long_talk_tick();
+        s.crew.enter(model::crew::CrewPage::Group { id: GROUP.into() });
+        s.crew_long_talk_tick();
+    };
+    told(&mut s, 1.0, false);
+    s.crew_long_talk_tick();
+    told(&mut s, 1.0, true);
+    s.crew_long_talk_tick();
+    assert!(!s.offers_new_topic(&shop()), "it would push up what is read");
+    away(&mut s);
+    assert!(s.offers_new_topic(&shop()), "the talk opens with it");
+    told(&mut s, 1.0, false);
+    s.crew_long_talk_tick();
+    assert!(s.offers_new_topic(&shop()));
+    told(&mut s, now_ms(), false);
+    s.crew_long_talk_tick();
+    assert!(!s.offers_new_topic(&shop()), "the talk goes on");
+    told(&mut s, 1.0, false);
+    away(&mut s);
+    assert!(!s.offers_new_topic(&shop()), "and it is not long any more");
+}
+
+#[test]
+fn a_teammates_talk_opens_with_the_offer_in_crew_and_in_code() {
+    for of in [scenes::long_scene as Scene, scenes::code_long_scene] {
+        let mut s = scene(of);
+        s.session.chat.loaded.insert(CHAT.into());
+        s.session.workspace.ready = true;
+        s.crew_long_talk_tick();
+        assert_eq!(s.crew_ui.talk.long.get(&raka()), Some(&true));
+        assert!(s.offers_new_topic(&raka()));
+    }
+}
+
 #[test]
 fn the_cross_puts_it_away_until_the_next_topic() {
     let mut rt = drawn(scenes::group_long_scene, DESKTOP);

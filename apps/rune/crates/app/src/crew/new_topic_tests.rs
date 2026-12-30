@@ -454,6 +454,31 @@ fn a_topic_that_waits_says_for_what_under_its_line() {
     }
 }
 
+/// The computer ends the work before the topic with each of these.
+#[test]
+fn what_a_topic_waits_for_can_be_ended_with_skip_stop_and_try_again() {
+    const STOP: &str = "crew_turn_stop";
+    for of in [scenes::group_waits_scene as Scene, scenes::code_group_waits_scene, scenes::group_asks_scene] {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = drawn(of, size);
+            tap_settled(&mut rt, "crew-group-skip-t-rain");
+            assert_eq!(crew_routines_tests::calls(&rt.state, STOP)[0].1, json!({"turnId": "t-rain"}), "{size:?}");
+            let turn = json!({
+                "kind": "turn", "id": "t-rain", "seq": 4, "rev": 30, "groupId": GROUP, "requestId": "m2", "memberId": "raka", "memberName": "Raka",
+                "cause": "message", "state": "stopped", "createdAt": 1, "finishedAt": 2,
+            });
+            update(&mut rt, |s| {
+                crew_routines_tests::answer(s, STOP, Ok(json!({"stopped": 1})));
+                s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [turn]}), true);
+            });
+            tap_settled(&mut rt, "crew-group-stop-all");
+            assert_eq!(crew_routines_tests::calls(&rt.state, STOP)[1].1, json!({"requestId": "m1"}), "{size:?}: the work before it");
+            tap_settled(&mut rt, "crew-group-retry-t-rain");
+            assert_eq!(crew_routines_tests::calls(&rt.state, "crew_turn_retry")[0].1, json!({"turnId": "t-rain"}), "{size:?}");
+        }
+    }
+}
+
 #[test]
 fn the_line_leaves_the_group_with_its_message() {
     let mut rt = drawn(scenes::group_topics_scene, DESKTOP);

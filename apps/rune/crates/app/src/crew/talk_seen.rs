@@ -45,6 +45,8 @@ pub(crate) struct TalkUi {
     /// one of the skills.
     pub(super) asks: bool,
     pub(super) quotes: super::reply::Quotes,
+    /// Whether a talk on screen was long when it opened (`crew_long_talk_tick`).
+    pub(super) long: BTreeMap<crate::composer::Host, bool>,
     beat: f64,
 }
 
