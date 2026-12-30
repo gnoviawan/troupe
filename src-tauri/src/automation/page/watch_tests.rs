@@ -305,6 +305,23 @@ async fn a_page_that_is_gone_is_a_failed_run_and_no_turn() {
 }
 
 #[tokio::test]
+async fn a_site_can_move_the_next_look_later_and_never_earlier() {
+    let host = host().await;
+    host.site.has(TIMETABLE, exam("201"));
+    let routine = host.turn_on(&timetable()).await;
+    host.next_look(&routine).await;
+    let mut at = host.stored(&routine).next_run_at.unwrap();
+    for (after, hours) in [("1", 1), ("60", 1), ("10800", 3)] {
+        let busy = Reply::status(503).with("Retry-After", after);
+        host.site.has(TIMETABLE, busy);
+        host.next_look(&routine).await;
+        let next = host.stored(&routine).next_run_at.unwrap();
+        assert_eq!(next, at + hours * HOUR, "Retry-After: {after}");
+        at = next;
+    }
+}
+
+#[tokio::test]
 async fn nothing_is_fetched_before_a_person_turns_it_on() {
     let host = host().await;
     host.site.has(TIMETABLE, exam("201"));

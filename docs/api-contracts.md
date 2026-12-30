@@ -1904,7 +1904,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
   worked the routine turns itself off with `over: "gave_up"`.
 - **What is fetched:** the page itself and once a day the site's `robots.txt`. No
   cookies, no pictures, no programs, one request at a time for each site. `Retry-After`
-  is kept.
+  can move the next look later, a week at most, and never earlier than planned.
 
 ### Crew initiative (C8)
 

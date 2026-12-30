@@ -82,6 +82,7 @@ impl Watched {
         // The next look comes when it was planned.
         self.now = match judged.next {
             Next::At(at) => at,
+            Next::NotBefore(at) => at.max(self.now + HOUR),
             Next::AsPlanned | Next::Never => self.now + HOUR,
         };
         (judged.verdict, judged.next)
@@ -360,7 +361,7 @@ fn a_site_is_asked_again_when_it_said() {
         problem: CrewPageProblem::NoAnswer,
         not_before: Some(at),
     };
-    assert_eq!(it.led(Err(busy)), ("quiet", Next::At(at)));
+    assert_eq!(it.led(Err(busy)), ("quiet", Next::NotBefore(at)));
 }
 
 #[test]

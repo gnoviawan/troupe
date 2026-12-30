@@ -112,6 +112,9 @@ pub(in crate::automation) enum Verdict {
 pub(in crate::automation) enum Next {
     AsPlanned,
     At(i64),
+    /// The site asks not to come sooner. That may move the planned look later and
+    /// never earlier.
+    NotBefore(i64),
     /// The routine turns itself off.
     Never,
 }
@@ -404,7 +407,7 @@ impl PageState {
         } else {
             Verdict::Quiet
         };
-        (verdict, not_before.map_or(Next::AsPlanned, Next::At))
+        (verdict, not_before.map_or(Next::AsPlanned, Next::NotBefore))
     }
 
     fn address(&self) -> String {
