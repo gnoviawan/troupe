@@ -1037,7 +1037,7 @@ Every accepted turn ends with exactly one durable, session-scoped `acp:prompt_co
 
 #### A member that went in circles
 
-In a chat of a crew member the host ends a turn itself when the member did the same step again and again with the same answer: 5 times in a row when the step failed, 10 times when it worked. It names that end `went_in_circles`, and never `cancelled`. `times` beside that name is how many times the same step came. Read the number from there, never from a constant or from `message`:
+In a chat of a crew member the host ends a turn itself when the member did the same step again and again with the same answer: 5 times in a row when the step failed, 10 times when it worked. A command that worked counts only when its folder is known (`cwd` or `workdir` in its input, or `_meta.claudeCode`). It names that end `went_in_circles`, and never `cancelled`. `times` beside that name is how many times the same step came. Read the number from there, never from a constant or from `message`:
 
 | Where | What says it |
 | --- | --- |
