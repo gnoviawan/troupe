@@ -381,7 +381,8 @@ impl State {
     /// live or unloaded chat needs none: the tab's restore loads an unloaded one.
     pub(crate) fn open_stopped_chat(&mut self, session_id: &str) {
         let stopped = self.session.chat.acp.sessions.get(session_id).is_some_and(|s| matches!(s.status, SessionStatus::Closed | SessionStatus::Error));
-        if !stopped {
+        // A failed launch has nothing on the host to open; its banner offers Retry.
+        if !stopped || self.session.chat.acp.is_failed_launch(session_id) {
             return;
         }
         log::info!("[chat] reopen a stopped chat on open");

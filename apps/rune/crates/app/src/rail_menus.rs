@@ -354,7 +354,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 /// A chat the user can rename (a host local alias): a project chat or a quick chat. An older
 /// (legacy no-project) chat is read-only.
 pub(crate) fn can_rename(chat: &Chat) -> bool {
-    chat.is_quick() || chat.project().is_some()
+    !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) && (chat.is_quick() || chat.project().is_some())
 }
 
 /// The chat row's menu, opened from its "More actions" button (a dropdown under it) or a

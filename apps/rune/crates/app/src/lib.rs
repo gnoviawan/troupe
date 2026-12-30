@@ -1208,6 +1208,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.close_top();
     }
     changed |= state.pump(now);
+    state.failed_launch_rows_tick();
     let (parked_changed, next_parked) = state.tick_parked(now);
     changed |= parked_changed;
     changed |= state.host_switcher_tick();

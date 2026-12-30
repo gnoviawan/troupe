@@ -215,3 +215,81 @@ fn messages_queued_behind_a_failed_launch_go_after_its_first_prompt_when_the_ret
         assert_eq!(sent.is_empty(), picks, "the first prompt waits for picks that are being applied");
     }
 }
+
+fn rows(s: &State, project: &str) -> Vec<(String, String)> {
+    s.session.chats.of_project(project).map(|c| (c.session_id.clone(), c.label().to_owned())).filter(|(id, _)| id.starts_with("launch-")).collect()
+}
+
+/// The host never heard of it, so its next list doesn't hold it.
+#[test]
+fn a_failed_launch_keeps_a_row_until_it_works_or_is_deleted() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.failed_launch_rows_tick();
+    assert_eq!(rows(&s, "p-a"), [(id.clone(), "go".to_owned())]);
+    let rev = s.session.chats.rev();
+    s.failed_launch_rows_tick();
+    assert_eq!(s.session.chats.rev(), rev, "nothing changed, nothing is drawn again");
+    s.session.chats.replace(Vec::new());
+    assert_eq!(rows(&s, "p-a").len(), 1, "a list of the host leaves it");
+
+    let tab = chat_tabs(&s);
+    assert_eq!(tab, [id.clone()]);
+    let leaf = model::workspace::leaves(s.session.workspace.root()).into_iter().flat_map(|l| &l.tabs).find(|t| matches!(t, model::workspace::Tab::AgentChat { .. })).map(|t| t.id().to_owned()).expect("its tab");
+    s.session.workspace.step(model::workspace::Event::RemoveTab(leaf));
+    let asked = s.session.sync.sent.len();
+    s.open_chat(&id);
+    assert_eq!(chat_tabs(&s), [id.clone()], "its row opens it again");
+    assert!(s.can_retry_failed_launch(&id));
+    let kinds: Vec<_> = s.session.sync.sent[asked..].iter().filter_map(|c| match c { Command::Call { kind, payload, .. } if payload["sessionId"] == id.as_str() => Some(*kind), _ => None }).collect();
+    assert_eq!(kinds, [], "the host is asked nothing about it");
+
+    let chat = s.session.chats.get(&id).cloned().expect("the row");
+    assert!(!crate::rail_menus::can_rename(&chat) && s.chat_arrange("p-a", &id).is_none(), "nothing is stored for it on the host");
+
+    s.retry_failed_launch(&id);
+    s.failed_launch_rows_tick();
+    assert_eq!(rows(&s, "p-a").len(), 1, "it stays while Retry starts the agent");
+    s.launch_spawned(Err(refused("boom", "failed")));
+    s.failed_launch_rows_tick();
+    assert_eq!(rows(&s, "p-a").len(), 1);
+
+    s.acp_step(model::acp::Event::DeleteHistorySession(id.clone()));
+    s.failed_launch_rows_tick();
+    assert!(rows(&s, "p-a").is_empty() && chat_tabs(&s).is_empty());
+    assert!(calls(&s, WsRequestType::DeleteSession).is_empty(), "there is nothing to delete on the host");
+}
+
+#[test]
+fn a_launch_whose_retry_works_leaves_one_row_only() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.failed_launch_rows_tick();
+    s.retry_failed_launch(&id);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.failed_launch_rows_tick();
+    assert!(rows(&s, "p-a").is_empty(), "the chat that started has its own row");
+}
+
+#[test]
+fn a_failed_quick_chat_is_listed_with_the_quick_chats() {
+    let mut s = ready();
+    failed_launch(&mut s, QUICK, refused("boom", "failed"));
+    s.failed_launch_rows_tick();
+    assert_eq!(s.session.chats.quick().map(|c| c.session_id.clone()).collect::<Vec<_>>(), [failed_id(&s)]);
+}
+
+#[test]
+fn the_apps_poll_lists_a_failed_launch() {
+    let mut rt = crate::tests::runtime_with(ready(), (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        failed_launch(s, "p-a", refused("boom", "failed"));
+        true
+    });
+    crate::tests::polled(&mut rt);
+    let id = failed_id(&rt.state);
+    assert!(rt.find(&format!("rail-chat-{id}")).is_some(), "its row is drawn");
+}
