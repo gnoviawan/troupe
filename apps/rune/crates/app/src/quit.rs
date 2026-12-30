@@ -136,6 +136,7 @@ impl State {
         self.flush_workspace_record();
         self.flush_composer_drafts();
         self.flush_terminal_layout();
+        self.flush_hidden_terminal_layouts();
         if self.prefs_save_held() {
             self.sidebar_reread_prefs_now();
         }
