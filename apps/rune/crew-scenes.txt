@@ -528,7 +528,7 @@ crew-routine-page-panel-reached
 crew-routine-page-panel-reached-light
 crew-routine-page-panel-unclear 1440x900 390x844 320x900
 crew-routine-page-price 1440x900 390x1100 320x1200
-crew-routine-page-prices 1440x1000 390x1200 320x1400
+crew-routine-page-prices 1440x1000 390x1200 320x1500
 crew-routine-page-prices-light 1440x1000 390x1200
 crew-routine-page-suggested 1440x900 390x844 320x900
 crew-routine-page-suggested-found

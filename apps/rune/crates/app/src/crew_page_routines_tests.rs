@@ -459,7 +459,10 @@ fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
     page_scenes::panel_unclear_scene(&mut s);
     let mut rt = runtime_with(s, SMALL_PHONE);
     draw(&mut rt);
-    assert!(says(&rt, "Pick the one to watch.") && !says(&rt, "There are several prices"), "the run does not say it again");
+    let panel = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-routine-panel"));
+    let panel: Vec<String> = panel.filter_map(|e| e.text).collect();
+    assert!(panel.iter().any(|words| words == "Failed") && panel.iter().any(|words| words == named), "{panel:?}");
+    assert!(!panel.iter().any(|words| words.contains("several prices")), "the run does not say it again");
 }
 
 #[test]
