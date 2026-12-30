@@ -1837,7 +1837,8 @@ and every delta of the `routines` scope. An older host refuses `kind: "page"`.
 answers `{foundAt?, changes, preview, prices: [{amount, currency, shown, beside?}]}`
 and saves nothing. `crew_page_look {routineId}` looks for a routine that is on and
 answers `{routine}`. When the page was looked at less than a minute ago, or the
-routine is off, it answers the routine as it stands. A run that this look starts comes
+routine is off, busy with a run or outside its hours, it answers the routine as it
+stands. A run that this look starts comes
 by the watch. Either can take up to a minute.
 
 A routine that watches a page has `page`, and `nextRunAt` is left out: the next look
@@ -1863,7 +1864,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 | --- | --- |
 | `page_address_refused` | not `https`, a name, password or key in it, or a computer of the host's own network |
 | `page_gone` | 404 or 410 |
-| `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 429 or 451, or a check for people) |
+| `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 451, 429 without a time to come back, or a check for people) |
 | `page_sign_in_needed` | the page is behind a sign-in |
 | `page_needs_browser` | it has almost no text until its own programs run |
 | `page_unreadable` | over 2 MB, or a picture or a PDF file and not a page |
@@ -1881,7 +1882,9 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
   all the time and is left out. No run.
 - **A change** is looked at again after a minute, and only what stayed starts a run.
   A new order of the same lines and a new date or time in a line are no change. A
-  place on the page that was told in three of five looks is left out from then on.
+  place on the page that changed at three of the last five looks is left out from
+  then on. A change of nothing but dates is therefore not told, also not one of an
+  exam's date.
 - **A price** is told once, when it is under the limit in two looks a minute apart. The
   routine then turns itself off with `over: "reached"`, in the write that records the
   run. `set_enabled` with `true` watches it again.
