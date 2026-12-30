@@ -227,7 +227,8 @@ pub fn unclear_words(prices: &[CrewPagePrice]) -> Option<String> {
         3 => "three",
         _ => return None,
     };
-    let shown: Vec<String> = prices.iter().map(price_words).collect();
+    // An amount stays on one line.
+    let shown: Vec<String> = prices.iter().map(|price| price_words(price).replace(' ', "\u{a0}")).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     let way = if choices(prices).len() > 1 { "Pick the one to watch." } else { "Troupe can watch the lowest one." };
     Some(format!("There are {count} prices now: {}. {way}", name_list(&shown)))

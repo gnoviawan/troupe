@@ -52,9 +52,9 @@ pub(in crate::crew) fn over_words(routine: &CrewRoutine) -> Option<String> {
 }
 
 /// How its page stood at the last look: "Rp 1.150.000 now", "Not changed since Monday". None before
-/// the first look.
+/// the first look, and while the page cannot be read: nobody knows then.
 pub(in crate::crew) fn stood(routine: &CrewRoutine) -> Option<String> {
-    let page = routine.page.as_ref()?;
+    let page = routine.page.as_ref().filter(|_| routine.page_problem().is_none())?;
     if let Some(price) = &page.price {
         return Some(format!("{} now", price.read_as.as_ref().unwrap_or(&price.shown)));
     }

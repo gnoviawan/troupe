@@ -444,7 +444,7 @@ fn on_sale(old: Option<&str>, new: Option<&str>) -> Value {
 
 #[test]
 fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
-    let named = "There are two prices now: Rp 1.150.000 and Rp 850.000. Pick the one to watch.";
+    let named = "There are two prices now: Rp\u{a0}1.150.000 and Rp\u{a0}850.000. Pick the one to watch.";
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(pages(&[on_sale(Some("Before"), Some("Today only"))]), size);
         draw(&mut rt);
@@ -455,6 +455,11 @@ fn two_prices_are_both_named_and_one_press_leads_to_the_choice() {
         draw(&mut rt);
         assert!(says(&rt, "Which price?"));
     }
+    let mut s = State::default();
+    page_scenes::panel_unclear_scene(&mut s);
+    let mut rt = runtime_with(s, SMALL_PHONE);
+    draw(&mut rt);
+    assert!(says(&rt, "Pick the one to watch.") && !says(&rt, "There are several prices"), "the run does not say it again");
 }
 
 #[test]

@@ -141,13 +141,14 @@ fn of_two_amounts_with_the_same_words_the_lower_one_is_the_choice() {
     let shown = |prices: &[CrewPagePrice]| choices(prices).into_iter().map(|price| price.shown.clone()).collect::<Vec<_>>();
     assert_eq!(shown(&sale), ["Rp 850.000"]);
     assert_eq!(same_price(&sale, "IDR", Some("1 kg")).map(|price| price.shown.as_str()), Some("Rp 850.000"));
+    let on_one_line = |words: &str| words.replace("Rp ", "Rp\u{a0}");
     let words = "There are two prices now: Rp 1.150.000 and Rp 850.000. Troupe can watch the lowest one.";
-    assert_eq!(unclear_words(&sale).as_deref(), Some(words));
+    assert_eq!(unclear_words(&sale), Some(on_one_line(words)));
     assert_eq!(unclear_words(&sale[..1]), None);
     let apart = [sale[0].clone(), price("Rp 300.000", 300_000, "250 g")];
     assert_eq!(shown(&apart).len(), 2);
     let words = "There are two prices now: Rp 1.150.000 and Rp 300.000. Pick the one to watch.";
-    assert_eq!(unclear_words(&apart).as_deref(), Some(words));
+    assert_eq!(unclear_words(&apart), Some(on_one_line(words)));
 }
 
 #[test]

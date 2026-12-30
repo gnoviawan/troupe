@@ -262,6 +262,7 @@ pub fn panel_scene(s: &mut State) {
 pub fn panel_changes_scene(s: &mut State) {
     let mut busy = list();
     busy["page"]["waits"] = json!(true);
+    busy["page"]["changedAt"] = json!(today(0));
     let runs = (1..=4).map(|n| {
         let mut out = run(&format!("c{n}"), ("list", "New price list for beans"), "mia", "succeeded", today(0), json!("Gayo natural is Rp 142.000 now"));
         out["trigger"] = json!("event");

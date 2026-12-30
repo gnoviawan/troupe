@@ -89,7 +89,8 @@ fn address_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> 
         .children(why)
         .children(page.led.then(|| {
             let words = format!("That address leads to {}, so Troupe watches that page.", page.url.text);
-            under(note(t, &words, touch).wrap_anywhere().key("crew-routine-led").role("status"))
+            let words = note(t, &words, touch).wrap_anywhere().key("crew-routine-led").role("status");
+            under(words).pb(if touch { 16.0 } else { 10.0 })
         }))
 }
 
@@ -228,8 +229,6 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[&CrewPagePrice], locked: 
     let c = &t.colors;
     let font = |weight: f32| sans(if touch { 15.0 } else { 12.0 }, weight, if touch { 20.0 } else { 16.0 });
     let picked = draft.page.picked_price();
-    // The words beside them begin under one another.
-    let amounts = if touch { 104.0 } else { 84.0 };
     let rows = prices.iter().enumerate().map(|(n, price)| {
         let on = picked.is_some_and(|picked| picked == *price);
         let read = price.read_as.as_ref().map(|read| format!("read as {read}"));
@@ -237,7 +236,15 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[&CrewPagePrice], locked: 
         let beside = beside.join(" · ");
         let (glyph, ink) = if on { (&i::CIRCLE_DOT, c.foreground) } else { (&i::CIRCLE, c.muted_foreground) };
         let words = text(beside.clone()).font(font(400.0)).color(c.muted_foreground);
-        let words = if touch { words.wrap().max_lines(2) } else { words.single_line().truncate_fade_width(FADE) };
+        let amount = text(price.shown.clone()).font(font(500.0)).color(c.foreground).single_line();
+        // On a phone the words have the whole width, under the amount. Beside it they begin under one another.
+        let named = if touch {
+            let words = (!beside.is_empty()).then(|| words.wrap().max_lines(3));
+            col().grow(1.0).shrink().min_w(0.0).child(amount).children(words)
+        } else {
+            let words = words.single_line().truncate_fade_width(FADE).grow(1.0).shrink().min_w(0.0);
+            row().grow(1.0).shrink().min_w(0.0).gap(10.0).items_center().child(amount.min_w(84.0).shrink_by(0.0)).child(words)
+        };
         let row = row()
             .key(format!("crew-routine-price-{n}"))
             .role("radio")
@@ -251,8 +258,7 @@ fn prices(t: &'static Tokens, draft: &Draft, prices: &[&CrewPagePrice], locked: 
             .items_center()
             .radius(6.0)
             .child(icon(glyph, 14.0).color(ink).shrink_by(0.0).a11y_hidden())
-            .child(text(price.shown.clone()).font(font(500.0)).color(c.foreground).single_line().min_w(amounts).shrink_by(0.0))
-            .child(words.grow(1.0).shrink().min_w(0.0));
+            .child(named);
         if locked {
             return row.disabled(true).opacity(0.6);
         }

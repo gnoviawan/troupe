@@ -1,6 +1,7 @@
 //! The routine panel (mockup 35): what it does, whether it is on, how its last runs went, and
 //! the way to delete it. A side pane on a desktop window, the whole window on a phone.
 
+use model::crew_routine_page::stopped_words;
 use model::crew_routines::{CrewRoutine, Missed, RoutineRun, RunStatus, Whose};
 use rune::{El, col, el, icon, row, text};
 use serde_json::json;
@@ -287,7 +288,9 @@ fn recent_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owne
     match runs {
         // Older rows stay under the refusal.
         Some(runs) if runs.failed || !runs.rows.is_empty() => {
-            let told = failing_reason(s, owner.name(), routine);
+            // The line over the buttons names the prices, and the run only says that there are several.
+            let page = routine.page_problem().filter(|_| routine.is_failing()).map(stopped_words);
+            let told = page.map(str::to_owned).or_else(|| failing_reason(s, owner.name(), routine));
             out.children(runs.rows.iter().map(|run| run_row(s, t, owner, run, told.as_deref(), touch)))
         }
         Some(runs) if runs.loaded => out.child(heading(t, "It hasn't run yet.", touch)),

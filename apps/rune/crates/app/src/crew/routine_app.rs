@@ -282,7 +282,7 @@ pub(super) fn failing_words<'a>(
                     .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                     .color(c.muted_foreground)
                     .wrap()
-                    .max_lines(if phone { 3 } else { 2 })
+                    .max_lines(if phone { 5 } else { 3 })
                     .grow(1.0)
                     .shrink()
                     .min_w(0.0),
