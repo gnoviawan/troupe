@@ -116,8 +116,14 @@ pub struct CrewPagePrice {
     pub amount: CrewAmount,
     /// ISO 4217, `IDR`.
     pub currency: String,
-    /// For a person: `Rp 1.150.000`.
+    /// For a person: `Rp 1.150.000`. In the words of the page, when it is from its
+    /// text.
     pub shown: String,
+    /// The amount as Troupe read `shown`, for a person: `$3,500` for "$3.500".
+    /// Only there when `shown` can be read in another way too. Show both, so that
+    /// a person sees a wrong reading before the page is watched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_as: Option<String>,
     /// The words that tell it from the other prices of the page, for a person to
     /// pick by. Send them back as `beside` of `when`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,6 +260,7 @@ mod tests {
                 amount: CrewAmount::of_hundredths(115_000_000).unwrap(),
                 currency: "IDR".into(),
                 shown: "Rp 1.150.000".into(),
+                read_as: None,
                 beside: None,
             }),
             ..Default::default()

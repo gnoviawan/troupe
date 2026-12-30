@@ -1834,8 +1834,13 @@ and every delta of the `routines` scope. An older host refuses `kind: "page"`.
   of an app, `event_outside_crew`.
 
 `crew_page_try {url}` looks at the page now, for a person who pressed a button. It
-answers `{foundAt?, changes, preview, prices: [{amount, currency, shown, beside?}]}`
-and saves nothing. `crew_page_look {routineId}` looks for a routine that is on and
+answers
+`{foundAt?, changes, preview, prices: [{amount, currency, shown, readAs?, beside?}]}`
+and saves nothing. `shown` is what stands on the page. `readAs` is the amount Troupe
+took from it, as a person reads it, and only there when `shown` can be read in another
+way too: `"$3.500"` with `readAs: "$3,500"`. Show both ("$3.500, read as $3,500"), so
+the person sees a wrong reading. A client that does not know `readAs` shows the page's
+words as before. `crew_page_look {routineId}` looks for a routine that is on and
 answers `{routine}`. When the page was looked at less than a minute ago, or the
 routine is off, busy with a run or outside its hours, it answers the routine as it
 stands. A run that this look starts comes
@@ -1850,7 +1855,7 @@ is no run.
 | `lookedAt?` | the last look that worked |
 | `changedAt?` | when something last changed that counts |
 | `nextLookAt?` | the next look, while the routine is on |
-| `price?` | `{amount, currency, shown, beside?}` now, for `price_under` |
+| `price?` | `{amount, currency, shown, readAs?, beside?}` now, for `price_under` |
 | `leavesOut?` | how many lines are left out because they change all the time |
 | `waits?` | `true` while a change is held back, because four were told in 24 hours |
 | `problem?` | why the page cannot be read, from when that is told until a look works |

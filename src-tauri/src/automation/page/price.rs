@@ -449,13 +449,21 @@ fn from_text(lines: &[String]) -> Vec<CrewPagePrice> {
                 .find(|line| short(line) && has_letters(line) && money_in(line).is_empty());
             let beside = [before, after].into_iter().find(|words| has_letters(words));
             let beside = beside.or(above.map(String::as_str));
+            let price = price(amount, currency, beside);
+            let is_unsure = readings.len() > 1 && !is_same_text(&shown, &price.shown);
             found.push(CrewPagePrice {
+                read_as: is_unsure.then_some(price.shown),
                 shown,
-                ..price(amount, currency, beside)
+                ..price
             });
         }
     }
     settled(found).unwrap_or_else(|lowest| vec![lowest])
+}
+
+fn is_same_text(one: &str, other: &str) -> bool {
+    let shown = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
+    shown(one) == shown(other)
 }
 
 fn has_letters(text: &str) -> bool {
@@ -470,6 +478,7 @@ fn price(amount: CrewAmount, currency: String, beside: Option<&str>) -> CrewPage
     });
     CrewPagePrice {
         shown: money(amount, &currency),
+        read_as: None,
         amount,
         currency,
         beside: beside.filter(|words| has_letters(words)),

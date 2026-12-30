@@ -259,6 +259,27 @@ fn a_price_in_the_text_is_read_as_a_person_reads_it() {
     }
 }
 
+/// "3.500" is three and a half in one country. Troupe takes the larger amount, and
+/// says so.
+#[test]
+fn an_amount_that_can_be_read_in_two_ways_says_how_it_was_read() {
+    for (text, shown, read_as) in [
+        ("$3.500", "$3.500", Some("$3,500")),
+        ("Rp 1,125 jt", "Rp 1,125 jt", Some("Rp 1.125.000.000")),
+        ("€1.200", "€1.200", Some("€1,200")),
+        // What it was read as stands there already.
+        ("Rp85.000", "Rp85.000", None),
+        ("$3,500", "$3,500", None),
+        ("12,99 €", "12,99 €", None),
+        ("Rp 1.150.000", "Rp 1.150.000", None),
+    ] {
+        let page = read(&shop(&format!("<p>{text}</p>"))).unwrap();
+        let price = &page.prices.list[0];
+        assert_eq!(price.shown, shown);
+        assert_eq!(price.read_as.as_deref(), read_as, "{text}");
+    }
+}
+
 #[test]
 fn several_prices_come_with_the_words_beside_each() {
     let page = shop(

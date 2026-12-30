@@ -4420,7 +4420,12 @@
       "payload": {
         "foundAt": "https://www.toko.example/kopi-gayo",
         "changes": true,
-        "preview": ["Kopi Gayo", "Paket 1 kg Rp 1.150.000", "Paket 250 g Rp 312.500"],
+        "preview": [
+          "Kopi Gayo",
+          "Paket 1 kg Rp 1.150.000",
+          "Paket 250 g Rp 312.500",
+          "Export 200 kg $3.500"
+        ],
         "prices": [
           {
             "amount": 1150000,
@@ -4433,6 +4438,13 @@
             "currency": "IDR",
             "shown": "Rp 312.500",
             "beside": "Paket 250 g"
+          },
+          {
+            "amount": 3500,
+            "currency": "USD",
+            "shown": "$3.500",
+            "readAs": "$3,500",
+            "beside": "Export 200 kg"
           }
         ]
       }

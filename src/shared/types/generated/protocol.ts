@@ -731,7 +731,16 @@ export type CrewPagePrice = {
   beside?: string
   /** ISO 4217, `IDR`. */
   currency: string
-  /** For a person: `Rp 1.150.000`. */
+  /**
+   * The amount as Troupe read `shown`, for a person: `$3,500` for "$3.500".
+   * Only there when `shown` can be read in another way too. Show both, so that
+   * a person sees a wrong reading before the page is watched.
+   */
+  readAs?: string
+  /**
+   * For a person: `Rp 1.150.000`. In the words of the page, when it is from its
+   * text.
+   */
   shown: string
 }
 

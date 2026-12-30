@@ -1180,8 +1180,12 @@
           "description": "ISO 4217, `IDR`.",
           "type": "string"
         },
+        "readAs": {
+          "description": "The amount as Troupe read `shown`, for a person: `$3,500` for \"$3.500\".\nOnly there when `shown` can be read in another way too. Show both, so that\na person sees a wrong reading before the page is watched.",
+          "type": "string"
+        },
         "shown": {
-          "description": "For a person: `Rp 1.150.000`.",
+          "description": "For a person: `Rp 1.150.000`. In the words of the page, when it is from its\ntext.",
           "type": "string"
         }
       },
