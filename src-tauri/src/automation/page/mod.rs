@@ -18,7 +18,7 @@ mod state;
 pub(crate) mod test_site;
 
 use serde::{Deserialize, Serialize};
-use troupe_protocol::{CrewAmount, CrewPageProblem};
+use troupe_protocol::ws::{CrewAmount, CrewPageProblem};
 use url::Url;
 
 use super::events::{hours_label, ActiveHours, RunEvent, MAX_EVERY_MS};
@@ -27,7 +27,7 @@ use super::policy::duration;
 
 pub(in crate::automation) use fetch::Refusal;
 pub(crate) use fetch::{Door, Fetcher};
-pub(in crate::automation) use look::{Looked, Reading};
+pub(in crate::automation) use look::Looked;
 pub(in crate::automation) use price::money;
 pub(in crate::automation) use state::{Judged, Next, PageState, Verdict};
 

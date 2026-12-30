@@ -3,7 +3,7 @@
 //! routine that is turned on, and for one that is.
 
 use futures::future::BoxFuture;
-use troupe_protocol::{CrewPageLookPayload, CrewPageTryPayload};
+use troupe_protocol::ws::{CrewPageLookPayload, CrewPageTryPayload};
 
 use super::crew_routines::{parse, unavailable, Refusal};
 use super::*;

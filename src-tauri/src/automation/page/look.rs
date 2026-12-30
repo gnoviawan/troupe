@@ -1,7 +1,7 @@
 //! One look at a page: fetched, and read into lines and prices.
 
 use dom_query::Document;
-use troupe_protocol::{CrewPagePrice, CrewPageProblem, CrewPageTried};
+use troupe_protocol::ws::{CrewPagePrice, CrewPageProblem, CrewPageTried};
 use url::Url;
 
 use super::fetch::{Ask, Fetched, Got, Mark, Refusal};

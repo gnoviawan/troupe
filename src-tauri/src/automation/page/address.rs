@@ -5,7 +5,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 
 use troupe_crew_words::secrets::{contains_secret, names_secret};
-use troupe_protocol::CrewPageProblem;
+use troupe_protocol::ws::CrewPageProblem;
 use url::{Host, Url};
 
 use crate::link_preview;

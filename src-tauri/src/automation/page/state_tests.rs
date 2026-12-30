@@ -1,6 +1,6 @@
 //! What a row of looks at one page leads to.
 
-use troupe_protocol::CrewAmount;
+use troupe_protocol::ws::CrewAmount;
 use url::Url;
 
 use super::*;
@@ -255,7 +255,7 @@ fn a_price_that_is_low_for_a_minute_is_not_told() {
 fn a_price_that_cannot_be_watched_is_refused_when_it_is_turned_on() {
     use CrewPageProblem::{AlreadyUnder, NoPrice, OtherCurrency, PriceUnclear};
     let it = Watched::under(900_000);
-    for (html, why) in [
+    let pages: [(String, Option<CrewPageProblem>); 5] = [
         (price("Rp 1.150.000"), None),
         (price("Rp 899.000"), Some(AlreadyUnder)),
         (price("$70"), Some(OtherCurrency)),
@@ -264,7 +264,8 @@ fn a_price_that_cannot_be_watched_is_refused_when_it_is_turned_on() {
             price("Besar Rp 1.950.000</p><p>Kecil Rp 990.000"),
             Some(PriceUnclear),
         ),
-    ] {
+    ];
+    for (html, why) in pages {
         let Looked::Read(reading) = read(&html) else {
             unreachable!()
         };

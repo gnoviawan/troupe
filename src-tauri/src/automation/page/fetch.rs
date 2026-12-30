@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use reqwest::header::{self, HeaderMap};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
-use troupe_protocol::CrewPageProblem;
+use troupe_protocol::ws::CrewPageProblem;
 use url::Url;
 
 use super::address;

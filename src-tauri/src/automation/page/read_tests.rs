@@ -1,7 +1,7 @@
 //! What Troupe reads of a page: its words, and its prices. The shops, the
 //! schools and what they sell are made up.
 
-use troupe_protocol::{CrewAmount, CrewPagePrice, CrewPageProblem};
+use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 use url::Url;
 
 use super::fetch::Fetched;

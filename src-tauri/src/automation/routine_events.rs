@@ -2,7 +2,8 @@
 //! whether its app or its page can be, and what Crew shows of it.
 
 use chrono_tz::Tz;
-use troupe_protocol::{CrewPageTried, ASK_FOR_FEWER};
+use troupe_protocol::ws::CrewPageTried;
+use troupe_protocol::ASK_FOR_FEWER;
 
 use super::engine::poll::{
     APP_NOT_CONNECTED, APP_SIGN_IN_NEEDED, APP_TOOL_MISSING, APP_TOOL_NOT_READ_ONLY,

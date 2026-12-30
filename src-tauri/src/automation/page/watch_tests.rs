@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use troupe_protocol::{CrewPageOver, CrewPageProblem};
+use troupe_protocol::ws::{CrewPageOver, CrewPageProblem};
 
 use super::test_site::{Reply, TestSite};
 use super::PageWatch;
@@ -310,7 +310,7 @@ async fn nothing_is_fetched_before_a_person_turns_it_on() {
     host.site.has(TIMETABLE, exam("201"));
     let suggested = host
         .service
-        .create_routine(ana(), draft(&timetable()))
+        .create_routine(&ana(), draft(&timetable()))
         .unwrap();
     let off = host
         .service

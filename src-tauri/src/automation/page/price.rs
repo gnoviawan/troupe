@@ -5,7 +5,7 @@
 
 use dom_query::{Document, NodeRef};
 use serde_json::{Map, Value};
-use troupe_protocol::{CrewAmount, CrewPagePrice, CrewPageProblem};
+use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 
 use super::PriceLimit;
 use crate::crew::check::money_in;

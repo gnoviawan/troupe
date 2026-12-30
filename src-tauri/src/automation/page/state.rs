@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use troupe_protocol::{CrewPageOver, CrewPagePrice, CrewPageProblem, CrewRoutinePage};
+use troupe_protocol::ws::{CrewPageOver, CrewPagePrice, CrewPageProblem, CrewRoutinePage};
 
 use super::compare::{changes, leave_out, steady, with_only, Change, Restless};
 use super::fetch::{Mark, Refusal};

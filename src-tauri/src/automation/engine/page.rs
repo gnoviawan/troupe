@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use troupe_protocol::{CrewPageProblem, CrewPageTried};
+use troupe_protocol::ws::{CrewPageProblem, CrewPageTried};
 
 use super::{new_run, Engine};
 use crate::automation::events::EventTrigger;

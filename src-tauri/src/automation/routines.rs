@@ -17,7 +17,7 @@ use super::scope::{Missed, Owner, Scope, CHAT_DEFAULT_TIMEOUT_MS};
 use super::service::{AutomationService, ServiceError, ServiceResult};
 use super::store::{RunFilter, ScopedRun};
 use crate::crew::model::MemberId;
-use troupe_protocol::ws::CrewNoteFrom;
+use troupe_protocol::ws::{CrewNoteFrom, CrewRoutinePage};
 
 /// Of one member, and of one group.
 pub const MAX_ROUTINES_PER_OWNER: usize = 32;
