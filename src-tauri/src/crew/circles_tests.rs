@@ -179,7 +179,7 @@ fn the_same_search_in_another_folder_is_another_step() {
 
 #[test]
 fn a_step_without_an_input_or_an_answer_never_counts() {
-    let input = json!({ "command": "true" });
+    let input = json!({ "command": "true", "cwd": "/home" });
     let done = json!({ "status": "completed", "content": text("ok") });
     assert!(!stops(|_| json!({ "kind": "execute" }), |_| done.clone()));
     let nothing = json!({ "kind": "execute", "rawInput": {} });
@@ -284,7 +284,8 @@ fn a_tool_of_troupe_itself_never_counts() {
 fn what_worked_counts_only_when_it_looked_at_something() {
     let ok = || json!({ "status": "completed", "content": text("ok") });
     let fails = || json!({ "status": "failed" });
-    let of_kind = |kind: &str| json!({ "kind": kind, "rawInput": { "to": "next" } });
+    let of_kind =
+        |kind: &str| json!({ "kind": kind, "rawInput": { "to": "next", "cwd": "/home" } });
     for kind in ["read", "search", "fetch", "execute"] {
         assert!(stops(|_| of_kind(kind), |_| ok()), "{kind}");
         assert!(stops(|_| of_kind(kind), |_| fails()), "{kind}");
@@ -426,7 +427,7 @@ fn what_a_command_prints_is_its_answer_however_it_is_cut() {
 /// well.
 #[test]
 fn a_command_that_worked_and_printed_nothing_never_counts() {
-    let runs = json!({ "kind": "execute", "rawInput": { "command": "press Tab" } });
+    let runs = json!({ "kind": "execute", "rawInput": { "command": "press Tab", "cwd": "/" } });
     let exit = |code: u32| json!({ "terminal_exit": { "terminal_id": "t", "exit_code": code } });
     let shows = json!([{ "type": "terminal", "terminalId": "t" }]);
     let raw = |output: Value| json!({ "status": "completed", "rawOutput": output });
@@ -457,6 +458,37 @@ fn a_command_that_worked_and_printed_nothing_never_counts() {
     assert!(!stops(|_| runs.clone(), |step| ends(1 + step / 5)));
 }
 
+/// Ten times `git pull` in ten folders, by an AI that does not say where.
+#[test]
+fn a_command_that_worked_counts_only_when_its_folder_is_known() {
+    let same = "Already up to date.";
+    let runs = |more: Value| {
+        let pull = json!({ "kind": "execute", "rawInput": { "command": "git pull" } });
+        with(pull, more)
+    };
+    let of_input = |name: &str, folder: &str| {
+        runs(json!({ "rawInput": { "command": "git pull", (name): folder } }))
+    };
+    let works = json!({ "status": "completed", "rawOutput": { "exitCode": 0, "stdout": same } });
+
+    // Cursor says nothing of it.
+    assert!(!stops(|_| runs(json!({})), |_| works.clone()));
+    assert!(!stops(|_| of_input("cwd", ""), |_| works.clone()));
+    // Codex and OpenCode name it, and Claude works in one shell.
+    assert!(stops(|_| of_input("cwd", "/shop"), |_| works.clone()));
+    assert!(stops(|_| of_input("workdir", "/shop"), |_| works.clone()));
+    let of_claude = json!({ "_meta": { "claudeCode": { "toolName": "Bash" } } });
+    assert!(stops(|_| runs(of_claude.clone()), |_| works.clone()));
+    let of_each = |step| of_input("cwd", &format!("/shop-{step}"));
+    assert!(!stops(of_each, |_| works.clone()));
+
+    // Cursor says "completed" of every end. The exit code says that it went wrong.
+    let wrong = json!({ "status": "completed", "rawOutput": { "exitCode": 1, "stderr": "No" } });
+    assert!(stops(|_| runs(json!({})), |_| wrong.clone()));
+    let fails = json!({ "status": "failed", "content": text("No") });
+    assert!(stops(|_| runs(json!({})), |_| fails.clone()));
+}
+
 /// Some AIs put something into each step that is another one every time.
 #[test]
 fn what_is_new_each_time_is_left_out_by_its_name() {
@@ -472,7 +504,7 @@ fn what_is_new_each_time_is_left_out_by_its_name() {
     });
     assert!(names_itself.any(|stops| stops));
 
-    let runs = json!({ "kind": "execute", "rawInput": { "command": "ls" } });
+    let runs = json!({ "kind": "execute", "rawInput": { "command": "ls", "cwd": "/" } });
     let ends = |notes: Value| {
         json!({ "status": "completed", "content": text("a.txt"),
                 "rawOutput": { "output": "a.txt", "metadata": notes } })

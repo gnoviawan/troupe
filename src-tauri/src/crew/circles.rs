@@ -13,6 +13,13 @@
 //! it takes more of those ([`WORKED_STEPS`]): who looks whether something is
 //! ready does the same step too.
 //!
+//! A command that worked counts only when it is known in which folder: ten times
+//! `git pull` in ten folders may print the same. Codex and OpenCode tell it with
+//! each command. Claude tells none, and works in one shell where a `cd` is a step
+//! or a part of the command. Cursor tells none, so what counts of its commands is
+//! what ended with another exit code than zero. It never says that a step failed,
+//! so that takes [`WORKED_STEPS`].
+//!
 //! An AI that does not tell the input of its steps is never stopped, and one that
 //! does not tell their answers only when they fail:
 //!
@@ -61,6 +68,8 @@ const LOOKS: [&str; 4] = ["read", "search", "fetch", "execute"];
 const SAYS_NOTHING: [&str; 3] = ["type", "status", "mimeType"];
 /// How a command ended. A zero says that nothing went wrong, and no more.
 const EXIT_CODE: [&str; 2] = ["exit_code", "exitCode"];
+/// The folder of a command, in its input.
+const FOLDER: [&str; 2] = ["cwd", "workdir"];
 /// How OpenCode writes that a command printed nothing.
 const PRINTED_NOTHING: &str = "(no output";
 
@@ -108,8 +117,9 @@ struct Step {
     is_beside: bool,
     /// It is a tool of the host itself.
     is_hosts: bool,
-    /// It is a tool of an app. Codex says that such a one is a command.
-    is_apps: bool,
+    /// In which folder a command runs. An app's tool has none, also when the AI
+    /// says that it is a command, as Codex does.
+    has_folder: bool,
 }
 
 /// What one event says of a step.
@@ -124,6 +134,8 @@ struct Heard<'a> {
 /// The end of a step, with the fingerprint of its answer when it told one.
 struct End {
     has_failed: bool,
+    /// It is a command that ended with another exit code than zero.
+    went_wrong: bool,
     answer: Option<Fingerprint>,
 }
 
@@ -267,7 +279,7 @@ impl Step {
             has_printed: false,
             is_beside,
             is_hosts: false,
-            is_apps: false,
+            has_folder: false,
         }
     }
 
@@ -283,8 +295,9 @@ impl Step {
             self.kind = kind.to_string();
         }
         self.is_hosts |= is_hosts_own(tool, &self.kind);
-        let called = &tool["rawInput"];
-        self.is_apps |= called["server"].is_string() && called["tool"].is_string();
+        let mut folders = FOLDER.iter().map(|name| &tool["rawInput"][*name]);
+        self.has_folder |= tool["_meta"]["claudeCode"].is_object()
+            || folders.any(|folder| folder.as_str().is_some_and(|folder| !folder.is_empty()));
         self.title = title.or(self.title);
         self.input = input.or(self.input);
         self.places = places.or(self.places);
@@ -302,7 +315,8 @@ impl Step {
     fn print(self, end: &End) -> Option<Fingerprint> {
         let input = self.input?;
         let has_answer = end.answer.is_some() || self.has_printed;
-        let looks = !self.is_apps && LOOKS.contains(&self.kind.as_str());
+        let is_placed = self.kind != "execute" || self.has_folder || end.went_wrong;
+        let looks = is_placed && LOOKS.contains(&self.kind.as_str());
         if !end.has_failed && !(looks && has_answer) {
             return None;
         }
@@ -328,7 +342,12 @@ impl<'a> Heard<'a> {
         };
         let exit = &tool["_meta"]["terminal_exit"]["exit_code"];
         let exit = if *exit == 0 { &Value::Null } else { exit };
-        let notes = tool["rawOutput"]["metadata"].as_object();
+        let output = &tool["rawOutput"];
+        let codes = EXIT_CODE.iter().map(|name| &output[*name]);
+        let went_wrong = codes
+            .chain([exit])
+            .any(|code| code.is_number() && *code != 0);
+        let notes = output["metadata"].as_object();
         Self {
             tool,
             title: Marks::of(&[&tool["title"]], id, None),
@@ -336,7 +355,8 @@ impl<'a> Heard<'a> {
             places: Marks::of(&[&tool["locations"]], id, None),
             end: has_failed.map(|has_failed| End {
                 has_failed,
-                answer: Marks::of(&[&tool["rawOutput"], &tool["content"], exit], id, notes),
+                went_wrong,
+                answer: Marks::of(&[output, &tool["content"], exit], id, notes),
             }),
         }
     }
