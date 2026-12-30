@@ -14,6 +14,31 @@ fn a_public_page_is_taken_as_it_was_pasted() {
 }
 
 #[test]
+fn a_link_from_a_search_or_an_advert_is_the_page_without_what_was_added() {
+    let added = "srsltid=AfmBOoq7Rk2Vx9LwZt4Nc8Pd1Hs6Yb3";
+    for (text, page) in [
+        (
+            format!("https://toko.example/kopi?{added}"),
+            "https://toko.example/kopi",
+        ),
+        (
+            format!("https://toko.example/kopi?ukuran=1%20kg&{added}&warna=a+b#ulasan"),
+            "https://toko.example/kopi?ukuran=1%20kg&warna=a+b#ulasan",
+        ),
+        (
+            "https://toko.example/kopi?gclid=EAIaIQobChMI9vK2mQ7xR4tZ&fbclid=IwAR0fK2mQ7xR4tZ8wB1"
+                .into(),
+            "https://toko.example/kopi",
+        ),
+    ] {
+        let read = read(&text).map(|url| url.to_string());
+        assert_eq!(read, Ok(page.to_string()), "{text}");
+    }
+    let other = format!("https://toko.example/kopi?{added}&access_token=abc");
+    assert_eq!(read(&other), Err(CrewPageProblem::AddressRefused));
+}
+
+#[test]
 fn an_address_that_says_more_than_where_a_page_is_is_refused() {
     let long = format!("https://toko.example/{}", "a".repeat(MAX_ADDRESS_BYTES));
     for text in [

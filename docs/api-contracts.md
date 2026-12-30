@@ -1867,7 +1867,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 
 | Code | |
 | --- | --- |
-| `page_address_refused` | not `https`, a name, password or key in it, or a computer of the host's own network |
+| `page_address_refused` | not `https`, a name, password or key in it, over 2,000 bytes, or a computer of the host's own network. What a search or an advert adds (`srsltid`, `gclid`, `fbclid`) is taken off and not refused |
 | `page_gone` | 404 or 410 |
 | `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 451, 429 without a time to come back, or a check for people) |
 | `page_sign_in_needed` | the page is behind a sign-in |

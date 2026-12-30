@@ -14,6 +14,12 @@ use crate::mcp_server_icon::registrable_domain;
 
 /// Longer than any page a person copies.
 const MAX_ADDRESS_BYTES: usize = 2_000;
+/// What a search or an advert adds to a link to tell who came from it. It looks
+/// like a key, and the page is the same without it.
+const FROM_WHERE: [&str; 11] = [
+    "srsltid", "gclid", "gbraid", "wbraid", "dclid", "fbclid", "msclkid", "ttclid", "twclid",
+    "yclid", "igshid",
+];
 /// Parts of an address where a site asks who is there.
 const SIGN_IN: [&str; 12] = [
     "login", "log-in", "log_in", "logon", "signin", "sign-in", "sign_in", "masuk", "sso",
@@ -27,14 +33,31 @@ pub(in crate::automation) fn read(text: &str) -> Result<Url, CrewPageProblem> {
         .then(|| Url::parse(text).ok())
         .flatten()
         .ok_or(CrewPageProblem::AddressRefused)?;
+    let url = without_from_where(url);
     check(&url)?;
     Ok(url)
+}
+
+/// `url` without what only says who came from where.
+pub(super) fn without_from_where(mut url: Url) -> Url {
+    let is_added = |part: &str| {
+        let name = part.split('=').next().unwrap_or_default();
+        FROM_WHERE.contains(&name)
+    };
+    let Some(query) = url.query().filter(|query| query.split('&').any(is_added)) else {
+        return url;
+    };
+    let kept: Vec<&str> = query.split('&').filter(|part| !is_added(part)).collect();
+    let kept = kept.join("&");
+    url.set_query(Some(kept.as_str()).filter(|kept| !kept.is_empty()));
+    url
 }
 
 /// Whether `url` may be asked for at all. The addresses behind its name are
 /// checked at every lookup, by [`is_open`].
 pub(super) fn check(url: &Url) -> Result<(), CrewPageProblem> {
-    let is_plain = url.scheme() == "https"
+    let is_plain = url.as_str().len() <= MAX_ADDRESS_BYTES
+        && url.scheme() == "https"
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none();

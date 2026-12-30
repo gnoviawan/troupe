@@ -67,6 +67,7 @@ impl Fetcher {
             url: &url,
             within: Some(&site),
             mark: state.mark(),
+            is_known: state.found_at().is_some(),
         };
         match self.fetch(&ask, now_ms).await? {
             Got::Same => Ok(Looked::Same),
@@ -85,6 +86,7 @@ impl Fetcher {
             url: &url,
             within: None,
             mark: None,
+            is_known: false,
         };
         let page = match self.fetch(&ask, now_ms).await? {
             Got::Same => return Err(CrewPageProblem::NoAnswer.into()),

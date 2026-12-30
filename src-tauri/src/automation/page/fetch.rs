@@ -27,6 +27,8 @@ const LOOK_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 4;
 pub(super) const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ROBOTS_BYTES: usize = 256 * 1024;
+/// The longest `ETag` or date that is kept to ask again with.
+const MAX_MARK_BYTES: usize = 500;
 const ROBOTS_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 /// The longest that a "come back later" is kept.
 const MAX_WAIT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -124,6 +126,9 @@ pub(super) struct Ask<'a> {
     /// they then see where it ended.
     pub within: Option<&'a str>,
     pub mark: Option<&'a Mark>,
+    /// The page was read before. Its name in this computer's network is then that
+    /// of a hotel or a train that has not let it in yet, and no answer.
+    pub is_known: bool,
 }
 
 pub(super) enum Got {
@@ -213,6 +218,10 @@ impl Fetcher {
     }
 
     async fn follow(&self, ask: &Ask<'_>, now_ms: i64) -> Result<Got, Refusal> {
+        let not_in_yet = |refusal: Refusal| match refusal.problem {
+            CrewPageProblem::AddressRefused if ask.is_known => NO_ANSWER,
+            _ => refusal,
+        };
         let mut url = ask.url.clone();
         for _ in 0..=MAX_REDIRECTS {
             address::check(&url)?;
@@ -228,11 +237,13 @@ impl Fetcher {
                     ..NO_ANSWER
                 });
             }
-            if !self.may_look(&mut site, &url, now_ms).await? {
+            let may_look = self.may_look(&mut site, &url, now_ms).await;
+            if !may_look.map_err(not_in_yet)? {
                 return Err(CrewPageProblem::Refuses.into());
             }
             let mark = ask.mark.filter(|mark| mark.url == url.as_str());
-            match self.get(&url, mark, now_ms).await {
+            let answer = self.get(&url, mark, now_ms).await;
+            match answer.map_err(not_in_yet) {
                 Ok(Answer::Same) => return Ok(Got::Same),
                 Ok(Answer::Page { html, mark }) => {
                     return Ok(Got::Page(Fetched { url, html, mark }))
@@ -241,7 +252,7 @@ impl Fetcher {
                     if address::is_sign_in(&next) && !address::is_sign_in(ask.url) {
                         return Err(CrewPageProblem::SignInNeeded.into());
                     }
-                    url = next;
+                    url = address::without_from_where(next);
                 }
                 Err(refusal) => {
                     site.not_before = refusal.not_before.unwrap_or(0);
@@ -302,10 +313,11 @@ impl Fetcher {
         if !is_page || is_packed {
             return Err(CrewPageProblem::Unreadable.into());
         }
+        let short = |name| text_of(headers, name).filter(|text| text.len() <= MAX_MARK_BYTES);
         let mark = Mark {
             url: url.to_string(),
-            etag: text_of(headers, header::ETAG),
-            modified: text_of(headers, header::LAST_MODIFIED),
+            etag: short(header::ETAG),
+            modified: short(header::LAST_MODIFIED),
         };
         let mark = Some(mark).filter(|mark| mark.etag.is_some() || mark.modified.is_some());
         let (body, is_whole) = read_body(response, MAX_PAGE_BYTES).await?;
