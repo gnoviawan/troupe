@@ -334,7 +334,7 @@ fn jobs_today(s: &State, member: &str) -> Option<String> {
     let count = runs
         .rows
         .iter()
-        .filter(|run| run.member_id == member && run.started_at >= midnight && run.status != RunStatus::Skipped)
+        .filter(|run| run.whose.member() == Some(member) && run.started_at >= midnight && run.status != RunStatus::Skipped)
         .count();
     Some(match (runs_cut(&runs.rows, midnight), count) {
         (true, count) => format!("{count}+ jobs"),
@@ -455,7 +455,7 @@ fn mark(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El> {
 /// The last routine they finished this week: "Finished “Weekly report”, 2 h ago".
 fn finished(s: &State, member: &str) -> Option<String> {
     let runs = s.crew_ui.routines.runs(&RunsOf::Week)?;
-    let done = runs.rows.iter().filter(|run| run.member_id == member && run.status == RunStatus::Succeeded);
+    let done = runs.rows.iter().filter(|run| run.whose.member() == Some(member) && run.status == RunStatus::Succeeded);
     let last = done.max_by_key(|run| run.at()).filter(|run| !run.routine_name.is_empty())?;
     let age = model::crew_requests::age(last.at().max(0) as u64, now_ms() as u64);
     Some(format!("Finished “{}”, {age}", last.routine_name))

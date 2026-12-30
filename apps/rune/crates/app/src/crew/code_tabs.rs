@@ -142,14 +142,20 @@ impl State {
     /// Crew's pages and groups that Code has on screen: what each pane shows, or the view over
     /// the panes.
     pub(crate) fn code_crew_on_screen(&self) -> Vec<Shown<'_>> {
+        match &self.new_chat.quick {
+            Some(view) if self.code_on_screen() => view_shown(view).into_iter().collect(),
+            _ => self.code_tabs_on_screen().into_iter().filter_map(shown).collect(),
+        }
+    }
+
+    fn code_on_screen(&self) -> bool {
         let ssh = self.ssh.model.workspace_open && self.ssh_available();
-        if self.crew.mode != WorkspaceMode::Code || self.route != Route::Workspace || ssh {
-            return Vec::new();
-        }
-        if let Some(view) = &self.new_chat.quick {
-            return view_shown(view).into_iter().collect();
-        }
-        if !self.workspace_settled() {
+        self.crew.mode == WorkspaceMode::Code && self.route == Route::Workspace && !ssh
+    }
+
+    /// The tab each of Code's panes shows. None under a view that lies over the panes.
+    pub(super) fn code_tabs_on_screen(&self) -> Vec<&Tab> {
+        if !self.code_on_screen() || self.new_chat.quick.is_some() || !self.workspace_settled() {
             return Vec::new();
         }
         let tree = self.session.workspace.tree();
@@ -163,7 +169,7 @@ impl State {
                 .iter()
                 .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
         });
-        active.filter_map(shown).collect()
+        active.collect()
     }
 
     /// The one that takes the keyboard: the active pane's, or the view over the panes.
@@ -522,6 +528,7 @@ impl State {
         if self.crew.mode == WorkspaceMode::Code
             && (routines.panel.is_some() || routines.dialog.is_some())
             && !self.routine_over_its_answer()
+            && !self.code_automations_on()
             && !self
                 .code_crew_on_screen()
                 .iter()

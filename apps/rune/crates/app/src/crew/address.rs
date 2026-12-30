@@ -357,8 +357,8 @@ impl State {
         let over = crew || self.new_chat.quick == Some(QuickView::Crew(CrewTab::Hire));
         let today = self.on_today();
         let skill = self.shown_skill_sheet().is_some_and(|sheet| page || sheet.over != Over::Abilities);
-        // One that was suggested in a chat is over that chat too.
-        let routine = page || self.routine_over_its_answer();
+        // One that was suggested in a chat is over that chat too, and one of the Automations tab over that.
+        let routine = page || self.routine_over_its_answer() || self.code_automations_on();
         let ui = &mut self.crew_ui;
         let ideas = &mut ui.initiative;
         // The questions and the menus are over the sheets.

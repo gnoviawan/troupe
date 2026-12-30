@@ -494,6 +494,8 @@ mod web {
     use wasm_bindgen::prelude::Closure;
     use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
+    use crate::push_platform::bridge;
+
     type Clicks = Rc<RefCell<VecDeque<String>>>;
 
     thread_local! {
@@ -531,12 +533,22 @@ mod web {
     }
 
     fn show(notice: &Notice, clicks: Clicks, wake: Option<Waker>) {
+        // The push of the same news is on this device already.
+        if notice.id.as_deref().is_some_and(bridge::has_come) {
+            return;
+        }
         let options = NotificationOptions::new();
         options.set_body(&notice.body);
+        if let Some(id) = &notice.id {
+            options.set_tag(id);
+        }
         let Ok(shown) = Notification::new_with_options(&notice.title, &options) else {
             log::warn!("[notify] the browser refused the notification");
             return;
         };
+        if let Some(id) = &notice.id {
+            bridge::is_shown(id, shown.as_ref());
+        }
         let target = notice.target.as_ref().map(model::notify::Target::encode);
         let on_click = Closure::<dyn FnMut()>::new(move || {
             if let Some(window) = web_sys::window() {

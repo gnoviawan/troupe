@@ -110,6 +110,8 @@ impl GroupRoom {
             return Some(LastMessage::StopAndEdit(kept.line.clone()));
         }
         Some(match self.room.unread_request() {
+            // Nobody typed it, so there is nothing to give back.
+            Some(message) if message.routine.is_some() => LastMessage::Stop,
             Some(_) if self.room.can_take_back => LastMessage::TakeBack,
             Some(_) => LastMessage::StopAndEdit(words::stays(&[])),
             None => LastMessage::Stop,

@@ -187,6 +187,11 @@ pub fn view(
                 content = content.children(knows);
                 continue;
             }
+            // Unless the group's routine posted it.
+            if let Some(posted) = super::routines::posted::in_chat(s, look, &post, &message.id, &time) {
+                content = content.child(posted).children(knows);
+                continue;
+            }
             words = post.body.to_owned();
         }
         let via = model::crew_via::of(message);
@@ -461,7 +466,7 @@ pub(super) fn tool_at(tool: &Object) -> f64 {
     tool.get("timestamp").and_then(serde_json::Value::as_f64).unwrap_or(0.0)
 }
 
-fn clock(ms: f64) -> String {
+pub(super) fn clock(ms: f64) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
         chrono::DateTime::from_timestamp_millis(ms as i64)
@@ -511,7 +516,7 @@ pub(super) fn marker_time(look: Look, time: &str) -> El {
 /// The start of a turn the host began, such as a routine's run or a hand-off: a work row in place
 /// of the message it posted. What it asked stands under it where `all` is shown. An idea shows that
 /// always, unless its title says it all: the person started it, perhaps in their own words.
-fn post_marker(s: &State, look: Look, post: &Post<'_>, id: &str, time: &str, all: bool) -> El {
+pub(super) fn post_marker(s: &State, look: Look, post: &Post<'_>, id: &str, time: &str, all: bool) -> El {
     let slug = match post.kind {
         Kind::Routine => "routine",
         Kind::Group => "group",

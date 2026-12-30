@@ -16,7 +16,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::handoffs::{HandOffsUi, Of};
 use super::local_time;
-use super::routine_parts::{NOT_READ, hand_offs_failed, held, read_failed, row_words, runs_failed, time};
+use super::routine_parts::{NOT_READ, hand_offs_failed, read_failed, row_words, runs_failed, time};
+use super::routines::whose::{self, Owner};
 use super::routines::{Runs, RunsOf};
 use crate::State;
 
@@ -88,11 +89,12 @@ pub(super) struct Line {
     pub at: String,
 }
 
-pub(super) fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, said: Line, phone: bool) -> El {
+pub(super) fn line<'a>(s: &State, t: &'static Tokens, key: String, whose: impl Into<Owner<'a>>, said: Line, phone: bool) -> El {
+    let owner: Owner = whose.into();
     let c = &t.colors;
     let Line { words, under, at } = said;
     let more = under.as_ref().map(|under| format!(", {under}")).unwrap_or_default();
-    let label = format!("{}: {words}{more}, {at}", m.name);
+    let label = format!("{}: {words}{more}, {at}", owner.name());
     let words = row_words(words, phone).color(c.secondary_foreground).wrap().max_lines(2);
     let under = under.map(|under| row_words(under, phone).color(c.muted_foreground).single_line());
     row()
@@ -108,7 +110,7 @@ pub(super) fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberVie
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.row_hover)
-        .child(super::member_view::avatar(s, m, if phone { 24.0 } else { 20.0 }, ui::crew_face::Motion::Still))
+        .child(owner.face(s, if phone { 24.0 } else { 20.0 }, c.background))
         .child(col().key("words").grow(1.0).min_w(0.0).child(words).children(under))
         .child(row().w(TIME).shrink_by(0.0).justify_end().child(time(t, at, phone)))
 }
@@ -171,10 +173,10 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
         .crew_ui
         .routines
         .list
-        .coming_up(now, COMING_UP, |id, at| member(s, id).is_none() || held(s, id, at))
+        .coming_up(now, COMING_UP, |routine, at| whose::held(s, routine, at))
         .into_iter()
         .filter_map(|(at, routine)| {
-            let m = member(s, &routine.member_id)?;
+            let owner = Owner::of(s, &routine.whose)?;
             let id = routine.id.clone();
             let key = format!("crew-today-slot-{id}-{at}");
             let said = Line {
@@ -182,18 +184,19 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
                 under: local_time::slot_day(at, now),
                 at: local_time::clock(at),
             };
-            let row = line(s, t, key, m, said, phone);
+            let row = line(s, t, key, owner, said, phone);
             Some((at, row.on_press(move |s: &mut State| s.open_routine(&id))))
         })
         .chain(later)
         .collect();
     rows.sort_by_key(|(at, _)| *at);
     if rows.is_empty() {
-        let paused = !s.crew_ui.routines.list.coming_up(now, 1, |id, _| member(s, id).is_none()).is_empty();
+        let paused = !s.crew_ui.routines.list.coming_up(now, 1, |routine, _| Owner::of(s, &routine.whose).is_none()).is_empty();
         let crew = u64::try_from(now).is_ok_and(|now| s.crew.paused_at(now));
         let words = match (paused, crew) {
             (false, _) => "Nothing scheduled yet.",
             (true, true) => "Nothing runs while your crew is paused.",
+            (true, false) if unanswered(s) => "Nobody answers for the routines coming up.",
             (true, false) => "Everyone with a routine coming up is paused.",
         };
         return vec![quiet(t, words, phone)];
@@ -201,14 +204,23 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
     rows.into_iter().take(COMING_UP).map(|(_, row)| row).collect()
 }
 
+/// Whether every routine that is on stops because nobody answers in its group.
+fn unanswered(s: &State) -> bool {
+    let mut on = s.crew_ui.routines.list.all().iter().filter(|r| r.enabled && !r.proposed).peekable();
+    on.peek().is_some() && on.all(|routine| whose::nobody(s, routine))
+}
+
 /// A line of Done today: one thing, however often it was done.
 struct Done<'a> {
     at: i64,
     id: &'a str,
-    member: &'a CrewMemberView,
+    /// Who did it, or the group whose routine it was.
+    owner: Owner<'a>,
     words: String,
     /// The group it was done in. Else a press opens the member's chat.
     group: Option<&'a str>,
+    /// The run of a group's routine: a press opens its answer.
+    run: Option<&'a str>,
     times: usize,
     /// The job it is, or the one its answer offers to go on with. A press opens that card.
     job: Option<&'a str>,
@@ -230,28 +242,29 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
             return None;
         }
         let offer = job.map(|job| job.work).filter(|work| !crew_works::is_over(work));
-        let member = member(s, &run.member_id)?;
+        let owner = Owner::of(s, &run.whose)?;
+        let group = owner.group().map(|group| group.id.as_str());
         let words = match run.routine_name.trim() {
             "" => "A routine".to_owned(),
             name => name.to_owned(),
         };
         let far = offer.map(|work| count(work).map_or_else(|| "Not done yet".to_owned(), |count| format!("{count} so far")));
-        Some(Done { at: run.at(), id: &run.run_id, member, words, group: None, times: 1, job: offer.map(|work| work.id.as_str()), far })
+        Some(Done { at: run.at(), id: &run.run_id, owner, words, group, run: group.map(|_| run.run_id.as_str()), times: 1, job: offer.map(|work| work.id.as_str()), far })
     });
     // What a routine's run handed off is part of that run's own line.
     let ran_turn = |turn: &str| turn.strip_prefix("routine-").is_some_and(|id| runs.iter().any(|run| run.run_id == id));
     let of_job = |turn: &str| jobs.iter().any(|job| job.speaks_for_its_rounds() && has_turn(job.work, turn));
     let listed = |turn: &str| ran_turn(turn) || of_job(turn);
     let handed = finished(s.crew_ui.hand_offs.rows(&Of::Everyone), midnight, listed).into_iter().filter_map(|done| {
-        let member = member(s, done.member())?;
+        let owner = Owner::Member(member(s, done.member())?);
         let group = done.group_id().filter(|id| s.group_named(id).is_some());
-        Some(Done { at: done.at, id: done.id(), member, words: done.title(), group, times: 1, job: None, far: None })
+        Some(Done { at: done.at, id: done.id(), owner, words: done.title(), group, run: None, times: 1, job: None, far: None })
     });
     let ended = jobs.iter().filter(|job| job.stand == Stand::Done).filter_map(|job| {
         let at = job.work.ended_at.map(ms).filter(|at| *at >= midnight)?;
         let (words, far) = (job.work.goal.trim().to_owned(), result(job.work));
         let id = job.work.id.as_str();
-        Some(Done { at, id, member: job.member, words, group: job.group.map(|group| group.id.as_str()), times: 1, job: Some(id), far })
+        Some(Done { at, id, owner: Owner::Member(job.member), words, group: job.group.map(|group| group.id.as_str()), run: None, times: 1, job: Some(id), far })
     });
     let mut all: Vec<Done<'_>> = ran.chain(handed).chain(ended).collect();
     all.sort_by_key(|done| std::cmp::Reverse(done.at));
@@ -259,7 +272,7 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     for done in all {
         let same = |row: &Done<'_>| {
             let once = row.job.is_some() || done.job.is_some();
-            !once && row.member.id == done.member.id && row.words == done.words && row.group == done.group
+            !once && row.owner.is(done.owner) && row.words == done.words && row.group == done.group
         };
         match rows.iter().position(same) {
             Some(at) => rows[at].times += 1,
@@ -323,8 +336,8 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     for row in done.iter().take(DONE) {
         let key = format!("crew-today-done-{}", row.id);
         // The same work in a group and in the member's own chat is two lines: one says which group.
-        let twin = done.iter().any(|other| other.id != row.id && other.member.id == row.member.id && other.words == row.words);
-        let place = row.group.filter(|_| twin).and_then(|id| s.group_named(id)).map(|group| group.name.clone());
+        let twin = done.iter().any(|other| other.id != row.id && other.owner.is(row.owner) && other.words == row.words);
+        let place = row.group.filter(|_| twin && row.run.is_none()).and_then(|id| s.group_named(id)).map(|group| group.name.clone());
         let times = (row.times > 1).then(|| format!("{} times", row.times));
         let under: Vec<String> = place.into_iter().chain(row.far.clone()).chain(times).collect();
         let said = Line {
@@ -332,14 +345,19 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
             under: (!under.is_empty()).then(|| under.join(" · ")),
             at: local_time::clock(row.at),
         };
-        let line = line(s, t, key, row.member, said, phone);
-        out = out.child(match (row.job.map(str::to_owned), row.group.map(str::to_owned)) {
-            (Some(id), _) => line.on_press(move |s: &mut State| s.open_job(&id)),
-            (None, Some(id)) => line.on_press(move |s: &mut State| s.open_group_here(&id)),
-            (None, None) => {
-                let id = row.member.id.clone();
+        let line = line(s, t, key, row.owner, said, phone);
+        let run = row.run.map(str::to_owned);
+        out = out.child(match (row.job.map(str::to_owned), row.group.map(str::to_owned), row.owner) {
+            (Some(id), ..) => line.on_press(move |s: &mut State| s.open_job(&id)),
+            (None, Some(id), _) => line.on_press(move |s: &mut State| match &run {
+                Some(run) => s.open_group_at_run(&id, run),
+                None => s.open_group_here(&id),
+            }),
+            (None, None, Owner::Member(member)) => {
+                let id = member.id.clone();
                 line.on_press(move |s: &mut State| s.open_crew_member(&id))
             }
+            (None, None, Owner::Group(_)) => line,
         });
     }
     let more = (done.len() > DONE).then(|| {

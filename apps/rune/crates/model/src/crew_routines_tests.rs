@@ -44,9 +44,55 @@ fn a_frame_replaces_the_whole_list_and_says_what_is_new() {
     ran["lastRun"] = json!({"runId": "r", "status": "failed", "finishedAt": 5});
     ran["unseenFailures"] = json!(1);
     let news = routines.replace(&json!({"routines": [ran, fresh]})).expect("a frame");
-    assert_eq!(news, [("leo".to_owned(), "fresh".to_owned())]);
+    assert_eq!(news, [(Whose::Member("leo".into()), "fresh".to_owned())]);
     assert_eq!(routines.get("a").map(|r| r.unseen_failures), Some(1));
     assert!(routines.get("old").is_none(), "a routine missing from the frame is gone");
+}
+
+fn of_group(id: &str, group: &str) -> Value {
+    let mut out = routine(id, "");
+    out.as_object_mut().expect("a routine").remove("memberId");
+    out["groupId"] = json!(group);
+    out
+}
+
+#[test]
+fn a_groups_routines_come_beside_the_teammates() {
+    let mut routines = Routines::default();
+    let mut plan = of_group("plan", "shop");
+    plan["answers"] = json!("raka");
+    let own = [routine("a", "mia")];
+    routines.replace(&json!({"routines": own, "groupRoutines": [plan]})).expect("a frame");
+    assert!(routines.for_groups());
+    let plan = routines.get("plan").expect("the group's");
+    assert_eq!((plan.whose.group(), plan.whose.member(), plan.answers.as_deref()), (Some("shop"), None, Some("raka")));
+    assert_eq!((routines.of("mia").len(), routines.of_group("shop").len(), routines.of_group("mia").len()), (1, 1, 0));
+
+    let mut asks = of_group("asks", "shop");
+    asks["proposed"] = json!(true);
+    let news = routines.replace(&json!({"routines": own, "groupRoutines": [asks]})).expect("a frame");
+    assert_eq!(news, [(Whose::Group("shop".into()), "asks".to_owned())]);
+}
+
+/// An older host leaves the key out. One that has it and no routine in it can take the first.
+#[test]
+fn a_host_says_whether_it_has_routines_for_groups() {
+    let mut routines = list(&[routine("a", "mia")]);
+    assert!(!routines.for_groups());
+    routines.replace(&json!({"routines": [], "groupRoutines": []})).expect("a frame");
+    assert!(routines.for_groups());
+}
+
+#[test]
+fn a_run_of_a_group_names_the_group_and_why_it_did_not_go() {
+    let runs = parse_runs(&json!({"runs": [
+        {"runId": "r", "routineId": "plan", "groupId": "shop", "status": "skipped", "stopReason": "archived"},
+        {"runId": "q", "routineId": "plan", "groupId": "shop", "status": "failed", "stopReason": "nobody_answers"},
+    ]}));
+    let lines: Vec<String> = runs.iter().map(|run| run.line("Shop team", |_| String::new())).collect();
+    assert_eq!(lines, ["Archived, didn't run", "Nobody answers in Shop team"]);
+    assert_eq!(runs[0].whose, Whose::Group("shop".into()));
+    assert_eq!(runs[0].whose.on_wire(), ("groupId", "shop"));
 }
 
 #[test]
@@ -88,12 +134,12 @@ fn coming_up_has_each_routine_once_with_its_next_slot() {
     let mut proposed = with("proposed", &[12]);
     proposed["proposed"] = json!(true);
     let routines = list(&[with("a", &[5, 20, 40]), with("b", &[30]), off, proposed]);
-    let next = |held: fn(&str, i64) -> bool| -> Vec<i64> {
+    let next = |held: fn(&CrewRoutine, i64) -> bool| -> Vec<i64> {
         routines.coming_up(10, 3, held).into_iter().map(|(at, _)| at).collect()
     };
     assert_eq!(next(|_, _| false), [20, 30]);
     assert_eq!(next(|_, at| at < 30), [30, 40], "the crew is paused until then");
-    assert!(next(|member, _| member == "mia").is_empty());
+    assert!(next(|routine, _| routine.whose.member() == Some("mia")).is_empty());
 }
 
 #[test]

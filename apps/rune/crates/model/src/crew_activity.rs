@@ -9,7 +9,7 @@ use crate::crew_activity_told::{Learned, Limited, Moved, Noted};
 use crate::crew_handoffs::{Capped, HandOffs, Handed, failed_words};
 use crate::crew_requests::{ApprovalRequest, RequestState};
 use crate::crew_rooms::Turn;
-use crate::crew_routines::{RoutineRun, RunStatus};
+use crate::crew_routines::{RoutineRun, RunStatus, Whose};
 use crate::crew_works_told::{self as works, Stand};
 
 /// How far back the feed goes.
@@ -134,8 +134,9 @@ pub fn requests_cut(requests: &[ApprovalRequest], now: i64) -> bool {
 }
 
 /// Everything of the last [`KEEP_MS`], newest first. A request that still waits is always in it.
-/// `member` keeps one member's; `owner` names the member on the crew behind a request. The ledger
-/// also has every Code chat's requests, which name no member and are left out.
+/// `member` keeps one member's, without what they answered for a group; `owner` names the member on
+/// the crew behind a request. The ledger also has every Code chat's requests, which name no member
+/// and are left out.
 #[must_use]
 pub fn feed<'a>(
     requests: &'a [ApprovalRequest],
@@ -161,7 +162,7 @@ pub fn feed<'a>(
         let at = asked_at(r);
         (r.is_pending() || at >= since).then_some(Row { at, what })
     });
-    let ran = runs.iter().filter(|run| member.is_none_or(|id| run.member_id == id)).filter_map(|run| {
+    let ran = runs.iter().filter(|run| member.is_none() || run.whose.member() == member).filter_map(|run| {
         let what = match run.status {
             RunStatus::Failed => What::Failed(run),
             RunStatus::Succeeded => What::Done(run),
@@ -268,9 +269,9 @@ impl<'a> Line<'a> {
 /// What two rows have in common when they read the same.
 #[derive(PartialEq)]
 enum Same<'a> {
-    Done(&'a str, &'a str),
-    Failed(&'a str, &'a str, Option<&'a str>),
-    Skipped(&'a str, &'a str, Option<&'a str>),
+    Done(&'a Whose, &'a str),
+    Failed(&'a Whose, &'a str, Option<&'a str>),
+    Skipped(&'a Whose, &'a str, Option<&'a str>),
     Auto(Option<&'a str>, &'a str, Option<&'a str>),
 }
 
@@ -278,9 +279,9 @@ enum Same<'a> {
 /// behind: each of those is its own line.
 fn same<'a>(what: &What<'a>) -> Option<Same<'a>> {
     match *what {
-        What::Done(run) => Some(Same::Done(&run.member_id, &run.routine_id)),
-        What::Failed(run) => Some(Same::Failed(&run.member_id, &run.routine_id, run.stop_reason.as_deref())),
-        What::Skipped(run) => Some(Same::Skipped(&run.member_id, &run.routine_id, run.stop_reason.as_deref())),
+        What::Done(run) => Some(Same::Done(&run.whose, &run.routine_id)),
+        What::Failed(run) => Some(Same::Failed(&run.whose, &run.routine_id, run.stop_reason.as_deref())),
+        What::Skipped(run) => Some(Same::Skipped(&run.whose, &run.routine_id, run.stop_reason.as_deref())),
         What::Auto(r) => Some(Same::Auto(r.member_id.as_deref(), &r.title, r.rule_id.as_deref())),
         What::Waiting(_) | What::Answered(_) | What::Expired(_) | What::Stopped(_) => None,
         What::Handed(_) | What::Capped(_) | What::NotDone(_) | What::Job(..) => None,

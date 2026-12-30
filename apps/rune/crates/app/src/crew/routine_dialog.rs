@@ -2,7 +2,6 @@
 //! what, and for an app how often to look. The name is its title, and everything else is folded
 //! under More. A centred dialog on a desktop window and a bottom sheet on a phone.
 
-use model::crew::{CrewMemberView, CrewPage};
 use model::crew_app_source::{plain, readable};
 use model::crew_routine_when::{Repeat, WEEK, WEEKDAYS};
 use model::crew_routines::{MAX_MESSAGE_BYTES, Missed};
@@ -21,11 +20,11 @@ use super::keep_draft::{self, CHANGES, Form, NEW};
 use super::routine_draft::{Draft, Field};
 use super::routine_parts::{ASLEEP, MISSED_LABELS, device_zone, missed_at, picker};
 use super::routines::Then;
+use super::routines::who;
+use super::routines::whose::Owner;
 use super::{app_source_view, local_time, routine_event_view};
 use crate::State;
 
-/// Overlay key of the member menu.
-const WHO: &str = "crew-routine-who";
 const REPEAT: &str = "crew-routine-repeat";
 const UNIT: &str = "crew-routine-unit";
 const MISSED: &str = "crew-routine-missed";
@@ -51,7 +50,7 @@ pub(super) static FORM: Form = Form {
 fn lost(s: &State) -> String {
     let Some(draft) = &s.crew_ui.routines.dialog else { return String::new() };
     match draft.proposal_of() {
-        Some(member) => format!("{}'s proposal stays.", s.crew_name(member)),
+        Some(home) => format!("{}'s proposal stays.", who::suggests(s, draft, home)),
         None if draft.routine.is_some() => "The routine stays as it was.".to_owned(),
         None if draft.unanswered => "It may be saved already. What is in this form is lost.".to_owned(),
         None => "It isn't saved yet, and what you filled in is lost.".to_owned(),
@@ -79,7 +78,7 @@ pub(super) fn put_aside(s: &mut State) {
 pub(super) fn close(s: &mut State) {
     keep_draft::closed(s);
     s.crew_ui.routines.dialog = None;
-    let own = [WHO, REPEAT, UNIT, MISSED, DATE, routine_event_view::EVERY];
+    let own = [who::WHO, who::ANSWERS, REPEAT, UNIT, MISSED, DATE, routine_event_view::EVERY];
     for menu in own.into_iter().chain(app_source_view::MENUS) {
         s.close(menu);
     }
@@ -88,11 +87,11 @@ pub(super) fn close(s: &mut State) {
 /// `phone` is the window on a phone. Menus go in `menus`, over every surface.
 pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>, menus: &mut Vec<El>) {
     let Some(draft) = &s.crew_ui.routines.dialog else { return };
-    let Some(member) = s.crew.members.iter().find(|m| m.id == draft.member) else { return };
+    let Some(owner) = Owner::of(s, &draft.whose) else { return };
     let touch = phone.is_some();
     let title = if draft.fresh { "New routine" } else { "Routine" };
-    let head = header(s, t, draft, member, touch, menus);
-    let body = body(s, t, draft, member, touch, menus);
+    let head = header(s, t, draft, owner, touch, menus);
+    let body = body(s, t, draft, owner, touch, menus);
     let Buttons { try_it, no, cancel, save } = buttons(s, t, draft, touch);
     match phone {
         Some(window) => {
@@ -164,7 +163,7 @@ fn try_note(t: &Tokens, draft: &Draft, touch: bool) -> Option<El> {
 }
 
 /// The name, which is the title, and under it who the routine is for or who suggests it.
-fn header(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch: bool, menus: &mut Vec<El>) -> El {
+fn header(s: &State, t: &'static Tokens, draft: &Draft, owner: Owner, touch: bool, menus: &mut Vec<El>) -> El {
     let locked = s.routines_locked() || draft.saving.is_some() || draft.looking();
     let failed = match &draft.error {
         Some((Field::Name, why)) => Some(error(t, why, touch)),
@@ -176,7 +175,7 @@ fn header(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touc
         .w_full()
         .gap(12.0)
         .items_center()
-        .child(super::member_view::avatar(s, m, if touch { 40.0 } else { 32.0 }, ui::crew_face::Motion::Still))
+        .child(owner.face(s, if touch { 40.0 } else { 32.0 }, t.colors.popover))
         .child(
             col()
                 .grow(1.0)
@@ -184,7 +183,7 @@ fn header(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touc
                 .gap(2.0)
                 .child(title)
                 .children(failed)
-                .child(who_line(s, t, draft, m, locked, touch, menus)),
+                .child(who::line(s, t, draft, owner, locked, touch, menus)),
         )
 }
 
@@ -261,50 +260,7 @@ fn name_field(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> E
     )
 }
 
-/// "for Mia", or how the routine came about. Schedule and Today are everyone's, so there another
-/// member can be picked until the routine is turned on; a member's own tab is about them.
-#[allow(clippy::too_many_arguments)]
-fn who_line(
-    s: &State,
-    t: &'static Tokens,
-    draft: &Draft,
-    m: &CrewMemberView,
-    locked: bool,
-    touch: bool,
-    menus: &mut Vec<El>,
-) -> El {
-    let name = &m.name;
-    // Only a routine that answers this person's own sentence is from what they wrote.
-    let from = match draft.proposed && draft.replaces().is_none() {
-        true if draft.sentence.is_some() => Some(format!("{name} set this up from what you wrote")),
-        true => Some(format!("{name} suggests this routine")),
-        false => None,
-    };
-    let words = |words: String| {
-        text(words)
-            .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, if touch { 20.0 } else { 16.0 }))
-            .color(t.colors.muted_foreground)
-            .wrap()
-            .shrink()
-            .min_w(0.0)
-    };
-    let out = row().key("crew-routine-for").w_full().gap(6.0).items_center().flex_wrap();
-    if !matches!(s.crew.crew_page, CrewPage::Schedule | CrewPage::Today) || !draft.can_move() || s.crew.members.len() < 2 {
-        return out.child(words(from.unwrap_or_else(|| format!("for {name}"))));
-    }
-    let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();
-    let names: Vec<&str> = s.crew.members.iter().map(|m| m.name.as_str()).collect();
-    let picked = ids.iter().position(|id| *id == m.id);
-    choices_for(s, t, WHO, "crew-routine-who-pick", "Who", &names, picked, touch, menus, move |s, n| {
-        if let Some(draft) = &mut s.crew_ui.routines.dialog {
-            draft.set_member(&ids[n]);
-        }
-    });
-    let pick = picker(t, "crew-routine-who-pick", "Who", name, s.overlays.is_open(WHO), locked, touch, |s| s.overlays.open(WHO));
-    out.child(words(from.map_or_else(|| "for".to_owned(), |from| format!("{from}, for")))).child(pick)
-}
-
-fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch: bool, menus: &mut Vec<El>) -> Vec<El> {
+fn body(s: &State, t: &'static Tokens, draft: &Draft, owner: Owner, touch: bool, menus: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
     let size = if touch { 15.0 } else { 14.0 };
     let mut out = Vec::new();
@@ -315,9 +271,15 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
             ),
         );
     }
+    let place = match owner {
+        Owner::Member(m) => format!("{}'s chat", m.name),
+        Owner::Group(group) => group.name.clone(),
+    };
     let locked = s.routines_locked() || draft.saving.is_some() || draft.looking();
-    let (when, folded) = when_part(s, t, draft, m, locked, touch, menus);
-    let mut rows = vec![when, what_row(t, draft, locked, touch)];
+    let (when, folded) = when_part(s, t, draft, owner, locked, touch, menus);
+    // Before When, and never folded: without somebody who answers nothing comes of it.
+    let answers = owner.group().map(|group| who::answers_row(s, t, draft, group, locked, touch, menus));
+    let mut rows: Vec<El> = answers.into_iter().chain([when, what_row(t, draft, locked, touch)]).collect();
     if draft.from_app {
         rows.push(routine_event_view::how_often(s, t, draft, locked, touch, menus));
     }
@@ -330,7 +292,7 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
     if open {
         rows.extend(folded);
         rows.push(asleep_row(s, t, draft, locked, touch, menus));
-        rows.push(line(t, "Where the answer goes", touch).child(value(t, &format!("{}'s chat", m.name), touch)));
+        rows.push(line(t, "Where the answer goes", touch).child(value(t, &place, touch)));
     }
     out.push(card(t, "crew-routine-card", rows));
     let say = |key: &str, words: String| {
@@ -355,7 +317,7 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
     if let Some((Field::Form, why)) = &draft.error {
         out.push(error(t, why, touch).key("crew-routine-error"));
     } else if draft.tried {
-        out.push(say("crew-routine-tried", format!("Running now. It posts in {}'s chat.", m.name)));
+        out.push(say("crew-routine-tried", format!("Running now. It posts in {place}.")));
     }
     out
 }
@@ -467,7 +429,7 @@ fn when_part(
     s: &State,
     t: &'static Tokens,
     draft: &Draft,
-    m: &CrewMemberView,
+    owner: Owner,
     locked: bool,
     touch: bool,
     menus: &mut Vec<El>,
@@ -475,6 +437,9 @@ fn when_part(
     let words = when_words(draft);
     let fixed = !draft.from_app && draft.when.repeat == Repeat::Custom;
     let mut head = line(t, "When", touch);
+    if draft.fresh && owner.group().is_some() {
+        head = head.py(0.0).min_h(who::when_height(touch));
+    }
     // A phone has no room for it beside the title, and the days come last.
     let below = (fixed && touch).then(|| under(note(t, &words, true).color(t.colors.foreground).key("crew-routine-when-fixed")));
     if fixed {
@@ -503,10 +468,11 @@ fn when_part(
     let mut out = col().key("crew-routine-when-row").w_full().child(head).children(below);
     let mut folded = Vec::new();
     if draft.when_open && !fixed {
-        if !s.routines_locked() {
+        // Apps are a teammate's own, so a group has nothing to switch.
+        if !s.routines_locked() && owner.group().is_none() {
             out = out.child(row().w_full().px(14.0).pb(10.0).child(start_switch(t, draft, touch)));
         }
-        if draft.from_app {
+        if draft.from_app && let Owner::Member(m) = owner {
             let rows = routine_event_view::source_rows(s, t, draft, m, locked, touch, menus);
             out = out.children(rows.first);
             folded = rows.more;

@@ -479,7 +479,7 @@ fn turning_off_again_after_a_dropped_link_is_a_new_command() {
 fn a_late_answer_keeps_the_words_typed_since() {
     let mut s = with(&[]);
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     s.hold_ask_for("leo");
     s.hold_ask_for("mia");
     s.crew_ui.routines.ask = TextEdit::new("Every Monday, plan the week");
@@ -632,7 +632,7 @@ fn an_answer_changes_the_words_of_a_field_and_keeps_its_keyboard() {
     let mut s = with(&[]);
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
     s.crew_ui.routines.ask.focused = true;
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
     let ask = &s.crew_ui.routines.ask;
     assert_eq!((ask.text.as_str(), ask.focused), ("", true));
@@ -691,7 +691,7 @@ fn a_dialog_closes_when_its_member_leaves() {
     let before = s.crew.members.clone();
     s.crew.loaded = true;
     s.crew.members.retain(|m| m.id != "mia");
-    s.drop_gone_routines(&before);
+    s.drop_gone_routines(&before, &[]);
     assert!(s.crew_ui.routines.dialog.is_none());
     assert_eq!(s.toasts.visible().last().map(|t| t.title.as_str()), Some("Mia isn't on the crew any more"));
 }
@@ -714,7 +714,7 @@ fn only_the_answer_to_a_sentence_quotes_it() {
     let asked = || {
         let mut s = with(&[]);
         s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-        s.ask_for_routine("mia");
+        s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
         answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
         s
     };
@@ -924,9 +924,9 @@ fn a_command_the_link_dropped_is_retried_under_the_same_id() {
     answer(&mut s, "crew_routine_run_now", Err((CLOSED, "")));
     s.run_routine("a");
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     answer(&mut s, "crew_routine_ask", Err((CLOSED, "")));
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     for kind in ["crew_routine_save", "crew_routine_run_now", "crew_routine_ask"] {
         let sent = calls(&s, kind);
         assert_eq!(sent.len(), 2, "{kind}");
@@ -942,11 +942,11 @@ fn a_command_the_link_dropped_is_retried_under_the_same_id() {
 fn a_sentence_is_sent_to_the_member_and_kept_when_they_are_busy() {
     let mut s = with(&[]);
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     answer(&mut s, "crew_routine_ask", Err(("CREW_MEMBER_BUSY", "busy")));
     assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy. Try again in a moment.".into())));
     assert_eq!(s.crew_ui.routines.ask.text, "Every Friday, send me the sales");
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
     assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Sent));
     assert_eq!(s.crew.ask_target().map(|m| m.id.as_str()), Some("mia"));

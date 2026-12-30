@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use serde_json::json;
 
 use super::*;
@@ -12,7 +14,8 @@ fn run(routine: &str, status: &str, trigger: &str, at: i64) -> RoutineRun {
 }
 
 fn row<'a>(routine: &'a str, at: &[i64]) -> Skipped<'a> {
-    Skipped { routine, member: "leo", at: at.to_vec() }
+    static LEO: LazyLock<Whose> = LazyLock::new(|| Whose::Member("leo".into()));
+    Skipped { routine, whose: &LEO, at: at.to_vec() }
 }
 
 #[test]

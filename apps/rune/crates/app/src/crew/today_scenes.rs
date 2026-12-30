@@ -6,7 +6,7 @@ use model::crew_requests::Heard;
 use model::crew_routines::Status;
 use serde_json::{Value, json};
 
-use super::routine_scenes::{routine, run, show, today};
+use super::routine_scenes::{of_group, routine, run, show, show_both, today};
 use super::routines::RunsOf;
 use crate::State;
 use crate::ids::now_ms;
@@ -138,6 +138,16 @@ pub fn today_menu_scene(s: &mut State) {
 pub fn today_quiet_scene(s: &mut State) {
     crew(s);
     an_empty_day(s);
+}
+
+/// `--scene crew-today-group-routine`: Shop team's plan is next, and what it wrote this morning is done.
+pub fn today_group_routine_scene(s: &mut State) {
+    const PLAN: (&str, &str) = ("plan", "Plan for the week");
+    crew(s);
+    let plan = routine(PLAN.0, "", PLAN.1, "0 7 * * 1", today(DAY + 7 * HOUR));
+    show_both(s, routines(), vec![of_group(plan, "shop-team")]);
+    let ran = run("g1", PLAN, "", "succeeded", today(9 * MIN), json!("Three posts, and the market on Saturday"));
+    s.crew_ui.routines.fill(RunsOf::Today, &done(vec![of_group(ran, "shop-team")]));
 }
 
 /// A crew that was paused two days ago, with `more` runs of before.
