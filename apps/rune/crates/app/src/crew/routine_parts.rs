@@ -11,7 +11,7 @@ use ui::ButtonVariant;
 pub(super) use super::form_rows::{FADE, choices, picker};
 use super::local_time;
 use super::routine_app::count_today;
-use super::routines::whose::{self, Owner};
+use super::routines::whose::{self, Owner, who_ran};
 use super::routines::{RUNS_READ, RunsOf};
 use super::schedule::small;
 use crate::State;
@@ -167,7 +167,7 @@ pub(super) fn last_failure<'a>(s: &State, whose: impl Into<Owner<'a>>, routine: 
         .filter_map(|of| s.crew_ui.routines.runs(of))
         .flat_map(|runs| &runs.rows)
         .find(|run| run.run_id == last.run_id && run.status == RunStatus::Failed)
-        .map(|run| run.line(whose::named_in(s, owner, run), local_time::clock))
+        .map(|run| run.line(who_ran(s, owner.name(), run), local_time::clock))
 }
 
 fn last_words(s: &State, owner: Owner, routine: &CrewRoutine) -> Option<String> {

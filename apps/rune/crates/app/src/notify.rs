@@ -393,6 +393,7 @@ impl State {
         let kind = match &notice.target {
             Some(Target::Chat(_)) => "chat",
             Some(Target::Terminal(_)) => "terminal",
+            Some(Target::Group(_)) => "group",
             None => "app",
         };
         log::info!("[notify] posting a {kind} notification");
@@ -420,6 +421,11 @@ impl State {
                 // Crew covers Code's tabs.
                 self.leave_crew_for_code();
                 self.open_chat(&session_id);
+            }
+            Some(Target::Group(group)) => {
+                log::info!("[notify] a click opens its group");
+                self.route = crate::Route::Workspace;
+                self.open_group_here(&group);
             }
             Some(Target::Terminal(terminal_id)) => {
                 let Some(project) = self.session.terms.sessions.get(&terminal_id).map(|s| s.project_id.clone()) else {

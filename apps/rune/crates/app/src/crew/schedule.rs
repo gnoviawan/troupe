@@ -2,7 +2,7 @@
 //! every routine by member, under the box that asks for another.
 
 use model::crew_routine_when::{Repeat, WEEKDAYS, When};
-use model::crew_routines::{CrewRoutine, RUNS_LISTED, RoutineRun, RunStatus, Status, runs_cut};
+use model::crew_routines::{CrewRoutine, RUNS_LISTED, RoutineRun, RunStatus, Status, Who, runs_cut};
 use model::crew_schedule::{self as schedule, Day, Slot, Went};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
@@ -403,8 +403,8 @@ pub(super) fn word(t: &Tokens, words: String, mark: Option<El>, phone: bool) -> 
     row().shrink_by(0.0).gap(6.0).items_center().children(mark).child(words)
 }
 
-/// How a run went, in a word or two. `name` is who the line about it names.
-pub(super) fn run_words(t: &Tokens, run: &RoutineRun, name: &str) -> (String, Option<El>) {
+/// How a run went, in a word or two.
+pub(super) fn run_words(t: &Tokens, run: &RoutineRun, who: Who<'_>) -> (String, Option<El>) {
     let c = &t.colors;
     let (words, ink) = match run.status {
         RunStatus::Running => {
@@ -414,7 +414,7 @@ pub(super) fn run_words(t: &Tokens, run: &RoutineRun, name: &str) -> (String, Op
         RunStatus::Succeeded => ("Done", c.success),
         // The person did this: nothing went wrong.
         RunStatus::Cancelled => ("Stopped by you", c.muted_foreground),
-        RunStatus::Failed if run.went_in_circles() => return (run.line(name, local_time::clock), Some(dot(c.destructive))),
+        RunStatus::Failed if run.went_in_circles() => return (run.line(who, local_time::clock), Some(dot(c.destructive))),
         RunStatus::Failed => ("Failed", c.destructive),
         RunStatus::Skipped => ("Skipped", c.muted_foreground),
         RunStatus::Unknown => ("Ended", c.muted_foreground),
@@ -514,7 +514,7 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     let mut mark = None;
     let words = match slot.went {
         Went::Run(run) => {
-            let (words, dot) = run_words(t, run, whose::named_in(s, owner, run));
+            let (words, dot) = run_words(t, run, whose::who_ran(s, owner.name(), run));
             mark = dot;
             words
         }

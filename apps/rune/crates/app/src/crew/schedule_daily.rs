@@ -54,7 +54,7 @@ fn stands(s: &State, t: &Tokens, daily: &Daily, owner: Owner, now: i64) -> (Stri
         };
     }
     if let Some(run) = daily.last {
-        let (words, mark) = run_words(t, run, whose::named_in(s, owner, run));
+        let (words, mark) = run_words(t, run, whose::who_ran(s, owner.name(), run));
         let words = match run.status {
             RunStatus::Succeeded | RunStatus::Failed | RunStatus::Skipped | RunStatus::Unknown => format!("{words} today"),
             RunStatus::Running | RunStatus::Cancelled => words,

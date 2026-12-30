@@ -5,6 +5,11 @@
 //! blink shows. Rune's loops move them (bob, glance, nod, hop) and blink them on its own clock,
 //! so drawing a face never builds an SVG again. [`Faces`] keeps each raster by face, state,
 //! layer and pixel size, and a repeat frame only looks them up.
+//!
+//! The rasters of one face are ready one by one, off the UI thread, and the library shows each as
+//! soon as it is. So [`Faces`] puts a face on the page only when all its rasters are ready. Until
+//! then the last whole drawing of the same face stands there, or nothing, and [`Faces::arrived`]
+//! tells the app's poll when the page can be built again with the whole one.
 
 mod motion;
 mod svg;
@@ -16,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use model::crew_face::{Face, FaceState};
-use rune::{Color, El, Image, ImageCache, SurfaceFit, el};
+use rune::{Color, El, Image, ImageCache, SurfaceFit, Transition, el};
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -53,10 +58,71 @@ struct Key {
     px: u32,
 }
 
+/// One drawing of a face: everything its rasters are chosen by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Look {
+    face: Face,
+    state: FaceState,
+    size: Size,
+    px: u32,
+    /// `Whole` or `Shut` for one that never moves, `Body` for one that acts, `Loved` for the
+    /// reaction to a tap.
+    base: Layer,
+    edged: bool,
+}
+
+impl Look {
+    /// Every raster that has to be there before this drawing is shown.
+    fn layers(self) -> Vec<Layer> {
+        let mut layers = vec![self.base];
+        match self.base {
+            Layer::Body => {
+                layers.push(Layer::Eyes);
+                if self.blinks() {
+                    layers.push(Layer::Shut);
+                }
+            }
+            Layer::Loved => layers.push(Layer::Hearts),
+            _ => {}
+        }
+        layers.extend(self.edge());
+        layers
+    }
+
+    fn blinks(self) -> bool {
+        match self.state {
+            FaceState::Idle => self.face.mood < 2,
+            FaceState::Working => true,
+            FaceState::Done => false,
+        }
+    }
+
+    /// The line around the head: 1 pt outside it at the size the face was rasterized for.
+    fn edge(self) -> Option<Layer> {
+        let unit = Frame::new(self.face, self.size, self.px as f32 / SCALE).unit;
+        self.edged.then(|| Layer::Edge((2.0 / unit).round() as u16))
+    }
+
+    fn key(self, layer: Layer) -> Key {
+        Key { face: self.face, state: self.state, size: self.size, layer, px: self.px }
+    }
+}
+
+/// The rasters of one [`Look`].
+type Parts = Vec<(Layer, Image)>;
+
+fn is_whole(parts: &[(Layer, Image)]) -> bool {
+    parts.iter().all(|(_, image)| image.is_ready())
+}
+
 /// The app's face rasters.
 pub struct Faces {
     cache: Option<ImageCache>,
     images: RefCell<HashMap<Key, Image>>,
+    /// Asked for while a raster was missing: the page shows something else, or nothing, there.
+    waiting: RefCell<HashMap<Look, Parts>>,
+    /// What was drawn whole, the latest last.
+    drawn: RefCell<HashMap<Face, Vec<Look>>>,
     built: Cell<usize>,
 }
 
@@ -65,6 +131,8 @@ impl Default for Faces {
         Faces {
             cache: None,
             images: RefCell::new(HashMap::new()),
+            waiting: RefCell::new(HashMap::new()),
+            drawn: RefCell::new(HashMap::new()),
             built: Cell::new(0),
         }
     }
@@ -118,8 +186,10 @@ impl Frame {
     }
 }
 
+/// A part of a face. It is there, or gone, in one frame: by default the library fades what comes
+/// and what goes, and between two drawings the page would shine through both.
 fn fill() -> El {
-    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(Transition::none())
 }
 
 impl Faces {
@@ -137,25 +207,75 @@ impl Faces {
         self.built.get()
     }
 
-    /// Whether every face drawn so far has its pixels. A picture of a page waits for this.
+    /// Whether a face the page was built without is whole now: the page has to be built again. The
+    /// app's poll asks, which the library runs when a raster is ready.
     #[must_use]
-    pub fn settled(&self) -> bool {
-        self.images.borrow().values().all(Image::is_ready)
+    pub fn arrived(&self) -> bool {
+        let mut waiting = self.waiting.borrow_mut();
+        let before = waiting.len();
+        waiting.retain(|_, parts| !is_whole(parts));
+        waiting.len() != before
     }
 
-    fn image(&self, cache: &ImageCache, key: Key, side: f32) -> Image {
+    /// Whether no face waits any more. A picture of a page waits for this. Not the same as "all
+    /// rasters are ready": one that got ready after the page was built is not in its picture, so
+    /// this stays false until [`Self::arrived`] has the page built again.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.waiting.borrow().is_empty()
+    }
+
+    fn image(&self, cache: &ImageCache, key: Key) -> Image {
         if let Some(image) = self.images.borrow().get(&key) {
             return image.clone();
         }
         self.built.set(self.built.get() + 1);
         let text = svg(key.face, key.state, key.size, key.layer);
-        let image = cache.svg(Arc::<[u8]>::from(text.into_bytes()), side, SCALE);
+        let image = cache.svg(Arc::<[u8]>::from(text.into_bytes()), key.px as f32 / SCALE, SCALE);
         let mut images = self.images.borrow_mut();
         if images.len() >= CACHE_CAP {
             images.clear();
+            self.drawn.borrow_mut().clear();
         }
         images.insert(key, image.clone());
         image
+    }
+
+    /// Asks for the rasters of `look`. Until all are ready it waits, and what is kept across
+    /// commits around it is built again then.
+    fn ask(&self, cache: &ImageCache, look: Look) -> (Parts, bool) {
+        let parts: Parts = look.layers().into_iter().map(|layer| (layer, self.image(cache, look.key(layer)))).collect();
+        let whole = is_whole(&parts);
+        if !whole {
+            crate::markdown::probe::until_ready(parts.iter().map(|(_, image)| image.clone()).collect());
+            self.waiting.borrow_mut().insert(look, parts.clone());
+        }
+        (parts, whole)
+    }
+
+    fn note_drawn(&self, look: Look) {
+        let mut drawn = self.drawn.borrow_mut();
+        let looks = drawn.entry(look.face).or_default();
+        if looks.last() != Some(&look) {
+            looks.retain(|seen| *seen != look);
+            looks.push(look);
+        }
+    }
+
+    /// What stands where `look` is not whole yet: the last whole drawing of the same face, first
+    /// one of the same size and kind.
+    fn stand_in(&self, look: Look) -> Option<(Look, Parts)> {
+        let images = self.images.borrow();
+        let kept = |old: Look| -> Option<Parts> {
+            let ready = |layer| images.get(&old.key(layer)).filter(|image| image.is_ready());
+            old.layers().into_iter().map(|layer| Some((layer, ready(layer)?.clone()))).collect()
+        };
+        let drawn = self.drawn.borrow();
+        let looks = drawn.get(&look.face)?.iter().enumerate();
+        looks
+            .filter_map(|(at, old)| Some(((old.px == look.px, old.base == look.base, at), *old, kept(*old)?)))
+            .max_by_key(|(rank, ..)| *rank)
+            .map(|(_, old, parts)| (old, parts))
     }
 
     /// `face` at rest as one picture, for a place that draws pixels and not elements (a mention
@@ -165,8 +285,8 @@ impl Faces {
         let cache = self.cache.as_ref()?;
         let size = size_for(side, Motion::Still);
         let px = (side * SCALE).round() as u32;
-        let key = Key { face, state: FaceState::Idle, size, layer: Layer::Whole, px };
-        Some(self.image(cache, key, side))
+        let look = Look { face, state: FaceState::Idle, size, px, base: Layer::Whole, edged: false };
+        self.ask(cache, look).0.pop().map(|(_, image)| image)
     }
 
     /// `face` acting out `state` in a `side`-point square. Decorative: the caller names it.
@@ -185,58 +305,65 @@ impl Faces {
         let Some(cache) = self.cache.as_ref() else {
             return root.radius(side / 2.0).fill(fur(face));
         };
-        let size = size_for(side, motion);
-        let layer = |layer: Layer| {
-            let key = Key {
-                face,
-                state,
-                size,
-                layer,
-                px: (side * SCALE).round() as u32,
-            };
-            fill().pixels_fit(self.image(cache, key, side).pixels(), SurfaceFit::Fit)
+        let base = match motion {
+            Motion::Asleep => Layer::Shut,
+            Motion::Still => Layer::Whole,
+            _ if crate::base::shimmer_text::reduced_motion() => Layer::Whole,
+            _ => Layer::Body,
         };
-        let frame = Frame::new(face, size, side);
-        let edge = edged.then(|| layer(Layer::Edge((2.0 / frame.unit).round() as u16)).opacity(EDGE));
-        if motion == Motion::Asleep {
-            return root.children(edge).child(layer(Layer::Shut));
+        let px = (side * SCALE).round() as u32;
+        let asked = Look { face, state, size: size_for(side, motion), px, base, edged };
+        // Asked for before the first tap, so that the tap finds it there.
+        let reaction = match motion {
+            Motion::Preview { taps } if base == Layer::Body => {
+                Some((taps, self.ask(cache, Look { base: Layer::Loved, edged: false, ..asked })))
+            }
+            _ => None,
+        };
+        let (parts, whole) = self.ask(cache, asked);
+        let (look, parts) = if whole {
+            self.note_drawn(asked);
+            (asked, parts)
+        } else {
+            let Some(old) = self.stand_in(asked) else { return root };
+            old
+        };
+        let layer = |layer: Layer| picture(&parts, layer);
+        let edge = look.edge().map(|edge| layer(edge).opacity(EDGE));
+        if look.base != Layer::Body {
+            return root.children(edge).child(layer(look.base));
         }
-        if motion == Motion::Still || crate::base::shimmer_text::reduced_motion() {
-            return root.children(edge).child(layer(Layer::Whole));
-        }
+        let frame = Frame::new(face, look.size, side);
         let (ox, oy) = frame.pivot();
         let mut eyes = fill().child(layer(Layer::Eyes));
-        if let Some(clip) = motion::gaze(state, size) {
+        if let Some(clip) = motion::gaze(look.state, look.size) {
             eyes = eyes.looping(motion::repeating(clip, frame.unit));
         }
         let mut body = fill().origin(ox, oy).children(edge).child(layer(Layer::Body)).child(eyes);
-        let open_eyes = match state {
-            FaceState::Idle => face.mood < 2,
-            FaceState::Working => true,
-            FaceState::Done => false,
-        };
-        if open_eyes {
+        if look.blinks() {
             body = body.child(layer(Layer::Shut).cycle(motion::blink(face.phase())));
         }
-        if let Some(clip) = motion::body(state, size) {
+        if let Some(clip) = motion::body(look.state, look.size) {
             body = body.looping(motion::repeating(clip, frame.unit));
         }
-        let Motion::Preview { taps } = motion else {
+        let Some((taps @ 1.., (reaction, true))) = reaction else {
             return root.child(body);
         };
-        if taps == 0 {
-            return root.child(body);
-        }
         root.child(
             fill()
                 .key(format!("crew-face-hop-{taps}"))
                 .origin(ox, oy)
                 .looping(motion::once(motion::Clip::Hop, frame.unit))
                 .child(body)
-                .child(layer(Layer::Loved).looping(motion::loved()))
+                .child(picture(&reaction, Layer::Loved).looping(motion::loved()))
                 .child(
-                    layer(Layer::Hearts).looping(motion::play(motion::Clip::Hearts, frame.unit)),
+                    picture(&reaction, Layer::Hearts).looping(motion::play(motion::Clip::Hearts, frame.unit)),
                 ),
         )
     }
+}
+
+fn picture(parts: &[(Layer, Image)], layer: Layer) -> El {
+    let image = parts.iter().find(|(part, _)| *part == layer).map(|(_, image)| image);
+    image.map_or_else(fill, |image| fill().pixels_fit(image.pixels(), SurfaceFit::Fit))
 }

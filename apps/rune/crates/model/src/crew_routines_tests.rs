@@ -95,6 +95,43 @@ fn a_run_of_a_group_names_the_group_and_why_it_did_not_go() {
     assert_eq!(runs[0].whose.on_wire(), ("groupId", "shop"));
 }
 
+/// The teammate who worked is meant and not the group, which has no AI and leaves no crew.
+#[test]
+fn a_failed_run_of_a_group_speaks_of_the_teammate() {
+    let failed = |reason: &str, member| {
+        run("failed", json!({"stopReason": reason})).line(Who::Group { group: "Shop team", member }, |_| String::new())
+    };
+    for (reason, named, nameless) in [
+        ("member_gone", "Nina isn't on the crew any more", "The teammate isn't on the crew any more"),
+        ("agent_not_installed", "Nina's AI isn't installed", "The teammate's AI isn't installed"),
+        ("agent_did_not_start", "Nina's AI didn't start", "The teammate's AI didn't start"),
+        ("chat_did_not_open", "Nina's chat didn't open", "The teammate's chat didn't open"),
+        ("turn_failed", "Nina couldn't finish it", "The teammate couldn't finish it"),
+        ("account_move_failed", "Nina couldn't go on after an account change", "The teammate couldn't go on after an account change"),
+        ("cannot_ask_first", "Not sent, Nina's AI can't ask you first", "Not sent, the teammate's AI can't ask you first"),
+        ("member_busy", "Waited a whole day and never started", "Waited a whole day and never started"),
+        ("nobody_answers", "Nobody answers in Shop team", "Nobody answers in Shop team"),
+    ] {
+        assert_eq!((failed(reason, Some("Nina")).as_str(), failed(reason, None).as_str()), (named, nameless));
+    }
+}
+
+#[test]
+fn a_routine_that_cannot_be_read_costs_only_itself() {
+    let mut whose = routine("whose", "mia");
+    whose.as_object_mut().expect("a routine").remove("memberId");
+    let mut odd = of_group("odd", "shop");
+    odd["revision"] = json!("four");
+    let mut routines = list(&[whose, routine("a", "mia")]);
+    let news = routines.replace(&json!({
+        "routines": [json!("no routine"), routine("a", "mia")], "groupRoutines": [odd, of_group("plan", "shop")],
+    }));
+    assert!(news.expect("a frame").is_empty());
+    let ids: Vec<_> = routines.all().iter().map(|routine| routine.id.as_str()).collect();
+    assert_eq!((ids.as_slice(), routines.left_out), (["a", "plan"].as_slice(), 2));
+    assert!(routines.for_groups() && routines.status == Status::Ready);
+}
+
 #[test]
 fn an_unreadable_frame_keeps_the_list() {
     let mut routines = list(&[routine("a", "mia")]);

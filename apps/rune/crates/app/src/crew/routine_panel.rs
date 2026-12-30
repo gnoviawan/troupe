@@ -109,7 +109,7 @@ fn heading(t: &Tokens, words: &str, touch: bool) -> El {
 fn answers_words(s: &State, routine: &CrewRoutine, owner: Owner) -> Option<String> {
     owner.group()?;
     let who = &whose::answers(s, routine)?.name;
-    Some(if routine.answers.is_some() { format!("{who} answers") } else { format!("{who} decides who answers") })
+    Some(if routine.answers.is_some() { format!("{who} answers") } else { format!("{who} picks who answers") })
 }
 
 /// What it waits for before anything comes of it.
@@ -294,7 +294,7 @@ fn run_row(s: &State, t: &'static Tokens, owner: Owner, run: &RoutineRun, told: 
         RunStatus::Cancelled => ("Stopped by you", c.muted_foreground),
         RunStatus::Running | RunStatus::Unknown => ("Ended", c.muted_foreground),
     };
-    let words = run.with_items(run.line(whose::named_in(s, owner, run), local_time::clock));
+    let words = run.with_items(run.line(whose::who_ran(s, owner.name(), run), local_time::clock));
     let fits = !touch && words.chars().count() <= BESIDE;
     let (beside, below) = match run.status {
         RunStatus::Succeeded if !run.late() && fits => (Some(words), None),

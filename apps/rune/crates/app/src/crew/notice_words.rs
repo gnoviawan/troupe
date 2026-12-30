@@ -47,14 +47,14 @@ impl State {
             }
         };
         let title = self.crew_chat_name(chat).unwrap_or_else(|| member.name.clone());
-        Some(self.notice_saying(&title, chat, &says))
+        Some(self.notice_saying(&title, Target::Chat(chat.to_owned()), &says))
     }
 
     /// The notice of a request in the ledger. `title` says who asks and where. None when that is
     /// nobody on the crew any more.
     pub(super) fn crew_request_notice(&self, title: &str, request: &ApprovalRequest) -> Option<Notice> {
         let member = self.crew_approval_member(request)?;
-        Some(self.notice_saying(title, &request.session_id, &self.request_says(member, request)))
+        Some(self.notice_saying(title, Target::Chat(request.session_id.clone()), &self.request_says(member, request)))
     }
 
     /// The notice of a job. None when its teammate is not on the crew any more.
@@ -62,15 +62,15 @@ impl State {
         let member = self.crew.members.iter().find(|member| member.id == work.member_id)?;
         let says = words::job(&member.name, work);
         let is_kept = work.group_id.as_deref().is_some_and(|id| self.group_named(id).is_none_or(|group| group.told_elsewhere() == Some(false)));
-        Some(self.notice_saying(title, &work.chat_id, &if is_kept { says.kept() } else { says }))
+        Some(self.notice_saying(title, Target::Chat(work.chat_id.clone()), &if is_kept { says.kept() } else { says }))
     }
 
-    pub(in crate::crew) fn notice_saying(&self, title: &str, chat: &str, says: &Says) -> Notice {
+    pub(in crate::crew) fn notice_saying(&self, title: &str, target: Target, says: &Says) -> Notice {
         let hides = self.push.hide_content;
         Notice {
             title: if hides { HIDDEN_TITLE.to_owned() } else { clean(title) },
             body: sanitize(says.on(hides), MOST),
-            target: Some(Target::Chat(chat.to_owned())),
+            target: Some(target),
             id: None,
         }
     }

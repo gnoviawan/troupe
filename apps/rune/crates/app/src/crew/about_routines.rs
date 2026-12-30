@@ -250,7 +250,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     // As wide as the glyph of a routine, so both lists of the page start their words on one line.
     let mark = row().size(16.0, 16.0).shrink_by(0.0).items_center().justify_center().child(mark);
     let fix = Fix::of(s, run);
-    let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(&m.name, local_time::clock)) };
+    let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(m.name.as_str(), local_time::clock)) };
     let line = |words: String| row_words(words, phone);
     let key = format!("crew-routine-run-line-{id}");
     let ended = local_time::ended(run.at(), crate::ids::now_ms() as i64);
