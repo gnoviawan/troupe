@@ -202,6 +202,8 @@ fn the_topics_that_were_read_stay_while_the_chat_goes_on_with_its_agent() {
     assert_eq!(state.sessions["t10"].status, SessionStatus::Active);
     assert_eq!(shown(&state, "t10"), topics(7));
 
+    // Its agent goes, as for a Retry, and the chat is opened on a new one.
+    state.sessions.get_mut("t10").expect("the chat").status = SessionStatus::Closed;
     let new_agent = OpenHistoryOptions { force_new_agent: true, ..Default::default() };
     let read = run(&mut state, Event::OpenHistorySession(OpenHistoryRequest("t10".into(), Some(new_agent), 2)), None);
     assert_eq!(read, ["t10", "t9"], "a new agent for the chat is no reason to read every topic");
