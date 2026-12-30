@@ -364,3 +364,17 @@ fn json_turned_back_into_the_form_still_counts_as_typed() {
     assert_eq!(dialog.name.text, "docs");
     assert!(dialog.typed(), "a press outside must not lose it");
 }
+
+#[test]
+fn a_change_that_fills_a_typed_field_again_keeps_the_form_guarded() {
+    let mut s = State::default();
+    s.open_mcp_add();
+    s.with_dialog(|_| {});
+    assert!(!s.mcp_ui.dialog.as_ref().unwrap().typed(), "a change alone is not typing");
+    s.mcp_ui.dialog.as_mut().unwrap().command.insert("my-server");
+    // What a command starter does.
+    s.with_dialog(|d| d.command = TextEdit::new(&format!("npx -y {}", d.command.text)));
+    let dialog = s.mcp_ui.dialog.as_ref().unwrap();
+    assert_eq!(dialog.command.text, "npx -y my-server");
+    assert!(dialog.typed());
+}

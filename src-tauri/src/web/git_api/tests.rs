@@ -882,7 +882,7 @@ async fn stash_drop_with_an_expected_hash_never_drops_another_stash() {
     let stash = |text: &str| {
         std::fs::write(repo.join("wip.txt"), text).expect("write");
         for args in [vec!["add", "wip.txt"], vec!["stash", "push", "-m", "wip"]] {
-            let out = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).current_dir(&repo).output().expect("git");
+            let out = GitTracker::run_git_command(repo.to_str().unwrap(), &args).expect("git runs");
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         }
     };
