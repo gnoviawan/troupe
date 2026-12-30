@@ -463,7 +463,7 @@ impl State {
     }
 
     /// The active pane's active tab, when it is a terminal this client shows.
-    fn shown_active_terminal(&self) -> Option<String> {
+    pub(crate) fn shown_active_terminal(&self) -> Option<String> {
         let active = &self.session.workspace.tree().active_pane_id;
         model::workspace::leaves(self.session.workspace.root())
             .into_iter()

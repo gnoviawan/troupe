@@ -345,3 +345,26 @@ fn a_manual_update_opens_its_release_page() {
     assert_eq!(button.label, "Open download page");
     crate::updater_view::action_button(theme::tokens("termul", true), &button);
 }
+
+/// The update file appeared after the first check: the toast says and does what the last one
+/// found. While a check runs, its button still opens the page it names.
+#[test]
+fn the_toast_follows_the_way_an_update_installs() {
+    let page = "https://github.com/gnoviawan/troupe/releases/tag/v0.9.0";
+    let manual = Phase::Manual { version: "0.9.0".into(), page: page.into() };
+    let mut s = state();
+    let shown = |s: &State| (s.toasts.visible().len(), last(s).id, last(s).action.unwrap(), last(s).description.unwrap());
+    s.updater.phase = manual.clone();
+    s.updater_toast_step(1.0e12);
+    let (count, id, ..) = shown(&s);
+    available(&mut s, "0.9.0");
+    assert!(s.updater_toast_step(1.0e12 + 1.0));
+    assert_eq!(shown(&s), (count, id, "Download".into(), "Version 0.9.0 is ready to download.".into()));
+    s.updater.phase = manual;
+    s.updater_toast_step(1.0e12 + 2.0);
+    assert_eq!(shown(&s), (count, id, "Open download page".into(), "Version 0.9.0. Open the download page to install it manually.".into()));
+    s.updater.phase = Phase::Checking;
+    s.updater_toast_step(1.0e12 + 3.0);
+    s.updater_toast_action(id);
+    assert_eq!(s.updater.open_page.as_deref(), Some(page));
+}

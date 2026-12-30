@@ -599,6 +599,9 @@ mod term_keys;
 mod term_kill;
 mod term_layout;
 mod term_menu;
+mod term_paste;
+#[cfg(target_arch = "wasm32")]
+mod term_paste_web;
 mod term_select;
 mod connection;
 mod link_open;
@@ -1146,7 +1149,10 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     ui::markdown::wake_on_web_diagrams(wake.clone());
     state.formulas.set_waker(wake.clone());
     #[cfg(target_arch = "wasm32")]
-    composer_attach_web::install_drop(wake.clone());
+    {
+        composer_attach_web::install_drop(wake.clone());
+        term_paste_web::install(wake.clone());
+    }
     if let Some(config) = config {
         // The web client asks `/health` first: a server in setup mode or one that refuses its
         // token shows a first-run screen before the link starts.
