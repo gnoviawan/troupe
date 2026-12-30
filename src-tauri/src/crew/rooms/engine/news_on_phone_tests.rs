@@ -5,6 +5,7 @@
 use troupe_protocol::ws::CrewWorkState;
 
 use super::*;
+use crate::crew::circles::{FAILED_STEPS, WORKED_STEPS};
 use crate::crew::rooms::model::ByRoutine;
 use crate::crew::rooms::works::tests::{by_words, part, seen, told};
 use crate::crew::rooms::works::{TurnBy, Wish};
@@ -315,6 +316,28 @@ async fn a_routine_that_failed_says_so() {
     let told = shop.dina.hears().await;
     assert_eq!(told.len(), 1);
     assert!(told[0].starts_with("Mia: Routine · Prices\n\n"), "{told:?}");
+}
+
+#[tokio::test]
+async fn what_went_in_circles_says_so_and_not_that_it_went_wrong() {
+    let stopped = |times| format!("Mia stopped. The same step gave the same answer {times} times.");
+    let (shop, _held) = Shop::talks(2).await;
+    let chat = chat_of("mia");
+    let begins = || shop.host.engine.sink.is_busy(&chat);
+    let asked = "Routine · Prices\n\nLook at the prices";
+    shop.runs("routine-1", asked, TurnOrigin::Host).await;
+    until(begins).await;
+    shop.host.repeats_a_step(&chat, "mia", FAILED_STEPS);
+    let told = shop.dina.hears().await;
+    assert_eq!(told.len(), 1);
+    assert!(told[0].starts_with("Mia: Routine · Prices\n\n"), "{told:?}");
+    assert!(told[0].ends_with(&stopped(5)), "{told:?}");
+
+    until(|| shop.host.is_free("mia")).await;
+    shop.asks("Mia, did the roaster answer?");
+    until(begins).await;
+    shop.host.looks_again(&chat, "mia", WORKED_STEPS);
+    assert_eq!(shop.dina.hears().await, [stopped(10)]);
 }
 
 #[tokio::test]

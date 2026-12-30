@@ -1035,6 +1035,22 @@ A same-`turnId` resend is never `rate_limited`/`stale`. A different `turnId` whi
 
 Every accepted turn ends with exactly one durable, session-scoped `acp:prompt_complete {sessionId, turnId?, stopReason}` (one exception, a forced close, is below). `stopReason` is an ACP stop reason (`end_turn`, `cancelled`, …) or a host terminator: `error` (agent RPC failure, or the turn could not start after acceptance), `timeout` (idle/hard turn deadline), `crashed` (the agent connection closed with the turn active). The existing `acp:agent_error` is still emitted for `error`/`timeout`. A second terminator for the same `turnId` is dropped, and any terminator releases the turn claim. Host shutdown keeps its separate `interrupted` marker, with `atClose: true` from a host that closed in order and `false` from the start after a crash.
 
+#### A member that went in circles
+
+In a chat of a crew member the host ends a turn itself when the member did the same step again and again with the same answer: 5 times in a row when the step failed, 10 times when it worked. A command that worked counts only when its folder is known (`cwd` or `workdir` in its input, or `_meta.claudeCode`). It names that end `went_in_circles`, and never `cancelled`. `times` beside that name is how many times the same step came. Read the number from there, never from a constant or from `message`:
+
+| Where | What says it |
+| --- | --- |
+| Any chat of a member | `acp:agent_error`, then `acp:prompt_complete` with `stopReason: "error"` and `error: {message, providerCode: "went_in_circles", times}`. `acp:agent_error` has `providerCode` and `times` too. `message` is one English sentence for people |
+| `send_prompt` that waited for the turn | The error code `went_in_circles`, with the same sentence |
+| A chat opened again | `lastTurnError` with `providerCode: "went_in_circles"` and `times` |
+| A turn of a group (`CrewTurn`) | `state: "failed"`, `reason: "went_in_circles"`, `times` |
+| A run of a routine | `status: "failed"`, `stopReason: "went_in_circles"`, written as every other reason of a failed run, without `times` |
+| The run of a group's routine that ended last (`routineEnded` of the `groups` scope) | `how: "failed"`, `reason: "went_in_circles"`, `times` |
+| A job (`CrewWork`) | `state: "halted"`, `why: "stuck"`, `inCircles: true`. The host did the round once more before that; until then the job stays `working` |
+
+A client that does not know the name shows a turn that failed. `times` is left out of every other end. A person's own Stop in the same moment wins and stays `cancelled`. A turn that ended by itself in that moment, or at the limit of its AI, keeps that end.
+
 ### Agent and session endings
 
 Every ending of an agent is announced to every connected client, never only to the one that asked for it. A kill (`kill_agent`), an idle reap and a crash emit `acp:session_closed {agentId, sessionId, reason}` for each live session, then `acp:agent_disconnected {agentId, reason}` (a crash emits `acp:agent_crashed` and `acp:agent_error` first). `close_session` emits `acp:session_closed` with `reason: "closed"` and leaves the agent running. `reason` is one of `killed`, `reaped`, `crashed` or `closed`. Only process shutdown (`kill_all`) is silent.
@@ -1508,7 +1524,8 @@ Runs of deleted routines stay listed until they are pruned.
 
 `stopReason` is `paused`, `member_busy` (the chat stayed busy for 10 minutes),
 `overlap` or `missed` on a skipped run; `member_gone`, `still_working` (the turn
-passed 2 hours and goes on), `turn_failed`, `routines_unavailable`, `stranded`,
+passed 2 hours and goes on), `turn_failed`, `went_in_circles` ([see there](#a-member-that-went-in-circles)),
+`routines_unavailable`, `stranded`,
 `host_stopped`, `not_a_routine` or a reason the chat could not open on a failed
 one; `cancelled` on a cancelled one. A group's has two more, below. A one-time (`at`) routine has no later slot,
 so when its slot meets `paused`, `member_busy` or `overlap` the run is `failed`
@@ -2207,7 +2224,8 @@ know files, and one that does shows only the files.
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
 - `reason` of a failed turn: `member_gone`, `group_deleted`, `not_in_group`,
-  `waited_too_long`, `no_free_place`, `still_working`, `turn_failed`, `host_stopped`, `account_move_failed`
+  `waited_too_long`, `no_free_place`, `still_working`, `turn_failed`,
+  [`went_in_circles`](#a-member-that-went-in-circles), `host_stopped`, `account_move_failed`
   (the host cut the turn off to change the account and could not go on), `agent_not_installed`,
   `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
   `chat_refused_the_turn`, `cannot_ask_first` (see
@@ -2524,8 +2542,10 @@ show these words as the person's own. A group with no messages has no `last` and
 `unread`, `readRev` and `saidRev` are how far the group was read, see
 [Reading a group](#reading-a-group). An older host leaves them out, and so does one that could
 not read its mark: say nothing about a group then. `routineEnded` is the run of a routine of
-the group that ended last, with `how` one of `done`, `failed` and `stopped`. A group that keeps
-to itself has none, and one in which no run ended yet has none either.
+the group that ended last, with `how` one of `done`, `failed` and `stopped`. One that failed has
+the `reason` of its turn too, so a notice of the app does not say of `went_in_circles` that
+something went wrong, and with that one `times`. A group that keeps to itself has none, and one in which no run ended yet has
+none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
 `{groupId, entries, hasMore, canTakeBack, takesFiles, live}`. A delta is `{groupId, entries}` with only new and
@@ -2720,7 +2740,7 @@ connection without write access may watch and does not count, because it cannot 
 | `offered` | Nothing starts until a person says yes. | `go_on`, `no` |
 | `working` | Rounds follow each other. `phase` says what goes on now and is left out between two rounds. | `stop` |
 | `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now`, `stop`; only `stop` at an AI limit, and while a press would begin nothing: the member or the crew is paused, the group is put away, or what it handed to others is still open |
-| `halted` | It stands still for `why`: `limit`, `stuck`, `cannot`, `asks`, `ai_limit`, `failed`, `restarted` or `hand_offs`. | `go_on`, `stop`; only `stop` for `asks`, which the person's next message answers, and for `hand_offs`, which `crew_turn_continue` lets go on |
+| `halted` | It stands still for `why`: `limit`, `stuck` (with `inCircles: true` when the member [went in circles](#a-member-that-went-in-circles), else three rounds brought nothing new), `cannot`, `asks`, `ai_limit`, `failed`, `restarted` or `hand_offs`. | `go_on`, `stop`; only `stop` for `asks`, which the person's next message answers, and for `hand_offs`, which `crew_turn_continue` lets go on |
 | `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left` (the member was let go or is no longer in the group), `replaced` or `chat_gone`. | `go_on` after `stopped`, `declined` and `replaced`, else none |
 
 - **How far:** done parts of `total`, or of all `parts` when there is no `total`. Never more than

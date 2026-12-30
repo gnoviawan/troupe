@@ -134,10 +134,14 @@ fn a_turn_that_came_to_nothing_says_so() {
             "provider_request_rejected",
             "Something went wrong while Mia was working.",
         ),
+        (
+            "went_in_circles",
+            "Mia stopped. The same step gave the same answer 5 times.",
+        ),
     ] {
         let payload = json!({
             "turnId": "one", "stopReason": "error",
-            "error": { "message": "No", "providerCode": code },
+            "error": { "message": "No", "providerCode": code, "times": 5 },
         });
         let event = agent_event(Some(CHAT), "acp:prompt_complete", &payload, None).unwrap();
         assert_eq!(crew.bodies(&event), [shown, hidden]);

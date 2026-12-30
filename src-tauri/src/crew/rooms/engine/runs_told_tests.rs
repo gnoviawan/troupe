@@ -3,6 +3,7 @@
 //! run that ended last.
 
 use super::*;
+use crate::crew::circles::WORKED_STEPS;
 use crate::crew::rooms::model::ByRoutine;
 
 const PLAN: &str = "Plan for the week";
@@ -259,6 +260,56 @@ async fn a_run_at_the_limit_of_the_ai_says_that() {
         "Member ana couldn't answer.",
     ];
     assert_eq!(room.pushes.says(&room.host, 0), limit);
+}
+
+#[tokio::test]
+async fn a_run_that_went_in_circles_says_that() {
+    let (turns, ends) = holds(1);
+    let room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.host.runs(&turn).await;
+    room.host
+        .looks_again(&group_chat_of("ana"), "ana", WORKED_STEPS);
+    room.host.ended(&turn.id).await;
+    room.has_told(1).await;
+    let stopped = [
+        "Plan for the week: Member ana stopped. The same step gave the same answer 10 times.",
+        "Member ana couldn't answer.",
+    ];
+    assert_eq!(room.pushes.says(&room.host, 0), stopped);
+    let last = room.last_run();
+    assert_eq!(
+        (&last["how"], &last["reason"], &last["times"]),
+        (&json!("failed"), &json!("went_in_circles"), &json!(10))
+    );
+}
+
+/// Also long after the queue stopped waiting for it, and only then.
+#[tokio::test]
+async fn a_long_run_that_went_in_circles_says_that_once() {
+    let (turns, ends) = holds(1);
+    let room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.outlives(&turn).await;
+    let chat = group_chat_of("ana");
+    room.host.looks_again(&chat, "ana", WORKED_STEPS - 1);
+    room.has_told(0).await;
+    room.host.looks_again(&chat, "ana", 1);
+    room.has_told(1).await;
+    assert_eq!(room.pushes.heard.lock()[0].id, "routine-run-1");
+    let stopped = [
+        "Plan for the week: Member ana stopped. The same step gave the same answer 10 times.",
+        "Member ana couldn't answer.",
+    ];
+    assert_eq!(room.pushes.says(&room.host, 0), stopped);
+    let last = room.last_run();
+    assert_eq!(
+        (&last["how"], &last["reason"], &last["times"]),
+        (&json!("failed"), &json!("went_in_circles"), &json!(10))
+    );
+    let after = room.after(&turn);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].reason.as_deref(), Some("went_in_circles"));
 }
 
 #[tokio::test]

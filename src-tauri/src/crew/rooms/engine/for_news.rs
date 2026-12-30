@@ -6,6 +6,7 @@ use super::for_phone::said_in;
 use super::RoomsEngine;
 use crate::acp::host_mcp::chat_reader::{talks, turn_records};
 use crate::acp::session_persistence::PersistedEventRecord;
+use crate::crew::circles::ended_so;
 use crate::crew::made::TurnsOf;
 use crate::crew::messenger::store::ReadUpTo;
 use crate::crew::rooms::model::{Turn, TurnState};
@@ -17,10 +18,18 @@ pub(crate) struct RoutineSaid {
     /// The routine's name on its line: "Routine · Prices".
     pub title: Option<String>,
     pub text: Option<String>,
-    /// It ended with an error, or was cut off.
-    pub has_failed: bool,
+    pub end: RoutineEnd,
     /// The same routine has said something after it.
     pub has_newer: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoutineEnd {
+    Well,
+    /// With an error, or it was cut off.
+    Failed,
+    /// Troupe stopped it: the member did the same step again and again.
+    InCircles(u32),
 }
 
 impl RoomsEngine {
@@ -118,7 +127,7 @@ impl RoomsEngine {
         Some(RoutineSaid {
             title: title.map(str::to_string),
             text: all[at].said.clone(),
-            has_failed: has_failed(&records),
+            end: end_of(&records),
             has_newer,
         })
     }
@@ -136,16 +145,25 @@ impl RoomsEngine {
         let has_newer = self.store.ran_since(&turn).ok()?;
         Some(RoutineSaid {
             title: turn.routine.map(|by| routine_title(&by.name)),
-            has_failed: turn.state == TurnState::Failed,
+            end: match (turn.state, turn.times) {
+                (TurnState::Failed, Some(times)) => RoutineEnd::InCircles(times),
+                (TurnState::Failed, None) => RoutineEnd::Failed,
+                _ => RoutineEnd::Well,
+            },
             text: turn.text.filter(|text| !text.trim().is_empty()),
             has_newer,
         })
     }
 }
 
-/// Whether the turn that `records` begin with came to no good end.
-fn has_failed(records: &[PersistedEventRecord]) -> bool {
+/// How the turn that `records` begin with ended.
+fn end_of(records: &[PersistedEventRecord]) -> RoutineEnd {
     let end = records.iter().find(|one| one.type_ == "prompt_complete");
-    let stop = end.and_then(|end| end.payload["stopReason"].as_str());
-    matches!(stop, Some("error" | "timeout" | "crashed" | "interrupted"))
+    if let Some(times) = end.and_then(|end| ended_so(&end.payload)) {
+        return RoutineEnd::InCircles(times);
+    }
+    match end.and_then(|end| end.payload["stopReason"].as_str()) {
+        Some("error" | "timeout" | "crashed" | "interrupted") => RoutineEnd::Failed,
+        _ => RoutineEnd::Well,
+    }
 }

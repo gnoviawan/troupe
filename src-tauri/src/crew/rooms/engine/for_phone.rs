@@ -36,6 +36,8 @@ pub(crate) enum PhoneEnd {
     Stopped,
     /// The host goes down. The next start says so.
     HostStopped,
+    /// Troupe stopped it: the member did the same step so many times.
+    InCircles(u32),
     Failed,
 }
 
@@ -100,6 +102,7 @@ pub(crate) enum WhyNot {
     Gone,
     WaitedTooLong,
     AtLimit(Option<u64>),
+    InCircles(u32),
     Other,
 }
 
@@ -340,6 +343,9 @@ impl RoomsEngine {
     }
 
     fn why_not(&self, turn: &Turn) -> WhyNot {
+        if let Some(times) = turn.times {
+            return WhyNot::InCircles(times);
+        }
         match turn.reason.as_deref().unwrap_or_default() {
             "host_stopped" => return WhyNot::HostStopped,
             STILL_WORKING => return WhyNot::StillWorks,

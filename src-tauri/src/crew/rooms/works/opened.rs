@@ -155,12 +155,18 @@ pub(in crate::crew) fn names_of<'a>(tool: &'a Value, kind: &str) -> Vec<&'a str>
 /// The tools of the host's own server answer with what AIs wrote, a proof of
 /// the member too. Only its browser shows pages.
 pub(in crate::crew) fn repeats(tool: &Value, kind: &str) -> bool {
-    let names = names_of(tool, kind);
-    let has = |words: &[&str]| {
-        let mut names = names.iter().map(|name| name.to_lowercase());
-        names.any(|name| words.iter().any(|word| name.contains(word)))
-    };
-    has(&["troupe", "crew_", "read_chat", "subagent_"]) && !has(&["browser"])
+    is_hosts_own(tool, kind) && !is_named(tool, kind, &["browser"])
+}
+
+/// Whether `tool` is one of the host's own server.
+pub(in crate::crew) fn is_hosts_own(tool: &Value, kind: &str) -> bool {
+    is_named(tool, kind, &["troupe", "crew_", "read_chat", "subagent_"])
+}
+
+fn is_named(tool: &Value, kind: &str, words: &[&str]) -> bool {
+    let names = names_of(tool, kind).into_iter();
+    let mut names = names.map(str::to_lowercase);
+    names.any(|name| words.iter().any(|word| name.contains(word)))
 }
 
 /// The addresses a tool was called with: under a name that says so, or in a

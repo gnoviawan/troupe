@@ -1221,6 +1221,9 @@ pub(super) async fn run_command_loop(
                         hard,
                     )
                     .await;
+                    // Read before anything waits: a turn that is over cannot be
+                    // stopped any more, and keeps the end it has.
+                    let went_in_circles = turn_state.lock().went_in_circles(&session_id.0);
 
                     match &outcome {
                         Ok(stop_reason) => log::info!(
@@ -1318,6 +1321,11 @@ pub(super) async fn run_command_loop(
                             );
                         }
                     }
+
+                    // What ended above was cancelled; what is told from here on is
+                    // why. An agent may answer the cancel with any stop reason or
+                    // with an error; see `in_circles_outcome` for the ends it keeps.
+                    let outcome = in_circles_outcome(outcome, went_in_circles);
 
                     let is_ephemeral = turn_state.lock().is_ephemeral(&session_id.0);
                     // Exactly one session-scoped terminator per accepted turn
@@ -1667,6 +1675,7 @@ pub(super) async fn run_command_loop(
             AcpCommand::CancelPrompt {
                 session_id,
                 turn_id,
+                in_circles,
                 reply,
             } => {
                 // Signal the active turn to wind down (bounding its wait) and
@@ -1674,10 +1683,15 @@ pub(super) async fn run_command_loop(
                 // No prompt starts before this arm is done: this loop starts them.
                 let pending = {
                     let mut state = driver_state.lock();
-                    if turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id {
+                    if (turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id)
+                        || in_circles
+                            .is_some_and(|times| !state.stop_in_circles(&session_id.0, times))
+                    {
                         None
                     } else {
-                        state.signal_cancel(&session_id.0);
+                        if in_circles.is_none() {
+                            state.signal_cancel(&session_id.0);
+                        }
                         Some(state.drain_session(&session_id.0))
                     }
                 };

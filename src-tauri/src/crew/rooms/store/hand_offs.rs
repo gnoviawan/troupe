@@ -513,6 +513,7 @@ impl RoomStore {
             };
             hand_off.state = last.state;
             hand_off.reason = last.reason;
+            hand_off.times = last.times;
             hand_off.started_at = last.started_at;
             if last.text.is_some() {
                 hand_off.text = last.text;

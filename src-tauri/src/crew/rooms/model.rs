@@ -342,6 +342,9 @@ pub struct Turn {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub apps_wait: bool,
     pub reason: Option<String>,
+    /// With `reason` `went_in_circles`: how many times the same step came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,
@@ -556,6 +559,8 @@ pub enum End {
     /// With what the member said, if anything.
     Done(Option<String>),
     Failed(&'static str),
+    /// It failed: the host stopped it when the same step came so many times.
+    InCircles(u32),
     Stopped,
 }
 

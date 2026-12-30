@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use troupe_crew_words::talks::Talk;
 
 use super::live::Live;
-use super::model::{Entry, Turn, DEFAULT_PAGE};
+use super::model::{Entry, Turn, TurnState, DEFAULT_PAGE};
 use super::store::{Page, RoomStore};
 use crate::crew::model::{validate_slug, CrewGroup};
 use crate::crew::routine_chat::summary_line;
@@ -117,13 +117,20 @@ fn routine_ended(store: &RoomStore, group: &CrewGroup) -> Option<Value> {
         None
     })?;
     let by = turn.routine?;
-    Some(json!({
+    let mut ended = json!({
         "runId": by.run_id,
         "id": by.id,
         "name": by.name,
         "at": turn.finished_at,
         "how": turn.state,
-    }))
+    });
+    if turn.state == TurnState::Failed {
+        ended["reason"] = json!(turn.reason);
+    }
+    if let Some(times) = turn.times {
+        ended["times"] = json!(times);
+    }
+    Some(ended)
 }
 
 /// The newest entries of a `group:<id>` scope, and that this host takes a

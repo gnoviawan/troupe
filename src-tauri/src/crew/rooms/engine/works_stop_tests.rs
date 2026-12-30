@@ -4,6 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use crate::crew::circles::FAILED_STEPS;
+use crate::crew::rooms::store::Works;
 
 const WAKE: &str = "subagent-wake-1";
 
@@ -189,4 +191,49 @@ async fn a_stop_of_one_answer_leaves_the_job_and_all_helpers() {
     assert!(host.job("ana").is_running());
     assert_eq!(host.turn(&round.id).state, TurnState::Running);
     assert!(host.acp.stopped_in.lock().is_empty());
+}
+
+/// The first time the member is told, and the second time the person.
+#[tokio::test]
+async fn a_round_that_went_in_circles_is_done_once_more_and_then_the_job_is_stuck() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(4);
+    let ana = host.agent("ana", turns);
+    host.begins_job("ana", &mut ends).await;
+    let chat = chat_of("ana");
+    let told = "Troupe stopped the last round, because you did the same step again and again";
+    let round = host.in_round("ana", 1).await;
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS);
+    let row = host.ended(&round.id).await;
+    let why = (row.reason.as_deref(), row.times);
+    assert_eq!(why, (Some("went_in_circles"), Some(FAILED_STEPS)));
+    let waits = |job: &Work| job.counts.failed == 1 && job.next_at.is_some();
+    let job = host.until_job("ana", "the second try", waits).await;
+    assert_eq!((job.state, job.why), (CrewWorkState::Working, None));
+    assert!(!job.card().in_circles, "nobody has to do anything yet");
+    assert_eq!(times(&ana, told), 0);
+
+    // A minute later.
+    let store = &host.engine.store;
+    let passes = store.change_works(Works::Chat(&chat), now_ms(), |works| {
+        works[0].next_at = Some(1);
+        Ok::<_, rusqlite::Error>(Some(0))
+    });
+    passes.unwrap();
+    host.engine.wake();
+    host.in_round("ana", 2).await;
+    assert_eq!(host.job("ana").rounds, 1, "the same round");
+    assert_eq!(times(&ana, told), 1);
+    assert_eq!(times(&ana, "broke off with an error"), 0);
+    host.repeats_a_step(&chat, "ana", FAILED_STEPS);
+    let halted = |job: &Work| job.state == CrewWorkState::Halted;
+    let job = host.until_job("ana", "the halt", halted).await;
+    assert_eq!(job.why, Some(CrewWorkWhy::Stuck));
+    assert!(job.card().in_circles);
+    host.quiet().await;
+    assert_eq!(ana.lock().len(), 3, "no third try by itself");
+
+    host.press(&job, CrewWorkAnswer::GoOn);
+    host.in_round("ana", 3).await;
+    assert!(!host.job("ana").card().in_circles);
 }

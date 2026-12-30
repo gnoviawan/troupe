@@ -114,6 +114,7 @@ fn of_turn(
 ) -> Words {
     match end {
         End::AtLimit => return Words::Are(notices::at_limit(name)),
+        End::InCircles(times) => return Words::Are(notices::in_circles(name, times)),
         End::Failed => return Words::Are(notices::failed(name)),
         End::Well => {}
     }

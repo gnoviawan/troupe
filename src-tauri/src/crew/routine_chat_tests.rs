@@ -7,7 +7,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 
 use super::*;
-use crate::acp::config::AgentId;
+use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::FakeTurn;
 use crate::automation::model::{AutomationId, RunId};
 use crate::web::StreamItem;
@@ -292,6 +292,34 @@ async fn a_routine_turn_of_a_member_that_asks_runs_in_an_asking_mode() {
     for agent in real.acp.list_agents() {
         let _ = real.acp.kill(&agent).await;
     }
+}
+
+#[tokio::test]
+async fn a_run_that_went_in_circles_has_that_reason() {
+    let host = host("routine-circles");
+    let chat = "routine-circles-chat".to_string();
+    let agent = AgentId("routine-circles-agent".to_string());
+    let (_release, release) = tokio::sync::oneshot::channel();
+    let (entered, runs) = tokio::sync::oneshot::channel();
+    let acp = &host.chats.acp;
+    acp.install_scripted_agent_with_chats(
+        agent.clone(),
+        vec![chat.clone()],
+        vec![FakeTurn::Hold { release, entered }],
+    );
+    let (on_start, _) = start_log();
+    let post = post("Sum up my inbox.");
+    let turn = turn_of_run(post.run_id.as_str());
+    let never = CancellationToken::new();
+    let run = host.chats.post(&host.member, post, on_start, never);
+    let stop = async {
+        runs.await.unwrap();
+        acp.stop_in_circles(&agent, SessionId(chat), turn, 5).await
+    };
+    let (ran, stopped) = tokio::join!(run, stop);
+    assert_eq!(stopped, Ok(true));
+    let reason = RoutinePostError::Unavailable("went_in_circles");
+    assert_eq!(ran.unwrap_err(), reason);
 }
 
 #[tokio::test]

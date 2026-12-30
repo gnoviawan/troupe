@@ -417,6 +417,7 @@ impl RoomsEngine {
                 How::Done => End::Done(None),
                 How::Cancelled => End::Stopped,
                 How::Failed => End::Failed("turn_failed"),
+                How::InCircles(times) => End::InCircles(times),
                 How::MoveFailed => End::Failed(MOVE_FAILED),
             };
             let saved = self

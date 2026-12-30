@@ -17,6 +17,7 @@ pub use works::{job_block, round_block, round_text, Round};
 
 use super::model::{Turn, TurnState};
 use super::store::{cut, Asked, Missed, Posted, Read};
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::automation::model::wire_name;
 use crate::crew::turns::escape_troupe_tags;
 use crate::crew::{CrewGroup, CrewMember, CrewState};
@@ -378,6 +379,9 @@ fn why(reason: &str) -> &'static str {
         "host_stopped" => "Troupe stopped in the middle of it",
         "account_move_failed" => "the work could not go on after an account change",
         "turn_failed" => "the work ended with an error",
+        WENT_IN_CIRCLES => {
+            "the same step gave the same answer again and again, so Troupe stopped it"
+        }
         _ => "the chat could not be used",
     }
 }

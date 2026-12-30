@@ -30,6 +30,7 @@ mod elsewhere;
 pub(crate) use elsewhere::{news_for, news_of_cut_off, News};
 mod files;
 mod for_news;
+pub(crate) use for_news::RoutineEnd;
 mod for_phone;
 pub(crate) use for_phone::{InGroup, Limit, PhoneEnd, Said, WhyNot};
 mod from_phone;
@@ -43,6 +44,7 @@ pub(crate) use in_chat::{
     must_ask, open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn,
     AsksFor, WorkFor,
 };
+mod in_circles;
 mod late;
 pub(crate) use late::shown_in;
 mod look_back;

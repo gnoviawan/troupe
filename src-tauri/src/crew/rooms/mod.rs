@@ -52,8 +52,8 @@ pub(crate) use engine::{
     may_be_unseen, member_turn_of, must_ask, news_for, news_of_cut_off, open_work_asks_for,
     own_work_in, place_for, place_for_turn_in, reported_in, reports_to, shown_in, tells_later,
     turn_asks_for, turn_begins, unseen_in, unseen_without_a_turn, wakes_for, will_not_resume,
-    work_turn, AsksFor, InGroup, Limit, News, Own, PhoneEnd, Said, Starting, Taken, ToGroup,
-    Unseen, WhyNot, WorkFor,
+    work_turn, AsksFor, InGroup, Limit, News, Own, PhoneEnd, RoutineEnd, Said, Starting, Taken,
+    ToGroup, Unseen, WhyNot, WorkFor,
 };
 
 use crate::acp::AcpManager;

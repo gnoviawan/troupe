@@ -28,7 +28,7 @@ use crate::crew::from_phone::is_from_phone;
 use crate::crew::made::TurnsOf;
 use crate::crew::rooms::model::chat_turn_id;
 use crate::crew::rooms::works::Work;
-use crate::crew::rooms::{self, began_on_phone, chat_turn_of, Limit, RoomsEngine};
+use crate::crew::rooms::{self, began_on_phone, chat_turn_of, Limit, RoomsEngine, RoutineEnd};
 use crate::crew::routine_chat::is_routine_turn;
 use crate::crew::{CrewState, MemberId};
 use crate::web::push::events::{self, Event, Kind, Listener};
@@ -351,17 +351,18 @@ async fn routine(
         Some(_) => rooms.limit_of(&happened.chat),
         None => rooms.own_limit(whom.id),
     };
-    let end = match (&ran.text, ran.has_failed) {
-        (_, true) => Some(match limit() {
+    let end = match (&ran.text, ran.end) {
+        (_, RoutineEnd::InCircles(times)) => Some(words::went_in_circles(who, times)),
+        (_, RoutineEnd::Failed) => Some(match limit() {
             Limit::Until(until) => words::can_go_on(who, until, at),
             Limit::Reached => words::reached_limit(who),
             Limit::No => words::did_not_work(who),
         }),
-        (Some(_), false) => None,
-        (None, false) if made.is_some() => made,
+        (Some(_), RoutineEnd::Well) => None,
+        (None, RoutineEnd::Well) if made.is_some() => made,
         // It went on behind its answer, and that was told.
-        (None, false) if turn != root => return Err(Why::NothingToSay),
-        (None, false) => Some(words::said_nothing(who)),
+        (None, RoutineEnd::Well) if turn != root => return Err(Why::NothingToSay),
+        (None, RoutineEnd::Well) => Some(words::said_nothing(who)),
     };
     let parts = [ran.title, ran.text, end];
     Ok(Told::of(parts.into_iter().flatten()))

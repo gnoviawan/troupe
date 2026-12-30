@@ -151,6 +151,9 @@ pub struct LastTurnError {
     pub code: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<String>,
+    /// With `went_in_circles`: how many times the same step came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u64>,
 }
 
 /// The renderer `ChatMessage` shape. camelCase keys; `seq` always present
@@ -965,6 +968,9 @@ fn last_turn_error(records: &[PersistedEventRecord]) -> Option<LastTurnError> {
             .and_then(|error| error.get("code"))
             .and_then(Value::as_i64),
         provider_code: text("providerCode"),
+        times: error
+            .and_then(|error| error.get("times"))
+            .and_then(Value::as_u64),
     })
 }
 
