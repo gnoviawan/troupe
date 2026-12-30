@@ -114,8 +114,10 @@ url = "2"
 # embedded Public Suffix List (no network lookup).
 psl = "2"
 # The text and the prices of a web page that a routine watches (MIT). In the tree
-# via tauri-utils.
+# via tauri-utils, as is its parser, which is fed piece by piece here so that it
+# can be stopped.
 dom_query = { version = "0.28", default-features = false }
+html5ever = "0.39"
 # Host names as a person reads them: "xn--" to letters and back. In the tree via url.
 idna = "1"
 

@@ -17,6 +17,10 @@ const MAX_MARKED: usize = 50;
 pub(super) const MAX_BESIDE_CHARS: usize = 80;
 /// How many lines above an amount may say what it is for.
 const LINES_ABOVE: usize = 4;
+/// A price in a longer line than this is part of a story.
+const MAX_LINE_BYTES: usize = 2_000;
+/// The offer, what it is for, and what that is a kind of.
+const SCOPES_ABOVE: usize = 4;
 
 /// What stands for a currency, in lower case, and its ISO 4217 code.
 const CURRENCIES: [(&str, &str); 58] = [
@@ -296,6 +300,7 @@ fn from_marks(page: &Document) -> Offers {
         let scopes: Vec<&NodeRef<'_>> = above
             .iter()
             .filter(|node| node.has_attr("itemscope"))
+            .take(SCOPES_ABOVE)
             .collect();
         let near = |name: &str| scopes.iter().find_map(|scope| marked(scope, name));
         if near("availability").is_some_and(|it| {
@@ -354,7 +359,8 @@ fn from_meta(page: &Document) -> Offers {
 /// a line above.
 fn from_text(lines: &[String]) -> Vec<CrewPagePrice> {
     let mut found = Vec::new();
-    for (at, line) in lines.iter().enumerate() {
+    let short = |line: &String| line.len() <= MAX_LINE_BYTES;
+    for (at, line) in lines.iter().enumerate().filter(|(_, line)| short(line)) {
         let mut from = 0;
         for (shown, readings) in money_in(line) {
             let Some(start) = line[from..].find(&shown).map(|start| from + start) else {
@@ -376,7 +382,7 @@ fn from_text(lines: &[String]) -> Vec<CrewPagePrice> {
             let above = lines[at.saturating_sub(LINES_ABOVE)..at]
                 .iter()
                 .rev()
-                .find(|line| has_letters(line) && money_in(line).is_empty());
+                .find(|line| short(line) && has_letters(line) && money_in(line).is_empty());
             let beside = [before, after].into_iter().find(|words| has_letters(words));
             let beside = beside.or(above.map(String::as_str));
             found.push(CrewPagePrice {

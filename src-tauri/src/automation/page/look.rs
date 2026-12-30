@@ -1,6 +1,5 @@
 //! One look at a page: fetched, and read into lines and prices.
 
-use dom_query::Document;
 use troupe_protocol::ws::{CrewPagePrice, CrewPageProblem, CrewPageTried};
 use url::Url;
 
@@ -91,7 +90,7 @@ async fn read(page: Fetched) -> Result<Reading, Refusal> {
 
 pub(super) fn read_page(page: Fetched) -> Result<Reading, Refusal> {
     let Fetched { url, html, mark } = page;
-    let page = Document::from(html);
+    let page = html::parse(&html).ok_or(CrewPageProblem::Unreadable)?;
     let lines = html::lines(&page);
     let letters = html::letters(&lines);
     if letters < LITTLE_BESIDE_PASSWORD && html::asks_password(&page) {

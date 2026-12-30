@@ -137,12 +137,32 @@ fn a_page_that_a_person_cannot_read_here_says_why() {
 }
 
 #[test]
-fn a_page_as_deep_as_it_likes_and_as_long_as_it_likes_is_read() {
-    let deep = format!("{}{ABOUT}", "<div>".repeat(20_000));
+fn a_long_page_is_cut_and_a_deep_one_is_read() {
+    let deep = format!("{}{ABOUT}", "<div>".repeat(1_000));
     assert!(lines(&deep)[0].starts_with("Biji kopi"));
-    let long = "<p>Satu kalimat tentang kopi yang enak sekali.</p>".repeat(20_000);
+    let long = "<p>Satu kalimat tentang kopi yang enak sekali.</p>".repeat(5_000);
     let bytes: usize = lines(&long).iter().map(String::len).sum();
     assert_eq!(bytes, 64 * 1024);
+}
+
+/// Each of these would keep the host busy for minutes, or fill its memory.
+#[test]
+fn a_page_that_was_made_to_be_slow_is_given_up() {
+    let open: String = (0..3_000).map(|n| format!("<b id={n}>")).collect();
+    let pages = [
+        "<div>".repeat(400_000),
+        format!("{open}{}", "<p>x".repeat(100_000)),
+        format!("<section>{}{ABOUT}", "<header>".repeat(200_000)),
+        "<div class=cookie>".repeat(100_000),
+        "<div itemscope><i itemprop=price>Rp 5".repeat(50_000),
+        "Rp 5 ".repeat(400_000),
+    ];
+    for page in &pages {
+        let begun = std::time::Instant::now();
+        let _ = read(page);
+        let took = begun.elapsed().as_secs();
+        assert!(took < 30, "{took} s: {}", &page[..40]);
+    }
 }
 
 #[test]

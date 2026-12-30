@@ -1,7 +1,13 @@
 //! The words of a page, line by line: only its main part, without menus, forms,
 //! side columns and what is hidden. Nothing of the page is run or loaded.
 
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
 use dom_query::{Document, NodeRef};
+use html5ever::tendril::{StrTendril, TendrilSink};
+use html5ever::ParseOpts;
+use regex::Regex;
 
 /// All lines together. What stands after that is not looked at.
 const MAX_TEXT_BYTES: usize = 64 * 1024;
@@ -34,11 +40,52 @@ const SKIPPED_ROLES: [&str; 13] = [
 /// What a cookie notice is named after, and how long one is at most.
 const COOKIES: [&str; 2] = ["cookie", "consent"];
 const NOTICE_BYTES: usize = 2_000;
+const NOTICE_NODES: usize = 500;
+/// How far up an article is looked for.
+const ABOVE: usize = 50;
 /// Runs on in the same line. Every other element begins a new one.
 const INLINE: [&str; 24] = [
     "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i", "ins", "kbd",
     "mark", "q", "small", "span", "strong", "sub", "sup", "u", "var", "wbr",
 ];
+
+/// A page that takes longer to read was made to. Nobody can read one that deep.
+const PARSE_TIMEOUT: Duration = Duration::from_secs(5);
+const PIECE_BYTES: usize = 4096;
+/// Tags that a browser opens again in each paragraph after one that was not
+/// closed. A small page can grow to many gigabytes that way.
+static REOPENED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)<(/?)(?:(s|strike)|a|b|big|code|em|font|i|nobr|small|strong|tt|u)([\s/>])")
+        .expect("a fixed pattern")
+});
+
+/// `html` as a tree, or `None` when it takes too long.
+pub(super) fn parse(html: &str) -> Option<Document> {
+    let html = REOPENED.replace_all(html, |found: &regex::Captures| {
+        let name = if found.get(2).is_some() {
+            "del"
+        } else {
+            "span"
+        };
+        format!("<{}{name}{}", &found[1], &found[3])
+    });
+    let mut parser = html5ever::parse_document(Document::default(), ParseOpts::default());
+    let until = Instant::now() + PARSE_TIMEOUT;
+    let mut rest: &str = &html;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(PIECE_BYTES);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (piece, after) = rest.split_at(end);
+        parser.process(StrTendril::from(piece));
+        rest = after;
+        if Instant::now() > until {
+            return None;
+        }
+    }
+    Some(parser.finish())
+}
 
 /// The lines of the main part of `page`.
 pub(super) fn lines(page: &Document) -> Vec<String> {
@@ -115,7 +162,7 @@ fn lines_of(root: NodeRef<'_>, is_main: bool) -> Vec<String> {
 }
 
 fn is_in_article(node: &NodeRef<'_>) -> bool {
-    let mut above = node.ancestors_it(None);
+    let mut above = node.ancestors_it(Some(ABOVE));
     above.any(|node| {
         node.node_name()
             .is_some_and(|name| matches!(&*name, "article" | "section" | "main"))
@@ -146,7 +193,21 @@ fn is_hidden(node: &NodeRef<'_>) -> bool {
             ],
         )
         // The page itself may be named after the notice on it.
-        || ((has("id", &COOKIES) || has("class", &COOKIES)) && node.text().len() < NOTICE_BYTES)
+        || ((has("id", &COOKIES) || has("class", &COOKIES)) && is_short(node))
+}
+
+fn is_short(node: &NodeRef<'_>) -> bool {
+    let (mut nodes, mut bytes) = (0, 0);
+    for node in node.descendants_it() {
+        nodes += 1;
+        if node.is_text() {
+            bytes += node.text().len();
+        }
+        if nodes > NOTICE_NODES || bytes > NOTICE_BYTES {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Default)]
