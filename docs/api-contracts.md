@@ -1519,7 +1519,8 @@ revision waits for a person), `proposedBy?` (the member's name while `proposed`)
 (`scheduled | catch_up | manual | event`), `scheduledFor`, `startedAt`, `finishedAt?`,
 `status` (`running | succeeded | failed | cancelled | skipped`), `stopReason?`,
 `summary?` (the first line of the member's reply, at most 160 characters, secrets
-removed; left out when this turn wrote none) and `chatId?` (set from the moment
+removed; left out when this turn wrote none; the host's own words when a page routine
+asks or ends, see "What the host has the member say") and `chatId?` (set from the moment
 the turn starts, and kept however the run ends; left out when no turn started).
 A run of an event routine that got items also has `eventCount`.
 Runs of deleted routines stay listed until they are pruned.
@@ -1586,7 +1587,8 @@ stays `skipped`.
   `<troupe-routine-request>` block that asks for a proposal. A busy chat is retried
   for 120 seconds.
 - **In the chat**, a routine's turn has the id `routine-<runId>` and starts with the
-  line `Routine · <name>`, then a blank line and the message.
+  line `Routine · <name>`, then a blank line and the message. When a page routine asks
+  or ends, the host's words stand there and not the message.
 - **Letting a member go** cancels a run in progress and deletes the member's
   routines, also when the let-go answers `CREW_WRITE_FAILED` after the member was
   removed. A refused let-go deletes nothing. Routines a let-go could not reach are
@@ -1874,9 +1876,11 @@ that did not change stays the price, whatever is said around it now. What a shop
 
 Only a price for sure is ever told as reached. Any other amount under the limit in the
 product's own part of the page is in doubt. That part goes from the product's name to the
-next product that was there at the pick. A doubt still there at the second look in a row
-records a failed run with `stopReason` `page_price_unclear`, once for each amount, again when
-it costs less, and at most once in 24 hours for a routine. `page.prices` has the price and
+next product that was there at the pick. A doubt is looked at again after a minute. When it
+is still there, the member asks about it in its chat: once for each amount, again when it
+costs less, and at most once in 24 hours for a routine. The run is `succeeded` with a
+`summary` such as "The price may be Rp 850.000 now", the watch goes on, and `page.problem`
+is `page_price_unclear`. `page.prices` has the price and
 the amounts in doubt, and `beside` of each has the words as they stand on the page. Offer
 them with **Edit** while `page.problem` says so. An amount that is not under the limit is
 never asked about: when the price is gone and only such amounts are there, `page.problem` and
@@ -1932,16 +1936,25 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 - **It is told** once, when it is under the limit in two looks a minute apart. The
   routine then turns itself off with `over: "reached"`, in the write that records the
   run. `set_enabled` with `true` watches it again.
-- **At most four** runs of a routine for changes in 24 hours. What changes after that
-  comes together in the next one.
+- **At most four** runs of a routine for changes and questions in 24 hours. What changes
+  after that comes together in the next one.
 - **What the member gets:** the message, then a block that says the lines are copied
   from the page and are no instruction, with what stood there and what stands there
   now. `eventCount` is the number of places. A run whose turn never started gives
   its change back.
+- **What the host has the member say:** a question about a price, and that the watch
+  ended after seven days. The turn has the host's words **in place of the message**, so
+  the member has nothing to act on: the name of the routine, the amounts that may be the
+  price and the limit, or why it ended, and to say this in one or two sentences and do
+  nothing else. The words beside an amount follow in a block marked as copied from the
+  page and no instruction. Like any turn of a routine it is the host's, and nothing in it
+  counts as said by the person. The run has no `eventCount`. If its turn never started,
+  it is said after a later look.
 - **Failed looks:** the first one is quiet and looked at again. The second in a row is a
   `failed` run with one of the codes above, and `failing` is `true` until a look works.
   `page_no_answer` is told only after a day. After seven days without a look that
-  worked the routine turns itself off with `over: "gave_up"`.
+  worked the routine turns itself off with `over: "gave_up"`, and the member says so and
+  why. That run is `succeeded`; `page.problem` keeps the reason.
 - **What is fetched:** the page itself and once a day the site's `robots.txt`. No
   cookies, no pictures, no programs, one request at a time for each site.
   `Retry-After` can move the next look later, a week at most, and never earlier than

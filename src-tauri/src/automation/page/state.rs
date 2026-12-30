@@ -12,13 +12,13 @@ use super::dates::{day_of, Days};
 use super::fetch::{Mark, Refusal};
 use super::look::{Looked, Reading};
 use super::place::{is_known, remember, Found, Known, Memory, Place as PricePlace, MAX_KNOWN};
-use super::{address, money, PageTell, PageWatch, PriceLimit};
+use super::{address, money, Notice, PageTell, PageWatch, PriceLimit};
 use crate::automation::events::RunEvent;
 
 const MINUTE_MS: i64 = 60 * 1000;
 const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
-/// Runs for changes of one page in 24 hours. What changes after that waits and
-/// comes together.
+/// Runs for changes of one page and for questions about it in 24 hours. What changes
+/// after that waits and comes together.
 const MAX_TOLD_PER_DAY: usize = 4;
 /// A place that changed in so many of the last looks changes all the time.
 const RESTLESS_AFTER: usize = 3;
@@ -60,7 +60,7 @@ pub(in crate::automation) struct PageState {
     recent: Vec<Vec<Place>>,
     /// The places that differed from `base` at the last look.
     open: Vec<Place>,
-    /// When changes were told in the last 24 hours.
+    /// When something was told in the last 24 hours.
     told: Vec<i64>,
     waits: bool,
     price: Option<CrewPagePrice>,
@@ -112,6 +112,8 @@ struct Undo {
     run_id: String,
     base: Vec<String>,
     changed_at: Option<i64>,
+    asked: Known,
+    asked_at: Option<i64>,
 }
 
 /// What a look led to.
@@ -312,8 +314,7 @@ impl PageState {
             return Ok((Verdict::Quiet, Next::AsPlanned));
         }
         self.base.clone_from(&base);
-        self.told.retain(|at| *at > now_ms - DAY_MS);
-        if self.told.len() >= MAX_TOLD_PER_DAY {
+        if !self.may_tell(now_ms) {
             self.waits = true;
             // `base` is no longer what the site's mark stands for.
             self.mark = None;
@@ -340,11 +341,8 @@ impl PageState {
         } else {
             with_only(&base, &taken)
         };
-        self.undo = Some(Box::new(Undo {
-            run_id: String::new(),
-            base: std::mem::replace(&mut self.base, new_base),
-            changed_at: self.changed_at,
-        }));
+        let base = std::mem::replace(&mut self.base, new_base);
+        self.undo = self.undo_with(base);
         self.changed_at = Some(now_ms);
         self.told.push(now_ms);
         self.waits = false;
@@ -396,7 +394,7 @@ impl PageState {
                     self.check = None;
                     // It stands for a page that had the price.
                     self.mark = None;
-                    return Ok((self.question(now_ms), Next::AsPlanned));
+                    return Ok(self.question(limit, now_ms));
                 };
                 self.gone = 0;
                 self.price_at = Some(at);
@@ -415,7 +413,7 @@ impl PageState {
         }
         if price.amount >= limit.under {
             self.check = None;
-            return Ok((self.question(now_ms), Next::AsPlanned));
+            return Ok(self.question(limit, now_ms));
         }
         let Some(Check::Under(before)) = self.check.take() else {
             self.check = Some(Check::Under(before.map(|before| before.shown)));
@@ -423,11 +421,7 @@ impl PageState {
         };
         self.over = Some(CrewPageOver::Reached);
         self.over_at = Some(now_ms);
-        self.undo = Some(Box::new(Undo {
-            run_id: String::new(),
-            base: Vec::new(),
-            changed_at: self.changed_at,
-        }));
+        self.undo = self.undo_with(Vec::new());
         let mut item = json!({
             "price": price.shown,
             "limit": format!("under {}", money(limit.under, &limit.currency)),
@@ -456,7 +450,12 @@ impl PageState {
             self.problem = Some(problem);
             self.over = Some(CrewPageOver::GaveUp);
             self.over_at = Some(now_ms);
-            return (Verdict::Fail(problem), Next::Never);
+            self.undo = self.undo_with(Vec::new());
+            let event = RunEvent {
+                notice: Some(Notice::Stopped { why: problem }),
+                ..RunEvent::of_page(self.address(), Vec::new())
+            };
+            return (Verdict::Tell(event), Next::Never);
         }
         let tells = if is_silent {
             now_ms - since >= DAY_MS && self.failures >= SILENT_FAILURES
@@ -481,27 +480,67 @@ impl PageState {
             || self.doubts.iter().any(|doubt| is_known(&self.asked, doubt))
     }
 
-    /// Asks a person about all doubts when one of them is new at the second look in a
-    /// row. Not twice in a day: a list of products changes all the time, and what is
+    /// Asks a person about all doubts when one of them is new and still there a minute
+    /// later. Not twice in a day: a list of products changes all the time, and what is
     /// still there tomorrow is asked about then.
-    fn question(&mut self, now_ms: i64) -> Verdict {
+    fn question(&mut self, limit: &PriceLimit, now_ms: i64) -> (Verdict, Next) {
         let is_new = |doubt: &(String, u64)| !is_known(&self.asked, doubt);
         if !self.doubts.iter().any(is_new) {
             self.doubted = 0;
-            return Verdict::Quiet;
+            return (Verdict::Quiet, Next::AsPlanned);
         }
         self.doubted = self.doubted.saturating_add(1);
         let was_today = self.asked_at.is_some_and(|at| now_ms - at < DAY_MS);
-        if self.doubted < TOLD_AFTER_FAILURES || was_today {
-            return Verdict::Quiet;
+        if was_today || !self.may_tell(now_ms) {
+            return (Verdict::Quiet, Next::AsPlanned);
         }
+        if self.doubted < TOLD_AFTER_FAILURES {
+            return (Verdict::Quiet, Next::At(now_ms + MINUTE_MS));
+        }
+        self.undo = self.undo_with(Vec::new());
         if self.asked.len() >= MAX_KNOWN {
             self.asked.clear();
         }
         remember(&mut self.asked, &self.doubts.iter().cloned().collect());
         self.asked_at = Some(now_ms);
         self.doubted = 0;
-        Verdict::Fail(CrewPageProblem::PriceUnclear)
+        self.told.push(now_ms);
+        let mut may_be = self.maybe.clone();
+        may_be.retain(|price| price.amount < limit.under);
+        let items = may_be.iter().map(|price| {
+            let mut item = json!({ "price": price.shown });
+            if let Some(words) = &price.beside {
+                item["beside"] = Value::String(words.clone());
+            }
+            item
+        });
+        let event = RunEvent::of_page(self.address(), items.collect());
+        let amounts = may_be.iter().map(|it| money(it.amount, &it.currency));
+        let notice = Notice::PriceUnclear {
+            may_be: amounts.collect(),
+            limit: money(limit.under, &limit.currency),
+        };
+        let event = RunEvent {
+            notice: Some(notice),
+            ..event
+        };
+        (Verdict::Tell(event), Next::AsPlanned)
+    }
+
+    fn may_tell(&mut self, now_ms: i64) -> bool {
+        self.told.retain(|at| *at > now_ms - DAY_MS);
+        self.told.len() < MAX_TOLD_PER_DAY
+    }
+
+    /// What to go back to, before anything is told: `base`, and all as it is now.
+    fn undo_with(&self, base: Vec<String>) -> Option<Box<Undo>> {
+        Some(Box::new(Undo {
+            run_id: String::new(),
+            base,
+            changed_at: self.changed_at,
+            asked: self.asked.clone(),
+            asked_at: self.asked_at,
+        }))
     }
 
     fn address(&self) -> String {
@@ -523,6 +562,7 @@ impl PageState {
         };
         self.serial += 1;
         self.changed_at = undo.changed_at;
+        (self.asked, self.asked_at) = (undo.asked, undo.asked_at);
         if self.over.take().is_some() {
             self.over_at = None;
         } else {

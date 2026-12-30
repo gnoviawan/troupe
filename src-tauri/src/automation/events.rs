@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::model::{Automation, Issue, IssueCode, NamedTemplate, Template};
-use super::page::{self, PageWatch};
+use super::page::{self, Notice, PageWatch};
 use super::policy::duration;
 use super::scope::Scope;
 use super::template::{self, Reference};
@@ -183,6 +183,9 @@ pub struct RunEvent {
     /// The address of the page they are from; `None` for those of an app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// What the host has the member say in place of the routine's message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
 }
 
 impl RunEvent {
@@ -202,6 +205,7 @@ impl RunEvent {
             count: u32::try_from(changes.len()).unwrap_or(u32::MAX),
             items,
             page: Some(address),
+            notice: None,
         }
     }
 }
@@ -503,6 +507,7 @@ pub(super) fn batch(new: &[&Found]) -> (RunEvent, usize) {
         count: u32::try_from(taken).unwrap_or(u32::MAX),
         items,
         page: None,
+        notice: None,
     };
     (event, taken)
 }
@@ -549,10 +554,21 @@ fn line(item: &Value) -> String {
     item.to_string().replace("```", "\\u0060\\u0060\\u0060")
 }
 
+/// The items of `event`, one on each line.
+fn lines(event: &RunEvent) -> String {
+    let items: Vec<String> = event.items.iter().map(line).collect();
+    items.join(",\n")
+}
+
+/// What the member of the routine `name` reads in place of its message.
+pub(super) fn notice_text(event: &RunEvent, name: &str) -> Option<String> {
+    let notice = event.notice.as_ref()?;
+    Some(notice.text(name, &lines(event)))
+}
+
 /// What the member reads after the routine's message.
 pub(super) fn arrived_text(event: &RunEvent) -> String {
-    let items: Vec<String> = event.items.iter().map(line).collect();
-    let items = items.join(",\n");
+    let items = lines(event);
     if let Some(address) = &event.page {
         return page::arrived_text(event, address, &items);
     }

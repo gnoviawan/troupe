@@ -12,6 +12,7 @@ mod dates;
 mod fetch;
 mod html;
 mod look;
+mod notice;
 mod place;
 mod price;
 mod robots;
@@ -31,6 +32,7 @@ use super::policy::duration;
 pub(in crate::automation) use fetch::Refusal;
 pub(crate) use fetch::{Door, Fetcher};
 pub(in crate::automation) use look::Looked;
+pub use notice::Notice;
 pub(in crate::automation) use price::money;
 pub(in crate::automation) use state::{Judged, Next, PageState, Verdict};
 

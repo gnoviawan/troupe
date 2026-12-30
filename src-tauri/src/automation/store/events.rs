@@ -131,6 +131,7 @@ impl AutomationStore {
                     count: u32::try_from(new.len()).unwrap_or(u32::MAX),
                     items: Vec::new(),
                     page: None,
+                    notice: None,
                 });
                 insert_run_in(&tx, &run)?;
                 PollOutcome::Missed(Box::new(run))
