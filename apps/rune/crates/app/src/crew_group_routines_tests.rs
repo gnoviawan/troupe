@@ -106,13 +106,16 @@ fn all_routines_has_the_groups_after_the_teammates() {
     for size in [DESKTOP, PHONE] {
         let mut s = live(crew::schedule_group_all_scene);
         let failed = json!({"runId": "g2", "routineId": "close", "groupId": "month-end", "status": "failed", "stopReason": "nobody_answers"});
-        s.crew_ui.routines.fill(RunsOf::Group("month-end".into()), &json!({"runs": [failed]}));
+        let runs = json!({"runId": "g4", "routineId": "beans", "groupId": "shop-team", "status": "running"});
+        s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": [failed, runs]}));
         let mut rt = runtime_with(s, size);
         let tops = ["crew-schedule-of-bima", "crew-schedule-of-group-shop-team", "crew-schedule-of-group-month-end"].map(|key| rect(&rt, key)[1]);
         assert!(tops.is_sorted(), "{tops:?}");
         assert_eq!(times(&rt, "Nobody answers in Month-end"), 1, "{size:?}");
         let line = text(&rt, "crew-routine-line-close");
         assert!(!line.contains("Nobody"), "said once: {line}");
+        let line = text(&rt, "crew-routine-line-beans");
+        assert!(line.ends_with("running now"), "{line}");
         tap_settled(&mut rt, "crew-routine-failing-close-fix");
         assert_eq!(picked(&rt), Some("close"), "{size:?}");
     }

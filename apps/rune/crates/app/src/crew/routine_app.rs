@@ -2,7 +2,7 @@
 //! today, and why the checks fail, with the button that puts it right.
 
 use model::crew_room_words::name_list;
-use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status, Whose};
+use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status};
 use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -167,12 +167,10 @@ pub(super) fn count_today(s: &State, routine: &CrewRoutine) -> Option<String> {
 
 /// Every run of it that was read, for any page.
 fn runs_of<'a>(s: &'a State, routine: &'a CrewRoutine) -> impl Iterator<Item = &'a RoutineRun> {
-    let owners = match &routine.whose {
-        Whose::Member(id) => RunsOf::Member(id.clone()),
-        Whose::Group(id) => RunsOf::Group(id.clone()),
-    };
-    [RunsOf::Routine(routine.id.clone()), owners, RunsOf::Week]
+    let own = routine.whose.member().map(|id| RunsOf::Member(id.to_owned()));
+    [Some(RunsOf::Routine(routine.id.clone())), own, Some(RunsOf::Week)]
         .into_iter()
+        .flatten()
         .filter_map(move |of| s.crew_ui.routines.runs(&of))
         .flat_map(|runs| &runs.rows)
         .filter(move |run| run.routine_id == routine.id)

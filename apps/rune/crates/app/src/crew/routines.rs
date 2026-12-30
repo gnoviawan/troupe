@@ -47,7 +47,6 @@ const ANSWER_MS: f64 = 30.0 * 60_000.0;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RunsOf {
     Member(String),
-    Group(String),
     Routine(String),
     Today,
     /// Everyone's, for Schedule and Activity.
@@ -58,7 +57,6 @@ impl RunsOf {
     fn payload(&self) -> Value {
         match self {
             RunsOf::Member(id) => json!({"memberId": id, "limit": RUNS_READ}),
-            RunsOf::Group(id) => json!({"groupId": id, "limit": RUNS_READ}),
             RunsOf::Routine(id) => json!({"routineId": id, "limit": RUNS_READ}),
             RunsOf::Today => json!({"limit": routines::RUNS_LISTED}),
             RunsOf::Week => json!({"limit": routines::RUNS_LISTED}),

@@ -74,11 +74,12 @@ impl<'a> Owner<'a> {
         }
     }
 
-    /// The list of its runs.
+    /// The list its runs are in. A group has no page with a list of its own: its routines stand on
+    /// Schedule, which reads everyone's.
     pub(crate) fn runs(self) -> RunsOf {
         match self {
             Owner::Member(member) => RunsOf::Member(member.id.clone()),
-            Owner::Group(group) => RunsOf::Group(group.id.clone()),
+            Owner::Group(_) => RunsOf::Week,
         }
     }
 }
