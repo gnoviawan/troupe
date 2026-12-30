@@ -2509,8 +2509,10 @@ replacement delta:
 read `crew_handoffs` again then. A burst of changes is one delta, at most one every 500 ms.
 
 `running` counts the turns that run. `last` is the newest message or reply, one line of at
-most 160 characters, with `memberId: null` for a person and for a routine. A group with no messages has no
-`last` and `lastAt: 0`. `unread`, `readRev` and `saidRev` are how far the group was read, see
+most 160 characters, with `memberId: null` for a person and for a routine. When a routine posted it, it has
+`routine: true` as well, which is left out otherwise, also for the answer to a routine: don't
+show these words as the person's own. A group with no messages has no `last` and `lastAt: 0`.
+`unread`, `readRev` and `saidRev` are how far the group was read, see
 [Reading a group](#reading-a-group). An older host leaves them out, and so does one that could
 not read its mark: say nothing about a group then. `routineEnded` is the run of a routine of
 the group that ended last, with `how` one of `done`, `failed` and `stopped`. A group that keeps

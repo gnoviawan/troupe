@@ -57,10 +57,14 @@ impl Room {
         self.host.crew.upsert_group(group).unwrap();
     }
 
-    /// `routineEnded` of the group.
-    fn last_run(&self) -> Value {
+    /// The group in the list of groups.
+    fn listed(&self) -> Value {
         let list = watch::groups_value(&self.host.crew, &self.host.engine.store);
-        list["groups"][0]["routineEnded"].clone()
+        list["groups"][0].clone()
+    }
+
+    fn last_run(&self) -> Value {
+        self.listed()["routineEnded"].clone()
     }
 }
 
@@ -95,6 +99,30 @@ async fn a_run_is_one_push_that_says_what_it_brought() {
     let kept = room.pushes.says(&room.host, 0);
     assert_eq!(kept, [hidden.clone(), hidden], "it stays in the group");
     assert_eq!(room.last_run(), Value::Null);
+}
+
+#[tokio::test]
+async fn the_list_says_which_last_message_a_routine_posted() {
+    let (turns, ends) = holds(2);
+    let mut room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.host.runs(&turn).await;
+    let by_routine = json!({ "memberId": null, "line": "Post it.", "routine": true });
+    assert_eq!(room.listed()["last"], by_routine);
+
+    room.host.say("ana", "Monday: the shop window.");
+    release(&mut room.ends);
+    room.host.ended(&turn.id).await;
+    let answer = json!({ "memberId": "ana", "line": "Monday: the shop window." });
+    assert_eq!(room.listed()["last"], answer);
+
+    let typed = room.host.send("Is it open?", &[]).remove(0);
+    let by_person = json!({ "memberId": null, "line": "Is it open?" });
+    assert_eq!(room.listed()["last"], by_person);
+    room.host.runs(&typed).await;
+    room.host.say("ana", "Yes.");
+    release(&mut room.ends);
+    room.host.ended(&typed.id).await;
 }
 
 #[tokio::test]
