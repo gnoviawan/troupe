@@ -337,12 +337,15 @@ fn not_a_member_chat() -> Refusal {
     )
 }
 
-/// `for_group` where there is no group to suggest one for.
+/// `for_group` where there is no group to suggest one for. What a person picked is
+/// forgotten when the host restarts, so the member has to say what to do then.
 fn no_group() -> Refusal {
     Refusal::new(
         "no_group",
         "for_group works in a group you are in, or after the user picked a group and asked you \
-         for its routine; leave it out for a routine of your own",
+         for its routine. If they did, Troupe was restarted since and no longer knows which \
+         group: tell them to pick the group and ask you again. Leave for_group out for a \
+         routine of your own",
     )
 }
 

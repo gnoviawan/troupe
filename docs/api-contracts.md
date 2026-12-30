@@ -1614,7 +1614,8 @@ a message a person typed there without a mention.
   group's chat it is for that group, which the host reads from the chat. In the
   member's own chat it is for the group that a person picked with `forGroup` in the
   last `crew_routine_ask`, until the host restarts. Anywhere else it is refused with
-  `no_group`, and with `app_items` as `invalid_input`. No other group can be named. The
+  `no_group`, whose message has the member tell the person to pick the group and ask
+  again, and with `app_items` as `invalid_input`. No other group can be named. The
   member who suggests it is its `answers`, unless that member leads the group.
 - **`forGroup`** of `crew_routine_ask` is the id of a group. It has to be there
   (`not_found`), `memberId` has to be in it, and it must not keep to itself, because the
