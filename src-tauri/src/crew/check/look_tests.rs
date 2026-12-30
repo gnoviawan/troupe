@@ -636,6 +636,8 @@ fn what_was_said_before_another_ai_counts_after_it() {
             agent: "codex-acp",
             instead_of: old,
             may_approve: true,
+            // Then she begins a new topic, and keeps the AI she has.
+            new_topic: new == "third",
         };
         shop.store.goes_on_in(&mia, &picked, new, true).unwrap();
         shop.chat = new;

@@ -13,6 +13,8 @@ mod files;
 pub use files::{files_block, names_line, without_names_line, Given};
 mod look_back;
 pub use look_back::{list_text, piece_text, Listed};
+mod topic;
+pub use topic::topic_block;
 mod works;
 pub use works::{job_block, round_block, round_text, Round};
 

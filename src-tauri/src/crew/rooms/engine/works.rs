@@ -563,6 +563,17 @@ pub(crate) fn job_in(chat: &str, turn: Option<&str>) -> Option<String> {
     installed()?.job_text(chat)
 }
 
+/// Whether a job of `chat` works or waits. One that stands still does neither.
+pub(crate) fn has_job_that_goes_on(chat: &str) -> bool {
+    let works = installed().map(|engine| engine.store.open_works());
+    let works = works.transpose().unwrap_or_else(|error| {
+        log::warn!("[crew-rooms] whether a chat has a job is not known: {error}");
+        None
+    });
+    let mut works = works.into_iter().flatten();
+    works.any(|work| work.chat_id == chat && work.is_running())
+}
+
 impl RoomsEngine {
     /// See [`job_in`].
     pub(super) fn job_text(&self, chat: &str) -> Option<String> {

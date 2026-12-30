@@ -68,7 +68,7 @@ pub(crate) use unseen::{
 mod until_done;
 pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
 mod works;
-pub(crate) use works::job_in;
+pub(crate) use works::{has_job_that_goes_on, job_in};
 mod works_after;
 pub(crate) use works_after::{tells_later, will_not_resume};
 

@@ -30,6 +30,7 @@
 
 use agent_client_protocol::schema::v1::SessionConfigOption;
 
+use super::another_ai::goes_on_from;
 use super::asking::opening_ask_rules;
 use super::model::{CrewError, CrewMember, CrewState, MemberId};
 use super::place::{Place, Replaced};
@@ -172,7 +173,17 @@ async fn open_chat(
         }
         log::info!("[crew] a chat of {id} is gone, lost or on another agent; opening a new one");
     }
-    let new = start_chat(acp, store, &view.state, &member, place, resolve).await?;
+    // A chat for another place runs on the account of the personal one.
+    let personal = member.chat_id.as_deref();
+    let account_of = personal.filter(|_| !place.is_personal());
+    let new = start_chat(acp, store, &view.state, &member, place, account_of, resolve).await?;
+    if place.is_personal() {
+        // Nobody wrote in `personal`, but it may have gone on from another one.
+        let before = personal.and_then(|chat| store.chats_before(chat).into_iter().next());
+        if let Some(before) = before {
+            goes_on_from(acp, &new.chat, &before).await;
+        }
+    }
     let recorded = if place.is_personal() {
         store.set_member_chat(&id, hire, Some(&new.chat.0))
     } else {
@@ -191,13 +202,15 @@ pub(super) struct NewChat<'a> {
 }
 
 /// Starts the agent of `member` and a chat for `place` on it, with all that
-/// the member has. Nothing is recorded.
+/// the member has, and on the account of the chat `account_of`. Nothing is
+/// recorded.
 pub(super) async fn start_chat<'a>(
     acp: &AcpManager,
     store: &'a CrewStore,
     crew: &CrewState,
     member: &CrewMember,
     place: &Place,
+    account_of: Option<&str>,
     resolve: AgentResolver<'_>,
 ) -> Result<NewChat<'a>, OpenMemberChatError> {
     let id = MemberId::parse(&member.id)?;
@@ -212,8 +225,6 @@ pub(super) async fn start_chat<'a>(
             log::warn!("[crew] the home of {id} could not be made ready: {error}");
             CrewError::Io(format!("the home of {id} could not be made ready: {error}"))
         })?;
-    // A chat for another place runs on the account of the personal one.
-    let shares_account = member.chat_id.clone().filter(|_| !place.is_personal());
     let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
     let ask_rules = opening_ask_rules(crew, member, place);
     let holds = is_claude_agent_acp(&config).then_some(ask_rules);
@@ -225,8 +236,8 @@ pub(super) async fn start_chat<'a>(
             // As when the chat is reopened. Without one the limit of an account
             // is not followed, and the chat never goes on by itself.
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
-            chat: shares_account.clone().map_or(LaunchChat::None, |chat| {
-                LaunchChat::Existing(SessionId(chat))
+            chat: account_of.map_or(LaunchChat::None, |chat| {
+                LaunchChat::Existing(SessionId(chat.to_string()))
             }),
         },
         cwd,
@@ -249,11 +260,10 @@ pub(super) async fn start_chat<'a>(
     let chat = created.session_id;
     acp.note_opened_apps(&agent_id, &chat, &member.mcp_servers);
     let seat = store.seat_opening(&chat.0, &id, member.created_at, place);
-    if let Some(personal) = &shares_account {
-        acp.claude_agent().share_chat_account(personal, &chat.0);
-        acp.codex_agent().share_chat_account(personal, &chat.0);
-        acp.antigravity_agent()
-            .share_chat_account(personal, &chat.0);
+    if let Some(other) = account_of {
+        acp.claude_agent().share_chat_account(other, &chat.0);
+        acp.codex_agent().share_chat_account(other, &chat.0);
+        acp.antigravity_agent().share_chat_account(other, &chat.0);
     }
     save_member_apps(acp, member, &chat.0).await;
     apply_brain(

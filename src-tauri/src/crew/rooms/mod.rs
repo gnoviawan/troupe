@@ -48,12 +48,12 @@ pub use sink::RoomsSink;
 
 pub(crate) use engine::{
     asks_first, at_work_in, began_alone, began_on_phone, cannot_tell_work, chat_turn_of,
-    goes_on_with, helper_works, installed_work_for, is_for_a_group, job_in, may_be_alone,
-    may_be_unseen, member_turn_of, must_ask, news_for, news_of_cut_off, open_work_asks_for,
-    own_work_in, place_for, place_for_turn_in, reported_in, reports_to, shown_in, tells_later,
-    turn_asks_for, turn_begins, unseen_in, unseen_without_a_turn, wakes_for, will_not_resume,
-    work_turn, AsksFor, InGroup, Limit, News, Own, PhoneEnd, RoutineEnd, Said, Starting, Taken,
-    ToGroup, Unseen, WhyNot, WorkFor,
+    goes_on_with, has_job_that_goes_on, helper_works, installed_work_for, is_for_a_group, job_in,
+    may_be_alone, may_be_unseen, member_turn_of, must_ask, news_for, news_of_cut_off,
+    open_work_asks_for, own_work_in, place_for, place_for_turn_in, reported_in, reports_to,
+    shown_in, tells_later, turn_asks_for, turn_begins, unseen_in, unseen_without_a_turn, wakes_for,
+    will_not_resume, work_turn, AsksFor, InGroup, Limit, News, Own, PhoneEnd, RoutineEnd, Said,
+    Starting, Taken, ToGroup, Unseen, WhyNot, WorkFor,
 };
 
 use crate::acp::AcpManager;

@@ -201,6 +201,7 @@ fn a_new_hire_of_an_id_has_no_say_over_the_chats_of_the_one_before() {
         opened_at: 1,
         ended_at: None,
         gone: false,
+        new_topic: false,
     });
     std::fs::write(
         dir.path().join(FILE_NAME),
