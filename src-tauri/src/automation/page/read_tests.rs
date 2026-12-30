@@ -1,12 +1,16 @@
 //! What Troupe reads of a page: its words, and its prices. The shops, the
 //! schools and what they sell are made up.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 use url::Url;
 
 use super::fetch::Fetched;
 use super::look::{read_page, Reading};
-use super::PriceLimit;
+use super::test_site::{Reply, TestSite};
+use super::{Fetcher, PriceLimit};
 
 fn read(html: &str) -> Result<Reading, CrewPageProblem> {
     read_page(Fetched {
@@ -153,6 +157,13 @@ fn a_page_that_was_made_to_be_slow_is_given_up() {
         "<div>".repeat(400_000),
         format!("{open}{}", "<p>x".repeat(100_000)),
         "Rp 5 ".repeat(400_000),
+        format!("<p>{}</p>", "$1 ".repeat(660)).repeat(40),
+        format!(
+            "{}{}{}",
+            "<div itemscope>".repeat(4),
+            "<i itemprop=price>Rp 5</i>".repeat(60),
+            "<wbr>".repeat(300_000)
+        ),
     ];
     for page in &pages {
         let begun = std::time::Instant::now();
@@ -160,6 +171,28 @@ fn a_page_that_was_made_to_be_slow_is_given_up() {
         let took = begun.elapsed().as_secs();
         assert!(took < 30, "{took} s: {}", &page[..40]);
     }
+}
+
+#[tokio::test]
+async fn two_pages_are_read_at_once_and_the_next_one_waits() {
+    let site = TestSite::open().await;
+    let kopi = shop("<p>Rp 75.000</p>");
+    site.has("toko.example/kopi", Reply::html(kopi));
+    let fetcher = Fetcher::new(site.door()).unwrap();
+    let turn = || Arc::clone(&fetcher.reading).try_acquire_owned();
+    let (one, _two) = (turn().unwrap(), turn().unwrap());
+    assert!(turn().is_err());
+
+    let look = fetcher.try_out("https://toko.example/kopi", 1_800_000_000_000);
+    tokio::pin!(look);
+    let early = tokio::time::timeout(Duration::from_secs(1), look.as_mut()).await;
+    assert!(early.is_err(), "two are read already");
+    assert_eq!(site.pages_asked().len(), 1);
+    drop(one);
+    let Ok(tried) = look.await else {
+        panic!("it was refused");
+    };
+    assert_eq!(tried.prices.len(), 1);
 }
 
 #[test]

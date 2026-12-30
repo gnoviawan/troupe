@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use reqwest::header::{self, HeaderMap};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 use troupe_protocol::ws::CrewPageProblem;
 use url::Url;
 
@@ -31,6 +32,10 @@ const ROBOTS_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_WAIT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Sites remembered at once. Of more, those nobody asks now are forgotten.
 const MAX_SITES: usize = 500;
+/// Names of one site whose rules are remembered at once.
+const MAX_HOSTS: usize = 20;
+/// Pages read at once.
+const READINGS: usize = 2;
 /// Says who asks and why, so that a site can tell and say no.
 const USER_AGENT: &str = "Troupe/1.0 (looks at a page for one person; +https://usetroupe.dev)";
 const ACCEPT: &str = "text/html,application/xhtml+xml";
@@ -167,6 +172,8 @@ pub struct Fetcher {
     client: reqwest::Client,
     door: Door,
     sites: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Site>>>>,
+    /// Whose turn it is to be read.
+    pub(super) reading: Arc<Semaphore>,
 }
 
 enum Answer {
@@ -195,6 +202,7 @@ impl Fetcher {
             client,
             door,
             sites: Mutex::new(HashMap::new()),
+            reading: Arc::new(Semaphore::new(READINGS)),
         })
     }
 
@@ -313,13 +321,18 @@ impl Fetcher {
     async fn may_look(&self, site: &mut Site, url: &Url, now_ms: i64) -> Result<bool, Refusal> {
         let host = url.host_str().unwrap_or_default();
         let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
-        if let Some((read_at, robots)) = site.robots.get(host) {
-            if (0..ROBOTS_FOR_MS).contains(&(now_ms - read_at)) {
-                return Ok(robots.allows(path));
-            }
+        let is_of_today =
+            |read_at: i64| (0..ROBOTS_FOR_MS).contains(&now_ms.saturating_sub(read_at));
+        site.robots.retain(|_, (read_at, _)| is_of_today(*read_at));
+        if let Some((_, robots)) = site.robots.get(host) {
+            return Ok(robots.allows(path));
         }
         let robots = self.read_robots(url).await?;
         let allows = robots.allows(path);
+        // A site may lead to another name of it at each look.
+        if site.robots.len() >= MAX_HOSTS {
+            site.robots.clear();
+        }
         site.robots.insert(host.to_string(), (now_ms, robots));
         Ok(allows)
     }

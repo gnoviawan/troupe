@@ -206,6 +206,26 @@ async fn a_site_that_says_no_to_programs_is_not_asked_for_the_page() {
 }
 
 #[tokio::test]
+async fn the_rules_of_many_names_of_a_site_do_not_add_up() {
+    let host = Host::open().await;
+    let kept = || async {
+        let site = host.fetcher.site("toko.example");
+        let site = site.lock().await;
+        site.robots.len()
+    };
+    for n in 0..2 * MAX_HOSTS {
+        let address = format!("https://t{n}.toko.example/kopi");
+        assert_eq!(host.refusal(&address).await, CrewPageProblem::Gone);
+        assert!((1..=MAX_HOSTS).contains(&kept().await));
+    }
+    let next_day = NOW + 24 * HOUR;
+    let _ = host
+        .ask("https://toko.example/kopi", None, None, next_day)
+        .await;
+    assert_eq!(kept().await, 1);
+}
+
+#[tokio::test]
 async fn each_answer_that_is_no_page_has_its_reason() {
     use CrewPageProblem::{Gone, NoAnswer, Refuses, SignInNeeded, Unreadable};
     let host = Host::open().await;

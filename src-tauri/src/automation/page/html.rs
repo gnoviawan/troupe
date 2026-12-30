@@ -2,12 +2,13 @@
 //! side columns and what is hidden. Nothing of the page is run or loaded.
 
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
 
 use dom_query::{Document, NodeRef};
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::ParseOpts;
 use regex::Regex;
+
+use super::look::Patience;
 
 /// All lines together. What stands after that is not looked at.
 const MAX_TEXT_BYTES: usize = 64 * 1024;
@@ -49,8 +50,7 @@ const INLINE: [&str; 24] = [
     "mark", "q", "small", "span", "strong", "sub", "sup", "u", "var", "wbr",
 ];
 
-/// A page that takes longer to read was made to. Nobody can read one that deep.
-const PARSE_TIMEOUT: Duration = Duration::from_secs(5);
+/// What is read of a page before it is looked at how long that took.
 const PIECE_BYTES: usize = 4096;
 /// Tags that a browser opens again in each paragraph after one that was not
 /// closed. A small page can grow to many gigabytes that way.
@@ -60,7 +60,7 @@ static REOPENED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// `html` as a tree, or `None` when it takes too long.
-pub(super) fn parse(html: &str) -> Option<Document> {
+pub(super) fn parse(html: &str, patience: &Patience) -> Option<Document> {
     let html = REOPENED.replace_all(html, |found: &regex::Captures| {
         let name = if found.get(2).is_some() {
             "del"
@@ -70,7 +70,6 @@ pub(super) fn parse(html: &str) -> Option<Document> {
         format!("<{}{name}{}", &found[1], &found[3])
     });
     let mut parser = html5ever::parse_document(Document::default(), ParseOpts::default());
-    let until = Instant::now() + PARSE_TIMEOUT;
     let mut rest: &str = &html;
     while !rest.is_empty() {
         let mut end = rest.len().min(PIECE_BYTES);
@@ -80,7 +79,7 @@ pub(super) fn parse(html: &str) -> Option<Document> {
         let (piece, after) = rest.split_at(end);
         parser.process(StrTendril::from(piece));
         rest = after;
-        if Instant::now() > until {
+        if patience.is_over() {
             return None;
         }
     }
@@ -88,18 +87,19 @@ pub(super) fn parse(html: &str) -> Option<Document> {
 }
 
 /// The lines of the main part of `page`.
-pub(super) fn lines(page: &Document) -> Vec<String> {
+pub(super) fn lines(page: &Document, patience: &Patience) -> Vec<String> {
     for main in ["main", "[role=\"main\"]", "article"] {
         let found = page.select(main);
         if let [one] = found.nodes() {
-            let lines = lines_of(*one, true);
+            let lines = lines_of(*one, true, patience);
             if letters(&lines) >= LITTLE {
                 return lines;
             }
         }
     }
     let body = page.body();
-    body.map(|body| lines_of(body, false)).unwrap_or_default()
+    body.map(|body| lines_of(body, false, patience))
+        .unwrap_or_default()
 }
 
 /// How many letters and digits `lines` have.
@@ -120,11 +120,11 @@ enum Step<'a> {
 }
 
 /// With a stack of its own: a page may be nested as deep as it likes.
-fn lines_of(root: NodeRef<'_>, is_main: bool) -> Vec<String> {
+fn lines_of(root: NodeRef<'_>, is_main: bool, patience: &Patience) -> Vec<String> {
     let mut out = Lines::default();
     let mut steps: Vec<Step> = root.children_it(true).map(Step::Into).collect();
     while let Some(step) = steps.pop() {
-        if out.bytes >= MAX_TEXT_BYTES {
+        if out.bytes >= MAX_TEXT_BYTES || patience.is_over() {
             break;
         }
         let node = match step {

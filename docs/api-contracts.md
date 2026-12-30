@@ -1872,7 +1872,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 | `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 451, 429 without a time to come back, or a check for people) |
 | `page_sign_in_needed` | the page is behind a sign-in |
 | `page_needs_browser` | it has almost no text until its own programs run |
-| `page_unreadable` | over 2 MB, or a picture or a PDF file and not a page |
+| `page_unreadable` | over 2 MB, made to be slow to read, or a picture or a PDF file and not a page |
 | `page_moved` | the address leads to another site |
 | `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
 | `page_price_unclear` | there are several, and `beside` does not pick one |
@@ -1918,8 +1918,10 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
   `page_no_answer` is told only after a day. After seven days without a look that
   worked the routine turns itself off with `over: "gave_up"`.
 - **What is fetched:** the page itself and once a day the site's `robots.txt`. No
-  cookies, no pictures, no programs, one request at a time for each site. `Retry-After`
-  can move the next look later, a week at most, and never earlier than planned.
+  cookies, no pictures, no programs, one request at a time for each site.
+  `Retry-After` can move the next look later, a week at most, and never earlier than
+  planned. Two pages are read at once, and one that takes more than five seconds to
+  read is `page_unreadable`.
 
 ### Crew initiative (C8)
 

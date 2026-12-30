@@ -3,11 +3,14 @@
 //! before it counts, so a page with several prices gives them all, each with
 //! the words beside it.
 
+use std::collections::HashSet;
+
 use dom_query::{Document, NodeRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 
+use super::look::Patience;
 use super::PriceLimit;
 use crate::crew::check::money_in;
 
@@ -106,14 +109,14 @@ pub(super) struct Place {
 
 /// The prices of `page`, whose text is `lines`. Empty also when all that is for
 /// sale there is sold out.
-pub(super) fn prices(page: &Document, lines: &[String]) -> Prices {
+pub(super) fn prices(page: &Document, lines: &[String], patience: &Patience) -> Prices {
     let by_shop = |list| Prices {
         list,
         by_shop: true,
     };
     let mut lowest = None;
     for read in [from_data, from_marks, from_meta] {
-        let offers = read(page);
+        let offers = read(page, patience);
         if offers.prices.is_empty() {
             if offers.sold_out {
                 return by_shop(Vec::new());
@@ -125,7 +128,7 @@ pub(super) fn prices(page: &Document, lines: &[String]) -> Prices {
             Err(least) => lowest = lowest.or(Some(least)),
         }
     }
-    let in_text = from_text(lines);
+    let in_text = from_text(lines, patience);
     if in_text.is_empty() {
         by_shop(lowest.into_iter().collect())
     } else {
@@ -229,15 +232,11 @@ struct Offers {
 /// One price when all are the same, else those that can be told apart by their
 /// words. The lowest when none can.
 fn settled(prices: Vec<CrewPagePrice>) -> Result<Vec<CrewPagePrice>, CrewPagePrice> {
-    let mut different: Vec<CrewPagePrice> = Vec::new();
-    for price in prices {
-        let is_known = different
-            .iter()
-            .any(|known| (known.amount, &known.currency) == (price.amount, &price.currency));
-        if !is_known {
-            different.push(price);
-        }
-    }
+    let mut known = HashSet::new();
+    let is_new =
+        |price: &CrewPagePrice| known.insert((price.amount.hundredths(), price.currency.clone()));
+    let mut different = prices;
+    different.retain(is_new);
     if different.len() < 2 {
         return Ok(different);
     }
@@ -264,7 +263,7 @@ fn settled(prices: Vec<CrewPagePrice>) -> Result<Vec<CrewPagePrice>, CrewPagePri
 }
 
 /// What shops say in JSON-LD, the format of schema.org.
-fn from_data(page: &Document) -> Offers {
+fn from_data(page: &Document, _: &Patience) -> Offers {
     let mut offers = Offers::default();
     for script in page.select("script[type=\"application/ld+json\"]").iter() {
         if let Ok(data) = serde_json::from_str::<Value>(script.text().trim()) {
@@ -343,9 +342,12 @@ fn name_of(thing: &Map<String, Value>) -> Option<&str> {
 }
 
 /// The same data written on the elements of the page.
-fn from_marks(page: &Document) -> Offers {
+fn from_marks(page: &Document, patience: &Patience) -> Offers {
     let mut offers = Offers::default();
     for node in page.select("[itemprop=\"price\"]").iter().take(MAX_MARKED) {
+        if patience.is_over() {
+            break;
+        }
         let Some(node) = node.nodes().first().copied() else {
             continue;
         };
@@ -366,7 +368,11 @@ fn from_marks(page: &Document) -> Offers {
             .filter(|node| node.has_attr("itemscope"))
             .take(SCOPES_ABOVE)
             .collect();
-        let near = |name: &str| scopes.iter().find_map(|scope| marked(scope, name));
+        let near = |name: &str| {
+            scopes
+                .iter()
+                .find_map(|scope| marked(scope, name, patience))
+        };
         if near("availability").is_some_and(|it| {
             let it = it.to_ascii_lowercase();
             it.ends_with("outofstock") || it.ends_with("soldout")
@@ -389,8 +395,8 @@ fn from_marks(page: &Document) -> Offers {
 }
 
 /// What the element `name` in `scope` says.
-fn marked(scope: &NodeRef<'_>, name: &str) -> Option<String> {
-    let mut inside = scope.descendants_it();
+fn marked(scope: &NodeRef<'_>, name: &str, patience: &Patience) -> Option<String> {
+    let mut inside = scope.descendants_it().take_while(|_| !patience.is_over());
     let node = inside.find(|node| node.attr("itemprop").is_some_and(|prop| &*prop == name))?;
     Some(value_of(&node))
 }
@@ -402,7 +408,7 @@ fn value_of(node: &NodeRef<'_>) -> String {
 }
 
 /// What a page tells those who show a card for it.
-fn from_meta(page: &Document) -> Offers {
+fn from_meta(page: &Document, _: &Patience) -> Offers {
     let read = |name: &str| {
         let found = page.select(&format!("meta[property=\"{name}\"], meta[name=\"{name}\"]"));
         found.attr("content").map(|content| content.to_string())
@@ -419,41 +425,67 @@ fn from_meta(page: &Document) -> Offers {
     }
 }
 
+/// A line of the text, read once.
+struct Line<'a> {
+    text: &'a str,
+    /// Its amounts, and each way to read them.
+    money: Vec<(String, Vec<u64>)>,
+    /// Its words, when it may say what an amount below it is for.
+    says: Option<&'a str>,
+}
+
+impl<'a> Line<'a> {
+    fn read(text: &'a str, patience: &Patience) -> Self {
+        let is_short = text.len() <= MAX_LINE_BYTES && !patience.is_over();
+        let money = if is_short { money_in(text) } else { Vec::new() };
+        let is_words = is_short && money.is_empty() && has_letters(text);
+        Self {
+            text,
+            says: is_words.then_some(text),
+            money,
+        }
+    }
+}
+
 /// The amounts in the text, each with the words in front of it, behind it or in
 /// a line above.
-fn from_text(lines: &[String]) -> Vec<CrewPagePrice> {
+fn from_text(lines: &[String], patience: &Patience) -> Vec<CrewPagePrice> {
+    let lines: Vec<Line> = lines
+        .iter()
+        .map(|line| Line::read(line, patience))
+        .collect();
     let mut found = Vec::new();
-    let short = |line: &String| line.len() <= MAX_LINE_BYTES;
-    for (at, line) in lines.iter().enumerate().filter(|(_, line)| short(line)) {
+    for (at, line) in lines.iter().enumerate() {
+        if patience.is_over() {
+            break;
+        }
         let mut from = 0;
-        for (shown, readings) in money_in(line) {
-            let Some(start) = line[from..].find(&shown).map(|start| from + start) else {
+        for (nth, (shown, readings)) in line.money.iter().enumerate() {
+            let Some(start) = line.text[from..].find(shown).map(|start| from + start) else {
                 continue;
             };
-            let before = &line[from..start];
+            let before = &line.text[from..start];
             from = start + shown.len();
-            let Some(currency) = in_words(&shown) else {
+            let Some(currency) = in_words(shown) else {
                 continue;
             };
-            let Some(amount) = as_meant(&shown, &readings, &currency) else {
+            let Some(amount) = as_meant(shown, readings, &currency) else {
                 continue;
             };
-            let after = &line[from..];
-            let after = money_in(after)
-                .first()
+            let after = &line.text[from..];
+            let next = line.money.get(nth + 1);
+            let after = next
                 .and_then(|(next, _)| after.find(next.as_str()))
                 .map_or(after, |end| &after[..end]);
-            let above = lines[at.saturating_sub(LINES_ABOVE)..at]
-                .iter()
-                .rev()
-                .find(|line| short(line) && has_letters(line) && money_in(line).is_empty());
+            let mut above = lines[at.saturating_sub(LINES_ABOVE)..at].iter().rev();
+            let above = above.find_map(|line| line.says);
             let beside = [before, after].into_iter().find(|words| has_letters(words));
-            let beside = beside.or(above.map(String::as_str));
+            let beside = beside.or(above);
             let price = price(amount, currency, beside);
-            let is_unsure = readings.len() > 1 && !is_same_text(&shown, &price.shown);
+            let is_unsure = readings.len() > 1 && !is_same_text(shown, &price.shown);
             found.push(CrewPagePrice {
                 read_as: is_unsure.then_some(price.shown),
-                shown,
+                shown: shown.clone(),
                 ..price
             });
         }
