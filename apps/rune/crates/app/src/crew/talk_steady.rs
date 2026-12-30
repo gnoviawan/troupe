@@ -1,5 +1,6 @@
 //! The rows of a talk in Crew stay where they are when what stood at its end goes: a card that was
-//! answered. The talk keeps the height it had, so there is empty room under its last row until the next words have filled it, until the person's
+//! answered, or the row that waits for a first word that never comes. The talk keeps the height it had,
+//! so there is empty room under its last row until the next words have filled it, until the person's
 //! next message, or until they scrolled it out of view or made the window another size.
 
 use std::cell::RefCell;
@@ -29,6 +30,11 @@ impl Stand {
     /// A card, which waits for a press.
     pub fn card(id: &str) -> Self {
         Self { id: id.to_owned(), is_card: true }
+    }
+
+    /// The row that stands for a first word.
+    pub fn row(id: &str) -> Self {
+        Self { id: id.to_owned(), is_card: false }
     }
 }
 

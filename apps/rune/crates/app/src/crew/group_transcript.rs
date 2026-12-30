@@ -331,12 +331,13 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     })
 }
 
-/// What of a turn goes again: the cards that wait.
+/// What of a turn goes again: the cards that wait, and the row for its first word.
 fn goes_again(p: &Page, turn: &Turn) -> Vec<Stand> {
     let requests = p.s.turn_requests(turn).filter(|r| r.is_pending() && p.s.crew_turn_shows(r)).map(|r| Stand::card(&r.request_id));
     let question = p.s.turn_question(turn).map(|asks| Stand::card(&asks.question_id));
     let blocked = p.s.turn_blocked(turn).then(|| Stand::card(&turn.id));
-    requests.chain(question).chain(blocked).collect()
+    let is_silent = turn.open() && turn.said().or(p.room.room.writing(turn)).is_none();
+    requests.chain(question).chain(blocked).chain(is_silent.then(|| Stand::row(&turn.id))).collect()
 }
 
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.

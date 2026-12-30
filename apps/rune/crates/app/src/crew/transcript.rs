@@ -85,7 +85,7 @@ pub fn view(
     let newest = shown.iter().rposition(|m| m.role != Role::User).filter(|_| s.crew.detailed);
     let mut item = super::approval_card::chat_item(s, t, session, phone);
     let mut asks = item.as_ref().map_or_else(String::new, |i| i.shape.clone());
-    // The cards that wait.
+    // What goes again: a card, or the row for the first word.
     let mut stands: Vec<Stand> = item.iter().filter(|i| i.asked.is_some()).map(|i| Stand::card(&i.id)).collect();
     // How many messages and steps stand over the card.
     let mut over = (0, 0);
@@ -317,6 +317,7 @@ pub fn view(
             None if only_steps => WORKING + talk::BETWEEN + words,
             None => 0.0,
         };
+        stands.extend((room > 0.0).then(|| Stand::row("first-word")));
         let row = working(s, look, member, session, now_in, theirs, ends);
         content = content.child(col().key("crew-now-room").w_full().min_h(room).child(row));
     }

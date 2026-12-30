@@ -292,6 +292,24 @@ fn an_answer_fills_the_room_of_the_card_before_anything_moves() {
     }
 }
 
+/// Stop before the first word took the row and the room kept for the word away at once.
+#[test]
+fn nothing_drops_when_a_turn_ends_without_a_word() {
+    for size in SIZES {
+        let mut rt = long_asking(size);
+        rt.update(|s, _| {
+            s.session.chat.acp.pending_permissions.remove("perm-mia");
+            s.crew_ui.approvals.requests.clear();
+            says_next(s, json!({"id": "u9", "role": "user", "blocks": [{"type": "text", "text": "And the parcel?"}], "streaming": false, "timestamp": 50.0}));
+        });
+        rt.settle_all();
+        rt.frame(FRAME);
+        assert!(present(&rt, "crew-working-crew-mia"));
+        stays(&mut rt, "crew-message-u9", &format!("the turn ends, {size:?}"), turn_ends);
+        assert!(!present(&rt, "crew-working-crew-mia"));
+    }
+}
+
 /// The room goes where nobody sees it go, and it does not come back at the end of the talk.
 #[test]
 fn the_room_of_a_card_is_gone_once_it_was_scrolled_away() {

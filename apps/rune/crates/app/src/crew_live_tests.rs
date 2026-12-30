@@ -323,6 +323,22 @@ fn nothing_drops_in_a_group_when_its_question_is_answered() {
     }
 }
 
+/// Stop before the first word took the room for that word away, and on a phone the one for Copy.
+#[test]
+fn nothing_drops_in_a_group_when_a_turn_ends_without_a_word() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = works(notes(), size);
+        let high = |rt: &Runtime<State>| rect(rt, "crew-group-message-m-50")[1];
+        let before = high(&rt);
+        rt.update(|s, _| s.apply(ended(&json!({"state": "stopped"}))));
+        for n in 0..20 {
+            look(&mut rt);
+            assert!((high(&rt) - before).abs() < 1.0 || high(&rt) < before, "frame {n} at {size:?}: {before} {}", high(&rt));
+        }
+        assert!(says(&rt, "Raka was stopped before the end."));
+    }
+}
+
 #[test]
 fn a_request_holds_the_words_until_it_is_answered() {
     let mut rt = runtime_with(scene(crew::group_writing_held_scene), DESKTOP);
