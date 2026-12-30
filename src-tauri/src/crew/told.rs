@@ -553,7 +553,7 @@ pub(crate) fn hears(chat: &str, event: &AcpEvent) {
 
 /// Whether `call` stands for a compaction. An adapter sends it to a client that
 /// does not take the protocol's own update for that, as this host does not.
-fn is_compaction(call: &Value) -> bool {
+pub(super) fn is_compaction(call: &Value) -> bool {
     call["kind"] == "think" && call["title"] == "Compact conversation"
 }
 

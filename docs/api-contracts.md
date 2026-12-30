@@ -1113,7 +1113,7 @@ The talk goes on in the same place, and the member's AI begins without what was 
 | A `message` entry of a group | `newTopic: true` | The line stands over this message |
 | Scope `groups`, a group in `groups[]` | `isLong: true` | The talk in this group is long since its newest topic |
 
-Each `true` is left out when it is not so, and by older hosts. Long means that half of what the AI can hold is in use or that the AI cut the talk down once; where the AI does not say that, 60 messages of people. In a group it goes by the member with the most in use. The host says no more than that: whether a day has passed, whether something works or waits, and whether the offer was closed on this device is for the client.
+Each `true` is left out when it is not so, and by older hosts. Long means that half of what the AI can hold is in use or that the AI cut the talk down once; where the AI does not say that, 60 messages of people. In a group it goes by the member with the most in use. It does not get short again before a new topic, and it is read again from the saved chats about 20 seconds after the host started. The host says no more than that: whether a day has passed, whether something works or waits, and whether the offer was closed on this device is for the client.
 
 **A member's own chat.** Send `crew_member_open_chat` with `goOn: { agentId, insteadOf, newTopic: true }` when the person sends the first message, and then that message into the `chatId` of the reply. `agentId` is not read then: the member keeps its AI, model, mode and options. `insteadOf` is the chat on screen. The change is the one of [another AI](#a-member-goes-on-with-another-ai), all at once or not at all, with the same reply. The message goes into `chatId` once, whatever `changed` says:
 

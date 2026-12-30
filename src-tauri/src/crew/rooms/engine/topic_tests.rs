@@ -5,6 +5,9 @@ use super::*;
 use crate::acp::claude_limit::real_loop_tests::Host as RealHost;
 use crate::crew::rooms::model::{Message, Waiting, WaitsFor, Wrote};
 
+#[path = "long_talk_tests.rs"]
+mod long_talk_tests;
+
 impl Host {
     /// Posts `text` as a new topic and answers the message and its turns.
     fn topic(&self, text: &str, mentions: &[&str]) -> (Message, Vec<Turn>) {

@@ -7,7 +7,9 @@ use troupe_crew_words::talks::Talk;
 use super::live::Live;
 use super::model::{Entry, Turn, TurnState, DEFAULT_PAGE};
 use super::store::{Page, RoomStore};
-use crate::crew::model::{validate_slug, CrewGroup};
+use crate::crew::long_talk::MESSAGES;
+use crate::crew::model::{validate_slug, CrewGroup, CrewState};
+use crate::crew::place::Place;
 use crate::crew::routine_chat::summary_line;
 use crate::crew::CrewStore;
 use crate::web::watch::WatchKind;
@@ -32,10 +34,39 @@ pub fn scope_group(scope: &str) -> Option<&str> {
         .filter(|id| validate_slug("group", id).is_ok())
 }
 
+/// Whether the talk in `group` is long since its newest topic: by the member whose
+/// AI has the most in use, and by the messages of people when no AI there says it.
+fn is_long(
+    crew: &CrewStore,
+    state: &CrewState,
+    store: &RoomStore,
+    group: &CrewGroup,
+) -> rusqlite::Result<bool> {
+    let place = Place::Group {
+        id: group.id.clone(),
+    };
+    let mut is_told = false;
+    for member in group.members.iter().filter_map(|id| state.member(id)) {
+        let Some(chat) = state.chat_in(member, &place) else {
+            continue;
+        };
+        let size = crew.long_talks().size(chat);
+        if !(size.is_told || size.is_long()) || !store.is_in_newest_topic(&group.id, chat)? {
+            continue;
+        }
+        if size.is_long() {
+            return Ok(true);
+        }
+        is_told = true;
+    }
+    Ok(!is_told && store.written_in_topic(&group.id)? >= MESSAGES)
+}
+
 /// The state and every delta of the `groups` scope. A group nobody wrote in
 /// has `lastAt` 0 and no `last`. A `last` that a routine posted has `routine: true`,
 /// so nobody reads it as the person's own words. `unread`, `readRev` and `saidRev` are how far
-/// it was read, and are left out when that is not known. `routineEnded` is the run
+/// it was read, and are left out when that is not known. `isLong` is there when the
+/// talk is long since its newest topic. `routineEnded` is the run
 /// that ended last ([`routine_ended`]). `handoffsRev` changes
 /// when a hand-off is stored or ends. `unseen` are the talks with words from the
 /// messenger that nobody looked at in Troupe, each with the ids of these
@@ -43,8 +74,8 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 /// of them was on a person's screen.
 #[must_use]
 pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
-    let groups: Vec<Value> = crew
-        .state()
+    let state = crew.state();
+    let groups: Vec<Value> = state
         .groups
         .iter()
         .map(|group| {
@@ -70,6 +101,16 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
             }
             if let Some(ended) = routine_ended(store, group) {
                 value["routineEnded"] = ended;
+            }
+            match is_long(crew, &state, store, group) {
+                Ok(true) => value["isLong"] = json!(true),
+                Ok(false) => {}
+                Err(error) => {
+                    log::warn!(
+                        "[crew-rooms] whether the talk in {} is long is not known: {error}",
+                        group.id
+                    );
+                }
             }
             match store.read_mark(&group.id) {
                 Ok(mark) => {

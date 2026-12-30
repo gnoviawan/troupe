@@ -33,7 +33,38 @@ pub(super) fn topic_of(db: &Connection, turn: &Turn) -> Result<Option<Topic>> {
     .optional()
 }
 
+/// The seq of the message that began the newest topic of the group, 0 without one.
+const NEWEST: &str = "(SELECT COALESCE(MAX(seq), 0) FROM entry
+     WHERE group_id = ?1 AND new_topic AND posted_rev IS NOT NULL)";
+
 impl RoomStore {
+    /// Whether `chat` has a turn of the group's newest topic.
+    pub fn is_in_newest_topic(&self, group: &str, chat: &str) -> Result<bool> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM entry AS took
+                 JOIN entry AS request ON request.id = took.request_id
+                 WHERE took.group_id = ?1 AND took.chat_id = ?2
+                 AND took.chat_turn_id IS NOT NULL AND took.follows IS NULL
+                 AND request.seq >= {NEWEST})"
+        );
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(&sql)?;
+        query.query_row(params![group, chat], |row| row.get(0))
+    }
+
+    /// How many messages people wrote in the group since its newest topic began.
+    pub fn written_in_topic(&self, group: &str) -> Result<usize> {
+        let sql = format!(
+            "SELECT COUNT(*) FROM entry
+             WHERE group_id = ?1 AND kind = 'message' AND routine_json IS NULL
+             AND seq >= {NEWEST}"
+        );
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(&sql)?;
+        let written: i64 = query.query_row([group], |row| row.get(0))?;
+        Ok(usize::try_from(written).unwrap_or(usize::MAX))
+    }
+
     /// Whether `chat` has turns of the group, and all of them are from before the
     /// topic of `turn`. Late work says nothing: it goes on with one of them.
     pub fn is_before_topic(&self, turn: &Turn, chat: &str) -> Result<bool> {
