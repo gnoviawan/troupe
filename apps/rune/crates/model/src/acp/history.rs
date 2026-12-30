@@ -105,8 +105,11 @@ pub(crate) struct Open {
     pub(super) disconnected: BTreeSet<String>,
     /// The agent configs were read again for this open.
     configs_read: bool,
-    /// The turn that began in the chat's log while the open ran, unless it is over.
-    begun: Option<String>,
+    /// The turn that began in the chat's log while the open ran, unless it is over: its id,
+    /// or none when its prompt named none.
+    begun: Option<Option<String>>,
+    /// A turn ended in the log while the open ran: the one the transcript shows is over.
+    ended: bool,
     live_agent: String,
     /// `hostReportSeq()` when the agent was looked for.
     pub(super) report_seq: u64,
@@ -146,16 +149,17 @@ pub(crate) struct HistoryBook {
 }
 
 impl HistoryBook {
-    /// A prompt of turn `turn_id` came in the log of `session_id`, which may be opening.
-    pub(crate) fn turn_began(&mut self, session_id: &str, turn_id: &str) {
+    /// A prompt, of turn `turn_id` when it names one, came in the log of `session_id`, which may be opening.
+    pub(crate) fn turn_began(&mut self, session_id: &str, turn_id: Option<&str>) {
         if let Some(open) = self.by_session.get(session_id).and_then(|id| self.opens.get_mut(id)) {
-            open.begun = Some(turn_id.to_owned());
+            open.begun = Some(turn_id.map(str::to_owned));
         }
     }
 
     pub(crate) fn turn_ended(&mut self, session_id: &str) {
         if let Some(open) = self.by_session.get(session_id).and_then(|id| self.opens.get_mut(id)) {
             open.begun = None;
+            open.ended = true;
         }
     }
 
@@ -343,6 +347,7 @@ impl State {
                 list_failed: false,
                 configs_read: false,
                 begun: None,
+                ended: false,
                 live_agent: String::new(),
                 report_seq: 0,
                 capabilities: Value::Null,
@@ -837,7 +842,7 @@ impl State {
     /// A prompt that came in the log while the chat opened has the open turn. `false` when none did.
     fn shows_begun_turn(&mut self, open: &Open) -> bool {
         if let (Some(turn_id), Some(session)) = (&open.begun, self.sessions.get_mut(&open.session_id)) {
-            session.open_turn_id = Some(format!("turn:{turn_id}"));
+            session.open_turn_id = Some(format!("turn:{}", turn_id.as_deref().unwrap_or("live")));
         }
         open.begun.is_some()
     }
@@ -1006,7 +1011,7 @@ impl State {
             // The host refuses while it still gets the turn ready, too, and that turn can be
             // stopped before the agent has it: only its prompt in the log shows a turn.
             let began = self.shows_begun_turn(&open);
-            return self.attach_live_turn(id, open.turn_live || began, fx);
+            return self.attach_live_turn(id, (open.turn_live && !open.ended) || began, fx);
         }
         let session_id = open.session_id.clone();
         if owned_by_other(&error) && !open.owner_refused && !open.options.force_new_agent {

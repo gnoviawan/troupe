@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! `crew_skill_read` and `crew_skill_save` as an agent calls them: an MCP
+//! `crew_skill_read`, `crew_skill_save` and `crew_note_change` as an agent calls them: an MCP
 //! client on the child's stdio transport, through the real parent.
 
 use std::sync::Arc;
@@ -59,11 +59,13 @@ fn invoices() -> Value {
 }
 
 #[tokio::test]
-async fn only_a_members_chat_is_offered_the_tools_for_skills_and_for_jobs() {
+async fn only_a_members_chat_is_offered_the_tools_for_what_it_knows_and_for_jobs() {
     let offered = |tools: Vec<Value>| {
         let names = tools.iter().filter_map(|tool| tool["name"].as_str());
-        let of_members =
-            names.filter(|name| name.starts_with("crew_skill_") || *name == "crew_until_done");
+        let of_members = names.filter(|name| {
+            name.starts_with("crew_skill_")
+                || ["crew_note_change", "crew_until_done"].contains(name)
+        });
         let mut of_members: Vec<String> = of_members.map(str::to_string).collect();
         of_members.sort();
         of_members
@@ -74,7 +76,12 @@ async fn only_a_members_chat_is_offered_the_tools_for_skills_and_for_jobs() {
         ..handshake_config()
     };
     let of_a_member = offered(list_tools(config).await);
-    let all = ["crew_skill_read", "crew_skill_save", "crew_until_done"];
+    let all = [
+        "crew_note_change",
+        "crew_skill_read",
+        "crew_skill_save",
+        "crew_until_done",
+    ];
     assert_eq!(of_a_member, all);
 }
 
@@ -119,11 +126,16 @@ fn skills_are_for_the_member_that_answers_and_for_nobody_else() {
         ("mcp-skills-of-chat", None),
         ("mcp-skills-of-nobody", Some("proj-1")),
     ]);
-    let refused = |at: usize| {
+    let refused = |at: usize, is_only_one: bool| {
         for (tool, arguments) in [
             ("crew_skill_save", invoices()),
             ("crew_skill_read", json!({})),
+            ("crew_note_change", json!({ "note": "none" })),
         ] {
+            // Its notes are its own also while it gives no answer.
+            if tool == "crew_note_change" && at == 0 && is_only_one {
+                continue;
+            }
             let call = call(configs[at].clone(), tool, arguments);
             let code = harness.runtime.block_on(call).unwrap_err();
             let expected = if at == 1 {
@@ -134,15 +146,15 @@ fn skills_are_for_the_member_that_answers_and_for_nobody_else() {
             assert_eq!(code, expected, "{tool}");
         }
     };
-    refused(1);
+    refused(1, true);
     // It is at work, but no answer to anybody is being given.
-    refused(0);
+    refused(0, true);
     let said = Some("put the total on top");
     let _answer = crew.answers("mcp-skills-of-chat", Some("turn-1"), None, said);
     // A second chat of the same agent at work: nobody knows which one asks.
     let agent = &configs[0].agent_id;
     harness.server().begin_turn(agent, "mcp-skills-of-group");
-    refused(0);
+    refused(0, false);
 }
 
 #[test]
@@ -172,4 +184,29 @@ fn what_the_user_types_into_a_question_counts_and_what_the_user_picks_does_not()
     };
     assert!(!proves_after("Put the total on top"), "the member wrote it");
     assert!(proves_after("Always put the total on top"));
+}
+
+#[test]
+fn a_member_changes_a_note_of_the_user_only_when_the_user_writes() {
+    const CHAT: &str = "mcp-notes-chat";
+    let crew = a_member("mcp-notes", CHAT);
+    let add = crate::crew::memory::MemoryChange::Add("Total at the end");
+    let note = crew.change_memory("mcp-notes", add).unwrap();
+    let id = note.notes[0].id.clone();
+    let (harness, configs) = Harness::new(&[(CHAT, None)]);
+    let ask = |arguments: Value| {
+        let call = call(configs[0].clone(), "crew_note_change", arguments);
+        harness.runtime.block_on(call)
+    };
+    let new = json!({ "note": id, "text": "Total on top" });
+    assert_eq!(ask(new.clone()).unwrap_err(), "users_note");
+
+    let said = Some("The total goes on top now");
+    let _answer = crew.answers(CHAT, Some("turn-1"), None, said);
+    assert_eq!(ask(new).unwrap(), "changed");
+    let notes = || crew.member_memory("mcp-notes").unwrap().notes;
+    assert_eq!(notes()[0].text, "Total on top");
+    assert_eq!(ask(json!({ "note": id })).unwrap(), "dropped");
+    assert!(notes().is_empty());
+    assert_eq!(ask(json!({ "note": id })).unwrap_err(), "unknown_note");
 }

@@ -742,6 +742,7 @@ mod sync_unread_tests;
 #[cfg(test)]
 mod sync_unread_props_tests;
 mod term_close;
+mod term_history;
 mod term_host;
 mod term_input;
 mod term_keys;
@@ -2455,6 +2456,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-about-memory-kept", crew::memory_kept_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),
+            ("crew-about-memory-tidy", crew::memory_tidy_scenes::tidy_scene),
+            ("crew-about-memory-tidy-busy", crew::memory_tidy_scenes::tidy_busy_scene),
+            ("crew-about-memory-tidy-light", crew::memory_tidy_scenes::tidy_light_scene),
+            ("crew-chat-tidied", crew::memory_tidy_scenes::tidied_scene),
+            ("crew-chat-tidied-light", crew::memory_tidy_scenes::tidied_light_scene),
             ("crew-viewer-cannot", crew::viewer_scenes::cannot_scene),
             ("crew-viewer-changed", crew::viewer_scenes::changed_scene),
             ("crew-viewer-coming", crew::viewer_scenes::coming_scene),

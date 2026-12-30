@@ -634,6 +634,54 @@ fn a_turn_that_begins_while_the_open_is_refused_shows() {
     assert!(!working(&s), "one that is over already does not");
 }
 
+/// An older host gives the prompt no turn id.
+#[test]
+fn a_prompt_without_a_turn_id_during_the_refused_open_shows_its_turn() {
+    let ask = || {
+        let Output::Event(mut event) = of_agent_2(prompt(4, "t-2", "second ask")) else { panic!("an event") };
+        event.payload.as_object_mut().expect("a payload").remove("turnId");
+        Output::Event(event)
+    };
+    let mut s = refused_after("agent-2", vec![ask()]);
+    assert!(working(&s), "its prompt came before the refusal");
+    hear(&mut s, of_agent_2(done(5, "t-2")));
+    assert!(!working(&s));
+    let s = refused_after("agent-2", vec![ask(), of_agent_2(done(5, "t-2"))]);
+    assert!(!working(&s), "one that is over already does not");
+}
+
+/// The transcript shows a running turn whose agent is gone from here, so the open starts one.
+/// The host refuses it, as another agent has the chat by now.
+#[test]
+fn a_turn_that_ends_before_the_refusal_is_over() {
+    for ended in [false, true] {
+        let (mut s, call) = reopening();
+        let acp = &mut s.session.chat.acp;
+        acp.agent_status.remove("agent-1");
+        acp.agent_status.insert("agent-2".into(), json!("connected"));
+        let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
+        acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+        let mut tail = mid_turn(call);
+        if let Output::Reply { result: Ok(Some(tail)), .. } = &mut tail {
+            tail["metadata"]["agentConfigId"] = json!("claude");
+            tail["metadata"]["cwd"] = json!("/work");
+        }
+        hear(&mut s, tail);
+        host_agents(&mut s, json!([]));
+        let call = last_call(&s, WsRequestType::SpawnAgent);
+        let started = json!({ "agentId": "fresh", "capabilities": { "sessionCapabilities": { "resume": {} } } });
+        hear(&mut s, Output::Reply { call, result: Ok(Some(started)) });
+        let call = last_call(&s, WsRequestType::ResumeSession);
+        if ended {
+            hear(&mut s, of_agent_2(done(6, "t-2")));
+        }
+        let message = format!("ACP_SESSION_OWNED_BY_OTHER: session {CHAT} is owned by live agent agent-2 with a turn in flight; stop that agent or wait");
+        hear(&mut s, Output::Reply { call, result: Err(WsError { code: "session_owned_by_other".into(), message, details: None }) });
+        assert_eq!(s.session.chat.acp.sessions[CHAT].agent_id, "agent-2");
+        assert_eq!(working(&s), !ended, "ended {ended}");
+    }
+}
+
 /// The same computer over a new connection: nothing answers the read that is out.
 #[test]
 fn a_link_replaced_while_the_list_of_agents_is_read_asks_again() {

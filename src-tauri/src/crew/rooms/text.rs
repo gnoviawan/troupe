@@ -116,8 +116,8 @@ pub fn place_block(group: &CrewGroup, crew: &CrewState) -> String {
         "<{PLACE} name=\"{}\">\nThis chat is for your work in this Troupe group. This is how the \
          group is now, until you are told of a change.\n{brief}Members: {}\n{ADD_ONLY}\n\
          {OTHER_CHATS}\nYou may be working in another chat at the same moment. Read a file again \
-         before you change it, and keep this group's files in `groups/{}/`. Only add lines to \
-         `MEMORY.md`, do not write it anew.\nThe user does not see this block.\n</{PLACE}>",
+         before you change it, and keep this group's files in `groups/{}/`. In `MEMORY.md` only \
+         add lines, and change one with `crew_note_change`; do not write the file anew.\nThe user does not see this block.\n</{PLACE}>",
         group_name(group),
         people(group, crew),
         group.id

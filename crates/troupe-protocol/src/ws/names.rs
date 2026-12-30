@@ -389,6 +389,10 @@ wire_enum! {
         // also when a group that keeps to itself had it to itself.
         CrewMemberMemoryEverywhere = "crew_member_memory_everywhere",
         CrewMemberMemoryRemove = "crew_member_memory_remove",
+        // `{ memberId }` → `{ chatId }`: a person asks the member to tidy its
+        // notes, in a turn of its own chat. Offered when the reply of
+        // `crew_member_memory` has `canTidy: true`; an older host leaves it out.
+        CrewMemberMemoryTidy = "crew_member_memory_tidy",
         CrewRememberedSet = "crew_remembered_set",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,

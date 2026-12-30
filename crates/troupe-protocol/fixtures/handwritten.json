@@ -3049,7 +3049,8 @@
           }
         ],
         "file": "MEMORY.md",
-        "truncated": false
+        "truncated": false,
+        "canTidy": true
       }
     }
   },
@@ -3151,6 +3152,33 @@
         "file": "MEMORY.md",
         "truncated": false,
         "changeId": "change-2"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_member_memory_tidy",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_tidy",
+      "type": "crew_member_memory_tidy",
+      "payload": {
+        "memberId": "ana"
+      },
+      "command_id": "cmd-crew_member_memory_tidy"
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_memory_tidy",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_tidy",
+      "ok": true,
+      "payload": {
+        "chatId": "sess-crew-ana"
       }
     }
   },

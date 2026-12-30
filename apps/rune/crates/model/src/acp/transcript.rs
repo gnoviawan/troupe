@@ -504,8 +504,8 @@ impl State {
             if live {
                 self.note_other_turn(&session_id, turn_id);
             }
-            self.book.history.turn_began(&session_id, turn_id);
         }
+        self.book.history.turn_began(&session_id, turn_id.as_deref());
         if let Some(at) = shown {
             // The bubble this client drew when it sent the prompt cannot have it.
             if let Some(row) = self.messages.get_mut(&session_id).and_then(|rows| rows.get_mut(at)) {

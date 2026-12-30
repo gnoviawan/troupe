@@ -43,6 +43,25 @@ impl Line {
         }
     }
 
+    /// What it is the very same line by: its digest, or the id that is written
+    /// in it together with its words. An agent may have written the date anew.
+    pub(super) fn is_by(&self) -> impl Iterator<Item = String> {
+        let digest = Some(self.digest.clone()).filter(|digest| !digest.is_empty());
+        let named = self.raw.as_deref().and_then(|raw| {
+            let found = note(raw);
+            found.added_at?;
+            Some(format!("id {} words {}", found.id, words(raw)))
+        });
+        digest.into_iter().chain(named)
+    }
+
+    /// The same, and its words alone. Another line can have those too.
+    pub(super) fn known_by(&self) -> impl Iterator<Item = String> {
+        let raw = self.raw.as_deref();
+        let words = raw.map(|raw| format!("words {}", words(raw)));
+        self.is_by().chain(words)
+    }
+
     /// The words as a person reads them.
     pub(super) fn said(&self) -> Option<String> {
         let words = words(self.raw.as_deref()?);
@@ -76,7 +95,7 @@ pub(super) struct Change {
 }
 
 /// The lines a person would call notes: no headings and no rules.
-fn is_note(line: &str) -> bool {
+pub(super) fn is_note(line: &str) -> bool {
     let line = line.trim();
     !line.starts_with('#') && line.chars().any(char::is_alphanumeric)
 }
@@ -96,7 +115,7 @@ pub(super) fn names(raw: &str) -> Vec<String> {
 }
 
 /// The id of the line above the one at `at`.
-fn above(lines: &[&str], at: usize) -> Option<String> {
+pub(super) fn above(lines: &[&str], at: usize) -> Option<String> {
     Some(note(lines[at.checked_sub(1)?]).id)
 }
 

@@ -157,17 +157,38 @@ pub fn has_more(change: &CrewRemembered) -> bool {
     !change.secret && (other(change).is_some() || note(change).is_some_and(long))
 }
 
+/// What became of each note in several changes, and whether that was taken back. A teammate who puts
+/// notes together changes one of them again and again: that is one note.
+fn by_note(changes: &[&CrewRemembered]) -> Vec<(Kind, bool)> {
+    let mut notes: Vec<(Kind, bool, Option<&str>)> = Vec::new();
+    for change in changes {
+        let was = match change.kind {
+            Kind::Added => None,
+            Kind::Changed => change.before.as_deref(),
+            Kind::Removed => change.text.as_deref(),
+        };
+        let is_it = |note: &(Kind, bool, Option<&str>)| note.0 != Kind::Removed && note.1 == change.undone && was.is_some() && note.2 == was;
+        let earlier = notes.iter().rposition(is_it).map(|at| notes.remove(at).0);
+        // What is new in this turn is new, however often it was worded.
+        let kind = if earlier == Some(Kind::Added) && change.kind == Kind::Changed { Kind::Added } else { change.kind };
+        notes.push((kind, change.undone, change.text.as_deref()));
+    }
+    notes.into_iter().map(|(kind, undone, _)| (kind, undone)).collect()
+}
+
 /// The line over several changes of one turn: "Remembered 3 things", or "Remembered 2 things, forgot
-/// 1". What was taken back is counted apart.
+/// 1", or "Changed 3 notes, forgot 5" after a teammate tidied up. What was taken back is counted apart.
 #[must_use]
 pub fn several_words(changes: &[&CrewRemembered]) -> String {
-    let count = |kind| changes.iter().filter(|change| change.kind == kind && !change.undone).count();
-    let undone = changes.iter().filter(|change| change.undone).count();
+    let notes = by_note(changes);
+    let count = |kind| notes.iter().filter(|note| **note == (kind, false)).count();
+    let undone = notes.iter().filter(|(_, undone)| *undone).count();
     let said = [("Remembered", count(Kind::Added)), ("Changed", count(Kind::Changed)), ("Forgot", count(Kind::Removed)), ("Took back", undone)];
     let mut out = String::new();
     for (word, n) in said.into_iter().filter(|(_, n)| *n > 0) {
         if out.is_empty() {
-            out = format!("{word} {n} {}", if n == 1 { "thing" } else { "things" });
+            let what = if word == "Changed" { "note" } else { "thing" };
+            out = format!("{word} {n} {what}{}", if n == 1 { "" } else { "s" });
         } else {
             // A no-break space: a line may not begin with a number alone.
             out.push_str(&format!(", {}\u{a0}{n}", word.to_lowercase()));

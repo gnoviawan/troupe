@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use troupe_protocol::ws::CrewNoteFrom;
 
 use super::home::{open_to_append, read_capped_tail, read_start, CrewHomes, RoleText, MEMORY_FILE};
+use super::tidy::is_worth_it;
 use super::{CrewError, CrewStore, MemberId};
 use crate::acp::atomic_file;
 
@@ -42,6 +43,10 @@ pub struct MemoryView {
     pub notes: Vec<MemoryNote>,
     pub file: &'static str,
     pub truncated: bool,
+    /// There is so much that a person may ask the member to tidy up. Left out
+    /// when not, as an older host does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_tidy: bool,
     /// The `changeId` of the change that was just made, for
     /// `crew_remembered_set`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,6 +75,32 @@ pub(super) fn note(line: &str) -> MemoryNote {
         from: None,
         only_in: Vec::new(),
     })
+}
+
+/// The words of a new note, without the space around them.
+pub(super) fn note_words(text: &str) -> Result<&str, CrewError> {
+    let text = text.trim();
+    if text
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(CrewError::Invalid(
+            "a memory note must be single-line text without control characters".into(),
+        ));
+    }
+    if !(1..=500).contains(&text.chars().count()) {
+        return Err(CrewError::Invalid(
+            "a memory note must be 1..=500 characters".into(),
+        ));
+    }
+    Ok(text)
+}
+
+/// The line of a note written now, with the id `id` or a new one.
+pub(super) fn entry(words: &str, id: Option<String>) -> String {
+    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let now = super::store::now_ms() / 1000;
+    format!("- {words} <!-- crew-note:{id} added:{now} -->")
 }
 
 /// The text of one physical line from a `split_inclusive('\n')` segment,
@@ -122,6 +153,7 @@ fn view(contents: &RoleText) -> MemoryView {
             .collect(),
         file: MEMORY_FILE,
         truncated: contents.truncated,
+        can_tidy: false,
         change_id: None,
     }
 }
@@ -236,6 +268,11 @@ impl CrewHomes {
 }
 
 impl CrewStore {
+    /// The notes for the member itself, as in a turn.
+    pub(super) fn member_notes(&self, id: &MemberId) -> Result<RoleText, CrewError> {
+        self.homes().read_memory(id).map_err(memory_error)
+    }
+
     fn memory_member(&self, id: &str, writing: bool) -> Result<MemberId, CrewError> {
         let view = self.view();
         if writing {
@@ -260,6 +297,10 @@ impl CrewStore {
     /// The notes with where each was learned and where it counts.
     fn memory_view(&self, id: &MemberId, contents: &RoleText) -> MemoryView {
         let mut view = view(contents);
+        // Nobody can change a note in a file that is too big.
+        view.can_tidy = !contents.truncated
+            && self.writable().is_ok()
+            && is_worth_it(view.notes.len(), contents.text.len());
         if let Some(hire) = self.hire_of(id) {
             let lines = contents.text.split_inclusive('\n').map(line_text);
             let raw: Vec<&str> = lines.filter(|line| !line.trim().is_empty()).collect();
@@ -336,25 +377,7 @@ impl CrewStore {
         text: &str,
         mut read: impl FnMut(),
     ) -> Result<(RoleText, String), CrewError> {
-        let text = text.trim();
-        if text
-            .chars()
-            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-        {
-            return Err(CrewError::Invalid(
-                "a memory note must be single-line text without control characters".into(),
-            ));
-        }
-        if !(1..=500).contains(&text.chars().count()) {
-            return Err(CrewError::Invalid(
-                "a memory note must be 1..=500 characters".into(),
-            ));
-        }
-        let entry = format!(
-            "- {text} <!-- crew-note:{} added:{} -->",
-            uuid::Uuid::new_v4(),
-            super::store::now_ms() / 1000
-        );
+        let entry = entry(note_words(text)?, None);
         for _ in 0..2 * MAX_TRIES {
             let contents = self.homes().read_memory(id).map_err(memory_error)?;
             let Some(at) = contents.text.find(&entry) else {

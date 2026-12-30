@@ -1,6 +1,7 @@
-//! `CrewSkill` frames: a crew member opens one of its skills, or saves what it
-//! learned. The rules are [`crate::crew::skills`]'. Logs hold ids and codes,
-//! never a word of a skill or of the user.
+//! `CrewSkill` frames: a crew member opens one of its skills, saves what it
+//! learned, or changes one of its notes. The rules are [`crate::crew::skills`]'
+//! and [`crate::crew::remembered`]'s. Logs hold ids and codes, never a word of a
+//! skill, a note or the user.
 
 use serde_json::Value;
 
@@ -8,6 +9,7 @@ use super::crew::refusal;
 use super::HostPlanServer;
 use crate::acp::host_mcp::skill_tools::{SkillCall, SkillSaveInput};
 use crate::acp::host_mcp::FrameReply;
+use crate::crew::remembered::NoteDone;
 use crate::crew::skills::{Learned, NotDone, Wish};
 use troupe_protocol::ws::CrewSkillFields;
 
@@ -15,7 +17,8 @@ const SAVED: &str = "saved";
 const WAITS: &str = "waits for the user's yes at a screen of Troupe; go on without it";
 
 impl HostPlanServer {
-    /// `crew_skill_read` or `crew_skill_save` from the chat `session_id`.
+    /// `crew_skill_read`, `crew_skill_save` or `crew_note_change` from the chat
+    /// `session_id`.
     pub(super) async fn crew_skill(
         &self,
         agent_id: &str,
@@ -56,7 +59,7 @@ fn answer(chat: &str, is_only_one: bool, call: SkillCall) -> Result<String, NotD
     let Some(crew) = crew else {
         return Err(NotDone {
             code: "not_a_member_chat",
-            message: "Only a teammate has skills, in its own chats.".to_string(),
+            message: "Only a teammate has skills and notes, in its own chats.".to_string(),
         });
     };
     if !is_only_one {
@@ -74,6 +77,14 @@ fn answer(chat: &str, is_only_one: bool, call: SkillCall) -> Result<String, NotD
             let told = match learned {
                 Learned::Saved => SAVED,
                 Learned::Waits => WAITS,
+            };
+            Ok(told.to_string())
+        }
+        SkillCall::Note(input) => {
+            let done = crew.change_own_note(chat, &input.note, input.text.as_deref())?;
+            let told = match done {
+                NoteDone::Changed => "changed",
+                NoteDone::Dropped => "dropped",
             };
             Ok(told.to_string())
         }

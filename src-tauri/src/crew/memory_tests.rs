@@ -329,3 +329,23 @@ fn a_file_that_is_not_utf8_is_shown_and_never_written() {
     }
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
+
+/// From 60 notes or 16 KiB on, while the file can be changed.
+#[test]
+fn a_member_with_much_to_read_can_tidy() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let file = memory_path(&store, "ana");
+    let can = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        let view = store.member_memory("ana").unwrap();
+        let told = serde_json::to_value(&view).unwrap();
+        assert_eq!(told.get("canTidy").is_some(), view.can_tidy, "left out");
+        view.can_tidy
+    };
+    assert!(!can("") && !can(&"- a\n".repeat(59)));
+    assert!(can(&"- a\n".repeat(60)));
+    let long = |bytes: usize| "x".repeat(bytes);
+    assert!(!can(&long(16 * 1024 - 1)) && can(&long(16 * 1024)));
+    assert!(can(&long(MAX_MEMORY_BYTES)) && !can(&long(MAX_MEMORY_BYTES + 1)));
+}

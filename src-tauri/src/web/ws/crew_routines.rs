@@ -146,6 +146,21 @@ impl Refusal {
         )
     }
 
+    /// Why no turn started in the chat of `member`.
+    pub(super) fn not_started(error: &StartError, member: &str) -> Self {
+        match error {
+            StartError::Busy | StartError::KeepsApp | StartError::NoRoom => Self::new(
+                "CREW_MEMBER_BUSY",
+                "the member is still working; try again in a moment",
+            ),
+            StartError::MemberGone => Self::unknown_member(member),
+            StartError::Paused => Self::new("CREW_PAUSED", "the member is paused"),
+            StartError::CannotAsk(refusal) => Self::cannot_ask(refusal),
+            StartError::Unavailable(reason) => Self::new("CREW_CHAT_FAILED", *reason),
+            StartError::Cancelled => Self::stopped(),
+        }
+    }
+
     pub(super) fn reply(self, id: String) -> WsReply {
         let mut reply = WsReply::err_with_code(id, self.code, self.message);
         if let Some(error) = reply.err.as_mut() {
@@ -577,17 +592,7 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
         routine_chat::ASK_BUSY_WAIT,
     )
     .await
-    .map_err(|error| match error {
-        StartError::Busy | StartError::KeepsApp | StartError::NoRoom => Refusal::new(
-            "CREW_MEMBER_BUSY",
-            "the member is still working; try again in a moment",
-        ),
-        StartError::MemberGone => Refusal::unknown_member(&asked.member_id),
-        StartError::Paused => Refusal::new("CREW_PAUSED", "the member is paused"),
-        StartError::CannotAsk(refusal) => Refusal::cannot_ask(&refusal),
-        StartError::Unavailable(reason) => Refusal::new("CREW_CHAT_FAILED", reason),
-        StartError::Cancelled => Refusal::stopped(),
-    })?;
+    .map_err(|error| Refusal::not_started(&error, &asked.member_id))?;
     Ok(json!({ "chatId": chat }))
 }
 

@@ -39,6 +39,7 @@ fn what_waits_for_an_app_or_a_chat_does_not_queue_with_crew_changes() {
         "crew_app_checks",
         "crew_app_sample",
         "crew_page_try",
+        "crew_member_memory_tidy",
         "crew_page_look",
         "crew_look_save",
         "crew_idea_start",

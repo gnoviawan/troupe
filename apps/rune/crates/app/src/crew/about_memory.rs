@@ -7,7 +7,7 @@ use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::FieldMenu;
-use ui::settings::card;
+use ui::settings::{Heading, card};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
@@ -15,9 +15,9 @@ use crate::State;
 use crate::crew::about_folder::Entry;
 use crate::crew::about_state::{AboutTab, MemoryStatus};
 use crate::crew::form_rows::pressed;
-use crate::crew::local_time;
+use crate::crew::{local_time, memory_tidy};
 
-use super::rows::{blank, button, detail, leads, older, part, says, shell, words};
+use super::rows::{blank, button, detail, leads, older, part, part_with, says, shell, words};
 use super::{files, folder_actions_offered, folder_label, member_file_path, member_home_path};
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
@@ -26,13 +26,16 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
     let home = member_home_path(s, m);
     let made = home.as_deref().and_then(|home| s.crew_ui.folder.of(home));
     vec![
-        part(
+        part_with(
             t,
             phone,
             "crew-memory-what",
-            &format!("What {name} remembers"),
-            &count(notes(s)),
-            &format!("{name} adds to this along the way. Remove anything that's wrong and {name} stops using it."),
+            Heading {
+                title: &format!("What {name} remembers"),
+                meta: &count(notes(s)),
+                description: &format!("{name} adds to this along the way. Remove anything that's wrong and {name} stops using it."),
+            },
+            memory_tidy::ask(s, t, m, phone),
             vec![memory_body(s, t, m, phone)],
         ),
         part(

@@ -268,7 +268,7 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
         .children(arrow);
     let other = notes::other(change).filter(|_| whole && !change.secret).map(|other| format!("It was \u{201c}{other}\u{201d}."));
     let under = other.into_iter().chain(gone.then(|| GONE.to_owned())).map(|words| {
-        let words = text(words).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).role("status");
+        let words = text(words).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink().role("status");
         row().w_full().pl(if marked { INDENT } else { 0.0 }).pb(4.0).child(words)
     });
     col().key(format!("crew-remembered-one-{}", change.id)).w_full().child(line).children(under.collect::<Vec<_>>())

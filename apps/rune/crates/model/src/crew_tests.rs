@@ -483,6 +483,9 @@ fn memory_responses_parse_notes_and_the_collapsed_count() {
     assert_eq!(view.notes.len(), 6);
     assert_eq!(view.notes[0].added_at, Some(10_000.0));
     assert!(view.truncated);
+    assert!(!view.can_tidy, "an older host does not say so");
+    let much = parse_memory(&json!({"notes": [], "file": "MEMORY.md", "truncated": false, "canTidy": true})).unwrap();
+    assert!(much.can_tidy);
     let (shown, hidden) = visible_memory_notes(&view.notes, false);
     assert_eq!(shown.len(), 5);
     assert_eq!(hidden, 1);
