@@ -1436,7 +1436,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
     state.settings_rescroll_tick(tx);
-    changed |= state.revealed_line_tick(tx);
     let focused = tx.focused().map(str::to_owned);
     // The text field menu holds the keyboard while it is open: an inline rename or create
     // or a frontmatter draft it opened over is not blurred, as with the workspace rename below.
@@ -1487,6 +1486,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.sync_drafts(now);
     // A tab closed this frame (Discard, Don't Save) drops its file before auto save looks.
     state.sync_editors();
+    changed |= state.revealed_line_tick(tx);
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();

@@ -12,6 +12,7 @@ const {
   crawl,
   DROPPED_SERVER_FIELDS,
   ICON_FIELDS,
+  MAX_SNAPSHOT_JSON_BYTES,
   META_FILE,
   readBody,
   SNAPSHOT_FILE,
@@ -169,6 +170,19 @@ describe('verifySnapshot', () => {
 
   it('rejects the --only sample even when it is large enough', () => {
     expect(() => verifySnapshot(write(3, undefined, true), 3)).toThrow(/sample/)
+  })
+
+  it('rejects JSON larger than the host reads', () => {
+    expect(() => verifySnapshot(write(3), 3, 100)).toThrow('snapshot JSON exceeds 100 bytes')
+  })
+
+  it('uses the limit of the host', () => {
+    const host = readFileSync(
+      join(import.meta.dirname, '..', 'src-tauri', 'src', 'mcp_catalog', 'snapshot.rs'),
+      'utf8'
+    )
+    expect(host).toContain('const MAX_SNAPSHOT_JSON_BYTES: u64 = 256 * 1024 * 1024;')
+    expect(MAX_SNAPSHOT_JSON_BYTES).toBe(256 * 1024 * 1024)
   })
 })
 
