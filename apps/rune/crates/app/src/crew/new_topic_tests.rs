@@ -415,6 +415,31 @@ fn a_mark_that_the_computer_did_not_take_is_not_drawn() {
 }
 
 #[test]
+fn a_command_that_the_topic_ended_is_said_over_the_answer() {
+    const ENDED: &str = "What Bima still had running in the background was stopped.";
+    for of in [scenes::group_stopped_scene as Scene, scenes::code_group_stopped_scene] {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = drawn(of, size);
+            assert!(says(&rt, ENDED), "{size:?}");
+            let running = |text: Option<&str>, rev: i64| {
+                let live = text.map(|text| json!([{"turnId": "t-rain", "from": 0, "text": text}])).unwrap_or(json!([]));
+                let bima = json!({
+                    "kind": "turn", "id": "t-rain", "seq": 8, "rev": rev, "groupId": GROUP, "requestId": "m2", "memberId": "bima", "memberName": "Bima",
+                    "cause": "message", "state": "running", "createdAt": 1, "startedAt": 1, "commandsStopped": true,
+                });
+                json!({"groupId": GROUP, "entries": [bima], "live": live})
+            };
+            let place = |rt: &Runtime<State>| rect(rt, "commands-stopped")[1] - rect(rt, "crew-group-turn-t-rain")[1];
+            update(&mut rt, |s| s.crew_room_watched("group:shop-team", &running(None, 20), true));
+            let before = place(&rt);
+            update(&mut rt, |s| s.crew_room_watched("group:shop-team", &running(Some("About"), 21), true));
+            assert!((place(&rt) - before).abs() < 0.5, "{size:?}: it stays when the first word comes");
+        }
+        assert!(!tells(&drawn(scenes::group_topics_scene, DESKTOP), "in the background"));
+    }
+}
+
+#[test]
 fn a_topic_that_waits_says_for_what_under_its_line() {
     for (of, words) in [
         (scenes::group_waits_scene as Scene, "Waiting, Raka is still on something here."),

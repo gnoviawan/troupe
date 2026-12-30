@@ -288,6 +288,10 @@ ALTER TABLE entry ADD COLUMN times INTEGER;
     r#"
 ALTER TABLE entry ADD COLUMN new_topic INTEGER NOT NULL DEFAULT 0;
 "#,
+    // The turn began a topic, and a command that was left running stopped with that.
+    r#"
+ALTER TABLE entry ADD COLUMN commands_stopped INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -978,6 +982,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         waits_for: wait.and_then(|wait| wait.waits_for),
         reason: row.get("reason")?,
         times: row.get("times")?,
+        commands_stopped: row.get("commands_stopped")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,

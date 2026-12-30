@@ -38,6 +38,12 @@ const NEWEST: &str = "(SELECT COALESCE(MAX(seq), 0) FROM entry
      WHERE group_id = ?1 AND new_topic AND posted_rev IS NOT NULL)";
 
 impl RoomStore {
+    /// The new chat of a running turn stopped a command that was left running in
+    /// the one before it.
+    pub fn stopped_commands(&self, id: &str) -> Result<Option<Turn>> {
+        self.change(id, "commands_stopped = 1", "state = 'running'", &[])
+    }
+
     /// Whether `chat` has a turn of the group's newest topic.
     pub fn is_in_newest_topic(&self, group: &str, chat: &str) -> Result<bool> {
         let sql = format!(

@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::acp::claude_limit::real_loop_tests::Host as RealHost;
+use crate::acp::manager::ReapRecord;
+use crate::acp::AgentActivity;
 use crate::crew::rooms::model::{Message, Waiting, WaitsFor, Wrote};
 
 #[path = "long_talk_tests.rs"]
@@ -211,4 +213,164 @@ async fn each_topic_gets_one_chat_and_late_work_takes_none() {
     for agent in host.acp.list_agents() {
         let _ = host.acp.kill(&agent).await;
     }
+}
+
+/// What an agent has going on beside its turns.
+type Still = fn(&mut AgentActivity);
+const A_HELPER: Still = |now| now.running_subagents = 1;
+const A_QUESTION: Still = |now| now.pending_questions = 1;
+const A_COMMAND: Still = |now| now.running_background_commands = 1;
+
+impl Host {
+    /// Ana's agent for her old chat, on which `still` goes on without an end.
+    fn never_ends(&self, still: Still) -> Arc<ReapRecord> {
+        let chats = HashSet::from([group_chat_of("ana")]);
+        let agent = agent_of("ana");
+        let acp = &self.acp;
+        let record = acp.install_test_agent_with_reap_state(agent, chats, false, false);
+        still(&mut record.activity.lock());
+        record
+    }
+
+    async fn waits_here(&self, turn: &Turn) {
+        let here = WaitsFor::Place(Some(Place::Group {
+            id: GROUP.to_string(),
+        }));
+        let waits = |turn: &Turn| turn.waits_for.as_ref() == Some(&here);
+        self.until(&turn.id, waits).await;
+        self.engine.wake();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(self.turn(&turn.id).state, TurnState::Queued);
+    }
+
+    /// `turn` answers in a new chat, and the old one keeps the mark.
+    async fn begins_the_topic(&self, turn: &Turn) -> Turn {
+        let done = self.ended(&turn.id).await;
+        assert_eq!(
+            (done.state, done.reason.as_deref()),
+            (TurnState::Done, None)
+        );
+        let new = done.chat_id.clone().unwrap();
+        let old = group_chat_of("ana");
+        assert_ne!(new, old);
+        let chats = [(old, true, true), (new, false, false)];
+        assert_eq!(self.group_chats("ana"), chats);
+        done
+    }
+
+    async fn is_quit(&self, agent: &ReapRecord) {
+        self.wait("the old agent quits", || *agent.shut_down.lock())
+            .await;
+    }
+
+    async fn quit_all(&self) {
+        for agent in self.acp.list_agents() {
+            let _ = self.acp.kill(&agent).await;
+        }
+    }
+}
+
+/// Ana answered a message in her old chat. A new one gets an agent that answers a
+/// message that says "mode".
+async fn answered_once(real: &RealHost) -> (Host, Turn) {
+    let dir = tempfile::tempdir().unwrap();
+    let history = history(dir.path(), &["ana"]).await;
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    let mut config = real.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    config.config_id = Some("another-agent".to_string());
+    let resolve: OwnedResolver = Box::new(move |_| Some(config.clone()));
+    let host = start_with(dir, crew, Some(history), resolve);
+    let old = group_chat_of("ana");
+    host.acp
+        .install_scripted_agent(agent_of("ana"), &old, vec![]);
+    let turn = host.send("Is it paid?", &[]).remove(0);
+    let turn = host.ended(&turn.id).await;
+    assert_eq!(turn.chat_id, Some(old));
+    (host, turn)
+}
+
+/// Nothing else ends a helper whose end never comes, or a question that nobody
+/// answers. The turn would wait for a day.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_and_try_again_end_what_a_topic_waits_for() {
+    let Some(real) = RealHost::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    for still in [A_HELPER, A_QUESTION] {
+        let (host, _) = answered_once(&real).await;
+        let old = host.never_ends(still);
+        let topic = host.topic("mode", &[]).1.remove(0);
+        host.waits_here(&topic).await;
+        assert!(!*old.shut_down.lock());
+
+        assert_eq!(host.engine.stop_turn(&topic.id).unwrap(), 1);
+        host.is_quit(&old).await;
+        assert_eq!(host.turn(&topic.id).state, TurnState::Stopped);
+
+        // Something goes on there again.
+        let old = host.never_ends(still);
+        let again = host.engine.retry(&topic.id, None).unwrap();
+        host.begins_the_topic(&again).await;
+        host.is_quit(&old).await;
+        host.quit_all().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_on_what_the_member_did_before_lets_the_topic_begin_at_once() {
+    let Some(real) = RealHost::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    for still in [A_HELPER, A_QUESTION] {
+        let (host, before) = answered_once(&real).await;
+        let old = host.never_ends(still);
+        let topic = host.topic("mode", &[]).1.remove(0);
+        host.waits_here(&topic).await;
+        assert_eq!(host.engine.stop_turn(&before.id).unwrap(), 0);
+        host.begins_the_topic(&topic).await;
+        host.is_quit(&old).await;
+        host.quit_all().await;
+    }
+}
+
+/// The turn before the topic has a Stop of its own.
+#[tokio::test]
+async fn a_stop_on_the_topic_leaves_the_turn_before_it() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(1);
+    host.agent("ana", turns);
+    let runs = host.send("Is it paid?", &[]).remove(0);
+    host.runs(&runs).await;
+    let topic = host.topic("The new flyer", &[]).1.remove(0);
+    assert_eq!(host.engine.stop_turn(&topic.id).unwrap(), 1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(host.turn(&runs.id).state, TurnState::Running);
+    release(&mut ends);
+    assert_eq!(host.ended(&runs.id).await.state, TurnState::Done);
+}
+
+/// Nobody waits for a command. Nobody hears of it any more either, so the turn
+/// that stopped it says so, and only that one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_that_the_topic_stopped_is_told_once() {
+    let Some(real) = RealHost::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let (host, _) = answered_once(&real).await;
+    let old = host.never_ends(A_COMMAND);
+    let topic = host.topic("mode", &[]).1.remove(0);
+    let told = host.begins_the_topic(&topic).await;
+    host.is_quit(&old).await;
+    let value = |turn: &Turn| serde_json::to_value(turn).unwrap();
+    assert_eq!(value(&told)["commandsStopped"], true);
+
+    for later in [
+        host.send("mode", &[]).remove(0),
+        host.topic("mode", &[]).1.remove(0),
+    ] {
+        let later = host.ended(&later.id).await;
+        assert_eq!(later.state, TurnState::Done);
+        assert_eq!(value(&later).get("commandsStopped"), None);
+    }
+    host.quit_all().await;
 }

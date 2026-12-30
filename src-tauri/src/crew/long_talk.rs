@@ -7,6 +7,7 @@
 //! was heard is in memory, and a host that starts reads it from the log.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -32,6 +33,9 @@ const USES_A_TOOL: &str = "tool_call";
 #[derive(Default)]
 pub(crate) struct LongTalks {
     chats: Mutex<HashMap<String, Size>>,
+    /// The logs were read since the host started. Before that nobody knows which
+    /// AI says how much it has in use.
+    were_read: AtomicBool,
 }
 
 /// What is known of one chat.
@@ -78,8 +82,18 @@ impl LongTalks {
         self.chats.lock().get(chat).copied().unwrap_or_default()
     }
 
-    /// Hears `event` of `chat`. Answers whether the talk is long since then. Asks
-    /// `is_members` only about an event that can say so.
+    /// Whether an AI that said nothing of what it has in use does not say it.
+    pub(crate) fn were_read(&self) -> bool {
+        self.were_read.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn note_read(&self) {
+        self.were_read.store(true, Ordering::Release);
+    }
+
+    /// Hears `event` of `chat`. Answers whether another talk may be long since
+    /// then, or one not any more. Asks `is_members` only about an event that can
+    /// say so.
     pub(crate) fn hears(
         &self,
         chat: &str,
@@ -97,16 +111,11 @@ impl LongTalks {
         if now == before || !is_members() {
             return false;
         }
-        let mut chats = self.chats.lock();
-        let known = chats.entry(chat.to_string()).or_default();
-        let was_long = known.is_long();
-        known.is_told |= now.is_told;
-        known.is_much |= now.is_much;
-        !was_long && known.is_long()
+        self.learns(chat, now)
     }
 
-    /// Reads the log of `chat`. Answers whether the talk is long since then. It
-    /// reads the disk.
+    /// Reads the log of `chat`, with the answer of [`Self::hears`]. It reads the
+    /// disk.
     pub(crate) fn read(&self, saved: &SessionPersistence, chat: &str) -> bool {
         let types = [USES, TELLS_OF_ITSELF, SENT[0], SENT[1]];
         // Nobody wrote there yet, or the log is gone.
@@ -117,13 +126,19 @@ impl LongTalks {
         for record in &records {
             read.hears(&record.type_, &record.payload);
         }
+        self.learns(chat, read)
+    }
+
+    /// An AI that says how much it has in use ends the counting, in its own chat
+    /// and in its group.
+    fn learns(&self, chat: &str, heard: Size) -> bool {
         let mut chats = self.chats.lock();
         let known = chats.entry(chat.to_string()).or_default();
-        let was_long = known.is_long();
-        known.is_told |= read.is_told;
-        known.is_much |= read.is_much;
-        known.written = known.written.max(read.written);
-        !was_long && known.is_long()
+        let before = (known.is_told, known.is_long());
+        known.is_told |= heard.is_told;
+        known.is_much |= heard.is_much;
+        known.written = known.written.max(heard.written);
+        before != (known.is_told, known.is_long())
     }
 
     /// The members' own chats of `crew` that are long.
@@ -147,7 +162,7 @@ impl CrewStore {
     pub(crate) fn announce_long(&self) {
         let _writer = self.writer.lock();
         if self.long.own_chats(&self.state()) != self.view().long {
-            log::info!("[crew] another talk with a member is long");
+            log::info!("[crew] which talks with a member are long changed");
             self.announce();
         }
     }

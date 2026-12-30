@@ -264,6 +264,9 @@ pub struct Turn {
     /// What gave the answer. None before the member's chat took the turn, and on an older host.
     #[serde(default, deserialize_with = "soft")]
     pub ran_on: Option<RanOn>,
+    /// It began the member's chat for a new topic, and a command left running in the old one was stopped.
+    #[serde(default)]
+    pub commands_stopped: bool,
 }
 
 /// The AI and the model a turn ran on.

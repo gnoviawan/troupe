@@ -349,7 +349,7 @@ impl State {
         let theirs = self.crew.members.iter().find(|m| m.id == member && m.chat_id.as_deref() == Some(to)).map(brain_agent);
         // Another press counted, and it can have been for another AI.
         let agent = if changed { agent } else { theirs.map(str::to_owned).or(tried).unwrap_or(agent) };
-        let ended = stopped.then(|| format!("What {} still had running in the background was stopped.", self.crew_name(&member)));
+        let ended = stopped.then(|| model::crew_room_words::background_stopped(&self.crew_name(&member)));
         if let Press::Topic(words) = by {
             if let Some(ended) = ended {
                 self.toasts.push(self.now, ToastKind::Message, "A new topic began".to_owned(), Some(&ended));

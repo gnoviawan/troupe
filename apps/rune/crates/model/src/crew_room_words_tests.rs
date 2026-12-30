@@ -65,6 +65,13 @@ fn a_groups_turn_does_not_send_the_user_to_the_members_own_chat() {
 }
 
 #[test]
+fn a_turn_that_ended_a_command_says_so() {
+    let told: Turn = serde_json::from_value(serde_json::json!({"id": "t", "memberName": "Raka", "commandsStopped": true})).expect("a turn");
+    assert_eq!(stopped_words(&told).as_deref(), Some("What Raka still had running in the background was stopped."));
+    assert_eq!(stopped_words(&turn()), None);
+}
+
+#[test]
 fn a_turn_in_a_new_chat_says_why() {
     let told = Turn { reason: Some("new_chat".into()), state: TurnState::Done, ..turn() };
     let words = "Raka's earlier chat didn't open any more, so Raka goes on in a new one.";

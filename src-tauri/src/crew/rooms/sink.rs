@@ -349,7 +349,7 @@ impl RoomsSink {
         }
     }
 
-    fn engine(&self) -> Option<Arc<RoomsEngine>> {
+    pub(super) fn engine(&self) -> Option<Arc<RoomsEngine>> {
         self.engine.get().and_then(Weak::upgrade)
     }
 

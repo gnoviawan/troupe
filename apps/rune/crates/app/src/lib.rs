@@ -1804,6 +1804,8 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group-topics", crew::new_topic_scenes::code_group_topics_scene),
             ("crew-group-topic-add", crew::new_topic_scenes::group_add_scene),
             ("crew-group-topic-asks", crew::new_topic_scenes::group_asks_scene),
+            ("crew-group-topic-stopped", crew::new_topic_scenes::group_stopped_scene),
+            ("code-crew-group-topic-stopped", crew::new_topic_scenes::code_group_stopped_scene),
             ("crew-group-topic-waits", crew::new_topic_scenes::group_waits_scene),
             ("code-crew-group-topic-waits", crew::new_topic_scenes::code_group_waits_scene),
             ("crew-group-long-talk", crew::new_topic_scenes::group_long_scene),

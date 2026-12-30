@@ -17,7 +17,7 @@ fn in_use(used: u64, size: u64) -> Value {
     json!({ "used": used, "size": size })
 }
 
-/// Whether each of `payloads` makes the talk long.
+/// Whether each of `payloads` can change which talks are long.
 fn hears(talks: &LongTalks, type_: &'static str, payloads: &[Value]) -> Vec<bool> {
     let event = |payload: &Value| AcpEvent {
         sid: Some(CHAT.to_string()),
@@ -40,7 +40,11 @@ fn half_of_what_the_ai_can_hold_is_long_and_it_is_said_once() {
         in_use(90, 100),
     ];
     let long = hears(&talks, EVENT_USAGE_UPDATE, &told);
-    assert_eq!(long, [false, false, true, false]);
+    assert_eq!(
+        long,
+        [false, true, true, false],
+        "it says how much, then half"
+    );
     // It does not get short again by itself.
     hears(&talks, EVENT_USAGE_UPDATE, &[in_use(5, 100)]);
     assert!(talks.size(CHAT).is_long());
@@ -139,6 +143,20 @@ async fn sixty_messages_are_long_where_the_ai_does_not_say_how_much_it_has_in_us
     records.insert(0, ("usage_update", in_use(10, 100)));
     let (told, _dir) = saved(&records).await;
     let talks = LongTalks::default();
-    assert!(!talks.read(&told, CHAT), "the AI knows better");
+    talks.read(&told, CHAT);
     assert!(talks.size(CHAT).is_told);
+    assert!(!talks.size(CHAT).is_long(), "the AI knows better");
+}
+
+/// Some AIs say it only after many messages. Clients hear that too.
+#[tokio::test]
+async fn a_talk_is_not_long_any_more_once_the_ai_says_how_much_it_has_in_use() {
+    let records: Vec<_> = (0..MESSAGES).map(|_| wrote(json!({}))).collect();
+    let (long, _dir) = saved(&records).await;
+    let talks = LongTalks::default();
+    assert!(talks.read(&long, CHAT));
+    assert!(talks.size(CHAT).is_long());
+    let told = [in_use(10, 100), in_use(11, 100)];
+    assert_eq!(hears(&talks, EVENT_USAGE_UPDATE, &told), [true, false]);
+    assert!(!talks.size(CHAT).is_long());
 }

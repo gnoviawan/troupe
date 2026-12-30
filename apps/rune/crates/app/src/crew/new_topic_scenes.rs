@@ -280,6 +280,18 @@ pub fn group_asks_scene(s: &mut State) {
     s.rail.live.activity.replace(open).expect("scene activity");
 }
 
+/// `--scene crew-group-topic-stopped`: Bima had left a command running in the talk before.
+pub fn group_stopped_scene(s: &mut State) {
+    group(s, true);
+    let bima = turn(8, "t-rain", "Bima", &json!({"rev": 9, "requestId": "m2", "text": "About Rp 1.900.000. Tuesday and Wednesday were a third under a normal day.", "commandsStopped": true}));
+    s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [bima]}), true);
+}
+
+/// `--scene code-crew-group-topic-stopped`.
+pub fn code_group_stopped_scene(s: &mut State) {
+    group_tab(s, group_stopped_scene);
+}
+
 /// `--scene crew-group-topic-add`: "New topic" in the "+" of the group's box.
 pub fn group_add_scene(s: &mut State) {
     group(s, false);

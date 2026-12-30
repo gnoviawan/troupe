@@ -148,6 +148,18 @@ pub fn new_chat_words(turn: &Turn) -> Option<String> {
         .then(|| format!("{name}'s earlier chat didn't open any more, so {name} goes on in a new one."))
 }
 
+/// What a turn says that began the member's chat for a new topic, when that ended a command of theirs.
+#[must_use]
+pub fn stopped_words(turn: &Turn) -> Option<String> {
+    turn.commands_stopped.then(|| background_stopped(&turn.member_name))
+}
+
+/// The same in a teammate's own chat, where the chat that ended has the command.
+#[must_use]
+pub fn background_stopped(name: &str) -> String {
+    format!("What {name} still had running in the background was stopped.")
+}
+
 /// Whose "Ask me first" is on where a turn ran. Each alone makes the turn ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AskedBy<'a> {

@@ -180,7 +180,15 @@ async fn a_new_topic_that_began_already_answers_its_chat() {
     store.upsert_member(member.clone(), None).unwrap();
     let hire = store.state().member(&member.id).unwrap().created_at;
     let id = crate::crew::MemberId::parse(&member.id).unwrap();
-    store.set_member_chat(&id, hire, Some("ws-topic-now")).unwrap();
+    store.set_member_chat(&id, hire, Some("ws-topic-before")).unwrap();
+    let began = store.state().member(&member.id).cloned().unwrap();
+    let topic = crate::crew::another_ai::GoOn {
+        agent: "claude-acp",
+        instead_of: "ws-topic-before",
+        may_approve: false,
+        new_topic: true,
+    };
+    store.goes_on_in(&began, &topic, "ws-topic-now", true).unwrap();
     let acp = Arc::new(AcpManager::new(vec![]));
     let ask = |go_on: Value| {
         let acp = Arc::clone(&acp);
