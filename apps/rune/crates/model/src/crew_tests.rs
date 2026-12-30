@@ -78,6 +78,7 @@ fn hydrate_restores_mode_and_place() {
         },
         last_code_tab: Some("edit-1".into()),
         long_talks_put_away: BTreeMap::from([("mia".to_owned(), "chat-1".to_owned())]),
+        words_left: BTreeMap::from([("mia".to_owned(), "chat-draft/shop/chat-1".to_owned())]),
         ..Record::default()
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
@@ -85,6 +86,8 @@ fn hydrate_restores_mode_and_place() {
     assert_eq!(state.last_code_tab.as_deref(), Some("edit-1"));
     let saved: Record = serde_json::from_value(serde_json::to_value(state.record()).expect("a place")).expect("a place");
     assert_eq!(saved.long_talks_put_away.get("mia").map(String::as_str), Some("chat-1"));
+    assert_eq!(saved.words_left, state.words_left);
+    assert_eq!(saved.words_left.len(), 1);
 }
 
 #[test]

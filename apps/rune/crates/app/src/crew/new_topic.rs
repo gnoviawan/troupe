@@ -146,6 +146,9 @@ impl State {
         if self.works_in(chat) {
             return self.stays_here(chat, still_at_work(&name), true);
         }
+        // The app can end before the chat is here.
+        self.save_composer_draft(&host);
+        self.crew_left_words_tick();
         let words = self.topic_begins_with(chat).unwrap_or_default();
         self.go_over(chat, &agent, Press::Topic(words));
     }

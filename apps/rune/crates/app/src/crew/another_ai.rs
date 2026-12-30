@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use model::acp::Event;
 use model::acp::queries::{last_own_user_prompt, opens_turn};
+use model::acp::splice_origin;
 use model::acp::types::{Role, SessionStatus};
 use model::crew::{CrewMemberView, MemberChat};
 use model::crew_places::Place;
@@ -33,7 +34,7 @@ use super::members::Call;
 use crate::State;
 use crate::chat_view::UserTurn;
 use crate::composer::Host;
-use crate::composer_drafts::add_below;
+use crate::composer_drafts::{Saved, add_below};
 use crate::new_chat::QuickView;
 use crate::sync::{CLOSED, Pending};
 
@@ -81,6 +82,8 @@ struct Over {
     topic: bool,
     /// The words in the box begin that topic.
     sends: bool,
+    /// They are from before the app was started, and can be a message in `to` already.
+    found: bool,
 }
 
 /// Why a chat stayed as it is, and how the talk stood then. It says nothing of what comes later.
@@ -358,7 +361,7 @@ impl State {
             }
             // An answer that was lost can come true a while later. By then the words may be others.
             let sends = !lost || self.topic_begins_with(from).as_ref() == Some(&words);
-            return self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: None, topic: true, sends });
+            return self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: None, topic: true, sends, found: false });
         }
         if ours && brain["agentId"].as_str() != Some(agent.as_str()) {
             let name = self.crew_name(&member);
@@ -367,7 +370,7 @@ impl State {
             self.toasts.action(toast, "Undo");
             self.crew_ui.other_ai.back.push(Back { toast, member: member.clone(), agent: agent.clone(), brain });
         }
-        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| ours), topic: false, sends: false });
+        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| ours), topic: false, sends: false, found: false });
     }
 
     /// A toast's button was pressed; it does something here when the toast is one of these.
@@ -446,7 +449,7 @@ impl State {
             }
         }
         for (member, agent, from, to) in left {
-            self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false });
+            self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false, found: false });
         }
         // A link that dropped ended the read.
         let unread = self.crew_ui.other_ai.over.iter().map(|over| over.to.clone());
@@ -478,6 +481,29 @@ impl State {
         if !read && !self.session.chat.acp.history_opening(chat) {
             self.restore_chat(chat);
         }
+    }
+
+    /// The words that were left in `from` are in its box again, and the teammate talks in `to` by now.
+    /// True when they are on their way there since this call.
+    pub(super) fn bring_words(&mut self, member: &str, from: &str, to: &str) -> bool {
+        let ui = &self.crew_ui.other_ai;
+        if ui.going.contains_key(from) || ui.over.iter().any(|over| over.from == from) {
+            return false;
+        }
+        let Some(agent) = self.crew.members.iter().find(|m| m.id == member).map(brain_agent) else { return false };
+        let (member, from, to, agent) = (member.to_owned(), from.to_owned(), to.to_owned(), agent.to_owned());
+        self.take_over(Over { member, from, to, agent, again: None, topic: false, sends: false, found: true });
+        true
+    }
+
+    /// Whether what is in the box of `from` was sent into `to` already.
+    fn is_said_in(&self, from: &str, to: &str) -> bool {
+        let Some(draft) = self.draft(&Host::Chat(from.to_owned())) else { return false };
+        let typed = field::doc_of(&draft.edit).display_text();
+        let words = draft.reply.as_ref().map_or_else(|| typed.clone(), |reply| reply.over(&typed));
+        let said = self.session.chat.acp.messages.get(to).into_iter().flatten();
+        let mut own = said.filter(|message| message.role == Role::User && splice_origin(&message.id).is_none());
+        own.any(|message| ui::chat::message_text(message).trim() == words.trim())
     }
 
     fn take_over(&mut self, over: Over) {
@@ -517,7 +543,7 @@ impl State {
     }
 
     fn put_in_place(&mut self, over: Over) {
-        let Over { member, from, to, again, topic, sends, .. } = over;
+        let Over { member, from, to, again, topic, sends, found, .. } = over;
         let (from, to) = (from.as_str(), to.as_str());
         log::info!("[crew] the chat {to} takes the place of {from}");
         if let MemberChat::Open { chat_id, .. } = &mut self.crew.member_chat
@@ -534,6 +560,9 @@ impl State {
         self.move_session_temps(from, to);
         self.session.composer.replaced.insert(from.to_owned(), to.to_owned());
         let topic = topic || self.crew.seat(from).is_some_and(|seat| seat.new_topic) || self.began_topic(to);
+        if found && self.is_said_in(from, to) {
+            *self.draft_mut(&Host::Chat(from.to_owned())) = Default::default();
+        }
         self.move_draft(from, to, topic);
         self.session.chat.acp.move_prompt_queue(from, to);
         self.acp_step(Event::LetQueueGo(from.to_owned()));
@@ -572,6 +601,12 @@ impl State {
             return;
         }
         let host = Host::Chat(to.to_owned());
+        // The copy in the store goes along: the one of `to` is written first, also while no page shows it.
+        let saved = &mut self.session.composer.saved.by_host;
+        saved.entry(host.clone()).or_insert_with(|| Saved { unread: true, ..Saved::default() });
+        if let Some(old) = saved.get_mut(&Host::Chat(from.to_owned())) {
+            old.follows = Some(host.clone());
+        }
         let draft = self.draft_mut(&host);
         if draft.edit.text.is_empty() {
             draft.edit = edit;

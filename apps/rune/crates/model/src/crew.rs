@@ -168,6 +168,8 @@ pub struct State {
     pub messenger_put_away: Option<String>,
     /// As in [`Record::long_talks_put_away`].
     pub long_talks_put_away: BTreeMap<String, String>,
+    /// As in [`Record::words_left`].
+    pub words_left: BTreeMap<String, String>,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
     /// The host this device's place was last linked to.
@@ -200,6 +202,7 @@ impl Default for State {
             group_tabs: BTreeMap::new(),
             messenger_put_away: None,
             long_talks_put_away: BTreeMap::new(),
+            words_left: BTreeMap::new(),
             member_chat: MemberChat::Idle,
             open_attempt: 0,
             host: None,
@@ -242,6 +245,7 @@ impl State {
             self.group_tabs = old.group_tabs;
             self.messenger_put_away = old.messenger_put_away;
             self.long_talks_put_away = old.long_talks_put_away;
+            self.words_left = old.words_left;
         }
         same_host
     }
@@ -266,6 +270,7 @@ impl State {
             group_tabs: self.group_tabs.clone(),
             messenger_put_away: self.messenger_put_away.clone(),
             long_talks_put_away: self.long_talks_put_away.clone(),
+            words_left: self.words_left.clone(),
         }
     }
 
@@ -288,6 +293,7 @@ impl State {
         self.group_tabs = record.group_tabs;
         self.messenger_put_away = record.messenger_put_away;
         self.long_talks_put_away = record.long_talks_put_away;
+        self.words_left = record.words_left;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();

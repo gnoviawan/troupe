@@ -67,6 +67,10 @@ pub(crate) struct Saved {
     pub(crate) held: Option<String>,
     /// Words that go under the draft once it is read, so that they are never written over it.
     pub(crate) add: Option<String>,
+    /// It is read without its composer on screen, because its words go on elsewhere (`crew::left_words`).
+    pub(crate) wanted: bool,
+    /// Its words are in this composer now. The copy here stays until they are saved there.
+    pub(crate) follows: Option<Host>,
 }
 
 impl Saved {
@@ -199,18 +203,39 @@ impl State {
     pub(crate) fn flush_composer_drafts(&mut self) {
         let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
-            let Some(text) = self.draft_text(&host) else { continue };
-            let now = self.now;
-            if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host)
-                && saved.key.is_some()
-                // The text of a message that is edited is never saved.
-                && !saved.seeded
-                && saved.stored.as_deref() != Some(&text)
-            {
-                saved.waiting = Some((text, now));
-            }
+            self.end_draft_pause(&host);
         }
         self.composer_drafts_tick();
+    }
+
+    /// Writes what is in `host`'s composer now, before something is asked for that can end it here.
+    pub(crate) fn save_composer_draft(&mut self, host: &Host) {
+        self.end_draft_pause(host);
+        if let Some(saved) = self.session.composer.saved.by_host.get_mut(host) {
+            // The answer to an older write is not waited for.
+            saved.in_flight = false;
+        }
+        self.composer_draft_tick(host);
+    }
+
+    fn end_draft_pause(&mut self, host: &Host) {
+        let Some(text) = self.draft_text(host) else { return };
+        let now = self.now;
+        if let Some(saved) = self.session.composer.saved.by_host.get_mut(host)
+            && saved.key.is_some()
+            // The text of a message that is edited is never saved.
+            && !saved.seeded
+            && saved.stored.as_deref() != Some(&text)
+        {
+            saved.waiting = Some((text, now));
+        }
+    }
+
+    /// Whether the store has what is in `host`'s composer.
+    fn draft_is_saved(&self, host: &Host) -> bool {
+        let saved = self.session.composer.saved.by_host.get(host);
+        let text = self.draft_text(host).unwrap_or_default();
+        saved.is_some_and(|saved| saved.seeded || !saved.reading && !saved.unread && !saved.in_flight && saved.stored.as_deref() == Some(&text))
     }
 
     /// How many drafts still wait to be written: for their turn, or for the read of the stored copy,
@@ -249,7 +274,7 @@ impl State {
         // asked again even after its composer left the screen. So is one that words wait for.
         let mut to_read = shown;
         for (host, saved) in &self.session.composer.saved.by_host {
-            if saved.unread && (saved.touched || saved.add.is_some()) && !saved.seeded && !to_read.contains(host) {
+            if saved.unread && (saved.touched || saved.wanted || saved.add.is_some()) && !saved.seeded && !to_read.contains(host) {
                 to_read.push(host.clone());
             }
         }
@@ -262,60 +287,70 @@ impl State {
                 }
                 _ => {}
             }
-            let Some(key) = self.draft_store_key(&host) else { continue };
+            let known = self.session.composer.saved.by_host.get(&host).and_then(|saved| saved.key.clone());
+            let Some(key) = known.map(Some).or_else(|| self.draft_store_key(&host)) else { continue };
             self.read_saved_draft(host, key);
         }
         let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
-            if self.session.composer.saved.by_host.get(&host).is_some_and(|s| s.held.is_some()) {
-                // Held text waits for the restart; a restart that ended here gives it back.
-                if !self.restart_locked(&host)
-                    && let Some(text) = self.session.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take())
-                {
-                    self.restore_saved_text(&host, &text);
-                }
-                continue;
-            }
-            // A composer with no draft in memory has nothing to save; never delete for it.
-            let Some(text) = self.draft_text(&host) else { continue };
-            let Some(saved) = self.session.composer.saved.by_host.get_mut(&host) else { continue };
-            if saved.reading || saved.unread || saved.seeded {
-                continue;
-            }
-            if saved.in_flight {
-                track(saved, &text, now);
-                // A deadline already past waits for the reply (which wakes the poll itself);
-                // waking for it would poll every frame while a slow write is out.
-                if let Some((_, due)) = saved.waiting.as_ref().filter(|(_, due)| *due > now) {
-                    next = Some(next.map_or(*due, |n| n.min(*due)));
-                }
-                continue;
-            }
-            let Some(key) = saved.key.clone() else { continue };
-            let action = step(saved, &text, now);
-            if let Some((_, due)) = saved.waiting {
+            if let Some(due) = self.composer_draft_tick(&host) {
                 next = Some(next.map_or(due, |n| n.min(due)));
-            }
-            if action != Step::Nothing {
-                saved.in_flight = true;
-            }
-            let device_key = self.device_key(&key);
-            match action {
-                Step::Nothing => {}
-                Step::Write(text) => {
-                    log::debug!("[composer] saving a draft ({} chars)", text.chars().count());
-                    self.call(WsRequestType::StoreWrite, json!({ "key": device_key, "value": model::persistence::stored(Value::from(text)) }), Pending::WriteDraft(host.clone()));
-                }
-                Step::Delete => {
-                    log::debug!("[composer] deleting an emptied draft");
-                    self.call(WsRequestType::StoreDelete, json!({ "key": device_key }), Pending::WriteDraft(host.clone()));
-                }
             }
         }
         next
     }
 
-    fn read_saved_draft(&mut self, host: Host, key: Option<String>) {
+    /// The same for one composer whose stored copy was asked for.
+    fn composer_draft_tick(&mut self, host: &Host) -> Option<f64> {
+        let now = self.now;
+        if self.session.composer.saved.by_host.get(host).is_some_and(|s| s.held.is_some()) {
+            // Held text waits for the restart; a restart that ended here gives it back.
+            if !self.restart_locked(host)
+                && let Some(text) = self.session.composer.saved.by_host.get_mut(host).and_then(|s| s.held.take())
+            {
+                self.restore_saved_text(host, &text);
+            }
+            return None;
+        }
+        // A composer with no draft in memory has nothing to save; never delete for it.
+        let text = self.draft_text(host)?;
+        let follows = self.session.composer.saved.by_host.get(host).and_then(|saved| saved.follows.as_ref());
+        if text.is_empty() && follows.is_some_and(|next| !self.draft_is_saved(next)) {
+            return None;
+        }
+        let saved = self.session.composer.saved.by_host.get_mut(host)?;
+        saved.follows = None;
+        if saved.reading || saved.unread || saved.seeded {
+            return None;
+        }
+        if saved.in_flight {
+            track(saved, &text, now);
+            // A deadline already past waits for the reply (which wakes the poll itself);
+            // waking for it would poll every frame while a slow write is out.
+            return saved.waiting.as_ref().map(|(_, due)| *due).filter(|due| *due > now);
+        }
+        let key = saved.key.clone()?;
+        let action = step(saved, &text, now);
+        let due = saved.waiting.as_ref().map(|(_, due)| *due);
+        if action != Step::Nothing {
+            saved.in_flight = true;
+        }
+        let device_key = self.device_key(&key);
+        match action {
+            Step::Nothing => {}
+            Step::Write(text) => {
+                log::debug!("[composer] saving a draft ({} chars)", text.chars().count());
+                self.call(WsRequestType::StoreWrite, json!({ "key": device_key, "value": model::persistence::stored(Value::from(text)) }), Pending::WriteDraft(host.clone()));
+            }
+            Step::Delete => {
+                log::debug!("[composer] deleting an emptied draft");
+                self.call(WsRequestType::StoreDelete, json!({ "key": device_key }), Pending::WriteDraft(host.clone()));
+            }
+        }
+        due
+    }
+
+    pub(crate) fn read_saved_draft(&mut self, host: Host, key: Option<String>) {
         let reading = key.is_some();
         let mut seq = 0;
         if let Some(key) = &key {
