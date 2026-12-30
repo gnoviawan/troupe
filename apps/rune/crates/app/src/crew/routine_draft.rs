@@ -491,7 +491,10 @@ impl Draft {
             }
         }
         if started && let Starts::Page(when) = &new.starts {
-            self.page.rebase(when);
+            let both = self.page.rebase(when, &user_timezone());
+            if self.is_page() {
+                start = both;
+            }
         }
         // Whether a part typed here stays, noting where it is when the host's changed as well.
         let mut keeps = |places: &[&'static str], typed: bool, changed: bool| {

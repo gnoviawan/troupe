@@ -18,6 +18,7 @@ use super::members::Call;
 use super::routine_app::needs_run;
 use super::routine_ask::{AskNote, AskOf, Asking, KeptAsk};
 use super::routine_commands::{TIME_PASSED, words};
+use super::routine_draft::page::DROPPED;
 use super::routine_draft::{Draft, Field};
 use crate::State;
 use crate::ids::now_ms;
@@ -141,6 +142,13 @@ pub(crate) enum Act {
     Ask { by: String, whose: Whose },
 }
 
+/// A **Look now** on its way.
+pub(super) struct OnePageLook {
+    pub call: u64,
+    /// When the page was looked at before that.
+    pub before: Option<u64>,
+}
+
 #[derive(Default)]
 pub(crate) struct RoutinesUi {
     pub list: Routines,
@@ -176,8 +184,10 @@ pub(crate) struct RoutinesUi {
     pub(super) switching: BTreeMap<String, bool>,
     /// Routines whose asleep setting is on its way to the host.
     pub(super) setting: BTreeSet<String>,
-    /// Routines whose page is looked at now, by the call that asks.
-    pub(super) looks: BTreeMap<String, u64>,
+    /// Routines whose page is looked at now.
+    pub(super) looks: BTreeMap<String, OnePageLook>,
+    /// What came of the last **Look now** in the panel, by its routine.
+    pub(super) look_said: Option<(String, String)>,
     /// The last run each routine's failures were marked seen at, so one look sends one request.
     pub(super) seen: BTreeMap<String, String>,
     /// Commands on the wire, by fingerprint.
@@ -196,15 +206,21 @@ pub(crate) struct RoutinesUi {
 }
 
 impl RoutinesUi {
-    /// The link was replaced: watch and read again. Commands in flight settle as `closed`.
-    pub fn relink(&mut self) {
+    /// The link was replaced: watch and read again. Commands in flight settle as `closed`. Which of the
+    /// parked forms waited for a look at their page: its answer went with the link.
+    pub fn relink(&mut self) -> Vec<usize> {
         self.watched = false;
         self.view_only = false;
         if let Some(draft) = &mut self.dialog {
             draft.event.picker.relink();
         }
-        for draft in self.dialog.iter_mut().chain(&mut self.parked) {
+        if let Some(draft) = &mut self.dialog {
             draft.page.relink();
+        }
+        let parked = self.parked.iter_mut().enumerate();
+        let lost = parked.filter_map(|(at, draft)| draft.page.relink().then_some(at)).collect();
+        if let Some(id) = self.panel.clone().filter(|id| self.looks.contains_key(id)) {
+            self.look_said = Some((id, DROPPED.to_owned()));
         }
         self.looks.clear();
         for runs in self.runs.values_mut() {
@@ -214,6 +230,7 @@ impl RoutinesUi {
         if self.list.status != Status::Ready {
             self.list.status = Status::Loading;
         }
+        lost
     }
 
     /// The link came back: a run may have ended meanwhile, so each list is read again.
@@ -335,7 +352,12 @@ impl State {
         if week {
             changed |= self.read_runs(RunsOf::Week);
         }
-        if self.on_schedule() && self.crew_ui.feeds.all_routines {
+        // A run that failed long ago keeps away how a routine stands, until its reason is known.
+        let odd = automations && self.crew_ui.routines.list.all().iter().any(needs_run);
+        if odd {
+            changed |= self.read_runs(RunsOf::Week);
+        }
+        if odd || self.on_schedule() {
             changed |= self.read_reasons(None, &RunsOf::Week);
         }
         // The phone lists the routines on the Job tab too, where a run says why one failed.
@@ -649,13 +671,21 @@ impl State {
     /// A row's switch or run was refused because the routine changed. The row does not show its
     /// message, so open the panel, unless the user has moved on.
     pub(super) fn show_changed(&mut self, id: &str) {
-        let ui = &self.crew_ui.routines;
-        let Some(routine) = ui.list.get(id) else { return };
-        let about = self.about_member_id();
-        let listed = about.is_some() && about.as_deref() == routine.whose.member() || self.on_schedule() || self.code_automations_on();
-        if ui.dialog.is_none() && ui.panel.is_none() && listed {
+        if self.crew_ui.routines.panel.is_none() && self.routine_in_sight(id) {
             self.open_routine(id);
         }
+    }
+
+    /// Whether the person still looks at this routine, in its panel or where it is listed, so that a form
+    /// or a panel may open there by itself.
+    pub(super) fn routine_in_sight(&self, id: &str) -> bool {
+        let ui = &self.crew_ui.routines;
+        let Some(routine) = ui.list.get(id).filter(|_| ui.dialog.is_none()) else { return false };
+        if let Some(panel) = &ui.panel {
+            return panel == id;
+        }
+        let about = self.about_member_id();
+        about.is_some() && about.as_deref() == routine.whose.member() || self.on_schedule() || self.code_automations_on()
     }
 
     pub(crate) fn open_routine(&mut self, id: &str) {
@@ -664,6 +694,7 @@ impl State {
             Some(routine) if routine.proposed => self.edit_routine(id),
             Some(_) => {
                 ui.panel = Some(id.to_owned());
+                ui.look_said = None;
                 self.crew_routines_tick();
             }
             None => {}

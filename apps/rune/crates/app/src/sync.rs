@@ -606,7 +606,7 @@ impl State {
         } else {
             crate::crew::routines::RoutinesUi::default()
         };
-        routines.relink();
+        let looks_lost = routines.relink();
         let mut initiative = if kept { std::mem::take(&mut self.crew_ui.initiative) } else { Default::default() };
         initiative.relink();
         let offers = if kept { std::mem::take(&mut self.crew_ui.offers) } else { Default::default() };
@@ -687,6 +687,7 @@ impl State {
             ..Default::default()
         };
         self.crew_hires_relinked();
+        self.say_looks_lost(looks_lost);
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;

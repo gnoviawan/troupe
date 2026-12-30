@@ -144,3 +144,39 @@ fn an_address_and_an_amount_are_asked_for_where_they_belong() {
     form.set_price(true);
     assert_eq!(asked(&form), Some(Field::Page(PagePart::Tell)));
 }
+
+#[test]
+fn what_was_found_stays_when_the_same_page_was_saved() {
+    let mut form = form();
+    form.found(TICKET.into(), tried(&[price(1_150_000, None)]));
+    let when = form.when("Asia/Jakarta").expect("a trigger");
+    let mut routine = crate::crew_routines_tests::routine("a");
+    routine["when"] = when.clone();
+    let routine: CrewRoutine = serde_json::from_value(routine).expect("a routine");
+    form.load(&when, &routine);
+    assert_eq!(form.price_now().as_deref(), Some("Rp 1150000"));
+    assert!(form.tried().is_some());
+    let mut elsewhere = when;
+    elsewhere["url"] = json!("https://ticket.example/jakarta-medan");
+    form.load(&elsewhere, &routine);
+    assert!(form.tried().is_none(), "another address was not looked at");
+}
+
+#[test]
+fn an_amount_is_never_taken_over_into_another_currency() {
+    let dollars = |beside: Option<&str>| json!({"amount": 80, "currency": "USD", "shown": "$80", "beside": beside});
+    let mut form = form();
+    form.found(TICKET.into(), tried(&[price(1_150_000, None)]));
+    assert_eq!(form.under.text, "900.000", "the first look only says which currency it is");
+    form.found(TICKET.into(), tried(&[dollars(None)]));
+    assert_eq!((form.under.text.as_str(), form.asks_again().as_deref()), ("", Some("The price is in $ now. Enter your limit again.")));
+    assert_eq!(form.when("Asia/Jakarta").err().map(|(field, _)| field), Some(Field::Page(PagePart::Tell)));
+
+    let mut form = self::form();
+    form.found(TICKET.into(), tried(&[price(1_150_000, Some("Here")), dollars(Some("Abroad"))]));
+    let prices = form.tried().expect("a look").prices.clone();
+    form.pick(&prices[0]);
+    assert_eq!(form.under.text, "900.000");
+    form.pick(&prices[1]);
+    assert_eq!(form.under.text, "", "the picked one is in dollars");
+}

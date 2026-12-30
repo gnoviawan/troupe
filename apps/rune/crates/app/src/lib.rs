@@ -308,6 +308,8 @@ mod crew_routine_keep_tests;
 #[cfg(test)]
 mod crew_hire_keep_tests;
 #[cfg(test)]
+mod crew_page_looks_tests;
+#[cfg(test)]
 mod crew_page_routines_tests;
 #[cfg(test)]
 mod crew_routines_tests;
@@ -1966,6 +1968,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-page-prices", crew::routines::page_scenes::prices_scene),
             ("crew-routine-page-prices-light", crew::routines::page_scenes::prices_light_scene),
             ("crew-routine-page-changes", crew::routines::page_scenes::changes_scene),
+            ("crew-routine-page-currency", crew::routines::page_scenes::currency_scene),
             ("crew-routine-page-failed", crew::routines::page_scenes::failed_scene),
             ("crew-routine-page-low", crew::routines::page_scenes::low_scene),
             ("crew-routine-page-lower", crew::routines::page_scenes::lower_scene),
@@ -1975,6 +1978,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-page-panel", crew::routines::page_scenes::panel_scene),
             ("crew-routine-page-panel-changes", crew::routines::page_scenes::panel_changes_scene),
             ("crew-routine-page-panel-gone", crew::routines::page_scenes::panel_gone_scene),
+            ("crew-routine-page-panel-looked", crew::routines::page_scenes::panel_looked_scene),
             ("crew-routine-page-panel-reached", crew::routines::page_scenes::panel_reached_scene),
             ("crew-routine-page-panel-reached-light", crew::routines::page_scenes::panel_reached_light_scene),
             ("crew-routine-page-panel-unclear", crew::routines::page_scenes::panel_unclear_scene),

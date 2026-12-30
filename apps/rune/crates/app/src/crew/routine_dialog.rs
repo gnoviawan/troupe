@@ -73,11 +73,12 @@ pub(super) fn leave(s: &mut State) {
     }
 }
 
-/// The page under the dialog went. What was filled in waits for the next time it opens.
+/// The page under the dialog went. What was filled in waits for the next time it opens, and so does a
+/// form whose page is looked at, because the person was told that the look goes on.
 pub(super) fn put_aside(s: &mut State) {
-    let filled = s.crew_ui.routines.dialog.take().filter(Draft::filled);
+    let kept = s.crew_ui.routines.dialog.take().filter(|draft| draft.filled() || draft.looks_at_page());
     close(s);
-    s.park_routine(filled);
+    s.park_routine(kept);
 }
 
 /// Close the dialog and every menu it can open. A save on the wire still lands.
@@ -305,6 +306,7 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, owner: Owner, touch: bool,
     if draft.start != Start::Clock {
         rows.push(routine_event_view::how_often(s, t, draft, locked, touch, menus));
     }
+    rows.extend(page_view::found_row(s, t, draft, locked, touch));
     let answer = line(t, "Where the answer goes", touch).child(value(t, &place, touch));
     let open = draft.event.picker.more;
     if draft.is_page() {
