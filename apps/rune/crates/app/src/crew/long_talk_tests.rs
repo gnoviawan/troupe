@@ -96,6 +96,19 @@ fn a_talk_that_somebody_is_in_is_left_alone() {
     assert!(!s.offers_new_topic(&shop()), "Raka is at work");
 }
 
+#[test]
+fn on_a_phone_the_cross_stands_at_the_first_line_of_the_words() {
+    const LINE: f32 = TEXT_TOUCH.line_height;
+    for of in LONG {
+        for size in [PHONE, SMALL] {
+            let rt = drawn(of, size);
+            let ([_, y, _, h], [_, cross, _, side]) = (rect(&rt, "crew-long-talk-words"), rect(&rt, "crew-long-talk-leave"));
+            let first = y + h - (h / LINE).floor() * LINE + LINE / 2.0;
+            assert!((first - (cross + side / 2.0)).abs() < 1.0, "{size:?}: {first} {cross} {side}");
+        }
+    }
+}
+
 /// The computer can say a while after its start that a talk is long, and take it back.
 #[test]
 fn the_offer_does_not_come_or_go_while_somebody_reads() {

@@ -128,7 +128,7 @@ pub(super) fn strip(s: &State, t: &'static Tokens, host: &Host, stacked: bool, p
     let c = &t.colors;
     let (start, leave, field) = (host.clone(), host.clone(), s.field_of(host));
     let words = text(WORDS).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0);
-    let words = if phone { words.pt(10.0) } else { words };
+    let words = words.key("crew-long-talk-words").pt(if phone { 6.0 } else { 0.0 });
     let button = Button::new(START)
         .variant(ButtonVariant::Ghost)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
