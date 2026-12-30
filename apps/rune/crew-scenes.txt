@@ -262,6 +262,8 @@ crew-check-alike 1440x900 390x844 320x640
 crew-check-alike-light
 crew-check-amount
 crew-check-asked 1440x900 390x844 320x640
+crew-check-button 1440x900 390x844 320x640
+crew-check-button-light 1440x900 390x844 320x640
 crew-check-command
 crew-check-edit
 crew-check-group
