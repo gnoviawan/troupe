@@ -79,7 +79,8 @@ async fn the_run_of_a_question_is_done_and_the_watch_goes_on() {
     );
     assert_eq!(runs[0].event_count, None, "nothing arrived");
     let view = host.view(&routine);
-    assert_eq!((view.enabled, view.failing), (true, Some(false)));
+    // The panel offers to pick again as long as it is failing.
+    assert_eq!((view.enabled, view.failing), (true, Some(true)));
     let page = view.page.unwrap();
     assert_eq!(page.problem, Some(CrewPageProblem::PriceUnclear));
     assert_eq!(page.prices[0].shown, "Rp 850.000");
