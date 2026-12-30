@@ -415,11 +415,13 @@ fn last_call(s: &State, wanted: WsRequestType) -> u64 {
 #[test]
 fn a_turn_that_starts_on_another_agent_during_the_open_shows_whole_and_once() {
     let (mut s, call) = reopening();
-    // This device has not heard of the agent that has the chat.
+    // This device has not heard of the agent that will have the chat.
     s.session.chat.acp.agent_status.remove("agent-1");
     let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
     s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
     hear(&mut s, ended_turn(call, Some("claude")));
+    // Nor does the host: that agent takes the chat after this answer.
+    host_agents(&mut s, json!([]));
     let call = last_call(&s, WsRequestType::SpawnAgent);
     let agent = json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": [] });
     hear(&mut s, Output::Reply { call, result: Ok(Some(agent)) });
