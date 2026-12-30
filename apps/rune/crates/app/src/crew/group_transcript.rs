@@ -23,7 +23,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::made::Homes;
 use super::rooms::GroupRoom;
 use super::routines::posted;
-use super::talk::{self, Look, Said};
+use super::talk::{self, Look, Said, steady::{self, Stand}};
 use super::talk_seen::Marks;
 use crate::State;
 
@@ -242,10 +242,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .children(room.room.has_more.then(|| earlier(&page)));
     let mut marks = Marks::of(s, look, &page.talk);
     let new_at = s.crew_ui.rooms.reads.new_at(&group.id, &page.reading);
+    let mut stands = Vec::new();
     for (n, item) in page.reading.items.iter().enumerate() {
         let (at, said, drawn) = match item {
             Item::Message(message) => (message.at, None, posted::marker(&page, message).unwrap_or_else(|| written(&page, message))),
             Item::Turn(turn) => {
+                stands.extend(goes_again(&page, turn));
                 let said = turn.said().or(room.room.writing(turn)).and(turn.finished_at.or(turn.started_at));
                 (turn.started_at.unwrap_or(turn.created_at), said, super::group_turn::view(&page, turn))
             }
@@ -281,11 +283,20 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     if asks || news || held || made || room.room.keeps_words() {
         content = content.instant_changes();
     }
+    stands.extend(strays.iter().map(|request| Stand::card(&request.request_id)));
     content = content
         .children(strays.into_iter().map(|request| stray(&page, request)))
         .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
 
     let session = page.talk.clone();
+    // Code's talks go on as every chat of Troupe does.
+    if !look.code {
+        let typed = page.reading.items.iter().rev().find_map(|item| match item {
+            Item::Message(message) if message.routine.is_none() => Some(message.id.as_str()),
+            _ => None,
+        });
+        content = steady::keep(s, look, &session, ENTRIES, content, stands, &steady::at(s, typed));
+    }
     let content = super::works_group::watched(content, session.clone());
     let (at_end, top) = (session.clone(), group.id.clone());
     let list = super::card_places::scrolls(col(), &session)
@@ -318,6 +329,14 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             s.crew_ui.rooms.reads.touch(&id);
         }
     })
+}
+
+/// What of a turn goes again: the cards that wait.
+fn goes_again(p: &Page, turn: &Turn) -> Vec<Stand> {
+    let requests = p.s.turn_requests(turn).filter(|r| r.is_pending() && p.s.crew_turn_shows(r)).map(|r| Stand::card(&r.request_id));
+    let question = p.s.turn_question(turn).map(|asks| Stand::card(&asks.question_id));
+    let blocked = p.s.turn_blocked(turn).then(|| Stand::card(&turn.id));
+    requests.chain(question).chain(blocked).collect()
 }
 
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.

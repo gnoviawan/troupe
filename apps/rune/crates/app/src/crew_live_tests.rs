@@ -281,6 +281,48 @@ fn a_card_holds_still_while_others_write_and_their_words_go_on_after_the_answer(
     }
 }
 
+/// The card went and all that was said before dropped by its height.
+#[test]
+fn nothing_drops_in_a_group_when_its_question_is_answered() {
+    let word = || room_delta(&json!([turn("t-2", 911, &json!({"memberId": "mia", "memberName": "Mia", "createdAt": 910, "startedAt": 910, "finishedAt": 960, "state": "done", "text": "Done."}))]));
+    let failed = || room_delta(&json!([turn("t-2", 911, &json!({"memberId": "mia", "memberName": "Mia", "createdAt": 910, "startedAt": 910, "finishedAt": 960, "state": "failed", "reason": "turn_failed"}))]));
+    let ends: [fn() -> Output; 2] = [word, failed];
+    for size in [DESKTOP, PHONE] {
+        for end in ends {
+            let mut rt = works(notes(), size);
+            update(&mut rt, |s| s.apply(room_delta(&json!([asks(910)]))));
+            wait(&mut rt);
+            assert!(at_end(&rt) && present(&rt, CARD));
+            let card = rect(&rt, CARD)[3];
+            let high = |rt: &Runtime<State>| rect(rt, "crew-group-message-m-50")[1];
+            let before = high(&rt);
+            let stays = |rt: &mut Runtime<State>, what: &str| {
+                for n in 0..20 {
+                    look(rt);
+                    assert!((high(rt) - before).abs() < 1.0, "{what}, frame {n} at {size:?}: {before} {}", high(rt));
+                }
+            };
+            tap(&mut rt, PRICE);
+            assert!(!present(&rt, CARD));
+            stays(&mut rt, "the answer");
+            rt.update(|s, _| s.apply(end()));
+            stays(&mut rt, "the end of the turn");
+            rt.update(|s, _| s.apply(ended(&json!({"state": "stopped"}))));
+            stays(&mut rt, "the end of the other turn, which had no word");
+
+            let entries = crate::crew::group_transcript::ENTRIES;
+            let room = |rt: &Runtime<State>, last: &str| {
+                let ([_, y, _, h], [_, at, _, high]) = (rect(rt, entries), rect(rt, last));
+                y + h - at - high
+            };
+            assert!(room(&rt, "crew-group-turn-t-2") < card + 24.0, "{} for a card of {card}", room(&rt, "crew-group-turn-t-2"));
+            let next = json!({"kind": "message", "id": "m-99", "seq": 999, "rev": 999, "at": 999, "text": "Thanks.", "mentions": []});
+            update(&mut rt, |s| s.apply(room_delta(&json!([next]))));
+            assert!(room(&rt, "crew-group-message-m-99") < 40.0, "{size:?}: {}", room(&rt, "crew-group-message-m-99"));
+        }
+    }
+}
+
 #[test]
 fn a_request_holds_the_words_until_it_is_answered() {
     let mut rt = runtime_with(scene(crew::group_writing_held_scene), DESKTOP);
