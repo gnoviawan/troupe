@@ -1880,7 +1880,8 @@ next product that was there at the pick. A doubt is looked at again after a minu
 is still there, the member asks about it in its chat: once for each amount, again when it
 costs less, and at most once in 24 hours for a routine. The run is `succeeded` with a
 `summary` such as "The price may be Rp 850.000 now", the watch goes on, and `page.problem`
-is `page_price_unclear`. `page.prices` has the price and
+is `page_price_unclear`, with `failing` `true`, until a person picks or the doubt is gone.
+`page.prices` has the price and
 the amounts in doubt, and `beside` of each has the words as they stand on the page. Offer
 them with **Edit** while `page.problem` says so. An amount that is not under the limit is
 never asked about: when the price is gone and only such amounts are there, `page.problem` and
